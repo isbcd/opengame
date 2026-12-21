@@ -4,7 +4,15 @@ import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cl
 import { digest } from '../../auth/amr.ts';
 import { register, type Output } from '../../workers/media/db.ts';
 import { transaction } from '../projects/common.ts';
-import { draftSchema, mediaUrl, save, session, validDraft, type Reference } from './store.ts';
+import {
+  draftSchema,
+  mediaUrl,
+  save,
+  session,
+  validDraft,
+  type AdaptJobFailure,
+  type Reference,
+} from './store.ts';
 
 export type Kind = 'adapt_analyze' | 'adapt_regenerate_suggestions' | 'adapt_draft_script'
   | 'adapt_replan' | 'adapt_revise_shot' | 'adapt_cast_generate';
@@ -46,8 +54,154 @@ export async function reserve(tx: PoolClient, actor: WorkspaceActor, cookie: str
   return { ...job, workspaceId: ws, jobId, sessionHash: digest(cookie) };
 }
 
-export async function failed(db: Pool, ticket: Ticket) {
-  const { workspaceId: ws, jobId, runId, analysisId } = ticket;
+export class AdaptJobError extends Error {
+  readonly code: string;
+  readonly safeMessage: string;
+  readonly httpStatus?: number;
+  constructor(code: string, safeMessage: string, httpStatus?: number) {
+    super(safeMessage);
+    this.name = 'AdaptJobError';
+    this.code = code;
+    this.safeMessage = safeMessage;
+    this.httpStatus = httpStatus;
+  }
+}
+
+const MAX_RECORDED_JOB_ERRORS = 500;
+const MAX_DOC_JOB_ERRORS = 20;
+const recentJobFailures = new Map<string, AdaptJobFailure>();
+
+function jobFailureKey(workspaceId: string, jobId: string): string {
+  return `${workspaceId}:${jobId}`;
+}
+
+export function recordJobFailure(workspaceId: string, jobId: string, failure: AdaptJobFailure): void {
+  const key = jobFailureKey(workspaceId, jobId);
+  recentJobFailures.delete(key);
+  recentJobFailures.set(key, failure);
+  if (recentJobFailures.size > MAX_RECORDED_JOB_ERRORS) {
+    const oldestKey = recentJobFailures.keys().next().value;
+    if (oldestKey) recentJobFailures.delete(oldestKey);
+  }
+}
+
+export function readRecordedJobFailure(workspaceId: string, jobId: string): AdaptJobFailure | undefined {
+  return recentJobFailures.get(jobFailureKey(workspaceId, jobId));
+}
+
+export function sanitizeFailureText(raw: string): string {
+  return raw
+    .replace(/https?:\/\/\S+/gi, '[redacted-url]')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\b(?:AMR_INTERNAL_TOKEN|DATABASE_URL|REDIS_URL|SESSION_SECRET|OPENTV_\w+)\b/g, '[redacted-config]')
+    .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+}
+
+export function classifyAdaptError(error: unknown): { code: string; message: string } {
+  if (error instanceof AdaptJobError) {
+    return {
+      code: error.code,
+      message: sanitizeFailureText(error.safeMessage) || 'Adaptation job failed. / 短剧改编任务执行失败。',
+    };
+  }
+  const rawMessage = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  const sanitized = sanitizeFailureText(rawMessage);
+  const lower = sanitized.toLowerCase();
+
+  if (
+    lower.includes('timeout')
+    || lower.includes('timed out')
+    || lower.includes('abort')
+    || lower.includes('etimedout')
+  ) {
+    return {
+      code: 'ADAPT_JOB_TIMEOUT',
+      message: 'Adaptation analysis timed out. Please retry or use a shorter clip. / 短剧改编分析超时，请重试或缩短视频片段。',
+    };
+  }
+  if (lower.includes('queue unavailable') || lower.includes('queue_unavailable')) {
+    return {
+      code: 'ADAPT_QUEUE_UNAVAILABLE',
+      message: 'Adaptation job queue is temporarily unavailable. / 短剧改编任务队列暂不可用，请稍后重试。',
+    };
+  }
+  if (lower.includes('access revoked') || lower.includes('membership changed')) {
+    return {
+      code: 'ACCESS_REVOKED',
+      message: 'Session expired or workspace access changed. Please sign in again. / 登录会话已失效或工作区权限变更，请重新登录。',
+    };
+  }
+  if (lower.includes('job cancelled')) {
+    return {
+      code: 'JOB_CANCELLED',
+      message: 'Adaptation job was cancelled. / 短剧改编任务已取消。',
+    };
+  }
+  if (lower.includes('missing source') || lower.includes('adaptation missing')) {
+    return {
+      code: 'ADAPT_SOURCE_NOT_FOUND',
+      message: 'Adaptation source video or script was not found. / 未找到短剧改编源文件。',
+    };
+  }
+  if (lower.includes('draft changed') || lower.includes('workflow already built')) {
+    return {
+      code: 'ADAPT_CONFLICT',
+      message: 'Adaptation draft changed during generation. Refresh and retry. / 生成期间草稿已变更，请刷新后重试。',
+    };
+  }
+  if (
+    lower.includes('invalid suggestions')
+    || lower.includes('invalid generated draft')
+    || error instanceof SyntaxError
+  ) {
+    return {
+      code: 'ADAPT_OUTPUT_INVALID',
+      message: 'Model returned an invalid adaptation payload. Please retry. / 模型返回的改编结果格式异常，请重试。',
+    };
+  }
+  if (lower.includes('media') || lower.includes('ffmpeg') || lower.includes('ffprobe')) {
+    return {
+      code: 'MEDIA_PROCESSING_FAILED',
+      message: sanitized
+        ? `Video preprocessing failed: ${sanitized} / 视频媒体预处理失败`
+        : 'Video preprocessing failed. Please verify the MP4 file and retry. / 视频媒体预处理失败，请检查视频文件后重试。',
+    };
+  }
+  if (lower.includes('image generation unavailable')) {
+    return {
+      code: 'CAST_IMAGE_UNAVAILABLE',
+      message: 'Cast reference image generation failed or timed out. / 角色参考图生成失败或超时，请稍后重试。',
+    };
+  }
+  return {
+    code: 'ADAPT_JOB_FAILED',
+    message: sanitized
+      ? `Adaptation failed: ${sanitized} / 短剧改编执行失败`
+      : 'Adaptation job failed unexpectedly. Please retry later. / 短剧改编执行失败，请稍后重试。',
+  };
+}
+
+export async function failed(db: Pool, ticket: Ticket, error?: unknown): Promise<AdaptJobFailure> {
+  const { workspaceId: ws, jobId, runId, analysisId, kind } = ticket;
+  const classified = classifyAdaptError(error);
+  const failure: AdaptJobFailure = {
+    jobId,
+    kind,
+    code: classified.code,
+    message: classified.message,
+    failedAt: new Date().toISOString(),
+  };
+  console.error('[opentv-adapt-failed]', {
+    workspaceId: ws,
+    jobId,
+    kind,
+    analysisId: analysisId ?? null,
+    runId: runId ?? null,
+    code: failure.code,
+  });
   await transaction(db, async tx => {
     const { rows: [row] } = await tx.query(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
       THEN 'cancelled' ELSE 'failed' END WHERE workspace_id=$1 AND job_id=$2 AND status IN ('queued','running','cancelling')
@@ -56,7 +210,27 @@ export async function failed(db: Pool, ticket: Ticket) {
     await tx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, jobId, row.status]);
     await tx.query(`UPDATE tv_adapt_runs SET status=$4 WHERE workspace_id=$1 AND run_id=$2 AND source_id=$3
       AND status='queued'`, [ws, runId, analysisId, row.status]);
+    if (row.status === 'failed') {
+      recordJobFailure(ws, jobId, failure);
+      if (analysisId) {
+        try {
+          const state = await session(tx, ws, analysisId, runId, true);
+          if (state) {
+            state.doc.lastError = failure;
+            const entries = Object.entries(state.doc.jobErrors ?? {}).slice(-(MAX_DOC_JOB_ERRORS - 1));
+            state.doc.jobErrors = { ...Object.fromEntries(entries), [jobId]: failure };
+            if (runId) {
+              state.doc.runs[runId] = { ...(state.doc.runs[runId] ?? {}), error: failure };
+            }
+            await save(tx, ws, state.doc);
+          }
+        } catch {
+          // fail-open: never roll back job failure state transition if diagnostic doc update fails
+        }
+      }
+    }
   });
+  return failure;
 }
 
 async function attachMedia(tx: PoolClient, ticket: Ticket, outputs: Record<string, Output>) {
@@ -102,6 +276,10 @@ async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, u
     const draft = draftSchema.parse({ ...value, analysisId, runId, revision: (revision ?? 0) + 1 });
     if (!draft.shots?.length || !await validDraft(tx, ws, doc, runId, draft)) throw new Error('Invalid generated draft');
     doc.runs[runId] = { draft };
+  }
+  delete doc.lastError;
+  if (doc.runs[runId]) {
+    delete doc.runs[runId].error;
   }
   await save(tx, ws, doc);
   await tx.query(`UPDATE tv_adapt_runs SET status=$4 WHERE workspace_id=$1 AND source_id=$2 AND run_id=$3`,
@@ -154,7 +332,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
       await tx.query("UPDATE tv_dag_runs SET status='succeeded' WHERE workspace_id=$1 AND run_id=$2", [ws, jobId]);
     });
   } catch (error) {
-    await failed(db, ticket);
+    await failed(db, ticket, error);
     throw error;
   }
 }

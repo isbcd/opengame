@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
+import { BUILTIN_WORKFLOW_TEMPLATES } from '../../../../../../packages/opentv-shared/builtin-workflow-templates.ts';
 import {
   DEFAULT_PRISM_OPENTV_RESOURCE_ID as resource, OPENTV_PRISM_PUBLIC_ORIGIN,
   mapPrismPublicationToTemplates, parsePrismTemplatePublication, prismChannelBaseUrl,
@@ -290,7 +291,13 @@ export async function createCanvas(
     ? splitPositions(template.nodes)
     : { nodes: [], positions: {} };
   const graph = template
-    ? { name: template.name, nodes, edges: template.edges, templateId: template.id }
+    ? {
+        name: template.name,
+        ...(template.aspectRatio ? { aspectRatio: template.aspectRatio } : {}),
+        nodes,
+        edges: template.edges,
+        templateId: template.id,
+      }
     : { name: 'Canvas 1' };
   const { rows } = await client.query(
     `INSERT INTO tv_canvases(workspace_id, project_id, canvas_id, graph, node_positions)
@@ -328,11 +335,36 @@ async function publication(request: typeof fetch) {
   return parsePrismTemplatePublication(JSON.parse(Buffer.concat(chunks).toString()), 'prod', resource);
 }
 
-export function templates(db: Pool, request = fetch) {
-  const app = router();
+function normalizedBuiltinWorkflowTemplates(): WorkflowTemplate[] {
+  return BUILTIN_WORKFLOW_TEMPLATES.map(template => ({
+    ...template,
+    builtin: true,
+    source: 'builtin' as const,
+    nodeCount: template.nodeCount ?? template.nodes.length,
+    canvasCount: template.canvasCount ?? 1,
+  }));
+}
+
+export function mergeBuiltinWithPrismTemplates(prismTemplates: readonly WorkflowTemplate[]): WorkflowTemplate[] {
+  const merged: WorkflowTemplate[] = [];
+  const seen = new Set<string>();
+  for (const item of normalizedBuiltinWorkflowTemplates()) {
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push(item);
+  }
+  for (const item of prismTemplates) {
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push(item);
+  }
+  return merged;
+}
+
+export function createCloudTemplateCatalog(request = fetch) {
   let cached: ReturnType<typeof publication> | undefined;
   let refreshAt = 0;
-  async function catalog(locale?: string) {
+  return async function catalog(locale?: string): Promise<WorkflowTemplate[]> {
     if (!cached || Date.now() >= refreshAt) {
       refreshAt = Date.now() + 300000;
       cached = publication(request).catch(error => {
@@ -340,8 +372,31 @@ export function templates(db: Pool, request = fetch) {
         throw error;
       });
     }
-    return mapPrismPublicationToTemplates(await cached, locale);
-  }
+    let prismTemplates: WorkflowTemplate[] = [];
+    try {
+      prismTemplates = mapPrismPublicationToTemplates(await cached, locale);
+    } catch {
+      // fail-open: preserve built-in workflow templates when Prism catalog is unavailable
+      prismTemplates = [];
+    }
+    return mergeBuiltinWithPrismTemplates(prismTemplates);
+  };
+}
+
+export async function extractCloudTemplateBundle(
+  template: WorkflowTemplate,
+  fallbackName: string,
+  request = fetch,
+): Promise<ExtractedBundle | undefined> {
+  if (!template.bundleUrl) return undefined;
+  const zipBytes = await downloadBundle(template, request);
+  if (!zipBytes) return undefined;
+  return extractTemplateBundle(zipBytes, fallbackName);
+}
+
+export function templates(db: Pool, request = fetch) {
+  const app = router();
+  const catalog = createCloudTemplateCatalog(request);
 
   app.post('/import', async c => {
     const contentLength = Number(c.req.header('content-length') ?? 0);

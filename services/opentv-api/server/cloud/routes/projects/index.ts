@@ -6,12 +6,20 @@ import { body, name, router, transaction } from './common.ts';
 import { createCanvas, createProject, projectFields, templates } from './templates.ts';
 
 const internalProjectId = 'adapt-studio';
+const aspectRatio = z.enum(['9:16', '16:9', '1:1']);
 const title = z.object({ title: name }).transform(input => input.title)
   .or(z.object({ name }).transform(input => input.name));
+const projectPatch = z.object({
+  title: name.optional(),
+  name: name.optional(),
+  aspectRatio: aspectRatio.optional(),
+}).refine(input => Boolean(input.title || input.name || input.aspectRatio), {
+  message: 'At least one of title, name, or aspectRatio is required',
+});
 
-export function projects(db: Pool) {
+export function projects(db: Pool, fetchTemplates = fetch) {
   const app = router();
-  app.route('/', templates(db));
+  app.route('/', templates(db, fetchTemplates));
   app.route('/', canvases(db));
   app.route('/', projectAssets(db));
 
@@ -43,11 +51,33 @@ export function projects(db: Pool) {
   app.on(['PUT', 'PATCH'], '/:project', async c => {
     const projectId = c.req.param('project');
     if (projectId === internalProjectId) return c.notFound();
-    const value = await body(c, title);
-    const { rows } = await db.query(`UPDATE tv_projects SET title = $3
-      WHERE workspace_id = $1 AND project_id = $2 RETURNING ${projectFields}`,
-      [c.get('actor').workspaceId, projectId, value]);
-    return rows.length ? c.json({ project: rows[0] }) : c.notFound();
+    const patch = await body(c, projectPatch);
+    const nextTitle = patch.title ?? patch.name;
+    const workspaceId = c.get('actor').workspaceId;
+    return transaction(db, async client => {
+      const { rows } = nextTitle
+        ? await client.query(`UPDATE tv_projects SET title = $3
+            WHERE workspace_id = $1 AND project_id = $2 RETURNING ${projectFields}`,
+            [workspaceId, projectId, nextTitle])
+        : await client.query(`SELECT ${projectFields} FROM tv_projects
+            WHERE workspace_id = $1 AND project_id = $2`,
+            [workspaceId, projectId]);
+      if (!rows.length) return c.notFound();
+      if (patch.aspectRatio) {
+        await client.query(
+          `UPDATE tv_canvases
+           SET graph = jsonb_set(COALESCE(graph, '{}'::jsonb), '{aspectRatio}', to_jsonb($3::text), true)
+           WHERE workspace_id = $1 AND project_id = $2`,
+          [workspaceId, projectId, patch.aspectRatio],
+        );
+      }
+      return c.json({
+        project: {
+          ...rows[0],
+          ...(patch.aspectRatio ? { aspectRatio: patch.aspectRatio } : {}),
+        },
+      });
+    });
   });
 
   app.delete('/:project', async c => {

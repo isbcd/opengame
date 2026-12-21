@@ -1,10 +1,13 @@
 import { Hono } from 'hono';
 import type { Pool } from 'pg';
 import type { CloudEnv } from '../../auth/session.ts';
+import { SCULTA_PRESETS } from './presets.ts';
 
 export function sculta(db: Pool) {
-  return new Hono<CloudEnv>().get('/health', async c => {
-    await db.query('SELECT 1');
-    return c.json({ ok: true, mode: 'worker-media-offline' });
-  });
+  return new Hono<CloudEnv>()
+    .get('/health', async c => {
+      await db.query('SELECT 1');
+      return c.json({ ok: true, mode: 'worker-media-offline' });
+    })
+    .get('/presets', c => c.json({ presets: SCULTA_PRESETS }));
 }

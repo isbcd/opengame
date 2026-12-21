@@ -57,7 +57,15 @@ export const draftSchema = z.looseObject({
   })).max(300).optional(),
 });
 export type Draft = z.infer<typeof draftSchema>;
-type Run = { draft?: Draft; workflow?: Record<string, unknown> };
+export interface AdaptJobFailure {
+  jobId: string;
+  kind?: string;
+  code: string;
+  message: string;
+  failedAt: string;
+}
+
+type Run = { draft?: Draft; workflow?: Record<string, unknown>; error?: AdaptJobFailure };
 
 // 0008 has a single text payload and no draft/manifest columns. Keep one versioned
 // document per source. Writers lock the source before merging a single run.
@@ -68,6 +76,8 @@ export interface Document {
   analysis: Record<string, unknown> & { id: string; sourceTitle: string; sourceKind: string; aspectRatio: '9:16' | '16:9' | '1:1' };
   media: Record<string, string>;
   runs: Record<string, Run>;
+  lastError?: AdaptJobFailure;
+  jobErrors?: Record<string, AdaptJobFailure>;
   updatedAt: string;
 }
 
@@ -119,6 +129,31 @@ function read(row: Row) {
     key: '', sha: row.blob_sha256 ?? undefined, storyText: row.source_text ?? undefined, videoUrl: undefined });
 }
 
+export function extractAdaptJobError(
+  sourceText: string | null | undefined,
+  jobId: string,
+): AdaptJobFailure | undefined {
+  if (!sourceText || !sourceText.startsWith('{"version":1,')) return undefined;
+  try {
+    const doc = JSON.parse(sourceText) as Partial<Document>;
+    const byJob = doc.jobErrors?.[jobId];
+    if (byJob && typeof byJob.code === 'string' && typeof byJob.message === 'string') {
+      return byJob;
+    }
+    if (doc.lastError && doc.lastError.jobId === jobId && typeof doc.lastError.message === 'string') {
+      return doc.lastError;
+    }
+    for (const run of Object.values(doc.runs ?? {})) {
+      if (run?.error && run.error.jobId === jobId && typeof run.error.message === 'string') {
+        return run.error;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 export async function session(db: Pool | PoolClient, ws: string, id: string, run?: string, lock = false) {
   const { rows } = await db.query<Row>('SELECT ' + fields + ' AND s.source_id=$2 ORDER BY r.created_at DESC,r.run_id'
     + (lock ? ' FOR UPDATE OF s,r' : ''), [ws, id]);
@@ -126,12 +161,29 @@ export async function session(db: Pool | PoolClient, ws: string, id: string, run
   if (!row) return;
   const doc = read(row);
   const current = doc.runs[row.run_id] ?? {};
-  const runs = rows.map(r => ({
-    runId: r.run_id, projectId: r.project_id, status: r.status, createdAt: r.created_at,
-    adaptedTitle: doc.runs[r.run_id]?.draft?.adaptedTitle ?? '', shotCount: doc.runs[r.run_id]?.draft?.shots?.length ?? 0,
-  }));
-  return { doc, row, detail: { analysis: doc.analysis, activeRunId: row.run_id, runs,
-    draft: current.draft ?? null, workflow: current.workflow ?? null, status: row.status, projectId: row.project_id } };
+  const runs = rows.map(r => {
+    const runErr = doc.runs[r.run_id]?.error;
+    return {
+      runId: r.run_id, projectId: r.project_id, status: r.status, createdAt: r.created_at,
+      adaptedTitle: doc.runs[r.run_id]?.draft?.adaptedTitle ?? '', shotCount: doc.runs[r.run_id]?.draft?.shots?.length ?? 0,
+      ...(runErr ? { errorCode: runErr.code, error: runErr.message } : {}),
+    };
+  });
+  const activeError = current.error ?? (row.status === 'failed' ? doc.lastError : undefined);
+  return {
+    doc,
+    row,
+    detail: {
+      analysis: doc.analysis,
+      activeRunId: row.run_id,
+      runs,
+      draft: current.draft ?? null,
+      workflow: current.workflow ?? null,
+      status: row.status,
+      projectId: row.project_id,
+      ...(activeError ? { errorCode: activeError.code, error: activeError.message, lastError: activeError } : {}),
+    },
+  };
 }
 
 export async function sessions(db: Pool | PoolClient, ws: string, key?: string) {
@@ -140,11 +192,13 @@ export async function sessions(db: Pool | PoolClient, ws: string, key?: string) 
   return rows.map(row => {
     const doc = read(row);
     const run = doc.runs[row.run_id];
+    const activeError = row.status === 'failed' ? (run?.error ?? doc.lastError) : undefined;
     return { analysisId: row.source_id, latestRunId: row.run_id, sourceTitle: doc.analysis.sourceTitle,
       sourceKind: doc.analysis.sourceKind, aspectRatio: doc.analysis.aspectRatio, projectId: row.project_id,
       adaptedTitle: run?.draft?.adaptedTitle, canvasId: run?.workflow?.canvasId, status: row.status,
       runCount: Object.keys(doc.runs).length, updatedAt: doc.updatedAt,
-      stage: run?.workflow ? 'ready' : run?.draft ? 'drafted' : 'analyzed' };
+      stage: run?.workflow ? 'ready' : run?.draft ? 'drafted' : 'analyzed',
+      ...(activeError ? { errorCode: activeError.code, error: activeError.message } : {}) };
   }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 

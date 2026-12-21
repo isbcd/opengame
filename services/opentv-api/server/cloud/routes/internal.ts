@@ -16,16 +16,27 @@ import {
   type TvSuperAgentCanvasSummary,
 } from '../../../../../packages/opentv-contracts/index.ts';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
-import { createBlankStory } from '../../../../../packages/opentv-shared/interactive-templates.ts';
+import {
+  createBlankStory,
+  INTERACTIVE_TEMPLATES,
+} from '../../../../../packages/opentv-shared/interactive-templates.ts';
 import {
   INTERACTIVE_SCHEMA_VERSION,
   type InteractiveStoryDocument,
   type StoryAspectRatio,
   type StoryNode,
 } from '../../../../../packages/opentv-shared/interactive-types.ts';
+import type { WorkflowTemplate } from '../../../../../packages/opentv-shared/types.ts';
 import { digest } from '../auth/amr.ts';
-import { Denied } from '../pilot/access.ts';
-import { fingerprint, selectQuotedNodes, signQuoteCard } from '../pilot/quotes.ts';
+import { Denied, id as strictId } from '../pilot/access.ts';
+import {
+  canonicalQuoteNodeScope,
+  fingerprint,
+  hasPricedModel,
+  isNodeInQuoteScope,
+  selectQuotedNodes,
+  signQuoteCard,
+} from '../pilot/quotes.ts';
 import { orderKey } from '../workers/gen/plan.ts';
 import { channel, transport, type Transport } from '../workers/gen/queue.ts';
 import {
@@ -51,7 +62,11 @@ import {
 } from './interactive/stories.ts';
 import { canvasFields } from './projects/canvases.ts';
 import { transaction } from './projects/common.ts';
-import { createProject } from './projects/templates.ts';
+import {
+  createCloudTemplateCatalog,
+  createProject,
+  extractCloudTemplateBundle,
+} from './projects/templates.ts';
 
 function invalidInputBody(error: z.ZodError) {
   const issues = error.issues.slice(0, 8).map(issue => ({
@@ -148,14 +163,16 @@ const NODE_TYPE_ALIASES: Record<string, string> = {
   blocking: 'stage3d',
 };
 
-function normalizeCanonicalNodeType(rawType: unknown, data: Record<string, unknown>): string | undefined {
+function normalizeCanonicalNodeType(rawType: unknown, data: Record<string, unknown>): string {
   const candidate =
     typeof rawType === 'string' && rawType.trim()
       ? rawType.trim().toLowerCase()
       : typeof data.nodeType === 'string' && data.nodeType.trim()
         ? data.nodeType.trim().toLowerCase()
         : '';
-  if (!candidate) return undefined;
+  if (!candidate) {
+    return Array.isArray(data.scriptShots) && data.scriptShots.length > 0 ? 'script' : 'text';
+  }
   if (CANONICAL_NODE_TYPES.has(candidate)) return candidate;
   const mapped = NODE_TYPE_ALIASES[candidate];
   if (mapped === 'text' && Array.isArray(data.scriptShots) && data.scriptShots.length > 0) {
@@ -207,10 +224,13 @@ function ensureNodeLabel<T extends { id: string; type?: string; position?: { x: 
     }
   }
   const canonicalType = normalizeCanonicalNodeType(node.type, data);
-  const normalizedData = normalizeNodeDataFields(data, node.id, canonicalType ?? node.type);
+  const normalizedData = normalizeNodeDataFields(data, node.id, canonicalType);
+  if (typeof normalizedData.nodeType === 'string') {
+    normalizedData.nodeType = canonicalType;
+  }
   const cleaned: Record<string, unknown> = {
     ...raw,
-    ...(canonicalType ? { type: canonicalType } : {}),
+    type: canonicalType,
     data: normalizedData,
   };
   for (const key of FLAT_NODE_DATA_FIELDS) {
@@ -340,8 +360,10 @@ function normalizeAuthorGraph(graph: TvCanvasGraphDocument): TvCanvasGraphDocume
 }
 
 const idStr = z.string().trim().min(1).max(128);
+const quoteNodeIdStr = strictId;
 const workspaceIdStr = z.string().trim().regex(/^[\w-]+$/);
 const revisionStr = z.string().regex(/^[0-9]{1,19}$/);
+const projectAspectRatioSchema = z.enum(['9:16', '16:9', '1:1']);
 
 const createCanvasSchema = z.strictObject({
   requestId: idStr,
@@ -352,11 +374,15 @@ const createCanvasSchema = z.strictObject({
   aspectRatio: z.string().trim().max(16).optional(),
   scenario: z.enum(['short-drama', 'comic-drama', 'commercial-film', 'music-mv', 'interactive-drama']).optional(),
   referenceUrl: z.string().trim().max(2000).optional(),
+  templateId: idStr.optional(),
+  locale: z.string().trim().max(32).optional(),
 });
 
-const renameProjectSchema = z.strictObject({
+const updateProjectSchema = z.strictObject({
   workspaceId: workspaceIdStr,
   title: z.string().trim().min(1).max(120).optional(),
+  aspectRatio: projectAspectRatioSchema.optional(),
+  canvasId: idStr.optional(),
   requestId: idStr.optional(),
 });
 
@@ -416,8 +442,8 @@ const quotePreviewSchema = z.strictObject({
   expectedRevision: revisionStr,
   batchId: idStr,
   stage: z.enum(['casting', 'keyframes', 'production', 'stitch', 'retake']).optional(),
-  nodeId: idStr.optional(),
-  nodeIds: z.array(idStr).max(100).optional(),
+  nodeId: quoteNodeIdStr.optional(),
+  nodeIds: z.array(quoteNodeIdStr).max(100).optional(),
 });
 
 const produceRequestSchema = z.strictObject({
@@ -431,8 +457,9 @@ const produceRequestSchema = z.strictObject({
   batchId: idStr,
   quoteId: z.string().trim().min(1).max(256),
   stage: z.enum(['casting', 'keyframes', 'production', 'stitch', 'retake']).optional(),
-  nodeId: idStr.optional(),
-  targetNodeId: idStr.optional(),
+  nodeId: quoteNodeIdStr.optional(),
+  nodeIds: z.array(quoteNodeIdStr).max(100).optional(),
+  targetNodeId: quoteNodeIdStr.optional(),
 });
 
 const FORBIDDEN_OUTPUT_KEYS = new Set([
@@ -584,6 +611,8 @@ export interface InternalSuperAgentRoutesOptions {
   readonly quoteSecret?: string;
   /** Optional Redis/BullMQ transport for real-time SSE & media job dispatch. */
   readonly bus?: Transport;
+  /** Optional fetch implementation used to load remote Prism workflow templates. */
+  readonly fetchTemplates?: typeof fetch;
   /** Optional node cost estimator returning exact positive integer credits per priced node. */
   readonly estimateNodeCredits?: (
     node: { id: string; type?: string; data: Record<string, unknown> },
@@ -646,7 +675,103 @@ export function internalSuperAgentRoutes(
     await next();
   });
 
+  const workflowTemplateCatalog = createCloudTemplateCatalog(options.fetchTemplates);
+
   app.get('/health', c => c.json({ ok: true, service: 'opentv-api' }));
+
+  // 0. List built-in/community workflow templates and interactive story templates
+  app.get('/templates', async c => {
+    const workspaceId = c.req.query('workspaceId') || c.req.header('x-od-workspace-id') || '';
+    if (workspaceId && !workspaceIdStr.safeParse(workspaceId).success) {
+      return c.json({ error: 'invalid_workspace' }, 400);
+    }
+    const locale = c.req.query('locale')?.trim() || undefined;
+    const rawQuery = (c.req.query('query') ?? c.req.query('q') ?? '').trim().toLowerCase();
+    const kindFilter = c.req.query('kind')?.trim().toLowerCase();
+    const categoryFilter = c.req.query('category')?.trim().toLowerCase();
+
+    const workflowTemplates = await workflowTemplateCatalog(locale);
+    type InternalTemplateEntry = {
+      id: string;
+      name: string;
+      description?: string;
+      category?: string;
+      aspectRatio?: string;
+      nodeCount?: number;
+      kind: 'workflow' | 'interactive';
+      searchText: string;
+    };
+
+    const entries: InternalTemplateEntry[] = [];
+    if (!kindFilter || kindFilter === 'workflow') {
+      for (const tpl of workflowTemplates) {
+        const nodeHints = (tpl.nodes ?? [])
+          .flatMap(node => [node.data?.label, node.data?.prompt])
+          .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+        entries.push({
+          id: tpl.id,
+          name: tpl.name,
+          ...(tpl.description ? { description: tpl.description } : {}),
+          ...(tpl.category ? { category: tpl.category } : {}),
+          ...(tpl.aspectRatio ? { aspectRatio: tpl.aspectRatio } : {}),
+          nodeCount: tpl.nodeCount ?? tpl.nodes.length,
+          kind: 'workflow',
+          searchText: [
+            tpl.id,
+            tpl.name,
+            tpl.description ?? '',
+            tpl.category ?? '',
+            tpl.aspectRatio ?? '',
+            ...(tpl.tags ?? []),
+            ...nodeHints,
+            'workflow',
+          ]
+            .join(' ')
+            .toLowerCase(),
+        });
+      }
+    }
+    if (!kindFilter || kindFilter === 'interactive') {
+      for (const tpl of INTERACTIVE_TEMPLATES) {
+        entries.push({
+          id: tpl.id,
+          name: tpl.title,
+          ...(tpl.description ? { description: tpl.description } : {}),
+          ...(tpl.category ? { category: tpl.category } : {}),
+          ...(tpl.aspectRatio ? { aspectRatio: tpl.aspectRatio } : {}),
+          nodeCount: tpl.nodeCount,
+          kind: 'interactive',
+          searchText: [
+            tpl.id,
+            tpl.title,
+            tpl.subtitle ?? '',
+            tpl.description ?? '',
+            tpl.category ?? '',
+            tpl.aspectRatio ?? '',
+            ...(tpl.tags ?? []),
+            'interactive',
+          ]
+            .join(' ')
+            .toLowerCase(),
+        });
+      }
+    }
+
+    const queryTokens = rawQuery ? rawQuery.split(/\s+/).filter(Boolean) : [];
+    const filtered = entries.filter(entry => {
+      if (categoryFilter && (entry.category ?? '').toLowerCase() !== categoryFilter) {
+        return false;
+      }
+      if (queryTokens.length > 0 && !queryTokens.every(token => entry.searchText.includes(token))) {
+        return false;
+      }
+      return true;
+    });
+
+    return c.json({
+      templates: filtered.map(({ searchText: _searchText, ...item }) => item),
+    });
+  });
 
   // 1. List TV projects + primary canvas metadata
   app.get('/projects', async c => {
@@ -693,11 +818,12 @@ export function internalSuperAgentRoutes(
     return c.json({ projects, nextCursor: null });
   });
 
-  // 2. Create project + initial canvas in a single initial DB write
+  // 2. Create project + initial canvas in a single initial DB write (optionally from templateId)
   app.post('/canvases', async c => {
     const parsed = createCanvasSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json(invalidInputBody(parsed.error), 400);
-    const { requestId, workspaceId, memberId, name, aspectRatio, initialPrompt, scenario, referenceUrl } = parsed.data;
+    const { requestId, workspaceId, memberId, name, aspectRatio, initialPrompt, scenario, referenceUrl, templateId, locale } =
+      parsed.data;
     const trimmedPrompt = initialPrompt?.trim();
     const trimmedRefUrl = referenceUrl?.trim();
 
@@ -710,6 +836,39 @@ export function internalSuperAgentRoutes(
         },
         422,
       );
+    }
+
+    let matchedWorkflowTemplate: WorkflowTemplate | undefined;
+    let matchedInteractiveTemplate: (typeof INTERACTIVE_TEMPLATES)[number] | undefined;
+    let extractedBundle: Awaited<ReturnType<typeof extractCloudTemplateBundle>>;
+    if (templateId) {
+      const workflowTemplates = await workflowTemplateCatalog(locale);
+      matchedWorkflowTemplate = workflowTemplates.find(t => t.id === templateId);
+      if (!matchedWorkflowTemplate) {
+        matchedInteractiveTemplate = INTERACTIVE_TEMPLATES.find(t => t.id === templateId);
+      }
+      if (!matchedWorkflowTemplate && !matchedInteractiveTemplate) {
+        return c.json(
+          {
+            error: 'TEMPLATE_NOT_FOUND',
+            code: 'TEMPLATE_NOT_FOUND',
+            message: `Template "${templateId}" was not found in workflow or interactive template catalogs.`,
+          },
+          404,
+        );
+      }
+      if (matchedWorkflowTemplate?.bundleUrl) {
+        try {
+          extractedBundle = await extractCloudTemplateBundle(
+            matchedWorkflowTemplate,
+            name || matchedWorkflowTemplate.name,
+            options.fetchTemplates,
+          );
+        } catch {
+          // fail-open: fall back to inline template nodes when remote bundle cannot be fetched
+          extractedBundle = undefined;
+        }
+      }
     }
 
     const result = await transaction(db, async client => {
@@ -736,9 +895,40 @@ export function internalSuperAgentRoutes(
       }
 
       const createdProject = await createProject(client, workspaceId, memberId ?? 'super-agent', name);
-      const initialNodes: Array<Record<string, unknown>> = [];
+      let initialNodes: Array<Record<string, unknown>> = [];
+      let initialEdges: Array<Record<string, unknown>> = [];
       const nodePositions: Record<string, { x: number; y: number }> = {};
-      if (trimmedPrompt || trimmedRefUrl) {
+
+      if (matchedWorkflowTemplate) {
+        const sourceCanvas = extractedBundle?.canvases[0];
+        const rawNodes = sourceCanvas?.nodes ?? matchedWorkflowTemplate.nodes ?? [];
+        const rawEdges = sourceCanvas?.edges ?? matchedWorkflowTemplate.edges ?? [];
+        const normalized = normalizeAuthorGraph({
+          nodes: rawNodes.map((rawNode, idx) => {
+            const cleanData = { ...(rawNode.data as Record<string, unknown>) };
+            delete cleanData.lastJobId;
+            delete cleanData.errorMessage;
+            delete cleanData.uploadState;
+            const pos =
+              rawNode.position && Number.isFinite(rawNode.position.x) && Number.isFinite(rawNode.position.y)
+                ? { x: rawNode.position.x, y: rawNode.position.y }
+                : { x: 120 + (idx % 4) * 420, y: 120 + Math.floor(idx / 4) * 320 };
+            return {
+              ...rawNode,
+              position: pos,
+              data: cleanData,
+            };
+          }),
+          edges: rawEdges as TvCanvasGraphDocument['edges'],
+        });
+        initialNodes = normalized.nodes as unknown as Array<Record<string, unknown>>;
+        initialEdges = normalized.edges as unknown as Array<Record<string, unknown>>;
+        for (const node of normalized.nodes) {
+          if (node.position) {
+            nodePositions[node.id] = { x: node.position.x, y: node.position.y };
+          }
+        }
+      } else if (trimmedPrompt || trimmedRefUrl) {
         const nodeId = 'node-initial-prompt';
         initialNodes.push({
           id: nodeId,
@@ -753,13 +943,18 @@ export function internalSuperAgentRoutes(
         nodePositions[nodeId] = { x: 160, y: 160 };
       }
 
+      const resolvedAspectRatio =
+        aspectRatio ?? matchedWorkflowTemplate?.aspectRatio ?? matchedInteractiveTemplate?.aspectRatio;
+      const resolvedScenario =
+        scenario ?? (matchedInteractiveTemplate ? 'interactive-drama' : undefined);
       const initialGraph = {
-        name: 'Canvas 1',
-        ...(aspectRatio ? { aspectRatio } : {}),
-        ...(scenario ? { scenario } : {}),
+        name: matchedWorkflowTemplate?.name || 'Canvas 1',
+        ...(resolvedAspectRatio ? { aspectRatio: resolvedAspectRatio } : {}),
+        ...(resolvedScenario ? { scenario: resolvedScenario } : {}),
         ...(trimmedRefUrl ? { referenceUrl: trimmedRefUrl } : {}),
+        ...(templateId ? { templateId } : {}),
         nodes: initialNodes,
-        edges: [],
+        edges: initialEdges,
       };
       const canvasId = randomUUID();
       const { rows: [createdCanvas] } = await client.query<{ id: string; revision: string }>(
@@ -768,6 +963,21 @@ export function internalSuperAgentRoutes(
          RETURNING ${canvasFields}`,
         [workspaceId, createdProject.id, canvasId, JSON.stringify(initialGraph), JSON.stringify(nodePositions)],
       );
+
+      let createdStoryId: string | undefined;
+      if (matchedInteractiveTemplate) {
+        const storyAspect: StoryAspectRatio | undefined =
+          resolvedAspectRatio === '9:16' || resolvedAspectRatio === '16:9' ? resolvedAspectRatio : undefined;
+        const generatedStory = createInteractiveStory(createdProject.id, {
+          mode: 'template',
+          templateId: matchedInteractiveTemplate.id,
+          title: name,
+          ...(storyAspect ? { aspectRatio: storyAspect } : {}),
+          sourceCanvasId: createdCanvas.id,
+        });
+        const savedStory = await saveInteractiveStory(client, workspaceId, storySchema.parse(generatedStory));
+        createdStoryId = savedStory.id;
+      }
 
       await client.query(
         `INSERT INTO tv_internal_canvas_requests (workspace_id, request_id, project_id, canvas_id, title)
@@ -781,30 +991,64 @@ export function internalSuperAgentRoutes(
         canvasId: createdCanvas.id,
         title: createdProject.title,
         revision: String(createdCanvas.revision ?? '1'),
+        ...(templateId ? { templateId } : {}),
+        ...(createdStoryId ? { storyId: createdStoryId } : {}),
       };
     });
 
-    const summary: TvSuperAgentCanvasSummary = {
+    const summary: TvSuperAgentCanvasSummary & { templateId?: string; storyId?: string } = {
       projectId: result.projectId,
       canvasId: result.canvasId,
       name: result.title,
       revision: result.revision,
       embedPath: embedPathFor(result.projectId, result.canvasId),
+      ...('templateId' in result && result.templateId ? { templateId: result.templateId } : {}),
+      ...('storyId' in result && result.storyId ? { storyId: result.storyId } : {}),
     };
     return c.json(summary, result.replayed ? 200 : 201);
   });
 
-  // 3. Rename project metadata
+  // 3. Update project metadata (title and/or aspectRatio)
   app.patch('/projects/:projectId', async c => {
     const projectId = c.req.param('projectId');
-    const parsed = renameProjectSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success || !parsed.data.title) return c.json({ error: 'invalid_input' }, 400);
-    const { rows } = await db.query<{ project_id: string; title: string }>(
-      `UPDATE tv_projects SET title = $3 WHERE workspace_id = $1 AND project_id = $2 RETURNING project_id, title`,
-      [parsed.data.workspaceId, projectId, parsed.data.title],
-    );
-    if (!rows.length) return c.json({ error: 'PROJECT_NOT_FOUND' }, 404);
-    return c.json({ projectId: rows[0].project_id, name: rows[0].title });
+    const parsed = updateProjectSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json(invalidInputBody(parsed.error), 400);
+    if (!parsed.data.title && !parsed.data.aspectRatio) {
+      return c.json({ error: 'invalid_input', message: 'Provide at least title or aspectRatio.' }, 400);
+    }
+    const updated = await transaction(db, async client => {
+      const projRes = parsed.data.title
+        ? await client.query<{ project_id: string; title: string }>(
+            `UPDATE tv_projects SET title = $3 WHERE workspace_id = $1 AND project_id = $2 RETURNING project_id, title`,
+            [parsed.data.workspaceId, projectId, parsed.data.title],
+          )
+        : await client.query<{ project_id: string; title: string }>(
+            `SELECT project_id, title FROM tv_projects WHERE workspace_id = $1 AND project_id = $2`,
+            [parsed.data.workspaceId, projectId],
+          );
+      if (!projRes.rows.length) return null;
+
+      let revision: string | undefined;
+      if (parsed.data.aspectRatio) {
+        const canvasRes = await client.query<{ canvas_id?: string; revision?: string }>(
+          `UPDATE tv_canvases
+           SET graph = jsonb_set(COALESCE(graph, '{}'::jsonb), '{aspectRatio}', to_jsonb($3::text), true)
+           WHERE workspace_id = $1 AND project_id = $2 AND ($4::text IS NULL OR canvas_id = $4)
+           RETURNING canvas_id, revision::text`,
+          [parsed.data.workspaceId, projectId, parsed.data.aspectRatio, parsed.data.canvasId ?? null],
+        );
+        revision = canvasRes.rows[0]?.revision ? String(canvasRes.rows[0].revision) : undefined;
+      }
+
+      return {
+        projectId: projRes.rows[0].project_id,
+        name: projRes.rows[0].title,
+        ...(parsed.data.aspectRatio ? { aspectRatio: parsed.data.aspectRatio } : {}),
+        ...(revision ? { revision } : {}),
+      };
+    });
+    if (!updated) return c.json({ error: 'PROJECT_NOT_FOUND' }, 404);
+    return c.json(updated);
   });
 
   // 4. Read project canvas (supports optional canvasId; returns graph + active job / quote hints)
@@ -1143,18 +1387,42 @@ export function internalSuperAgentRoutes(
     return c.json(authored.body, authored.status);
   });
 
-  function mapRouteError(error: unknown): { status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 423 | 503; body: Record<string, unknown> } | null {
+  function mapRouteError(error: unknown): {
+    status: 400 | 401 | 402 | 403 | 404 | 409 | 413 | 422 | 423 | 429 | 503;
+    body: Record<string, unknown>;
+  } | null {
     if (error instanceof z.ZodError) {
       return { status: 400, body: invalidInputBody(error) };
     }
     if (error instanceof Denied) {
       const status = error.status;
-      return { status, body: { error: error.message, code: error.message } };
+      return {
+        status,
+        body: {
+          error: error.message,
+          code: error.message,
+          ...(error.detail ? { message: error.detail } : {}),
+          ...(error.missingNodeIds?.length ? { missingNodeIds: error.missingNodeIds } : {}),
+          ...(error.unpricedNodeIds?.length ? { unpricedNodeIds: error.unpricedNodeIds } : {}),
+        },
+      };
     }
     if (error && typeof error === 'object') {
       const detail = error as { status?: number; statusCode?: number; code?: string; message?: string };
       const status = detail.status ?? detail.statusCode;
-      if (status === 400 || status === 401 || status === 403 || status === 404 || status === 409 || status === 413 || status === 422 || status === 423 || status === 503) {
+      if (
+        status === 400
+        || status === 401
+        || status === 402
+        || status === 403
+        || status === 404
+        || status === 409
+        || status === 413
+        || status === 422
+        || status === 423
+        || status === 429
+        || status === 503
+      ) {
         const code = typeof detail.code === 'string' && detail.code ? detail.code : detail.message || 'ERROR';
         return { status, body: { error: code, code } };
       }
@@ -1186,46 +1454,31 @@ export function internalSuperAgentRoutes(
 
     const graph = (canvas.graph ?? { nodes: [], edges: [] }) as TvCanvasGraphDocument;
     const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+    const allPricedIds = new Set(nodes.filter(hasPricedModel).map(n => n.id));
 
-    // Align selection strictly with pilot/quotes.ts (`input.nodeId ? n.id === input.nodeId : Boolean(n.data.model)`).
-    let effectiveNodeId = input.nodeId;
-    if (input.nodeIds?.length) {
-      const uniqueIds = [...new Set(input.nodeIds)];
-      if (effectiveNodeId && (uniqueIds.length !== 1 || uniqueIds[0] !== effectiveNodeId)) {
-        return c.json({ error: 'INVALID_BATCH' }, 400);
-      }
-      if (uniqueIds.length === 1) {
-        effectiveNodeId = uniqueIds[0];
-      } else {
-        const fullBatchIds = new Set(nodes.filter(n => Boolean(n.data?.model)).map(n => n.id));
-        const matchesFullBatch =
-          uniqueIds.length === fullBatchIds.size && uniqueIds.every(id => fullBatchIds.has(id));
-        if (!matchesFullBatch) {
-          return c.json(
-            {
-              error: 'SUBSET_QUOTE_UNSUPPORTED',
-              code: 'SUBSET_QUOTE_UNSUPPORTED',
-              message:
-                'Quote preview supports a single nodeId or the full model-configured canvas batch so preview quoteId matches human confirmation.',
-            },
-            400,
-          );
-        }
-      }
-    }
-
+    let effectiveNodeScope: string | undefined;
     let selected: typeof nodes;
     try {
-      selected = selectQuotedNodes(nodes, effectiveNodeId);
+      effectiveNodeScope = canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
+      selected = selectQuotedNodes(nodes, effectiveNodeScope);
     } catch (error) {
       if (error instanceof Denied && error.message === 'INVALID_BATCH') {
-        const availableIds = nodes.map(n => `${n.id}(${n.type ?? 'node'}${n.data?.model ? `:${String(n.data.model)}` : ':no-model'})`);
-        const reason = effectiveNodeId
-          ? `INVALID_BATCH: nodeId "${effectiveNodeId}" was not found on canvas "${input.canvasId}". Available nodes: ${availableIds.slice(0, 12).join(', ') || 'none'}.`
-          : nodes.length === 0
-            ? `INVALID_BATCH: Canvas "${input.canvasId}" has no nodes. Author priced image/video/audio nodes with data.model first using canvas_author.`
-            : `INVALID_BATCH: No priced model nodes found on canvas "${input.canvasId}" (none of the ${nodes.length} nodes have data.model configured). Set data.model (e.g. "nano-banana-3" on image nodes or "happywan-i2v" on video nodes) via canvas_author, then retry stage_produce(dryRun=true). Current nodes: ${availableIds.slice(0, 12).join(', ')}.`;
-        return c.json({ error: 'INVALID_BATCH', code: 'INVALID_BATCH', message: reason }, 400);
+        const availableIds = nodes.map(
+          n => `${n.id}(${n.type ?? 'node'}${hasPricedModel(n) ? `:${String(n.data.model)}` : ':no-model'})`,
+        );
+        const reason = error.detail
+          ? `${error.detail} Canvas "${input.canvasId}" nodes: ${availableIds.slice(0, 12).join(', ') || 'none'}.`
+          : `INVALID_BATCH: Canvas "${input.canvasId}" has no valid priced nodes.`;
+        return c.json(
+          {
+            error: 'INVALID_BATCH',
+            code: 'INVALID_BATCH',
+            message: reason,
+            ...(error.missingNodeIds?.length ? { missingNodeIds: error.missingNodeIds } : {}),
+            ...(error.unpricedNodeIds?.length ? { unpricedNodeIds: error.unpricedNodeIds } : {}),
+          },
+          400,
+        );
       }
       const mapped = mapRouteError(error);
       if (mapped) return c.json(mapped.body, mapped.status);
@@ -1280,7 +1533,7 @@ export function internalSuperAgentRoutes(
       canvasId: input.canvasId,
       expectedRevision: input.expectedRevision,
       batchId: input.batchId,
-      nodeId: effectiveNodeId,
+      nodeId: effectiveNodeScope,
       graph,
       graphText: canvas.graph_text,
     });
@@ -1301,7 +1554,7 @@ export function internalSuperAgentRoutes(
       canvasId: input.canvasId,
       expectedRevision: input.expectedRevision,
       batchId: input.batchId,
-      ...(effectiveNodeId ? { nodeId: effectiveNodeId } : {}),
+      ...(effectiveNodeScope ? { nodeId: effectiveNodeScope } : {}),
       pricedNodeIds: [...costs.keys()],
     };
     return c.json(card);
@@ -1452,17 +1705,29 @@ export function internalSuperAgentRoutes(
       if (!quoteRes.rowCount) {
         return { status: 409 as const, body: { error: 'QUOTE_CONFIRMATION_REQUIRED' } };
       }
+      const graphNodes = Array.isArray(canvas.graph?.nodes) ? canvas.graph.nodes : [];
+      const graphEdges = Array.isArray(canvas.graph?.edges) ? canvas.graph.edges : [];
+      const allPricedIds = new Set(graphNodes.filter(hasPricedModel).map(n => n.id));
       const quoteRow = quoteRes.rows[0];
       const dbQuoteId = quoteRow.quote_id ?? normalizedQuoteId;
-      const confirmedNodeId = quoteRow.node_id ?? undefined;
-      const fingerprintNodeId = isRetake ? confirmedNodeId : (input.nodeId ?? confirmedNodeId);
+      const confirmedNodeScope = quoteRow.node_id ?? undefined;
+      const hasExplicitScope = Boolean(input.nodeId || input.nodeIds?.length);
+      const requestedNodeScope =
+        !isRetake && hasExplicitScope
+          ? canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds)
+          : undefined;
+      const fingerprintNodeScope = isRetake
+        ? confirmedNodeScope
+        : hasExplicitScope
+          ? requestedNodeScope
+          : confirmedNodeScope;
 
       const expectedFingerprint = computeInternalFingerprint({
         projectId: input.projectId,
         canvasId: input.canvasId,
         expectedRevision: input.expectedRevision,
         batchId: input.batchId,
-        nodeId: fingerprintNodeId,
+        nodeId: fingerprintNodeScope,
         graph: canvas.graph ?? { nodes: [], edges: [] },
         graphText: canvas.graph_text,
       });
@@ -1471,8 +1736,6 @@ export function internalSuperAgentRoutes(
         return { status: 409 as const, body: { error: 'QUOTE_FINGERPRINT_MISMATCH' } };
       }
 
-      const graphNodes = Array.isArray(canvas.graph?.nodes) ? canvas.graph.nodes : [];
-      const graphEdges = Array.isArray(canvas.graph?.edges) ? canvas.graph.edges : [];
       const buildNodeBody = (node: { id: string; type?: string; data?: Record<string, unknown> }) =>
         JSON.stringify({
           model: String(node.data?.model ?? ''),
@@ -1484,10 +1747,17 @@ export function internalSuperAgentRoutes(
 
       if (isRetake) {
         const targetNodeId = input.targetNodeId!;
-        // Strictly verify targetNodeId belongs to the confirmed quote scope (single-node vs batch).
-        if (confirmedNodeId) {
-          if (confirmedNodeId !== targetNodeId) {
-            return { status: 400 as const, body: { error: 'INVALID_RETAKE', code: 'INVALID_RETAKE' } };
+        // Strictly verify targetNodeId belongs to the confirmed quote scope (single-node, subset, or full batch).
+        if (confirmedNodeScope) {
+          if (!isNodeInQuoteScope(confirmedNodeScope, targetNodeId)) {
+            return {
+              status: 400 as const,
+              body: {
+                error: 'INVALID_RETAKE',
+                code: 'INVALID_RETAKE',
+                message: `INVALID_RETAKE: targetNodeId "${targetNodeId}" is outside the confirmed quote scope "${confirmedNodeScope}".`,
+              },
+            };
           }
         } else {
           const quotedNodes = selectQuotedNodes(graphNodes);
@@ -1603,7 +1873,7 @@ export function internalSuperAgentRoutes(
       );
       const jobIds = existingJobs.rows.map(r => r.job_id);
       if (jobIds.length === 0) {
-        const selectedNodes = selectQuotedNodes(graphNodes, confirmedNodeId ?? input.nodeId);
+        const selectedNodes = selectQuotedNodes(graphNodes, fingerprintNodeScope);
         if (selectedNodes.length > 0) {
           await client.query(
             `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)

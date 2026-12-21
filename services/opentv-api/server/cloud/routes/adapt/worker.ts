@@ -12,7 +12,7 @@ import type { MediaJob, processMedia } from '../../workers/media/jobs.ts';
 import { objects } from '../../workers/media/objects.ts';
 import { mediaConfig, withSandbox } from '../../workers/media/runtime.ts';
 import { stores } from '../assets/media.ts';
-import { execute, failed, type Services, type Ticket } from './jobs.ts';
+import { AdaptJobError, execute, failed, sanitizeFailureText, type Services, type Ticket } from './jobs.ts';
 
 const suggestions = 'suggestions [{id,title,genreTag,hookPitch,characterShifts:string[],keptStructure,visualStyle,recommendedKind,recommendedVideoModel}]';
 const shot = '{index:number,title,sceneId,characterIds:string[],durationSec:number,camera,visualPrompt,motionPrompt,dialogue}';
@@ -36,22 +36,118 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
     if (!result) throw new Error('Missing application storage');
     return result;
   }
-  async function call(actor: WorkspaceActor, ticket: Ticket, path: string, data?: object) {
+  async function readBoundedError(response: Response): Promise<string> {
+    if (!response.body) return '';
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (total < 4096) {
+        const { value, done } = await reader.read();
+        if (done || !value) break;
+        const remaining = 4096 - total;
+        const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        chunks.push(slice);
+        total += slice.byteLength;
+        if (value.byteLength >= remaining) break;
+      }
+    } catch {
+      return '';
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  }
+  async function parseAdaptUpstreamError(response: Response, modelHint?: string): Promise<AdaptJobError> {
+    const rawText = await readBoundedError(response);
+    let parsed: Record<string, unknown> | null = null;
+    if (rawText.trim().startsWith('{')) {
+      try {
+        const json = JSON.parse(rawText);
+        if (json && typeof json === 'object' && !Array.isArray(json)) parsed = json as Record<string, unknown>;
+      } catch {
+        parsed = null;
+      }
+    }
+    const nested =
+      parsed?.error && typeof parsed.error === 'object' && !Array.isArray(parsed.error)
+        ? (parsed.error as Record<string, unknown>)
+        : undefined;
+    const rawDetail =
+      (typeof nested?.message === 'string' && nested.message)
+      || (typeof parsed?.message === 'string' && parsed.message)
+      || (typeof parsed?.detail === 'string' && parsed.detail)
+      || (typeof parsed?.error === 'string' && parsed.error)
+      || (!parsed && rawText ? rawText : '');
+    const detail = sanitizeFailureText(rawDetail);
+    const suffix = detail ? ` (${detail})` : '';
+    if (response.status === 402) {
+      return new AdaptJobError(
+        'INSUFFICIENT_BALANCE',
+        `Insufficient workspace credits for adaptation analysis${suffix}. / 账户余额不足，无法执行短剧改编分析。`,
+        402,
+      );
+    }
+    if (response.status === 401 || response.status === 403) {
+      return new AdaptJobError(
+        'MODEL_ACCESS_DENIED',
+        `Workspace is not authorized for the adaptation model${suffix}. / 当前账号无权调用短剧改编模型。`,
+        response.status,
+      );
+    }
+    if (response.status === 404) {
+      const modelLabel = modelHint ? ` "${sanitizeFailureText(modelHint)}"` : '';
+      return new AdaptJobError(
+        'ADAPT_MODEL_UNAVAILABLE',
+        `Configured adaptation model${modelLabel} is unavailable${suffix}. / 当前配置的短剧改编模型不可用。`,
+        404,
+      );
+    }
+    if (response.status === 429) {
+      return new AdaptJobError(
+        'RATE_LIMITED',
+        `Adaptation model rate limit exceeded. Please retry shortly${suffix}. / 模型请求频率受限，请稍后重试。`,
+        429,
+      );
+    }
+    if (response.status >= 400 && response.status < 500) {
+      return new AdaptJobError(
+        'ADAPT_GENERATION_REJECTED',
+        `Adaptation request rejected (HTTP ${response.status})${suffix}. / 短剧改编请求被模型拒绝。`,
+        response.status,
+      );
+    }
+    return new AdaptJobError(
+      'ADAPT_UPSTREAM_UNAVAILABLE',
+      `Adaptation model service is temporarily unavailable (HTTP ${response.status}). / 改编分析模型服务暂时不可用，请稍后重试。`,
+      503,
+    );
+  }
+  async function call(actor: WorkspaceActor, ticket: Ticket, path: string, data?: object, modelHint?: string) {
     const link = path.startsWith('/v1/');
     const base = new URL((link && env.AMR_LINK_INTERNAL_URL) || env.AMR_API_INTERNAL_URL!);
     if (!['https:', 'http:'].includes(base.protocol) || base.href !== base.origin + '/') throw new Error('Invalid AMR origin');
-    const response = await request(new URL(path, base), {
-      method: data ? 'POST' : 'GET', redirect: 'error', body: JSON.stringify(data),
-      signal: AbortSignal.timeout(link ? 210000 : 15000),
-      headers: {
-        'x-internal-token': env.AMR_INTERNAL_TOKEN!, 'x-workspace-team-id': actor.workspaceId,
-        'x-workspace-member-id': actor.memberId, 'x-workspace-role': actor.role,
-        'Idempotency-Key': ticket.jobId, 'Content-Type': 'application/json',
-      },
-    });
+    let response: Response;
+    try {
+      response = await request(new URL(path, base), {
+        method: data ? 'POST' : 'GET', redirect: 'error', body: JSON.stringify(data),
+        signal: AbortSignal.timeout(link ? 210000 : 15000),
+        headers: {
+          'x-internal-token': env.AMR_INTERNAL_TOKEN!, 'x-workspace-team-id': actor.workspaceId,
+          'x-workspace-member-id': actor.memberId, 'x-workspace-role': actor.role,
+          'Idempotency-Key': ticket.jobId, 'Content-Type': 'application/json',
+        },
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? sanitizeFailureText(err.message) : '';
+      throw new AdaptJobError(
+        'ADAPT_UPSTREAM_UNAVAILABLE',
+        `Adaptation model request failed${reason ? ` (${reason})` : ''}. / 改编模型调用失败或超时，请稍后重试。`,
+        503,
+      );
+    }
     if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error('Adapt generation rejected');
+      throw await parseAdaptUpstreamError(response, modelHint);
     }
     return response.json();
   }
@@ -75,7 +171,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
             'recommendedKind is short-drama or comic-drama. Never include URLs. ' + instructions[ticket.kind] },
           { role: 'user', content },
         ],
-      });
+      }, model);
       return { ...z.record(z.string(), z.unknown()).parse(JSON.parse(result.choices[0].message.content)), modelUsed: model };
     },
     async cast(ticket, actor) {
@@ -117,13 +213,32 @@ export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, pr
     const sourceId = 'media-' + jobId;
     const task = await media.add('adapt_analyze', { kind: 'adapt_analyze', workspaceId, sourceId,
       blobSha256: ref?.sha, videoUrl: ref?.videoUrl }, { jobId, removeOnComplete: 100, removeOnFail: 100 });
-    const result = await task.waitUntilFinished(events, 960000);
+    let result: Awaited<ReturnType<typeof processMedia>>;
+    try {
+      result = await task.waitUntilFinished(events, 960000);
+    } catch (err) {
+      const reason = err instanceof Error ? sanitizeFailureText(err.message) : '';
+      throw new AdaptJobError(
+        'MEDIA_PROCESSING_FAILED',
+        `Video frame extraction failed${reason ? ` (${reason})` : ''}. / 视频抽帧与媒体预处理失败或超时，请稍后重试。`,
+      );
+    }
     if (result.workspaceId !== workspaceId || result.sourceId !== sourceId) throw new Error('Media scope mismatch');
     return result.outputs;
   }, request);
   const worker = new Worker<Ticket>(name, async job => {
     // Never re-submit a paid request after losing the worker lock.
-    if (job.attemptsStarted > 1) return failed(db, job.data);
+    if (job.attemptsStarted > 1) {
+      await failed(
+        db,
+        job.data,
+        new AdaptJobError(
+          'JOB_INTERRUPTED',
+          'Adaptation job was interrupted before completion. Please retry. / 短剧改编任务执行中断，请重试。',
+        ),
+      );
+      return;
+    }
     return execute(db, job.data, handlers);
   }, { connection, prefix, concurrency: 4 });
   const unavailable = () => console.error('Adapt queue unavailable');

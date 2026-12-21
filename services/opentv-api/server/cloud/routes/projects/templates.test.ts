@@ -3,6 +3,10 @@ import test from 'node:test';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { Hono } from 'hono';
 import type { Pool } from 'pg';
+import {
+  DEFAULT_PRISM_OPENTV_RESOURCE_ID,
+  OPENTV_PRISM_PAGE_ID,
+} from '../../../../../../packages/opentv-shared/prism-templates.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import type { Storage } from '../../storage/index.ts';
 import { stores } from '../assets/media.ts';
@@ -231,4 +235,88 @@ test('POST /projects/import extracts a frozen .opentv.zip archive, uploads asset
     body: new Uint8Array(archive),
   });
   assert.equal(noStoreRes.status, 503);
+});
+
+test('GET /projects/templates merges built-in 4 workflow templates with Prism templates without duplicates and fails open offline', async () => {
+  const { db, insertedCanvases } = makeFakeDb();
+  const prismPayload = {
+    resourceId: DEFAULT_PRISM_OPENTV_RESOURCE_ID,
+    environment: 'prod',
+    channel: 'default',
+    publicationId: 'pub-test-1',
+    defaultLocale: 'zh-CN',
+    content: {
+      'zh-CN': {
+        pageId: OPENTV_PRISM_PAGE_ID,
+        templates: [
+          {
+            id: 'tpl-short-drama-9x16',
+            name: 'Duplicate Builtin From Prism',
+            summary: 'Duplicate stub',
+            category: 'short-drama',
+            aspectRatio: '9:16',
+          },
+          {
+            id: 'prism-community-1',
+            name: 'Community Sci-Fi Opening',
+            summary: 'Community sci-fi workflow',
+            category: 'commercial',
+            aspectRatio: '16:9',
+          },
+        ],
+      },
+    },
+  };
+
+  const fakeFetch: typeof fetch = async () =>
+    new Response(JSON.stringify(prismPayload), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+
+  const app = new Hono<CloudEnv>();
+  app.use('*', async (c, next) => {
+    c.set('actor', { appUserId: 'u1', workspaceId: 'ws-1', memberId: 'm1', role: 'owner', writable: true });
+    await next();
+  });
+  app.route('/projects', templates(db, fakeFetch));
+
+  const res = await app.request('http://opentv.test/projects/templates?locale=zh-CN');
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { templates: Array<{ id: string; name: string; source?: string; nodes?: unknown[] }> };
+  const ids = body.templates.map(t => t.id);
+  assert.equal(new Set(ids).size, ids.length, 'template IDs must be deduplicated');
+  assert.ok(ids.includes('tpl-short-drama-9x16'));
+  assert.ok(ids.includes('tpl-comic-changan-16x9'));
+  assert.ok(ids.includes('tpl-digital-human-lipsync'));
+  assert.ok(ids.includes('tpl-ab-compare-h3-happywan'));
+  assert.ok(ids.includes('prism-community-1'));
+  const shortDrama = body.templates.find(t => t.id === 'tpl-short-drama-9x16');
+  assert.equal(shortDrama?.source, 'builtin');
+  assert.ok((shortDrama?.nodes?.length ?? 0) >= 7, 'builtin template must not be overwritten by empty Prism stub');
+
+  // Instantiating a built-in workflow template creates project + canvas preserving aspectRatio and nodes
+  const instRes = await app.request('http://opentv.test/projects/from-template', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ templateId: 'tpl-short-drama-9x16', name: 'Neon Rain Cloud' }),
+  });
+  assert.equal(instRes.status, 201);
+  assert.equal(insertedCanvases.length, 1);
+  const persistedGraph = insertedCanvases[0].graph as { aspectRatio?: string; templateId?: string; nodes?: unknown[] };
+  assert.equal(persistedGraph.aspectRatio, '9:16');
+  assert.equal(persistedGraph.templateId, 'tpl-short-drama-9x16');
+  assert.ok((persistedGraph.nodes?.length ?? 0) >= 7);
+
+  // Offline Prism catalog fails open to the 4 built-in templates
+  const offlineApp = new Hono<CloudEnv>();
+  offlineApp.use('*', async (c, next) => {
+    c.set('actor', { appUserId: 'u1', workspaceId: 'ws-1', memberId: 'm1', role: 'owner', writable: true });
+    await next();
+  });
+  offlineApp.route('/projects', templates(db, async () => new Response('down', { status: 503 })));
+  const offlineRes = await offlineApp.request('http://opentv.test/projects/templates');
+  assert.equal(offlineRes.status, 200);
+  const offlineBody = (await offlineRes.json()) as { templates: Array<{ id: string }> };
+  assert.equal(offlineBody.templates.length, 4);
 });

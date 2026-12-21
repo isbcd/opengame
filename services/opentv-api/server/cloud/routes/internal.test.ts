@@ -8,7 +8,12 @@ import {
 } from '../../../../../packages/opentv-contracts/index.ts';
 import { createBlankStory } from '../../../../../packages/opentv-shared/interactive-templates.ts';
 import { defaultEstimateNodeCredits, internalSuperAgentRoutes } from './internal.ts';
-import { fingerprint as pilotQuoteFingerprint, signQuoteCard } from '../pilot/quotes.ts';
+import {
+  canonicalQuoteNodeScope,
+  fingerprint as pilotQuoteFingerprint,
+  signQuoteCard,
+} from '../pilot/quotes.ts';
+import { media as pilotMedia } from '../pilot/media.ts';
 import { pilot as openTvPilotRouter } from '../pilot/index.ts';
 import { storySchema } from './interactive/schema.ts';
 import type { Transport } from '../workers/gen/queue.ts';
@@ -423,8 +428,8 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     });
     assert.equal(blockedCreate.status, 422);
 
-    // 3. Quote preview matches pilot/quotes.ts HMAC & rejects unsupported divergent nodeIds subsets
-    const subsetRes = await app.request('/projects/p1/quotes/preview', {
+    // 3. Quote preview matches pilot/quotes.ts HMAC, rejects unpriced nodes in subsets with actionable details, and rejects subset: syntax in external nodeId
+    const subsetMissingModelRes = await app.request('/projects/p1/quotes/preview', {
       method: 'POST',
       headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -437,8 +442,31 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
         nodeIds: ['shot-1', 'script-1'],
       }),
     });
-    assert.equal(subsetRes.status, 400);
-    assert.equal(((await subsetRes.json()) as { error?: string }).error, 'SUBSET_QUOTE_UNSUPPORTED');
+    assert.equal(subsetMissingModelRes.status, 400);
+    const subsetMissingBody = (await subsetMissingModelRes.json()) as {
+      error?: string;
+      message?: string;
+      unpricedNodeIds?: string[];
+    };
+    assert.equal(subsetMissingBody.error, 'INVALID_BATCH');
+    assert.match(subsetMissingBody.message ?? '', /script-1/);
+    assert.deepEqual(subsetMissingBody.unpricedNodeIds, ['script-1']);
+
+    const forgedSubsetNodeIdRes = await app.request('/projects/p1/quotes/preview', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b1',
+        nodeId: 'subset:shot-1,shot-2',
+      }),
+    });
+    assert.equal(forgedSubsetNodeIdRes.status, 400);
+    assert.equal(((await forgedSubsetNodeIdRes.json()) as { error?: string }).error, 'invalid_input');
 
     const preview = await app.request('/projects/p1/quotes/preview', {
       method: 'POST',
@@ -1078,5 +1106,438 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(createdStory.nodes[1].ending?.title, '救援抵达');
     assert.equal(createdStory.nodes[2].role, 'ending');
     assert.equal(createdStory.nodes[2].ending?.title, '坠入井道');
+  });
+
+  it('defaults omitted node types to text, supports subset quote lifecycle + retake scoping, surfaces AMR 4xx errors, updates aspectRatio, and serves/instantiates templates', async () => {
+    const token = 't'.repeat(32);
+    const threePricedGraph: TvCanvasGraphDocument = {
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'script-1', type: 'script', data: { label: 'Beat 1', prompt: 'Opening beat' } },
+        { id: 'shot-1', type: 'video', data: { label: 'Shot 1', prompt: 'Scene 1', durationSec: 5, model: 'happywan-i2v', estimatedCredits: 80 } },
+        { id: 'shot-2', type: 'video', data: { label: 'Shot 2', prompt: 'Scene 2', durationSec: 5, model: 'happywan-i2v', estimatedCredits: 20 } },
+        { id: 'shot-big', type: 'video', data: { label: 'Shot Big', prompt: 'Scene 3', durationSec: 5, model: 'happywan-i2v', estimatedCredits: 40 } },
+      ],
+      edges: [{ id: 'e-1', source: 'script-1', target: 'shot-1' }],
+    };
+    const threePricedGraphText = JSON.stringify(threePricedGraph);
+    let activeGraph: TvCanvasGraphDocument = threePricedGraph;
+    let activeGraphText = threePricedGraphText;
+    let revision = '1';
+    let confirmedScope: string | null = null;
+    let confirmedFp = '';
+    let confirmedBaseline = 0n;
+    let reservedCost = 0n;
+    const dispatchedJobs: Array<{ jobId: string; nodeId: string }> = [];
+    const savedStories = new Map<string, Record<string, unknown>>();
+    let lastCreatedCanvasGraph: Record<string, unknown> | undefined;
+    let updatedAspectRatio: string | undefined;
+
+    const mockClient = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('pg_advisory_xact_lock')) return { rows: [], rowCount: 0 };
+        if (sql.includes('FROM tv_internal_canvas_requests')) return { rows: [], rowCount: 0 };
+        if (sql.includes('INSERT INTO tv_internal_canvas_requests')) return { rows: [], rowCount: 1 };
+        if (sql.includes('INSERT INTO tv_projects')) {
+          return { rows: [{ id: 'p-tpl', title: String(params[3]), name: String(params[3]), createdAt: new Date() }], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO tv_canvases')) {
+          lastCreatedCanvasGraph = JSON.parse(String(params[3])) as Record<string, unknown>;
+          return { rows: [{ id: String(params[2]), revision: '1', graph: lastCreatedCanvasGraph }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT 1 FROM tv_canvases')) {
+          return { rows: [{ '?column?': 1 }], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO tv_interactive_stories')) {
+          savedStories.set(String(params[2]), params[3] as Record<string, unknown>);
+          return { rows: [{ story_id: String(params[2]) }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_projects SET title')) {
+          return { rows: [{ project_id: String(params[1]), title: String(params[2]) }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT project_id, title FROM tv_projects')) {
+          return { rows: [{ project_id: String(params[1]), title: 'Subset Drama' }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_canvases') && sql.includes('jsonb_set')) {
+          updatedAspectRatio = String(params[2]);
+          revision = String(Number(revision) + 1);
+          return { rows: [{ canvas_id: 'c1', revision }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT canvas_id, graph, node_positions, revision::text FROM tv_canvases')) {
+          return { rows: [{ canvas_id: 'c1', graph: activeGraph, node_positions: {}, revision }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_canvases SET graph = $5::jsonb')) {
+          activeGraph = JSON.parse(String(params[4])) as TvCanvasGraphDocument;
+          activeGraphText = JSON.stringify(activeGraph);
+          revision = String(Number(revision) + 1);
+          return { rows: [{ revision }], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_canvases') && sql.includes('FOR SHARE')) {
+          return { rows: [{ graph: activeGraph, graph_text: activeGraphText, revision }], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_quote_confirmations') && sql.includes('FOR UPDATE')) {
+          if (!confirmedFp) return { rows: [], rowCount: 0 };
+          return {
+            rows: [{
+              quote_id: String(params[2]),
+              node_id: confirmedScope,
+              input_fingerprint: confirmedFp,
+              baseline_cost: String(confirmedBaseline),
+              reserved_cost: String(reservedCost),
+              execution_id: confirmedFp,
+            }],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes('SELECT COALESCE(max(o.order_seq)')) {
+          return { rows: [{ seq: String(dispatchedJobs.length) }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT j.job_id')) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes('INSERT INTO tv_dag_runs')) {
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_quote_confirmations SET reserved_cost')) {
+          const cost = BigInt(String(params[4]));
+          if (cost <= 0n || cost > confirmedBaseline / 5n - reservedCost) return { rows: [], rowCount: 0 };
+          reservedCost += cost;
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO tv_jobs')) {
+          dispatchedJobs.push({ jobId: String(params[1]), nodeId: String(params[3]) });
+          return { rows: [], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      release() {},
+    };
+
+    const mockPool = {
+      connect: async () => mockClient,
+      query: async (sql: string, params: unknown[] = []) => {
+        if (sql.includes('FROM tv_canvases')) {
+          return { rows: [{ graph: activeGraph, graph_text: activeGraphText, revision }], rowCount: 1 };
+        }
+        return mockClient.query(sql, params);
+      },
+    } as unknown as Pool;
+
+    const offlineTemplateFetch: typeof fetch = async () => {
+      throw new Error('offline');
+    };
+    const app = internalSuperAgentRoutes(mockPool, token, {
+      estimateNodeCredits: defaultEstimateNodeCredits,
+      fetchTemplates: offlineTemplateFetch,
+    });
+
+    // 1. T1-01: Omitted node.type and data.nodeType falls back to canonical 'text' (or 'script' with scriptShots)
+    const missingTypeRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-missing-type',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        operations: [
+          { op: 'add_node', node: { id: 'untyped-note', data: { label: 'Loose Note', prompt: 'Hello' } } },
+        ],
+      }),
+    });
+    assert.equal(missingTypeRes.status, 200);
+    const missingTypeBody = (await missingTypeRes.json()) as {
+      graph: { nodes: Array<{ id: string; type?: string }> };
+    };
+    assert.equal(missingTypeBody.graph.nodes.find(n => n.id === 'untyped-note')?.type, 'text');
+
+    // Reset activeGraph to 3-priced-node fixture at revision 1 for subset quote lifecycle
+    activeGraph = threePricedGraph;
+    activeGraphText = threePricedGraphText;
+    revision = '1';
+
+    // 2. T1-04: Positive subset quote preview -> confirm -> produce, tamper 409, and subset retake in/out
+    const subsetScope = canonicalQuoteNodeScope(undefined, ['shot-2', 'shot-1'], ['shot-1', 'shot-2', 'shot-big']);
+    assert.equal(subsetScope, 'subset:shot-1,shot-2');
+    assert.equal(canonicalQuoteNodeScope(undefined, ['shot-1', 'shot-2', 'shot-big'], ['shot-1', 'shot-2', 'shot-big']), undefined);
+    assert.equal(canonicalQuoteNodeScope(undefined, ['shot-2'], ['shot-1', 'shot-2', 'shot-big']), 'shot-2');
+
+    const subsetPreviewRes = await app.request('/projects/p1/quotes/preview', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b-subset',
+        nodeIds: ['shot-2', 'shot-1'],
+      }),
+    });
+    assert.equal(subsetPreviewRes.status, 200);
+    const subsetCard = (await subsetPreviewRes.json()) as {
+      quoteId: string;
+      inputFingerprint: string;
+      baselineCost: string;
+      retakeCap: string;
+      nodeId?: string;
+      pricedNodeIds: string[];
+    };
+    assert.equal(subsetCard.nodeId, 'subset:shot-1,shot-2');
+    assert.equal(subsetCard.baselineCost, '100');
+    assert.equal(subsetCard.retakeCap, '20');
+    assert.deepEqual(subsetCard.pricedNodeIds, ['shot-1', 'shot-2']);
+    const expectedSubsetFp = pilotQuoteFingerprint(
+      'p1',
+      { canvasId: 'c1', expectedRevision: '1', batchId: 'b-subset', nodeId: 'subset:shot-1,shot-2' },
+      threePricedGraphText,
+    );
+    assert.equal(subsetCard.inputFingerprint, expectedSubsetFp);
+    const expectedSubsetSig = signQuoteCard(
+      token,
+      { workspaceId: 'ws-1', memberId: 'm-1' },
+      expectedSubsetFp,
+      new Map([['shot-1', 80n], ['shot-2', 20n]]),
+    );
+    assert.equal(subsetCard.quoteId, expectedSubsetFp + expectedSubsetSig);
+
+    // Simulate human confirmation persisting subset scope in tv_quote_confirmations
+    confirmedScope = 'subset:shot-1,shot-2';
+    confirmedFp = subsetCard.inputFingerprint;
+    confirmedBaseline = 100n;
+
+    // Tampered subset on produce -> 409 QUOTE_FINGERPRINT_MISMATCH, 0 jobs
+    const tamperedSubsetRes = await app.request('/projects/p1/produce', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-tamper-1',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b-subset',
+        quoteId: subsetCard.quoteId,
+        nodeIds: ['shot-1', 'shot-big'],
+      }),
+    });
+    assert.equal(tamperedSubsetRes.status, 409);
+    assert.equal(((await tamperedSubsetRes.json()) as { error?: string }).error, 'QUOTE_FINGERPRINT_MISMATCH');
+    assert.equal(dispatchedJobs.length, 0);
+
+    // Tampered full batch on subset quote -> 409 QUOTE_FINGERPRINT_MISMATCH, 0 jobs
+    const tamperedFullRes = await app.request('/projects/p1/produce', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-tamper-full',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b-subset',
+        quoteId: subsetCard.quoteId,
+        nodeIds: ['shot-1', 'shot-2', 'shot-big'],
+      }),
+    });
+    assert.equal(tamperedFullRes.status, 409);
+    assert.equal(dispatchedJobs.length, 0);
+
+    // Matching subset produce -> 202, dispatches ONLY shot-1 and shot-2
+    const okSubsetProduce = await app.request('/projects/p1/produce', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-subset-ok',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b-subset',
+        quoteId: subsetCard.quoteId,
+        nodeIds: ['shot-2', 'shot-1'],
+      }),
+    });
+    assert.equal(okSubsetProduce.status, 202);
+    assert.deepEqual(
+      dispatchedJobs.map(j => j.nodeId),
+      ['shot-1', 'shot-2'],
+    );
+
+    // Retake outside confirmed subset -> 400 INVALID_RETAKE, 0 new jobs
+    const outOfSubsetRetake = await app.request('/projects/p1/produce', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-retake-out',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b-subset',
+        quoteId: subsetCard.quoteId,
+        stage: 'retake',
+        targetNodeId: 'shot-big',
+      }),
+    });
+    assert.equal(outOfSubsetRetake.status, 400);
+    assert.equal(dispatchedJobs.length, 2);
+
+    // Retake inside confirmed subset within 20% cap -> 202, 1 new job for shot-2
+    const inSubsetRetake = await app.request('/projects/p1/produce', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-retake-in',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b-subset',
+        quoteId: subsetCard.quoteId,
+        stage: 'retake',
+        targetNodeId: 'shot-2',
+      }),
+    });
+    assert.equal(inSubsetRetake.status, 202);
+    assert.equal(dispatchedJobs.length, 3);
+    assert.equal(dispatchedJobs[2].nodeId, 'shot-2');
+
+    // 3. T1-04: AMR 4xx error passthrough on quotes/preview (e.g. 402 insufficient balance)
+    const amr402Pricing = pilotMedia(
+      { AMR_API_INTERNAL_URL: 'https://amr.internal.test', AMR_INTERNAL_TOKEN: 'secret-token' },
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'insufficient_balance',
+              message: 'Workspace balance is $0.00 at https://secret.internal/pay with Bearer topsecret',
+            },
+          }),
+          { status: 402, headers: { 'content-type': 'application/json' } },
+        ),
+    );
+    const appWithAmr402 = internalSuperAgentRoutes(mockPool, token, {
+      estimateNodeCredits: async (node, actor) =>
+        amr402Pricing.estimate(
+          { workspaceId: actor.workspaceId, memberId: actor.memberId, role: actor.role, appUserId: actor.memberId, writable: true },
+          node.data,
+        ),
+      fetchTemplates: offlineTemplateFetch,
+    });
+    const amr402Res = await appWithAmr402.request('/projects/p1/quotes/preview', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b-402',
+        nodeId: 'shot-1',
+      }),
+    });
+    assert.equal(amr402Res.status, 402);
+    const amr402Body = (await amr402Res.json()) as { error?: string; code?: string; message?: string };
+    assert.equal(amr402Body.code, 'INSUFFICIENT_BALANCE');
+    assert.match(amr402Body.message ?? '', /\$0\.00/);
+    assert.doesNotMatch(amr402Body.message ?? '', /secret\.internal|topsecret/);
+
+    // 4. T1-05: PATCH /projects/:projectId updates aspectRatio
+    const patchAspectRes = await app.request('/projects/p1', {
+      method: 'PATCH',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', aspectRatio: '16:9' }),
+    });
+    assert.equal(patchAspectRes.status, 200);
+    const patchAspectBody = (await patchAspectRes.json()) as { aspectRatio?: string; name?: string };
+    assert.equal(patchAspectBody.aspectRatio, '16:9');
+    assert.equal(updatedAspectRatio, '16:9');
+
+    const badAspectPatch = await app.request('/projects/p1', {
+      method: 'PATCH',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', aspectRatio: '4:3' }),
+    });
+    assert.equal(badAspectPatch.status, 400);
+
+    // 5. T1-07: GET /templates returns merged builtin workflow + interactive templates and filters by query
+    const allTemplatesRes = await app.request('/templates?workspaceId=ws-1&locale=zh-CN', {
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token },
+    });
+    assert.equal(allTemplatesRes.status, 200);
+    const allTemplates = ((await allTemplatesRes.json()) as {
+      templates: Array<{ id: string; name: string; kind: 'workflow' | 'interactive'; aspectRatio?: string; nodeCount?: number }>;
+    }).templates;
+    assert.ok(allTemplates.some(t => t.id === 'tpl-short-drama-9x16' && t.kind === 'workflow'));
+    assert.ok(allTemplates.some(t => t.id === 'tpl-comic-changan-16x9' && t.kind === 'workflow'));
+    assert.ok(allTemplates.some(t => t.id === 'palace-reborn-vertical' && t.kind === 'interactive'));
+
+    const changanRes = await app.request(`/templates?workspaceId=ws-1&query=${encodeURIComponent('赛博长安')}`, {
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token },
+    });
+    assert.equal(changanRes.status, 200);
+    const changanList = ((await changanRes.json()) as { templates: Array<{ id: string }> }).templates;
+    assert.ok(changanList.some(t => t.id === 'tpl-comic-changan-16x9'));
+
+    const palaceRes = await app.request(`/templates?workspaceId=ws-1&query=${encodeURIComponent('金銮惊变')}`, {
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token },
+    });
+    assert.equal(palaceRes.status, 200);
+    const palaceList = ((await palaceRes.json()) as { templates: Array<{ id: string; kind: string }> }).templates;
+    assert.ok(palaceList.some(t => t.id === 'palace-reborn-vertical' && t.kind === 'interactive'));
+
+    // 6. T1-07: POST /canvases instantiates workflow template and interactive template via templateId
+    const wfCreateRes = await app.request('/canvases', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-tpl-wf',
+        workspaceId: 'ws-1',
+        name: 'Cyber ChangAn Project',
+        templateId: 'tpl-comic-changan-16x9',
+      }),
+    });
+    assert.equal(wfCreateRes.status, 201);
+    assert.equal(lastCreatedCanvasGraph?.aspectRatio, '16:9');
+    assert.equal(lastCreatedCanvasGraph?.templateId, 'tpl-comic-changan-16x9');
+    assert.ok(Array.isArray(lastCreatedCanvasGraph?.nodes) && (lastCreatedCanvasGraph?.nodes as unknown[]).length >= 8);
+
+    const interactiveCreateRes = await app.request('/canvases', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-tpl-interactive',
+        workspaceId: 'ws-1',
+        name: 'Palace Reborn Story',
+        templateId: 'palace-reborn-vertical',
+      }),
+    });
+    assert.equal(interactiveCreateRes.status, 201);
+    const interactiveCreated = (await interactiveCreateRes.json()) as { storyId?: string; templateId?: string };
+    assert.equal(interactiveCreated.templateId, 'palace-reborn-vertical');
+    assert.ok(interactiveCreated.storyId && savedStories.has(interactiveCreated.storyId));
+
+    const missingTplRes = await app.request('/canvases', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-tpl-missing',
+        workspaceId: 'ws-1',
+        name: 'Unknown',
+        templateId: 'tpl-does-not-exist',
+      }),
+    });
+    assert.equal(missingTplRes.status, 404);
+    assert.equal(((await missingTplRes.json()) as { error?: string }).error, 'TEMPLATE_NOT_FOUND');
   });
 });

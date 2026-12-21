@@ -6,28 +6,155 @@ import { digest, type Amr } from '../auth/amr.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
 import { graphSchema, type Media } from './media.ts';
 
-export const batch = z.strictObject({ canvasId: id, expectedRevision: revision, batchId: id, nodeId: id.optional() });
+export const SUBSET_SCOPE_PREFIX = 'subset:';
+
+export const batch = z.strictObject({
+  canvasId: id,
+  expectedRevision: revision,
+  batchId: id,
+  nodeId: id.optional(),
+  nodeIds: z.array(id).max(100).optional(),
+});
 type Batch = z.infer<typeof batch>;
 const retake = batch.extend({ requestId: id, targetNodeId: id });
 const quotePath = '/projects/:project/quote-confirmations';
+
+export function hasPricedModel(node: { data?: Record<string, unknown> }): boolean {
+  return typeof node.data?.model === 'string' && node.data.model.trim().length > 0;
+}
+
+/**
+ * Canonical internal quote scope encoding shared byte-for-byte between quote preview,
+ * human confirmation, and paid execution:
+ * - Full canvas batch (or omitted scope): `undefined` (serialized as `null` in fingerprint tuple)
+ * - Single node: raw `nodeId`
+ * - Proper multi-node subset (`2 <= k < full`): `"subset:" + sortedUnique.join(",")`
+ */
+export function canonicalQuoteNodeScope(
+  nodeId: string | undefined,
+  nodeIds: readonly string[] | undefined,
+  allPricedIds: ReadonlySet<string> | readonly string[],
+): string | undefined {
+  const trimmedNodeId = typeof nodeId === 'string' && nodeId.trim() ? nodeId.trim() : undefined;
+  const uniqueIds = nodeIds?.length
+    ? [...new Set(nodeIds.map((value) => value.trim()).filter(Boolean))].sort()
+    : [];
+  if (trimmedNodeId && uniqueIds.length > 0) {
+    if (uniqueIds.length !== 1 || uniqueIds[0] !== trimmedNodeId) {
+      throw new Denied(400, 'INVALID_BATCH', {
+        detail: 'INVALID_BATCH: nodeId and nodeIds cannot specify conflicting node scopes.',
+      });
+    }
+    return trimmedNodeId;
+  }
+  if (trimmedNodeId) return trimmedNodeId;
+  if (uniqueIds.length === 0) return undefined;
+  if (uniqueIds.length === 1) return uniqueIds[0];
+  const pricedSet = allPricedIds instanceof Set ? allPricedIds : new Set(allPricedIds);
+  const matchesFullBatch =
+    pricedSet.size > 0 && uniqueIds.length === pricedSet.size && uniqueIds.every((item) => pricedSet.has(item));
+  if (matchesFullBatch) return undefined;
+  return `${SUBSET_SCOPE_PREFIX}${uniqueIds.join(',')}`;
+}
+
+export function parseQuoteNodeScope(scope: string | null | undefined): string[] | undefined {
+  if (!scope) return undefined;
+  if (scope.startsWith(SUBSET_SCOPE_PREFIX)) {
+    const ids = scope
+      .slice(SUBSET_SCOPE_PREFIX.length)
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean);
+    return ids.length ? [...new Set(ids)].sort() : [];
+  }
+  return [scope];
+}
+
+export function isNodeInQuoteScope(scope: string | null | undefined, targetNodeId: string): boolean {
+  const ids = parseQuoteNodeScope(scope);
+  if (!ids) return true;
+  return ids.includes(targetNodeId);
+}
 
 // The deployed ledger has no separate batch, fingerprint or run columns.
 // The quote key commits to the exact graph version, batch and priced node set.
 // A batch's run ID excludes price and member so a second card cannot
 // mint a new budget for the same inputs after a price or membership change.
-export function fingerprint(project: string, input: Batch, graphText: string) {
+export function fingerprint(
+  project: string,
+  input: Pick<Batch, 'canvasId' | 'expectedRevision' | 'batchId'> & { nodeId?: string },
+  graphText: string,
+) {
   return digest(
-    JSON.stringify([project, input.canvasId, input.expectedRevision, input.batchId, input.nodeId, graphText]),
+    JSON.stringify([project, input.canvasId, input.expectedRevision, input.batchId, input.nodeId ?? null, graphText]),
   );
 }
 
 export function selectQuotedNodes<T extends { id: string; data: Record<string, unknown> }>(
   nodes: readonly T[],
-  nodeId?: string,
+  nodeScope?: string,
 ): T[] {
-  const selected = nodes.filter((n) => (nodeId ? n.id === nodeId : Boolean(n.data?.model)));
+  const scopedIds = parseQuoteNodeScope(nodeScope);
+  if (scopedIds) {
+    if (!scopedIds.length || scopedIds.length > 100) {
+      throw new Denied(400, 'INVALID_BATCH', {
+        detail: 'INVALID_BATCH: Requested node subset is empty or exceeds the 100-node batch limit.',
+      });
+    }
+    const byId = new Map<string, T>();
+    for (const item of nodes) {
+      if (byId.has(item.id)) {
+        throw new Denied(400, 'INVALID_BATCH', {
+          detail: `INVALID_BATCH: Duplicate node ID "${item.id}" found on canvas.`,
+        });
+      }
+      byId.set(item.id, item);
+    }
+    const missingNodeIds: string[] = [];
+    const unpricedNodeIds: string[] = [];
+    const targetSet = new Set(scopedIds);
+    for (const requestedId of scopedIds) {
+      const found = byId.get(requestedId);
+      if (!found) {
+        missingNodeIds.push(requestedId);
+      } else if (!hasPricedModel(found)) {
+        unpricedNodeIds.push(requestedId);
+      }
+    }
+    if (missingNodeIds.length > 0 || unpricedNodeIds.length > 0) {
+      const reasons: string[] = [];
+      if (missingNodeIds.length > 0) {
+        reasons.push(`node(s) not found on canvas: ${missingNodeIds.join(', ')}`);
+      }
+      if (unpricedNodeIds.length > 0) {
+        reasons.push(
+          `node(s) missing data.model: ${unpricedNodeIds.join(', ')} (configure a supported model ID such as "nano-banana-3" or "happywan-i2v")`,
+        );
+      }
+      throw new Denied(400, 'INVALID_BATCH', {
+        detail: `INVALID_BATCH: ${reasons.join('; ')}.`,
+        ...(missingNodeIds.length ? { missingNodeIds } : {}),
+        ...(unpricedNodeIds.length ? { unpricedNodeIds } : {}),
+      });
+    }
+    return nodes.filter((n) => targetSet.has(n.id));
+  }
+
+  const selected = nodes.filter((n) => hasPricedModel(n));
   if (!selected.length || selected.length > 100 || new Set(selected.map((n) => n.id)).size !== selected.length) {
-    throw new Denied(400, 'INVALID_BATCH');
+    const unpricedNodeIds = nodes.filter((n) => !hasPricedModel(n)).map((n) => n.id);
+    const detail =
+      nodes.length === 0
+        ? 'INVALID_BATCH: Canvas has no nodes. Author priced image/video/audio nodes with data.model first.'
+        : selected.length === 0
+          ? `INVALID_BATCH: No priced nodes have data.model configured (unpriced nodes: ${unpricedNodeIds.slice(0, 12).join(', ')}). Configure data.model on each image/video/audio node first.`
+          : selected.length > 100
+            ? `INVALID_BATCH: Canvas has ${selected.length} priced nodes, exceeding the maximum batch size of 100.`
+            : 'INVALID_BATCH: Duplicate node IDs found in canvas batch.';
+    throw new Denied(400, 'INVALID_BATCH', {
+      detail,
+      ...(selected.length === 0 && unpricedNodeIds.length ? { unpricedNodeIds } : {}),
+    });
   }
   return selected;
 }
@@ -61,7 +188,9 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
   );
   if (!canvas || canvas.revision !== input.expectedRevision) throw new Denied(409, 'REVISION_CONFLICT');
   const { nodes } = graphSchema.parse(JSON.parse(canvas.graph));
-  const selected = selectQuotedNodes(nodes, input.nodeId);
+  const allPricedIds = new Set(nodes.filter(hasPricedModel).map((n) => n.id));
+  const nodeScope = canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
+  const selected = selectQuotedNodes(nodes, nodeScope);
   const costs = new Map<string, bigint>();
   let baseline = 0n;
   for (const item of selected) {
@@ -69,16 +198,31 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
     costs.set(item.id, cost);
     baseline += cost;
   }
-  const inputFingerprint = fingerprint(project, input, canvas.graph);
+  const inputFingerprint = fingerprint(
+    project,
+    {
+      canvasId: input.canvasId,
+      expectedRevision: input.expectedRevision,
+      batchId: input.batchId,
+      ...(nodeScope ? { nodeId: nodeScope } : {}),
+    },
+    canvas.graph,
+  );
   const signature = signQuoteCard(secret, actor, inputFingerprint, costs);
+  const scopedIds = parseQuoteNodeScope(nodeScope);
   const card = {
     quoteId: inputFingerprint + signature,
     inputFingerprint,
     baselineCost: String(baseline),
     retakeCap: String(baseline / 5n),
-    ...input,
+    canvasId: input.canvasId,
+    expectedRevision: input.expectedRevision,
+    batchId: input.batchId,
+    ...(nodeScope ? { nodeId: nodeScope } : {}),
+    ...(scopedIds && scopedIds.length > 1 ? { nodeIds: scopedIds } : {}),
+    pricedNodeIds: [...costs.keys()],
   };
-  return { card, costs, graphText: canvas.graph as string };
+  return { card, costs, graphText: canvas.graph as string, nodeScope };
 }
 
 async function queue(
@@ -120,7 +264,7 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string) {
       const body = await c.req.json();
       const order = action === 'retakes' ? retake.parse(body) : undefined;
       const input = order ?? batch.parse(body);
-      const { card, costs, graphText } = await price(db, media, secret, actor, project, input);
+      const { card, costs, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
       if (!sameSecret(quote, card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
       const { workspaceId, memberId } = actor;
       const session = await db.query(
@@ -167,7 +311,7 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string) {
           `INSERT INTO tv_quote_confirmations
           (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id)
           VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
-          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, input.nodeId ?? null],
+          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, nodeScope ?? null],
         );
         const confirmed = await client.query(
           `SELECT 1 FROM tv_quote_confirmations WHERE workspace_id=$1

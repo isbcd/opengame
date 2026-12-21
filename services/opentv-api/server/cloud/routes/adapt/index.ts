@@ -53,9 +53,9 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process))
   async function submit(c: Context<CloudEnv>, ticket: Ticket) {
     try {
       await enqueue(ticket);
-    } catch {
-      await failed(db, ticket);
-      return c.json({ error: 'queue_unavailable' }, 503);
+    } catch (error) {
+      const failure = await failed(db, ticket, error);
+      return c.json({ error: failure.message, errorCode: failure.code, message: failure.message }, 503);
     }
     return accepted(c, ticket);
   }
