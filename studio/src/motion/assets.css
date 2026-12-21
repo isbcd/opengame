@@ -226,29 +226,6 @@
 .om-asset-composer[data-form-surface="subtle"] .om-asset-direct-scroll {
   scroll-padding-block-end: calc(var(--motion-control) + var(--motion-space-12));
 }
-.om-media-submit {
-  position: sticky;
-  inset-block-end: 0;
-  z-index: 1;
-  flex: none;
-  margin-block-start: auto;
-  padding-block-start: var(--motion-space-8);
-  padding-block-end: var(--motion-space-4);
-  background: var(--motion-bg);
-}
-.om-video-sidebar-submit {
-  position: static;
-  margin-block-start: 0;
-  padding-block-start: var(--motion-space-10);
-  padding-block-end: 0;
-  background: transparent;
-}
-/* Keep the shared Button's disabled state on the matching Studio inset surface. */
-:root[data-motion-ui][data-motion-studio] .om-video-sidebar-submit .hf-od-primary:disabled {
-  background-color: revert-layer;
-  color: revert-layer;
-  opacity: revert-layer;
-}
 .om-asset-references .om-badge { max-width: 100%; }
 .om-asset-references .om-badge > span { overflow: hidden; text-overflow: ellipsis; }
 .om-creation-agent-intro { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--motion-space-12); flex: 1; text-align: center; padding-block: var(--motion-space-12); }

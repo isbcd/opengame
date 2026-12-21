@@ -119,13 +119,10 @@ import {
   processMediaIngestJob,
   safePublicHttpsFetchToFile,
 } from '../../src/workers/media-ingest.ts';
+import { createFakeDb, InMemoryStorage, JID_A, PID_A, UID_A, WID_A } from './worker-media-fixtures.ts';
 
 const execFileAsync = promisify(execFile);
 
-const WID_A = '11111111-1111-4111-8111-111111111111';
-const PID_A = '22222222-2222-4222-8222-222222222222';
-const UID_A = '33333333-3333-4333-8333-333333333333';
-const JID_A = '44444444-4444-4444-8444-444444444444';
 const JID_B = '55555555-5555-4555-8555-555555555555';
 const SHA_A = 'a'.repeat(64);
 
@@ -165,185 +162,6 @@ async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   const gamaChunk = makePngChunk('gAMA', gamaData);
   const insertOffset = 8 + 25;
   return Buffer.concat([basePng.subarray(0, insertOffset), gamaChunk, basePng.subarray(insertOffset)]);
-}
-
-class InMemoryStorage implements StoragePort {
-  readonly objects = new Map<string, { bytes: Buffer; contentType: string }>();
-  readonly trace: string[] = [];
-  failDeleteKey?: string;
-  copyObject?: (sourceKey: string, destinationKey: string, contentType?: string) => Promise<void>;
-
-  async putObject(
-    key: string,
-    body: Buffer | Uint8Array | Readable | string,
-    contentType: string,
-  ): Promise<void> {
-    this.trace.push(`put:${key}`);
-    const bytes = Buffer.isBuffer(body)
-      ? Buffer.from(body)
-      : body instanceof Uint8Array
-        ? Buffer.from(body)
-        : typeof body === 'string'
-          ? Buffer.from(body, 'utf8')
-          : await (async () => {
-              const chunks: Buffer[] = [];
-              for await (const chunk of body) {
-                chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
-              }
-              return Buffer.concat(chunks);
-            })();
-    this.objects.set(key, { bytes, contentType });
-  }
-
-  async putBlobIfAbsent(key: string, body: Buffer, contentType: string): Promise<{ uploaded: boolean }> {
-    this.trace.push(`putBlobIfAbsent:${key}`);
-    if (this.objects.has(key)) return { uploaded: false };
-    this.objects.set(key, { bytes: Buffer.from(body), contentType });
-    return { uploaded: true };
-  }
-
-  async getObjectBuffer(key: string): Promise<Buffer> {
-    const item = this.objects.get(key);
-    if (!item) throw new Error(`NoSuchKey: ${key}`);
-    return Buffer.from(item.bytes);
-  }
-
-  async getObjectStream(key: string) {
-    const item = this.objects.get(key);
-    if (!item) throw new Error(`NoSuchKey: ${key}`);
-    return {
-      stream: Readable.from([Buffer.from(item.bytes)]),
-      contentLength: item.bytes.byteLength,
-      contentType: item.contentType,
-    };
-  }
-
-  async headObject(key: string) {
-    const item = this.objects.get(key);
-    if (!item) return null;
-    return { contentLength: item.bytes.byteLength, contentType: item.contentType };
-  }
-
-  async deleteObject(key: string): Promise<void> {
-    this.trace.push(`deleteObject:${key}`);
-    if (this.failDeleteKey === key) {
-      throw new Error(`Simulated S3 delete error for ${key}`);
-    }
-    this.objects.delete(key);
-  }
-
-  async deletePrefix(prefix: string): Promise<number> {
-    this.trace.push(`deletePrefix:${prefix}`);
-    let count = 0;
-    for (const key of [...this.objects.keys()]) {
-      if (key.startsWith(prefix)) {
-        this.objects.delete(key);
-        count += 1;
-      }
-    }
-    return count;
-  }
-
-  async presignPut(key: string): Promise<string> {
-    return `https://s3.test/${key}`;
-  }
-
-  async presignGet(key: string): Promise<string> {
-    return `https://s3.test/${key}`;
-  }
-
-  async ensureBucketAndCors(): Promise<void> {}
-}
-
-function createFakeDb(options: {
-  selectQueue?: unknown[][];
-  onUpdate?: (table: unknown, values: unknown) => unknown[];
-  onInsert?: (table: unknown, values: unknown) => unknown[];
-  trace?: string[];
-}) {
-  const queue = [...(options.selectQueue ?? [])];
-  const trace = options.trace ?? [];
-  const makeSelect = () => {
-    let rows: unknown[] | null = null;
-    const resolve = () => {
-      if (rows === null) rows = queue.shift() ?? [];
-      return Promise.resolve(rows);
-    };
-    const chain: Record<string, unknown> = {
-      from() {
-        return chain;
-      },
-      innerJoin() {
-        return chain;
-      },
-      leftJoin() {
-        return chain;
-      },
-      where() {
-        return chain;
-      },
-      orderBy() {
-        return chain;
-      },
-      limit() {
-        return chain;
-      },
-      for() {
-        return chain;
-      },
-      then(ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) {
-        return resolve().then(ok, err);
-      },
-    };
-    return chain;
-  };
-
-  const exec: Record<string, unknown> = {
-    select: () => makeSelect(),
-    execute: async () => {
-      trace.push('db:execute');
-      return [];
-    },
-    insert: (table: unknown) => ({
-      values(values: unknown) {
-        trace.push(`db:insert`);
-        const run = () => Promise.resolve(options.onInsert ? options.onInsert(table, values) : [values]);
-        const chain: Record<string, unknown> = {
-          onConflictDoUpdate: () => chain,
-          returning: () => run(),
-          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => run().then(ok, err),
-        };
-        return chain;
-      },
-    }),
-    update: (table: unknown) => ({
-      set(values: unknown) {
-        trace.push(`db:update`);
-        const run = () => Promise.resolve(options.onUpdate ? options.onUpdate(table, values) : [{ id: JID_A }]);
-        const chain: Record<string, unknown> = {
-          where: () => chain,
-          returning: () => run(),
-          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => run().then(ok, err),
-        };
-        return chain;
-      },
-    }),
-    delete: () => {
-      const chain: Record<string, unknown> = {
-        where: () => chain,
-        returning: () => Promise.resolve([]),
-        then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => Promise.resolve([]).then(ok, err),
-      };
-      return chain;
-    },
-    transaction: async <T>(fn: (tx: Database) => Promise<T>): Promise<T> => {
-      trace.push('db:tx:begin');
-      const res = await fn(exec as unknown as Database);
-      trace.push('db:tx:commit');
-      return res;
-    },
-  };
-  return exec as unknown as Database;
 }
 
 describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Reference CAS & /tmp cleanup', () => {
@@ -931,11 +749,8 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       };
 
       let capturedClaimToken = '';
-      const db = createFakeDb({
-        selectQueue: [
-          // Transaction fencing check: returns claimToken captured during claim update
-          [{ state: 'running', get claimToken() { return capturedClaimToken; } }],
-        ],
+      // Wait for claim token capture; prepend running-count check row.
+      const db = createFakeDb({ selectQueue: [[{ count: 0 }], [{ state: 'running', get claimToken() { return capturedClaimToken; } }]],
         onUpdate(table, values) {
           const v = values as Record<string, unknown>;
           if (table === jobs && typeof v.claimToken === 'string') {
@@ -1108,7 +923,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       ) => {
         let claimToken = '';
         const db = createFakeDb({
-          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          selectQueue: [[{ count: 0 }], [{ state: 'running', get claimToken() { return claimToken; } }]],
           onUpdate(table, values) {
             const v = values as Record<string, unknown>;
             if (table === jobs && typeof v.claimToken === 'string') {
@@ -2375,23 +2190,18 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       ) => {
         let claimToken = '';
         const failedUpdates: Array<Record<string, unknown>> = [];
+        const jobName = options.name ?? 'generate_media';
+        const jobPayload =
+          jobName === 'resume_generation'
+            ? { jobId, workspaceId: WID_A, remoteId: options.remoteId! }
+            : { jobId, workspaceId: WID_A };
         const db = createFakeDb({
-          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          selectQueue: [...(jobName === 'generate_media' && !options.remoteId ? [[{ count: 0 }]] : []), [{ state: 'running', get claimToken() { return claimToken; } }]],
           onUpdate(table, values) {
             const v = values as Record<string, unknown>;
             if (table === jobs && typeof v.claimToken === 'string') {
               claimToken = v.claimToken;
-              return [
-                {
-                  id: jobId,
-                  workspaceId: WID_A,
-                  projectId: null,
-                  state: 'running',
-                  claimToken,
-                  remoteId: options.remoteId ?? null,
-                  inputPayload,
-                },
-              ];
+              return [{ id: jobId, workspaceId: WID_A, projectId: null, state: 'running', claimToken, remoteId: options.remoteId ?? null, inputPayload }];
             }
             if (table === jobs && v.state === 'failed') {
               failedUpdates.push(v);
@@ -2399,11 +2209,6 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
             return [{ id: jobId }];
           },
         });
-        const jobName = options.name ?? 'generate_media';
-        const jobPayload =
-          jobName === 'resume_generation'
-            ? { jobId, workspaceId: WID_A, remoteId: options.remoteId! }
-            : { jobId, workspaceId: WID_A };
         const result = await processMediaGenerateJob(
           {
             db,

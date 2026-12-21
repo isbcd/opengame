@@ -224,7 +224,7 @@ describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
 });
 
 /**
- * Rollback for `0030_studio_products` (manual, after the application code that uses the table is rolled back):
+ * Rollback for `0031_studio_products` (manual, after the application code that uses the table is rolled back):
  * drop the table and forget the journal row so a later deploy re-creates it.
  */
 const ROLLBACK_SQL = [

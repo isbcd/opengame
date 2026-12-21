@@ -58,7 +58,7 @@ export function createBilling(host: BillingHost, changed: () => void) {
 
   // summaryChanged has no account id. Rebind the listener and invalidate every outstanding
   // read before exposing the next owner to consumers.
-  function reset(signedIn: boolean) {
+  function reset(signedIn: boolean, force = false) {
     const current = ++generation;
     version++;
     firstRead = undefined;
@@ -70,7 +70,7 @@ export function createBilling(host: BillingHost, changed: () => void) {
       unsubscribe = billing.on('summaryChanged', next => {
         if (!signal.aborted && generation === current) update(next);
       });
-      firstRead = refresh(false);
+      firstRead = refresh(force);
     }
   }
 
