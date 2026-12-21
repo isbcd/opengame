@@ -424,13 +424,40 @@ test('OPEND-7989: Contract 2 snapshot/read/versions sync direct Pilot Shelf edit
   });
   assert.equal(teammateAddVersion.status, 403);
 
+  // Non-owner team members MUST NOT load share-source to publish another member's team project (OPEND-8291).
+  const teammateShareSource = await callInternal('projects/share-source', { actor: TEAMMATE, projectId });
+  assert.equal(teammateShareSource.status, 200);
+  assert.equal(teammateShareSource.json.found, true);
+  assert.equal(teammateShareSource.json.forbidden, true);
+  assert.equal(teammateShareSource.json.project, undefined);
+
+  // Cross-workspace callers must see found:false (no 403/404 project existence oracle).
+  const OUTSIDER = {
+    workspaceId: 'ws_other_tenant',
+    userId: 'user_outsider',
+    appUserId: 'usr_outsider',
+    workspaceMemberId: 'mem_outsider',
+    workspaceType: 'team' as const,
+    effectiveWriteAccess: 'writable' as const,
+    displayName: 'Outsider',
+  };
+  const outsiderShareSource = await callInternal('projects/share-source', { actor: OUTSIDER, projectId });
+  assert.equal(outsiderShareSource.status, 200);
+  assert.equal(outsiderShareSource.json.found, false);
+  assert.equal(outsiderShareSource.json.forbidden, undefined);
+
   // Hard delete stays strictly owner-only even for team projects.
   const teammateDelete = await callInternal('projects/delete', { actor: TEAMMATE, projectId });
   assert.equal(teammateDelete.status, 403);
 
-  // Switching visibility back to private immediately blocks teammate access.
+  // Switching visibility back to private immediately blocks teammate access (including share-source without oracle).
   await db.query("UPDATE design_projects SET visibility = 'private' WHERE project_id = $1", [projectId]);
   const privateGet = await callInternal('projects/get', { actor: TEAMMATE, projectId });
   assert.equal(privateGet.status, 200);
   assert.equal(privateGet.json.project, null);
+
+  const privateShareSource = await callInternal('projects/share-source', { actor: TEAMMATE, projectId });
+  assert.equal(privateShareSource.status, 200);
+  assert.equal(privateShareSource.json.found, false);
+  assert.equal(privateShareSource.json.forbidden, undefined);
 });

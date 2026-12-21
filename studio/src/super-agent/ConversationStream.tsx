@@ -239,7 +239,13 @@ export function resolveCreationModeEntry(
 ): { modeId: SuperAgentCreationModeId | null; optionsPatch?: Partial<ModeComposerOptions> } {
   if (mode === 'design') {
     if (designModule && isDesignScenario(designModule)) {
-      return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch(designModule), designSceneExplicit: true } };
+      return {
+        modeId: 'design',
+        optionsPatch: {
+          ...designScenarioOptionsPatch(designModule),
+          ...(designModule !== 'prototype' ? { designSceneExplicit: true } : {}),
+        },
+      };
     }
     if (designModule === 'image') {
       return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image', designSceneExplicit: true } };

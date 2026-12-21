@@ -1419,3 +1419,24 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(cssFetchCount).toBe(1);
   });
 });
+
+describe('OPEND-8284 fitFixedDeckStageInDoc scales <deck-stage> decks cleanly in narrow speaker-notes split panes', () => {
+  it('applies uniform zoom scale when viewport width is narrower than <deck-stage> authored width and resets when wide', async () => {
+    const { fitFixedDeckStageInDoc } = await import('../../../packages/opendesign-studio/src/components/cloud/preview-stylesheets');
+    const doc = document.implementation.createHTMLDocument('deck');
+    doc.body.innerHTML = '<deck-stage width="1920" height="1080"><section>Slide 1</section><section>Slide 2</section></deck-stage>';
+    Object.defineProperty(doc.documentElement, 'clientWidth', { configurable: true, value: 420 });
+    Object.defineProperty(doc.documentElement, 'clientHeight', { configurable: true, value: 640 });
+
+    expect(fitFixedDeckStageInDoc(doc)).toBe(true);
+    const stage = doc.querySelector('deck-stage')!;
+    expect(stage.getAttribute('data-od-preview-fit-deck-stage')).toBe('1');
+    expect(doc.documentElement.style.getPropertyValue('--od-deck-design-w')).toBe('1920px');
+    expect(doc.documentElement.style.getPropertyValue('--od-deck-design-h')).toBe('1080px');
+    expect(Number(doc.documentElement.style.getPropertyValue('--od-deck-scale'))).toBeCloseTo(420 / 1920, 4);
+
+    Object.defineProperty(doc.documentElement, 'clientWidth', { configurable: true, value: 1920 });
+    expect(fitFixedDeckStageInDoc(doc)).toBe(false);
+    expect(stage.getAttribute('data-od-preview-fit-deck-stage')).toBeNull();
+  });
+});

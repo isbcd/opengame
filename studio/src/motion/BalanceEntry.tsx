@@ -21,11 +21,17 @@ import { formatBalance } from './balanceFormat';
 
 export { formatBalance };
 
-/** The plan's display name: `free` becomes the Free plan; other tiers are capitalised, as the account service names them. */
+/** The plan's display name: `free` becomes the Free plan; other tiers are capitalised, with slug separators cleaned up. */
 export function planLabel(plan: string, t: (message: string, values?: Record<string, string | number>) => string) {
   const name = plan.trim();
   if (!name || name.toLowerCase() === 'free') return t('Free plan');
-  return t('{plan} plan', { plan: name.charAt(0).toUpperCase() + name.slice(1) });
+  const formatted = name
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .map(part => (part ? part.charAt(0).toUpperCase() + part.slice(1) : part))
+    .join(' ');
+  return t('{plan} plan', { plan: formatted });
 }
 
 /** Share of the Design Plan quota left, 0–1, from the account's tightest quota window; null when there is none. */
