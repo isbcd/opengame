@@ -130,6 +130,22 @@ interface CapturedPosthogEvent {
   properties: Record<string, unknown>;
 }
 
+async function requestOneTapChallenge(app: Pick<Hono, 'request'>, origin: string) {
+  const response = await app.request('/auth/one-tap/challenge', {
+    method: 'POST',
+    headers: { Origin: origin },
+  });
+  assert.equal(response.status, 200);
+  const { challengeId } = (await response.json()) as { challengeId: string };
+  const cookieName = oneTapChallengeCookieName(challengeId);
+  const challengeCookie = response.headers
+    .getSetCookie()
+    .find((cookie) => cookie.startsWith(`${cookieName}=`))
+    ?.split(';')[0];
+  assert.ok(challengeCookie, 'One Tap challenge must issue a browser binding cookie');
+  return { challengeId, challengeCookie };
+}
+
 function createPosthogCapture() {
   const events: CapturedPosthogEvent[] = [];
   const fetchFn: typeof fetch = async (_input, init) => {
@@ -2207,6 +2223,14 @@ describe('OpenDesign Tracking v2 — HTTP Endpoints (/feedback, /internal/tracki
       oneTapInternalToken: 'onetap-secret',
       fetcher: async (input, init) => {
         const url = String(input);
+        if (url.endsWith('/one-tap/challenge')) {
+          return Response.json({
+            challengeId: 'ch_1',
+            nonce: 'nonce_1',
+            clientId: 'gid-1',
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          });
+        }
         if (url.endsWith('/api/internal/auth/one-tap/exchange')) {
           const hdrs: Record<string, string> = {};
           new Headers(init?.headers).forEach((v, k) => {
@@ -2266,7 +2290,7 @@ describe('OpenDesign Tracking v2 — HTTP Endpoints (/feedback, /internal/tracki
     assert.ok(redirectLocation.searchParams.get('entry_id'), 'hook_id must always be paired with entry_id for AMR');
     assert.equal(redirectLocation.searchParams.get('trace_id'), 'trace_login_99');
 
-    const challengeCookie = `${oneTapChallengeCookieName('ch_1')}=challenge_binding_1`;
+    const { challengeId, challengeCookie } = await requestOneTapChallenge(authApp, authConfig.APP_PUBLIC_ORIGIN);
     const oneTapRes = await authApp.request('/auth/one-tap', {
       method: 'POST',
       headers: {
@@ -2275,7 +2299,7 @@ describe('OpenDesign Tracking v2 — HTTP Endpoints (/feedback, /internal/tracki
         Cookie: challengeCookie,
       },
       body: JSON.stringify({
-        challengeId: 'ch_1',
+        challengeId,
         idToken: 'id_tok_1',
         firstTouch: { utm_source: 'x', referrer_kind: 'x' },
         lastTouch: { ref_share_id: 'share_99' },
@@ -3923,16 +3947,8 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     }
 
     // With Sec-GPC, One Tap still uses the cloud web surface and omits the device identifier.
-    const chRes = await authApp.request('/auth/one-tap/challenge', {
-      method: 'POST',
-      headers: { Origin: PUBLIC_ORIGIN },
-    });
-    assert.equal(chRes.status, 200);
-    const challengeCookie = chRes.headers
-      .getSetCookie()
-      .find((c) => c.startsWith(`${oneTapChallengeCookieName('otc_dnt_1')}=`))!
-      .split(';')[0]!;
-
+    const { challengeId, challengeCookie } = await requestOneTapChallenge(authApp, PUBLIC_ORIGIN);
+    assert.equal(challengeId, 'otc_dnt_1');
     const exRes = await authApp.request('/auth/one-tap', {
       method: 'POST',
       headers: {
@@ -3942,7 +3958,7 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
         Cookie: `${challengeCookie}; od_device_id=${historicalDeviceId}`,
       },
       body: JSON.stringify({
-        challengeId: 'otc_dnt_1',
+        challengeId,
         idToken: 'fake-id-token',
         attribution: { deviceId: historicalDeviceId, hookId: 'onetap_prompt' },
       }),
@@ -5412,25 +5428,16 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     assert.equal(loginDntLoc.searchParams.get('ref'), null);
 
     // 3. One Tap with explicit odDeviceIdConsent=false preserves false and suppresses deviceId even with cookie.
-    const ch1 = await app.request('/auth/one-tap/challenge', {
-      method: 'POST',
-      headers: { Origin: PUBLIC_ORIGIN },
-    });
-    const ch1Body = (await ch1.json()) as { challengeId: string };
-    const ch1CookieName = oneTapChallengeCookieName(ch1Body.challengeId);
-    const ch1Cookie = ch1.headers
-      .getSetCookie()
-      .find((h) => h.startsWith(`${ch1CookieName}=`))!
-      .split(';')[0]!;
+    const ch1 = await requestOneTapChallenge(app, PUBLIC_ORIGIN);
     const ex1 = await app.request('/auth/one-tap', {
       method: 'POST',
       headers: {
         Origin: PUBLIC_ORIGIN,
         'content-type': 'application/json',
-        Cookie: `${ch1Cookie}; od_device_id=${deviceUuid}`,
+        Cookie: `${ch1.challengeCookie}; od_device_id=${deviceUuid}`,
       },
       body: JSON.stringify({
-        challengeId: ch1Body.challengeId,
+        challengeId: ch1.challengeId,
         idToken: 'id_tok_consent_false',
         attribution: {
           odDeviceIdConsent: false,
@@ -5450,16 +5457,7 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     assert.equal(ex1Attr.utmCampaign, 'launch_clean');
 
     // 4. One Tap with Sec-GPC: 1 suppresses historical od_first_touch, od_last_touch cookies, UTMs, and referralCode.
-    const ch2 = await app.request('/auth/one-tap/challenge', {
-      method: 'POST',
-      headers: { Origin: PUBLIC_ORIGIN },
-    });
-    const ch2Body = (await ch2.json()) as { challengeId: string };
-    const ch2CookieName = oneTapChallengeCookieName(ch2Body.challengeId);
-    const ch2Cookie = ch2.headers
-      .getSetCookie()
-      .find((h) => h.startsWith(`${ch2CookieName}=`))!
-      .split(';')[0]!;
+    const ch2 = await requestOneTapChallenge(app, PUBLIC_ORIGIN);
     const touchJson = encodeURIComponent(JSON.stringify({ utm_source: 'ads', capturedAt: '2026-12-01T00:00:00Z' }));
     const ex2 = await app.request('/auth/one-tap', {
       method: 'POST',
@@ -5467,10 +5465,10 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
         Origin: PUBLIC_ORIGIN,
         'content-type': 'application/json',
         'sec-gpc': '1',
-        Cookie: `${ch2Cookie}; od_device_id=${deviceUuid}; od_first_touch=${touchJson}; od_last_touch=${touchJson}`,
+        Cookie: `${ch2.challengeCookie}; od_device_id=${deviceUuid}; od_first_touch=${touchJson}; od_last_touch=${touchJson}`,
       },
       body: JSON.stringify({
-        challengeId: ch2Body.challengeId,
+        challengeId: ch2.challengeId,
         idToken: 'id_tok_gpc',
         referralCode: 'REF99',
         attribution: {
@@ -5494,25 +5492,16 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     assert.equal(ex2Req.body.referralCode, undefined, 'Sec-GPC must suppress referralCode');
 
     // 5. Round 3 Fix 4: legacy odEntry.odDeviceIdConsent=false is lifted to top-level denial while stripped from odEntry.
-    const ch3 = await app.request('/auth/one-tap/challenge', {
-      method: 'POST',
-      headers: { Origin: PUBLIC_ORIGIN },
-    });
-    const ch3Body = (await ch3.json()) as { challengeId: string };
-    const ch3CookieName = oneTapChallengeCookieName(ch3Body.challengeId);
-    const ch3Cookie = ch3.headers
-      .getSetCookie()
-      .find((h) => h.startsWith(`${ch3CookieName}=`))!
-      .split(';')[0]!;
+    const ch3 = await requestOneTapChallenge(app, PUBLIC_ORIGIN);
     const ex3 = await app.request('/auth/one-tap', {
       method: 'POST',
       headers: {
         Origin: PUBLIC_ORIGIN,
         'content-type': 'application/json',
-        Cookie: `${ch3Cookie}; od_device_id=${deviceUuid}`,
+        Cookie: `${ch3.challengeCookie}; od_device_id=${deviceUuid}`,
       },
       body: JSON.stringify({
-        challengeId: ch3Body.challengeId,
+        challengeId: ch3.challengeId,
         idToken: 'id_tok_legacy_consent_false',
         attribution: {
           deviceId: deviceUuid,
@@ -5535,25 +5524,16 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
     assert.equal(ex3OdEntry.odDeviceIdConsent, undefined);
 
     // 6. Round 4 Fix 3: strict deny-wins when top-level odDeviceIdConsent=true conflicts with odEntry.odDeviceIdConsent=false.
-    const ch4 = await app.request('/auth/one-tap/challenge', {
-      method: 'POST',
-      headers: { Origin: PUBLIC_ORIGIN },
-    });
-    const ch4Body = (await ch4.json()) as { challengeId: string };
-    const ch4CookieName = oneTapChallengeCookieName(ch4Body.challengeId);
-    const ch4Cookie = ch4.headers
-      .getSetCookie()
-      .find((h) => h.startsWith(`${ch4CookieName}=`))!
-      .split(';')[0]!;
+    const ch4 = await requestOneTapChallenge(app, PUBLIC_ORIGIN);
     const ex4 = await app.request('/auth/one-tap', {
       method: 'POST',
       headers: {
         Origin: PUBLIC_ORIGIN,
         'content-type': 'application/json',
-        Cookie: `${ch4Cookie}; od_device_id=${deviceUuid}`,
+        Cookie: `${ch4.challengeCookie}; od_device_id=${deviceUuid}`,
       },
       body: JSON.stringify({
-        challengeId: ch4Body.challengeId,
+        challengeId: ch4.challengeId,
         idToken: 'id_tok_deny_wins',
         odDeviceIdConsent: true,
         attribution: {
