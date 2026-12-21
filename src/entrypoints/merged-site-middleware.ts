@@ -162,6 +162,15 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
   };
 }
 
+// Cloud Bridge routes on the Node request. Reuse Hono's trusted translation without replacing the body stream.
+export function mergedSiteBridgeRequest<T extends { url?: string }>(config: MergedSiteConfig, request: Request, incoming: T): T {
+  if (config.APP_MERGED_SITE_PASSTHROUGH && resolveMergedSiteBase(config, request)) {
+    const url = new URL(request.url);
+    incoming.url = url.pathname + url.search;
+  }
+  return incoming;
+}
+
 /** Registers the translation ahead of every other middleware so it sees each final response; nothing when unset. */
 export function installMergedSite<E extends Env>(app: Hono<E>, config: MergedSiteConfig): void {
   if (!config.APP_MERGED_SITE_ORIGIN) return;

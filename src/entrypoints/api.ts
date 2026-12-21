@@ -11,7 +11,7 @@ import { connectReplayStore, installGameBoundary } from '../auth/game-test/bound
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import { renderRoutePreloadHints, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
 import { mergedSiteAmrSignoutMeta, mergedSiteVary, renderMergedSiteDocument, resolveMergedSiteBase } from '../infra/merged-site.ts';
-import { installMergedSite } from './merged-site-middleware.ts';
+import { installMergedSite, mergedSiteBridgeRequest } from './merged-site-middleware.ts';
 import { mountLegacyHostHandoff } from '../auth/legacy-host-handoff.ts';
 import { stopPilotSessionsOnLogout } from '../auth/session-lineage.ts';
 import { injectCloudPageMetadata } from '../../packages/design-system/metadata.js';
@@ -5857,7 +5857,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     }
     await lens.startSpan('cloud-bridge.handle', async (span) => {
       await bridge.handleRequest(
-        incoming,
+        mergedSiteBridgeRequest(config, c.req.raw, incoming),
         outgoing,
         { workspaceId: auth.workspaceId, userId: auth.userId },
         session,
