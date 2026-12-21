@@ -8,7 +8,6 @@ import sharp from 'sharp';
 import type { Database } from '../../src/db/client.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
 import { parseConfig } from '../../src/infra/config.ts';
-import { createLogger } from '../../src/infra/logger.ts';
 import { jobChannel } from '../../src/infra/redis.ts';
 import {
   classifyGatewayError,
@@ -32,169 +31,16 @@ import {
   resolveRunningCapPerWorkspace,
 } from '../../src/workers/media-queue-policy.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
-
-const WID = '11111111-1111-4111-8111-111111111111';
-const JID = '44444444-4444-4444-8444-444444444444';
-const AID = '77777777-7777-4777-8777-777777777777';
-const VID = '88888888-8888-4888-8888-888888888888';
-
-const SILENT_LOGGER = createLogger({ level: 'error', sink: () => {} });
-
-interface MutableJobRow {
-  id: string;
-  workspaceId: string;
-  projectId: string | null;
-  state: 'queued' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled';
-  stage: string | null;
-  progress: number;
-  claimToken: string | null;
-  workerId: string | null;
-  remoteId: string | null;
-  remoteTerminal: boolean;
-  savePending: boolean;
-  failureStage: string | null;
-  errorCode: string | null;
-  errorMessage: string | null;
-  inputPayload: Record<string, unknown>;
-  resultJson: Record<string, unknown> | null;
-  createdAt: Date;
-  updatedAt: Date;
-  startedAt: Date | null;
-  terminalAt: Date | null;
-}
-
-function createStatefulJobDb(options: {
-  row: MutableJobRow;
-  refRows?: unknown[];
-  concurrentCancelBeforeRequeue?: boolean;
-}) {
-  const row = options.row;
-  let sawClaim = false;
-  let triggeredCancelRace = false;
-
-  const makeSelect = () => {
-    let resolved: unknown[] | null = null;
-    const resolve = () => {
-      if (resolved === null) {
-        if (options.refRows && options.refRows.length > 0 && row.stage === 'uploading_refs') {
-          resolved = options.refRows;
-        } else {
-          resolved = [{ state: row.state, claimToken: row.claimToken }];
-        }
-      }
-      return resolved;
-    };
-    const chain = Object.assign(Promise.resolve().then(resolve), {
-      from: () => chain,
-      innerJoin: () => chain,
-      leftJoin: () => chain,
-      where: () => chain,
-      orderBy: () => chain,
-      limit: () => chain,
-      for: () => chain,
-    });
-    return chain;
-  };
-
-  const exec: Record<string, unknown> = {
-    select: () => makeSelect(),
-    execute: async () => [],
-    insert: () => ({
-      values(values: unknown) {
-        const result = Promise.resolve([values]);
-        const chain = Object.assign(result, {
-          onConflictDoUpdate: () => chain,
-          returning: () => result,
-        });
-        return chain;
-      },
-    }),
-    update: (table: unknown) => ({
-      set(values: unknown) {
-        const patch = values as Record<string, unknown>;
-        const apply = (): unknown[] => {
-          if (table !== jobs) return [{ id: row.id }];
-          // Initial atomic claim: WHERE state = 'queued'
-          if (patch.stage === 'claiming' && typeof patch.claimToken === 'string') {
-            if (row.state !== 'queued') return [];
-            sawClaim = true;
-            Object.assign(row, patch);
-            return [{ ...row }];
-          }
-          // Cooperative busy requeue CAS: WHERE state = 'running' AND claim_token = claimToken
-          if (patch.state === 'queued' && patch.stage === 'queued_busy') {
-            if (options.concurrentCancelBeforeRequeue && sawClaim && !triggeredCancelRace) {
-              triggeredCancelRace = true;
-              row.state = 'cancelling';
-              row.stage = 'cancelling';
-            }
-            if (row.state !== 'running') return [];
-            Object.assign(row, patch);
-            return [{ id: row.id }];
-          }
-          // Concurrent cancel finalization CAS: WHERE state = 'cancelling' AND claim_token = claimToken
-          if (patch.state === 'cancelled' && patch.stage === 'cancelled') {
-            if (row.state !== 'cancelling' && row.state !== 'running') return [];
-            Object.assign(row, patch);
-            return [{ id: row.id }];
-          }
-          Object.assign(row, patch);
-          return [{ ...row }];
-        };
-        let memo: unknown[] | null = null;
-        const run = () => {
-          if (memo === null) memo = apply();
-          return memo;
-        };
-        const result = Promise.resolve().then(run);
-        const chain = Object.assign(result, {
-          where: () => chain,
-          returning: () => result,
-        });
-        return chain;
-      },
-    }),
-    transaction: async <T>(fn: (tx: Database) => Promise<T>): Promise<T> => fn(exec as unknown as Database),
-  };
-
-  return exec as unknown as Database;
-}
-
-function makeJobRow(overrides: Partial<MutableJobRow> = {}): MutableJobRow {
-  const now = new Date();
-  return {
-    id: JID,
-    workspaceId: WID,
-    projectId: null,
-    state: 'queued',
-    stage: 'queued',
-    progress: 0,
-    claimToken: null,
-    workerId: null,
-    remoteId: null,
-    remoteTerminal: false,
-    savePending: false,
-    failureStage: null,
-    errorCode: null,
-    errorMessage: null,
-    inputPayload: {
-      modality: 'video',
-      mode: 'text-to-video',
-      modelId: 'happywan-lite',
-      prompt: 'Cinematic cyberpunk alley rain shot',
-      parameters: {},
-      assetName: 'Shot 5',
-      caller: 'own_agent',
-      appUserId: 'user-plan-free',
-    },
-    resultJson: null,
-    createdAt: now,
-    updatedAt: now,
-    startedAt: null,
-    terminalAt: null,
-    ...overrides,
-  };
-}
+import {
+  AID,
+  createStatefulJobDb,
+  JID,
+  makeJobRow,
+  type MutableJobRow,
+  SILENT_LOGGER,
+  VID,
+  WID,
+} from './media-queue-test-helpers.ts';
 
 describe('cloud media concurrency queueing & zero-double-billing invariants', () => {
   it('requeues pre-submit 429 concurrency limits without failing, caches uploaded reference IDs across requeues, and tracks terminal settlement once', async () => {
@@ -224,7 +70,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         async uploadReference(_ctx, input) {
           uploadCalls += 1;
           assert.equal(input.bytes.byteLength, pngBytes.byteLength);
-          return { remoteAssetId: 'amr_uploaded_ref_1', mimeType: input.mimeType };
+          return { remoteAssetId: 'amr_uploaded_ref_1', mimeType: input.mimeType } as never;
         },
         async submitTask(ctx, input) {
           submittedKeys.push(ctx.idempotencyKey ?? '');
@@ -350,7 +196,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         'progress stream announces concurrency_limit queue state',
       );
 
-      // Second wakeup after slot frees up: must reuse cached remoteAssetId without re-uploading 20MB reference.
       shouldThrottleSubmit = false;
       const secondWake = await processMediaGenerateJob(
         {
@@ -603,7 +448,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         assert.equal(row.state, 'failed', `${scenario.label}: row settles directly to failed`);
       }
 
-      // Remote poll with outcomeUnknown:true or model_limit_exceeded must ALSO fail fast with 0 delayJob & 0 extra submitTask.
       for (const pollError of [
         { code: 'tier_limit_exceeded', message: 'Ambiguous poll failure', outcomeUnknown: true },
         { code: 'model_limit_exceeded', upstreamCode: 'model_limit_exceeded', message: '5h window reached' },
@@ -653,7 +497,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         assert.equal(delayCalls, 0, `poll error ${pollError.code} (outcomeUnknown=${Boolean(pollError.outcomeUnknown)}) must never requeue`);
       }
 
-      // resume_generation & retry_save_generation must invoke submitTask 0 times and delayJob 0 times even on busy poll error.
       for (const jobKind of ['resume_generation', 'retry_save_generation'] as const) {
         let submitCalls = 0;
         let delayCalls = 0;
@@ -726,7 +569,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         async downloadOutput() { throw new Error('unused'); },
       };
 
-      // 1. User cancels concurrently while submitTask hits 429 -> CAS settles to cancelled, 0 delayJob calls, 0 failure events.
       const cancelRow = makeJobRow();
       const cancelDb = createStatefulJobDb({ row: cancelRow, concurrentCancelBeforeRequeue: true });
       let delayCalls = 0;
@@ -761,7 +603,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
       assert.equal(trackedCancel.length, 1);
       assert.equal(trackedCancel[0]?.outcome, 'cancelled');
 
-      // 2. Delayed wakeup after user already cancelled in queued_busy -> skipped cleanly with 0 submitTask calls.
       let postCancelSubmitCalls = 0;
       const skippedRes = await processMediaGenerateJob(
         {
@@ -788,7 +629,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
       assert.equal(skippedRes.skipped, true);
       assert.equal(postCancelSubmitCalls, 0);
 
-      // 3. Redis/BullMQ failure inside delayJob -> reclaims row and fails deterministically instead of stranding state='queued'.
       const rollbackRow = makeJobRow();
       const rollbackDb = createStatefulJobDb({ row: rollbackRow });
       await assert.rejects(
@@ -818,15 +658,15 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
     }
   });
 
-  it('splits Queued Cap (80) from Running Cap (12), yields without burning retries, and anchors 30m window to busy start (OPEND-7848)', async () => {
-    assert.equal(DEFAULT_QUEUED_CAP_PER_WORKSPACE, 80);
+  it('splits Queued Cap (100) from active-claim Running Cap (12), yields without burning retries, and anchors wait window to busy start (OPEND-7848 & OPEND-7932)', async () => {
+    assert.equal(DEFAULT_QUEUED_CAP_PER_WORKSPACE, 100);
     assert.equal(DEFAULT_RUNNING_CAP_PER_WORKSPACE, 12);
-    assert.equal(DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS, 30 * 60_000);
-    assert.equal(resolveQueuedCapPerWorkspace({}), 80);
+    assert.equal(DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS, 75 * 60_000);
+    assert.equal(resolveQueuedCapPerWorkspace({}), 100);
     assert.equal(resolveRunningCapPerWorkspace({}), 12);
-    assert.equal(defaultMaxBusyQueueWindowMs('video', {}), 30 * 60_000);
-    assert.equal(defaultMaxBusyQueueWindowMs('image', {}), 5 * 60_000);
-    assert.equal(defaultMaxBusyQueueWindowMs('audio', { APP_MEDIA_BUSY_QUEUE_WINDOW_MS: '1800000' }), 5 * 60_000);
+    assert.equal(defaultMaxBusyQueueWindowMs('video', {}), 75 * 60_000);
+    assert.equal(defaultMaxBusyQueueWindowMs('image', {}), 30 * 60_000);
+    assert.equal(defaultMaxBusyQueueWindowMs('audio', { APP_MEDIA_BUSY_QUEUE_WINDOW_MS: '1800000' }), 30 * 60_000);
     assert.equal(defaultMaxBusyQueueWindowMs('audio', { APP_MEDIA_BUSY_QUEUE_WINDOW_MS: '120000' }), 120_000);
     assert.equal(resolveQueuedCapPerWorkspace({ APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: '96' }), 96);
     assert.equal(resolveRunningCapPerWorkspace({ APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: '16' }), 16);
@@ -878,7 +718,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         return exec as unknown as Database;
       };
 
-      // 1. Running cap saturated -> cooperative yield without burning busyRequeueCount, even when created 40m ago.
       const rowCap: MutableJobRow = {
         id: JID,
         workspaceId: WID,
@@ -905,6 +744,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         resultJson: null,
         createdAt: new Date(Date.now() - 40 * 60_000),
         updatedAt: new Date(),
+        deadlineAt: null,
         startedAt: null,
         terminalAt: null,
       };
@@ -942,10 +782,9 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
       assert.equal(delays.length, 1);
       assert.equal(capRes.state, 'requeued');
       assert.equal(rowCap.inputPayload.__busyRequeueCount, 0, 'Running Cap yield must not burn upstream busy retries');
-      assert.equal(rowCap.inputPayload.__busyQueueReason, 'concurrency_limit');
+      assert.equal(rowCap.inputPayload.__busyQueueReason, 'server_busy');
       assert.equal(typeof rowCap.inputPayload.__busyWindowStartedAt, 'number');
 
-      // 2. Window expiration is measured from __busyWindowStartedAt (31m ago -> fail immediately), not createdAt.
       const rowExpiredWindow: MutableJobRow = {
         ...rowCap,
         id: '55555555-5555-4555-8555-555555555555',
@@ -960,7 +799,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
           parameters: {},
           assetName: 'Scene 2',
           __busyRequeueCount: 1,
-          __busyWindowStartedAt: Date.now() - 31 * 60_000,
+          __busyWindowStartedAt: Date.now() - 76 * 60_000,
         },
       };
       await assert.rejects(
@@ -991,7 +830,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         /running media cap/i,
       );
 
-      // 3. 503 database_unavailable -> cooperative requeue respecting Retry-After + internal_error/infra failure mapping.
       const rowDbBusy: MutableJobRow = {
         ...rowCap,
         id: '66666666-6666-4666-8666-666666666666',
@@ -1117,7 +955,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
     );
   });
 
-  it('atomically reserves Running Cap (12) slots across a 20-job burst without livelock and aligns config names (OPEND-7848)', async () => {
+  it('atomically reserves active-claim Running Cap (12) slots across a 20-job burst without livelock and aligns config names (OPEND-7848 & OPEND-7932)', async () => {
     const defaultCfg = parseConfig({
       NODE_ENV: 'test',
       AUTH_MODE: 'dev',
@@ -1128,9 +966,9 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
       REDIS_URL: 'redis://127.0.0.1:6379',
       S3_BUCKET: 'test-bucket',
     });
-    assert.equal(defaultCfg.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE, 80);
+    assert.equal(defaultCfg.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE, 100);
     assert.equal(defaultCfg.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE, 12);
-    assert.equal(defaultCfg.APP_MEDIA_BUSY_QUEUE_WINDOW_MS, 30 * 60_000);
+    assert.equal(defaultCfg.APP_MEDIA_BUSY_QUEUE_WINDOW_MS, 75 * 60_000);
 
     const customCfg = parseConfig({
       NODE_ENV: 'test',
@@ -1148,7 +986,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
     assert.equal(customCfg.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE, 96);
     assert.equal(customCfg.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE, 16);
     assert.equal(customCfg.APP_MEDIA_BUSY_QUEUE_WINDOW_MS, 2_400_000);
-    assert.equal(resolveQueuedCapPerWorkspace({ APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: '5000' }), 80);
+    assert.equal(resolveQueuedCapPerWorkspace({ APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: '5000' }), 100);
     assert.equal(resolveRunningCapPerWorkspace({ APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: '200' }), 12);
 
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-burst-cap-7848-'));
@@ -1181,7 +1019,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
       }
 
       let advisoryLockCalls = 0;
-      let peakRunning = 0;
+      let peakActiveClaims = 0;
       let lockQueue: Promise<void> = Promise.resolve();
       const withWorkspaceTxLock = async <T>(fn: () => Promise<T>): Promise<T> => {
         const prev = lockQueue;
@@ -1198,10 +1036,15 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
       };
 
       const makeBurstDbForJob = (targetJobId: string): Database => {
-        const countRunningExcludingSelf = (): number => {
+        const countActiveClaimsExcludingSelf = (): number => {
           let n = 0;
           for (const entry of burstRows.values()) {
-            if (entry.workspaceId === WID && entry.state === 'running' && entry.id !== targetJobId) {
+            if (
+              entry.workspaceId === WID
+              && entry.state === 'running'
+              && entry.claimToken !== null
+              && entry.id !== targetJobId
+            ) {
               n += 1;
             }
           }
@@ -1220,7 +1063,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
           select: () => {
             const target = burstRows.get(targetJobId)!;
             const chain = Object.assign(
-              Promise.resolve([{ count: countRunningExcludingSelf() }]),
+              Promise.resolve([{ count: countActiveClaimsExcludingSelf() }]),
               {
                 from: (): unknown => chain,
                 where: (): unknown => chain,
@@ -1245,11 +1088,13 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
                   const row = burstRows.get(targetJobId)!;
                   const patch = values as Record<string, unknown>;
                   if (patch.stage === 'claiming' && typeof patch.claimToken === 'string') {
-                    if (row.state !== 'queued' || countRunningExcludingSelf() >= 12) return [];
+                    if (row.state !== 'queued' || countActiveClaimsExcludingSelf() >= 12) return [];
                     Object.assign(row, patch);
                     recordState(row, patch.state);
-                    const liveRunning = [...burstRows.values()].filter((r) => r.state === 'running').length;
-                    peakRunning = Math.max(peakRunning, liveRunning);
+                    const liveClaims = [...burstRows.values()].filter(
+                      (r) => r.state === 'running' && r.claimToken !== null,
+                    ).length;
+                    peakActiveClaims = Math.max(peakActiveClaims, liveClaims);
                     return [{ ...row }];
                   }
                   if (patch.state === 'queued' && patch.stage === 'queued_busy') {
@@ -1303,7 +1148,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
                   return {
                     remoteTaskId: input.remoteTaskId,
                     status: 'succeeded',
-                    outputs: [{ url: `https://example.test/${input.remoteTaskId}.png`, mimeType: 'image/png', sizeBytes: pngBytes.byteLength }],
+                    outputs: [{ downloadUrl: `https://example.test/${input.remoteTaskId}.png`, mimeType: 'image/png', sizeBytes: pngBytes.byteLength }],
                   };
                 },
                 async downloadOutput() {
@@ -1339,14 +1184,14 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         ),
       );
 
-      const completed = burstResults.filter((r) => r.state === 'completed');
+      const claimedOrPolling = burstResults.filter((r) => r.state === 'completed' || r.state === 'polling');
       const requeued = burstResults.filter((r) => r.state === 'requeued');
       assert.equal(advisoryLockCalls, 20);
-      assert.equal(completed.length, 12, 'Exactly 12 burst jobs must acquire Running Cap slots and run');
+      assert.equal(claimedOrPolling.length, 12, 'Exactly 12 burst jobs must acquire active-claim slots and submit');
       assert.equal(requeued.length, 8, 'Remaining 8 burst jobs must yield via delayed requeue');
       assert.equal(submitCount, 12);
       assert.equal(delayedJobs.length, 8);
-      assert.equal(peakRunning, 12, 'Live running count must never exceed 12');
+      assert.equal(peakActiveClaims, 12, 'Live active worker claim count must never exceed 12');
 
       for (const reqResult of requeued) {
         const delayedId = String(reqResult.jobId);
@@ -1360,7 +1205,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         assert.equal(burstRows.get(delayedId)?.stage, 'queued_busy');
       }
 
-      // Verify a delayed job claims and completes cleanly once the 12 running slots drain.
       const wakeUpId = String(requeued[0].jobId);
       const wakeRes = await processMediaGenerateJob(
         {
@@ -1384,7 +1228,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
               return {
                 remoteTaskId: input.remoteTaskId,
                 status: 'succeeded',
-                outputs: [{ url: `https://example.test/${input.remoteTaskId}.png`, mimeType: 'image/png', sizeBytes: pngBytes.byteLength }],
+                outputs: [{ downloadUrl: `https://example.test/${input.remoteTaskId}.png`, mimeType: 'image/png', sizeBytes: pngBytes.byteLength }],
               };
             },
             async downloadOutput() {
