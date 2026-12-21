@@ -9,35 +9,31 @@ import { useV2RouteContext } from '../router/V2RouteContext';
 import { useCommunityLink } from './CommunityLink';
 import type { CreativePage } from './exploreTracking';
 import { FeedbackPopover } from './FeedbackPopover';
+import { useNavigationViews } from './navigationTracking';
+import { GitHubLink } from './GitHubLink';
 import { PricingEntry } from './PricingEntry';
 import { trackV2ElementClicked } from './trackingV2';
 import { openDesignLocalizedUrl, routerUrl } from './navigationUrls';
 import styles from './AppsCornerEntries.module.css';
 
-function detectDesktopOs(): 'mac' | 'windows' | 'other' {
-  if (typeof navigator === 'undefined') return 'other';
-  const ua = `${navigator.userAgent} ${navigator.platform ?? ''}`.toLowerCase();
-  if (ua.includes('mac')) return 'mac';
-  if (ua.includes('win')) return 'windows';
-  return 'other';
-}
-
 export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage }) {
   const { locale, t } = useI18n();
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
+  const navView = useNavigationViews(routeCtx, 'header');
   const href = routerUrl(locale);
   if (!href) return null;
 
   return (
     <a
-      className={styles.routerLink}
+      ref={navView('nav_item')}
+      className="om-header-action"
       href={href}
       target="_blank"
       rel="noopener noreferrer"
       data-testid="topbar-router-link"
       aria-label={t('Router')}
       onClick={event => {
-        trackV2ElementClicked({
+        if (!routeCtx.suppressed) trackV2ElementClicked({
           page: routeCtx.page,
           ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
           area: 'header',
@@ -56,7 +52,17 @@ export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage 
   );
 }
 
-/** Top-right stage cluster combining Router, the single Pricing/Upgrade pill, and trailing account trigger. */
+export function TopBarGitHubLink({ trackingPage }: { trackingPage: CreativePage }) {
+  const route = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
+  const navView = useNavigationViews(route, 'header');
+  return <GitHubLink showMilestone className="om-header-action om-header-github" linkRef={navView('github_link')} onClick={() => {
+    if (!route.suppressed) trackV2ElementClicked({
+      page: route.page, scene: route.scene, area: 'header', element: 'github_link', nav_target: 'external',
+    });
+  }} />;
+}
+
+/** Top-right stage cluster combining Router, GitHub, Pricing and the account trigger. */
 export function StageTopRightBar({
   trackingPage,
   children,
@@ -65,48 +71,12 @@ export function StageTopRightBar({
   children?: ReactNode;
 }) {
   return (
-    <div className={styles.stageTopRightBar} data-testid="stage-topbar-monetization">
+    <div className={`${styles.stageTopRightBar} om-stage-top-right-bar`} data-testid="stage-topbar-monetization">
       <TopBarRouterLink trackingPage={trackingPage} />
+      <TopBarGitHubLink trackingPage={trackingPage} />
       <PricingEntry trackingPage={trackingPage} layout="header" />
       {children}
     </div>
-  );
-}
-
-/** Bottom-left permanent sidebar utility button for downloading the Mac/Windows desktop app. */
-export function SidebarDownloadDesktopLink({ trackingPage }: { trackingPage: CreativePage }) {
-  const { locale, t } = useI18n();
-  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
-  if (isDesktopApp()) return null;
-
-  const os = detectDesktopOs();
-  const label = os === 'mac'
-    ? t('Download for Mac')
-    : os === 'windows'
-      ? t('Download for Windows')
-      : t('Download Desktop');
-  const href = openDesignLocalizedUrl(locale, '/download/');
-
-  return (
-    <a
-      className={styles.sidebarDownloadLink}
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      data-testid="sidebar-download-desktop"
-      onClick={() => {
-        trackV2ElementClicked({
-          page: routeCtx.page,
-          ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-          area: 'sidebar',
-          element: 'nav_item',
-          nav_target: 'download_desktop',
-        });
-      }}
-    >
-      <RemixIcon name="download-2-line" size={16} aria-hidden="true" />
-      <span>{label}</span>
-    </a>
   );
 }
 

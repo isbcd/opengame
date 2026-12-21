@@ -7,10 +7,6 @@ import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { translate } from '../i18n/I18n';
 import { observeStudioSavedAt } from '../utils/studioSaveState';
-import englishReadme from '../../../README.md?raw';
-import chineseReadme from '../../../README.zh-CN.md?raw';
-import discordLogo from './community-discord.svg';
-import feishuLogo from '../../../packages/design-system/brand/community-feishu.svg';
 import { OPENDESIGN_GITHUB_REPOSITORY } from './githubRepository';
 import { StudioHeader } from '../components/StudioHeader';
 import { useMotionHistoryOperation } from './MotionHistoryState';
@@ -205,7 +201,7 @@ it('keeps project switching, templates, history actions and native export in the
   expect(state.open).toHaveBeenCalledWith('projects', 'second');
   expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ page_name: 'studio', area: 'workspace', element: 'open_project' }));
   await act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="${translate('zh-CN', 'Open sidebar')}"]`)!.click());
-  expect(document.querySelector('.om-app-brand')?.getAttribute('aria-label')).toBe('OpenDesign (Beta)');
+  expect(document.querySelector('button.om-app-brand')?.getAttribute('aria-label')).toContain('OpenDesign');
   expect(document.querySelector('.om-app-brand [role=img]')?.getAttribute('aria-label')).toBe('OpenDesign');
   expect(document.querySelector('.om-app-brand .motion-brand-lockup--responsive')).not.toBeNull();
   expect(document.querySelector('.om-app-brand .om-beta-badge')?.textContent).toBe('Beta');
@@ -311,7 +307,7 @@ it('shows the workspace without a separate rail on direct editor links', async (
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(container.querySelector('.om-project-navigation')?.hasAttribute('inert')).toBe(true);
   expect(container.querySelector('.om-app-sidebar button[aria-label="账户菜单"]')).not.toBeNull();
-  expect(container.querySelector('.om-app-sidebar .om-app-sidebar-links')).not.toBeNull();
+  expect(container.querySelector('.om-app-sidebar .motion-github-link')).toBeNull();
 });
 
 it.each([1440, 600])('leaves project navigation to the Super Agent host at %ipx', width => {
@@ -376,7 +372,7 @@ it.each([true, false])('preserves the desktop sidebar when opening and dismissin
   }
 });
 
-it.each([[1440, '探索'], [800, '探索'], [1440, '返回'], [800, '返回']] as const)('leaves settings without replacing the current editor at %ipx via %s', async (width, label) => {
+it.each([[1440, '灵感探索'], [800, '探索'], [1440, '返回'], [800, '返回']] as const)('leaves settings without replacing the current editor at %ipx via %s', async (width, label) => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
   render();
   const editorUrl = location.href;
@@ -386,19 +382,19 @@ it.each([[1440, '探索'], [800, '探索'], [1440, '返回'], [800, '返回']] a
   expect(container.querySelector('[data-testid="settings-center"]')).not.toBeNull();
   expect(container.querySelector('.om-app-rail')).toBeNull();
   if (label !== '返回' && width >= 1024) {
-    await waitForMount(() => container.querySelector('.om-app-sidebar-back-explore'), 'workspace sidebar Explore button');
+    await waitForMount(() => container.querySelector('.om-app-sidebar-head .om-app-brand'), 'workspace sidebar brand');
   }
   await act(async () => {
     if (label === '返回') {
       button(label).click();
       await new Promise(resolve => setTimeout(resolve, 0));
     } else if (width >= 1024) {
-      container.querySelector<HTMLButtonElement>('.om-app-sidebar-back-explore')!.click();
+      button(label).click();
     } else {
       const openBtn = container.querySelector<HTMLButtonElement>('[aria-label="打开侧边栏"]');
       openBtn?.click();
       await new Promise(resolve => setTimeout(resolve, 0));
-      [...document.querySelectorAll<HTMLButtonElement>('.om-home-topnav button, .om-app-sidebar button')].find(el => el.textContent?.trim() === label || el.getAttribute('aria-label') === label)!.click();
+      [...document.querySelectorAll<HTMLButtonElement>('.om-home-topnav button, .om-app-sidebar button')].find(el => el.textContent?.trim() === label || el.getAttribute('aria-label') === label || el.textContent?.trim() === '灵感探索')!.click();
     }
   });
   expect(container.querySelector('[data-testid="settings-center"]')).toBeNull();
@@ -632,25 +628,14 @@ it('keeps error details and the write guard for real write-blocking errors', () 
 });
 
 
-it.each(['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const)('keeps localized community and repository links in the application sidebar (%s)', locale => {
+it.each(['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const)('keeps community and repository links out of the application sidebar (%s)', locale => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
   localStorage.setItem('motion.studio.locale', locale);
   render();
-  const link = container.querySelector<HTMLAnchorElement>('.motion-community-link')!;
-  const readme = locale === 'zh-CN' ? chineseReadme : englishReadme;
-  const channel = locale === 'zh-CN' ? '飞书群' : 'Discord';
-  expect(readme).toContain(`href="${link.href}"`);
-  expect(link.target).toBe('_blank');
-  expect(link.rel).toContain('noopener');
-  expect(container.querySelector<HTMLAnchorElement>(`a[href="${OPENDESIGN_GITHUB_REPOSITORY}"]`)?.target).toBe('_blank');
-  expect(link.querySelector('img')?.getAttribute('src')).toBe(locale === 'zh-CN' ? feishuLogo : discordLogo);
-  expect(link.getAttribute('aria-label')).toContain(channel);
-  expect(link.getAttribute('aria-label')).toContain('OpenMotion');
-  const appChrome = container.querySelector('.om-app-sidebar');
-  expect(appChrome?.contains(link)).toBe(true);
-  expect(appChrome?.contains(container.querySelector(`a[href="${OPENDESIGN_GITHUB_REPOSITORY}"]`))).toBe(true);
-  expect(appChrome?.querySelector(`button[aria-label="${translate(locale, 'Select model')}"]`)).toBeNull();
-  expect(container.querySelector('.motion-studio-header')?.contains(link)).toBe(false);
+  const appChrome = container.querySelector('.om-app-sidebar')!;
+  expect(appChrome.querySelector('.motion-community-link')).toBeNull();
+  expect(appChrome.querySelector(`a[href="${OPENDESIGN_GITHUB_REPOSITORY}"]`)).toBeNull();
+  expect(appChrome.querySelector(`button[aria-label="${translate(locale, 'Select model')}"]`)).toBeNull();
 });
 
 

@@ -107,12 +107,12 @@
   .om-sa-home .om-sa-composer {
     background-color: light-dark(var(--design-card), var(--motion-creation-home-secondary-surface));
   }
-  /* The overhead light travels with the hero, leaving a flat canvas for the gallery. */
+  /* The overhead light moves with the gallery under the shared glass header. */
   .om-sa-messages:has(.om-sa-home) {
+    background-attachment: local;
     background-image:
       linear-gradient(to bottom, transparent, var(--motion-bg) 61%),
       var(--studio-overhead-light);
-    background-attachment: local;
     background-size: 100% min(100dvh, 620px);
     background-repeat: no-repeat;
   }

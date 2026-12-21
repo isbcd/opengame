@@ -371,7 +371,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [narrow]);
   const [bfBannerShown, setBfBannerShown] = useMinuteCondition(shouldShowBlackFridayBanner);
   const exploreCampaign = useExploreCampaign(lastExplore.current);
-  const exploreShowsHero = exploreCampaign.showHero && page.explore && !templatesPage && !settings;
   const onExploreHome = page.explore && !templatesPage && !settings && !page.community && !page.medium;
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
@@ -911,6 +910,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       const target = {
         ...studioDestination(entry, keepCurrent ? page.studio!.scene.id : scenesForStudio(entry).find(scene => scene.modality === 'audio')?.id, keepCurrent ? page.studio!.model : null),
         mediaTab: true as const,
+        ...(dockWorkspaceRail ? { workspaceRail: true as const } : {}),
       };
       navigatePage({ studio: target, soundTab: keepCurrent ? page.soundTab ?? null : null, skill: null, settings: null, assets: false, skills: false, templates: false, ...lastExplore.current },
         false, mode);
@@ -1186,7 +1186,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navSettings = navTemplatesPage || navStandaloneMcp ? null : navPage.settings;
   const navSuperAgentActive = navPage.superAgent && !navSettings && !navTemplatesPage;
   const navCurrentPage = navTemplatesPage || navPage.explore || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings) || (navPage.skills && !navSettings) ? 'explore' : navStandaloneMcp ? 'mcp' : (navPage.plugins && !navSettings) ? 'plugins' : navSuperAgentActive ? 'agent' : null;
-  const navEditorRoute = !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
+  const navEditorRoute = !navStandaloneMcp && !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
   const navEditorActive = navEditorRoute && !navConnectionsOpen;
 
   const openNewAgentTask = useCallback(() => {
@@ -1459,8 +1459,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                   underTopNav={showHomeTopNav}
                   triggerHost={showCollapsedWorkspaceBar && navSuperAgentActive ? sidebarTriggerHost : null}
                   sidebarCollapsed={!appSidebarOpen || narrow}
-                  variant={exploreShowsHero && !showHomeTopNav ? 'overlay' : 'bar'}
-                  overDarkHero={exploreShowsHero && !showHomeTopNav}
                   onExpand={() => narrow ? setAppSidebarDrawerOpen(true) : updateAppSidebarOpen(true)}
                   pageTitle={collapsedPageTitle}
                 />

@@ -1,3 +1,4 @@
+import { stageFilterBar } from '../motion/stageFilterBar';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui-tabs/tabs';
@@ -526,7 +527,7 @@ export function HomeTemplateGallery(props: GalleryProps) {
         }
         choose(nextFilter);
       }}>
-        <div className="om-home-template-toolbar" data-stuck={!headingVisible || undefined}>
+        <div ref={stageFilterBar} className="om-home-template-toolbar" data-stuck={!headingVisible || undefined}>
           <TabsList className="om-home-template-tabs" aria-labelledby={titleId} activateOnFocus>
             <Tab value="recommended" data-tab-id="recommended">{t('Recommended')}</Tab>
             {available.filter(item => !extra.has(item.id) || item.id === selected).map(item => (

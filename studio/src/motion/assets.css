@@ -1556,7 +1556,7 @@
       color-mix(in srgb, var(--guide-reflection) calc(var(--guide-reflection-strength) * var(--video-floor-intensity)), transparent),
       color-mix(in srgb, var(--guide-reflection) calc(10% * var(--video-floor-intensity)), transparent) 65%, transparent);
   }
-  .om-assets-page[data-create-video-layout] .om-assets-main {
+  .om-assets-page[data-create-video-layout] .om-assets-library {
     background-image:
       var(--studio-corner-light),
       radial-gradient(ellipse 42% 41% at 35% 84%,

@@ -8,7 +8,7 @@ import { useI18n } from '../i18n/I18n';
 import { DesktopWindowControls, useEffectiveStudioContext, type AppNavigationProps } from './AppSidebar';
 import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { ApplicationAccountMenu } from './ApplicationChrome';
-import { TopBarRouterLink } from './AppsCornerEntries';
+import { TopBarGitHubLink, TopBarRouterLink } from './AppsCornerEntries';
 import { PricingEntry } from './PricingEntry';
 import { BetaBadge } from './BetaBadge';
 import { mediaNavDestination, primaryStudioBadge } from './studioDestinations';
@@ -120,25 +120,23 @@ export function HomeTopNav({
     if (studio.id === 'cinema') return Boolean(cinemaActive);
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
-  const onNonNavSurface = Boolean(settings || onSkills);
+  const onNonNavSurface = Boolean(settings || onSkills || onPlugins);
   const activeNavKey = onNonNavSurface
     ? null
     : onMcp
       ? 'mcp'
-      : onPlugins
-        ? 'plugins'
-        : isOnCommunity
-          ? 'community'
-          : (() => {
-            const matchedStudio = primary.find(rawStudioActive);
-            if (matchedStudio) return `studio:${matchedStudio.id}`;
-            if (assetsOpen) return null;
-            if (Boolean(soundTab) || destination?.scene.modality === 'audio') return 'audio';
-            if (destination?.scene.modality === 'image') return 'image';
-            if (destination?.scene.modality === 'video' || Boolean(cinemaActive)) return 'video';
-            if (currentPage === 'explore') return 'explore';
-            return null;
-          })();
+      : isOnCommunity
+        ? 'community'
+        : (() => {
+          const matchedStudio = primary.find(rawStudioActive);
+          if (matchedStudio) return `studio:${matchedStudio.id}`;
+          if (assetsOpen) return null;
+          if (Boolean(soundTab) || destination?.scene.modality === 'audio') return 'audio';
+          if (destination?.scene.modality === 'image') return 'image';
+          if (destination?.scene.modality === 'video' || Boolean(cinemaActive)) return 'video';
+          if (currentPage === 'explore') return 'explore';
+          return null;
+        })();
   const isStudioActive = (studio: CreativeStudio) => activeNavKey === `studio:${studio.id}`;
   const onAudio = activeNavKey === 'audio';
   const onImage = activeNavKey === 'image';
@@ -146,7 +144,6 @@ export function HomeTopNav({
   const onExplore = activeNavKey === 'explore';
   const onCommunityActive = activeNavKey === 'community';
   const onMcpActive = activeNavKey === 'mcp';
-  const onPluginsActive = activeNavKey === 'plugins';
 
   const navRef = useRef<HTMLElement>(null);
   const indicatorRef = useRef<HTMLSpanElement>(null);
@@ -268,9 +265,6 @@ export function HomeTopNav({
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onMcpActive ? 'page' : undefined} onClick={() => { click('nav_mcp', 'mcp'); onOpenPage('mcp'); }}>
           MCP
         </Button>
-        <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onPluginsActive ? 'page' : undefined} onClick={() => { click('nav_more', 'plugins'); onOpenPage('plugins'); }}>
-          {t('Plugins')}
-        </Button>
       </nav>
       <div className="om-home-topnav-actions">
         <WorkspaceSearchTrigger
@@ -296,6 +290,7 @@ export function HomeTopNav({
           onNotify={onNotify}
         />
         <TopBarRouterLink trackingPage={trackingPage} />
+        <TopBarGitHubLink trackingPage={trackingPage} />
         <PricingEntry trackingPage={trackingPage} layout="header" />
         <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={trackingPage} />
         <DesktopWindowControls />
