@@ -59,6 +59,10 @@ function resolveImportTarget(fromFile: string, specifier: string, rootDir: strin
     return path.relative(rootDir, resolved).split(path.sep).join('/');
   }
   if (specifier.startsWith('@/')) {
+    const relFrom = path.relative(rootDir, fromFile).split(path.sep).join('/');
+    if (relFrom.startsWith('packages/opendesign-share-web/')) {
+      return `packages/opendesign-share-web/src/${specifier.slice(2)}`;
+    }
     return `studio/src/${specifier.slice(2)}`;
   }
   return null;
@@ -96,9 +100,9 @@ export async function checkServiceBoundaries(rootDir = ROOT): Promise<void> {
   // Rule 2: `services/opendesign-api/` MUST NOT import `src/`, `gateway/`, `studio/`.
   await checkZone(['services/opendesign-api/src'], ['src', 'gateway', 'studio'], 'opendesign-api->opengame');
 
-  // Rule 3: `packages/opendesign-studio/` MUST NOT import `studio/`, `src/`, `gateway/`, `services/`.
+  // Rule 3: `packages/opendesign-studio/` and `packages/opendesign-share-web/` MUST NOT import `studio/`, `src/`, `gateway/`, `services/`.
   await checkZone(
-    ['packages/opendesign-studio/src'],
+    ['packages/opendesign-studio/src', 'packages/opendesign-share-web/src'],
     ['studio', 'src', 'gateway', 'services'],
     'opendesign-studio->host',
   );

@@ -121,6 +121,9 @@ export async function handleProjectExport(req: IncomingMessage, res: ServerRespo
     };
     const headers = {
       'Content-Disposition': disposition(project.title, format),
+      // Prevent edge proxies (e.g. Cloudflare Email Obfuscation) from rewriting user HTML exports.
+      'Cache-Control': 'private, no-store, no-transform',
+      'X-Content-Type-Options': 'nosniff',
       'X-Export-Revision': revision,
       'Content-Type': format === 'html' ? 'text/html; charset=utf-8' : 'application/zip',
     };

@@ -75,8 +75,23 @@ export type ShelfLocation = { projectId: string; path: string };
  */
 export type CatalogKind = 'skill' | 'motion-template' | 'design-template' | 'design-skill' | 'design-system';
 
-/** A catalog Brand Kit's attachment ID; the user's own Brand Kits have no `catalog:` prefix. */
+/** A catalog Brand Kit's attachment ID prefix; the user's own Brand Kits have no catalog prefix. */
 const CATALOG_BRAND_KIT = 'catalog:';
+const DESIGN_SYSTEM_BRAND_KIT = 'design-system:';
+
+/** Extracts a catalog design system ID from a `brand-kit` attachment ID (`catalog:<id>` or `design-system:<id>`). */
+export function catalogBrandKitId(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  if (value.startsWith(CATALOG_BRAND_KIT)) {
+    const id = value.slice(CATALOG_BRAND_KIT.length).trim();
+    return id || undefined;
+  }
+  if (value.startsWith(DESIGN_SYSTEM_BRAND_KIT)) {
+    const id = value.slice(DESIGN_SYSTEM_BRAND_KIT.length).trim();
+    return id || undefined;
+  }
+  return undefined;
+}
 
 /** What the server knows about the attachments it stored; each lookup is scoped to the current workspace. */
 export type PilotAttachmentSources = {
@@ -217,7 +232,7 @@ function annotationEntry(
   attachment: SuperAgentResourceAttachment,
   max: number,
   screenshot: Entry | null,
-  project: { gameId?: string; motionProjectId?: string },
+  project: { gameId?: string; designProjectId?: string; motionProjectId?: string },
 ): Entry {
   const annotation = sanitizeBrowserAnnotation(attachment.annotation!, process.env.PREVIEW_PUBLIC_ORIGIN);
   const element = annotation.element;
@@ -225,7 +240,9 @@ function annotationEntry(
     type: annotation.mode === 'console' ? 'runtime-errors' : 'preview-annotation',
     mode: annotation.mode,
     ...(project.gameId ? { gameId: project.gameId } : {}),
+    ...(project.designProjectId ? { studio: 'design', projectId: project.designProjectId } : {}),
     ...(project.motionProjectId ? { studio: 'motion', projectId: project.motionProjectId } : {}),
+    ...(annotation.commentId ? { commentId: annotation.commentId } : {}),
     ...(annotation.artifactId ? { artifactId: annotation.artifactId } : {}),
     ...(annotation.revision ? { revision: annotation.revision } : {}),
     ...(annotation.compositionPath ? { compositionPath: clip(annotation.compositionPath, 200) } : {}),
@@ -297,7 +314,7 @@ function catalogOf(attachment: SuperAgentResourceAttachment): { kind: CatalogKin
     case 'design-skill':
       return { kind: attachment.kind, id: attachment.id };
     case 'brand-kit':
-      return { kind: 'design-system', id: attachment.id?.slice(CATALOG_BRAND_KIT.length) };
+      return { kind: 'design-system', id: catalogBrandKitId(attachment.id) };
     default:
       return undefined;
   }
@@ -314,7 +331,7 @@ type Resolved =
   | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
   | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
   | { kind: 'motion-project'; projectId: string; title?: string; checked: boolean }
-  | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string; motionProjectId?: string }
+  | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string; designProjectId?: string; motionProjectId?: string }
   | { kind: 'catalog'; type: CatalogKind; id: string; title: string; technique?: string; repository?: string; scenario?: string }
   | {
       kind: 'workflow';
@@ -398,10 +415,14 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       const annotation = attachment.annotation;
       if (!annotation) throw unsupported();
       const gameId = annotation.artifactKind === 'game-project' ? annotation.projectId : undefined;
+      const designProjectId = annotation.artifactKind === 'design-project' ? annotation.projectId?.trim() || undefined : undefined;
       // Motion annotations were accepted before they carried the project; one without a valid project ID still goes.
       const motion = annotation.artifactKind === 'motion-project' && isUuid(annotation.projectId) ? annotation.projectId : undefined;
       if (gameId && !(await sources.hasGame(gameId))) {
         throw new CloudTurnError(404, 'annotation_game_not_found', PILOT_ATTACHMENT_MESSAGES.gameNotFound);
+      }
+      if (designProjectId && sources.hasDesign && !(await sources.hasDesign(designProjectId))) {
+        throw new CloudTurnError(400, 'design_project_not_found', PILOT_ATTACHMENT_MESSAGES.designProjectNotFound);
       }
       if (motion) await checkMotionProject(sources, motion);
       const shot = annotation.screenshotUrl ? SCREENSHOT_URL_RE.exec(annotation.screenshotUrl) : null;
@@ -411,10 +432,17 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
         if (!found) throw missing();
         screenshot = { shelf: found.shelf, mimeType: 'image/png', ...(found.sizeBytes !== undefined ? { sizeBytes: found.sizeBytes } : {}) };
       }
-      resolved.push({ kind: 'annotation', attachment, screenshot, ...(gameId ? { gameId } : {}), ...(motion ? { motionProjectId: motion } : {}) });
+      resolved.push({
+        kind: 'annotation',
+        attachment,
+        screenshot,
+        ...(gameId ? { gameId } : {}),
+        ...(designProjectId ? { designProjectId } : {}),
+        ...(motion ? { motionProjectId: motion } : {}),
+      });
       continue;
     }
-    if (attachment.kind === 'brand-kit' && !attachment.id?.startsWith(CATALOG_BRAND_KIT)) {
+    if (attachment.kind === 'brand-kit' && !catalogBrandKitId(attachment.id)) {
       throw new CloudTurnError(400, 'brand_kit_unsupported', PILOT_ATTACHMENT_MESSAGES.ownBrandKit);
     }
     const catalog = catalogOf(attachment);
@@ -526,7 +554,11 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
             : { type: item.type, templateId: item.id, title: item.title };
     }
     const shot = item.screenshot ? placedFields(item.screenshot, placed) : null;
-    return annotationEntry(item.attachment, max, shot && Object.keys(shot).length ? shot : null, { gameId: item.gameId, motionProjectId: item.motionProjectId });
+    return annotationEntry(item.attachment, max, shot && Object.keys(shot).length ? shot : null, {
+      gameId: item.gameId,
+      designProjectId: item.designProjectId,
+      motionProjectId: item.motionProjectId,
+    });
   });
   return entries.length ? `<${ATTACHMENTS_TAG}>\n${JSON.stringify(entries, null, 2)}\n</${ATTACHMENTS_TAG}>` : '';
 }
@@ -630,6 +662,28 @@ export function attachedMotionProjectIds(attachments: readonly SuperAgentResourc
       : attachment.kind === 'browser-annotation' && attachment.annotation?.artifactKind === 'motion-project' ? [attachment.annotation.projectId]
         : []);
   return [...new Set(ids.filter(isUuid))];
+}
+
+/**
+ * The Design projects the turn's attachments name: attached Design projects and the projects of Design review
+ * annotations, in order and without repeats.
+ */
+export function attachedDesignProjectIds(attachments: readonly SuperAgentResourceAttachment[] | undefined): string[] {
+  const ids = (attachments ?? []).flatMap(attachment => {
+    if (attachment.kind === 'design-project' && typeof attachment.id === 'string' && attachment.id.trim()) {
+      return [attachment.id.trim()];
+    }
+    if (
+      attachment.kind === 'browser-annotation'
+      && attachment.annotation?.artifactKind === 'design-project'
+      && typeof attachment.annotation.projectId === 'string'
+      && attachment.annotation.projectId.trim()
+    ) {
+      return [attachment.annotation.projectId.trim()];
+    }
+    return [];
+  });
+  return [...new Set(ids)];
 }
 
 /** The game an attachment of the turn points at: an attached game, or the game of a preview annotation. */

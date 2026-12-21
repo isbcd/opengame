@@ -15,7 +15,9 @@ import {
   PILOT_ATTACHMENTS_MAX_BYTES,
   PILOT_ATTACHMENT_LIMITS,
   PILOT_ATTACHMENT_MESSAGES,
+  attachedDesignProjectIds,
   attachedGameId,
+  catalogBrandKitId,
   libraryAttachmentPath,
   preparePilotAttachments,
   withMotionTitles,
@@ -1267,4 +1269,102 @@ test('motion-project attachments and motion editor annotations serialize for clo
   assert.equal((entries[1].timelineClips as Array<{ id: string }>)[0].id, 'clip-1');
   assert.equal((entries[1].selectedElements as Array<{ selector: string }>)[0].selector, '#hero-title');
   assert.doesNotMatch(text, /om_gpt_secret123|omBridge|tok_secret/, 'Motion selection fields redact preview tokens');
+});
+
+test('brand-kit catalog attachments accept both catalog:<id> and design-system:<id> prefixes while still rejecting user brand kits', async () => {
+  assert.equal(catalogBrandKitId('catalog:vercel'), 'vercel');
+  assert.equal(catalogBrandKitId('design-system:vercel'), 'vercel');
+  assert.equal(catalogBrandKitId('user-brand-kit-1'), undefined);
+
+  const catalogLookups: Array<{ kind: string; id: string }> = [];
+  const prepared = await preparePilotAttachments(
+    [
+      { id: 'catalog:vercel', kind: 'brand-kit', title: 'Vercel' },
+      { id: 'design-system:linear', kind: 'brand-kit', title: 'Linear' },
+    ],
+    {
+      upload: async () => null,
+      screenshot: async () => null,
+      hasGame: async () => false,
+      copyToGame: async () => {},
+      catalogEntry: async (kind, id) => {
+        catalogLookups.push({ kind, id });
+        return { title: id === 'vercel' ? 'Vercel' : 'Linear' };
+      },
+    },
+  );
+  assert.ok(prepared);
+  const { text } = await prepared.handOver({ showImages: false });
+  assert.deepEqual(catalogLookups, [
+    { kind: 'design-system', id: 'vercel' },
+    { kind: 'design-system', id: 'linear' },
+  ]);
+  const entries = parse(text);
+  assert.deepEqual(entries, [
+    { type: 'design-system', designSystemId: 'vercel', title: 'Vercel' },
+    { type: 'design-system', designSystemId: 'linear', title: 'Linear' },
+  ]);
+
+  await assert.rejects(
+    preparePilotAttachments(
+      [{ id: 'my-private-kit', kind: 'brand-kit', title: 'Private Kit' }],
+      {
+        upload: async () => null,
+        screenshot: async () => null,
+        hasGame: async () => false,
+        copyToGame: async () => {},
+        catalogEntry: async () => ({ title: 'Private Kit' }),
+      },
+    ),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === 'brand_kit_unsupported',
+  );
+});
+
+test('design review browser-annotations validate design project membership, emit studio=design & commentId, and extract target project IDs', async () => {
+  const designProjectId = 'design-ann-proj-1';
+  const annotationAttachment: SuperAgentResourceAttachment = {
+    id: 'ann-design-1',
+    kind: 'browser-annotation',
+    title: 'Design Review Comment',
+    subtitle: 'index.html',
+    annotation: {
+      mode: 'design-comment',
+      projectId: designProjectId,
+      revision: '3',
+      commentId: 'cmt_001',
+      filePath: 'index.html',
+      artifactId: designProjectId,
+      artifactKind: 'design-project',
+      comment: 'Update hero headline to Launch 2026',
+    },
+  };
+  assert.deepEqual(attachedDesignProjectIds([annotationAttachment]), [designProjectId]);
+
+  const prepared = await preparePilotAttachments([annotationAttachment], {
+    upload: async () => null,
+    screenshot: async () => null,
+    hasGame: async () => false,
+    hasDesign: async id => id === designProjectId,
+    copyToGame: async () => {},
+  });
+  assert.ok(prepared);
+  const { text } = await prepared.handOver({ showImages: false });
+  const entries = parse(text);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].type, 'preview-annotation');
+  assert.equal(entries[0].studio, 'design');
+  assert.equal(entries[0].projectId, designProjectId);
+  assert.equal(entries[0].commentId, 'cmt_001');
+  assert.equal(entries[0].filePath, 'index.html');
+
+  await assert.rejects(
+    preparePilotAttachments([annotationAttachment], {
+      upload: async () => null,
+      screenshot: async () => null,
+      hasGame: async () => false,
+      hasDesign: async () => false,
+      copyToGame: async () => {},
+    }),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === 'design_project_not_found',
+  );
 });

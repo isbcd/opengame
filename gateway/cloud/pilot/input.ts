@@ -38,6 +38,7 @@ import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projec
 
 export const HISTORY_TAG = 'opendesign_compacted_history';
 export const PUBLISH_CONTEXT_TAG = 'opendesign_publish_context';
+export const DESIGN_RUNTIME_GUIDANCE_TAG = 'opendesign_design_runtime_guidance';
 
 export type PilotGame = Pick<
   GameCard,
@@ -494,6 +495,92 @@ export async function pilotPublishInstructions(
   ].join('\n');
 }
 
+const DESIGN_ENTRY_MODES = new Set<EntryMode>(['design', 'slides', 'document', 'poster', 'website', 'visualization']);
+
+export function pilotDesignRuntimeGuidance(params: {
+  entryMode: EntryMode;
+  hasWritableDesignProject: boolean;
+  hasReadOnlyDesignProject: boolean;
+  activeDesignAccess?: 'rw' | 'ro';
+  activeDesignProjectId?: string;
+  activeDesignTitle?: string;
+  isFollowUpTurn: boolean;
+  isSlidesDeck: boolean;
+  attachedTemplateIds: readonly string[];
+  attachedDesignSystemIds?: readonly string[];
+}): string | undefined {
+  const attachedDesignSystemIds = params.attachedDesignSystemIds ?? [];
+  const isImageOnlyTurn =
+    params.entryMode === 'image'
+    && !params.hasWritableDesignProject
+    && !params.hasReadOnlyDesignProject
+    && params.attachedTemplateIds.length === 0
+    && attachedDesignSystemIds.length === 0;
+  if (isImageOnlyTurn) {
+    return [
+      '- **Cloud sandbox path & tools rule**: Never call `write` or `read` on `/tmp/*` (the harness rejects paths outside `/workspace/...` with `路径超出工程目录`). Inspect generated images directly inside `/workspace/projects/_outputs/` (and read uploaded user reference files directly inside `/workspace/refs/_attachments/`; place any resized preview inside `_outputs/` and remove the temp copy before finishing). Run sandbox workspace tools (`bash`, `read`, `write`, `edit`) sequentially — never invoke multiple sandbox tool calls in parallel, which fails with `沙箱工作区正忙`. Python in this sandbox does not have `PIL` or `numpy`; use `node -e` or `ffmpeg` when checking image dimensions or resizing. For `opendesign_capability_run`, always use `parameters` (never `params`) matching `opendesign_discover(target="models", action="describe")`.',
+    ].join('\n');
+  }
+
+  const isDesignTurn =
+    DESIGN_ENTRY_MODES.has(params.entryMode)
+    || params.hasWritableDesignProject
+    || params.hasReadOnlyDesignProject
+    || params.attachedTemplateIds.length > 0
+    || attachedDesignSystemIds.length > 0;
+  if (!isDesignTurn) return undefined;
+
+  const isActiveReadOnly =
+    params.activeDesignAccess === 'ro'
+    || (params.hasReadOnlyDesignProject && !params.hasWritableDesignProject && params.activeDesignAccess !== 'rw');
+
+  if (isActiveReadOnly) {
+    const targetDesc = params.activeDesignTitle && params.activeDesignProjectId
+      ? ` ("${params.activeDesignTitle}", id \`${params.activeDesignProjectId}\`)`
+      : params.activeDesignProjectId
+        ? ` (id \`${params.activeDesignProjectId}\`)`
+        : '';
+    return [
+      `- **Read-only Design project (HARD GUARDRAIL)**: The targeted Design project${targetDesc} is mounted read-only (\`writable="false"\`, e.g., an imported archived project or another teammate's shared team project). NEVER attempt to overwrite it, and **NEVER fall back to editing a different writable project mounted in this conversation** unless the user explicitly names that other project. Explain clearly that this project is read-only and instruct the user to click **Fork** (or ask you to create a brand-new editable copy) before applying changes.`,
+      '- **Cloud sandbox rules**: Run sandbox tools (`bash`, `read`, `write`, `edit`) sequentially (never in parallel, which fails with `沙箱工作区正忙`), and do NOT call `prototype_verify` or launch headless Chromium.',
+    ].join('\n');
+  }
+
+  const lines: string[] = [
+    '- **Runtime precedence (cloud sandbox hard rule)**: This runtime guidance OVERRIDES Skill / Task Profile browser-screenshot verification loops. In this cloud sandbox, `prototype_verify` and headless `/usr/bin/chromium` routinely time out (`browserType.launch: Timeout 12000ms exceeded`) and waste 5–10 minutes.',
+    '- **Complete delivery, bounded writes & offline-first preview**: Never stop right after `opendesign_project_write(action="create")` with only the starter placeholder `index.html`. Keep each single `write` call bounded (~400–800 lines / ≤ 28 KB; split CSS/JS cleanly into `./assets/` files or append with `edit` so oversized single writes never truncate mid-call). In-app Cloud Preview runs offline (`connect-src \'none\'` — external CDN `<script>`, `<link rel="stylesheet">` such as `fonts.googleapis.com` / `unpkg.com`, and external image URLs are blocked by CSP): use crisp system font stacks, inline SVG icons, and local project files (`./assets/...`) only. When editing an existing project, preserve its existing entry file type (e.g. `.md` or `index.html`). For Design projects, `opendesign_project_write` ONLY supports `action="create"` (never call `update`, `update_meta`, or `set_status` — edit mounted files directly and call `opendesign_present`). Never print raw `/workspace/...` sandbox paths in user-facing replies.',
+  ];
+  if (params.attachedTemplateIds.length > 0) {
+    lines.push(
+      `- **Attached template ready**: Pass \`templateId="${params.attachedTemplateIds[0]}"\` directly to \`opendesign_project_write(action="create", studio="design", ...)\` — do NOT browse \`opendesign_catalog(kind="templates")\` first.`,
+    );
+  }
+  if (attachedDesignSystemIds.length > 0) {
+    lines.push(
+      `- **Attached design system ready**: Pass \`designSystemId="${attachedDesignSystemIds[0]}"\` directly to \`opendesign_project_write(action="create", studio="design", ...)\` — do NOT browse \`opendesign_catalog(kind="design_systems")\` first.`,
+    );
+  }
+  if (params.isFollowUpTurn && params.hasWritableDesignProject) {
+    lines.push(
+      '- **Fast follow-up edits**: For targeted edits (copy, badge, button label, color, typography, or single-section adjustments), edit mounted project files in place (batch related edits instead of 10+ tiny patch loops), run all sandbox tools (`bash`, `read`, `write`, `edit`) sequentially (never in parallel), run at most one quick static check (`node -e`, <2s), call `opendesign_present`, and finish immediately — do NOT call `prototype_verify` or launch headless Chromium.',
+    );
+  } else {
+    lines.push(
+      '- **Fast static verification & sandbox hygiene (no Chromium / jsdom / bash harness loops)**: Never call `write` or `read` on `/tmp/*` (read uploaded/library files inside `/workspace/refs/_attachments/`, read-only projects inside `/workspace/refs/<projectId>/`, and writable project files inside `/workspace/projects/<projectId>/`). Run ALL sandbox tools (`bash`, `read`, `write`, `edit`) sequentially — never invoke multiple sandbox fs/shell calls in parallel (the sandbox mutex rejects concurrent calls with `沙箱工作区正忙` or `Error code: unknown`). Shell is POSIX `/bin/sh` (no bash arrays/process substitution, no `curl`, no `file`); Python has no `PIL` or `numpy` (use `node -e` or `ffmpeg`). For `opendesign_capability_run`, use `parameters` (never `params`) matching `opendesign_discover(target="models", action="describe")`, NEVER pass both `size` and `output` together (choose one), and avoid submitting multiple concurrent `image-edit` calls referencing the same newly-generated Design project image (prefer independent `text-to-image` calls or CSS/SVG colorways to avoid storage read contention). For standalone raster posters/covers, use `opendesign_capability_run(capabilityId="text-to-image")` or deliver editable HTML posters via `opendesign_present(target="artifact", studio="design", projectId=...)` — NEVER launch `/usr/bin/chromium` or `chromium` to render/screenshot PNGs or run multi-pass `_review/*.jpg` loops, and NEVER claim PNG/PDF/PPTX files were delivered unless you indexed them via `opendesign_asset_write(action="import", ...)` (path MUST start with `assets/`, e.g. `assets/poster.png`) AND presented them with `opendesign_present(target="artifact", assetId=...)`. Do NOT probe `jsdom`/`playwright`, do NOT download fonts over the network via `bash`, do NOT write `/tmp/harness.js` or fake-DOM click simulators, and do NOT run 5–20 sequential `bash` contrast/audit/sed loops — verify with **at most ONE** fast `node -e` static integrity check (<3s: every local `<script src>` / `<link href>` / `<img src>` exists on disk, balanced HTML/CSS braces, JS parses cleanly), call `opendesign_present`, and **finish immediately**. Do NOT call `prototype_verify` or launch `/usr/bin/chromium` / Playwright / `fc-list` loops.',
+    );
+  }
+  if (params.isSlidesDeck || params.entryMode === 'slides') {
+    lines.push(
+      '- **16:9 split-pane & paused-scripts Deck layout**: Slides are displayed in both a narrow split-pane (~760×700) and a script-paused Speaker Notes mode. NEVER wrap a fixed `1920×1080` `#stage` in `display: grid; place-items: center` with `transform-origin: center` (it pushes slides off-screen to the bottom-right). Size slides fluidly (`aspect-ratio: 16 / 9; width: min(100vw, 177.78vh); height: min(100vh, 56.25vw); margin: auto;` with `cqw`/responsive typography) OR use `position: fixed; left: 50%; top: 50%; transform-origin: center; transform: translate(-50%, -50%) scale(...)` so slides stay centered without clipping at any viewport size.',
+    );
+  } else {
+    lines.push(
+      '- **Visibility, `[hidden]` & fixed-stage Deck/Poster safety**: Keep above-the-fold and near-fold elements visible (`opacity: 1`) on initial load, always include `[hidden] { display: none !important; }` when styling banners/modals/fallbacks with `display: flex` or `grid`, and for ANY fixed-pixel 16:9 slide deck (`1920×1080`) or fixed-pixel poster (`1080×1440`, `1080×1920`, etc.), NEVER wrap the `#stage`/`.stage` in `display: grid; place-items: center` with `transform: scale(...)` (it pushes the canvas halfway off-screen — use fluid `aspect-ratio` or `position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(...)`).',
+    );
+  }
+  return lines.join('\n');
+}
+
 export type PilotInputParts = {
   /** The user's message exactly as sent. */
   text: string;
@@ -501,6 +588,8 @@ export type PilotInputParts = {
   attachments?: string;
   /** Server-generated instructions for this publish turn. */
   publishInstructions?: string;
+  /** Server-generated runtime guardrails for Design Studio turns. */
+  designGuidance?: string;
   /** The turn's `<opendesign_turn_context>` block. */
   turnContext?: string;
   /** Summary of the earlier conversation; only for a new Pilot session. */
@@ -508,13 +597,17 @@ export type PilotInputParts = {
 };
 
 /** The text sent as one Pilot input. */
-export function buildPilotInput({ text, attachments, turnContext, publishInstructions, summary }: PilotInputParts): string {
+export function buildPilotInput({ text, attachments, turnContext, publishInstructions, designGuidance, summary }: PilotInputParts): string {
   const blocks = [stripNul(text)];
   if (attachments) blocks.push(stripNul(attachments));
   if (turnContext) blocks.push(stripNul(turnContext));
   const publish = stripNul(publishInstructions ?? '').trim();
   if (publish) {
     blocks.push(publish.startsWith(`<${PUBLISH_CONTEXT_TAG}>`) ? publish : wrap(PUBLISH_CONTEXT_TAG, publish));
+  }
+  const design = stripNul(designGuidance ?? '').trim();
+  if (design) {
+    blocks.push(design.startsWith(`<${DESIGN_RUNTIME_GUIDANCE_TAG}>`) ? design : wrap(DESIGN_RUNTIME_GUIDANCE_TAG, design));
   }
   const history = stripNul(summary ?? '').trim();
   if (history) {

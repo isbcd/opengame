@@ -119,6 +119,7 @@ function dtoToStoredProject(dto: InternalDesignProjectDto): StoredDesignProject 
     trashedAt: dto.trashedAt ?? null,
     ...(dto.shelfProjectId ? { shelfProjectId: dto.shelfProjectId } : {}),
     ...(dto.exportsShelfProjectId ? { exportsShelfProjectId: dto.exportsShelfProjectId } : {}),
+    ...(typeof dto.writable === 'boolean' ? { writable: dto.writable } : {}),
   };
 }
 
@@ -485,15 +486,8 @@ export class OpenDesignHttpClient {
       },
 
       revision: async (project): Promise<string> => {
-        const res = await this.post<InternalDesignGetRequest, InternalDesignGetResponse>('projects/get', {
-          actor: await actorOf(),
-          projectId: project.id,
-        });
-        if (!res.project?.headRevision) {
-          const snap = await files.snapshot(project);
-          return snap.revision;
-        }
-        return String(res.project.headRevision);
+        const snap = await files.snapshot(project);
+        return snap.revision;
       },
 
       read: async (project, filePath, version): Promise<Buffer | null> => {

@@ -668,8 +668,8 @@ export function ArtifactDeliverableCard({
           className="om-sa-deliverable-thumb"
           src={thumbUrl}
           alt=""
-          loading="lazy"
-          decoding="async"
+          loading="eager"
+          decoding="sync"
           onError={() => setCoverIdx(idx => idx + 1)}
         />
       ) : inlineAudio ? (
@@ -929,16 +929,16 @@ export function ArtifactDeliverableCard({
                       src={thumbUrl}
                       alt=""
                       aria-hidden="true"
-                      loading="lazy"
-                      decoding="async"
+                      loading="eager"
+                      decoding="sync"
                     />
                     <span className="om-sa-deliverable-stage-phone" aria-hidden="true">
                       <img
                         className="om-sa-deliverable-stage-phone-img"
                         src={thumbUrl}
                         alt=""
-                        loading="lazy"
-                        decoding="async"
+                        loading="eager"
+                        decoding="sync"
                         onError={() => setCoverIdx(idx => idx + 1)}
                       />
                     </span>
@@ -948,8 +948,8 @@ export function ArtifactDeliverableCard({
                     className="om-sa-deliverable-stage-img"
                     src={thumbUrl}
                     alt=""
-                    loading="lazy"
-                    decoding="async"
+                    loading="eager"
+                    decoding="sync"
                     onError={() => setCoverIdx(idx => idx + 1)}
                   />
                 )

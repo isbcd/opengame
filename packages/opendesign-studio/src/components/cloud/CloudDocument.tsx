@@ -23,6 +23,7 @@ import {
   canUndoVisualHistory,
   createVisualHistory,
   describeVisualElement,
+  hasVisibleBodyContent,
   inspectElementInHtml,
   isVisualHistoryDirty,
   isVisualOutlineNode,
@@ -62,7 +63,16 @@ import {
   serializeExcalidrawSketchScene,
 } from '../sketch-model';
 import { CloudVisualEditPanel, type CloudVisualApplyOptions } from './CloudVisualEditPanel';
-import { projectStylesheets, renderPreviewMarkup } from './preview-stylesheets';
+import {
+  buildInteractivePreviewSrcDoc,
+  buildStaticPreviewSrcDoc,
+  collectInlineModulePaths,
+  fitFixedDeckStageInDoc,
+  projectScripts,
+  projectStylesheets,
+  renderPreviewMarkup,
+} from './preview-stylesheets';
+import { focusPreviewSlide } from '../../runtime/speaker-notes';
 import { assetUrl, usePreviewAssets } from './usePreviewAssets';
 import { editorCopy } from './editor-copy';
 import styles from './CloudEditor.module.css';
@@ -72,6 +82,12 @@ export interface CloudLocateRequest {
   filePath: string;
   selector: string;
   elementId?: string;
+  seq: number;
+}
+
+export interface CloudSlideRequest {
+  filePath: string;
+  slideIndex: number;
   seq: number;
 }
 
@@ -90,9 +106,11 @@ interface Props extends CloudEditorProps {
   versionId?: string;
   historical: boolean;
   inspect: boolean;
+  staticPreview?: boolean;
   annotate?: boolean;
   focusedCommentId?: string | null;
   locateRequest?: CloudLocateRequest | null;
+  slideRequest?: CloudSlideRequest | null;
   onPinClick?: (commentId: string) => void;
   onBrokenAnchorsChange?: (brokenIds: Set<string>) => void;
   capturePreview?: (
@@ -112,6 +130,7 @@ interface CloudPreviewHandle {
   ): { applied: boolean; element: CloudVisualSelectedElement | null };
   selectElement(selector: string, elementId?: string): CloudVisualSelectedElement | null;
   locateElement(request: CloudLocateRequest): boolean;
+  focusSlide(request: CloudSlideRequest): boolean;
   clearLocatedOutline(): void;
   getElementRect(selector: string, elementId?: string): CloudCommentBox | undefined;
   getScrollPosition(): { x: number; y: number };
@@ -134,7 +153,7 @@ function toCommentTarget(path: string, el: CloudVisualSelectedElement): PreviewC
 export function CloudDocument(props: Props) {
   const {
     controller, state, cloud, path, manifest, versionId, historical, source, inspect,
-    annotate = false, focusedCommentId = null, locateRequest = null,
+    staticPreview = false, annotate = false, focusedCommentId = null, locateRequest = null, slideRequest = null,
     onPinClick, onBrokenAnchorsChange, capturePreview = captureCloudPreviewPng,
     comments, onReload, agentBusy = false,
   } = props;
@@ -143,7 +162,9 @@ export function CloudDocument(props: Props) {
 
   // FileViewer remounts for a different file, history entry, restore or remote revision.
   // A local visual save already has the committed HTML and must not re-read it.
-  const [initialVersionId] = useState(versionId);
+  // Track the latest versionId in a ref so a retry after an in-place visual save reads the latest version.
+  const latestVersionIdRef = useRef(versionId);
+  latestVersionIdRef.current = versionId;
   const [text, setText] = useState<string>();
   const [history, setHistory] = useState<CloudVisualHistory>();
   const [previewMarkup, setPreviewMarkup] = useState<string>();
@@ -201,6 +222,21 @@ export function CloudDocument(props: Props) {
   const showVisualPanel = inspect && !source && html;
   const showAnnotateControls = annotate && !source && html && !historical && Boolean(comments?.canComment);
   const interactiveElementPick = showVisualPanel || (showAnnotateControls && annotateTool === 'element');
+  // Normal HTML preview runs inside an opaque-origin sandbox (`allow-scripts` only, strictly
+  // without `allow-same-origin`) so project inline/local scripts execute safely with a single CSP.
+  // DOM-inspection modes (Visual Edit, Annotate, Comments, Speaker Notes, Archived, Markdown)
+  // switch to the mutually exclusive scriptless `allow-same-origin` sandbox.
+  const interactivePreview = html
+    && !markdown
+    && cloud.project.projectMode !== 'archived'
+    && !inspect
+    && !annotate
+    && !staticPreview
+    && !locateRequest
+    && !slideRequest;
+  const hasDocumentScripts = text !== undefined && /<script\b/i.test(text);
+  const showScriptsPausedNotice = html && !source && !interactivePreview && hasDocumentScripts;
+  const isZh = locale === 'zh-CN' || locale === 'zh-TW';
   const { client, project: { projectId } } = cloud;
 
   const fileComments = useMemo(
@@ -226,6 +262,11 @@ export function CloudDocument(props: Props) {
   }, [locateRequest, previewReady]);
 
   useEffect(() => {
+    if (!slideRequest || !previewReady) return;
+    previewRef.current?.focusSlide(slideRequest);
+  }, [slideRequest, previewReady]);
+
+  useEffect(() => {
     if (!focusedCommentId && !interactiveElementPick) {
       previewRef.current?.clearLocatedOutline();
     }
@@ -236,7 +277,7 @@ export function CloudDocument(props: Props) {
     const abort = new AbortController();
     stagedAssetsRef.current = new Map();
     setStagedAssets(stagedAssetsRef.current);
-    const options = { versionId: initialVersionId, signal: abort.signal };
+    const options = { versionId: latestVersionIdRef.current, signal: abort.signal };
     const read = preview ? client.readPreviewFile(projectId, path, options).then((r: Response) => r.text())
       : controller.readFileText(path, options);
     void read.then((value: string) => {
@@ -253,7 +294,7 @@ export function CloudDocument(props: Props) {
       }
     });
     return () => abort.abort();
-  }, [client, projectId, controller, path, initialVersionId, binary, preview, attempt]);
+  }, [client, projectId, controller, path, binary, preview, attempt]);
 
   // Keep previewMarkup synced while in Source view so switching back to Preview renders
   // the latest visual/source HTML on the very first mount without a double reload.
@@ -293,6 +334,26 @@ export function CloudDocument(props: Props) {
   const save = useCallback(async (content: string, manual = visual, overwrite = false) => {
     if (!writable || saving || agentBusy) return false;
     if (!overwrite && hasConflict) return false;
+    if (html && !hasVisibleBodyContent(content)) {
+      const promptMessage = locale === 'zh-CN'
+        ? '当前保存后页面正文将没有任何可见内容，确认继续保存吗？'
+        : locale === 'zh-TW'
+          ? '目前儲存後頁面正文將沒有任何可見內容，確定要繼續儲存嗎？'
+          : 'Saving now will leave no visible content in the page body. Save anyway?';
+      const confirmed = typeof window !== 'undefined' && typeof window.confirm === 'function'
+        ? window.confirm(promptMessage)
+        : false;
+      if (!confirmed) {
+        setError(
+          locale === 'zh-CN'
+            ? '已取消保存空白正文。'
+            : locale === 'zh-TW'
+              ? '已取消儲存空白正文。'
+              : 'Cancelled saving an empty page body.',
+        );
+        return false;
+      }
+    }
     setSaving(true);
     setError('');
     try {
@@ -328,7 +389,7 @@ export function CloudDocument(props: Props) {
       setSaving(false);
     }
   }, [
-    writable, saving, agentBusy, hasConflict, visual, controller, path, file.contentType,
+    writable, saving, agentBusy, hasConflict, html, visual, controller, path, file.contentType,
     locale, state.remoteHeadRevision, state.headRevision,
   ]);
 
@@ -710,6 +771,13 @@ export function CloudDocument(props: Props) {
     <>
       <div className={styles.surface}>
         {error && <div role="alert" className={styles.notice}>{error}</div>}
+        {showScriptsPausedNotice && (
+          <div role="status" className={styles.notice} data-testid="cloud-preview-scripts-paused">
+            {isZh
+              ? '当前处于编辑、批注、演讲者备注或归档查看模式，页面脚本已暂停执行；关闭侧边栏即可恢复交互预览。'
+              : 'Page scripts are paused in edit, comment, speaker-notes, or archive mode. Close the side panel to resume interactive preview.'}
+          </div>
+        )}
         {showAnnotateControls && (
           <div className={styles.annotateBar} data-testid="cloud-annotate-toolbar">
             <div className={styles.row} role="group" aria-label={commentCopy.annotate}>
@@ -763,6 +831,7 @@ export function CloudDocument(props: Props) {
             <CloudPreview
               ref={previewRef}
               {...props}
+              interactivePreview={interactivePreview}
               inspect={interactiveElementPick && !submittingAnnotation}
               fileComments={fileComments}
               markup={markdown ? renderMarkdownToSafeHtml(previewMarkup) : previewMarkup}
@@ -1007,6 +1076,7 @@ function CloudImage({ cloud, path, versionId, manifest }: Pick<Props, 'cloud' | 
 }
 
 interface CloudPreviewProps extends Props {
+  interactivePreview: boolean;
   markup: string;
   reloadSeq: number;
   fileComments: DesignCommentRecord[];
@@ -1043,8 +1113,8 @@ function positionOutline(box: HTMLDivElement | null, target: Element | null) {
 
 const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function CloudPreview(
   {
-    markup, cloud, reloadSeq, fileComments, stagedAssets, getStagedAsset, controller, manifest, versionId,
-    path, inspect, selectedSelector, selectedElementId, restoreScrollY,
+    interactivePreview, markup, cloud, reloadSeq, fileComments, stagedAssets, getStagedAsset, controller, manifest, versionId,
+    path, inspect, slideRequest, selectedSelector, selectedElementId, restoreScrollY,
     onSyncPreviewMarkup, onShortcut, onPinsLayout, onSelect,
   },
   ref,
@@ -1056,6 +1126,9 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
   const selectedElRef = useRef<Element | null>(null);
   const locatedElRef = useRef<Element | null>(null);
   const pendingLocateRef = useRef<CloudLocateRequest | null>(null);
+  const pendingSlideRef = useRef<CloudSlideRequest | null>(null);
+  const activeSlideRequestRef = useRef<CloudSlideRequest | null>(slideRequest ?? null);
+  activeSlideRequestRef.current = slideRequest ?? null;
   const cleanupListenersRef = useRef<(() => void) | null>(null);
   const lastPinsSignatureRef = useRef('');
 
@@ -1083,16 +1156,41 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
   }, [paths, stagedAssets]);
 
   const sheets = useMemo(() => projectStylesheets(markup, path, paths), [markup, path, paths]);
+  const scripts = useMemo(
+    () => (interactivePreview ? projectScripts(markup, path, paths) : []),
+    [interactivePreview, markup, path, paths],
+  );
+  const inlineModuleAssets = useMemo(
+    () => (interactivePreview ? collectInlineModulePaths(markup, path, paths) : []),
+    [interactivePreview, markup, path, paths],
+  );
+  const dataAssets = useMemo(() => {
+    if (!interactivePreview) return [];
+    const out: string[] = [];
+    for (const item of manifest) {
+      if (out.length >= 16) break;
+      if (!/\.(?:json|csv|tsv)$/i.test(item.path)) continue;
+      if (typeof item.sizeBytes === 'number' && item.sizeBytes > 4 * 1024 * 1024) continue;
+      out.push(item.path);
+    }
+    return out;
+  }, [interactivePreview, manifest]);
   const assets = useMemo(() => [...new Set([
     ...collectPreviewAssetPaths(markup, path, paths).filter(name => paths.has(name)),
     ...sheets.flatMap(sheet => sheet.path ? [sheet.path] : []),
-  ])], [markup, path, paths, sheets]);
+    ...scripts.map(script => script.path),
+    ...inlineModuleAssets,
+    ...dataAssets,
+  ])], [markup, path, paths, sheets, scripts, inlineModuleAssets, dataAssets]);
   const syncMarkupBeforeAssetsCommit = useCallback(() => {
     // Flush any 60fps live edits into previewMarkup in the same batch before srcDoc reloads.
     onSyncPreviewMarkupRef.current();
   }, []);
   const loaded = usePreviewAssets(cloud, versionId, manifest, assets, syncMarkupBeforeAssetsCommit);
   const urls = loaded?.urls;
+  const waitingForAssets = assets.length > 0 && !loaded;
+  const previewScope = `${cloud.project.projectId}:${versionId ?? ''}:${path}:${interactivePreview ? 'interactive' : 'static'}`;
+  const lastReadyRef = useRef<{ scope: string; srcDoc: string } | null>(null);
 
   useEffect(() => () => {
     cleanupListenersRef.current?.();
@@ -1187,10 +1285,17 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     }
   }, []);
 
-  // Recompute pins whenever comments for this file change.
+  // Recompute pins whenever comments for this file change; clear stale pins in opaque interactive mode.
   useEffect(() => {
+    if (interactivePreview) {
+      if (lastPinsSignatureRef.current !== '[[],[]]') {
+        lastPinsSignatureRef.current = '[[],[]]';
+        onPinsLayoutRef.current([], new Set());
+      }
+      return;
+    }
     recomputePins(iframeRef.current?.contentDocument);
-  }, [fileComments, recomputePins]);
+  }, [interactivePreview, fileComments, recomputePins]);
 
   const resolveLiveImageSrc = useCallback((rawSrc: string) => {
     if (!rawSrc || /^data:/i.test(rawSrc)) return rawSrc;
@@ -1243,6 +1348,18 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     return true;
   }, [ensureOutlines, recomputePins]);
 
+  const applySlideFocusInDoc = useCallback((doc: Document, request: CloudSlideRequest): boolean => {
+    if (doc.URL !== 'about:srcdoc' || request.filePath !== pathRef.current) return false;
+    const focused = focusPreviewSlide(doc, request.slideIndex);
+    fitFixedDeckStageInDoc(doc);
+    if (focused) {
+      const activeTarget = inspectRef.current ? selectedElRef.current : locatedElRef.current;
+      if (activeTarget) positionOutline(selectBoxRef.current, activeTarget);
+      recomputePins(doc);
+    }
+    return focused;
+  }, [recomputePins]);
+
   useImperativeHandle(ref, () => ({
     applyLivePatch(selector, elementId, patch) {
       const doc = iframeRef.current?.contentDocument;
@@ -1284,6 +1401,21 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
       pendingLocateRef.current = null;
       return applyLocateInDoc(doc, request);
     },
+    focusSlide(request) {
+      const doc = iframeRef.current?.contentDocument;
+      if (!doc || doc.URL !== 'about:srcdoc' || request.filePath !== pathRef.current) {
+        pendingSlideRef.current = request;
+        return false;
+      }
+      const focused = applySlideFocusInDoc(doc, request);
+      if (!focused) {
+        // Document may still be parsing immediately after mode switch; defer until onLoad.
+        pendingSlideRef.current = request;
+        return false;
+      }
+      pendingSlideRef.current = null;
+      return true;
+    },
     clearLocatedOutline() {
       locatedElRef.current = null;
       pendingLocateRef.current = null;
@@ -1315,7 +1447,7 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     getIframe() {
       return iframeRef.current;
     },
-  }), [resolveLiveImageSrc, ensureOutlines, recomputePins, applyLocateInDoc]);
+  }), [resolveLiveImageSrc, ensureOutlines, recomputePins, applyLocateInDoc, applySlideFocusInDoc]);
 
   // Hide outlines when leaving inspect/element-pick mode and restore when re-entering.
   useEffect(() => {
@@ -1339,20 +1471,49 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
 
   const body = useMemo(() => renderPreviewMarkup(markup, sheets, loaded, html =>
     rewriteProjectAssetRefsToRawUrls(html, path, effectivePaths,
-      name => stagedAssets.get(name)?.dataUrl ?? assetUrl(loaded?.urls.get(name)))),
-  [markup, sheets, loaded, path, effectivePaths, stagedAssets]);
-  // The parent may inspect the DOM, but project scripts, forms and nested browsing contexts stay disabled.
-  const policy = "default-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; base-uri 'none'";
+      name => stagedAssets.get(name)?.dataUrl ?? assetUrl(loaded?.urls.get(name))),
+  scripts, paths),
+  [markup, sheets, loaded, path, effectivePaths, stagedAssets, scripts, paths]);
+  // Two mutually exclusive sandbox modes (never combining allow-scripts + allow-same-origin):
+  // - interactivePreview: opaque `null` origin (`allow-scripts` only) with a single authoritative CSP
+  //   allowing inline/inlined project scripts while blocking network egress and host access.
+  // - static DOM-inspect mode: scriptless `allow-same-origin` for Visual Edit, Annotate, Comments, and Notes.
+  const policy = interactivePreview
+    ? "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'; connect-src 'none'"
+    : "default-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; base-uri 'none'";
+  const srcDoc = useMemo(
+    () => (waitingForAssets
+      ? undefined
+      : interactivePreview
+        ? buildInteractivePreviewSrcDoc(body, policy, {
+            dataFiles: loaded?.dataByPath,
+            jsByPath: loaded?.jsByPath,
+            paths,
+            entryPath: path,
+          })
+        : buildStaticPreviewSrcDoc(body, policy)),
+    [waitingForAssets, interactivePreview, body, policy, loaded?.dataByPath, loaded?.jsByPath, paths, path],
+  );
+  if (srcDoc !== undefined) {
+    lastReadyRef.current = { scope: previewScope, srcDoc };
+  }
+  const effectiveSrcDoc = srcDoc ?? (lastReadyRef.current?.scope === previewScope ? lastReadyRef.current.srcDoc : undefined);
+
+  if (effectiveSrcDoc === undefined) {
+    return <div className={styles.previewLoading} data-preview-loading="true" role="status" aria-busy="true" />;
+  }
 
   return (
     <iframe
-      key={reloadSeq}
+      key={`${reloadSeq}:${interactivePreview ? 'interactive' : 'static'}`}
       ref={iframeRef}
       title={t('common.preview')}
-      sandbox="allow-same-origin"
+      data-preview-mode={interactivePreview ? 'interactive' : 'static'}
+      sandbox={interactivePreview ? 'allow-scripts' : 'allow-same-origin'}
       referrerPolicy="no-referrer"
-      srcDoc={`<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">${body}`}
+      srcDoc={effectiveSrcDoc}
       onLoad={event => {
+        if (interactivePreview) return;
         const iframe = event.currentTarget;
         const doc = iframe.contentDocument;
         if (!doc || doc.URL !== 'about:srcdoc') return;
@@ -1382,9 +1543,16 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
           pendingLocateRef.current = null;
           applyLocateInDoc(doc, deferred);
         }
+        const slideToFocus = pendingSlideRef.current ?? activeSlideRequestRef.current;
+        if (slideToFocus && slideToFocus.filePath === pathRef.current) {
+          pendingSlideRef.current = null;
+          applySlideFocusInDoc(doc, slideToFocus);
+        }
+        fitFixedDeckStageInDoc(doc);
         recomputePins(doc);
 
         const syncOutlinePosition = () => {
+          fitFixedDeckStageInDoc(doc);
           const activeTarget = inspectRef.current ? selectedElRef.current : locatedElRef.current;
           if (activeTarget) {
             positionOutline(selectBoxRef.current, activeTarget);

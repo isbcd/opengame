@@ -61,7 +61,7 @@ export function CloudWorkspaceSwitcher({ context, select, disabled }: {
       </DropdownTrigger>
       <DropdownContent className={styles.directory}>
         <DropdownRadioGroup value={context.workspaceId} onValueChange={switchTo}>
-          {items.map(row => <DropdownRadioItem key={row.workspaceMemberId} value={row.workspaceId}>
+          {items.map(row => <DropdownRadioItem key={row.workspaceId} value={row.workspaceId}>
             <bdi>{workspaceLabel(row.workspaceName)}</bdi>
           </DropdownRadioItem>)}
         </DropdownRadioGroup>

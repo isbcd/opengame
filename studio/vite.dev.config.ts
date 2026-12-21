@@ -9,6 +9,7 @@ import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
 import {
   DEFAULT_CLOUD_SHELL_TAGS,
   applyRemoteAuthState,
+  buildOpenDesignApiProxyEntries,
   extractCloudShellTags,
   expiredDevSessionCookies,
   isLocalStudioRequest,
@@ -298,7 +299,7 @@ function openmotionStudioDevBackendPlugin(): Plugin {
           server: {
             host: '127.0.0.1',
             proxy: {
-              ...(designApiProxy ? { '^/api/design/': designApiProxy } : {}),
+              ...buildOpenDesignApiProxyEntries(designApiProxy),
               '^/(?:api|motion-api|cloud-api|design-api|auth)/': backendProxy,
               '^/__hyperframes_config$': backendProxy,
               '^/connect/': backendProxy,
@@ -340,7 +341,7 @@ function openmotionStudioDevBackendPlugin(): Plugin {
         server: {
           host: '127.0.0.1',
           proxy: {
-            ...(designApiProxy ? { '^/api/design/': designApiProxy } : {}),
+            ...buildOpenDesignApiProxyEntries(designApiProxy),
             '^/(?:api|motion-api|cloud-api|design-api)/': backendProxy,
             '^/__hyperframes_config$': backendProxy,
             '^/connect/': backendProxy,

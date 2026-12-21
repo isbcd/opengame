@@ -43,6 +43,43 @@ export async function inlineHtml(
     if (!path.startsWith('../')) return files.get(path);
   }
 
+  function resolveModule(base: string, url: string) {
+    const raw = url.trim().split(/[?#]/, 1)[0];
+    if (!raw || !/\.(?:m?js)$/i.test(raw)) return;
+    if (raw.startsWith('/')) {
+      const stripped = raw.replace(/^\/+/, '');
+      if (!stripped || stripped.split('/').some(seg => !seg || seg === '.' || seg === '..')) return;
+      return files.get(stripped);
+    }
+    return resolve(base, raw);
+  }
+
+  const LOCAL_MODULE_PREFIX = '@od-local/';
+  const moduleImportRe =
+    /\/\/[^\n]*|\/\*[\s\S]*?\*\/|(\bfrom\s*)(['"])((?:\.\.?\/|\/)[^'"\r\n]+\.m?js(?:[?#][^'"\r\n]*)?)\2|(\bimport\s*\(\s*)(['"])((?:\.\.?\/|\/)[^'"\r\n]+\.m?js(?:[?#][^'"\r\n]*)?)\5|(\bimport\s*)(['"])((?:\.\.?\/|\/)[^'"\r\n]+\.m?js(?:[?#][^'"\r\n]*)?)\8/g;
+  const neededModules = new Set<string>();
+  const importAliases: Record<string, string> = {};
+  const externalImports: Record<string, string> = {};
+  let hasRewrittenImportMap = false;
+
+  function rewriteModuleSpecifiers(code: string, owner: string): string {
+    if (!/\b(?:import|from)\b/.test(code)) return code;
+    moduleImportRe.lastIndex = 0;
+    return code.replace(
+      moduleImportRe,
+      (full, fromPfx, fromQ, fromSpec, dynPfx, dynQ, dynSpec, barePfx, bareQ, bareSpec) => {
+        const pfx = fromPfx ?? dynPfx ?? barePfx;
+        const q = fromQ ?? dynQ ?? bareQ;
+        const spec = fromSpec ?? dynSpec ?? bareSpec;
+        if (!spec) return full;
+        const target = resolveModule(owner, spec);
+        if (!target) return full;
+        neededModules.add(target.path);
+        return `${pfx}${q}${LOCAL_MODULE_PREFIX}${target.path}${q}`;
+      },
+    );
+  }
+
   const assets = new Map<string, string>();
   async function dataUri(base: string, url: string) {
     const file = resolve(base, url);
@@ -108,10 +145,42 @@ export async function inlineHtml(
       const body = html.slice(start, end.index);
       start = tags.lastIndex = closing.lastIndex;
       const src = name === 'script' && attribute(tag, 'src');
+      const scriptType = name === 'script' ? attribute(tag, 'type')?.value.trim().toLowerCase() : undefined;
       const file = src && resolve(entry, src.value);
       if (src && file) {
-        const js = (await read(file.path)).toString('utf8').replace(/<\/script/gi, s => '<\\/' + s.slice(2));
+        const rawJs = (await read(file.path)).toString('utf8');
+        const rewrittenJs = scriptType === 'module' ? rewriteModuleSpecifiers(rawJs, file.path) : rawJs;
+        const js = rewrittenJs.replace(/<\/script/gi, s => '<\\/' + s.slice(2));
         output += src.change(' data-inlined="' + src.value.replaceAll('"', '&quot;') + '"') + js + end[0];
+      } else if (name === 'script' && !src && scriptType === 'importmap') {
+        let stripped = false;
+        try {
+          const parsed = JSON.parse(body) as { imports?: Record<string, unknown> };
+          if (parsed && typeof parsed.imports === 'object' && parsed.imports) {
+            let matchedLocal = false;
+            for (const [spec, targetUrl] of Object.entries(parsed.imports)) {
+              if (typeof targetUrl !== 'string') continue;
+              const target = resolveModule(entry, targetUrl);
+              if (target) {
+                matchedLocal = true;
+                neededModules.add(target.path);
+                importAliases[spec] = `${LOCAL_MODULE_PREFIX}${target.path}`;
+              } else {
+                externalImports[spec] = targetUrl;
+              }
+            }
+            if (matchedLocal) {
+              hasRewrittenImportMap = true;
+              stripped = true;
+            }
+          }
+        } catch {
+          // Preserve malformed author importmap verbatim.
+        }
+        if (!stripped) output += tag + body + end[0];
+      } else if (name === 'script' && !src && scriptType === 'module') {
+        const rewrittenJs = rewriteModuleSpecifiers(body, entry).replace(/<\/script/gi, s => '<\\/' + s.slice(2));
+        output += tag + rewrittenJs + end[0];
       } else {
         output += tag + (name === 'style' ? await css(body, entry) : body) + end[0];
       }
@@ -135,5 +204,106 @@ export async function inlineHtml(
     const uri = attr && await dataUri(entry, attr.value);
     output += attr && uri ? attr.change(' ' + key + '="' + uri + '"') : tag;
   }
-  return output + html.slice(start);
+  const finalOutput = output + html.slice(start);
+  let headInjections = '';
+
+  // Bundle any project-local ES modules referenced via relative imports or author importmap.
+  if (neededModules.size > 0 || hasRewrittenImportMap) {
+    const queue = [...neededModules];
+    const bundledModules: Record<string, string> = {};
+    const visited = new Set<string>();
+    while (queue.length) {
+      const modPath = queue.shift()!;
+      if (visited.has(modPath)) continue;
+      visited.add(modPath);
+      const entryFile = files.get(modPath);
+      if (!entryFile) continue;
+      const buf = await read(modPath);
+      if (buf.byteLength > 8 * 1024 * 1024) continue;
+      const beforeSize = neededModules.size;
+      const rewritten = rewriteModuleSpecifiers(buf.toString('utf8'), modPath);
+      bundledModules[`${LOCAL_MODULE_PREFIX}${modPath}`] = rewritten;
+      if (neededModules.size > beforeSize) {
+        for (const dep of neededModules) {
+          if (!visited.has(dep)) queue.push(dep);
+        }
+      }
+    }
+    if (Object.keys(bundledModules).length > 0 || hasRewrittenImportMap) {
+      const safeModPayload = JSON.stringify({
+        modules: bundledModules,
+        aliases: importAliases,
+        passthrough: externalImports,
+      })
+        .replace(/</g, '\\u003c')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+      headInjections += `<script data-od-inlined-module-map="1">(function(){var cfg=${safeModPayload};var imp={};for(var p in cfg.passthrough){if(Object.prototype.hasOwnProperty.call(cfg.passthrough,p))imp[p]=cfg.passthrough[p];}for(var k in cfg.modules){if(Object.prototype.hasOwnProperty.call(cfg.modules,k)){imp[k]=URL.createObjectURL(new Blob([cfg.modules[k]],{type:'text/javascript'}));}}for(var a in cfg.aliases){if(Object.prototype.hasOwnProperty.call(cfg.aliases,a)&&imp[cfg.aliases[a]]){imp[a]=imp[cfg.aliases[a]];}}var s=document.createElement('script');s.type='importmap';s.textContent=JSON.stringify({imports:imp});(document.head||document.documentElement).appendChild(s);})();</script>`;
+    }
+  }
+
+  if (/<script\b/i.test(finalOutput)) {
+    const dataMimeTypes: Record<string, string> = {
+      json: 'application/json; charset=utf-8',
+      csv: 'text/csv; charset=utf-8',
+      tsv: 'text/tab-separated-values; charset=utf-8',
+    };
+    const inlinedData: Record<string, { t: string; c: string }> = {};
+    for (const file of files.values()) {
+      const ext = posix.extname(file.path).slice(1).toLowerCase();
+      const mime = dataMimeTypes[ext];
+      if (!mime) continue;
+      const baseName = posix.basename(file.path);
+      if (!finalOutput.includes(baseName) && !finalOutput.includes(file.path)) continue;
+      const buf = await read(file.path);
+      if (buf.byteLength > 4 * 1024 * 1024) continue;
+      inlinedData[file.path.replace(/^\/+/, '')] = { t: buf.toString('utf8'), c: mime };
+    }
+    if (Object.keys(inlinedData).length) {
+      const baseDir = entry.includes('/') ? entry.slice(0, entry.lastIndexOf('/') + 1) : '';
+      const safePayload = JSON.stringify({ baseDir, entries: inlinedData })
+        .replace(/</g, '\\u003c')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+      headInjections += `<script data-od-inlined-data="1">(function(){var cfg=${safePayload};var map=Object.create(null);for(var k in cfg.entries){if(Object.prototype.hasOwnProperty.call(cfg.entries,k))map[k]=cfg.entries[k];}function norm(raw){if(typeof raw!=='string')return null;var s=raw.trim();if(!s)return null;if(/^(?:data:|blob:|javascript:|mailto:|#)/i.test(s))return null;if(/^[a-z][a-z0-9+.-]*:/i.test(s)){try{var u=new URL(s);if(u.protocol==='http:'||u.protocol==='https:')return null;s=u.pathname;}catch(e){return null;}}var p=s.split(/[?#]/,1)[0];try{p=decodeURIComponent(p);}catch(e){}p=p.replace(/\\\\/g,'/');var rooted=p.charAt(0)==='/';var parts=(rooted?p.slice(1):(cfg.baseDir+p)).split('/');var out=[];for(var i=0;i<parts.length;i++){var seg=parts[i];if(!seg||seg==='.')continue;if(seg==='..'){if(!out.length)return null;out.pop();}else out.push(seg);}var key=out.join('/');return map[key]?key:null;}var origFetch=typeof window.fetch==='function'?window.fetch.bind(window):null;if(origFetch){window.fetch=function(input,init){var url=typeof input==='string'?input:(input&&typeof input.url==='string'?input.url:(input&&typeof input.href==='string'?input.href:''));var hit=norm(url);if(hit){var rec=map[hit];return Promise.resolve(new Response(rec.t,{status:200,statusText:'OK',headers:{'Content-Type':rec.c}}));}return origFetch(input,init);};}if(typeof XMLHttpRequest==='function'){var X=XMLHttpRequest.prototype;var oOpen=X.open;var oSend=X.send;X.open=function(m,u){this.__odHit=norm(typeof u==='string'?u:String(u||''));return oOpen.apply(this,arguments);};X.send=function(){if(this.__odHit){var rec=map[this.__odHit];var self=this;var deliver=function(){try{Object.defineProperty(self,'readyState',{configurable:true,value:4});Object.defineProperty(self,'status',{configurable:true,value:200});Object.defineProperty(self,'statusText',{configurable:true,value:'OK'});Object.defineProperty(self,'responseText',{configurable:true,value:rec.t});Object.defineProperty(self,'response',{configurable:true,value:self.responseType==='json'?JSON.parse(rec.t):rec.t});}catch(e){}if(typeof self.onreadystatechange==='function')self.onreadystatechange();if(typeof self.onload==='function')self.onload();self.dispatchEvent(new Event('load'));self.dispatchEvent(new Event('loadend'));};Promise.resolve().then(deliver);return;}return oSend.apply(this,arguments);};}})();</script>`;
+    }
+  }
+
+  if (!headInjections && !looksLikeFixedDimensionDeck(finalOutput)) return finalOutput;
+  let resultHtml = finalOutput;
+  if (headInjections) {
+    const headOpen = resultHtml.match(/<head\b[^>]*>/i);
+    if (headOpen && headOpen.index !== undefined) {
+      const idx = headOpen.index + headOpen[0].length;
+      resultHtml = resultHtml.slice(0, idx) + headInjections + resultHtml.slice(idx);
+    } else {
+      const firstScript = resultHtml.match(/<script\b/i);
+      if (firstScript && firstScript.index !== undefined) {
+        resultHtml = resultHtml.slice(0, firstScript.index) + headInjections + resultHtml.slice(firstScript.index);
+      } else {
+        resultHtml = headInjections + resultHtml;
+      }
+    }
+  }
+  if (looksLikeFixedDimensionDeck(resultHtml)) {
+    const bodyClose = resultHtml.match(/<\/body\s*>/i);
+    if (bodyClose && bodyClose.index !== undefined) {
+      resultHtml = resultHtml.slice(0, bodyClose.index) + EXPORT_FIXED_DECK_STAGE_FIT_SCRIPT + resultHtml.slice(bodyClose.index);
+    } else {
+      resultHtml += EXPORT_FIXED_DECK_STAGE_FIT_SCRIPT;
+    }
+  }
+  return resultHtml;
+}
+
+const EXPORT_FIXED_DECK_STAGE_FIT_SCRIPT = `<script data-od-export-stage-fit="1">(function(){function fit(){var vw=window.innerWidth||0,vh=window.innerHeight||0;if(vw<=0||vh<=0)return;var cands=document.querySelectorAll('#stage,.stage,.deck-stage,.slide-stage,#deck,.deck,#poster,.poster,.poster-stage,#artboard,.artboard,.canvas-stage');var bOv=document.body?getComputedStyle(document.body).overflowY:'';var hOv=document.documentElement?getComputedStyle(document.documentElement).overflowY:'';var nonScroll=(bOv==='hidden'||hOv==='hidden');for(var i=0;i<cands.length;i++){var el=cands[i];var sw=el.offsetWidth||0,sh=el.offsetHeight||0;if(sw<600||sh<500)continue;var ratio=sw/sh;var isDeck=sw>=1000&&sh>=500&&ratio>=1.3&&ratio<=2.2&&el.querySelectorAll('.slide,[data-slide],section').length>=2;var isPoster=!isDeck&&nonScroll&&sw>=600&&sh>=600&&ratio>=0.35&&ratio<=2.5;if(!isDeck&&!isPoster)continue;if(sw<=vw*1.02&&sh<=vh*1.02)continue;var r=el.getBoundingClientRect();var cx=(r.left+r.right)/2;var cy=(r.top+r.bottom)/2;var bad=r.left<-8||r.right>vw+8||r.top<-8||r.bottom>vh+8||Math.abs(cx-vw/2)>24||Math.abs(cy-vh/2)>24;if(bad){var pad=isDeck?1:0.96;var sc=Math.min((vw*pad)/sw,(vh*pad)/sh);el.style.position='fixed';el.style.left='50%';el.style.top='50%';el.style.margin='0';el.style.transformOrigin='center center';el.style.transform='translate(-50%,-50%) scale('+sc+')';}}}function schedule(){fit();requestAnimationFrame(fit);setTimeout(fit,80);}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',schedule);}else{schedule();}window.addEventListener('load',schedule);window.addEventListener('resize',schedule);})();</script>`;
+
+function looksLikeFixedDimensionDeck(html: string): boolean {
+  const isDeck = /(?:id|class)\s*=\s*["'][^"']*\b(?:stage|deck-stage|slide-stage|deck)\b/i.test(html)
+    && /\b(?:1920|1280)\s*px\b/i.test(html);
+  if (isDeck) return true;
+  return /(?:id|class)\s*=\s*["'][^"']*\b(?:stage|poster|poster-stage|artboard|canvas-stage)\b/i.test(html)
+    && /overflow\s*:\s*hidden/i.test(html)
+    && /\bwidth\s*:\s*(?:7\d{2}|8\d{2}|9\d{2}|1\d{3}|2\d{3})\s*px\b/i.test(html)
+    && /\bheight\s*:\s*(?:7\d{2}|8\d{2}|9\d{2}|1\d{3}|2\d{3})\s*px\b/i.test(html);
 }
