@@ -50,7 +50,6 @@ import {
 } from '@hyperframes/core/compiler/html-document';
 import {
   injectDeterministicFontFaces,
-  type InjectDeterministicFontFacesOptions,
 } from '@hyperframes/core/fonts/embed';
 import { trackFontCacheWrites } from '../../infra/font-cache-activity.ts';
 import {
@@ -653,14 +652,9 @@ export function createCachedFontFetch(
 async function applyDeterministicFonts(html: string, options: BundlePreviewOptions): Promise<string> {
   if (options.skipDeterministicFonts) return html;
   const fetchImpl = createCachedFontFetch(options.fontCssCache, options.fetchImpl);
-  const embedOptions: InjectDeterministicFontFacesOptions = {
-    allowSystemFontCapture: false,
-    failClosedFontFetch: false,
-    fetchImpl,
-  };
   try {
     return await trackFontCacheWrites(({ logger, wrapFetch }) => injectDeterministicFontFaces(html, {
-      ...embedOptions,
+      allowSystemFontCapture: false, failClosedFontFetch: false,
       fetchImpl: wrapFetch(fetchImpl),
       logger,
     }));
