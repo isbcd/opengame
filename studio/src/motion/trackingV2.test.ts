@@ -2689,7 +2689,6 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
       expect(pageViews[1]!.properties).toMatchObject({ page: 'studio', scene: 'video', work_id: 'proj-1', referrer_kind: 'internal' });
     });
   }, 15_000);
-
   it('R5c: WorkspaceFrame skips disabled /brand-kit ghost arrival while preserving external referrer on redirect to /explore', async () => {
     const { events } = stubTrackingFetch();
     await withDocumentReferrer('https://t.co/launch-post', async () => {
