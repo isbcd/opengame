@@ -7,13 +7,7 @@ import { DelayedError, Worker, type Job } from 'bullmq';
 import { VERSION } from '../../shared/version.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import { createCloudTracking, type CloudTrackingHandle } from '../cloud-tracking.ts';
-import {
-  QUEUE_NAMES,
-  type BlobGcJobName,
-  type MediaGenerateJobName,
-  type MediaIngestJobName,
-  type RenderExportJobName,
-} from '../contracts/jobs.ts';
+import { QUEUE_NAMES, type BlobGcJobName, type MediaGenerateJobName, type MediaIngestJobName, type RenderExportJobName } from '../contracts/jobs.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import { createDbHandle, type Database } from '../db/client.ts';
 import type { AppConfig } from '../infra/config.ts';
@@ -45,6 +39,7 @@ import {
   validateRenderExportPayload,
 } from '../infra/queues.ts';
 import { RedisPrismPublicationIndex } from '../services/prism-publication-index.ts';
+import { setMediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
 import { RedisEventBus, gameTrailerRecordChannel, createRedisClient } from '../infra/redis.ts';
 import { ShutdownCoordinator } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
@@ -60,8 +55,6 @@ import {
   type PlatformModelGateway,
 } from './media-generate.ts';
 import { processMediaIngestJob } from './media-ingest.ts';
-import { isYieldedCatalogBakeResult } from './worker-catalog-bake.ts';
-import { createLibraryQuotaGuard } from '../services/library-quota-ledger.ts';
 import { logMediaWorkerFailure } from './media-worker-logging.ts';
 import { gameShelf } from '../../gateway/cloud/shelf/client.ts';
 import { ShelfLibraryFileStore } from '../services/shelf-asset-store.ts';
@@ -331,6 +324,8 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
 
   const ingestConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const prismPublicationIndex = new RedisPrismPublicationIndex(ingestConn);
+  const balanceCircuitConn = createRedisClient(config.REDIS_URL, 'command');
+  setMediaBalanceCircuitRedis(balanceCircuitConn);
   const generateConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const gcConn = createRedisClient(config.REDIS_URL, 'bullmq');
 
@@ -397,8 +392,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
           const validated = validateMediaGeneratePayload(name, job.data);
           const result = await processMediaGenerateJob(
             {
-              db, storage, eventBus, workerId, gateway: modelGateway, library, cloudTracking,
-              libraryQuota: createLibraryQuotaGuard({ db, gateway: modelGateway, config, logger }),
+              db, storage, eventBus, workerId, gateway: modelGateway, library, cloudTracking, balanceCircuitRedis: balanceCircuitConn,
               logger: logger.child({ queue: QUEUE_NAMES.mediaGenerate, bullJobId: job.id, jobName: name }),
               maxRunningPerWorkspace: config.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE,
               videoBusyQueueWindowMs: config.APP_MEDIA_BUSY_QUEUE_WINDOW_MS,
@@ -479,7 +473,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
 
   // Register LIFO drain hooks: close BullMQ workers cleanly before quitting Redis connections.
   shutdown.register('bullmq-media-connections', async () => {
-    await Promise.allSettled([ingestConn.quit(), generateConn.quit(), gcConn.quit()]);
+    await Promise.allSettled([ingestConn.quit(), generateConn.quit(), gcConn.quit(), balanceCircuitConn.quit()]);
   });
   shutdown.register('bullmq-media-workers', async () => {
     await Promise.allSettled(allWorkers.map((worker) => worker.close()));
@@ -511,6 +505,15 @@ export interface RenderWorkerDeps {
 }
 
 const CATALOG_BAKE_YIELD_DELAY_MS = 2_000;
+
+function isYieldedCatalogBakeResult(value: unknown): boolean {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      'status' in value &&
+      (value as { status?: unknown }).status === 'yielded',
+  );
+}
 
 export function registerRenderWorkerShutdownHooks(params: {
   shutdown: ShutdownCoordinator;
