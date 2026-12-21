@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import type { WorkspaceSearchProps } from './CloudWorkspaceSearch';
 import type { Modality } from '../../../shared/gateway';
-import { superAgentIntentMeta } from '../../../shared/super-agent';
+import { superAgentIntentMeta } from '../../../shared/super-agent-shell';
 import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { creativeStudios, exploreCommunities, studioScenes } from '../../../shared/studio-catalog';
 import { useI18n } from '../i18n/I18n';
@@ -25,7 +25,7 @@ import {
   genreLabels,
   type GameSearchProjectItem,
   type GameSearchTemplateItem,
-} from './game/gameCatalog';
+} from './game/gameCatalogRuntime';
 
 type Result = {
   id: string;

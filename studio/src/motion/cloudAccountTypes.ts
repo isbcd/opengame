@@ -1,5 +1,5 @@
 import type { AccountSummary } from '../../../shared/provider-directory';
-import type { SignupGrant } from '../../../shared/signup-grant';
+import type { SignupGrant, SignupGrantUsage } from '../../../shared/signup-grant';
 
 export interface CloudWorkspaceSummary {
   id: string;
@@ -20,6 +20,8 @@ export interface CloudAccountSummary extends AccountSummary {
   workspaces?: CloudWorkspaceSummary[];
   mediaEntitlement?: 'included' | 'not-included' | 'unknown';
   signupGrant?: SignupGrant | null;
+  hasBalance?: boolean;
+  signupGrantUsage?: SignupGrantUsage;
   modelGateway?: {
     provider: string;
     mode: 'opendesign' | 'mock';
@@ -50,6 +52,7 @@ export interface CloudSummaryApiResponse {
     mediaEntitlement?: 'included' | 'not-included' | 'unknown';
     hasBalance?: boolean;
     signupGrant?: unknown;
+    signupGrantUsage?: unknown;
     balanceUsd?: number | null;
     billingInterval?: 'month' | 'year';
     unavailable?: boolean;
@@ -61,6 +64,7 @@ export interface CloudSummaryApiResponse {
   };
   // Legacy AccountSummary fields (accepted for mocked unit tests)
   state?: AccountSummary['state'];
+  signupGrantUsage?: unknown;
   plan?: string;
   balance?: string | number | null;
   billingInterval?: AccountSummary['billingInterval'];

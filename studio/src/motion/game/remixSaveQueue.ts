@@ -3,7 +3,7 @@ import { subscribeAccountChanged } from '../../gameHostBoundary/account';
 import { captureStorageScope, flushStorage } from '../../gameHostBoundary/storage';
 import type { GameCard, GameCustomization } from '../../../../shared/game-contract';
 import { remixStateCustomization } from '../../../../shared/game-remix-inject';
-import { gameApi } from './gameCatalog';
+import { gameApi } from './gameCatalogRuntime';
 import { getPrivateSwrIdentity } from '../swrCache';
 import { getCachedCloudDisklessMode, getCloudAuthHint } from '../../utils/cloudRuntime';
 

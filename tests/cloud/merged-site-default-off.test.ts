@@ -19,7 +19,7 @@ import {
   withoutServerProductLibraryMeta,
 } from './merged-site-harness.ts';
 
-/** The Studio document handler's Vary ends with the country headers. */
+/** The Studio document handler's Vary includes the country headers. */
 const STUDIO_COUNTRY_VARY_MARK = 'X-Country-Code';
 
 type Snapshot = Record<string, Awaited<ReturnType<typeof captureResponse>>>;

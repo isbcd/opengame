@@ -48,8 +48,11 @@ function installMergedAmrRuntime() {
   };
 }
 
-it('keeps regular logout independent of the shared pending state without the marker', async () => {
-  document.head.querySelector('meta[data-motion-lane]')?.remove();
+it.each([false, true])('keeps logout local without the Motion marker (Game shell=%s)', async gameShell => {
+  const runtime = document.head.querySelector<HTMLMetaElement>('meta[data-motion-lane]')!;
+  runtime.name = 'openmotion-runtime';
+  delete runtime.dataset.motionLane;
+  if (gameShell) runtime.dataset.gameShell = '1';
   const replace = vi.fn();
   vi.stubGlobal('location', Object.assign(new URL('https://app.example/settings'), { replace }));
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
@@ -118,6 +121,8 @@ it('continues navigation after the bounded AMR wait expires', async () => {
 });
 
 it.each(['https://app.example', 'https://game-ogsd.example.test'])('guards drafts until logout succeeds on %s', async origin => {
+  const runtime = document.head.querySelector<HTMLMetaElement>('meta[data-motion-lane]')!;
+  if (origin === 'https://app.example') runtime.dataset.gameShell = '1';
   const replace = vi.fn();
   const fetcher = vi.fn()
     .mockResolvedValueOnce(Response.json({ ok: false }, { status: 503 }))

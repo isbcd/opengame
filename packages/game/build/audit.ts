@@ -47,7 +47,7 @@ export function auditPackage(hosted: boolean, assets: Set<string>): Plugin {
         repoPath(realpathSync(path));
         const bytes = readFileSync(path);
         if (name.split("/").includes("node_modules")) dependencies[name] = digest(bytes);
-        else if (/\.(?:avif|webp|svg|m4a)$/i.test(name)) media[name] = digest(bytes);
+        else if (/\.(?:avif|webp|svg|m4a|webm|mp4)$/i.test(name)) media[name] = digest(bytes);
         else {
           save(name, bytes);
           // Tailwind expands these before Vite reports the stylesheet graph.

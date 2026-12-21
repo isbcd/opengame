@@ -25,10 +25,14 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AttachmentRef, Command, ControlledInputReceipt, InputStatus, ModelSelection, Page, PilotClient } from '@powerformer-internal/pilot-sdk';
-import { dataDirKey, isCloudDataOwner } from '../../../shared/cloud-data-dir.ts';
+import { canonicalV2TurnId } from '../../../tracking/v2/contract.ts';
+import type { CloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
-import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotFailure, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
-import type { PilotTurnClaims, PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
+import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
+import { withPilotFailureReason, type PilotTurnFailure } from './failure-reason.ts';
+import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
+import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
+import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
 import type { AttachmentTarget, PilotHandover } from './attachments.ts';
 import { clampPilotApprovalTimeoutMs, type PilotControlledInputOptions, type PilotSendInputOptions } from './client.ts';
@@ -45,7 +49,7 @@ import {
   observePilotRequest,
   trackPilotSseStream,
   type PilotSseOutcome,
-} from '../../../src/observability/metrics.ts';
+} from '../../../src/observability/gateway-metrics.ts';
 import {
   buildPilotInput,
   conversationEntryMode,
@@ -62,6 +66,14 @@ import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
 import { ATTACHMENTS_MOUNT, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 import { OUTPUTS_MOUNT } from '../shelf/outputs.ts';
+import {
+  PILOT_PROCESSING_IDLE_TIMEOUT_MS,
+  PilotProcessingTimeout,
+  PilotQueueTimeout,
+  createStreamActivityTracker,
+  waitForPilotInput,
+  type FinalPilotInput,
+} from './wait-input.ts';
 
 export type { PilotSession, PilotSessions, PilotTurn };
 
@@ -70,7 +82,6 @@ export const PILOT_SEND_DEADLINE_MS = 45_000;
 
 /** An accepted input must leave the Pilot queue within this time. Execution itself has a separate limit. */
 export const PILOT_QUEUE_DEADLINE_MS = 60_000;
-const PILOT_QUEUE_CHECK_MS = 5_000;
 
 /** After Stop, how long Pilot gets to report the input's final state before the turn is ended locally. */
 export const PILOT_STOP_CONFIRM_MS = 10_000;
@@ -95,21 +106,8 @@ export type PilotInputState = InputStatus;
 export type PilotInputClient = Pick<PilotClient, 'sendInput' | 'cancel' | 'getInput' | 'waitForInput' | 'events' | 'readHistory'>
   & Partial<Pick<PilotClient, 'sendControlledInput' | 'getTurnApprovals' | 'decideApproval'>>;
 
-/**
- * Issues each Pilot turn's OpenGame MCP tokens and revokes them when the turn ends (OPEND-6188). The cloud
- * server provides it (`src/auth/pilot-turn-grants.ts`); local installations have none.
- */
-export interface PilotTurnTokenIssuer {
-  issue(claims: PilotTurnClaims): Promise<PilotTurnTokens>;
-  revoke(turnId: string): Promise<void>;
-}
-
-let processTurnTokenIssuer: PilotTurnTokenIssuer | undefined;
-
-/** Called by the cloud bridge at startup with the server's issuer. */
-export function setPilotTurnTokenIssuer(issuer: PilotTurnTokenIssuer | undefined): void {
-  processTurnTokenIssuer = issuer;
-}
+export { pilotTurnIdentity, setPilotTurnTokenIssuer, type PilotTurnTokenAccess } from './turn-identity.ts';
+export type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
 
 let processTurnLimitMs: number | undefined;
 
@@ -123,9 +121,6 @@ export function pilotTurnLimitMs(): number {
   return processTurnLimitMs ?? SUPER_AGENT_TURN_TIMEOUT_MS;
 }
 
-/** Who a conversation store's turn tokens are issued for, and the issuer (none: no tokens). */
-export type PilotTurnTokenAccess = { workspaceId: string; userId: string; issuer: PilotTurnTokenIssuer };
-
 /**
  * The token settings for a cloud conversation store at `<dataDir>/ws/<workspaceId>/u/<userId>`. None without an
  * issuer or for a store outside that layout, so the turn runs without OpenGame MCP access.
@@ -133,12 +128,9 @@ export type PilotTurnTokenAccess = { workspaceId: string; userId: string; issuer
 export function pilotTurnTokenAccess(
   storeDir: string,
   dataDir: string | undefined,
-  issuer: PilotTurnTokenIssuer | undefined = processTurnTokenIssuer,
+  issuer?: PilotTurnTokenIssuer,
 ): PilotTurnTokenAccess | undefined {
-  if (!dataDir || !issuer) return undefined;
-  const match = /^ws\/([^/]+)\/u\/([^/]+)$/.exec(dataDirKey(storeDir, dataDir));
-  const owner = match ? { workspaceId: match[1], userId: match[2] } : undefined;
-  return owner && isCloudDataOwner(owner) ? { ...owner, issuer } : undefined;
+  return pilotTurnIdentity(storeDir, dataDir, undefined, issuer).turnToken;
 }
 
 export type PilotTurnDeps = {
@@ -189,6 +181,7 @@ export type PilotTurnDeps = {
    * OpenGame's MCP.
    */
   turnToken?: PilotTurnTokenAccess;
+  owner?: CloudDataOwner;
   appOrigin?: string;
   readPublishRevision?: (shelfProjectId: string) => Promise<string | undefined>;
   /** Resolves the current policy at each gateway send attempt; it may tighten but never widen a snapshot. */
@@ -199,6 +192,7 @@ export type PilotTurnDeps = {
   isStopRequested?: () => boolean;
   sendDeadlineMs?: number;
   queueDeadlineMs?: number;
+  processingIdleTimeoutMs?: number;
   streamSettleMs?: number;
   streamResubscribeMs?: number;
   stopConfirmMs?: number;
@@ -212,14 +206,6 @@ export type PilotTurnInput = {
   failFastOnApproval?: boolean;
   approvalTimeoutMs?: number;
   approvalUiEnabled?: true;
-};
-
-type PilotTurnFailure = {
-  state: 'failed';
-  error: string;
-  pilotFailure?: SuperAgentPilotFailure;
-  /** Internal only. Several Pilot reasons share the same user-facing message. */
-  terminalCode?: 'TIMEOUT' | 'QUEUE_TIMEOUT' | 'TURN_LOST' | 'INTERRUPTED' | 'NETWORK_ERROR';
 };
 
 export type PilotTurnOutcome =
@@ -296,20 +282,20 @@ function isUncertain(error: unknown): boolean {
 function failedTurn(error: string, code?: string | null): PilotTurnFailure {
   switch (code) {
     case 'timeout':
-      return { state: 'failed', error, terminalCode: 'TIMEOUT' };
+      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'TIMEOUT' }, code);
     case 'interrupted':
-      return { state: 'failed', error, terminalCode: 'INTERRUPTED' };
+      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'INTERRUPTED' }, code);
     case 'network':
-      return { state: 'failed', error, terminalCode: 'NETWORK_ERROR' };
+      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'NETWORK_ERROR' }, code);
     case 'insufficient_balance':
     case 'quota_exceeded':
-      return { state: 'failed', error: PILOT_MESSAGES.quotaExceeded, pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' } };
+      return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.quotaExceeded, pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' } }, code);
     case 'rate_limited':
-      return { state: 'failed', error: PILOT_MESSAGES.rateLimited };
+      return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.rateLimited }, code);
     case 'model_not_entitled':
-      return { state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'upgrade' } };
+      return withPilotFailureReason({ state: 'failed', error, pilotFailure: { code, canContinue: false, guidance: 'upgrade' } }, code);
     default:
-      return { state: 'failed', error };
+      return withPilotFailureReason({ state: 'failed', error }, code);
   }
 }
 
@@ -401,7 +387,6 @@ function handOverErrorMessage(error: unknown): string {
 }
 
 class TurnStopped extends Error {}
-class PilotQueueTimeout extends Error {}
 
 /**
  * Asks Pilot to cancel what the session is running. `gone` means Pilot no longer has the session. Each call
@@ -479,7 +464,7 @@ type SendResult =
   /** Stop was requested before anything was sent; Pilot does not hold the input. */
   | { kind: 'stopped' };
 
-type FinalInput = Awaited<ReturnType<PilotInputClient['waitForInput']>>;
+type FinalInput = FinalPilotInput;
 
 /**
  * The revisions a completed input reports, by Shelf project (OPEND-6526): Pilot commits every mount before it ends
@@ -576,6 +561,8 @@ export async function followPilotTurn(input: {
   signal: AbortSignal;
   /** Remaining time for this recorded input to leave the queue, including time before a restart. */
   queueDeadlineMs?: number;
+  /** Max silence while `processing` (no stream updates and no pending approval) before probing/cancelling. */
+  processingIdleTimeoutMs?: number;
   hasStarted?: () => boolean;
   onProcessing?: () => void | Promise<void>;
   settleMs: number;
@@ -598,6 +585,7 @@ export async function followPilotTurn(input: {
     if (translator) input.onProgress?.(eventCursor, translator.replies());
   };
   let target: string | null = null;
+  const activity = createStreamActivityTracker();
   const stop = new AbortController();
   const streamSignal = AbortSignal.any([signal, stop.signal]);
 
@@ -614,6 +602,7 @@ export async function followPilotTurn(input: {
             sseOutcome = signal.aborted ? 'aborted' : 'completed';
             return;
           }
+          activity.recordStreamProgress(update);
           await translator.apply(update);
           if (update.kind === 'settled') {
             shown(update.event.cursor);
@@ -644,7 +633,15 @@ export async function followPilotTurn(input: {
 
   let final: FinalInput;
   try {
-    final = await waitForPilotInput(input);
+    final = await waitForPilotInput({
+      ...input,
+      // Only arm the processing idle watchdog when an SSE event stream consumer is attached;
+      // without a translator (`after === undefined`), markActivity is never called so a healthy
+      // long processing turn would otherwise be cancelled as stalled.
+      processingIdleTimeoutMs: translator ? input.processingIdleTimeoutMs : undefined,
+      getLastActivityAt: activity.getLastActivityAt,
+      markActivity: activity.markActivity,
+    });
   } catch (error) {
     stop.abort();
     await consume;
@@ -680,43 +677,6 @@ export async function followPilotTurn(input: {
     }
   }
   return { final, cursor };
-}
-
-/** An HTTP acceptance is only a queue receipt, not proof that a worker has started the input. */
-async function waitForPilotInput(input: {
-  client: PilotInputClient;
-  sessionId: string;
-  requestId: string;
-  signal: AbortSignal;
-  queueDeadlineMs?: number;
-  hasStarted?: () => boolean;
-  onProcessing?: () => void | Promise<void>;
-}): Promise<FinalInput> {
-  const { client, sessionId, requestId, signal, queueDeadlineMs } = input;
-  const wait = (waitSignal: AbortSignal) =>
-    observePilotRequest('wait_for_input', () => client.waitForInput(sessionId, requestId, waitSignal));
-  if (queueDeadlineMs === undefined) return wait(signal);
-  const stopCheck = new AbortController();
-  const waitSignal = AbortSignal.any([signal, stopCheck.signal]);
-  const pending = wait(waitSignal);
-  const checkQueue = async (): Promise<FinalInput> => {
-    await delay(queueDeadlineMs, undefined, { signal: waitSignal });
-    if (input.hasStarted?.()) return pending;
-    const status = await observePilotRequest('get_input', () =>
-      client.getInput(sessionId, requestId, AbortSignal.any([waitSignal, AbortSignal.timeout(PILOT_QUEUE_CHECK_MS)])));
-    waitSignal.throwIfAborted();
-    if (status.state === 'completed' || status.state === 'failed' || status.state === 'cancelled') return status;
-    if (status.state === 'queued') throw new PilotQueueTimeout();
-    if (status.state !== 'processing') throw new Error('Unknown Pilot input state');
-    // Processing can legitimately take much longer, including waiting for approval or media generation.
-    await input.onProcessing?.();
-    return pending;
-  };
-  try {
-    return await Promise.race([pending, checkQueue()]);
-  } finally {
-    stopCheck.abort();
-  }
 }
 
 type Log = (message: string, detail?: Record<string, unknown>) => void;
@@ -789,6 +749,7 @@ async function followToEnd(input: {
       signal: deps.signal,
       // Older or uncertain send records have no confirmed acceptance time.
       queueDeadlineMs: Math.max(0, (record.acceptedAt ?? record.startedAt) + (deps.queueDeadlineMs ?? PILOT_QUEUE_DEADLINE_MS) - Date.now()),
+      processingIdleTimeoutMs: deps.processingIdleTimeoutMs ?? PILOT_PROCESSING_IDLE_TIMEOUT_MS,
       hasStarted: () => Boolean(chat.turnActivity && chat.turnActivity.phase !== 'connecting'),
       onProcessing: async () => {
         if (chat.turnActivity?.phase === 'connecting') {
@@ -824,6 +785,16 @@ async function followToEnd(input: {
       if (cancel === 'gone') await clearActiveInput(record.requestId);
       log('Pilot input did not leave the queue before the deadline', { chatId: chat.id, requestId: record.requestId, cancel });
       return { state: 'failed', error: PILOT_MESSAGES.queueTimeout, terminalCode: 'QUEUE_TIMEOUT' };
+    }
+    if (error instanceof PilotProcessingTimeout) {
+      record.stopRequested = true;
+      await deps.persist();
+      const cancel = await cancelPilotInput(client, record,
+        AbortSignal.any([deps.signal, AbortSignal.timeout(deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS)]));
+      checkStopped();
+      if (cancel === 'gone') await clearActiveInput(record.requestId);
+      log('Pilot input stalled without progress before the idle deadline', { chatId: chat.id, requestId: record.requestId, cancel });
+      return { state: 'failed', error: PILOT_MESSAGES.temporarilyUnavailable, terminalCode: 'TIMEOUT' };
     }
     log('Could not read the Pilot input state', { chatId: chat.id, requestId: record.requestId, code: errorCode(error) });
     return { state: 'unreachable' };
@@ -863,6 +834,9 @@ export async function runPilotTurn(
   const deadlineMs = deps.sendDeadlineMs ?? PILOT_SEND_DEADLINE_MS;
   const log: Log = deps.log ?? (() => {});
   const originalRequestId = pilotInputRequestId(chat.id, input.requestId);
+  // Transport replacements have their own request IDs but belong to the same business turn.
+  const turnId = canonicalV2TurnId(originalRequestId) ?? turn.turnUserMessageId;
+  const owner = deps.owner ?? deps.turnToken;
   let requestId = replacement?.requestId ?? originalRequestId;
   let summarySessionId = replacement?.summarySessionId;
   const { checkStopped, clearActiveInput } = turnGuards(chat, deps);
@@ -973,9 +947,8 @@ export async function runPilotTurn(
   const deliver = async (
     client: PilotInputClient,
     session: PilotSession,
-    text: string,
+    { text, attachments, workId }: { text: string; attachments: AttachmentRef[]; workId?: string },
     requestId: string,
-    attachments: readonly AttachmentRef[],
     mediaPolicy: PilotMediaPolicy,
     control: { approvalUiEnabled?: true; failFastOnApproval?: boolean; approvalTimeoutMs?: number },
   ): Promise<SendResult> => {
@@ -994,6 +967,12 @@ export async function runPilotTurn(
     let stoppedByTransport = false;
     let attempted = false;
     const sharedOptions = {
+      observationContext: {
+        chatId: chat.id,
+        ...(workId ? { workId } : {}),
+        ...(turnId ? { turnId } : {}),
+        ...(owner ? { workspaceId: owner.workspaceId, userId: owner.userId } : {}),
+      },
       ...(modelSwitch ? { model: modelSwitch } : {}),
       beforeSendAttempt: async () => {
         if (stopping()) {
@@ -1087,7 +1066,7 @@ export async function runPilotTurn(
       await deps.persist();
       const settled = await settlePilotInput(client, earlier, { signal, waitMs: deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS });
       checkStopped();
-      if (settled.kind === 'unreachable') return { state: 'failed', error: PILOT_MESSAGES.unavailable };
+      if (settled.kind === 'unreachable') return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.unavailable }, 'pilot_unavailable');
       if (settled.kind === 'running') return { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning };
       deps.onEarlierInputSettled?.(settled.kind === 'failed'
         ? failedTurn(pilotFailureMessage(settled.reason), settled.reason)
@@ -1167,7 +1146,7 @@ export async function runPilotTurn(
     const turnUserMessage = turn.chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId);
 
     // The turn context lists the active project first, then the conversation's most recently added other projects.
-    const turnContext = async (current: PilotSession, hasCompactedHistory: boolean): Promise<string> => {
+    const turnContext = async (current: PilotSession, hasCompactedHistory: boolean) => {
       const activeId = current.game?.gameId;
       let activeRecord: ChatProjectRecord | undefined;
       const turnAttachments = chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId)?.attachments;
@@ -1221,7 +1200,7 @@ export async function runPilotTurn(
           turnUserMessage?.supportsChoiceCard === true
           && turnUserMessage?.interactionTrack === 'creative-align',
       });
-      return formatTurnContext(
+      const text = formatTurnContext(
         conversationEntryMode(chat),
         activeContext,
         listed,
@@ -1229,6 +1208,7 @@ export async function runPilotTurn(
         clarification,
         current.outputs ? { path: projectMountPath(OUTPUTS_MOUNT, current.outputs), access: current.outputs } : undefined,
       );
+      return { text, workId: activeRecord?.projectId };
     };
 
     // Step 2: the input. Attachments go into a project mounted into the session first, where Pilot reads them: the
@@ -1247,19 +1227,20 @@ export async function runPilotTurn(
       await sessions.mountAttachments(turn, current, shelfProjectId);
       return handed;
     };
-    const buildInput = async (current: PilotSession): Promise<{ text: string; attachments: AttachmentRef[] }> => {
+    const buildInput = async (current: PilotSession) => {
       if (current.fresh) summarySessionId = current.sessionId;
       const publishInstructions = await pilotPublishInstructions(publish, current.game, deps.appOrigin, game?.orientation, deps.readPublishRevision);
       const handed = deps.attachments ? await handOver(deps.attachments, current) : undefined;
       const summary = summarySessionId === current.sessionId ? await sessions.sessionSummary(turn) : '';
+      const context = await turnContext(current, Boolean(summary.trim()));
       const text = await buildPilotInput({
         text: input.text,
         attachments: handed?.text,
         publishInstructions,
-        turnContext: await turnContext(current, Boolean(summary.trim())),
+        turnContext: context.text,
         summary,
       });
-      return { text, attachments: handed?.attachments ?? [] };
+      return { text, attachments: handed?.attachments ?? [], workId: context.workId };
     };
     let built: Awaited<ReturnType<typeof buildInput>>;
     try {
@@ -1310,7 +1291,7 @@ export async function runPilotTurn(
     };
     await recordBeforeSend();
 
-    let result = await deliver(client, session, built.text, requestId, built.attachments, mediaPolicy, control);
+    let result = await deliver(client, session, built, requestId, mediaPolicy, control);
     if (result.kind === 'policy-tightened') return await replaceAndRetry(client, record, result.policy);
     if (result.kind === 'session-missing') {
       const policy = await stricterPolicy(mediaPolicy);
@@ -1335,9 +1316,9 @@ export async function runPilotTurn(
         return fail(handOverErrorMessage(error), true, errorCode(error));
       }
       checkStopped();
-      result = await deliver(client, session, built.text, requestId, built.attachments, mediaPolicy, control);
+      result = await deliver(client, session, built, requestId, mediaPolicy, control);
       if (result.kind === 'policy-tightened') return await replaceAndRetry(client, record, result.policy);
-      if (result.kind === 'session-missing') return fail(PILOT_MESSAGES.sessionLost, true);
+      if (result.kind === 'session-missing') return fail(PILOT_MESSAGES.sessionLost, true, 'session_missing');
     }
     switch (result.kind) {
       case 'stopped':
@@ -1368,7 +1349,7 @@ export async function runPilotTurn(
       }
       case 'conflict':
         log('Pilot input ID already used by a different input', { chatId: chat.id, requestId, code: errorCode(result.error) });
-        return fail(PILOT_MESSAGES.rejected, false);
+        return fail(PILOT_MESSAGES.rejected, false, errorCode(result.error));
       case 'rejected':
         log('Pilot rejected the input', { chatId: chat.id, requestId, code: errorCode(result.error) });
         return fail(rejectionMessage(result.error), true, errorCode(result.error));

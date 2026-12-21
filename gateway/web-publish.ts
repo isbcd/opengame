@@ -22,6 +22,7 @@ import type {
 } from '../shared/web-publish.ts';
 import { OpenDesignAccount, type OpenDesignWorkspaceInfo } from './account.ts';
 import { buildPublishBundle, stagePublishFiles, type PublishBundle } from './web-publish-bundle.ts';
+import { legacyDesignStateFilePath } from './web-publish-legacy-path.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 
 type ShareReservation = {
@@ -389,10 +390,6 @@ function stateFilePath(dataDirectory: string, kind: WebPublishTargetKind, target
   return path.join(webPublishStoreRoot(dataDirectory), `${storageKey(kind, targetId)}.json`);
 }
 
-function legacyDesignStateFilePath(dataDirectory: string, targetId: string): string {
-  return path.join(path.resolve(dataDirectory), 'design-projects', 'deployments', `${targetId}.json`);
-}
-
 function legacyCloudShareFilePath(dataDirectory: string, kind: WebPublishTargetKind, targetId: string): string | null {
   if (kind !== 'game' && kind !== 'design') return null;
   const legacyKind = kind === 'game' ? 'game-project' : 'design-project';
@@ -433,7 +430,7 @@ async function readStoredPublishState(
   if (!existsSync(primary)) {
     if (kind === 'design') {
       const legacyDesign = legacyDesignStateFilePath(dataDirectory, targetId);
-      if (existsSync(legacyDesign)) {
+      if (legacyDesign && existsSync(legacyDesign)) {
         const raw = await jsonFile<Partial<StoredPublishFile>>(legacyDesign, {});
         return parseStoredPublishFile(raw, kind, targetId);
       }

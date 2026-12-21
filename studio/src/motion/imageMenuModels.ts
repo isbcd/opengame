@@ -52,6 +52,10 @@ export function isUnifiedCloudGateway(providers: readonly ProviderState[] | unde
     && providers.every(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment'),
   );
 }
+export function hasIncludedMediaAccess(providers: readonly ProviderState[] | undefined): boolean {
+  return Boolean(providers?.some(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment'
+    && provider.available && provider.mediaEntitlement === 'included'));
+}
 export function needsUnifiedCloudMediaUpgrade(providers: readonly ProviderState[] | undefined): boolean {
   const provider = providers?.[0];
   return isUnifiedCloudGateway(providers) && provider?.available === false && provider.mediaEntitlement === 'not-included';
@@ -156,7 +160,9 @@ export function withOpenDesignModels(models: Model[], providers: ProviderState[]
         Object.assign(placeholder, {
           maxInputImages: 1,
           ...(video ? {
+            ...video.preview,
             nativeOptions: {
+              ...video.preview?.nativeOptions,
               resolutions: {
                 values: [...video.resolutions],
                 default: video.resolutions.includes('720p') ? '720p' : video.resolutions[0],
