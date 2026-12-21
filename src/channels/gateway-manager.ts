@@ -5,7 +5,6 @@ import type {
   ActiveChannelTransport,
   ChannelCoordinatorPort,
   ChannelLogger,
-  ChannelOwner,
   ChannelStorePort,
   ChannelSyncMessage,
   DecryptedChannel,
@@ -113,7 +112,9 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
     running.delete(channelId);
     clearInterval(entry.renewTimer);
     entry.abort.abort();
-    await entry.transport.stop().catch(() => {});
+    await entry.transport.stop().catch(() => {
+      // fail-open: best-effort transport shutdown during entry stop.
+    });
     if (releaseLease) await coordinator.releaseLease(channelId);
   };
 
@@ -144,7 +145,9 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
           logger?.warn('Lost channel transport lease; stopping', { channelId: channel.id });
           void stopEntry(channel.id, false);
         }
-      }).catch(() => {});
+      }).catch(() => {
+        // fail-open: transient lease renewal failure retries on next interval.
+      });
     }, leaseRenewMs);
     if (typeof (renewTimer as unknown as { unref?: () => void }).unref === 'function') {
       (renewTimer as unknown as { unref: () => void }).unref();
@@ -175,7 +178,9 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
               lastError: error ?? null,
               ...(status === 'connected' ? { lastConnectedAt: new Date().toISOString() } : {}),
               ...(botIdentity ? { botIdentity } : {}),
-            }).catch(() => {});
+            }).catch(() => {
+              // fail-open: runtime status persistence is best-effort.
+            });
           },
         },
         { fetchImpl, signal: abort.signal },
@@ -184,7 +189,9 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
       if (closed) {
         clearInterval(renewTimer);
         abort.abort();
-        await transport.stop().catch(() => {});
+        await transport.stop().catch(() => {
+          // fail-open: best-effort transport shutdown when manager already closed.
+        });
         await coordinator.releaseLease(channel.id);
         return;
       }
@@ -201,7 +208,9 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
       await coordinator.releaseLease(channel.id);
       const errMsg = error instanceof Error ? error.message : 'Failed to start channel transport';
       logger?.warn('Channel transport startup failed', { channelId: channel.id, platform: channel.platform, error: errMsg });
-      await store.updateRuntimeState(channel.id, { status: 'error', lastError: errMsg }).catch(() => {});
+      await store.updateRuntimeState(channel.id, { status: 'error', lastError: errMsg }).catch(() => {
+        // fail-open: startup failure is already logged above.
+      });
     }
   };
 
@@ -211,7 +220,7 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
     try {
       const desired = await store.listEnabledPersistent();
       const desiredIds = new Set(desired.map((c) => c.id));
-      for (const activeId of [...running.keys()]) {
+      for (const activeId of Array.from(running.keys())) {
         if (!desiredIds.has(activeId)) {
           await stopEntry(activeId, true);
         }
@@ -235,7 +244,9 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
     if (!channel || !channel.enabled) {
       await stopEntry(channelId, true);
       if (channel && !channel.enabled) {
-        await store.updateRuntimeState(channelId, { status: 'disconnected', lastError: null }).catch(() => {});
+        await store.updateRuntimeState(channelId, { status: 'disconnected', lastError: null }).catch(() => {
+          // fail-open: runtime status persistence is best-effort.
+        });
       }
       return;
     }
@@ -252,7 +263,9 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
         } else if (msg.action === 'revoke') {
           // Revoke is deliberately stronger than reload: immediately abort in-flight turns, flush caches/grants, and stop transport.
           router.abortChannelTurns?.(msg.channelId, { workspaceId: msg.workspaceId, principal: msg.principal });
-          void Promise.resolve(deps.onRevoke?.(msg)).catch(() => {});
+          void Promise.resolve(deps.onRevoke?.(msg)).catch(() => {
+            // fail-open: revoke hook failure must not block transport shutdown.
+          });
           if (msg.channelId !== '*') {
             void stopEntry(msg.channelId, true);
           }
@@ -286,7 +299,9 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
         reconcileTimer = null;
       }
       if (unsubscribeSync) {
-        await unsubscribeSync().catch(() => {});
+        await unsubscribeSync().catch(() => {
+          // fail-open: best-effort sync unsubscribe on manager shutdown.
+        });
         unsubscribeSync = null;
       }
       await Promise.allSettled([...running.keys()].map((id) => stopEntry(id, true)));

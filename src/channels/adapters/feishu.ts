@@ -8,6 +8,7 @@ import {
 } from '../codecs/feishu-pbbp2.ts';
 import { OPENDESIGN_BRAND } from '../brand.ts';
 import { fetchWithRetryAfter } from '../crypto.ts';
+import { CHANNEL_STATIC_COPY, channelMessages } from '../i18n.ts';
 import type {
   ActiveChannelTransport,
   AdapterInboundCallbacks,
@@ -19,13 +20,20 @@ import type {
   InboundChannelEvent,
   OutboundChannelMessage,
 } from '../types.ts';
+import {
+  buildFeishuCardPayload,
+  feishuBaseUrl,
+  isChineseFeishuText,
+  sanitizeFeishuCardMarkdown,
+  sendFeishuFiles,
+  shouldUseFeishuCard,
+  uploadFeishuMedia,
+} from './feishu-cards.ts';
+
+export { buildFeishuCardPayload, feishuBaseUrl, sanitizeFeishuCardMarkdown, shouldUseFeishuCard };
 
 type CachedToken = { token: string; expiresAt: number };
 const tokenCache = new Map<string, CachedToken>();
-
-export function feishuBaseUrl(domain?: 'feishu' | 'lark'): string {
-  return domain === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn';
-}
 
 export function clearFeishuTokenCache(): void {
   tokenCache.clear();
@@ -59,7 +67,10 @@ export async function getFeishuTenantToken(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
   });
-  const data = (await res.json().catch(() => ({}))) as {
+  const data = (await res.json().catch(() => {
+    /* fail-open: non-JSON Feishu token response handled via HTTP status below */
+    return {};
+  })) as {
     code?: number;
     msg?: string;
     tenant_access_token?: string;
@@ -191,507 +202,11 @@ function parseFeishuEventPayload(
     chatType,
     isMentioned,
     text: text || (message.message_type === 'image'
-      ? '该类型消息暂不支持处理。图片/文件入站将在后续版本开放。'
-      : 'This message type is not supported yet. Image/file input will be available in a later release.'),
+      ? CHANNEL_STATIC_COPY.feishuImageUnsupported
+      : CHANNEL_STATIC_COPY.feishuFileUnsupported),
     ...(message.message_type === 'image' || message.message_type === 'file'
       ? { contextMeta: { nonTextAttachment: true } } : {}),
   };
-}
-
-type UploadedFeishuImage = { imageKey: string; alt: string };
-
-const FEISHU_MAX_MARKDOWN_TABLES = 2;
-const FEISHU_MAX_TABLE_DATA_ROWS = 5;
-
-function isChineseText(text: string): boolean {
-  return /[\u4e00-\u9fff]/.test(text);
-}
-
-function splitMarkdownTableRow(line: string): string[] {
-  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
-  return trimmed.split('|').map((cell) => cell.trim());
-}
-
-function isMarkdownTableSeparator(line: string): boolean {
-  const trimmed = line.trim();
-  if (!trimmed.includes('|') || !trimmed.includes('-')) return false;
-  const cells = splitMarkdownTableRow(trimmed);
-  return cells.length >= 2 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
-}
-
-function formatTableAsBullets(headerCells: string[], rows: string[][]): string {
-  return rows
-    .map((cells) => {
-      const first = cells[0]?.trim() || '—';
-      const rest: string[] = [];
-      for (let i = 1; i < Math.max(headerCells.length, cells.length); i += 1) {
-        const value = cells[i]?.trim();
-        if (!value) continue;
-        const label = headerCells[i]?.trim();
-        rest.push(label ? `${label}: ${value}` : value);
-      }
-      return rest.length > 0 ? `• **${first}** — ${rest.join(' · ')}` : `• **${first}**`;
-    })
-    .join('\n');
-}
-
-function enforceFeishuTableLimits(text: string): string {
-  const lines = text.split('\n');
-  const out: string[] = [];
-  let inFence = false;
-  let keptTables = 0;
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i]!;
-    if (/^\s*```/.test(line)) {
-      inFence = !inFence;
-      out.push(line);
-      i += 1;
-      continue;
-    }
-
-    if (
-      !inFence
-      && line.includes('|')
-      && i + 1 < lines.length
-      && isMarkdownTableSeparator(lines[i + 1]!)
-    ) {
-      const headerCells = splitMarkdownTableRow(line);
-      const sepLine = lines[i + 1]!;
-      const dataLines: string[] = [];
-      let j = i + 2;
-      while (j < lines.length) {
-        const candidate = lines[j]!;
-        if (/^\s*```/.test(candidate) || !candidate.trim() || !candidate.includes('|')) break;
-        dataLines.push(candidate);
-        j += 1;
-      }
-
-      if (dataLines.length > 0) {
-        if (keptTables < FEISHU_MAX_MARKDOWN_TABLES && dataLines.length <= FEISHU_MAX_TABLE_DATA_ROWS) {
-          keptTables += 1;
-          out.push(line, sepLine, ...dataLines);
-        } else {
-          const rows = dataLines.map((rowLine) => splitMarkdownTableRow(rowLine));
-          out.push(formatTableAsBullets(headerCells, rows));
-        }
-        i = j;
-        continue;
-      }
-    }
-
-    out.push(line);
-    i += 1;
-  }
-
-  return out.join('\n');
-}
-
-function rewriteMarkdownImagesOutsideFences(
-  text: string,
-  opts?: { hasUploadedImages?: boolean },
-): string {
-  const parts = (text || '').split(/(```[\s\S]*?```)/g);
-  return parts
-    .map((part, idx) => {
-      if (idx % 2 === 1) return part;
-      return part.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (full, altRaw: string, urlRaw: string) => {
-        const url = urlRaw.trim();
-        const alt = altRaw.trim();
-        if (url.startsWith('img_')) {
-          return full;
-        }
-        const isLocalAsset = url.includes('/motion-api/assets/')
-          || url.includes('/cloud-api/assets/')
-          || /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(url);
-        if (opts?.hasUploadedImages && isLocalAsset) {
-          return '';
-        }
-        if (/^https?:\/\//i.test(url)) {
-          return `[🖼️ ${alt || '查看图片'}](${url})`;
-        }
-        return `🖼️ ${alt || 'Image'}`;
-      });
-    })
-    .join('');
-}
-
-/**
- * Rewrites Markdown image syntax and enforces Feishu Card 2.0 table limits before placing
- * content into an interactive card, preventing ErrCode 11310 and ErrCode 230099.
- */
-export function sanitizeFeishuCardMarkdown(
-  text: string,
-  opts?: { hasUploadedImages?: boolean },
-): string {
-  const imageSafe = rewriteMarkdownImagesOutsideFences(text, opts);
-  const tableSafe = enforceFeishuTableLimits(imageSafe);
-  return tableSafe.replace(/\n{3,}/g, '\n\n').trim();
-}
-
-function hasRichFeishuMarkdown(text: string): boolean {
-  const raw = (text || '').trim();
-  if (!raw) return false;
-  if (/```[\s\S]*?```/.test(raw)) return true;
-  const lines = raw.split('\n');
-  let listLines = 0;
-  let inFence = false;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
-    if (/^\s*```/.test(line)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
-    if (/^#{1,4}\s+\S/.test(line.trim())) return true;
-    if (/^>\s+\S/.test(line.trim())) return true;
-    if (line.includes('|') && i + 1 < lines.length && isMarkdownTableSeparator(lines[i + 1]!)) {
-      return true;
-    }
-    if (/^(?:[-*•]|\d+\.)\s+\S/.test(line.trim())) {
-      listLines += 1;
-      if (listLines >= 3) return true;
-    }
-  }
-  return false;
-}
-
-export function shouldUseFeishuCard(
-  message: OutboundChannelMessage,
-  uploadedImageCount = 0,
-): boolean {
-  const hasSafeLinks = Boolean(message.links?.some((link) => /^https?:\/\//i.test(link.url)));
-  const hasSafePortals = Boolean(message.brandPortals?.some((link) => /^https?:\/\//i.test(link.url)));
-  return Boolean(
-    message.forceCard
-    || message.title
-    || message.subtitle
-    || message.footer
-    || uploadedImageCount > 0
-    || hasSafeLinks
-    || hasSafePortals
-    || (message.actions && message.actions.length > 0)
-    || hasRichFeishuMarkdown(message.text),
-  );
-}
-
-function feishuHeaderTemplate(tone?: OutboundChannelMessage['cardTone']): string {
-  switch (tone) {
-    case 'working':
-      return 'wathet';
-    case 'done':
-      return 'green';
-    case 'error':
-      return 'red';
-    case 'approval':
-      return 'orange';
-    default:
-      return 'indigo';
-  }
-}
-
-function feishuStatusTag(
-  tone: OutboundChannelMessage['cardTone'],
-  statusLabel: string | undefined,
-  isZh: boolean,
-): { text: string; color: string } | null {
-  const custom = statusLabel?.trim();
-  const color = tone === 'working'
-    ? 'wathet'
-    : tone === 'done'
-      ? 'green'
-      : tone === 'approval'
-        ? 'orange'
-        : tone === 'error'
-          ? 'red'
-          : 'blue';
-  if (custom) {
-    return { text: custom.slice(0, 20), color };
-  }
-  switch (tone) {
-    case 'working':
-      return { text: isZh ? '处理中' : 'Working', color: 'wathet' };
-    case 'done':
-      return { text: isZh ? '已完成' : 'Done', color: 'green' };
-    case 'approval':
-      return { text: isZh ? '待确认' : 'Confirm', color: 'orange' };
-    case 'error':
-      return { text: isZh ? '需处理' : 'Attention', color: 'red' };
-    case 'info':
-      return { text: isZh ? '指南' : 'Info', color: 'blue' };
-    default:
-      return null;
-  }
-}
-
-function feishuDefaultTitle(
-  tone: OutboundChannelMessage['cardTone'],
-  isZh: boolean,
-): string {
-  switch (tone) {
-    case 'working':
-      return isZh ? `${OPENDESIGN_BRAND.name} · 处理中` : `${OPENDESIGN_BRAND.name} · Working`;
-    case 'approval':
-      return isZh ? `${OPENDESIGN_BRAND.name} · 需要确认` : `${OPENDESIGN_BRAND.name} · Needs confirmation`;
-    case 'error':
-      return isZh ? `${OPENDESIGN_BRAND.name} · 处理遇到问题` : `${OPENDESIGN_BRAND.name} · Something went wrong`;
-    default:
-      return OPENDESIGN_BRAND.name;
-  }
-}
-
-function resolveFeishuFileType(filename: string, mimeType: string): string {
-  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
-  const mime = (mimeType || '').toLowerCase();
-  if (ext === 'mp4' || mime.startsWith('video/mp4')) return 'mp4';
-  if (ext === 'opus' || mime.includes('opus')) return 'opus';
-  if (ext === 'pdf' || mime === 'application/pdf') return 'pdf';
-  if (ext === 'doc' || ext === 'docx' || mime.includes('word')) return 'doc';
-  if (ext === 'xls' || ext === 'xlsx' || mime.includes('spreadsheet') || mime.includes('excel')) return 'xls';
-  if (ext === 'ppt' || ext === 'pptx' || mime.includes('presentation') || mime.includes('powerpoint')) return 'ppt';
-  return 'stream';
-}
-
-export function buildFeishuCardPayload(
-  message: OutboundChannelMessage,
-  uploadedImages: readonly UploadedFeishuImage[] = [],
-): Record<string, unknown> {
-  const sanitizedText = sanitizeFeishuCardMarkdown(message.text, {
-    hasUploadedImages: uploadedImages.length > 0,
-  });
-  const isZh = isChineseText(`${message.title ?? ''} ${message.subtitle ?? ''} ${message.text}`);
-  const hasExplicitTitle = Boolean(message.title?.trim());
-  const resolvedTitle = message.title?.trim() || feishuDefaultTitle(message.cardTone, isZh);
-  const resolvedSubtitle = message.subtitle?.trim()
-    || (!hasExplicitTitle
-      ? `${OPENDESIGN_BRAND.slogan} · ${isZh ? OPENDESIGN_BRAND.taglineZh : OPENDESIGN_BRAND.taglineEn}`
-      : undefined);
-  const tag = feishuStatusTag(message.cardTone, message.statusLabel, isZh)
-    ?? (!hasExplicitTitle ? { text: OPENDESIGN_BRAND.name, color: 'blue' } : null);
-
-  const elements: Array<Record<string, unknown>> = [
-    { tag: 'markdown', content: sanitizedText || ' ' },
-  ];
-
-  for (const img of uploadedImages) {
-    elements.push({
-      tag: 'img',
-      img_key: img.imageKey,
-      alt: { tag: 'plain_text', content: (img.alt || 'Image').slice(0, 60) },
-      mode: 'fit_horizontal',
-      preview: true,
-    });
-  }
-
-  const actions = (message.actions ?? []).slice(0, 3);
-  const safeLinks = (message.links ?? []).filter((link) => /^https?:\/\//i.test(link.url)).slice(0, 4);
-
-  if (actions.length > 0 || safeLinks.length > 0) {
-    elements.push({ tag: 'hr' });
-  }
-
-  if (actions.length > 0) {
-    elements.push({
-      tag: 'column_set',
-      flex_mode: 'none',
-      horizontal_spacing: '8px',
-      columns: actions.map((act) => ({
-        tag: 'column',
-        width: 'auto',
-        vertical_align: 'center',
-        elements: [
-          {
-            tag: 'button',
-            text: { tag: 'plain_text', content: act.label.slice(0, 30) },
-            type: act.kind === 'approve' || act.kind === 'deploy' ? 'primary' : 'danger',
-            behaviors: [
-              {
-                type: 'callback',
-                value: { kind: act.kind, targetId: act.id, chatId: message.chatId },
-              },
-            ],
-          },
-        ],
-      })),
-    });
-  }
-
-  if (safeLinks.length > 0) {
-    elements.push({
-      tag: 'column_set',
-      flex_mode: 'none',
-      horizontal_spacing: '8px',
-      columns: safeLinks.map((link, idx) => ({
-        tag: 'column',
-        width: 'auto',
-        vertical_align: 'center',
-        elements: [
-          {
-            tag: 'button',
-            text: { tag: 'plain_text', content: link.label.slice(0, 40) },
-            type:
-              idx === 0
-              && actions.length === 0
-              && (message.cardTone === 'done' || message.cardTone === 'approval')
-                ? 'primary'
-                : 'default',
-            behaviors: [
-              {
-                type: 'open_url',
-                default_url: link.url,
-                pc_url: link.url,
-                ios_url: link.url,
-                android_url: link.url,
-              },
-            ],
-          },
-        ],
-      })),
-    });
-  }
-
-  const footerLines: string[] = [];
-  const footer = message.footer?.trim();
-  if (footer) {
-    footerLines.push(`<font color='grey'>${footer.slice(0, 220)}</font>`);
-  }
-  const safePortals = (message.brandPortals ?? [])
-    .filter((portal) => /^https?:\/\//i.test(portal.url))
-    .slice(0, 6);
-  if (safePortals.length > 0) {
-    const portalLinks = safePortals
-      .map((portal) => `[${portal.label.replace(/[\[\]]/g, '').trim()}](${portal.url})`)
-      .join(' · ');
-    footerLines.push(`<font color='grey'>${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.slogan}</font> · ${portalLinks}`);
-  }
-  if (footerLines.length > 0) {
-    elements.push({
-      tag: 'markdown',
-      content: footerLines.join('\n'),
-    });
-  }
-
-  const header: Record<string, unknown> = {
-    title: { tag: 'plain_text', content: resolvedTitle.slice(0, 80) },
-    ...(resolvedSubtitle
-      ? { subtitle: { tag: 'plain_text', content: resolvedSubtitle.slice(0, 100) } }
-      : {}),
-    template: feishuHeaderTemplate(message.cardTone),
-    ...(tag
-      ? {
-          text_tag_list: [
-            {
-              tag: 'text_tag',
-              text: { tag: 'plain_text', content: tag.text },
-              color: tag.color,
-            },
-          ],
-        }
-      : {}),
-  };
-
-  return {
-    schema: '2.0',
-    config: { wide_screen_mode: true, update_multi: true, width_mode: 'fill' },
-    ...(header ? { header } : {}),
-    body: {
-      direction: 'vertical',
-      elements,
-    },
-  };
-}
-
-async function uploadFeishuImage(
-  channel: DecryptedChannel,
-  token: string,
-  bytes: Buffer,
-  filename: string,
-  fetchImpl: typeof fetch,
-): Promise<string | null> {
-  const base = feishuBaseUrl(channel.config.domain);
-  const form = new FormData();
-  form.append('image_type', 'message');
-  form.append('image', new Blob([new Uint8Array(bytes)]), filename);
-  const res = await fetchImpl(`${base}/open-apis/im/v1/images`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: form,
-  });
-  const data = (await res.json().catch(() => ({}))) as { code?: number; data?: { image_key?: string } };
-  if (!res.ok || data.code !== 0 || !data.data?.image_key) return null;
-  return data.data.image_key;
-}
-
-async function uploadFeishuFile(
-  channel: DecryptedChannel,
-  token: string,
-  bytes: Buffer,
-  filename: string,
-  mimeType: string,
-  fetchImpl: typeof fetch,
-): Promise<string | null> {
-  const base = feishuBaseUrl(channel.config.domain);
-  const form = new FormData();
-  form.append('file_type', resolveFeishuFileType(filename, mimeType));
-  form.append('file_name', filename);
-  form.append('file', new Blob([new Uint8Array(bytes)], { type: mimeType || 'application/octet-stream' }), filename);
-  const res = await fetchImpl(`${base}/open-apis/im/v1/files`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: form,
-  });
-  const data = (await res.json().catch(() => ({}))) as { code?: number; data?: { file_key?: string } };
-  if (!res.ok || data.code !== 0 || !data.data?.file_key) return null;
-  return data.data.file_key;
-}
-
-async function uploadFeishuMedia(
-  channel: DecryptedChannel,
-  token: string,
-  message: OutboundChannelMessage,
-  fetchImpl: typeof fetch,
-): Promise<{ uploadedImages: UploadedFeishuImage[]; uploadedFiles: Array<{ fileKey: string; filename: string }> }> {
-  const uploadedImages: UploadedFeishuImage[] = [];
-  const uploadedFiles: Array<{ fileKey: string; filename: string }> = [];
-  if (!message.media || message.media.length === 0) {
-    return { uploadedImages, uploadedFiles };
-  }
-  for (const item of message.media) {
-    if (!item.bytes) continue;
-    if (item.kind === 'image') {
-      const imageKey = await uploadFeishuImage(channel, token, item.bytes, item.filename, fetchImpl).catch(() => null);
-      if (imageKey) {
-        uploadedImages.push({ imageKey, alt: item.filename || 'Image' });
-      }
-    } else {
-      const fileKey = await uploadFeishuFile(channel, token, item.bytes, item.filename, item.mimeType, fetchImpl).catch(() => null);
-      if (fileKey) {
-        uploadedFiles.push({ fileKey, filename: item.filename });
-      }
-    }
-  }
-  return { uploadedImages, uploadedFiles };
-}
-
-async function sendFeishuFiles(
-  endpoint: string,
-  useReply: boolean,
-  chatId: string,
-  token: string,
-  files: ReadonlyArray<{ fileKey: string; filename: string }>,
-  fetchImpl: typeof fetch,
-): Promise<void> {
-  for (const file of files) {
-    const body = useReply
-      ? { msg_type: 'file', content: JSON.stringify({ file_key: file.fileKey }) }
-      : { receive_id: chatId, msg_type: 'file', content: JSON.stringify({ file_key: file.fileKey }) };
-    await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }).catch(() => {});
-  }
 }
 
 export const feishuAdapter: ChannelAdapter = {
@@ -705,7 +220,10 @@ export const feishuAdapter: ChannelAdapter = {
         method: 'GET',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = (await res.json().catch(() => ({}))) as {
+      const data = (await res.json().catch(() => {
+        /* fail-open: non-JSON bot info error handled via HTTP status below */
+        return {};
+      })) as {
         code?: number;
         msg?: string;
         bot?: { app_name?: string; open_id?: string };
@@ -763,7 +281,6 @@ export const feishuAdapter: ChannelAdapter = {
       if (stopped || options?.signal?.aborted) return;
       try {
         await callbacks.onStatus?.('connecting', null);
-        // Resolve bot identity once so group @mentions match reliably.
         if (!botOpenId) {
           const check = await feishuAdapter.testConnection(channel, fetchImpl);
           if (check.ok && check.botIdentity?.botId) {
@@ -776,7 +293,10 @@ export const feishuAdapter: ChannelAdapter = {
           headers: { 'Content-Type': 'application/json', locale: 'zh' },
           body: JSON.stringify({ AppID: appId, AppSecret: appSecret }),
         });
-        const endpointData = (await endpointRes.json().catch(() => ({}))) as {
+        const endpointData = (await endpointRes.json().catch(() => {
+          /* fail-open: non-JSON WS endpoint response handled via HTTP status below */
+          return {};
+        })) as {
           code?: number;
           msg?: string;
           data?: { URL?: string; ClientConfig?: { PingInterval?: number; ReconnectInterval?: number } };
@@ -797,8 +317,9 @@ export const feishuAdapter: ChannelAdapter = {
         ws.addEventListener('open', () => {
           backoffMs = 2000;
           void callbacks.onStatus?.('connected', null);
-          // Pre-warm tenant access token so the first inbound message does not pay an extra auth RTT.
-          void getFeishuTenantToken(channel, fetchImpl).catch(() => {});
+          void getFeishuTenantToken(channel, fetchImpl).catch(() => {
+            /* fail-open: token pre-warm is an optimization only */
+          });
           pingTimer = setInterval(() => {
             if (ws.readyState === WebSocket.OPEN) {
               const ping = encodePbbp2Frame({
@@ -830,7 +351,6 @@ export const feishuAdapter: ChannelAdapter = {
             }
             if (frame.method === PBBP2_METHOD_DATA) {
               const msgType = getPbbp2Header(frame, 'type');
-              // Always acknowledge within Feishu's 3-second deadline.
               const ackBytes = encodePbbp2Frame({
                 ...frame,
                 payload: Buffer.from(JSON.stringify({ code: 200 }), 'utf8'),
@@ -843,10 +363,12 @@ export const feishuAdapter: ChannelAdapter = {
                   const json = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as Record<string, unknown>;
                   const inbound = parseFeishuEventPayload(channel, json, botOpenId);
                   if (inbound) {
-                    void callbacks.onInbound(inbound).catch(() => {});
+                    void callbacks.onInbound(inbound).catch(() => {
+                      /* fail-open: inbound router logs and handles errors */
+                    });
                   }
                 } catch {
-                  // Ignore malformed event payloads.
+                  // fail-open: ignore malformed Feishu event payloads
                 }
               }
             }
@@ -881,7 +403,7 @@ export const feishuAdapter: ChannelAdapter = {
     const onAbort = () => {
       stopped = true;
       clearTimers();
-      try { activeWs?.close(); } catch { /* noop */ }
+      try { activeWs?.close(); } catch { /* fail-open: socket may already be closed */ }
     };
     options?.signal?.addEventListener('abort', onAbort, { once: true });
     await connect();
@@ -891,7 +413,7 @@ export const feishuAdapter: ChannelAdapter = {
         stopped = true;
         options?.signal?.removeEventListener('abort', onAbort);
         clearTimers();
-        try { activeWs?.close(); } catch { /* noop */ }
+        try { activeWs?.close(); } catch { /* fail-open: socket may already be closed */ }
         activeWs = null;
       },
     };
@@ -923,7 +445,10 @@ export const feishuAdapter: ChannelAdapter = {
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const data = (await res.json().catch(() => ({}))) as { code?: number; msg?: string; data?: { message_id?: string } };
+      const data = (await res.json().catch(() => {
+        /* fail-open: non-JSON Feishu card response falls back to status/text delivery */
+        return {};
+      })) as { code?: number; msg?: string; data?: { message_id?: string } };
       if (res.ok && data.code === 0) {
         await sendFeishuFiles(endpoint, useReply, message.chatId, token, uploadedFiles, fetchImpl);
         return { messageId: data.data?.message_id };
@@ -932,7 +457,6 @@ export const feishuAdapter: ChannelAdapter = {
         throw new Error(data.msg || 'Feishu send rate limited (429)');
       }
 
-      // Graceful fallback if card creation is rejected (e.g. strict tenant card limits).
       for (const img of uploadedImages) {
         const imgBody = useReply
           ? { msg_type: 'image', content: JSON.stringify({ image_key: img.imageKey }) }
@@ -941,7 +465,9 @@ export const feishuAdapter: ChannelAdapter = {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
           body: JSON.stringify(imgBody),
-        }).catch(() => {});
+        }).catch(() => {
+          /* fail-open: fallback standalone image post is best-effort */
+        });
       }
       await sendFeishuFiles(endpoint, useReply, message.chatId, token, uploadedFiles, fetchImpl);
 
@@ -956,11 +482,12 @@ export const feishuAdapter: ChannelAdapter = {
       }
       if (message.actions && message.actions.length > 0) {
         const kinds = new Set(message.actions.map((a) => a.kind));
-        const isZh = isChineseText(`${message.title ?? ''} ${message.text}`);
+        const isZh = isChineseFeishuText(`${message.title ?? ''} ${message.text}`);
+        const copy = channelMessages(isZh);
         if (kinds.has('approve') && kinds.has('reject')) {
-          fallbackLines.push(isZh ? '👉 回复 /approve 确认继续，或 /reject 取消' : '👉 Reply /approve to continue, or /reject to cancel');
+          fallbackLines.push(copy.feishuFallbackApprove);
         } else if (kinds.has('deploy')) {
-          fallbackLines.push(isZh ? '🚀 回复 /deploy 发布在线链接' : '🚀 Reply /deploy to publish a live link');
+          fallbackLines.push(copy.feishuFallbackDeploy);
         }
       }
       if (message.footer?.trim()) fallbackLines.push(message.footer.trim());
@@ -983,7 +510,10 @@ export const feishuAdapter: ChannelAdapter = {
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
           body: JSON.stringify(textBody),
         });
-        const fbData = (await fbRes.json().catch(() => ({}))) as { code?: number; msg?: string; data?: { message_id?: string } };
+        const fbData = (await fbRes.json().catch(() => {
+          /* fail-open: non-JSON Feishu fallback response handled via HTTP status below */
+          return {};
+        })) as { code?: number; msg?: string; data?: { message_id?: string } };
         if (!fbRes.ok || fbData.code !== 0) {
           throw new Error(data.msg || fbData.msg || `Feishu send failed (${res.status})`);
         }
@@ -1004,7 +534,10 @@ export const feishuAdapter: ChannelAdapter = {
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const data = (await res.json().catch(() => ({}))) as { code?: number; msg?: string; data?: { message_id?: string } };
+      const data = (await res.json().catch(() => {
+        /* fail-open: non-JSON Feishu text response handled via HTTP status below */
+        return {};
+      })) as { code?: number; msg?: string; data?: { message_id?: string } };
       if (!res.ok || data.code !== 0) {
         throw new Error(data.msg || `Feishu send failed (${res.status})`);
       }
@@ -1028,7 +561,10 @@ export const feishuAdapter: ChannelAdapter = {
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ content: JSON.stringify(card) }),
     });
-    const data = (await res.json().catch(() => ({}))) as { code?: number; msg?: string };
+    const data = (await res.json().catch(() => {
+      /* fail-open: non-JSON Feishu PATCH response handled via HTTP status below */
+      return {};
+    })) as { code?: number; msg?: string };
     if (!res.ok || data.code !== 0) {
       throw new Error(data.msg || `Feishu card update failed (${res.status})`);
     }
@@ -1066,13 +602,17 @@ export const feishuAdapter: ChannelAdapter = {
             body: JSON.stringify({ reaction_type: { emoji_type: emojiType } }),
           },
         );
-        const data = (await res.json().catch(() => ({}))) as { code?: number; data?: { reaction_id?: string } };
+        const data = (await res.json().catch(() => {
+          /* fail-open: non-JSON Feishu reaction response tries next emoji candidate */
+          return {};
+        })) as { code?: number; data?: { reaction_id?: string } };
         if (res.ok && data.code === 0) {
           return { emoji: emojiType, ...(data.data?.reaction_id ? { reactionId: data.data.reaction_id } : {}) };
         }
       }
       return null;
     } catch {
+      // fail-open: reaction add is cosmetic
       return null;
     }
   },
@@ -1095,7 +635,7 @@ export const feishuAdapter: ChannelAdapter = {
         },
       );
     } catch {
-      // Best-effort cleanup.
+      // fail-open: reaction cleanup is best-effort
     }
   },
 };

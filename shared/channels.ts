@@ -14,7 +14,7 @@ export const CHANNEL_PLATFORMS = [
 
 export type ChannelPlatform = typeof CHANNEL_PLATFORMS[number];
 
-export const CHANNEL_TRANSPORTS = [
+const CHANNEL_TRANSPORTS = [
   'feishu_ws',
   'discord_gateway',
   'slack_socket_mode',
@@ -22,7 +22,7 @@ export const CHANNEL_TRANSPORTS = [
 
 export type ChannelTransport = typeof CHANNEL_TRANSPORTS[number];
 
-export const CHANNEL_ACCESS_POLICIES = [
+const CHANNEL_ACCESS_POLICIES = [
   'pairing',
   'allowlist',
   'open',
@@ -30,7 +30,7 @@ export const CHANNEL_ACCESS_POLICIES = [
 
 export type ChannelAccessPolicy = typeof CHANNEL_ACCESS_POLICIES[number];
 
-export const CHANNEL_PAID_MEDIA_POLICIES = [
+const CHANNEL_PAID_MEDIA_POLICIES = [
   'auto',
   'ask',
   'forbid',
@@ -38,7 +38,7 @@ export const CHANNEL_PAID_MEDIA_POLICIES = [
 
 export type ChannelPaidMediaPolicy = typeof CHANNEL_PAID_MEDIA_POLICIES[number];
 
-export const CHANNEL_STATUSES = [
+const CHANNEL_STATUSES = [
   'disconnected',
   'connecting',
   'connected',
@@ -47,7 +47,7 @@ export const CHANNEL_STATUSES = [
 
 export type ChannelStatus = typeof CHANNEL_STATUSES[number];
 
-export const CHANNEL_CREDENTIAL_FIELDS = [
+const CHANNEL_CREDENTIAL_FIELDS = [
   'appId',
   'appSecret',
   'verificationToken',
@@ -136,30 +136,7 @@ export const CHANNEL_PLATFORM_CATALOG: readonly ChannelPlatformSpec[] = [
   },
 ] as const;
 
-export const CHANNEL_PLATFORM_BY_ID: Readonly<Record<ChannelPlatform, ChannelPlatformSpec>> =
-  Object.fromEntries(CHANNEL_PLATFORM_CATALOG.map((spec) => [spec.id, spec])) as Record<ChannelPlatform, ChannelPlatformSpec>;
-
-export const CHANNELS_API = '/cloud-api/channels';
-
-export type ChannelSlashCommandSpec = {
-  command: string;
-  usage: string;
-  description: string;
-};
-
-export const CHANNEL_SLASH_COMMANDS: readonly ChannelSlashCommandSpec[] = [
-  { command: '/help', usage: '/help', description: 'Show OpenDesign studios, capabilities, and bot commands.' },
-  { command: '/new', usage: '/new [prompt]', description: 'Start a fresh OpenDesign task.' },
-  { command: '/status', usage: '/status', description: 'Check the active OpenDesign task, outputs, and studio links.' },
-  { command: '/stop', usage: '/stop', description: 'Stop the currently running OpenDesign task.' },
-  { command: '/deploy', usage: '/deploy [status|stop|game|design|motion] [projectId]', description: 'Publish or manage a live HTTPS share link for the latest project.' },
-  { command: '/invite', usage: '/invite [note]', description: 'Generate a collaborator join code and share workspace invite links.' },
-  { command: '/join', usage: '/join <code>', description: 'Redeem a collaborator invite code to gain bot access.' },
-  { command: '/approve', usage: '/approve [approvalId]', description: 'Approve a pending confirmation request.' },
-  { command: '/reject', usage: '/reject [approvalId]', description: 'Decline a pending confirmation request.' },
-] as const;
-
-export const CHANNEL_ROUTING_MODES = [
+const CHANNEL_ROUTING_MODES = [
   'personal_agent',
   'direct_session',
 ] as const;
@@ -183,7 +160,7 @@ export type ChannelConfig = {
   defaultModel?: string;
 };
 
-export const DEFAULT_CHANNEL_CONFIG: ChannelConfig = {
+const DEFAULT_CHANNEL_CONFIG: ChannelConfig = {
   accessPolicy: 'pairing',
   allowedSenders: [],
   collaboratorSenders: [],
@@ -284,8 +261,6 @@ export type ChannelPairingRecord = {
   updatedAt: string;
 };
 
-export const PERSONAL_AGENT_SESSION_ID = 'personal-agent';
-
 export type ChannelMessageStatus = 'received' | 'accepted' | 'sent' | 'failed' | 'ignored';
 
 export type ChannelMessageRecord = {
@@ -349,19 +324,11 @@ export type ChannelSimulateResult = {
   }>;
 };
 
-export function isChannelPlatform(value: unknown): value is ChannelPlatform {
-  return typeof value === 'string' && (CHANNEL_PLATFORMS as readonly string[]).includes(value);
-}
-
-export function isChannelTransport(value: unknown): value is ChannelTransport {
-  return typeof value === 'string' && (CHANNEL_TRANSPORTS as readonly string[]).includes(value);
-}
-
-export function isChannelAccessPolicy(value: unknown): value is ChannelAccessPolicy {
+function isChannelAccessPolicy(value: unknown): value is ChannelAccessPolicy {
   return typeof value === 'string' && (CHANNEL_ACCESS_POLICIES as readonly string[]).includes(value);
 }
 
-export function isChannelPaidMediaPolicy(value: unknown): value is ChannelPaidMediaPolicy {
+function isChannelPaidMediaPolicy(value: unknown): value is ChannelPaidMediaPolicy {
   return typeof value === 'string' && (CHANNEL_PAID_MEDIA_POLICIES as readonly string[]).includes(value);
 }
 

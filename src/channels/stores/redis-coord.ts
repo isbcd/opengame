@@ -53,7 +53,9 @@ export function createRedisChannelCoordinator(
     },
 
     async releaseLease(channelId: string): Promise<void> {
-      await redis.eval(LEASE_RELEASE_LUA, 1, leaseKey(channelId), instanceId).catch(() => {});
+      await redis.eval(LEASE_RELEASE_LUA, 1, leaseKey(channelId), instanceId).catch(() => {
+        // fail-open: lease expires via Redis TTL if explicit release fails.
+      });
     },
 
     async claimEventDedup(channelId: string, eventId: string, ttlSec = 300): Promise<boolean> {
@@ -62,7 +64,9 @@ export function createRedisChannelCoordinator(
     },
 
     async publishSync(msg: ChannelSyncMessage): Promise<void> {
-      await eventBus.publish(SYNC_CHANNEL, msg).catch(() => {});
+      await eventBus.publish(SYNC_CHANNEL, msg).catch(() => {
+        // fail-open: periodic reconcile loop converges even if a sync broadcast drops.
+      });
     },
 
     async subscribeSync(handler: (msg: ChannelSyncMessage) => void): Promise<() => Promise<void>> {
@@ -73,7 +77,7 @@ export function createRedisChannelCoordinator(
             handler({ channelId: parsed.channelId, action: parsed.action, workspaceId: parsed.workspaceId, principal: parsed.principal });
           }
         } catch {
-          // Ignore malformed sync packets.
+          // fail-open: ignore malformed sync packets.
         }
       });
     },
@@ -85,20 +89,8 @@ export function createRedisChannelCoordinator(
  */
 export function createLocalChannelCoordinator(instanceId = `local-${randomUUID()}`): ChannelCoordinatorPort {
   const dedup = new Map<string, number>();
-  const qrStore = new Map<string, { value: string; expiresAt: number }>();
   const listeners = new Set<(msg: ChannelSyncMessage) => void>();
   const leases = new Map<string, string>();
-
-  const pruneQrStore = (now: number) => {
-    for (const [k, entry] of qrStore.entries()) {
-      if (entry.expiresAt <= now) qrStore.delete(k);
-    }
-    while (qrStore.size >= 100) {
-      const oldest = qrStore.keys().next().value;
-      if (!oldest) break;
-      qrStore.delete(oldest);
-    }
-  };
 
   const pruneDedup = (now: number) => {
     if (dedup.size < 1800) return;
@@ -187,7 +179,12 @@ export function createRedisChannelSessionConcurrency(redis: ChannelRedisLike): C
     },
     async release(channelId, chatId) {
       const key = `og:channel:session:${channelId}:${chatId}`;
-      if (held.has(key)) { await redis.del(key).catch(() => {}); held.delete(key); }
+      if (held.has(key)) {
+        await redis.del(key).catch(() => {
+          // fail-open: session lock expires via TTL if explicit release fails.
+        });
+        held.delete(key);
+      }
     },
   };
 }

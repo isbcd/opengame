@@ -1,18 +1,23 @@
+import {
+  CHANNEL_LINK_ALIASES,
+  CHANNEL_MESSAGES_EN,
+  CHANNEL_MESSAGES_ZH,
+  CHANNEL_PATTERNS,
+  channelMessages,
+} from './i18n.ts';
 import type { OutboundLinkItem } from './types.ts';
 
 export const OPENDESIGN_BRAND = {
   name: 'OpenDesign',
   slogan: 'Open. by design',
-  taglineZh: '一站式开源全栈 AI 原生创意套件',
-  taglineEn: 'The Full-Stack AI-Native Creative Suite',
-  ossPositioningZh: '一站式开源全栈 AI 原生创意套件',
-  ossPositioningEn: 'the open-source full-stack AI-native creative suite',
+  taglineZh: CHANNEL_MESSAGES_ZH.brandTagline,
+  taglineEn: CHANNEL_MESSAGES_EN.brandTagline,
+  ossPositioningZh: CHANNEL_MESSAGES_ZH.ossPositioning,
+  ossPositioningEn: CHANNEL_MESSAGES_EN.ossPositioning,
   websiteUrl: 'https://open-design.ai',
   cloudAppUrl: 'https://apps.open-design.ai',
   goUrl: 'https://go.open-design.ai',
   githubOpenDesignUrl: 'https://github.com/nexu-io/open-design',
-  githubOpenGameUrl: 'https://github.com/nexu-io/opengame',
-  githubOpenMotionUrl: 'https://github.com/nexu-io/openmotion',
   discordUrl: 'https://discord.com/invite/M7NnHS9gNa',
 } as const;
 
@@ -22,16 +27,16 @@ export function isGreetingOrCapabilityPrompt(text: string): boolean {
   if (/^\/help(?:@[a-zA-Z0-9_]+)?(?:\s|$)/i.test(trimmed)) return true;
   const cleaned = trimmed
     .replace(/^(?:@[^\s]+\s*)+/, '')
-    .replace(/^(?:odi(?![a-z])|欧滴|欧弟)[，,！!。.?？\s]*/i, '')
+    .replace(CHANNEL_PATTERNS.odiPrefix, '')
     .trim();
   if (!cleaned) return true;
-  if (/^(hi|hello|hey|good morning|good afternoon|good evening|what can you do|who are you|help|intro|introduce yourself)\b[!.?？\s]*$/i.test(cleaned)) {
+  if (CHANNEL_PATTERNS.greetingEn.test(cleaned)) {
     return true;
   }
-  if (/^(你好|您好|嗨|哈喽|在吗|早上好|下午好|晚上好|你能做什么|你会做什么|你是谁|介绍一下|功能介绍|帮助)[！!。.?？\s]*$/.test(cleaned)) {
+  if (CHANNEL_PATTERNS.greetingZh.test(cleaned)) {
     return true;
   }
-  if (/^(?:hi|hello|hey|你好|嗨|哈喽)[，,\s]*(?:odi|欧滴|欧弟)[！!。.?？\s]*$/i.test(trimmed)) {
+  if (CHANNEL_PATTERNS.helloOdi.test(trimmed)) {
     return true;
   }
   return false;
@@ -58,58 +63,47 @@ export function humanizeChannelLinkLabel(
 ): string {
   const trimmed = (label || '').trim();
   const lower = trimmed.toLowerCase();
-  const taskLabel = isZh
-    ? (opts?.taskContext ? '查看任务' : '查看 OpenDesign 任务')
-    : (opts?.taskContext ? 'View Task' : 'View OpenDesign Tasks');
+  const copy = channelMessages(isZh);
+  const taskLabel = opts?.taskContext ? copy.linkViewTask : copy.linkViewOpenDesignTasks;
 
-  if (
-    lower === 'open session'
-    || lower === 'view task'
-    || lower === 'view opendesign tasks'
-    || lower === 'open in super agent'
-    || lower === 'open conversation'
-    || lower === 'open in opendesign'
-    || lower === '在 opendesign 打开'
-    || lower === '在工作台查看'
-    || lower === '打开对话'
-  ) {
+  if (CHANNEL_LINK_ALIASES.taskLabels.has(lower)) {
     return taskLabel;
   }
-  if (lower === 'inspect in studio' || lower === '在工作台排查') {
-    return isZh ? '查看任务详情' : 'View Task';
+  if (CHANNEL_LINK_ALIASES.inspectLabels.has(lower)) {
+    return copy.linkViewTaskDetails;
   }
   if (lower === 'open studio') {
-    return isZh ? '打开工作台' : 'Open Studio';
+    return copy.linkOpenStudio;
   }
   if (lower === 'open deliverable') {
-    return isZh ? '查看作品' : 'View Output';
+    return copy.linkViewOutput;
   }
-  if (lower === 'open game studio') {
-    return isZh ? '打开游戏工作台' : 'Open Game Studio';
+  if (lower === CHANNEL_LINK_ALIASES.gameStudioLower) {
+    return copy.linkGameStudio;
   }
-  if (lower === 'open motion editor') {
-    return isZh ? '打开视频工作台' : 'Open Motion Studio';
+  if (lower === CHANNEL_LINK_ALIASES.motionEditorLower) {
+    return copy.linkMotionStudio;
   }
   if (lower === 'preview website / design' || lower === 'preview design') {
-    return isZh ? '预览作品' : 'Preview Design';
+    return copy.linkPreviewDesign;
   }
   if (lower === 'download image') {
-    return isZh ? '下载图片' : 'Download Image';
+    return copy.linkDownloadImage;
   }
   if (lower === 'download video') {
-    return isZh ? '下载视频' : 'Download Video';
+    return copy.linkDownloadVideo;
   }
   if (lower === 'download audio') {
-    return isZh ? '下载音频' : 'Download Audio';
+    return copy.linkDownloadAudio;
   }
   if (!trimmed && /\/agent(?:\/|$)/i.test(url)) {
     return taskLabel;
   }
   if (!trimmed && /\/channels(?:\/|$)/i.test(url)) {
-    return isZh ? '管理渠道' : 'OpenDesign Channels';
+    return copy.linkManageChannels;
   }
   if (!trimmed && /\/odi(?:\/|$)/i.test(url)) {
-    return isZh ? '打开 Odi' : 'Open Odi';
+    return copy.linkOpenOdi;
   }
   return trimmed;
 }
@@ -123,15 +117,16 @@ export function buildOpenDesignStudioPortals(
   isZh: boolean,
 ): OutboundLinkItem[] {
   const origin = safeOriginBase(publicOrigin);
+  const copy = channelMessages(isZh);
   const portals: OutboundLinkItem[] = [
-    { label: isZh ? '工作台' : 'Studio', url: `${origin}/explore` },
-    { label: isZh ? '游戏' : 'Game', url: `${origin}/game` },
-    { label: isZh ? '设计' : 'Design', url: `${origin}/design` },
-    { label: isZh ? '视频' : 'Motion', url: `${origin}/motion` },
+    { label: copy.portalStudio, url: `${origin}/explore` },
+    { label: copy.portalGame, url: `${origin}/game` },
+    { label: copy.portalDesign, url: `${origin}/design` },
+    { label: copy.portalMotion, url: `${origin}/motion` },
   ];
   if (origin !== OPENDESIGN_BRAND.cloudAppUrl) {
     portals.push({
-      label: isZh ? '云端' : 'Cloud',
+      label: copy.portalCloudShort,
       url: OPENDESIGN_BRAND.cloudAppUrl,
     });
   }
@@ -147,8 +142,9 @@ export function buildOpenDesignStudioPortals(
  * unmistakably OpenDesign without feeling promotional or noisy.
  */
 export function buildOpenDesignMinimalPortals(isZh: boolean): OutboundLinkItem[] {
+  const copy = channelMessages(isZh);
   return [
-    { label: isZh ? '云端工作台' : 'Cloud', url: OPENDESIGN_BRAND.cloudAppUrl },
+    { label: copy.portalCloudMinimal, url: OPENDESIGN_BRAND.cloudAppUrl },
     { label: 'GitHub', url: OPENDESIGN_BRAND.githubOpenDesignUrl },
   ];
 }
@@ -164,6 +160,7 @@ export function buildOpenDesignCtaLinks(
   opts?: { includeCloud?: boolean; maxButtons?: number },
 ): OutboundLinkItem[] {
   const origin = safeOriginBase(publicOrigin);
+  const copy = channelMessages(isZh);
   const maxButtons = opts?.maxButtons ?? 4;
   const out: OutboundLinkItem[] = [];
   const seen = new Set<string>();
@@ -177,10 +174,10 @@ export function buildOpenDesignCtaLinks(
     add(link.label, link.url);
   }
   if (opts?.includeCloud !== false && origin !== OPENDESIGN_BRAND.cloudAppUrl) {
-    add(isZh ? '云端工作台' : 'OpenDesign Cloud', OPENDESIGN_BRAND.cloudAppUrl);
+    add(copy.portalCloudFull, OPENDESIGN_BRAND.cloudAppUrl);
   }
   add(
-    isZh ? 'GitHub 开源' : 'GitHub',
+    copy.portalGithub,
     OPENDESIGN_BRAND.githubOpenDesignUrl,
   );
   return out;

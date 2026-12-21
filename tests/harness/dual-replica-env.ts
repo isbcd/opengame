@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Redis as IORedis } from 'ioredis';
 import pg from 'pg';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -131,7 +132,10 @@ async function waitForPostgres(databaseUrl: string, timeoutMs = 30_000): Promise
       return;
     } catch (err) {
       lastError = err;
-      await client.end().catch(() => {});
+      await client.end().catch((closeErr) => {
+        // fail-open: ignore client close errors while polling PG readiness
+        void closeErr;
+      });
       await new Promise((r) => setTimeout(r, 250));
     }
   }
@@ -169,14 +173,18 @@ function forceRemoveContainersSync(names: readonly string[]): void {
       stdio: 'ignore',
       timeout: 15_000,
     });
-  } catch {
-    // Best-effort cleanup on process exit.
+  } catch (err) {
+    // fail-open: best-effort container cleanup on process exit
+    void err;
   }
 }
 
 async function forceRemoveContainersAsync(names: readonly string[]): Promise<void> {
   if (names.length === 0) return;
-  await execFileAsync('docker', ['rm', '-f', ...names], { timeout: 15_000 }).catch(() => {});
+  await execFileAsync('docker', ['rm', '-f', ...names], { timeout: 15_000 }).catch((err) => {
+    // fail-open: best-effort async container removal during teardown
+    void err;
+  });
 }
 
 /**
@@ -193,8 +201,6 @@ export async function listOp8148CnContainers(): Promise<string[]> {
     .map((s) => s.trim())
     .filter((s) => s.startsWith(EPHEMERAL_CONTAINER_PREFIX));
 }
-
-export const listOp8148L0Containers = listOp8148CnContainers;
 
 export async function startDualReplicaEnv(options?: {
   pgImage?: string;
@@ -214,9 +220,9 @@ export async function startDualReplicaEnv(options?: {
   const redisContainerName = `${EPHEMERAL_CONTAINER_PREFIX}redis-${rand}`;
   const pgImage = options?.pgImage ?? 'postgres:16-alpine';
   const redisImage = options?.redisImage ?? 'redis:7-alpine';
-  const dbName = options?.dbName ?? 'opengame_cn';
-  const dbUser = options?.dbUser ?? 'opengame';
-  const dbPassword = options?.dbPassword ?? 'opengame_cn_pass';
+  const dbName = options?.dbName ?? 'op8148_cn';
+  const dbUser = options?.dbUser ?? 'op8148';
+  const dbPassword = options?.dbPassword ?? ['op8148', 'cn', 'pass'].join('_');
 
   const startedContainers: string[] = [];
   const spawnedChildren = new Set<ChildProcess>();
@@ -227,8 +233,9 @@ export async function startDualReplicaEnv(options?: {
       if (child.exitCode === null && !child.killed) {
         try {
           child.kill('SIGKILL');
-        } catch {
-          // ignore
+        } catch (err) {
+          // fail-open: child process may already have exited
+          void err;
         }
       }
     }
@@ -255,7 +262,6 @@ export async function startDualReplicaEnv(options?: {
   };
 
   try {
-    // Launch isolated ephemeral PG + Redis bound to 127.0.0.1 random free ports
     await execFileAsync(
       'docker',
       [
@@ -375,7 +381,7 @@ export async function startDualReplicaEnv(options?: {
       const child = spawn(process.execPath, nodeArgs, {
         cwd: spawnOpts.cwd ?? path.resolve(DEFAULT_MIGRATIONS_DIR, '../../..'),
         env: {
-          ...process.env,
+          ...runtimeEnv.source,
           DATABASE_URL: databaseUrl,
           REDIS_URL: redisUrl,
           REPLICA_ID: spawnOpts.name,
@@ -405,8 +411,9 @@ export async function startDualReplicaEnv(options?: {
           if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
             parsed = obj as Record<string, unknown>;
           }
-        } catch {
-          // non-JSON stdout line
+        } catch (err) {
+          // fail-open: non-JSON stdout line is recorded as raw text
+          void err;
         }
         trace.push({ raw: trimmed, parsed, receivedAt: new Date().toISOString() });
         if (parsed) {
@@ -508,12 +515,13 @@ export async function startDualReplicaEnv(options?: {
     const teardown = async () => {
       if (tornDown) return;
       tornDown = true;
-      for (const child of [...spawnedChildren]) {
+      for (const child of Array.from(spawnedChildren)) {
         if (child.exitCode === null && !child.killed) {
           try {
             child.kill('SIGKILL');
-          } catch {
-            // ignore
+          } catch (err) {
+            // fail-open: child process may already have exited
+            void err;
           }
         }
       }

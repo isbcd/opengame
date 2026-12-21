@@ -1,12 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  CHANNEL_CREDENTIAL_FIELDS,
-  CHANNEL_PLATFORM_BY_ID,
   CHANNEL_PLATFORM_CATALOG,
-  CHANNELS_API,
-  CHANNEL_SLASH_COMMANDS,
-  isChannelPlatform,
-  isChannelTransport,
   normalizeChannelConfig,
   type ChannelCreateInput,
   type ChannelCredentialsInput,
@@ -22,11 +16,16 @@ import { getChannelAdapter } from './adapters/index.ts';
 import { generatePairingCode, maskChannelCredentials } from './crypto.ts';
 import type { ChannelGatewayManager } from './gateway-manager.ts';
 import type { ChannelRouter } from './router.ts';
-import type {
-  ChannelCoordinatorPort,
-  ChannelOwner,
-  ChannelStorePort,
-  DecryptedChannel,
+import {
+  CHANNEL_CREDENTIAL_FIELDS,
+  CHANNEL_PLATFORM_BY_ID,
+  CHANNEL_SLASH_COMMANDS,
+  isChannelPlatform,
+  isChannelTransport,
+  type ChannelCoordinatorPort,
+  type ChannelOwner,
+  type ChannelStorePort,
+  type DecryptedChannel,
 } from './types.ts';
 
 function normalizeAndValidateChannelConfig(
@@ -53,8 +52,7 @@ function sanitizeCredentials(input: unknown): ChannelCredentialsInput {
   return out;
 }
 
-function summarizeChannel(channel: DecryptedChannel, publicOrigin: string): ChannelSummary {
-  const origin = publicOrigin.replace(/\/+$/, '');
+function summarizeChannel(channel: DecryptedChannel): ChannelSummary {
   return {
     id: channel.id,
     workspaceId: channel.workspaceId,
@@ -90,7 +88,7 @@ export type ChannelServiceDeps = {
 };
 
 export function createChannelService(deps: ChannelServiceDeps) {
-  const { store, coordinator, router, publicOrigin, assertEncryptionReady } = deps;
+  const { store, coordinator, router, assertEncryptionReady } = deps;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const cloudMode = deps.cloudMode ?? false;
   const assertPlatformAllowed = (platform: DecryptedChannel['platform']) => {
@@ -113,7 +111,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
       assertEncryptionReady?.();
       const rows = await store.listByOwner(owner);
       return {
-        channels: rows.map((row) => summarizeChannel(row, publicOrigin)),
+        channels: rows.map((row) => summarizeChannel(row)),
         platforms: CHANNEL_PLATFORM_CATALOG,
         slashCommands: CHANNEL_SLASH_COMMANDS,
       };
@@ -121,7 +119,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
 
     async get(owner: ChannelOwner, id: string): Promise<{ channel: ChannelSummary }> {
       const channel = await requireOwned(owner, id);
-      return { channel: summarizeChannel(channel, publicOrigin) };
+      return { channel: summarizeChannel(channel) };
     },
 
     async create(owner: ChannelOwner, input: ChannelCreateInput): Promise<{ channel: ChannelSummary }> {
@@ -155,7 +153,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
 
       await coordinator.publishSync({ channelId: created.id, action: enabled ? 'reload' : 'stop' });
       return {
-        channel: summarizeChannel(created, publicOrigin),
+        channel: summarizeChannel(created),
       };
     },
 
@@ -187,7 +185,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
 
       await coordinator.publishSync({ channelId: updated.id, action: updated.enabled ? 'reload' : 'stop' });
       return {
-        channel: summarizeChannel(updated, publicOrigin),
+        channel: summarizeChannel(updated),
       };
     },
 
@@ -238,11 +236,15 @@ export function createChannelService(deps: ChannelServiceDeps) {
         await store.updateRuntimeState(channel.id, {
           ...(result.botIdentity ? { botIdentity: result.botIdentity } : {}),
           lastError: null,
-        }).catch(() => {});
+        }).catch(() => {
+          // fail-open: connection probe result is still returned when runtime-state persistence fails.
+        });
       } else {
         await store.updateRuntimeState(channel.id, {
           lastError: result.error ?? 'Connection test failed',
-        }).catch(() => {});
+        }).catch(() => {
+          // fail-open: connection probe result is still returned when runtime-state persistence fails.
+        });
       }
       return result;
     },
@@ -337,7 +339,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
       }
       return {
         pairing: updatedPairing ?? { ...pairing, status: nextStatus },
-        channel: summarizeChannel(updatedChannel, publicOrigin),
+        channel: summarizeChannel(updatedChannel),
       };
     },
   };

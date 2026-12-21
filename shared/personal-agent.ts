@@ -12,20 +12,6 @@
  */
 import type { ChannelPlatform } from './channels.ts';
 
-export const PERSONAL_AGENT_API = '/cloud-api/personal-agent';
-
-export const MAX_USER_PROFILE_CHARS = 1500;
-export const MAX_WORKING_MEMORY_CHARS = 2500;
-/** Hot message window kept in `messages.json`; older messages archive losslessly into `messages-archive.jsonl`. */
-export const MAX_PERSONAL_AGENT_MESSAGES = 200;
-export const DEFAULT_STATE_MESSAGE_PAGE_SIZE = 80;
-export const MAX_PERSONAL_AGENT_COMPACTIONS = 60;
-export const MAX_COMPACTED_DIGEST_CHARS = 3200;
-export const MAX_ARCHIVE_EXPORT_MESSAGES = 5000;
-export const MAX_PERSONAL_AGENT_AUDIT_LOGS = 500;
-export const MAX_PERSONAL_AGENT_ACTIVITIES = 120;
-export const MAX_PERSONAL_AGENT_SCHEDULES = 40;
-
 export const DEFAULT_PERSONAL_AGENT_NAME = 'Odi';
 
 function legacyPersonalAgentPersona(name: string): string {
@@ -44,7 +30,7 @@ function legacyCompetitorPersonalAgentPersona(name: string): string {
   ].join('\n\n');
 }
 
-export function defaultPersonalAgentPersona(name: string): string {
+function defaultPersonalAgentPersona(name: string): string {
   return [
     `I'm ${name}, the Personal AI Creative Agent of OpenDesign (Open. by design) — the open-source full-stack AI-native creative suite.`,
     'I keep one continuous memory across Web, Desktop, MCP, and your connected messaging apps (Feishu / Lark, WeChat, Discord, Slack, Telegram, and QQ), coordinate parallel Work Agent tasks across Design Studio, Motion Studio & Audio, and Game Studio, and publish live share links when you are ready.',
@@ -66,7 +52,7 @@ const stockPersonas = new Set([
   legacyPersonalAgentPersona(DEFAULT_PERSONAL_AGENT_NAME),
 ]);
 
-export function isStockPersonalAgentPersona(persona: string | undefined, currentName?: string): boolean {
+function isStockPersonalAgentPersona(persona: string | undefined, currentName?: string): boolean {
   const trimmed = typeof persona === 'string' ? persona.trim() : '';
   if (!trimmed || stockPersonas.has(trimmed)) return true;
   if (currentName) {
@@ -85,19 +71,21 @@ export function isStockPersonalAgentPersona(persona: string | undefined, current
   return false;
 }
 
-export function resolvePersonalAgentIdentity(profile: Partial<PersonalAgentProfile>) {
+export function resolvePersonalAgentIdentity(profile: Partial<PersonalAgentProfile>, previousName?: string) {
   const storedName = typeof profile.name === 'string' ? profile.name.trim().slice(0, 60) : '';
   const name = !storedName || (!profile.nameCustomized && previousNames.includes(storedName))
     ? DEFAULT_PERSONAL_AGENT_NAME
     : storedName;
   const persona = typeof profile.persona === 'string' ? profile.persona.trim().slice(0, 2000) : '';
+  const isStock = isStockPersonalAgentPersona(persona, name)
+    || Boolean(previousName && isStockPersonalAgentPersona(persona, previousName));
   return {
     name,
-    persona: isStockPersonalAgentPersona(persona, name) ? defaultPersonalAgentPersona(name) : persona,
+    persona: isStock ? defaultPersonalAgentPersona(name) : persona,
   };
 }
 
-export const PERSONAL_AGENT_MEMORY_SCOPES = [
+const PERSONAL_AGENT_MEMORY_SCOPES = [
   'user_profile',
   'working_memory',
 ] as const;
@@ -611,25 +599,3 @@ export type PersonalAgentProfilePatchInput = {
   persona?: string;
   proactivePushEnabled?: boolean;
 };
-
-export function isPersonalAgentMemoryScope(value: unknown): value is PersonalAgentMemoryScope {
-  return typeof value === 'string' && (PERSONAL_AGENT_MEMORY_SCOPES as readonly string[]).includes(value);
-}
-
-export function computePersonalAgentMemoryLimits(
-  memories: readonly PersonalAgentMemoryItem[],
-): PersonalAgentMemoryLimits {
-  let userProfileUsedChars = 0;
-  let workingMemoryUsedChars = 0;
-  for (const item of memories) {
-    const used = item.key.length + item.content.length;
-    if (item.scope === 'user_profile') userProfileUsedChars += used;
-    else workingMemoryUsedChars += used;
-  }
-  return {
-    userProfileMaxChars: MAX_USER_PROFILE_CHARS,
-    workingMemoryMaxChars: MAX_WORKING_MEMORY_CHARS,
-    userProfileUsedChars,
-    workingMemoryUsedChars,
-  };
-}

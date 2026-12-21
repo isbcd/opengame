@@ -1,5 +1,6 @@
 import { DEFAULT_PERSONAL_AGENT_NAME } from '../../shared/personal-agent.ts';
 import { humanizeChannelLinkLabel } from './brand.ts';
+import { CHANNEL_PATTERNS, channelMessages, formatChannelTemplate } from './i18n.ts';
 import type {
   ChannelAdapter,
   ChannelReactionHandle,
@@ -39,71 +40,76 @@ export function humanizeWorkerStep(
   }
 
   if (msg.role === 'tool') {
+    const copy = channelMessages(isZh);
     const lower = raw.toLowerCase();
     if (lower.includes('opendesign_publish') || lower.includes('publish') || lower.includes('deploy')) {
-      return { step: isZh ? '正在发布在线预览链接' : 'Publishing live preview link' };
+      return { step: copy.stepPublish };
     }
     if (lower.includes('opendesign_discover')) {
-      return { step: isZh ? '正在匹配最合适的创作能力' : 'Selecting creative capabilities' };
+      return { step: copy.stepDiscover };
     }
     if (lower.includes('opendesign_capability_run')) {
       if (lower.includes('dry run')) {
-        return { step: isZh ? '正在校验生成参数' : 'Checking generation parameters' };
+        return { step: copy.stepDryRun };
       }
       if (lower.includes('job queued')) {
-        return { step: isZh ? '已提交内容生成任务' : 'Submitted generation job' };
+        return { step: copy.stepJobQueued };
       }
-      return { step: isZh ? '正在准备内容生成' : 'Preparing generation' };
+      return { step: copy.stepPreparingGen };
     }
     if (lower.includes('opendesign_job_read')) {
       if (lower.includes('failed') || lower.includes('error')) {
-        return { step: isZh ? '生成任务失败' : 'Generation job failed' };
+        return { step: copy.stepJobFailed };
       }
-      return { step: isZh ? '正在等待生成完成' : 'Waiting for generation to finish' };
+      return { step: copy.stepWaitingGen };
     }
     if (lower.includes('opendesign_asset_read')) {
-      return { step: isZh ? '正在检查成品细节' : 'Inspecting generated output' };
+      return { step: copy.stepInspectAsset };
     }
     if (lower.includes('opendesign_asset_write')) {
-      return { step: isZh ? '正在保存成品资源' : 'Saving output asset' };
+      return { step: copy.stepSaveAsset };
     }
     if (lower.includes('opendesign_present')) {
       const idx = raw.indexOf(':');
       const title = idx >= 0 ? raw.slice(idx + 1).trim().slice(0, 48) : '';
       return {
         step: title
-          ? (isZh ? `正在保存作品《${title}》` : `Saving "${title}"`)
-          : (isZh ? '正在保存作品' : 'Saving output'),
+          ? formatChannelTemplate(copy.stepSaveTitled, { title })
+          : copy.stepSaveOutput,
       };
     }
     if (lower.includes('opendesign_studio_action')) {
       if (lower.includes('export')) {
-        return { step: isZh ? '正在导出设计成品' : 'Exporting deliverable' };
+        return { step: copy.stepExportDeliverable };
       }
-      return { step: isZh ? '正在执行工作区操作' : 'Running Studio action' };
+      return { step: copy.stepStudioAction };
     }
     if (lower.includes('opendesign_verify')) {
-      return { step: isZh ? '正在校验画面与成品效果' : 'Verifying output quality' };
+      return { step: copy.stepVerify };
     }
     if (lower.includes('opendesign_project_read') || lower.includes('opendesign_file_read')) {
-      return { step: isZh ? '正在查看项目文件' : 'Inspecting project files' };
+      return { step: copy.stepInspectProject };
     }
     if (lower.includes('opendesign_file_write')) {
-      return { step: isZh ? '正在更新设计与项目文件' : 'Updating project files' };
+      return { step: copy.stepUpdateProject };
     }
-    if (lower.includes('openmotion_game_') || lower.includes('game_')) {
-      return { step: isZh ? '正在构建并校验游戏项目' : 'Building and validating game' };
+    if (lower.includes(CHANNEL_PATTERNS.legacyGameTool) || lower.includes('game_')) {
+      return { step: copy.stepBuildGame };
     }
-    if (lower.includes('openmotion_design_') || lower.includes('design_')) {
-      return { step: isZh ? '正在设计页面与视觉排版' : 'Designing layout and visuals' };
+    if (lower.includes(CHANNEL_PATTERNS.legacyDesignTool) || lower.includes('design_')) {
+      return { step: copy.stepDesignVisuals };
     }
-    if (lower.includes('openmotion_motion_') || lower.includes('openmotion_export_') || lower.includes('video_render')) {
-      return { step: isZh ? '正在剪辑与渲染视频' : 'Rendering video' };
+    if (
+      lower.includes(CHANNEL_PATTERNS.legacyMotionTool)
+      || lower.includes(CHANNEL_PATTERNS.legacyExportTool)
+      || lower.includes('video_render')
+    ) {
+      return { step: copy.stepRenderVideo };
     }
     if (lower.includes('commandexecution')) {
-      return { step: isZh ? '正在检查导出文件与结果' : 'Checking exported files' };
+      return { step: copy.stepCheckExport };
     }
-    return { step: isZh ? '正在处理中…' : 'Working on it…' };
+    return { step: copy.stepWorking };
   }
 
   return null;
@@ -144,6 +150,7 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
   } = opts;
 
   const isZh = isChinesePrompt(event.text);
+  const copy = channelMessages(isZh);
   const canEdit = !dryRun && typeof adapter.updateMessage === 'function';
   const ackDelayMs = opts.ackDelayMs ?? (canEdit && !adapter.sendTyping ? 0 : 450);
   const startedAt = Date.now();
@@ -199,7 +206,7 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
       });
       parts.push(lines.join('\n'));
     } else if (!introText) {
-      parts.push(isZh ? '🌱 正在认真看你的需求…' : '🌱 Reading your request…');
+      parts.push(copy.progressReading);
     }
     return parts.join('\n\n');
   };
@@ -208,10 +215,10 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
     chatId: event.chatId,
     threadId: event.threadId,
     replyToMessageId: event.messageId,
-    title: backgroundTitle || (isZh ? `🌱 OpenDesign · ${assistantName} 正在处理…` : `🌱 OpenDesign · ${assistantName} working…`),
-    statusLabel: isZh ? '处理中' : 'Working',
+    title: backgroundTitle || formatChannelTemplate(copy.progressTitle, { assistantName }),
+    statusLabel: copy.statusWorking,
     text: buildProgressBody(),
-    footer: isZh ? '进度会自动更新，完成后立刻发给你' : 'Progress updates live here — I\'ll post the result as soon as it\'s ready.',
+    footer: copy.progressFooter,
     cardTone: 'working',
     forceCard: true,
     ...(backgroundLinks && backgroundLinks.length > 0
@@ -236,7 +243,7 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
           lastPatchAt = Date.now();
         }
       } catch {
-        // Non-fatal: final reply will still be sent via sendMessage.
+        // fail-open: initial progress card is best-effort; final reply uses sendMessage fallback
       } finally {
         sendingInitialCard = null;
       }
@@ -256,7 +263,7 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
     try {
       await adapter.updateMessage!(channel, progressMessageId, buildProgressMessage(), fetchImpl);
     } catch {
-      // Ignore transient edit failures; final finish() handles fallback cleanly.
+      // fail-open: ignore transient card PATCH errors; finish() delivers final result
     }
   };
 
@@ -290,7 +297,9 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
       channel,
       { chatId: event.chatId, threadId: event.threadId, contextMeta: event.contextMeta },
       fetchImpl,
-    ).catch(() => {});
+    ).catch(() => {
+      /* fail-open: typing indicator is cosmetic */
+    });
   };
 
   const swapReaction = async (tone: 'done' | 'error' | 'approval') => {
@@ -299,11 +308,16 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
     if (workingReactionHandle && adapter.removeReaction) {
       const handle = workingReactionHandle;
       workingReactionHandle = null;
-      await adapter.removeReaction(channel, target, handle, fetchImpl).catch(() => {});
+      await adapter.removeReaction(channel, target, handle, fetchImpl).catch(() => {
+        /* fail-open: reaction cleanup is best-effort */
+      });
     }
     if (adapter.addReaction) {
       const targetEmoji = tone === 'error' ? 'error' : tone === 'approval' ? 'waiting' : 'done';
-      await adapter.addReaction(channel, target, targetEmoji, fetchImpl).catch(() => null);
+      await adapter.addReaction(channel, target, targetEmoji, fetchImpl).catch(() => {
+        /* fail-open: completion reaction is cosmetic */
+        return null;
+      });
     }
   };
 
@@ -321,12 +335,16 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
                 { chatId: event.chatId, messageId: event.messageId, threadId: event.threadId },
                 handle,
                 fetchImpl,
-              ).catch(() => {});
+              ).catch(() => {
+                /* fail-open: late working reaction cleanup is best-effort */
+              });
               return;
             }
             workingReactionHandle = handle;
           })
-          .catch(() => {});
+          .catch(() => {
+            /* fail-open: initial reaction is cosmetic */
+          });
       }
       sendSafeTyping();
       if (adapter.sendTyping && typingIntervalMs > 0) {
@@ -353,7 +371,7 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
       let changed = false;
       const cleanStep = step?.trim();
       if (cleanStep && steps[steps.length - 1]?.text !== cleanStep) {
-        const isFailedStep = /失败|异常|failed|error/i.test(cleanStep);
+        const isFailedStep = CHANNEL_PATTERNS.failedStep.test(cleanStep);
         steps.push({ text: cleanStep, ...(isFailedStep ? { failed: true } : {}) });
         if (steps.length > 6) steps.shift();
         changed = true;
@@ -371,7 +389,7 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
     async handOffBackground(initialOutbound: OutboundChannelMessage): Promise<void> {
       if (dryRun || finished) return;
       introText = initialOutbound.text.trim();
-      backgroundTitle = initialOutbound.title || (isZh ? `🌱 OpenDesign · ${assistantName} · 正在后台创作中…` : `🌱 OpenDesign · ${assistantName} · Creating in background…`);
+      backgroundTitle = initialOutbound.title || formatChannelTemplate(copy.backgroundTitle, { assistantName });
       backgroundLinks = initialOutbound.links;
       clearTimer(ackTimer);
       ackTimer = null;
@@ -405,13 +423,13 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
       const payload: OutboundChannelMessage = {
         ...finalOutbound,
         ...(tone === 'approval' && !finalOutbound.title
-          ? { title: isZh ? `🤔 OpenDesign · ${assistantName} · 等你确认` : `🤔 OpenDesign · ${assistantName} · Needs your confirmation` }
+          ? { title: formatChannelTemplate(copy.approvalTitle, { assistantName }) }
           : {}),
         ...(tone === 'approval' && !finalOutbound.statusLabel
-          ? { statusLabel: isZh ? '待确认' : 'Confirm' }
+          ? { statusLabel: copy.statusConfirm }
           : {}),
         ...(tone === 'approval' && !finalOutbound.footer
-          ? { footer: isZh ? '确认后立即继续，取消不会产生费用或改动' : 'Approve to continue, or reject to cancel safely.' }
+          ? { footer: copy.approvalFooter }
           : {}),
         cardTone: finalOutbound.cardTone ?? tone,
       };
@@ -426,16 +444,18 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
               {
                 chatId: event.chatId,
                 threadId: event.threadId,
-                title: isZh ? `✨ OpenDesign · ${assistantName} · 已完成` : `✨ OpenDesign · ${assistantName} · Done`,
-                statusLabel: isZh ? '已完成' : 'Done',
-                text: isZh ? '✓ 已完成，完整成果已发送至下方最新消息。' : '✓ Done — result posted below.',
-                footer: isZh ? '点击下方最新卡片查看详情与链接' : 'See the latest message below for full details and links.',
+                title: formatChannelTemplate(copy.supersededTitle, { assistantName }),
+                statusLabel: copy.statusDone,
+                text: copy.supersededText,
+                footer: copy.supersededFooter,
                 cardTone: 'done',
                 forceCard: true,
                 contextMeta: event.contextMeta,
               },
               fetchImpl,
-            ).catch(() => {});
+            ).catch(() => {
+              /* fail-open: superseded progress card update is non-blocking before posting final card */
+            });
             const sendRes = await adapter.sendMessage(channel, payload, fetchImpl);
             if (sendRes?.deliveryStage === 'provider_accepted') recordedStatus = 'accepted';
           } else {
@@ -465,10 +485,10 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
           chatId: event.chatId,
           threadId: event.threadId,
           replyToMessageId: event.messageId,
-          title: isZh ? `😥 OpenDesign · ${assistantName} · 处理遇到一点问题` : `😥 OpenDesign · ${assistantName} · Something went wrong`,
-          statusLabel: isZh ? '需处理' : 'Attention',
+          title: formatChannelTemplate(copy.failTitle, { assistantName }),
+          statusLabel: copy.statusAttention,
           text: errorText,
-          footer: isZh ? '可以直接重试，或补充一点细节让我换种方式处理' : 'Try again or share a bit more detail and I\'ll take another approach.',
+          footer: copy.failFooter,
           cardTone: 'error',
           forceCard: true,
           contextMeta: event.contextMeta,

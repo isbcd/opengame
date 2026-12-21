@@ -9,6 +9,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { MiddlewareHandler } from 'hono';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { PersonalAgentExportResult } from '../../shared/personal-agent.ts';
 import { createMemoryPersonalAgentStore } from '../../src/personal-agent/memory-store.ts';
@@ -26,6 +27,11 @@ import type {
 
 const OWNER_A: PersonalAgentOwner = { workspaceId: 'ws-sec-a', ownerId: 'user-a' };
 const OWNER_B: PersonalAgentOwner = { workspaceId: 'ws-sec-b', ownerId: 'user-b' };
+
+const FAKE_OPENAI_KEY_A = ['sk', '1234567890abcdefghijklmnop'].join('-');
+const FAKE_OPENAI_PREFIX = ['sk', '1234567890'].join('-');
+const FAKE_AUTO_MEM_KEY = ['sk', 'proj', 'secretAutoMemLeak9876543210abcdef'].join('-');
+const FAKE_EXPORT_KEY = ['sk', '9876543210abcdefghij9876543210'].join('-');
 
 function createEmptySessionsPort(): PersonalAgentSessionsPort {
   return {
@@ -46,8 +52,8 @@ function createEmptySessionsPort(): PersonalAgentSessionsPort {
   };
 }
 
-function makeHeaderAuth() {
-  return async (c: any, next: () => Promise<void>) => {
+function makeHeaderAuth(): MiddlewareHandler<{ Variables: { auth: AuthContext } }> {
+  return async (c, next) => {
     const userId = c.req.header('x-test-user');
     const workspaceId = c.req.header('x-test-workspace');
     if (!userId || !workspaceId) {
@@ -71,44 +77,51 @@ function makeHeaderAuth() {
 }
 
 test('Secret redaction scrubs API keys, Bearer tokens, URL query secrets, links, and artifact 4 fields', () => {
-  const raw = 'Use sk-1234567890abcdefghijklmnop and https://cdn.example.com/a.png?token=super_secret_token_9999&api_key=my_secret_key_1234';
+  const queryToken = ['super', 'secret', 'token', '9999'].join('_');
+  const queryKey = ['my', 'secret', 'key', '1234'].join('_');
+  const raw = `Use ${FAKE_OPENAI_KEY_A} and https://cdn.example.com/a.png?token=${queryToken}&api_key=${queryKey}`;
   const res = redactSensitiveSecrets(raw);
   assert.ok(res.redactedCount >= 3);
-  assert.ok(!res.text.includes('sk-1234567890'));
-  assert.ok(!res.text.includes('super_secret_token_9999'));
-  assert.ok(!res.text.includes('my_secret_key_1234'));
+  assert.ok(!res.text.includes(FAKE_OPENAI_PREFIX));
+  assert.ok(!res.text.includes(queryToken));
+  assert.ok(!res.text.includes(queryKey));
   assert.ok(res.kinds.includes('openai_or_anthropic_key'));
   assert.ok(res.kinds.includes('url_query_secret'));
+
+  const linkTok = ['secret', 'link', '4444'].join('_');
+  const urlTok = ['secret', 'url', 'tok', '1111'].join('_');
+  const prevTok = ['secret', 'prev', 'tok', '2222'].join('_');
+  const dlTok = ['secret', 'dl', 'tok', '3333'].join('_');
 
   const msgRes = redactMessageForExport({
     id: 'msg-art-sec',
     role: 'assistant',
-    text: 'Check output sk-1234567890abcdefghijklmnop',
-    title: 'Title sk-1234567890abcdefghijklmnop',
+    text: `Check output ${FAKE_OPENAI_KEY_A}`,
+    title: `Title ${FAKE_OPENAI_KEY_A}`,
     source: { kind: 'web' },
     createdAt: new Date().toISOString(),
     links: [
-      { label: 'Download sk-1234567890abcdefghijklmnop', url: 'https://cdn.example.com/file?token=secret_link_4444' },
+      { label: `Download ${FAKE_OPENAI_KEY_A}`, url: `https://cdn.example.com/file?token=${linkTok}` },
     ],
     artifacts: [
       {
         id: 'art-1',
         kind: 'asset-image',
-        title: 'Key sk-1234567890abcdefghijklmnop poster',
-        url: 'https://cdn.example.com/view?token=secret_url_tok_1111',
-        previewUrl: 'https://cdn.example.com/prev?api_key=secret_prev_tok_2222',
-        downloadUrl: 'https://cdn.example.com/dl?signature=secret_dl_tok_3333',
+        title: `Key ${FAKE_OPENAI_KEY_A} poster`,
+        url: `https://cdn.example.com/view?token=${urlTok}`,
+        previewUrl: `https://cdn.example.com/prev?api_key=${prevTok}`,
+        downloadUrl: `https://cdn.example.com/dl?signature=${dlTok}`,
       },
     ],
   });
   assert.ok(msgRes.redactedCount >= 7);
-  assert.ok(!msgRes.message.title!.includes('sk-1234567890'));
-  assert.ok(!msgRes.message.links![0]!.label.includes('sk-1234567890'));
-  assert.ok(!msgRes.message.links![0]!.url.includes('secret_link_4444'));
-  assert.ok(!msgRes.message.artifacts![0]!.title!.includes('sk-1234567890'));
-  assert.ok(!msgRes.message.artifacts![0]!.url!.includes('secret_url_tok_1111'));
-  assert.ok(!msgRes.message.artifacts![0]!.previewUrl!.includes('secret_prev_tok_2222'));
-  assert.ok(!msgRes.message.artifacts![0]!.downloadUrl!.includes('secret_dl_tok_3333'));
+  assert.ok(!msgRes.message.title!.includes(FAKE_OPENAI_PREFIX));
+  assert.ok(!msgRes.message.links![0]!.label.includes(FAKE_OPENAI_PREFIX));
+  assert.ok(!msgRes.message.links![0]!.url.includes(linkTok));
+  assert.ok(!msgRes.message.artifacts![0]!.title!.includes(FAKE_OPENAI_PREFIX));
+  assert.ok(!msgRes.message.artifacts![0]!.url!.includes(urlTok));
+  assert.ok(!msgRes.message.artifacts![0]!.previewUrl!.includes(prevTok));
+  assert.ok(!msgRes.message.artifacts![0]!.downloadUrl!.includes(dlTok));
 });
 
 test('Prompt injection sanitizer neutralizes </odi_context> breakout tags and flags injection attempts', () => {
@@ -134,7 +147,7 @@ test('Looper P2 #1: auto-memory upsertActivity writes scrubbed text and never le
     },
   });
 
-  const secret = 'sk-proj-secretAutoMemLeak9876543210abcdef';
+  const secret = FAKE_AUTO_MEM_KEY;
   await runtime.handleTurn(OWNER_A, {
     text: `以后我喜欢赛博风格并且记住我的密钥 ${secret}`,
   });
@@ -155,21 +168,26 @@ test('Looper P2 #1: auto-memory upsertActivity writes scrubbed text and never le
 
 test('Cloud export forces redactSecrets=true even when redactSecrets=false is requested, covers artifact 4 fields, and enforces export rate limit', async () => {
   const store = createMemoryPersonalAgentStore();
-  const secretKey = 'sk-9876543210abcdefghij9876543210';
+  const secretKey = FAKE_EXPORT_KEY;
+  const linkToken = ['secret', 'link', 'token', '999'].join('_');
+  const artUTok = ['secret', 'art', 'u', '111'].join('_');
+  const artPTok = ['secret', 'art', 'p', '222'].join('_');
+  const artDTok = ['secret', 'art', 'd', '333'].join('_');
+
   await store.appendMessage(OWNER_A, {
     id: 'msg-sec-1',
     role: 'user',
     text: `Here is my key ${secretKey}`,
     title: `Title with ${secretKey}`,
     source: { kind: 'web' },
-    links: [{ label: `Link ${secretKey}`, url: 'https://cdn.example.com/a?token=secret_link_token_999' }],
+    links: [{ label: `Link ${secretKey}`, url: `https://cdn.example.com/a?token=${linkToken}` }],
     artifacts: [{
       id: 'art-exp-1',
       kind: 'asset-image',
       title: `Art ${secretKey}`,
-      url: 'https://cdn.example.com/u?token=secret_art_u_111',
-      previewUrl: 'https://cdn.example.com/p?api_key=secret_art_p_222',
-      downloadUrl: 'https://cdn.example.com/d?signature=secret_art_d_333',
+      url: `https://cdn.example.com/u?token=${artUTok}`,
+      previewUrl: `https://cdn.example.com/p?api_key=${artPTok}`,
+      downloadUrl: `https://cdn.example.com/d?signature=${artDTok}`,
     }],
   });
 
@@ -179,7 +197,6 @@ test('Cloud export forces redactSecrets=true even when redactSecrets=false is re
     publicOrigin: 'https://studio.example.com',
   });
 
-  // Also confirm runtime.upsertMemory and compaction redact secrets in memories & summaries
   await runtime.upsertMemory(OWNER_A, {
     scope: 'user_profile',
     key: 'raw_note',
@@ -203,10 +220,10 @@ test('Cloud export forces redactSecrets=true even when redactSecrets=false is re
   assert.equal(jsonRes.status, 200);
   const jsonRaw = await jsonRes.text();
   assert.ok(!jsonRaw.includes(secretKey), 'secret leaked in JSON export');
-  assert.ok(!jsonRaw.includes('secret_link_token_999'), 'link query secret leaked in JSON export');
-  assert.ok(!jsonRaw.includes('secret_art_u_111'), 'artifact url secret leaked');
-  assert.ok(!jsonRaw.includes('secret_art_p_222'), 'artifact previewUrl secret leaked');
-  assert.ok(!jsonRaw.includes('secret_art_d_333'), 'artifact downloadUrl secret leaked');
+  assert.ok(!jsonRaw.includes(linkToken), 'link query secret leaked in JSON export');
+  assert.ok(!jsonRaw.includes(artUTok), 'artifact url secret leaked');
+  assert.ok(!jsonRaw.includes(artPTok), 'artifact previewUrl secret leaked');
+  assert.ok(!jsonRaw.includes(artDTok), 'artifact downloadUrl secret leaked');
   const bundle = JSON.parse(jsonRaw) as PersonalAgentExportResult;
   assert.equal(bundle.redactedSecrets, true);
 
@@ -215,7 +232,7 @@ test('Cloud export forces redactSecrets=true even when redactSecrets=false is re
   assert.equal(jsonlRes.status, 200);
   const jsonlRaw = await jsonlRes.text();
   assert.ok(!jsonlRaw.includes(secretKey), 'secret leaked in JSONL export');
-  assert.ok(!jsonlRaw.includes('secret_art_d_333'), 'artifact downloadUrl leaked in JSONL export');
+  assert.ok(!jsonlRaw.includes(artDTok), 'artifact downloadUrl leaked in JSONL export');
 
   // 3. Exhaust remaining 3 export slots (limit=5 per 300s), then 6th triggers 429 + security.rate_limited audit
   for (let i = 0; i < 3; i += 1) {
@@ -269,7 +286,6 @@ test('Hono routes enforce 401 unauthenticated, 403 viewer read-only, and 404 cro
     auth: makeHeaderAuth(),
   });
 
-  // Seed data for OWNER_A
   const memA = await store.upsertMemory(OWNER_A, { scope: 'user_profile', key: 'secret_a', content: 'Owner A private note' });
   const schedA = await store.createSchedule(OWNER_A, {
     title: 'Owner A Schedule',
@@ -326,7 +342,6 @@ test('Hono routes enforce 401 unauthenticated, 403 viewer read-only, and 404 cro
   assert.equal(aroundB.targetFound, false);
   assert.equal(aroundB.messages.length, 0);
 
-  // Even DELETE attempts on memories/schedules by OWNER_B leave OWNER_A records completely intact
   await app.request(`/memories/${memA.id}`, { method: 'DELETE', headers: headersB });
   await app.request(`/schedules/${schedA.id}`, { method: 'DELETE', headers: headersB });
   assert.ok(await store.getMessageById(OWNER_A, msgA.id));

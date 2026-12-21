@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validateChannelsWorkerEncryptionKey, startChannelsWorker } from '../../src/entrypoints/worker-channels.ts';
 import { createInMemoryCloudTurnJobPort } from '../../src/channels/turn-job-port.ts';
+import { nodeHttpFetch } from '../harness/channel-simulator.ts';
 
 test('worker encryption startup is fail-closed', () => {
   assert.throws(() => validateChannelsWorkerEncryptionKey({}), /ENCRYPTION_KEY/);
@@ -11,8 +12,8 @@ test('worker encryption startup is fail-closed', () => {
 test('worker exposes health and readiness probes', async () => {
   const worker = startChannelsWorker({ port: 0, host: '127.0.0.1' });
   const { port } = await worker.ready;
-  assert.equal((await fetch(`http://127.0.0.1:${port}/healthz`)).status, 200);
-  assert.equal((await fetch(`http://127.0.0.1:${port}/readyz`)).status, 200);
+  assert.equal((await nodeHttpFetch(`http://127.0.0.1:${port}/healthz`)).status, 200);
+  assert.equal((await nodeHttpFetch(`http://127.0.0.1:${port}/readyz`)).status, 200);
   await worker.shutdown();
 });
 

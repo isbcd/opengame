@@ -1,6 +1,7 @@
 import { chunkChannelText, type ChannelBotIdentity, type ChannelTestResult } from '../../../shared/channels.ts';
 import { OPENDESIGN_BRAND } from '../brand.ts';
 import { fetchWithRetryAfter } from '../crypto.ts';
+import { channelMessages } from '../i18n.ts';
 import type {
   ActiveChannelTransport,
   AdapterInboundCallbacks,
@@ -92,14 +93,15 @@ export function buildDiscordMessagePayload(message: OutboundChannelMessage): {
     if (safePortals.length > 0) {
       descParts.push(
         safePortals
-          .map((p) => `[${p.label.replace(/[\[\]]/g, '').trim()}](${p.url})`)
+          .map((p) => `[${p.label.replace(/[[\]]/g, '').trim()}](${p.url})`)
           .join(' · '),
       );
     }
     const isZh = /[\u4e00-\u9fff]/.test(`${message.title ?? ''} ${message.subtitle ?? ''} ${message.text} ${message.footer ?? ''}`);
+    const copy = channelMessages(isZh);
     const footerText = message.footer?.trim()
       ? `${message.footer.trim().slice(0, 140)} · ${OPENDESIGN_BRAND.name}`
-      : `${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.slogan} · ${isZh ? OPENDESIGN_BRAND.taglineZh : OPENDESIGN_BRAND.taglineEn}`;
+      : `${OPENDESIGN_BRAND.name} · ${OPENDESIGN_BRAND.slogan} · ${copy.brandTagline}`;
     embeds = [{
       author: { name: OPENDESIGN_BRAND.name, url: OPENDESIGN_BRAND.websiteUrl },
       color: discordEmbedColor(message.cardTone),
@@ -127,7 +129,10 @@ export const discordAdapter: ChannelAdapter = {
       const res = await fetchImpl(`${DISCORD_API}/users/@me`, {
         headers: { Authorization: `Bot ${botToken}` },
       });
-      const data = (await res.json().catch(() => ({}))) as {
+      const data = (await res.json().catch(() => {
+        /* fail-open: non-JSON Discord auth error falls back to HTTP status */
+        return {};
+      })) as {
         id?: string;
         username?: string;
         global_name?: string;
@@ -192,7 +197,10 @@ export const discordAdapter: ChannelAdapter = {
           const gwRes = await fetchImpl(`${DISCORD_API}/gateway/bot`, {
             headers: { Authorization: `Bot ${botToken}` },
           });
-          const gwData = (await gwRes.json().catch(() => ({}))) as { url?: string; message?: string };
+          const gwData = (await gwRes.json().catch(() => {
+            /* fail-open: non-JSON Discord gateway lookup error falls back to HTTP status */
+            return {};
+          })) as { url?: string; message?: string };
           if (!gwRes.ok || !gwData.url) {
             throw new Error(gwData.message || `Discord gateway lookup failed (${gwRes.status})`);
           }
@@ -210,12 +218,12 @@ export const discordAdapter: ChannelAdapter = {
           try {
             payload = JSON.parse(evt.data) as typeof payload;
           } catch {
+            // fail-open: ignore malformed WebSocket frames
             return;
           }
           if (typeof payload.s === 'number') seq = payload.s;
 
           if (payload.op === 10) {
-            // HELLO
             const intervalMs = Math.max(10_000, Number(payload.d?.heartbeat_interval ?? 41_250));
             if (heartbeatTimer) clearInterval(heartbeatTimer);
             const sendHeartbeat = () => {
@@ -235,7 +243,7 @@ export const discordAdapter: ChannelAdapter = {
                 d: {
                   token: botToken,
                   intents: DISCORD_GATEWAY_INTENTS,
-                  properties: { os: 'linux', browser: 'openmotion', device: 'openmotion' },
+                  properties: { os: 'linux', browser: 'opendesign', device: 'opendesign' },
                 },
               }));
             }
@@ -244,13 +252,11 @@ export const discordAdapter: ChannelAdapter = {
               ws.send(JSON.stringify({ op: 1, d: seq }));
             }
           } else if (payload.op === 7) {
-            // RECONNECT
-            try { ws.close(); } catch { /* noop */ }
+            try { ws.close(); } catch { /* fail-open: socket may already be closed */ }
           } else if (payload.op === 9) {
-            // INVALID_SESSION
             sessionId = null;
             seq = null;
-            try { ws.close(); } catch { /* noop */ }
+            try { ws.close(); } catch { /* fail-open: socket may already be closed */ }
           } else if (payload.op === 0 && payload.t === 'READY' && payload.d) {
             backoffMs = 2000;
             const user = payload.d.user as { id?: string; username?: string; global_name?: string } | undefined;
@@ -272,11 +278,12 @@ export const discordAdapter: ChannelAdapter = {
             const kind = parts.shift();
             const targetId = parts.join(':');
             if (!kind || !targetId) return;
-            // ACK within Discord's deadline. The actual action runs through the common router.
             void fetchImpl(`${DISCORD_API}/interactions/${encodeURIComponent(interactionId)}/${encodeURIComponent(token)}/callback`, {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ type: 6 }),
-            }).catch(() => {});
+            }).catch(() => {
+              /* fail-open: interaction deferred ACK is best-effort */
+            });
             const member = interaction.member as { user?: { id?: string; username?: string; bot?: boolean } } | undefined;
             const user = member?.user ?? interaction.user as { id?: string; username?: string; bot?: boolean } | undefined;
             if (!user || user.bot) return;
@@ -288,7 +295,9 @@ export const discordAdapter: ChannelAdapter = {
               senderId: user.id ?? 'unknown', senderName: user.username,
               chatType: interaction.guild_id ? 'group' : 'dm', isMentioned: true, text: '',
               interactionAction: { kind: kind as 'approve' | 'reject' | 'deploy', targetId },
-            }).catch(() => {});
+            }).catch(() => {
+              /* fail-open: inbound router logs and handles errors */
+            });
           } else if (payload.op === 0 && payload.t === 'MESSAGE_CREATE' && payload.d) {
             const msg = payload.d;
             const author = msg.author as { id?: string; username?: string; bot?: boolean } | undefined;
@@ -328,7 +337,9 @@ export const discordAdapter: ChannelAdapter = {
               text: text || 'Please inspect the attached file(s).',
               ...(attachments && attachments.length > 0 ? { attachments } : {}),
             };
-            void callbacks.onInbound(inbound).catch(() => {});
+            void callbacks.onInbound(inbound).catch(() => {
+              /* fail-open: inbound router logs and handles errors */
+            });
           }
         });
 
@@ -360,7 +371,7 @@ export const discordAdapter: ChannelAdapter = {
     const onAbort = () => {
       stopped = true;
       clearTimers();
-      try { activeWs?.close(); } catch { /* noop */ }
+      try { activeWs?.close(); } catch { /* fail-open: socket may already be closed */ }
     };
     options?.signal?.addEventListener('abort', onAbort, { once: true });
     await connect(false);
@@ -370,7 +381,7 @@ export const discordAdapter: ChannelAdapter = {
         stopped = true;
         options?.signal?.removeEventListener('abort', onAbort);
         clearTimers();
-        try { activeWs?.close(); } catch { /* noop */ }
+        try { activeWs?.close(); } catch { /* fail-open: socket may already be closed */ }
         activeWs = null;
       },
     };
@@ -386,7 +397,9 @@ export const discordAdapter: ChannelAdapter = {
     await fetchImpl(`${DISCORD_API}/channels/${encodeURIComponent(target.chatId)}/typing`, {
       method: 'POST',
       headers: { Authorization: `Bot ${botToken}` },
-    }).catch(() => {});
+    }).catch(() => {
+      /* fail-open: typing indicator is cosmetic */
+    });
   },
 
   async sendMessage(
@@ -420,7 +433,10 @@ export const discordAdapter: ChannelAdapter = {
       if (!res.ok) {
         throw new Error(`Discord interaction reply failed (${res.status})`);
       }
-      const data = (await res.json().catch(() => ({}))) as { id?: string };
+      const data = (await res.json().catch(() => {
+        /* fail-open: optional interaction message ID parse */
+        return {};
+      })) as { id?: string };
       return { messageId: data.id };
     }
 
@@ -463,10 +479,16 @@ export const discordAdapter: ChannelAdapter = {
         });
       }
       if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { message?: string };
+        const err = (await res.json().catch(() => {
+          /* fail-open: non-JSON Discord error body */
+          return {};
+        })) as { message?: string };
         throw new Error(err.message || `Discord send failed (${res.status})`);
       }
-      const data = (await res.json().catch(() => ({}))) as { id?: string };
+      const data = (await res.json().catch(() => {
+        /* fail-open: optional message ID parse */
+        return {};
+      })) as { id?: string };
       lastId = data.id;
     }
     return { messageId: lastId };
@@ -530,6 +552,7 @@ export const discordAdapter: ChannelAdapter = {
       );
       return res.ok ? { emoji: glyph } : null;
     } catch {
+      // fail-open: reaction add is cosmetic
       return null;
     }
   },
@@ -548,6 +571,8 @@ export const discordAdapter: ChannelAdapter = {
         method: 'DELETE',
         headers: { Authorization: `Bot ${botToken}` },
       },
-    ).catch(() => {});
+    ).catch(() => {
+      /* fail-open: reaction removal is cosmetic */
+    });
   },
 };

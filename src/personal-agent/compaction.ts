@@ -6,15 +6,18 @@
  * structured summary plus durable white-box memories, with a clean extractive
  * fallback when no LLM driver is available.
  */
-import {
-  MAX_COMPACTED_DIGEST_CHARS,
-  type PersonalAgentMemoryItem,
-  type PersonalAgentMemoryScope,
-  type PersonalAgentMessage,
+import type {
+  PersonalAgentMemoryItem,
+  PersonalAgentMemoryScope,
+  PersonalAgentMessage,
 } from '../../shared/personal-agent.ts';
 import { formatMessageOrigin } from './archive-search.ts';
 import { redactSensitiveSecrets } from './security.ts';
-import type { PersonalAgentBrainPort, PersonalAgentOwner } from './types.ts';
+import {
+  MAX_COMPACTED_DIGEST_CHARS,
+  type PersonalAgentBrainPort,
+  type PersonalAgentOwner,
+} from './types.ts';
 
 export const ACTIVE_VERBATIM_WINDOW = 16;
 export const MAX_UNCOMPACTED_WINDOW = 28;

@@ -7,19 +7,8 @@
  * filesystem I/O.
  */
 import { randomUUID } from 'node:crypto';
+import type { ChannelPlatform } from '../../shared/channels.ts';
 import {
-  DEFAULT_PERSONAL_AGENT_NAME,
-  DEFAULT_PERSONAL_AGENT_PERSONA,
-  MAX_ARCHIVE_EXPORT_MESSAGES,
-  MAX_PERSONAL_AGENT_ACTIVITIES,
-  MAX_PERSONAL_AGENT_AUDIT_LOGS,
-  MAX_PERSONAL_AGENT_COMPACTIONS,
-  MAX_PERSONAL_AGENT_MESSAGES,
-  MAX_PERSONAL_AGENT_SCHEDULES,
-  MAX_USER_PROFILE_CHARS,
-  MAX_WORKING_MEMORY_CHARS,
-  defaultPersonalAgentPersona,
-  isStockPersonalAgentPersona,
   resolvePersonalAgentIdentity,
   type PersonalAgentActivityItem,
   type PersonalAgentActivityKind,
@@ -39,18 +28,33 @@ import {
   type PersonalAgentScheduleStatus,
   type PersonalAgentScheduledTask,
 } from '../../shared/personal-agent.ts';
-import type { ChannelPlatform } from '../../shared/channels.ts';
-import { CloudError } from '../contracts/errors.ts';
 import { searchArchivedMessages } from './archive-search.ts';
-import type {
-  PersonalAgentBriefPreferences,
-  PersonalAgentExportOptions,
-  PersonalAgentHistorySearchOptions,
-  PersonalAgentMessageCounts,
-  PersonalAgentOwner,
-  PersonalAgentProfileInternalPatch,
-  PersonalAgentRuntimeAuditEvent,
-  PersonalAgentStorePort,
+import {
+  applyBriefFeedbackToPrefs,
+  assertScheduleCapacity,
+  buildNormalizedProfilePatch,
+  computeMessageCounts,
+  computeToggledReactions,
+  createDefaultPersonalAgentProfile,
+  normalizeExportLimit,
+  normalizeMessagesPageLimit,
+  parseCutoffTimestampMs,
+  validateAndCheckMemoryBudget,
+} from './store-helpers.ts';
+import {
+  MAX_PERSONAL_AGENT_ACTIVITIES,
+  MAX_PERSONAL_AGENT_AUDIT_LOGS,
+  MAX_PERSONAL_AGENT_COMPACTIONS,
+  MAX_PERSONAL_AGENT_MESSAGES,
+  MAX_PERSONAL_AGENT_SCHEDULES,
+  type PersonalAgentBriefPreferences,
+  type PersonalAgentExportOptions,
+  type PersonalAgentHistorySearchOptions,
+  type PersonalAgentMessageCounts,
+  type PersonalAgentOwner,
+  type PersonalAgentProfileInternalPatch,
+  type PersonalAgentRuntimeAuditEvent,
+  type PersonalAgentStorePort,
 } from './types.ts';
 
 type StoredMessageRow = {
@@ -71,23 +75,6 @@ type OwnerBucket = {
   auditLogs: PersonalAgentRuntimeAuditEvent[];
 };
 
-function defaultProfile(): PersonalAgentProfile {
-  return {
-    name: DEFAULT_PERSONAL_AGENT_NAME,
-    nameCustomized: false,
-    activeWorkerChatId: null,
-    compactedDigest: null,
-    compactedThroughMessageId: null,
-    compactedMessageCount: 0,
-    compactionCount: 0,
-    lastCompactedAt: null,
-    paused: false,
-    persona: DEFAULT_PERSONAL_AGENT_PERSONA,
-    proactivePushEnabled: true,
-    updatedAt: new Date().toISOString(),
-  };
-}
-
 function ownerKey(owner: PersonalAgentOwner): string {
   return `${owner.workspaceId}::${owner.ownerId}`;
 }
@@ -104,7 +91,7 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = {
-        profile: defaultProfile(),
+        profile: createDefaultPersonalAgentProfile(),
         nextSeq: 1,
         messages: [],
         compactions: [],
@@ -125,7 +112,7 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
 
   async function getProfile(owner: PersonalAgentOwner): Promise<PersonalAgentProfile> {
     const bucket = buckets.get(ownerKey(owner));
-    if (!bucket) return defaultProfile();
+    if (!bucket) return createDefaultPersonalAgentProfile();
     return clone({
       ...bucket.profile,
       ...resolvePersonalAgentIdentity({
@@ -141,36 +128,10 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
     patch: PersonalAgentProfileInternalPatch,
   ): Promise<PersonalAgentProfile> {
     const bucket = getBucket(owner);
-    const current = bucket.profile;
-    const name = patch.name === undefined ? current.name : patch.name.trim().slice(0, 60) || DEFAULT_PERSONAL_AGENT_NAME;
-    const persona = patch.persona === undefined ? current.persona ?? DEFAULT_PERSONAL_AGENT_PERSONA : patch.persona.trim().slice(0, 2000);
-    const nextPersona = isStockPersonalAgentPersona(persona, current.name)
-      ? defaultPersonalAgentPersona(name)
-      : persona;
-
+    const normalized = buildNormalizedProfilePatch(bucket.profile, patch);
     bucket.profile = {
-      ...current,
-      name,
-      nameCustomized: patch.name === undefined ? Boolean(current.nameCustomized) : Boolean(patch.name.trim()),
-      persona: nextPersona,
-      ...(patch.activeWorkerChatId !== undefined
-        ? { activeWorkerChatId: patch.activeWorkerChatId ? patch.activeWorkerChatId.trim() : null }
-        : {}),
-      ...(patch.compactedDigest !== undefined ? { compactedDigest: patch.compactedDigest } : {}),
-      ...(patch.compactedThroughMessageId !== undefined
-        ? { compactedThroughMessageId: patch.compactedThroughMessageId ? patch.compactedThroughMessageId.trim() : null }
-        : {}),
-      ...(patch.compactedMessageCount !== undefined
-        ? { compactedMessageCount: Math.max(0, Math.floor(patch.compactedMessageCount)) }
-        : {}),
-      ...(patch.compactionCount !== undefined
-        ? { compactionCount: Math.max(0, Math.floor(patch.compactionCount)) }
-        : {}),
-      ...(patch.lastCompactedAt !== undefined ? { lastCompactedAt: patch.lastCompactedAt } : {}),
-      ...(patch.paused !== undefined ? { paused: Boolean(patch.paused) } : {}),
-      ...(patch.proactivePushEnabled !== undefined
-        ? { proactivePushEnabled: Boolean(patch.proactivePushEnabled) }
-        : {}),
+      ...bucket.profile,
+      ...normalized,
       updatedAt: new Date().toISOString(),
     };
     return getProfile(owner);
@@ -193,13 +154,7 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
     const safeLimit = Math.max(1, Math.min(2000, Math.floor(limit)));
     const rows = activeRows(getBucket(owner));
     const watermark = compactedThroughMessageId?.trim() || null;
-    if (!watermark) {
-      return {
-        compactedCount: 0,
-        uncompacted: rows.slice(0, safeLimit).map((row) => clone(row.message)),
-      };
-    }
-    const idx = rows.findIndex((row) => row.message.id === watermark);
+    const idx = watermark ? rows.findIndex((row) => row.message.id === watermark) : -1;
     if (idx < 0) {
       return {
         compactedCount: 0,
@@ -213,64 +168,52 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
   }
 
   async function countMessages(owner: PersonalAgentOwner): Promise<PersonalAgentMessageCounts> {
-    const total = activeRows(getBucket(owner)).length;
-    const hot = Math.min(total, MAX_PERSONAL_AGENT_MESSAGES);
-    return { total, hot, archived: Math.max(0, total - hot) };
+    return computeMessageCounts(activeRows(getBucket(owner)).length);
   }
 
   async function listMessagesPage(
     owner: PersonalAgentOwner,
     opts?: { beforeId?: string; afterId?: string; limit?: number },
   ): Promise<PersonalAgentMessagesPage> {
-    const rawLimit = typeof opts?.limit === 'number' && Number.isFinite(opts.limit) ? Math.floor(opts.limit) : 80;
-    const limit = Math.max(1, Math.min(200, rawLimit));
+    const limit = normalizeMessagesPageLimit(opts?.limit);
     const rows = activeRows(getBucket(owner));
     const totalMessages = rows.length;
-    if (totalMessages === 0) {
-      return { messages: [], hasMore: false, totalMessages: 0, oldestMessageId: null, newestMessageId: null };
-    }
+    const emptyPage = (): PersonalAgentMessagesPage => ({
+      messages: [],
+      hasMore: false,
+      totalMessages,
+      oldestMessageId: null,
+      newestMessageId: null,
+    });
+    if (totalMessages === 0) return emptyPage();
 
-    if (opts?.beforeId) {
-      const idx = rows.findIndex((row) => row.message.id === opts.beforeId);
-      if (idx <= 0) {
-        return { messages: [], hasMore: false, totalMessages, oldestMessageId: null, newestMessageId: null };
-      }
-      const start = Math.max(0, idx - limit);
-      const slice = rows.slice(start, idx).map((row) => clone(row.message));
+    const toPage = (sliceRows: StoredMessageRow[], hasMore: boolean): PersonalAgentMessagesPage => {
+      const slice = sliceRows.map((row) => clone(row.message));
       return {
         messages: slice,
-        hasMore: start > 0,
+        hasMore,
         totalMessages,
         oldestMessageId: slice[0]?.id ?? null,
         newestMessageId: slice[slice.length - 1]?.id ?? null,
       };
+    };
+
+    if (opts?.beforeId) {
+      const idx = rows.findIndex((row) => row.message.id === opts.beforeId);
+      if (idx <= 0) return emptyPage();
+      const start = Math.max(0, idx - limit);
+      return toPage(rows.slice(start, idx), start > 0);
     }
 
     if (opts?.afterId) {
       const idx = rows.findIndex((row) => row.message.id === opts.afterId);
-      if (idx < 0 || idx >= rows.length - 1) {
-        return { messages: [], hasMore: false, totalMessages, oldestMessageId: null, newestMessageId: null };
-      }
+      if (idx < 0 || idx >= rows.length - 1) return emptyPage();
       const end = Math.min(rows.length, idx + 1 + limit);
-      const slice = rows.slice(idx + 1, end).map((row) => clone(row.message));
-      return {
-        messages: slice,
-        hasMore: end < rows.length,
-        totalMessages,
-        oldestMessageId: slice[0]?.id ?? null,
-        newestMessageId: slice[slice.length - 1]?.id ?? null,
-      };
+      return toPage(rows.slice(idx + 1, end), end < rows.length);
     }
 
     const start = Math.max(0, rows.length - limit);
-    const slice = rows.slice(start).map((row) => clone(row.message));
-    return {
-      messages: slice,
-      hasMore: start > 0,
-      totalMessages,
-      oldestMessageId: slice[0]?.id ?? null,
-      newestMessageId: slice[slice.length - 1]?.id ?? null,
-    };
+    return toPage(rows.slice(start), start > 0);
   }
 
   async function getMessageById(
@@ -331,22 +274,12 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
     const remaining = activeRows(bucket);
     if (deletedWatermarkSeq !== null) {
       const prev = remaining.filter((r) => r.seq < deletedWatermarkSeq).at(-1);
-      if (prev) {
-        const count = remaining.filter((r) => r.seq <= prev.seq).length;
-        bucket.profile = {
-          ...bucket.profile,
-          compactedThroughMessageId: prev.message.id,
-          compactedMessageCount: count,
-          updatedAt: new Date().toISOString(),
-        };
-      } else {
-        bucket.profile = {
-          ...bucket.profile,
-          compactedThroughMessageId: null,
-          compactedMessageCount: 0,
-          updatedAt: new Date().toISOString(),
-        };
-      }
+      bucket.profile = {
+        ...bucket.profile,
+        compactedThroughMessageId: prev ? prev.message.id : null,
+        compactedMessageCount: prev ? remaining.filter((r) => r.seq <= prev.seq).length : 0,
+        updatedAt: new Date().toISOString(),
+      };
       return;
     }
 
@@ -370,19 +303,15 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
     if (!target) return false;
 
     target.deletedAt = new Date().toISOString();
-    if (bucket.profile.compactedThroughMessageId === id) {
-      repairWatermarkAfterDeletion(bucket, target.seq);
-    } else {
-      repairWatermarkAfterDeletion(bucket, null);
-    }
+    repairWatermarkAfterDeletion(
+      bucket,
+      bucket.profile.compactedThroughMessageId === id ? target.seq : null,
+    );
     return true;
   }
 
   async function purgeExpiredMessages(owner: PersonalAgentOwner, olderThanIso: string): Promise<number> {
-    const cutoffMs = Date.parse(olderThanIso);
-    if (Number.isNaN(cutoffMs)) {
-      throw new CloudError('INVALID_ARGUMENT', 'olderThanIso must be a valid ISO-8601 timestamp.', { status: 400 });
-    }
+    const cutoffMs = parseCutoffTimestampMs(olderThanIso);
     const bucket = getBucket(owner);
     const nowIso = new Date().toISOString();
     let purgedCount = 0;
@@ -409,14 +338,8 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
   async function exportMessages(
     owner: PersonalAgentOwner,
     opts?: PersonalAgentExportOptions,
-  ): Promise<{
-    messages: PersonalAgentMessage[];
-    hasMore: boolean;
-    totalMessages: number;
-    nextAfterMessageId: string | null;
-  }> {
-    const rawLimit = typeof opts?.limit === 'number' && Number.isFinite(opts.limit) ? Math.floor(opts.limit) : 1000;
-    const limit = Math.max(1, Math.min(MAX_ARCHIVE_EXPORT_MESSAGES, rawLimit));
+  ) {
+    const limit = normalizeExportLimit(opts?.limit);
     const sinceMs = opts?.since && !Number.isNaN(Date.parse(opts.since)) ? Date.parse(opts.since) : null;
     const untilMs = opts?.until && !Number.isNaN(Date.parse(opts.until)) ? Date.parse(opts.until) : null;
     const platformFilter = opts?.platform?.trim().toLowerCase() || null;
@@ -474,22 +397,14 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
     rawEmoji: string,
     by: 'user' | 'assistant' = 'user',
   ): Promise<PersonalAgentMessage | null> {
-    const emoji = rawEmoji.trim();
-    if (!emoji || emoji.length > 16) {
-      throw new CloudError('INVALID_ARGUMENT', 'A valid reaction emoji is required.', { status: 400 });
-    }
+    const nextReactions = computeToggledReactions(
+      activeRows(getBucket(owner)).find((r) => r.message.id === messageId)?.message.reactions,
+      rawEmoji,
+      by,
+    );
     const row = activeRows(getBucket(owner)).find((r) => r.message.id === messageId);
     if (!row) return null;
-
-    const existing = Array.isArray(row.message.reactions) ? [...row.message.reactions] : [];
-    const matchIndex = existing.findIndex((item) => item.emoji === emoji && item.by === by);
-    if (matchIndex >= 0) {
-      existing.splice(matchIndex, 1);
-    } else {
-      existing.push({ emoji, by, createdAt: new Date().toISOString() });
-      if (existing.length > 8) existing.splice(0, existing.length - 8);
-    }
-    row.message.reactions = existing.length > 0 ? existing : undefined;
+    row.message.reactions = nextReactions;
     return clone(row.message);
   }
 
@@ -529,38 +444,15 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
     },
   ): Promise<PersonalAgentMemoryItem> {
     const bucket = getBucket(owner);
-    const key = input.key.trim().slice(0, 80);
-    const content = input.content.trim();
-    if (!key) throw new CloudError('INVALID_ARGUMENT', 'Memory key is required.', { status: 400 });
-    if (!content) throw new CloudError('INVALID_ARGUMENT', 'Memory content is required.', { status: 400 });
-
-    const keyLower = key.toLowerCase();
-    const existingIdx = bucket.memories.findIndex(
-      (m) => m.scope === input.scope && m.key.toLowerCase() === keyLower,
-    );
-    const existing = existingIdx >= 0 ? bucket.memories[existingIdx] : undefined;
-    const limit = input.scope === 'user_profile' ? MAX_USER_PROFILE_CHARS : MAX_WORKING_MEMORY_CHARS;
-    const otherUsed = bucket.memories.reduce((sum, item) => {
-      if (item.scope !== input.scope || item.id === existing?.id) return sum;
-      return sum + item.key.length + item.content.length;
-    }, 0);
-    const nextUsed = otherUsed + key.length + content.length;
-    if (nextUsed > limit) {
-      const scopeLabel = input.scope === 'user_profile' ? 'About you' : 'Working notes';
-      throw new CloudError(
-        'INVALID_ARGUMENT',
-        `${scopeLabel} memory exceeds the ${limit}-character budget (${nextUsed}/${limit}). Remove or shorten an existing note first.`,
-        { status: 400 },
-      );
-    }
-
+    const { key, content, existing, existingIdx } = validateAndCheckMemoryBudget(bucket.memories, input);
+    const sourceLabel = input.sourceLabel ?? existing?.sourceLabel;
     const record: PersonalAgentMemoryItem = {
       id: existing?.id ?? randomUUID(),
       scope: input.scope,
       key,
       content,
       origin: input.origin ?? existing?.origin ?? 'manual',
-      ...(input.sourceLabel ?? existing?.sourceLabel ? { sourceLabel: input.sourceLabel ?? existing?.sourceLabel } : {}),
+      ...(sourceLabel ? { sourceLabel } : {}),
       updatedAt: new Date().toISOString(),
     };
     if (existingIdx >= 0) {
@@ -583,8 +475,8 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
   }
 
   async function listActivities(owner: PersonalAgentOwner): Promise<PersonalAgentActivityItem[]> {
-    return [...getBucket(owner).activities]
-      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    return getBucket(owner)
+      .activities.toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
       .slice(0, MAX_PERSONAL_AGENT_ACTIVITIES)
       .map(clone);
   }
@@ -630,8 +522,8 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
   }
 
   async function listSchedules(owner: PersonalAgentOwner): Promise<PersonalAgentScheduledTask[]> {
-    return [...getBucket(owner).schedules]
-      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    return getBucket(owner)
+      .schedules.toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
       .slice(0, MAX_PERSONAL_AGENT_SCHEDULES)
       .map(clone);
   }
@@ -652,13 +544,7 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
     },
   ): Promise<PersonalAgentScheduledTask> {
     const bucket = getBucket(owner);
-    if (bucket.schedules.length >= MAX_PERSONAL_AGENT_SCHEDULES) {
-      throw new CloudError(
-        'INVALID_ARGUMENT',
-        `You can keep up to ${MAX_PERSONAL_AGENT_SCHEDULES} follow-up routines. Remove one before adding another.`,
-        { status: 400 },
-      );
-    }
+    assertScheduleCapacity(bucket.schedules.length);
     const nowIso = new Date().toISOString();
     const record: PersonalAgentScheduledTask = {
       id: randomUUID(),
@@ -736,16 +622,7 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
     feedback: PersonalAgentBriefFeedback,
   ): Promise<PersonalAgentBriefPreferences> {
     const bucket = getBucket(owner);
-    if (feedback === 'dismiss') {
-      if (!bucket.briefPrefs.dismissedIds.includes(briefId)) {
-        bucket.briefPrefs.dismissedIds.push(briefId);
-        if (bucket.briefPrefs.dismissedIds.length > 200) {
-          bucket.briefPrefs.dismissedIds = bucket.briefPrefs.dismissedIds.slice(-200);
-        }
-      }
-    } else {
-      bucket.briefPrefs.feedback[briefId] = feedback;
-    }
+    bucket.briefPrefs = applyBriefFeedbackToPrefs(bucket.briefPrefs, briefId, feedback);
     return clone(bucket.briefPrefs);
   }
 

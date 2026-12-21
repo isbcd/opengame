@@ -589,7 +589,9 @@ function parseChannelCredentialKeyring(raw: string | undefined, legacy: string |
     const value = JSON.parse(raw) as Record<string, unknown>;
     for (const [version, key] of Object.entries(value)) if (/^[0-9]+$/.test(version) && typeof key === 'string' && key.length >= 32) entries.set(Number(version), key);
     return entries;
-  } catch { /* accept compact v1:key,v2:key format */ }
+  } catch {
+    // fail-open: accept compact v1:key,v2:key format when JSON parsing fails.
+  }
   for (const item of raw.split(',')) {
     const match = item.trim().match(/^(?:v)?(\d+):(.{32,})$/);
     if (match) entries.set(Number(match[1]), match[2]);

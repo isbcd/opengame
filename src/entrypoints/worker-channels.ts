@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isMain } from '../../shared/entry.ts';
+import { RuntimeEnv, runtimeEnv, type EnvSource } from '../../shared/runtime-env.ts';
 import { getChannelAdapter } from '../channels/adapters/index.ts';
 import { ChannelCredentialCipher } from '../channels/crypto.ts';
 import { createChannelGatewayManager } from '../channels/gateway-manager.ts';
@@ -20,12 +20,16 @@ export type ChannelsWorkerReadiness = {
   instanceId?: string;
 };
 
-export function validateChannelsWorkerEncryptionKey(env: NodeJS.ProcessEnv = process.env): void {
+export function validateChannelsWorkerEncryptionKey(env: EnvSource = runtimeEnv.source): void {
   const raw = env.CHANNEL_CREDENTIAL_ENCRYPTION_KEY?.trim();
   const keyring = env.CHANNEL_CREDENTIAL_ENCRYPTION_KEYS?.trim();
   const secret = raw?.replace(/^v\d+:/, '');
-  const hasKeyringEntry = keyring?.split(',').some((entry) => /^(?:v)?\d+:.{32,}$/.test(entry.trim())) || Boolean(keyring && /^\{/.test(keyring));
-  if ((!secret || secret.length < 32) && !hasKeyringEntry) throw new Error('CHANNEL_CREDENTIAL_ENCRYPTION_KEY or CHANNEL_CREDENTIAL_ENCRYPTION_KEYS is required for worker-channels');
+  const hasKeyringEntry =
+    keyring?.split(',').some((entry) => /^(?:v)?\d+:.{32,}$/.test(entry.trim()))
+    || Boolean(keyring && keyring.startsWith('{'));
+  if ((!secret || secret.length < 32) && !hasKeyringEntry) {
+    throw new Error('CHANNEL_CREDENTIAL_ENCRYPTION_KEY or CHANNEL_CREDENTIAL_ENCRYPTION_KEYS is required for worker-channels');
+  }
 }
 
 export type ChannelsWorkerOptions = {
@@ -53,7 +57,10 @@ export function startChannelsWorker(options: ChannelsWorkerOptions = {}): {
     }
     if (path === '/readyz') {
       void Promise.resolve(options.checkHealth ? options.checkHealth() : true)
-        .catch(() => false)
+        .catch(() => {
+          // fail-open: report probe unhealthy rather than crashing readiness handler.
+          return false;
+        })
         .then((healthy) => {
           const channels = getState();
           const ok = healthy && channels.gateway !== 'degraded' && channels.gateway !== 'stopped';
@@ -70,7 +77,9 @@ export function startChannelsWorker(options: ChannelsWorkerOptions = {}): {
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
-    await options.releaseLeases?.().catch(() => {});
+    await options.releaseLeases?.().catch(() => {
+      // fail-open: leases expire via TTL if shutdown release encounters a transient error.
+    });
     await new Promise<void>((resolve) => server.close(() => resolve()));
   };
 
@@ -82,7 +91,7 @@ export function startChannelsWorker(options: ChannelsWorkerOptions = {}): {
   process.once('SIGTERM', handleSignal);
   process.once('SIGINT', handleSignal);
 
-  const port = options.port ?? Number(process.env.PORT ?? 4173);
+  const port = options.port ?? runtimeEnv.number('port', 4173);
   const host = options.host ?? '127.0.0.1';
   const ready = new Promise<{ port: number }>((resolve, reject) => {
     server.once('error', reject);
@@ -100,10 +109,10 @@ function parsePositiveIntEnv(raw: string | undefined, fallback: number): number 
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
-function createWorkerFetch(env: NodeJS.ProcessEnv): typeof fetch {
+function createWorkerFetch(env: EnvSource, baseFetch: typeof fetch = fetch): typeof fetch {
   const rawOverrides = env.CHANNELS_PLATFORM_API_OVERRIDES?.trim();
-  if (!rawOverrides) return fetch;
-  let overrides: Record<string, string> = {};
+  if (!rawOverrides) return baseFetch;
+  const overrides: Record<string, string> = {};
   try {
     const parsed = JSON.parse(rawOverrides) as Record<string, unknown>;
     for (const [prefix, target] of Object.entries(parsed)) {
@@ -112,18 +121,19 @@ function createWorkerFetch(env: NodeJS.ProcessEnv): typeof fetch {
       }
     }
   } catch {
-    return fetch;
+    // fail-open: ignore malformed CHANNELS_PLATFORM_API_OVERRIDES JSON and use standard fetch.
+    return baseFetch;
   }
   const entries = Object.entries(overrides);
-  if (entries.length === 0) return fetch;
+  if (entries.length === 0) return baseFetch;
   return ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     for (const [prefix, target] of entries) {
       if (url.startsWith(prefix)) {
-        return fetch(`${target}${url.slice(prefix.length)}`, init);
+        return baseFetch(`${target}${url.slice(prefix.length)}`, init);
       }
     }
-    return fetch(input, init);
+    return baseFetch(input, init);
   }) as typeof fetch;
 }
 
@@ -134,9 +144,10 @@ function createWorkerFetch(env: NodeJS.ProcessEnv): typeof fetch {
  * Intentionally has zero dependency on `gateway/cloud-bridge.ts`.
  */
 export async function bootstrapChannelsWorkerFromEnv(
-  env: NodeJS.ProcessEnv = process.env,
+  env: EnvSource = runtimeEnv.source,
 ): Promise<{ port: number; instanceId: string; shutdown: () => Promise<void> }> {
   validateChannelsWorkerEncryptionKey(env);
+  const vars = new RuntimeEnv(env);
 
   if (!env.DATABASE_URL || !env.REDIS_URL) {
     const handle = startChannelsWorker({ exitOnSignal: true });
@@ -212,7 +223,7 @@ export async function bootstrapChannelsWorkerFromEnv(
   };
 
   const workerFetch = createWorkerFetch(env);
-  const publicOrigin = env.APP_PUBLIC_ORIGIN?.trim() || 'https://cloud.opendesign.local';
+  const publicOrigin = vars.get('publicOrigin') || 'https://cloud.opendesign.local';
   const router = createChannelRouter({
     store,
     coordinator,
@@ -242,7 +253,7 @@ export async function bootstrapChannelsWorkerFromEnv(
         ? payload.deliveryUrl
         : callbackWebhookUrl;
       if (targetUrl) {
-        const res = await fetch(targetUrl, {
+        const res = await workerFetch(targetUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -292,8 +303,8 @@ export async function bootstrapChannelsWorkerFromEnv(
     (callbackTimer as unknown as { unref: () => void }).unref();
   }
 
-  const parsedPort = env.PORT !== undefined && env.PORT.trim() !== '' ? Number(env.PORT) : Number.NaN;
-  const listenPort = Number.isFinite(parsedPort) && parsedPort >= 0 ? Math.floor(parsedPort) : 4173;
+  const parsedPort = vars.number('port');
+  const listenPort = parsedPort !== undefined && parsedPort >= 0 ? Math.floor(parsedPort) : 4173;
   const workerHandle = startChannelsWorker({
     host: env.BIND_HOST?.trim() || '127.0.0.1',
     port: listenPort,
@@ -303,8 +314,14 @@ export async function bootstrapChannelsWorkerFromEnv(
     }),
     checkHealth: async () => {
       const [dbOk, redisOk] = await Promise.all([
-        dbHandle.checkHealth().catch(() => false),
-        redis.ping().then((pong) => pong === 'PONG').catch(() => false),
+        dbHandle.checkHealth().catch(() => {
+          // fail-open: treat database check error as unhealthy probe result.
+          return false;
+        }),
+        redis.ping().then((pong) => pong === 'PONG').catch(() => {
+          // fail-open: treat Redis ping error as unhealthy probe result.
+          return false;
+        }),
       ]);
       return dbOk && redisOk;
     },
@@ -323,12 +340,9 @@ export async function bootstrapChannelsWorkerFromEnv(
   return { port, instanceId: coordinator.instanceId, shutdown: workerHandle.shutdown };
 }
 
-const isDirectEntrypoint = Boolean(
-  process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url,
-);
-
-if ((process.env.WORKER_ROLE === 'channels' || isDirectEntrypoint) && !process.env.CHANNELS_WORKER_MANUAL_START) {
-  void bootstrapChannelsWorkerFromEnv().catch((error) => {
+const startupEnv = runtimeEnv.source;
+if ((startupEnv.WORKER_ROLE === 'channels' || isMain(import.meta.url)) && !startupEnv.CHANNELS_WORKER_MANUAL_START) {
+  void bootstrapChannelsWorkerFromEnv(startupEnv).catch((error) => {
     console.error('[worker-channels] startup refused:', error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   });

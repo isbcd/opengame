@@ -12,19 +12,19 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import {
-  isPersonalAgentMemoryScope,
-  type PersonalAgentBriefFeedback,
-  type PersonalAgentScheduleCadence,
-  type PersonalAgentScheduleKind,
-  type PersonalAgentScheduleStatus,
-  type PersonalAgentSessionAction,
+import type {
+  PersonalAgentBriefFeedback,
+  PersonalAgentScheduleCadence,
+  PersonalAgentScheduleKind,
+  PersonalAgentScheduleStatus,
+  PersonalAgentSessionAction,
 } from '../../shared/personal-agent.ts';
 import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import { hasMinRole, hasScope } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { RateLimiter } from '../infra/redis.ts';
 import type { PersonalAgentRuntime } from './runtime.ts';
+import { isPersonalAgentMemoryScope } from './types.ts';
 import {
   createInMemoryRateLimiter,
   validateCompactFocus,

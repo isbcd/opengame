@@ -2,9 +2,10 @@
  * Security, redaction, validation, indirect prompt-injection defense, and
  * rate-limiting primitives for Odi (Personal Agent) archive & recall APIs.
  */
-import { MAX_ARCHIVE_EXPORT_MESSAGES, type PersonalAgentMessage } from '../../shared/personal-agent.ts';
+import type { PersonalAgentMessage } from '../../shared/personal-agent.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { RateLimiter } from '../infra/redis.ts';
+import { MAX_ARCHIVE_EXPORT_MESSAGES } from './types.ts';
 
 export const ALLOWED_HISTORY_PLATFORMS = new Set([
   'feishu',

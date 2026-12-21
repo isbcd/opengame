@@ -1,18 +1,67 @@
-import type {
-  ChannelBotIdentity,
-  ChannelConfig,
-  ChannelCredentialsInput,
-  ChannelMessageRecord,
-  ChannelMessageStatus,
-  ChannelPairingKind,
-  ChannelPairingRecord,
-  ChannelPairingStatus,
-  ChannelPlatform,
-  ChannelSessionRecord,
-  ChannelStatus,
-  ChannelTestResult,
-  ChannelTransport,
+import {
+  CHANNEL_PLATFORM_CATALOG,
+  CHANNEL_PLATFORMS,
+  type ChannelBotIdentity,
+  type ChannelConfig,
+  type ChannelCredentialField,
+  type ChannelCredentialsInput,
+  type ChannelMessageRecord,
+  type ChannelMessageStatus,
+  type ChannelPairingKind,
+  type ChannelPairingRecord,
+  type ChannelPairingStatus,
+  type ChannelPlatform,
+  type ChannelPlatformSpec,
+  type ChannelSessionRecord,
+  type ChannelStatus,
+  type ChannelTestResult,
+  type ChannelTransport,
 } from '../../shared/channels.ts';
+
+export const CHANNEL_CREDENTIAL_FIELDS: readonly ChannelCredentialField[] = [
+  'appId',
+  'appSecret',
+  'verificationToken',
+  'encryptKey',
+  'botToken',
+  'applicationId',
+  'publicKey',
+  'appToken',
+  'signingSecret',
+] as const;
+
+export const CHANNEL_PLATFORM_BY_ID: Readonly<Record<ChannelPlatform, ChannelPlatformSpec>> =
+  Object.fromEntries(CHANNEL_PLATFORM_CATALOG.map((spec) => [spec.id, spec])) as Record<ChannelPlatform, ChannelPlatformSpec>;
+
+export type ChannelSlashCommandSpec = {
+  command: string;
+  usage: string;
+  description: string;
+};
+
+export const CHANNEL_SLASH_COMMANDS: readonly ChannelSlashCommandSpec[] = [
+  { command: '/help', usage: '/help', description: 'Show OpenDesign studios, capabilities, and bot commands.' },
+  { command: '/new', usage: '/new [prompt]', description: 'Start a fresh OpenDesign task.' },
+  { command: '/status', usage: '/status', description: 'Check the active OpenDesign task, outputs, and studio links.' },
+  { command: '/stop', usage: '/stop', description: 'Stop the currently running OpenDesign task.' },
+  { command: '/deploy', usage: '/deploy [status|stop|game|design|motion] [projectId]', description: 'Publish or manage a live HTTPS share link for the latest project.' },
+  { command: '/invite', usage: '/invite [note]', description: 'Generate a collaborator join code and share workspace invite links.' },
+  { command: '/join', usage: '/join <code>', description: 'Redeem a collaborator invite code to gain bot access.' },
+  { command: '/approve', usage: '/approve [approvalId]', description: 'Approve a pending confirmation request.' },
+  { command: '/reject', usage: '/reject [approvalId]', description: 'Decline a pending confirmation request.' },
+] as const;
+
+export const PERSONAL_AGENT_SESSION_ID = 'personal-agent';
+
+const SUPPORTED_TRANSPORTS = new Set<string>(['feishu_ws', 'discord_gateway', 'slack_socket_mode']);
+
+export function isChannelPlatform(value: unknown): value is ChannelPlatform {
+  return typeof value === 'string' && (CHANNEL_PLATFORMS as readonly string[]).includes(value);
+}
+
+export function isChannelTransport(value: unknown): value is ChannelTransport {
+  return typeof value === 'string' && SUPPORTED_TRANSPORTS.has(value);
+}
 
 export type ChannelOwner = {
   workspaceId: string;

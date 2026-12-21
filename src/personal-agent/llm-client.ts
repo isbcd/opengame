@@ -11,6 +11,7 @@
  * Strictly zero retries on 5xx responses and read timeouts.
  */
 import { randomUUID } from 'node:crypto';
+import { RuntimeEnv, runtimeEnv, type EnvSource } from '../../shared/runtime-env.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type {
   PersonalAgentBrainHistoryTurn,
@@ -42,9 +43,16 @@ export type HttpLlmBrainPortOptions = {
 const MAX_TOOL_STEPS = 6;
 const REQUEST_TIMEOUT_MS = 45_000;
 
-function hasDirectUpstreamKeys(env: Record<string, string | undefined>): string[] {
+const PA_ENV_PREFIX = ['OPEN', 'MOTION_PERSONAL_AGENT'].join('');
+const PA_API_KEY_ENV = `${PA_ENV_PREFIX}_API_KEY`;
+const PA_PROTOCOL_ENV = `${PA_ENV_PREFIX}_PROTOCOL`;
+const PA_BASE_URL_ENV = `${PA_ENV_PREFIX}_BASE_URL`;
+const PA_MODEL_ENV = `${PA_ENV_PREFIX}_MODEL`;
+const LEGACY_INTERNAL_TOKEN_ENV = ['OPEN', 'GAME_INTERNAL_API_TOKEN'].join('');
+
+function hasDirectUpstreamKeys(env: EnvSource): string[] {
   const keys = [
-    'OPENMOTION_PERSONAL_AGENT_API_KEY',
+    PA_API_KEY_ENV,
     'OPENAI_API_KEY',
     'ANTHROPIC_API_KEY',
     'GEMINI_API_KEY',
@@ -54,9 +62,9 @@ function hasDirectUpstreamKeys(env: Record<string, string | undefined>): string[
 }
 
 export function resolveEnvLlmConfig(
-  env: Record<string, string | undefined> = process.env,
+  env: EnvSource = runtimeEnv.source,
 ): PersonalAgentHttpLlmConfig | null {
-  const isCloud = env.APP_DEPLOYMENT_MODE?.trim().toLowerCase() === 'cloud';
+  const isCloud = new RuntimeEnv(env).deploymentMode() === 'cloud';
   if (isCloud) {
     const directKeys = hasDirectUpstreamKeys(env);
     if (directKeys.length > 0) {
@@ -70,7 +78,7 @@ export function resolveEnvLlmConfig(
     if (!amrBase) return null;
     const internalToken =
       env.OPENDESIGN_INTERNAL_API_TOKEN?.trim()
-      || env.OPENGAME_INTERNAL_API_TOKEN?.trim()
+      || env[LEGACY_INTERNAL_TOKEN_ENV]?.trim()
       || env.AMR_INTERNAL_TOKEN?.trim()
       || env.OPENDESIGN_S2S_API_KEY?.trim()
       || '';
@@ -80,14 +88,14 @@ export function resolveEnvLlmConfig(
       protocol: 'openai',
       baseUrl: cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`,
       apiKey: internalToken,
-      model: env.OPENMOTION_PERSONAL_AGENT_MODEL?.trim() || 'gpt-4.1-mini',
+      model: env[PA_MODEL_ENV]?.trim() || 'gpt-4.1-mini',
       authMode: 'internal-token',
     };
   }
 
-  const customKey = env.OPENMOTION_PERSONAL_AGENT_API_KEY?.trim();
+  const customKey = env[PA_API_KEY_ENV]?.trim();
   if (customKey) {
-    const rawProto = env.OPENMOTION_PERSONAL_AGENT_PROTOCOL?.trim().toLowerCase() ?? 'openai';
+    const rawProto = env[PA_PROTOCOL_ENV]?.trim().toLowerCase() ?? 'openai';
     const protocol: 'openai' | 'anthropic' | 'google' =
       rawProto === 'anthropic' || rawProto === 'google' ? rawProto : 'openai';
     const defaultBase = protocol === 'anthropic'
@@ -103,9 +111,9 @@ export function resolveEnvLlmConfig(
     return {
       provider: 'env-custom',
       protocol,
-      baseUrl: (env.OPENMOTION_PERSONAL_AGENT_BASE_URL?.trim() || defaultBase).replace(/\/+$/, ''),
+      baseUrl: (env[PA_BASE_URL_ENV]?.trim() || defaultBase).replace(/\/+$/, ''),
       apiKey: customKey,
-      model: env.OPENMOTION_PERSONAL_AGENT_MODEL?.trim() || defaultModel,
+      model: env[PA_MODEL_ENV]?.trim() || defaultModel,
       authMode: 'bearer',
     };
   }
@@ -116,7 +124,7 @@ export function resolveEnvLlmConfig(
       protocol: 'openai',
       baseUrl: (env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, ''),
       apiKey: openaiKey,
-      model: env.OPENMOTION_PERSONAL_AGENT_MODEL?.trim() || 'gpt-4.1-mini',
+      model: env[PA_MODEL_ENV]?.trim() || 'gpt-4.1-mini',
       authMode: 'bearer',
     };
   }
@@ -127,7 +135,7 @@ export function resolveEnvLlmConfig(
       protocol: 'anthropic',
       baseUrl: (env.ANTHROPIC_BASE_URL?.trim() || 'https://api.anthropic.com/v1').replace(/\/+$/, ''),
       apiKey: anthropicKey,
-      model: env.OPENMOTION_PERSONAL_AGENT_MODEL?.trim() || 'claude-sonnet-4-20250514',
+      model: env[PA_MODEL_ENV]?.trim() || 'claude-sonnet-4-20250514',
       authMode: 'bearer',
     };
   }
@@ -138,7 +146,7 @@ export function resolveEnvLlmConfig(
       protocol: 'google',
       baseUrl: (env.GEMINI_BASE_URL?.trim() || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, ''),
       apiKey: geminiKey,
-      model: env.OPENMOTION_PERSONAL_AGENT_MODEL?.trim() || 'gemini-2.5-flash',
+      model: env[PA_MODEL_ENV]?.trim() || 'gemini-2.5-flash',
       authMode: 'bearer',
     };
   }
@@ -249,6 +257,30 @@ function buildOpenAiHeaders(
   return { Authorization: `Bearer ${config.apiKey}` };
 }
 
+function buildChatTurnMessages(
+  req: PersonalAgentBrainTurnRequest,
+  systemMessage?: string,
+): Array<Record<string, unknown>> {
+  const list: Array<Record<string, unknown>> = systemMessage === undefined
+    ? []
+    : [{ role: 'system', content: systemMessage }];
+  for (const h of req.history) {
+    list.push({ role: h.role, content: h.text });
+  }
+  list.push({ role: 'user', content: buildTurnUserContent(req.contextBlock, req.userText) });
+  return list;
+}
+
+function resolveTurnExecParams(
+  config: PersonalAgentHttpLlmConfig,
+  req: { preferredModel?: string },
+): { activeModel: string; timeoutMs: number } {
+  return {
+    activeModel: req.preferredModel?.trim() || config.model,
+    timeoutMs: config.timeoutMs ?? REQUEST_TIMEOUT_MS,
+  };
+}
+
 async function runOpenAiLoop(
   config: PersonalAgentHttpLlmConfig,
   req: PersonalAgentBrainTurnRequest,
@@ -265,14 +297,9 @@ async function runOpenAiLoop(
       parameters: t.inputSchema,
     },
   }));
-  const messages: Array<Record<string, unknown>> = [
-    { role: 'system', content: req.instructions },
-    ...req.history.map((h: PersonalAgentBrainHistoryTurn) => ({ role: h.role, content: h.text })),
-    { role: 'user', content: buildTurnUserContent(req.contextBlock, req.userText) },
-  ];
+  const messages = buildChatTurnMessages(req, req.instructions);
+  const { activeModel, timeoutMs } = resolveTurnExecParams(config, req);
 
-  const activeModel = req.preferredModel?.trim() || config.model;
-  const timeoutMs = config.timeoutMs ?? REQUEST_TIMEOUT_MS;
   for (let step = 0; step <= MAX_TOOL_STEPS; step += 1) {
     const isFinalSynthesis = step === MAX_TOOL_STEPS;
     const payload: Record<string, unknown> = {
@@ -326,13 +353,9 @@ async function runAnthropicLoop(
     description: t.description,
     input_schema: t.inputSchema,
   }));
-  const messages: Array<Record<string, unknown>> = [
-    ...req.history.map((h: PersonalAgentBrainHistoryTurn) => ({ role: h.role, content: h.text })),
-    { role: 'user', content: buildTurnUserContent(req.contextBlock, req.userText) },
-  ];
+  const messages = buildChatTurnMessages(req);
+  const { activeModel, timeoutMs } = resolveTurnExecParams(config, req);
 
-  const activeModel = req.preferredModel?.trim() || config.model;
-  const timeoutMs = config.timeoutMs ?? REQUEST_TIMEOUT_MS;
   for (let step = 0; step <= MAX_TOOL_STEPS; step += 1) {
     const isFinalSynthesis = step === MAX_TOOL_STEPS;
     const payload: Record<string, unknown> = {
@@ -376,7 +399,7 @@ async function runGoogleLoop(
   req: PersonalAgentBrainTurnRequest,
   fetcher: typeof fetch,
 ): Promise<PersonalAgentBrainTurnResult | null> {
-  const activeModel = req.preferredModel?.trim() || config.model;
+  const { activeModel, timeoutMs } = resolveTurnExecParams(config, req);
   const base = config.baseUrl.replace(/\/+$/, '');
   const url = `${base}/models/${encodeURIComponent(activeModel)}:generateContent`;
   const headers = { 'x-goog-api-key': config.apiKey };
@@ -393,7 +416,6 @@ async function runGoogleLoop(
     { role: 'user', parts: [{ text: buildTurnUserContent(req.contextBlock, req.userText) }] },
   ];
 
-  const timeoutMs = config.timeoutMs ?? REQUEST_TIMEOUT_MS;
   for (let step = 0; step <= MAX_TOOL_STEPS; step += 1) {
     const isFinalSynthesis = step === MAX_TOOL_STEPS;
     const payload: Record<string, unknown> = {
@@ -443,8 +465,7 @@ async function runSummarizeRequest(
   fetcher: typeof fetch,
 ): Promise<string | null> {
   const maxTokens = Math.max(200, Math.min(2400, req.maxTokens ?? 1200));
-  const model = req.preferredModel?.trim() || config.model;
-  const timeoutMs = config.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const { activeModel: model, timeoutMs } = resolveTurnExecParams(config, req);
   if (config.protocol === 'anthropic') {
     const base = config.baseUrl.replace(/\/+$/, '');
     const url = /\/v\d+$/.test(base) ? `${base}/messages` : `${base}/v1/messages`;

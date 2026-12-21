@@ -22,6 +22,7 @@ import type {
   PersonalAgentHistoryHit,
   PersonalAgentLinkItem,
   PersonalAgentMemoryItem,
+  PersonalAgentMemoryLimits,
   PersonalAgentMemoryScope,
   PersonalAgentMessage,
   PersonalAgentMessagesAroundResult,
@@ -34,6 +35,58 @@ import type {
   PersonalAgentScheduleStatus,
   PersonalAgentScheduledTask,
 } from '../../shared/personal-agent.ts';
+import type {
+  ChannelApprovalSummary,
+  ChannelArtifactSummary,
+  ChannelDeployPort,
+  ChannelDeployResult,
+  ChannelDeployTargetKind,
+  ChannelSuperAgentTurnResult,
+  ChannelUploadedAttachment,
+} from '../channels/types.ts';
+
+export type {
+  ChannelApprovalSummary,
+  ChannelArtifactSummary,
+  ChannelDeployPort,
+  ChannelDeployResult,
+  ChannelDeployTargetKind,
+  ChannelSuperAgentTurnResult,
+  ChannelUploadedAttachment,
+};
+
+export const MAX_USER_PROFILE_CHARS = 1500;
+export const MAX_WORKING_MEMORY_CHARS = 2500;
+export const MAX_PERSONAL_AGENT_MESSAGES = 200;
+export const DEFAULT_STATE_MESSAGE_PAGE_SIZE = 80;
+export const MAX_PERSONAL_AGENT_COMPACTIONS = 60;
+export const MAX_COMPACTED_DIGEST_CHARS = 3200;
+export const MAX_ARCHIVE_EXPORT_MESSAGES = 5000;
+export const MAX_PERSONAL_AGENT_AUDIT_LOGS = 500;
+export const MAX_PERSONAL_AGENT_ACTIVITIES = 120;
+export const MAX_PERSONAL_AGENT_SCHEDULES = 40;
+
+export function isPersonalAgentMemoryScope(value: unknown): value is PersonalAgentMemoryScope {
+  return value === 'user_profile' || value === 'working_memory';
+}
+
+export function computePersonalAgentMemoryLimits(
+  memories: readonly PersonalAgentMemoryItem[],
+): PersonalAgentMemoryLimits {
+  let userProfileUsedChars = 0;
+  let workingMemoryUsedChars = 0;
+  for (const item of memories) {
+    const used = item.key.length + item.content.length;
+    if (item.scope === 'user_profile') userProfileUsedChars += used;
+    else workingMemoryUsedChars += used;
+  }
+  return {
+    userProfileMaxChars: MAX_USER_PROFILE_CHARS,
+    workingMemoryMaxChars: MAX_WORKING_MEMORY_CHARS,
+    userProfileUsedChars,
+    workingMemoryUsedChars,
+  };
+}
 
 export type PersonalAgentOwner = {
   workspaceId: string;
@@ -48,87 +101,6 @@ export type PersonalAgentExtendedAuditAction = PersonalAgentAuditAction | 'archi
 
 export type PersonalAgentRuntimeAuditEvent = Omit<PersonalAgentAuditEvent, 'action'> & {
   action: PersonalAgentExtendedAuditAction;
-};
-
-export type ChannelArtifactSummary = {
-  id: string;
-  kind: string;
-  title?: string;
-  projectId?: string;
-  assetId?: string;
-  versionId?: string;
-  sessionId?: string;
-  jobId?: string;
-  url?: string;
-  previewUrl?: string;
-  downloadUrl?: string;
-  mimeType?: string;
-  width?: number;
-  height?: number;
-  durationSec?: number;
-};
-
-export type ChannelApprovalSummary = {
-  id: string;
-  title: string;
-  target?: string;
-  estimatedCredits?: number;
-};
-
-export type ChannelSuperAgentTurnResult = {
-  chatId: string;
-  state: 'idle' | 'running' | 'waiting' | 'failed' | 'cancelled';
-  assistantText: string;
-  error?: string;
-  artifacts: ChannelArtifactSummary[];
-  approvals: ChannelApprovalSummary[];
-};
-
-export type ChannelUploadedAttachment = {
-  id: string;
-  kind: string;
-  title?: string;
-  subtitle?: string;
-  url?: string;
-  previewUrl?: string;
-  filePath?: string;
-  rootKey?: string;
-  sizeBytes?: number;
-  mimeType?: string;
-  assetId?: string;
-  versionId?: string;
-  modality?: string;
-};
-
-export type ChannelDeployTargetKind = 'game' | 'design' | 'motion';
-
-export type ChannelDeployResult = {
-  status: 'published' | 'stopped' | 'approval_required' | 'not_published';
-  url?: string | null;
-  approvalUrl?: string | null;
-  message?: string;
-  targetKind: ChannelDeployTargetKind;
-  projectId: string;
-};
-
-export type ChannelDeployPort = {
-  publishProject: (
-    owner: PersonalAgentOwner,
-    input: {
-      targetKind: ChannelDeployTargetKind;
-      projectId: string;
-      requireApproval: boolean;
-      channelPlatform: ChannelPlatform;
-    },
-  ) => Promise<ChannelDeployResult>;
-  stopPublication: (
-    owner: PersonalAgentOwner,
-    input: { targetKind: ChannelDeployTargetKind; projectId: string },
-  ) => Promise<ChannelDeployResult>;
-  getPublicationStatus: (
-    owner: PersonalAgentOwner,
-    input: { targetKind: ChannelDeployTargetKind; projectId: string },
-  ) => Promise<ChannelDeployResult>;
 };
 
 export type PersonalAgentBriefPreferences = {

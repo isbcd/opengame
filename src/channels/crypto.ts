@@ -3,7 +3,6 @@ import {
   randomBytes,
 } from 'node:crypto';
 import {
-  CHANNEL_CREDENTIAL_FIELDS,
   type ChannelCredentialField,
   type ChannelCredentialsInput,
   type ChannelCredentialsMask,
@@ -11,6 +10,7 @@ import {
 import { CloudError } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { openSecret, sealSecret } from '../infra/secret-box.ts';
+import { CHANNEL_CREDENTIAL_FIELDS } from './types.ts';
 
 const PUBLIC_CREDENTIAL_FIELDS = new Set<ChannelCredentialField>([
   'appId',
@@ -49,7 +49,9 @@ function parseKeyring(raw: string | undefined): Map<number, string> {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     for (const [version, secret] of Object.entries(parsed)) if (/^\d+$/.test(version) && typeof secret === 'string' && secret.length >= 32) result.set(Number(version), secret);
     return result;
-  } catch { /* compact v1:key,v2:key format */ }
+  } catch {
+    // fail-open: accept compact v1:key,v2:key format when JSON parsing fails.
+  }
   for (const item of raw.split(',')) {
     const match = /^(?:v)?(\d+):(.{32,})$/.exec(item.trim());
     if (match) result.set(Number(match[1]), match[2]!);
@@ -166,7 +168,12 @@ export class ChannelCredentialCipher {
       for (const candidate of candidates) {
         const key = this.keys.get(candidate);
         if (!key) continue;
-        try { raw = openSecret(key, encoded, this.aad(scope.workspaceId, scope.ownerId, scope.channelId)); break; } catch { /* try previous key */ }
+        try {
+          raw = openSecret(key, encoded, this.aad(scope.workspaceId, scope.ownerId, scope.channelId));
+          break;
+        } catch {
+          // fail-open: try previous key version in keyring rotation candidates.
+        }
       }
       if (!raw) throw new Error('Credential authentication failed');
       const parsed = JSON.parse(raw.toString('utf8')) as unknown;

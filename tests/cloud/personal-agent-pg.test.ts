@@ -8,6 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { getTableName } from 'drizzle-orm';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { createDbHandle } from '../../src/db/client.ts';
 import { runMigrations } from '../../src/db/migrate.ts';
 import {
@@ -27,9 +28,9 @@ import type {
 } from '../../src/personal-agent/types.ts';
 
 const ONLINE_DB_URL =
-  process.env.OPENMOTION_TEST_DATABASE_URL
-  || process.env.TEST_DATABASE_URL
-  || process.env.DATABASE_URL
+  runtimeEnv.source.OPENMOTION_TEST_DATABASE_URL
+  || runtimeEnv.source.TEST_DATABASE_URL
+  || runtimeEnv.source.DATABASE_URL
   || '';
 
 function createStubSessions(): PersonalAgentSessionsPort {

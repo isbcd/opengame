@@ -129,7 +129,7 @@ export function createCloudChannelAdapters(deps: {
       }
       const bridge = await deps.loadBridge();
       const session = deps.resolveChannelSession(owner, input.channelId);
-      const trackingActor = await deps.resolveTrackingActor(owner).catch(() => undefined);
+      const trackingActor = await deps.resolveTrackingActor(owner).catch(() => /* fail-open: tracking actor is best-effort */ undefined);
       return bridge.runChannelSuperAgentTurn(toDataOwner(owner), session, input, trackingActor);
     },
     async stopTurn(owner, chatId) {
@@ -198,6 +198,7 @@ export function createCloudChannelAdapters(deps: {
           filename: opened.metadata.filename || artifact.title || `artifact-${assetId}`,
         };
       } catch {
+        // fail-open: unreadable or deleted library artifact resolves to null.
         return null;
       }
     },
@@ -373,7 +374,7 @@ export function createCloudChannelAdapters(deps: {
       const bridge = await deps.loadBridge();
       const channelId = input.channelId ?? 'personal-agent';
       const session = deps.resolveChannelSession(owner, channelId);
-      const trackingActor = await deps.resolveTrackingActor(owner).catch(() => undefined);
+      const trackingActor = await deps.resolveTrackingActor(owner).catch(() => /* fail-open: tracking actor is best-effort */ undefined);
       if (bridge.startChannelSuperAgentTurnAsync) {
         return bridge.startChannelSuperAgentTurnAsync(
           toDataOwner(owner),

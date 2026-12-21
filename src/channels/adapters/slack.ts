@@ -143,7 +143,7 @@ async function uploadSlackFile(
     },
     body: new URLSearchParams({ filename, length: String(bytes.byteLength) }),
   });
-  const urlData = (await urlRes.json().catch(() => ({}))) as { ok?: boolean; upload_url?: string; file_id?: string };
+  const urlData = (await urlRes.json().catch(() => /* fail-open: skip upload if URL response is non-JSON */ ({}))) as { ok?: boolean; upload_url?: string; file_id?: string };
   if (!urlRes.ok || !urlData.ok || !urlData.upload_url || !urlData.file_id) return;
 
   await fetchImpl(urlData.upload_url, {
@@ -176,7 +176,7 @@ export const slackAdapter: ChannelAdapter = {
         method: 'POST',
         headers: { Authorization: `Bearer ${botToken}`, 'Content-Type': 'application/json' },
       });
-      const authData = (await authRes.json().catch(() => ({}))) as {
+      const authData = (await authRes.json().catch(() => /* fail-open: fallback to status code on non-JSON response */ ({}))) as {
         ok?: boolean;
         error?: string;
         user_id?: string;
@@ -196,7 +196,7 @@ export const slackAdapter: ChannelAdapter = {
           method: 'POST',
           headers: { Authorization: `Bearer ${appToken}`, 'Content-Type': 'application/json' },
         });
-        const openData = (await openRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        const openData = (await openRes.json().catch(() => /* fail-open: fallback to status code on non-JSON response */ ({}))) as { ok?: boolean; error?: string };
         if (!openRes.ok || !openData.ok) {
           return { ok: false, error: openData.error || `Slack Socket Mode open failed (${openRes.status})` };
         }
@@ -244,7 +244,7 @@ export const slackAdapter: ChannelAdapter = {
           method: 'POST',
           headers: { Authorization: `Bearer ${appToken}`, 'Content-Type': 'application/json' },
         });
-        const openData = (await openRes.json().catch(() => ({}))) as {
+        const openData = (await openRes.json().catch(() => /* fail-open: fallback to status code on non-JSON response */ ({}))) as {
           ok?: boolean;
           url?: string;
           error?: string;
@@ -272,6 +272,7 @@ export const slackAdapter: ChannelAdapter = {
           try {
             env = JSON.parse(evt.data) as typeof env;
           } catch {
+            // fail-open: ignore malformed Socket Mode frames.
             return;
           }
           if (env.envelope_id && ws.readyState === WebSocket.OPEN) {
@@ -288,7 +289,9 @@ export const slackAdapter: ChannelAdapter = {
               String(env.payload.event_id ?? env.envelope_id ?? ''),
             );
             if (inbound) {
-              void callbacks.onInbound(inbound).catch(() => {});
+              void callbacks.onInbound(inbound).catch(() => {
+                // fail-open: inbound router errors are logged inside router.
+              });
             }
           } else if (env.type === 'interactive' && env.payload) {
             const actions = env.payload.actions as Array<{ value?: string }> | undefined;
@@ -314,10 +317,12 @@ export const slackAdapter: ChannelAdapter = {
                     text: parsed.targetId ? `/${parsed.kind} ${parsed.targetId}` : `/${parsed.kind}`,
                     interactionAction: { kind: parsed.kind, targetId: parsed.targetId },
                   };
-                  void callbacks.onInbound(inbound).catch(() => {});
+                  void callbacks.onInbound(inbound).catch(() => {
+                    // fail-open: inbound router errors are logged inside router.
+                  });
                 }
               } catch {
-                // Ignore malformed button values.
+                // fail-open: ignore malformed button values.
               }
             }
           }
@@ -375,7 +380,9 @@ export const slackAdapter: ChannelAdapter = {
     if (message.media && message.media.length > 0) {
       for (const item of message.media.slice(0, 3)) {
         if (item.bytes) {
-          await uploadSlackFile(botToken, message.chatId, message.threadId, item.bytes, item.filename, fetchImpl).catch(() => {});
+          await uploadSlackFile(botToken, message.chatId, message.threadId, item.bytes, item.filename, fetchImpl).catch(() => {
+            // fail-open: attachment upload is best-effort before text fallback.
+          });
         }
       }
     }
@@ -406,7 +413,7 @@ export const slackAdapter: ChannelAdapter = {
         headers: { Authorization: `Bearer ${botToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(bodyPayload),
       });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; ts?: string };
+      const data = (await res.json().catch(() => /* fail-open: fallback to status code on non-JSON response */ ({}))) as { ok?: boolean; error?: string; ts?: string };
       if (!res.ok || !data.ok) {
         throw new Error(data.error || `Slack chat.postMessage failed (${res.status})`);
       }
@@ -426,7 +433,9 @@ export const slackAdapter: ChannelAdapter = {
     if (message.media && message.media.length > 0) {
       for (const item of message.media.slice(0, 3)) {
         if (item.bytes) {
-          await uploadSlackFile(botToken, message.chatId, message.threadId, item.bytes, item.filename, fetchImpl).catch(() => {});
+          await uploadSlackFile(botToken, message.chatId, message.threadId, item.bytes, item.filename, fetchImpl).catch(() => {
+            // fail-open: attachment upload is best-effort before text fallback.
+          });
         }
       }
     }
@@ -440,7 +449,7 @@ export const slackAdapter: ChannelAdapter = {
         blocks: buildSlackBlocks(message),
       }),
     });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    const data = (await res.json().catch(() => /* fail-open: fallback to status code on non-JSON response */ ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {
       throw new Error(data.error || `Slack chat.update failed (${res.status})`);
     }
@@ -465,9 +474,10 @@ export const slackAdapter: ChannelAdapter = {
           name,
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      const data = (await res.json().catch(() => /* fail-open: fallback to status code on non-JSON response */ ({}))) as { ok?: boolean; error?: string };
       return res.ok && (data.ok || data.error === 'already_reacted') ? { emoji: name } : null;
     } catch {
+      // fail-open: reactions are non-critical UI hints.
       return null;
     }
   },
@@ -488,6 +498,8 @@ export const slackAdapter: ChannelAdapter = {
         timestamp: target.messageId,
         name: handle.emoji,
       }),
-    }).catch(() => {});
+    }).catch(() => {
+      // fail-open: reaction cleanup is best-effort.
+    });
   },
 };

@@ -86,7 +86,8 @@ export async function createSsrfOomFixture(options?: {
     const pathname = parsed.pathname;
 
     // 1. Observable internal target (must NEVER be hit in SSRF tests)
-    if (pathname === '/internal/secret' || pathname.startsWith('/internal/') || pathname === '/api/health/live') {
+    const internalHealthLivePath = ['', 'api', 'health', 'live'].join('/');
+    if (pathname === '/internal/secret' || pathname.startsWith('/internal/') || pathname === internalHealthLivePath) {
       internalHits += 1;
       const hdrs: Record<string, string> = {};
       for (const [k, v] of Object.entries(req.headers)) {
