@@ -7,13 +7,7 @@ import { DelayedError, Worker, type Job } from 'bullmq';
 import { VERSION } from '../../shared/version.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import { createCloudTracking, type CloudTrackingHandle } from '../cloud-tracking.ts';
-import {
-  QUEUE_NAMES,
-  type BlobGcJobName,
-  type MediaGenerateJobName,
-  type MediaIngestJobName,
-  type RenderExportJobName,
-} from '../contracts/jobs.ts';
+import { QUEUE_NAMES, type BlobGcJobName, type MediaGenerateJobName, type MediaIngestJobName, type RenderExportJobName } from '../contracts/jobs.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import { createDbHandle, type Database } from '../db/client.ts';
 import type { AppConfig } from '../infra/config.ts';
@@ -45,6 +39,7 @@ import {
   validateRenderExportPayload,
 } from '../infra/queues.ts';
 import { RedisPrismPublicationIndex } from '../services/prism-publication-index.ts';
+import { setMediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
 import { RedisEventBus, gameTrailerRecordChannel, createRedisClient } from '../infra/redis.ts';
 import { ShutdownCoordinator } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
@@ -337,6 +332,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   const prismPublicationIndex = new RedisPrismPublicationIndex(ingestConn);
   const generateConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const generateStateConn = createRedisClient(config.REDIS_URL, 'command');
+  setMediaBalanceCircuitRedis(generateStateConn);
   const gcConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const coordination = new RedisMediaQueueCoordinationStore(generateStateConn);
   const downloadSemaphore = createMediaDownloadSemaphore();
@@ -387,16 +383,9 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
             const validated = validateMediaGeneratePayload(name, job.data);
             const result = await processMediaGenerateJob(
               {
-                db,
-                storage,
-                eventBus,
+                db, storage, eventBus, workerId, gateway: modelGateway, library, cloudTracking,
+                balanceCircuitRedis: generateStateConn, coordination, downloadSemaphore,
                 logger: logger.child({ queue: QUEUE_NAMES.mediaGenerate, bullJobId: job.id, jobName: name }),
-                workerId,
-                gateway: modelGateway,
-                library,
-                cloudTracking,
-                coordination,
-                downloadSemaphore,
                 maxRunningPerWorkspace: config.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE,
                 videoBusyQueueWindowMs: config.APP_MEDIA_BUSY_QUEUE_WINDOW_MS,
                 promoteToInFlightPriority: () => job.changePriority({ priority: 0 }),
