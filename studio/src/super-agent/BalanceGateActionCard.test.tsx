@@ -357,6 +357,7 @@ describe('BalanceGateActionCard anchor attribution and paid-tier routing', () =>
       );
 
       vi.useFakeTimers();
+      const documentListeners = vi.spyOn(document, 'addEventListener');
       const anchor = container!.querySelector<HTMLAnchorElement>('[data-cta="top_up_credits"]')!;
       anchor.addEventListener('click', event => event.preventDefault());
       mockGateway.mockClear();
@@ -376,8 +377,15 @@ describe('BalanceGateActionCard anchor attribution and paid-tier routing', () =>
       // Returning to the tab triggers an immediate visibility check and resumes once.
       mockGateway.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '10.02' });
       hidden = false;
+      const visibilityEntry = documentListeners.mock.calls.find(([name]) => name === 'visibilitychange');
+      expect(visibilityEntry).toBeDefined();
+      const visibilityListener = visibilityEntry![1];
       await act(async () => {
-        document.dispatchEvent(new Event('visibilitychange'));
+        if (typeof visibilityListener === 'function') {
+          visibilityListener(new Event('visibilitychange'));
+        } else {
+          visibilityListener.handleEvent(new Event('visibilitychange'));
+        }
         await Promise.resolve();
         await Promise.resolve();
         await Promise.resolve();
