@@ -550,7 +550,7 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
         expect(resolveUpsellAudience({ state: 'signed-in', plan })).toBeNull();
         expect(resolveTieredUpsellAudience({ state: 'signed-in', plan })).toEqual({ audience: 'free', targetTier: 'max' });
       }
-      for (const plan of ['max', 'max_monthly', 'ultra', 'ultra_yearly', 'team', 'enterprise']) {
+      for (const plan of ['max', 'max_monthly', 'ultra', 'ultra_yearly', 'team', 'team_pro', 'enterprise', 'unknown_plan', '', '   ', undefined]) {
         expect(resolveUpsellAudience({ state: 'signed-in', plan })).toBeNull();
         expect(resolveTieredUpsellAudience({ state: 'signed-in', plan })).toBeNull();
       }

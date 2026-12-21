@@ -46,7 +46,7 @@ export function resolveUpsellAudience(
 
 /**
  * Resolves the real tier-by-tier upgrade ladder for E15 & E21:
- * Guest/Free/Go -> Plus, Plus -> Pro, Pro -> Max, Max/Ultra/Team/Enterprise -> hidden.
+ * Guest/Free/Go -> Plus, Plus -> Pro, Pro -> Max; Max/Ultra/Team/Enterprise/unknown/missing -> hidden (fail-closed).
  */
 export function resolveTieredUpsellAudience(
   account: AccountSummary | null | undefined,
@@ -56,7 +56,7 @@ export function resolveTieredUpsellAudience(
   if (account?.state === 'signed-in') {
     if (account.billingUnavailable) return null;
     const tier = normalizePlanTier(account.plan);
-    if (!tier || tier === 'free' || tier === 'go') {
+    if (tier === 'free' || tier === 'go') {
       return { audience: 'free', targetTier: 'plus' };
     }
     if (tier === 'plus') {
