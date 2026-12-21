@@ -44,6 +44,7 @@ import type {
   RemakeLibraryItem,
 } from '@shared/remake-types';
 import { productMediaUrl } from '../../api/transport';
+import { draftSaver } from '../../api/adaptDraftSave';
 import { formatCopy, remakeApi, remakeErrorMessage } from '../../api/remake';
 import { editedPortraitRisk, hasLiveCast, LIVE_ACTION_STYLE, liveGenre, preferDirectScene, recommendProductionVideo, recommendScriptVideo, supportsCastPortrait } from '@shared/adapt-production';
 import {
@@ -901,14 +902,9 @@ export function AdaptStudio() {
   const [historyState, setHistoryState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null);
 
-  // The debounced draft save is cancelled when the draft is replaced, so leaving the
-  // workspace or switching adaptations has to flush an edit made in the last 800 ms itself.
-  const pendingSaveRef = useRef(false);
+  const saverRef = useRef<ReturnType<typeof draftSaver> | null>(null);
   const latestDraftRef = useRef<AdaptDraft | null>(null);
   latestDraftRef.current = draft;
-  // The draft exactly as the server last returned it. Saving bumps `updatedAt`, which decides
-  // which adaptation counts as the latest, so merely opening one must not save it.
-  const cleanDraftRef = useRef<AdaptDraft | null>(null);
   const analysisIdRef = useRef<string | null>(null);
   analysisIdRef.current = analysis?.id ?? null;
   const sessionRequestRef = useRef(0);
@@ -920,18 +916,17 @@ export function AdaptStudio() {
   const adoptDraft = (next: AdaptDraft | null) => {
     portraitLock.current?.abort();
     setPortraitErrors(new Map());
-    cleanDraftRef.current = next;
+    saverRef.current = next ? draftSaver(next, remakeApi.saveAdaptDraft) : null;
+    latestDraftRef.current = next;
     setDraft(next);
   };
 
-  const flushPendingSave = async (): Promise<boolean> => {
-    const pending = latestDraftRef.current;
-    if (!pendingSaveRef.current || !pending?.analysisId) return false;
-    pendingSaveRef.current = false;
-    cleanDraftRef.current = pending;
-    await remakeApi.saveAdaptDraft(pending.analysisId, pending).catch(() => {});
-    return true;
+  const flushPendingSave = async () => {
+    const saver = saverRef.current;
+    if (!saver) return null;
+    return saver.flush(() => saverRef.current === saver ? latestDraftRef.current : null);
   };
+  const reportSaveFailure = () => pushToast(cloud.film.saveFailed, 'error');
 
   const syncSessionUrl = (id: string | null, runId: string | null) => {
     try {
@@ -1049,12 +1044,16 @@ export function AdaptStudio() {
     }
   };
 
-  const handleBackToHub = () => {
-    sessionRequestRef.current += 1;
+  const handleBackToHub = async () => {
+    const request = ++sessionRequestRef.current;
     setLoadingHistoryId(null);
-    void flushPendingSave().then((saved) => {
-      if (saved) refreshHistory();
-    });
+    try {
+      await flushPendingSave();
+    } catch {
+      reportSaveFailure();
+      return;
+    }
+    if (request !== sessionRequestRef.current) return;
     setAnalysis(null);
     adoptDraft(null);
     setWorkflow(null);
@@ -1110,7 +1109,7 @@ export function AdaptStudio() {
     }
     return () => {
       disposed = true;
-      void flushPendingSave();
+      void flushPendingSave().catch(reportSaveFailure);
     };
   }, []);
 
@@ -1121,16 +1120,10 @@ export function AdaptStudio() {
   }, [analysis?.id, activeRunId, draft?.adaptedTitle, workflow?.projectId]);
 
   useEffect(() => {
-    if (!draft?.analysisId || draft === cleanDraftRef.current) {
-      pendingSaveRef.current = false;
-      return;
-    }
-    pendingSaveRef.current = true;
+    const saver = saverRef.current;
+    if (!draft?.analysisId || !saver?.dirty(draft)) return;
     const timer = window.setTimeout(() => {
-      if (!pendingSaveRef.current) return;
-      pendingSaveRef.current = false;
-      cleanDraftRef.current = draft;
-      void remakeApi.saveAdaptDraft(draft.analysisId, draft).catch(() => {});
+      if (saverRef.current === saver) void flushPendingSave().catch(reportSaveFailure);
     }, 800);
     return () => window.clearTimeout(timer);
   }, [draft]);
@@ -1502,6 +1495,7 @@ export function AdaptStudio() {
 
   const castModels = catalog.imageModel.filter(m => supportsCastPortrait(m, '3:4'));
   const castModel = castModels.find(m => m.id === production.imageModel);
+  const scriptLocked = building || Boolean(isCloud() && workflow);
   const castBusy = Boolean(activePortrait || building || duplicating || Object.values(uploadingCharIds).some(Boolean));
   const generatePortraits = async (single?: AdaptedCharacterSpec) => {
     if (!draft || castBusy || !castModel) return;
@@ -1584,13 +1578,15 @@ export function AdaptStudio() {
     setBuilding(true);
     setBuildError(null);
     try {
-      await flushPendingSave();
+      const saved = await flushPendingSave();
+      if (!saved) return;
+      const submitted = latestDraftRef.current;
       const next = await remakeApi.replanAdaptDraft({
         analysisId: analysis.id, runId: draft.runId, videoModel: production.videoModel,
-        draft: { ...draft, videoModelMode: production.videoModelMode },
+        draft: { ...saved, videoModelMode: production.videoModelMode },
       });
       refreshRuns(analysis.id);
-      if (latestDraftRef.current !== draft) {
+      if (latestDraftRef.current !== submitted) {
         pushToast('已另存重排版，可在原片下查看。当前编辑已保留。', 'info');
         return;
       }
@@ -1615,14 +1611,16 @@ export function AdaptStudio() {
     setBuilding(true);
     setBuildError(null);
     try {
+      const saved = await flushPendingSave();
+      if (!saved) return;
       const result = await remakeApi.buildAdaptWorkflow({
         analysisId: analysis.id,
-        runId: draft.runId,
-        suggestionId: draft.suggestionId,
+        runId: saved.runId,
+        suggestionId: saved.suggestionId,
         customDirection: customDirection.trim() || undefined,
-        targetStyle: draft.visualStyle,
-        shotCount: draft.shots.length,
-        aspectRatio: draft.aspectRatio,
+        targetStyle: saved.visualStyle,
+        shotCount: saved.shots.length,
+        aspectRatio: saved.aspectRatio,
         directVideo: production.directVideo,
         autoFilmReview: Boolean(production.autoFilmReview),
         autoRetake: Boolean(production.autoFilmReview && production.autoRetake),
@@ -1632,7 +1630,7 @@ export function AdaptStudio() {
         audioModel: production.audioModel || undefined,
         videoModel: production.videoModel || undefined,
         videoModelMode: production.videoModelMode,
-        draft,
+        draft: saved,
       });
       setWorkflow(result);
       setActiveStep(3);
@@ -2605,6 +2603,7 @@ export function AdaptStudio() {
                 className="adp-inline adp-inline-title"
                 type="text"
                 value={draft.adaptedTitle}
+                readOnly={scriptLocked}
                 onChange={(e) => setDraft((prev) => (prev ? { ...prev, adaptedTitle: e.target.value } : prev))}
                 placeholder="改编片名"
                 aria-label="改编片名"
@@ -2629,7 +2628,7 @@ export function AdaptStudio() {
                   variant="ghost"
                   size="md"
                   icon={<Plus size={14} aria-hidden="true" />}
-                  disabled={castBusy}
+                  disabled={scriptLocked || castBusy}
                   onClick={handleAddCharacter}
                 >
                   新增角色
@@ -2641,7 +2640,7 @@ export function AdaptStudio() {
                   size="md"
                   icon={<Sparkles size={13} aria-hidden="true" />}
                   loading={Boolean(activePortrait?.progress)}
-                  disabled={castBusy || !castModel || lockedCastCount === draft.characters.length}
+                  disabled={scriptLocked || castBusy || !castModel || lockedCastCount === draft.characters.length}
                   onClick={() => void generatePortraits()}
                 >
                   {activePortrait?.progress ? '正在定妆 ' + activePortrait.progress : '一键定妆'}
@@ -2705,7 +2704,7 @@ export function AdaptStudio() {
                           icon={<Trash2 size={13} aria-hidden="true" />}
                           aria-label={`删除角色 ${char.name}`}
                           title="删除角色"
-                          disabled={castBusy}
+                          disabled={scriptLocked || castBusy}
                           onClick={() => handleRemoveCharacter(char.id)}
                         />
                       )}
@@ -2716,7 +2715,7 @@ export function AdaptStudio() {
                         className="adp-inline adp-cast-name"
                         type="text"
                         value={char.name}
-                        readOnly={castBusy}
+                        readOnly={scriptLocked || castBusy}
                         onChange={(e) => updateDraftChar(char.id, { name: e.target.value })}
                         aria-label="角色名"
                       />
@@ -2727,7 +2726,7 @@ export function AdaptStudio() {
                       <textarea
                         className="adp-inline adp-cast-prompt"
                         value={char.visualPrompt}
-                        readOnly={castBusy}
+                        readOnly={scriptLocked || castBusy}
                         onChange={(e) => updateDraftChar(char.id, { visualPrompt: e.target.value })}
                         placeholder="外貌、服装与风格提示词，定妆时直接使用"
                         aria-label={`${char.name} 的定妆提示词`}
@@ -2757,7 +2756,7 @@ export function AdaptStudio() {
                           )
                         }
                         loading={isGen}
-                        disabled={castBusy || !castModel}
+                        disabled={scriptLocked || castBusy || !castModel}
                         onClick={() => void generatePortraits(char)}
                       >
                         {failure ? '重试定妆' : isLocked ? '重新定妆' : 'AI 定妆'}
@@ -2769,7 +2768,7 @@ export function AdaptStudio() {
                         size="sm"
                         icon={<FolderOpen size={12} aria-hidden="true" />}
                         aria-expanded={libOpen}
-                        disabled={castBusy}
+                        disabled={scriptLocked || castBusy}
                         onClick={() => setOpenLibForCharId((prev) => (prev === char.id ? null : char.id))}
                       >
                         角色库
@@ -2780,7 +2779,7 @@ export function AdaptStudio() {
                         size="sm"
                         icon={<Upload size={12} aria-hidden="true" />}
                         loading={isUp}
-                        disabled={castBusy}
+                        disabled={scriptLocked || castBusy}
                         onClick={() => {
                           castUploadTargetRef.current = char.id;
                           castFileRef.current?.click();
@@ -2803,7 +2802,7 @@ export function AdaptStudio() {
                               className="adp-lib-tile"
                               data-selected={char.libraryItemId === item.id}
                               aria-pressed={char.libraryItemId === item.id}
-                              disabled={castBusy}
+                              disabled={scriptLocked || castBusy}
                               onClick={() => bindLibraryActor(char, item)}
                             >
                               {item.imageUrl && <img className="adp-lib-img" src={item.imageUrl} alt="" />}
@@ -2833,7 +2832,7 @@ export function AdaptStudio() {
               <div className="adp-heading">
                 <h2 className="adp-section-title">分镜剧本</h2>
                 <span className="adp-note">
-                  {draft.shots.length} 镜 · {sceneDurations ? '台词每行写「角色：台词」，无对白时留空' : '标题与台词可直接点击修改'}
+                  {draft.shots.length} 镜{!scriptLocked && (sceneDurations ? ' · 台词每行写「角色：台词」，无对白时留空' : ' · 标题与台词可直接点击修改')}
                 </span>
               </div>
             </div>
@@ -2860,7 +2859,7 @@ export function AdaptStudio() {
                         {sceneName} · {timing.durationSec}s
                       </span>
                       {shot.stage && <span className="adp-shot-stage">{STAGE_LABEL[shot.stage]}</span>}
-                      {draft.shots.length > 2 && (
+                      {!scriptLocked && draft.shots.length > 2 && (
                         <IconButton
                           type="button"
                           variant="ghost"
@@ -2881,12 +2880,14 @@ export function AdaptStudio() {
                       className="adp-inline adp-shot-title"
                       type="text"
                       value={shot.title}
+                      readOnly={scriptLocked}
                       onChange={(e) => updateDraftShot(shot.index, { title: e.target.value })}
                       aria-label={`第 ${shot.index} 镜标题`}
                     />
                     <textarea
                       className="adp-inline adp-shot-dialogue"
                       value={shot.dialogue}
+                      readOnly={scriptLocked}
                       onChange={(e) => updateDraftShot(shot.index, { dialogue: e.target.value })}
                       placeholder="无对白 · 动作镜头"
                       aria-label={`第 ${shot.index} 镜台词`}

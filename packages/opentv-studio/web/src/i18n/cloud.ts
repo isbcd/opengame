@@ -1,6 +1,7 @@
 export const cloudEn = {
   film: {
     progress: (n: number, total: number) => 'Production · ' + n + ' / ' + total + ' shots complete',
+    saveFailed: 'Script not saved. Keep your changes here and check whether another tab edited this version.',
     next: 'Choose a video model and review cost', back: 'Return to production', limit: 'Split this script into batches of 60 shots or fewer.',
     cast: 'Video generation uses character descriptions only. Portraits are visual references for you.',
     canvasChanged: 'The canvas no longer matches this script. Check the shots on the canvas before continuing.',
@@ -64,6 +65,7 @@ export const cloudEn = {
 export const cloudZh = {
   film: {
     progress: (n: number, total: number) => '开拍成片 · 已生成 ' + n + ' / ' + total + ' 镜',
+    saveFailed: '剧本未保存，请先保留修改内容，检查其他页面是否也在编辑这一版。',
     next: '选择视频模型并查看费用', back: '回到出片台', limit: '一次最多合成 60 镜，请先精简分镜。',
     cast: '视频生成会参考角色文字描述。定妆图仅供查看，暂不用于锁定人物外观。',
     canvasChanged: '画布与剧本中的分镜不一致，已暂停提交。请打开画布核对镜头。',
