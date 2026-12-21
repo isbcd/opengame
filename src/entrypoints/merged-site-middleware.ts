@@ -4,11 +4,14 @@
  * sign-in page links move under the public prefixes. While the merged origin is configured, documents that let the
  * application frame them also let the merged host frame them. With the switches off it is not installed at all.
  */
+import { normalizeHostForOrigin, resolveIncomingRequestHost } from '../infra/request-host.ts';
 import type { Context, Env, Hono, MiddlewareHandler } from 'hono';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { fromPublic, isAuthPath, type PublicBase } from '../../shared/public-base.ts';
 import {
   MERGED_SITE_KEEP_LOCATION_HEADER,
+  isPassthroughGateway,
+  mergedSiteOrigins,
   publicLocation,
   publicServerPath,
   publicSetCookie,
@@ -109,20 +112,42 @@ async function rewriteSignInPage(c: Context, base: PublicBase): Promise<void> {
   c.res = response;
 }
 
+function acceptsLogoutOrigin(request: Request, base: PublicBase, multiple: boolean): boolean {
+  const origin = request.headers.get('origin');
+  if (origin !== null) return origin === base.origin;
+  if (request.headers.get('sec-fetch-site')?.trim().toLowerCase() !== 'same-origin') return false;
+  if (!multiple) return true;
+  // The trusted forwarded host identifies the gateway. Check the original Host independently.
+  const selected = new URL(base.origin);
+  const host = request.headers.get('host');
+  return host !== null && normalizeHostForOrigin(host, selected) === selected.host;
+}
+
 export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandler {
   const appOrigin = new URL(config.APP_PUBLIC_ORIGIN).origin;
-  const mergedOrigin = config.APP_MERGED_SITE_ORIGIN ? new URL(config.APP_MERGED_SITE_ORIGIN).origin : null;
+  const origins = mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN);
+  const preview = config.PREVIEW_PUBLIC_ORIGIN ? new URL(config.PREVIEW_PUBLIC_ORIGIN) : null;
   return async (c, next) => {
-    const base = mergedOrigin ? resolveMergedSiteBase(config, c.req.raw) : null;
+    const base = origins.length ? resolveMergedSiteBase(config, c.req.raw) : null;
+    // After origin translation the application host and the selected host would be indistinguishable.
+    if (base && config.APP_MERGED_SITE_PASSTHROUGH && c.req.method === 'POST' &&
+        c.req.path === '/auth/logout' && !acceptsLogoutOrigin(c.req.raw, base, origins.length > 1)) {
+      return c.json({ code: 'FORBIDDEN', error: 'CSRF Origin check failed on logout' }, 403);
+    }
     if (base) presentAsApplicationOrigin(c, base, appOrigin);
     await next();
     // Streamed responses were written to the socket already; the shared sentinel must never be changed.
-    if (!mergedOrigin || c.res === RESPONSE_ALREADY_SENT) return;
+    if (!origins.length || c.res === RESPONSE_ALREADY_SENT) return;
+    if (!base && config.APP_MERGED_SITE_PASSTHROUGH) {
+      if (!preview || preview.origin === appOrigin) return;
+      const host = resolveIncomingRequestHost(c.req.raw, config.TRUST_PROXY_HOPS);
+      if (normalizeHostForOrigin(host, preview) !== preview.host) return;
+    }
     const framing = CSP_HEADERS.some(name => /\bframe-ancestors\b/i.test(c.res.headers.get(name) ?? ''));
     if (!base && !framing) return;
     if (base) await rewriteSignInPage(c, base);
     const headers = writableHeaders(c);
-    allowMergedHostFraming(headers, appOrigin, mergedOrigin);
+    for (const origin of base ? [base.origin] : origins) allowMergedHostFraming(headers, appOrigin, origin);
     if (!base) return;
     const location = headers.get('Location');
     const keepLocation = headers.has(MERGED_SITE_KEEP_LOCATION_HEADER);
@@ -132,12 +157,34 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
     const cookies = headers.getSetCookie();
     if (cookies.length > 0) {
       headers.delete('Set-Cookie');
-      for (const cookie of cookies) headers.append('Set-Cookie', publicSetCookie(cookie, base, config.APP_MERGED_SITE_SESSION_PATH));
+      for (const cookie of cookies) headers.append('Set-Cookie', publicSetCookie(cookie, base, config.APP_MERGED_SITE_PASSTHROUGH ? base.pagePrefix : config.APP_MERGED_SITE_SESSION_PATH));
     }
   };
 }
 
 /** Registers the translation ahead of every other middleware so it sees each final response; nothing when unset. */
 export function installMergedSite<E extends Env>(app: Hono<E>, config: MergedSiteConfig): void {
-  if (config.APP_MERGED_SITE_ORIGIN) app.use('*', mergedSiteMiddleware(config));
+  if (!config.APP_MERGED_SITE_ORIGIN) return;
+  if (config.APP_MERGED_SITE_PASSTHROUGH) {
+    // Translate before Hono matches routes so both c.req.path and raw URL consumers see the internal path.
+    const dispatch = app.fetch;
+    app.fetch = (request, ...args) => {
+      const base = resolveMergedSiteBase(config, request);
+      if (!base) {
+        if (isPassthroughGateway(config, request)) return new Response(null, { status: 403 });
+        return dispatch(request, ...args);
+      }
+      const url = new URL(request.url);
+      const prefix = base.pagePrefix;
+      if (url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) return new Response(null, { status: 404 });
+      const path = url.pathname.slice(prefix.length) || '/';
+      if (path.startsWith('//')) return new Response(null, { status: 400 });
+      url.pathname = path;
+      // The Node adapter exposes a lazy Request, not a RequestInit dictionary.
+      const { method, headers, body, signal } = request;
+      const init = { method, headers, body, signal, duplex: 'half' as const };
+      return dispatch(new Request(url, init), ...args);
+    };
+  }
+  app.use('*', mergedSiteMiddleware(config));
 }

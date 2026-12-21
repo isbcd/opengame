@@ -1,12 +1,13 @@
 /**
  * Merged-site switches: serving this application under another host's path prefix (for example
- * `https://open-design.ai/studio/`). The gateway on that host translates the prefixed paths back to the internal ones
+ * `https://open-design.ai/studio/`). The gateway on that host forwards the full path in passthrough mode (otherwise it strips prefixes)
  * and marks each request it forwards with a trusted header; only those requests get the public base. Unset, or for any
  * other request, nothing changes.
  *
  * The trusted header's name and its check live only here so the platform contract can change in one place.
  */
 import { z } from 'zod';
+import { normalizeHostForOrigin, resolveIncomingRequestHost } from './request-host.ts';
 import {
   apiPath,
   assetPath,
@@ -28,26 +29,41 @@ import { APP_COMMIT, normalizeAppCommit } from '../../shared/build-info.ts';
 export const MERGED_SITE_ORIGIN_HEADER = 'x-od-public-origin';
 
 /** An unset or empty variable takes the default; the parsed value is always a valid prefix. */
+const booleanEnv = z.preprocess((value) => {
+  if (typeof value === 'boolean') return value;
+  if (typeof value !== 'string') return value;
+  const normalized = value.trim().toLowerCase();
+  if (new Set(['1', 'true', 'yes', 'on']).has(normalized)) return true;
+  if (new Set(['0', 'false', 'no', 'off', '']).has(normalized)) return false;
+  return value;
+}, z.boolean());
+
 const prefixEnv = (fallback: string): z.ZodType<string, string | undefined> => z.preprocess(
   value => (typeof value === 'string' && value.trim() === '' ? undefined : value),
   z.string().trim().default(fallback).refine(isPublicBasePrefix, 'must be a root-relative path prefix such as /studio'),
 );
 
 export const mergedSiteEnvSchema = {
-  /** Merged host origin, such as `https://open-design.ai`. Unset turns every other merged-site switch off. */
+  /** Comma-separated merged host origins, such as `https://open-design.ai`. Unset turns every other merged-site switch off. */
   APP_MERGED_SITE_ORIGIN: z.preprocess(
     value => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-    z.string().trim().url().optional(),
+    z.string().trim().optional(),
   ),
+  APP_MERGED_SITE_GATEWAY_HOST: z.string().trim().toLowerCase().optional(),
   APP_MERGED_SITE_PAGE_PREFIX: prefixEnv('/studio'),
   APP_MERGED_SITE_API_PREFIX: prefixEnv('/studio/_api/site'),
   APP_MERGED_SITE_AUTH_PREFIX: prefixEnv('/studio/_api/game'),
   /** The build segment is appended per deployment. */
   APP_MERGED_SITE_ASSET_PREFIX: prefixEnv('/studio-assets/game'),
   APP_MERGED_SITE_SESSION_PATH: prefixEnv('/studio'),
+  /** Enables the browser-side AMR console-session sign-out on trusted passthrough pages. */
+  APP_MERGED_SITE_AMR_SIGNOUT: booleanEnv.default(false),
 };
 
 export interface MergedSiteConfig {
+  readonly APP_MERGED_SITE_PASSTHROUGH?: boolean;
+  readonly APP_MERGED_SITE_GATEWAY_HOST?: string;
+  readonly PREVIEW_PUBLIC_ORIGIN?: string;
   readonly APP_PUBLIC_ORIGIN: string;
   readonly APP_COMMIT?: string;
   readonly TRUST_PROXY_HOPS: number;
@@ -57,24 +73,45 @@ export interface MergedSiteConfig {
   readonly APP_MERGED_SITE_AUTH_PREFIX: string;
   readonly APP_MERGED_SITE_ASSET_PREFIX: string;
   readonly APP_MERGED_SITE_SESSION_PATH: string;
+  readonly APP_MERGED_SITE_AMR_SIGNOUT?: boolean;
 }
 
-/** Startup validation; throws `INVALID_CONFIG` errors like the rest of the configuration. */
-export function validateMergedSiteConfig(config: MergedSiteConfig, productionCloud: boolean): void {
+export function mergedSiteOrigins(value: string | undefined): string[] {
+  return value ? value.split(',').map(entry => entry.trim().replace(/\/$/, '')) : [];
+}
+
+/** Validate all entries and return the effective origin setting for every downstream consumer. */
+export function validateMergedSiteConfig(config: MergedSiteConfig, productionCloud: boolean): string | undefined {
   if (!config.APP_MERGED_SITE_ORIGIN) return;
-  const url = new URL(config.APP_MERGED_SITE_ORIGIN);
-  if (url.origin !== config.APP_MERGED_SITE_ORIGIN.replace(/\/$/, '') || url.username || url.password) {
-    throw new Error('INVALID_CONFIG: APP_MERGED_SITE_ORIGIN must be an origin such as https://open-design.ai, without a path or credentials.');
+  const hosts = new Set<string>();
+  for (const entry of mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN)) {
+    const url = URL.parse(entry);
+    if (!url || url.origin !== entry || url.hostname.includes('*')) {
+      throw new Error('INVALID_CONFIG: Each APP_MERGED_SITE_ORIGIN entry must be an origin without a path or credentials.');
+    }
+    if (url.protocol !== 'https:' && (productionCloud || url.protocol !== 'http:')) {
+      throw new Error('INVALID_CONFIG: APP_MERGED_SITE_ORIGIN must use https (http is accepted outside production for local proxies).');
+    }
+    if (url.origin === new URL(config.APP_PUBLIC_ORIGIN).origin) {
+      throw new Error('INVALID_CONFIG: APP_MERGED_SITE_ORIGIN must differ from APP_PUBLIC_ORIGIN.');
+    }
+    // Host-only cookies do not distinguish ports or schemes.
+    if (hosts.has(url.hostname)) throw new Error('INVALID_CONFIG: APP_MERGED_SITE_ORIGIN requires distinct hostnames.');
+    hosts.add(url.hostname);
   }
-  if (url.protocol !== 'https:' && (productionCloud || url.protocol !== 'http:')) {
-    throw new Error('INVALID_CONFIG: APP_MERGED_SITE_ORIGIN must use https (http is accepted outside production for local proxies).');
-  }
-  if (url.origin === new URL(config.APP_PUBLIC_ORIGIN).origin) {
-    throw new Error('INVALID_CONFIG: APP_MERGED_SITE_ORIGIN must differ from APP_PUBLIC_ORIGIN.');
+  // Split-prefix mounts predate gateway host verification and support just one origin.
+  if (hosts.size > 1 && !config.APP_MERGED_SITE_PASSTHROUGH) return undefined;
+  if (config.APP_MERGED_SITE_PASSTHROUGH) {
+    const host = config.APP_MERGED_SITE_GATEWAY_HOST;
+    if (!host || !/^[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(host) ||
+      host.split(':')[0] === new URL(config.APP_PUBLIC_ORIGIN).hostname) {
+      throw new Error('INVALID_CONFIG: APP_MERGED_SITE_GATEWAY_HOST must be a gateway host distinct from the application host.');
+    }
   }
   if (config.TRUST_PROXY_HOPS <= 0) {
     throw new Error(`INVALID_CONFIG: APP_MERGED_SITE_ORIGIN requires a trusted gateway (TRUST_PROXY_HOPS > 0) that sets ${MERGED_SITE_ORIGIN_HEADER}.`);
   }
+  return config.APP_MERGED_SITE_ORIGIN;
 }
 
 /** The build segment of public asset paths; it only has to change when the build does. */
@@ -83,24 +120,58 @@ function assetBuildSegment(config: MergedSiteConfig): string {
 }
 
 /**
+ * The gateway replaces X-Forwarded-Host after authenticating the router. As for preview routing,
+ * TRUST_PROXY_HOPS enables forwarded host handling, not indexing into a client-controlled list.
+ * Require one external host and never allow a forwarded value to override the legacy listener.
+ */
+export function isPassthroughGateway(config: MergedSiteConfig, request: Request): boolean {
+  if (!config.APP_MERGED_SITE_ORIGIN || !config.APP_MERGED_SITE_PASSTHROUGH || !config.APP_MERGED_SITE_GATEWAY_HOST || config.TRUST_PROXY_HOPS <= 0) return false;
+  const direct = resolveIncomingRequestHost(request, 0);
+  if (direct.split(':')[0].replace(/\.$/, '') === new URL(config.APP_PUBLIC_ORIGIN).hostname) return false;
+  const forwarded = request.headers.get('x-forwarded-host');
+  if (forwarded !== null && (!forwarded.trim() || forwarded.includes(','))) return false;
+  const host = resolveIncomingRequestHost(request, config.TRUST_PROXY_HOPS);
+  const gateway = config.APP_MERGED_SITE_GATEWAY_HOST;
+  return mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN).some(value => {
+    const origin = new URL(value);
+    return normalizeHostForOrigin(host, origin) === normalizeHostForOrigin(gateway, origin);
+  });
+}
+
+/**
  * The public base for a request forwarded by the merged host's gateway, or null for every other request (including
  * whenever the switches are off). Only an exact, single header value equal to the configured origin counts.
  */
 export function resolveMergedSiteBase(config: MergedSiteConfig, request: Request): PublicBase | null {
-  const base = configuredMergedSiteBase(config);
-  if (!base) return null;
+  if (config.APP_MERGED_SITE_PASSTHROUGH && !isPassthroughGateway(config, request)) return null;
   const announced = request.headers.get(MERGED_SITE_ORIGIN_HEADER)?.trim();
-  return announced === base.origin ? base : null;
+  return announced ? configuredMergedSiteBase(config, announced) : null;
 }
 
-/**
- * The merged host's public base from configuration alone, for server-to-server targets that do not depend on the
- * request (the application host's sign-in hand-off page links to it). Null while the switches are off.
- */
-export function configuredMergedSiteBase(config: MergedSiteConfig): PublicBase | null {
+/** Resolve the browser-facing AMR API origin for a trusted merged-site document. */
+export function mergedSiteAmrSignoutMeta(config: MergedSiteConfig & { OPENDESIGN_API_URL?: string }, request: Request): string {
+  const base = resolveMergedSiteBase(config, request);
+  if (!config.APP_MERGED_SITE_PASSTHROUGH || !config.APP_MERGED_SITE_AMR_SIGNOUT || !base || !config.OPENDESIGN_API_URL) return '';
+  const origin = new URL(config.OPENDESIGN_API_URL).origin;
+  return ` data-amr-signout-origin="${origin}" data-amr-signout-enabled="1"`;
+}
+
+/** Never infer a default destination when the old host serves several merged sites. */
+export function configuredMergedSiteBase(config: MergedSiteConfig, selected?: string): PublicBase | null {
   if (!config.APP_MERGED_SITE_ORIGIN || config.TRUST_PROXY_HOPS <= 0) return null;
+  const origins = mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN);
+  if (origins.length > 1 && !config.APP_MERGED_SITE_PASSTHROUGH) return null;
+  const origin = selected ?? (origins.length === 1 ? origins[0] : undefined);
+  if (!origin || !origins.includes(origin)) return null;
+  if (config.APP_MERGED_SITE_PASSTHROUGH) {
+    const prefix = config.APP_MERGED_SITE_PAGE_PREFIX;
+    return createPublicBase({
+      origin,
+      pagePrefix: prefix, apiPrefix: prefix, authPrefix: prefix, assetPrefix: prefix,
+    });
+  }
   return createPublicBase({
-    origin: new URL(config.APP_MERGED_SITE_ORIGIN).origin,
+    origin,
     pagePrefix: config.APP_MERGED_SITE_PAGE_PREFIX,
     apiPrefix: config.APP_MERGED_SITE_API_PREFIX,
     authPrefix: config.APP_MERGED_SITE_AUTH_PREFIX,
@@ -191,5 +262,9 @@ export function rewriteMergedSitePage(html: string, base: PublicBase): string {
 /** The Studio document for a request: rewritten for the merged host, otherwise returned as is. */
 export function renderMergedSiteDocument(html: string, config: MergedSiteConfig, request: Request): string {
   const base = resolveMergedSiteBase(config, request);
-  return base ? rewriteMergedSiteDocument(html, base) : html;
+  if (!base) return html;
+  const document = config.APP_MERGED_SITE_PASSTHROUGH
+    ? html.replace('</head>', '<meta name="od-disable-draft-carry"></head>')
+    : html;
+  return rewriteMergedSiteDocument(document, base);
 }

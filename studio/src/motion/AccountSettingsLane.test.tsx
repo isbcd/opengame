@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { installMotionLane } from '../utils/motionLaneTestUtils';
+import { resetPublicBaseCache } from '../../../shared/public-base';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -25,6 +26,28 @@ function simulateBrowserEvent(target: EventTarget, event: Event) {
 }
 const canLeave = () => simulateBrowserEvent(window, new Event('beforeunload', { cancelable: true }));
 
+function installMergedAmrRuntime() {
+  const base = document.createElement('meta');
+  base.name = 'od-public-base';
+  base.content = '/studio';
+  base.dataset.origin = window.location.origin;
+  base.dataset.api = '/studio/_api/site';
+  base.dataset.auth = '/studio/_api/game';
+  base.dataset.assets = '/studio-assets/game/build';
+  const auth = document.createElement('meta');
+  auth.name = 'openmotion-auth';
+  auth.content = 'session';
+  auth.dataset.amrSignoutEnabled = '1';
+  auth.dataset.amrSignoutOrigin = 'https://vela-api.example.test';
+  document.head.append(base, auth);
+  resetPublicBaseCache();
+  return () => {
+    base.remove();
+    auth.remove();
+    resetPublicBaseCache();
+  };
+}
+
 it('keeps regular logout independent of the shared pending state without the marker', async () => {
   document.head.querySelector('meta[data-motion-lane]')?.remove();
   const replace = vi.fn();
@@ -36,6 +59,60 @@ it('keeps regular logout independent of the shared pending state without the mar
     await logout;
     expect(replace).toHaveBeenCalledWith('/');
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('waits for the AMR sign-out before navigating away', async () => {
+  const cleanupRuntime = installMergedAmrRuntime();
+  const replace = vi.fn();
+  let resolveSignout!: (response: Response) => void;
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { resolveSignout = resolve; }));
+  vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    const logout = signOutHostedAccount();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(replace).not.toHaveBeenCalled();
+    const signoutUrl = 'https://vela-api.example.test/api/auth/sign-out';
+    await vi.waitFor(() => {
+      const signoutCall = fetcher.mock.calls.find(([input]) => input === signoutUrl);
+      expect(signoutCall?.[1]).toMatchObject({ method: 'POST', keepalive: true });
+    });
+    resolveSignout(new Response(null, { status: 204 }));
+    await logout;
+    expect(replace).toHaveBeenCalledOnce();
+  } finally {
+    cleanupRuntime();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('continues navigation after the bounded AMR wait expires', async () => {
+  vi.useFakeTimers();
+  const cleanupRuntime = installMergedAmrRuntime();
+  const replace = vi.fn();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    .mockImplementationOnce(() => new Promise<Response>(() => {}));
+  vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    const logout = signOutHostedAccount();
+    await Promise.resolve();
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(replace).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await logout;
+    expect(replace).toHaveBeenCalledOnce();
+  } finally {
+    cleanupRuntime();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });

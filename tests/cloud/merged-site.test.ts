@@ -60,6 +60,7 @@ describe('merged-site configuration', () => {
     assert.equal(config.APP_MERGED_SITE_AUTH_PREFIX, '/studio/_api/game');
     assert.equal(config.APP_MERGED_SITE_ASSET_PREFIX, '/studio-assets/game');
     assert.equal(config.APP_MERGED_SITE_SESSION_PATH, '/studio');
+    assert.equal(config.APP_MERGED_SITE_AMR_SIGNOUT, false);
     assert.equal(resolveMergedSiteBase(config, fromMergedHost()), null);
     assert.equal(parseConfig({ ...MERGED_SITE_BASE_ENV, APP_MERGED_SITE_ORIGIN: ' ' }).APP_MERGED_SITE_ORIGIN, undefined);
   });
@@ -77,6 +78,7 @@ describe('merged-site configuration', () => {
       [{ APP_MERGED_SITE_AUTH_PREFIX: '/studio/' }, /APP_MERGED_SITE_AUTH_PREFIX/],
       [{ APP_MERGED_SITE_ASSET_PREFIX: '//cdn.example.test' }, /APP_MERGED_SITE_ASSET_PREFIX/],
       [{ APP_MERGED_SITE_SESSION_PATH: '/studio"' }, /APP_MERGED_SITE_SESSION_PATH/],
+      [{ APP_MERGED_SITE_AMR_SIGNOUT: 'maybe' }, /APP_MERGED_SITE_AMR_SIGNOUT/],
     ] as const) assert.throws(() => parseConfig({ ...MERGED_SITE_BASE_ENV, ...env }), message, JSON.stringify(env));
     assert.equal(parseConfig({ ...MERGED_SITE_BASE_ENV, APP_MERGED_SITE_ORIGIN: `${MERGED_ORIGIN}/` }).APP_MERGED_SITE_ORIGIN, `${MERGED_ORIGIN}/`);
   });
@@ -147,6 +149,30 @@ describe('merged-host Studio documents', () => {
   let runtimeRoot = '';
   before(async () => { runtimeRoot = await createMergedSiteTestRuntime(); });
   after(() => rm(runtimeRoot, { recursive: true, force: true }));
+
+  it('injects AMR sign-out runtime config only for enabled trusted passthrough pages', async () => {
+    const gateway = 'gateway.example.test';
+    const requestHeaders = { 'x-forwarded-host': gateway, [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN };
+    const enabled = createMergedSiteTestApp(runtimeRoot, {
+      APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN,
+      APP_MERGED_SITE_GATEWAY_HOST: gateway,
+      APP_MERGED_SITE_PASSTHROUGH: 'true',
+      APP_MERGED_SITE_AMR_SIGNOUT: 'true',
+      OPENDESIGN_API_URL: 'https://vela-api.example.test',
+    });
+    const disabled = createMergedSiteTestApp(runtimeRoot, {
+      APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN,
+      APP_MERGED_SITE_GATEWAY_HOST: gateway,
+      APP_MERGED_SITE_PASSTHROUGH: 'true',
+      OPENDESIGN_API_URL: 'https://vela-api.example.test',
+    });
+    const enabledHtml = await (await enabled.request('/studio/motion', { headers: requestHeaders })).text();
+    assert.match(enabledHtml, /data-amr-signout-origin="https:\/\/vela-api\.example\.test" data-amr-signout-enabled="1"/);
+    const disabledHtml = await (await disabled.request('/studio/motion', { headers: requestHeaders })).text();
+    assert.doesNotMatch(disabledHtml, /data-amr-signout-origin/);
+    const oldHostHtml = await (await enabled.request('/motion')).text();
+    assert.doesNotMatch(oldHostHtml, /data-amr-signout-origin/);
+  });
 
   it('move static files, preloads, redirects, report endpoints and cookie paths under the public prefixes', async () => {
     const app = createMergedSiteTestApp(runtimeRoot, ENABLED);

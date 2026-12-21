@@ -199,6 +199,7 @@ const rawConfigSchema = z.object({
   APP_GAME_ARCHIVE_IMPORT_ENABLED: booleanEnv.default(false),
   // Serving under another host's path prefix; every switch stays off while APP_MERGED_SITE_ORIGIN is unset.
   ...mergedSiteEnvSchema,
+  APP_MERGED_SITE_PASSTHROUGH: booleanEnv.default(false),
   ALLOW_DOH_FAKEIP_FALLBACK: booleanEnv.default(false),
 
   // Worker tuning, history coalescing & GC
@@ -337,7 +338,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
     );
   const gameTestVerifier = gameTestConfig(env, config, isProductionCloud);
-  validateMergedSiteConfig(config, isProductionCloud);
+  config.APP_MERGED_SITE_ORIGIN = validateMergedSiteConfig(config, isProductionCloud);
   if (isProductionCloud) {
     if (config.ALLOW_INSECURE_DEV_AUTH === true) {
       throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');

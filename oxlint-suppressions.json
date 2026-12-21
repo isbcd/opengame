@@ -7888,22 +7888,6 @@
       "count": 1
     }
   },
-  "studio/src/motion/SidebarUpgradeCard.test.tsx": {
-    "od/no-raw-storage": {
-      "count": 5
-    }
-  },
-  "studio/src/motion/SidebarUpgradeCard.tsx": {
-    "od/no-product-token": {
-      "count": 1
-    },
-    "od/no-raw-storage": {
-      "count": 2
-    },
-    "od/no-swallowed-catch": {
-      "count": 2
-    }
-  },
   "studio/src/motion/SignInShowcase.tsx": {
     "od/no-locale-branch": {
       "count": 1
@@ -8193,7 +8177,7 @@
       "count": 2
     },
     "od/no-window-bus": {
-      "count": 7
+      "count": 6
     }
   },
   "studio/src/motion/WorkspaceSearch.test.tsx": {
@@ -8317,10 +8301,10 @@
   },
   "studio/src/motion/authRecoveryStore.ts": {
     "od/no-product-token": {
-      "count": 3
+      "count": 2
     },
     "od/no-raw-storage": {
-      "count": 22
+      "count": 12
     },
     "od/no-swallowed-catch": {
       "count": 16
@@ -10715,9 +10699,6 @@
     }
   },
   "studio/src/scenario/productLibrary.ts": {
-    "od/no-product-token": {
-      "count": 1
-    },
     "od/no-raw-storage": {
       "count": 2
     },

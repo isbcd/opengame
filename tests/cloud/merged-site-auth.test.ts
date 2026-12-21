@@ -271,7 +271,20 @@ describe('OIDC transactions started on the merged host', () => {
     }, new InMemoryAuthCache());
   }
 
+  it('rejects an OIDC transaction at a different callback before exchanging the code', async () => {
+    const exchanges: URLSearchParams[] = [];
+    const oidc = service(exchanges);
+    const login = await oidc.startLogin('/agent', { callbackUrl: CALLBACK });
+    await assert.rejects(oidc.completeCallback({} as never, {
+      code: 'code', state: login.state, txCookieValue: login.txCookieValue, iss: null, attempt: new OidcAttempt(false),
+      expectedCallbackUrl: 'https://second.example.test/studio/auth/callback',
+    }), /invalid state/);
+    assert.equal(exchanges.length, 0);
+  });
+
   for (const [setting, callbackUrl, expected] of [
+    ['the first public host', MERGED_ORIGIN + '/studio/auth/callback', MERGED_ORIGIN + '/studio/auth/callback'],
+    ['the second public host', 'https://second.example.test/studio/auth/callback', 'https://second.example.test/studio/auth/callback'],
     ['the merged host', CALLBACK, CALLBACK],
     ['the application host', undefined, `${PUBLIC_ORIGIN}/auth/callback`],
     ['an explicit default', `${PUBLIC_ORIGIN}/auth/callback`, `${PUBLIC_ORIGIN}/auth/callback`],
@@ -282,7 +295,7 @@ describe('OIDC transactions started on the merged host', () => {
       const login = await oidc.startLogin('/agent', callbackUrl ? { callbackUrl } : {});
       assert.equal(new URL(login.authorizationUrl).searchParams.get('redirect_uri'), expected);
       await assert.rejects(oidc.completeCallback({} as never, {
-        code: 'code', state: login.state, txCookieValue: login.txCookieValue, iss: null, attempt: new OidcAttempt(false),
+        expectedCallbackUrl: expected, code: 'code', state: login.state, txCookieValue: login.txCookieValue, iss: null, attempt: new OidcAttempt(false),
       }));
       assert.equal(exchanges.length, 1);
       assert.equal(exchanges[0].get('redirect_uri'), expected);
