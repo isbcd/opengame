@@ -447,7 +447,7 @@ describe('External Design Streamable HTTP MCP (OPEND-8205)', () => {
 
     const designTool = createExternalDesignTool({
       client,
-      appOrigin: 'https://open-design-all-in-one.open-design.powerformer.net',
+      appOrigin: 'https://open-design-all-in-one.example.test',
     });
     await assert.rejects(
       designTool.verifyPublishVersion(auth, readOnlyTeamPid, '1'),
