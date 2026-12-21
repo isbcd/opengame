@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { cloudPrefix } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { requiresPlatformResolver } from '../../../../../../packages/opentv-shared/remake-link.ts';
 import { digest as hash } from '../../auth/amr.ts';
 import { resolvePublicUrl } from '../../workers/media/url.ts';
 import { digest, name } from '../projects/common.ts';
@@ -24,13 +25,19 @@ export const reference = z.strictObject({
 }).refine(x => [x.storyText, x.videoUrl, x.sampleId, x.blobSha256 ?? x.fileHash].filter(Boolean).length === 1
   && (!x.blobSha256 || !x.fileHash || x.fileHash === x.blobSha256) && (!x.endSec || x.endSec > (x.startSec ?? 0)));
 
-export async function source(input: z.infer<typeof reference>) {
+export async function source(input: z.infer<typeof reference>, platformScope?: string) {
   const sha = input.blobSha256 ?? input.fileHash;
   const sample = samples.find(s => s.id === input.sampleId);
   if (input.sampleId && !sample) return;
   let url = input.videoUrl;
+  let scope = '';
   if (url) {
-    if (!/\.(mp4|mov|webm)$/i.test(URL.parse(url)?.pathname ?? '')) return;
+    const parsed = URL.parse(url);
+    if (!parsed) return;
+    if (!/\.(mp4|mov|webm)$/i.test(parsed.pathname)) {
+      if (!platformScope || parsed.port || !requiresPlatformResolver(parsed)) return;
+      scope = platformScope;
+    }
     try {
       const { url: safe } = await resolvePublicUrl(url);
       safe.hash = '';
@@ -41,7 +48,7 @@ export async function source(input: z.infer<typeof reference>) {
     }
   }
   const kind = sha ? 'upload' : sample ? 'sample' : url ? 'direct_url' : 'story_text';
-  const key = hash(JSON.stringify([kind, sha ?? sample?.id ?? url ?? input.storyText, input.startSec ?? 0, input.endSec]));
+  const key = scope + hash(JSON.stringify([kind, sha ?? sample?.id ?? url ?? input.storyText, input.startSec ?? 0, input.endSec]));
   return { kind, key, sha, videoUrl: url ?? sample?.videoUrl, storyText: input.storyText,
     title: input.title ?? sample?.title ?? 'AdaptStudio', aspectRatio: input.aspectRatio ?? sample?.aspectRatio ?? '9:16' as const };
 }

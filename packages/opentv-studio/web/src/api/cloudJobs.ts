@@ -39,7 +39,7 @@ async function readAdaptResult(read: CloudRequest, { kind, analysisId, runId }: 
   if (draft?.runId === runId && draft.analysisId === analysisId) return { draft };
 }
 
-type Snapshot<T> = { status: JobStatus; result?: T; result_payload?: T; job?: JobRow };
+type Snapshot<T> = { status: JobStatus; errorCode?: string; result?: T; result_payload?: T; job?: JobRow };
 
 export async function pollCloudResult<T>(
   read: CloudRequest, submission: Submission, signal: AbortSignal, interval = 1000, onTerminal?: () => void,
@@ -54,6 +54,9 @@ export async function pollCloudResult<T>(
     const status = snapshot.job?.status ?? snapshot.status;
     if (status === 'cancelled' || status === 'failed' || status === 'skipped_upstream_failed') onTerminal?.();
     if (status === 'cancelled') throw new JobCancelledError();
+    if (status === 'failed' && submission.kind?.startsWith('adapt_') && snapshot.errorCode) {
+      throw new ApiError('Job failed', 500, { code: snapshot.errorCode });
+    }
     if (status === 'succeeded') {
       const result = snapshot.result ?? snapshot.result_payload ?? await readAdaptResult(read, submission, lifetime);
       if (result === undefined) throw new Error('Missing job result');

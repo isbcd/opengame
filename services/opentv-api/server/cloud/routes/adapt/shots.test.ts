@@ -38,6 +38,20 @@ it('previews only one missing shot, resumes without rebilling outputs and refuse
   assert.throws(() => planMissing(shots.map(s => ({ ...s, asset: 'v' })), option, false), /NO_MISSING_SHOTS/);
 });
 
+it('retakes one completed shot without buying missing neighbors or replaying its parents', () => {
+  const shots = orderedShots(script, { nodes }).map((s, i) => i === 1 ? { ...s, asset: 'old' } : s);
+  const retake = { nodeId: 'shot-2', asset: 'old' };
+  const plan = planMissing(shots, option, false, retake);
+  assert.equal(plan.length, 1);
+  assert.equal(plan[0].nodeId, 'shot-2');
+  assert.deepEqual(plan[0].parents, []);
+  assert.equal(JSON.parse(plan[0].body).prompt, shots[1].prompt);
+  assert.throws(() => planMissing(shots, option, true, retake), /QUOTE_CHANGED/);
+  assert.throws(() => planMissing(shots, option, false, { ...retake, nodeId: 'shot-1' }), /QUOTE_CHANGED/);
+  assert.throws(() => planMissing(shots, option, false, { ...retake, asset: 'other' }), /QUOTE_CHANGED/);
+  assert.throws(() => planMissing(shots, { ...option, durations: [6] }, false, retake), /UNSUPPORTED_PROFILE/);
+});
+
 it('fails closed on graph drift, disabled models, unsupported durations and aspect ratios', () => {
   assert.throws(() => orderedShots(script, { nodes: nodes.slice(1) }), /CANVAS_CHANGED/);
   assert.throws(() => orderedShots(script, { nodes: [nodes[0],nodes[0],nodes[2]] }), /CANVAS_CHANGED/);

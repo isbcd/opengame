@@ -4,6 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { cloudPrefix } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { digest as hash } from '../../auth/amr.ts';
 import { resolveSessionSecret, type CloudEnv } from '../../auth/session.ts';
 import { file } from '../assets/media.ts';
 import { body, digest, name, router, transaction } from '../projects/common.ts';
@@ -35,11 +36,14 @@ function productionQueue(db: Pool, { env }: Pick<NodeJS.Process, 'env'>): Enqueu
 }
 
 export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process), filming?: ReturnType<typeof production>,
-  directorAvailable = false) {
+  directorAvailable = false, platformImport = false) {
   const app = router();
   const studio = router();
   const ws = (c: Context<CloudEnv>) => c.get('actor').workspaceId;
   const cookie = (c: Context<CloudEnv>) => resolveSessionSecret(c)!;
+  // Do not share a pending import or its cached result across workspace members.
+  const platformScope = (c: Context<CloudEnv>) => platformImport
+    ? 'platform:' + hash(JSON.stringify([ws(c), c.get('actor').memberId])) + ':' : undefined;
   app.use('*', bodyLimit({ maxSize: 1024 ** 2 }));
   app.use('*', async (c, next) => {
     if (c.req.query('workspaceId') && c.req.query('workspaceId') !== ws(c)) return c.body(null, 403);
@@ -70,7 +74,10 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
       itemId: kind === 'adapt_cast_generate' ? 'cast-' + jobId : undefined }, 202);
   }
 
-  app.get('/capabilities', c => c.json({ ytDlp: false, directMp4Url: true, s3DirectUpload: true, asyncJobs: true }));
+  app.get('/capabilities', c => {
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ ytDlp: platformImport, platformImport, directMp4Url: true, s3DirectUpload: true, asyncJobs: true });
+  });
   app.get('/samples', c => c.json({ samples }));
   app.get('/sample-media/:id/:kind', c => {
     const { id, kind } = c.req.param();
@@ -99,14 +106,16 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
   studio.get('/sessions', async c => c.json({ sessions: await sessions(db, ws(c)) }));
   studio.post('/lookup', async c => {
     const input = await body(c, z.union([reference, z.strictObject({ sourceKey: name })]));
-    const key = 'sourceKey' in input ? input.sourceKey : (await source(input))?.key;
+    const scope = platformScope(c);
+    const key = 'sourceKey' in input ? input.sourceKey : (await source(input, scope))?.key;
+    if (key?.startsWith('platform:') && (!scope || !key.startsWith(scope))) return c.json({ match: null }, 404);
     if (!key) return c.json({ code: 'EXTERNAL_SITE_UNSUPPORTED' }, 422);
     const [match] = await sessions(db, ws(c), key);
     return match ? c.json({ match }) : c.json({ match: null }, 404);
   });
   studio.post('/analyze', async c => {
     const input = await body(c, reference);
-    const ref = await source(input);
+    const ref = await source(input, platformScope(c));
     if (!ref) return input.sampleId ? c.notFound() : c.json({ code: 'EXTERNAL_SITE_UNSUPPORTED' }, 422);
     const workspace = ws(c);
     const result = await transaction(db, async tx => {

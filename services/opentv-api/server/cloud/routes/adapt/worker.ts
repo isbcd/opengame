@@ -72,20 +72,30 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
     const link = path.startsWith('/v1/');
     const base = new URL((link && env.AMR_LINK_INTERNAL_URL) || env.AMR_API_INTERNAL_URL!);
     if (!['https:', 'http:'].includes(base.protocol) || base.href !== base.origin + '/') throw new Error('Invalid AMR origin');
-    const response = await request(new URL(path, base), {
-      method: data ? 'POST' : 'GET', redirect: 'error', body: JSON.stringify(data),
-      signal: AbortSignal.timeout(link ? 210000 : 15000),
-      headers: {
-        'x-internal-token': env.AMR_INTERNAL_TOKEN!, 'x-workspace-team-id': actor.workspaceId,
-        'x-workspace-member-id': actor.memberId, 'x-workspace-role': actor.role,
-        'Idempotency-Key': ticket.jobId, 'Content-Type': 'application/json',
-      },
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error('Adapt generation rejected');
+    const signal = AbortSignal.timeout(link ? 210000 : 15000);
+    try {
+      const response = await request(new URL(path, base), {
+        method: data ? 'POST' : 'GET', redirect: 'error', body: JSON.stringify(data),
+        signal,
+        headers: {
+          'x-internal-token': env.AMR_INTERNAL_TOKEN!, 'x-workspace-team-id': actor.workspaceId,
+          'x-workspace-member-id': actor.memberId, 'x-workspace-role': actor.role,
+          'Idempotency-Key': ticket.jobId, 'Content-Type': 'application/json',
+        },
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        if (link && response.status === 402) throw new Error('INSUFFICIENT_BALANCE');
+        if (link && [504, 524].includes(response.status)) throw new Error('MODEL_TIMEOUT');
+        throw new Error('Adapt generation rejected');
+      }
+      return await response.json();
+    } catch (error) {
+      if (link && (signal.aborted || (error instanceof Error && error.name === 'TimeoutError'))) {
+        throw new Error('MODEL_TIMEOUT');
+      }
+      throw error;
     }
-    return response.json();
   }
   return {
     media,
@@ -215,6 +225,7 @@ export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, pr
     return { ...result.outputs, source: { ...result.outputs.source,
       duration: info?.duration, hasAudio: info?.hasAudio } };
   }, request);
+  handlers.recordFailure = async (key, code) => (await queue.getBackend().client).set(key, code, { EX: 3600 });
   const worker = new Worker<Ticket>(name, async job => {
     // Never re-submit a paid request after losing the worker lock.
     if (job.attemptsStarted > 1) return failed(db, job.data);

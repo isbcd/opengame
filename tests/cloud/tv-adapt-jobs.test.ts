@@ -121,3 +121,14 @@ it('does not lose the ticket on workspace abort or accept another run, and clear
   await assert.rejects(resume({ status: 'failed' }), /Job failed/);
   assert.equal(store.size, 0);
 });
+
+it('keeps safe adaptation error codes on terminal job failures without forwarding internal details', async () => {
+  for (const errorCode of ['MODEL_TIMEOUT', 'INSUFFICIENT_BALANCE', 'VIDEO_RESTRICTED']) {
+    const read = async <T>() => ({ status: 'failed', errorCode, raw: 'do not display' }) as T;
+    await assert.rejects(pollCloudResult(read, ticket, signal), (error: unknown) => {
+      assert.ok(error instanceof ApiError);
+      assert.deepEqual(error.body, { code: errorCode });
+      return true;
+    });
+  }
+});

@@ -73,8 +73,15 @@ export function orderedShots(script: z.infer<typeof productionScript>, input: un
 }
 export type Shot = ReturnType<typeof orderedShots>[number];
 
-export function planMissing(shots: Shot[], option: ReturnType<typeof videoOptions>[number], preview: boolean): Step[] {
-  const pending = shots.filter(s => !s.asset);
+export const retakeTarget = z.strictObject({ nodeId: z.string().regex(/^shot-[1-9]\d?$/), asset: z.string().min(1).max(256) });
+
+export function planMissing(shots: Shot[], option: ReturnType<typeof videoOptions>[number], preview: boolean,
+  retake?: z.infer<typeof retakeTarget>): Step[] {
+  // A retake authorizes exactly one existing take. Never fall back to a missing
+  // shot, or buy a replacement for a newer take the user has not seen.
+  const pending = retake ? shots.filter(s => s.id === retake.nodeId && s.asset === retake.asset)
+    : shots.filter(s => !s.asset);
+  if (retake && (preview || pending.length !== 1 || !pending[0].asset)) throw new Denied(409, 'QUOTE_CHANGED');
   if (!pending.length) throw new Denied(409, 'NO_MISSING_SHOTS');
   return (preview ? pending.slice(0, 1) : pending).map((s, i) => {
     if (!option.ratios.includes(s.aspectRatio) || !option.durations.includes(s.durationSec)) {

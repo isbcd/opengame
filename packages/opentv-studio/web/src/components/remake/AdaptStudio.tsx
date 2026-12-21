@@ -57,7 +57,7 @@ import { sha256Hex } from './referenceFile';
 import { useI18n } from '../../store/useI18n';
 import { isApiMounted } from '../../api/transport';
 import { useLinkPreview } from './useLinkPreview';
-import { extractFirstUrl, storyLimits, validateVideo } from './adapt-input';
+import { classifyVideoLink, storyLimits, validateVideo } from './adapt-input';
 import { agentDraftScope, homeDraftKey, useAppStore } from '../../store/useAppStore';
 import { clearSourceDraft, sourceDraftStore, type SourceTab } from './source-draft';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -1136,23 +1136,36 @@ export function AdaptStudio() {
   }, [draft]);
 
   const scrape = cloudEnabled('YtDlpScrape');
-  const link = useMemo(() => {
-    const value = extractFirstUrl(videoUrl);
-    return scrape || (value && /^https?:.*\.(mp4|mov|webm)$/i.test(value.split(/[?#]/)[0])) ? value : null;
-  }, [videoUrl, scrape]);
+  const scope = cloudScope();
+  const [platformGeneration, setPlatformGeneration] = useState<number>();
+  useEffect(() => {
+    if (!scope) return;
+    const controller = new AbortController();
+    void remakeApi.platformImport(controller.signal).then(result => {
+      if (!controller.signal.aborted && result.platformImport === true) setPlatformGeneration(scope.generation);
+    }).catch(() => {
+      // Older cloud deployments support direct video URLs only.
+    });
+    return () => controller.abort();
+  }, [scope]);
+  const platform = !!scope && platformGeneration === scope.generation;
+  const mode = scrape ? 'local' : platform ? 'platform' : 'direct';
+  const { link, issue: linkIssue } = useMemo(() => classifyVideoLink(videoUrl, mode), [videoUrl, mode]);
+  const linkLabel = scrape || platform ? t.kind.url : cloud.directTab;
   const allowPreview = !isApiMounted() && scrape;
   const videoLink = useLinkPreview(allowPreview && !analysis && sourceTab === 'link' ? link : null);
-  const { pasted, prepare } = videoLink;
   const needsPreview = allowPreview && sourceTab === 'link' && !videoLink.preview;
   const lookupTarget = useMemo(() => {
     if (sourceTab === 'link') {
+      // Never start a platform lookup or a download from a paste.
+      if (platform) return null;
       return link ? { key: `link:${link}`, body: { videoUrl: link } } : null;
     }
     if (sourceTab === 'upload') {
       return videoHash ? { key: `upload:${videoHash}`, body: { fileHash: videoHash } } : null;
     }
     return null;
-  }, [sourceTab, link, videoHash]);
+  }, [sourceTab, link, videoHash, platform]);
   const lookupKey = lookupTarget?.key ?? null;
   const inHub = !analysis;
 
@@ -1168,13 +1181,9 @@ export function AdaptStudio() {
           .then((res) => {
             if (controller.signal.aborted) return;
             setLookup({ key: lookupTarget.key, match: res.match });
-            if (link && link === pasted.current) {
-              pasted.current = null;
-              if (!res.match) void prepare();
-            }
           })
           .catch(() => {
-            if (!controller.signal.aborted && link && link === pasted.current) void prepare();
+            // Lookup is optional. Only a user action can start a download.
           });
       },
       sourceTab === 'link' ? LOOKUP_DEBOUNCE_MS : 0,
@@ -1183,7 +1192,7 @@ export function AdaptStudio() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [lookupTarget, inHub, link, sourceTab, prepare, pasted]);
+  }, [lookupTarget, inHub, sourceTab]);
 
   const maxUnlockedStep: WorkspaceStep = workflow ? 3 : draft ? 2 : 1;
   const effectiveStep: WorkspaceStep = activeStep <= maxUnlockedStep ? activeStep : maxUnlockedStep;
@@ -1265,7 +1274,8 @@ export function AdaptStudio() {
   const busy = analyzing || loadingHistoryId !== null;
   const storyLength = storyText.trim().length;
   const { min, max } = storyLimits;
-  const invalidLink = sourceTab === 'link' && Boolean(videoUrl.trim()) && !link;
+  const invalidLink = sourceTab === 'link' && linkIssue !== null;
+  const offerUpload = invalidLink && linkIssue !== 'invalid';
   const storyHint = storyLength === 0 ? formatCopy(t.minLength, { min })
     : storyLength < min ? formatCopy(t.remaining, { count: storyLength, remaining: min - storyLength })
     : storyLength > max ? formatCopy(t.over, { count: storyLength - max, max })
@@ -1282,7 +1292,6 @@ export function AdaptStudio() {
   const example = useExampleReplacement(draftStore, { title: storyTitle, text: storyText },
     next => editSource({ storyTitle: next.title, storyText: next.text }));
   const changeSource = (tab: SourceTab) => {
-    pasted.current = null;
     editSource({ sourceTab: tab });
     setDropActive(false);
   };
@@ -1373,7 +1382,7 @@ export function AdaptStudio() {
       setSelectedSugId(suggestions[0]?.id ?? '');
       pushToast('已为你换上一批全新的 3 套改编方向', 'success');
     } catch (err) {
-      setDraftError(remakeErrorMessage(err, '换一批建议失败，请稍后重试。'));
+      setDraftError(remakeErrorMessage(err, '换一批建议失败，请稍后重试。', t.linkErrors));
     } finally {
       setRegeneratingSuggestions(false);
     }
@@ -1421,7 +1430,7 @@ export function AdaptStudio() {
         'success',
       );
     } catch (err) {
-      setDraftError(remakeErrorMessage(err, '生成改编剧本草案失败，请重试。'));
+      setDraftError(remakeErrorMessage(err, '生成改编剧本草案失败，请重试。', t.linkErrors));
     } finally {
       setDrafting(false);
     }
@@ -1579,7 +1588,7 @@ export function AdaptStudio() {
       setActiveShotIdx(0);
       pushToast('已按新模型重排，原版已保留。请核对分镜后再开拍。', 'success');
     } catch (err) {
-      setBuildError(remakeErrorMessage(err, '重排失败，已保留原稿。请重试或换用其他模型。'));
+      setBuildError(remakeErrorMessage(err, '重排失败，已保留原稿。请重试或换用其他模型。', t.linkErrors));
     } finally {
       setBuilding(false);
     }
@@ -1772,7 +1781,7 @@ export function AdaptStudio() {
             <h1 id="adp-hub-title" className="adp-hub-title">
               {t.title}
             </h1>
-            <p className="adp-hub-sub">{t.subtitle}</p>
+            <p className="adp-hub-sub">{scrape || platform ? t.subtitle : cloud.adaptIntro}</p>
           </div>
 
           <div className="adp-composer">
@@ -1785,7 +1794,7 @@ export function AdaptStudio() {
             >
               <TabsList aria-label={t.sources}>
                 <TabsIndicator />
-                <TabsTrigger disabled={busy} value="link" icon={<Link2 size={14} />}>{t.kind.url}</TabsTrigger>
+                <TabsTrigger disabled={busy} value="link" icon={<Link2 size={14} />}>{linkLabel}</TabsTrigger>
                 <TabsTrigger disabled={busy} value="upload" icon={<Upload size={14} />}>{t.kind.upload}</TabsTrigger>
                 <TabsTrigger disabled={busy} value="story" icon={<FileText size={14} />}>{t.kind.story}</TabsTrigger>
               </TabsList>
@@ -1820,21 +1829,15 @@ export function AdaptStudio() {
                     inputMode="url"
                     disabled={busy}
                     value={videoUrl}
-                    onChange={e => {
-                      const text = e.target.value;
-                      const next = extractFirstUrl(text);
-                      pasted.current = (e.nativeEvent as InputEvent).inputType === 'insertFromPaste' ? next : null;
-                      editSource({ videoUrl: text });
-                      if (next && next === link && pasted.current && !reuseMatch) void prepare();
-                    }}
+                    onChange={e => editSource({ videoUrl: e.target.value })}
                     onKeyDown={(e) => {
                       if (e.key !== 'Enter' || e.nativeEvent.isComposing || busy) return;
                       e.preventDefault();
                       if (reuseMatch) void reuseSource();
                       else void handleAnalyze();
                     }}
-                    placeholder={scrape ? t.urlHint : cloud.direct}
-                    aria-label={t.kind.url}
+                    placeholder={scrape ? t.urlHint : platform ? cloud.platformHint : cloud.direct}
+                    aria-label={linkLabel}
                     aria-invalid={invalidLink}
                     aria-describedby={reuseMatch ? undefined : 'adp-source-status'}
                     data-testid="adapt-link-input"
@@ -1868,19 +1871,22 @@ export function AdaptStudio() {
                 />
               )}
 
+              {(sourceTab === 'upload' || offerUpload) && (
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  hidden
+                  multiple
+                  accept=".mp4,.mov,.webm,.m4v,.mkv"
+                  onChange={(e) => {
+                    if (e.target.files?.length && offerUpload) changeSource('upload');
+                    addVideos(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+              )}
               {sourceTab === 'upload' && (
                 <>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    hidden
-                    multiple
-                    accept=".mp4,.mov,.webm,.m4v,.mkv"
-                    onChange={(e) => {
-                      addVideos(e.target.files);
-                      e.target.value = '';
-                    }}
-                  />
                   <div
                     className="adp-drop-wrap"
                     data-dragging={dropActive}
@@ -1976,6 +1982,8 @@ export function AdaptStudio() {
                       data-error={invalidLink || (sourceTab === 'story' && storyLength > max)}>
                       {analyzing ? <>{analyzeStatus} <ElapsedTime /></>
                         : videoLink.loading ? <>{t.previewBusy} <ElapsedTime /></>
+                        : offerUpload && linkIssue === 'unsupported' ? cloud.unsupportedPage
+                        : offerUpload ? (linkIssue === 'bilibili' ? cloud.bilibiliPage : cloud.directOnly)
                         : invalidLink ? t.invalidUrl
                         : needsPreview && link ? t.previewHint
                         : sourceTab === 'story' ? storyHint
@@ -1983,17 +1991,24 @@ export function AdaptStudio() {
                     </span>
                     {clearDraftButton}
                   </div>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="md"
-                    disabled={!canAnalyze}
-                    loading={analyzing || videoLink.loading}
-                    onClick={() => void handleAnalyze()}
-                    data-testid="adapt-analyze-btn"
-                  >
-                    {analyzing ? t.analyzing : needsPreview ? t.previewLink : t.submit}
-                  </Button>
+                  {offerUpload ? (
+                    <Button type="button" variant="primary" size="md" icon={<Upload size={15} />}
+                      disabled={busy} onClick={() => fileInputRef.current?.click()} data-testid="adapt-switch-upload">
+                      {cloud.chooseLocal}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="md"
+                      disabled={!canAnalyze}
+                      loading={analyzing || videoLink.loading}
+                      onClick={() => void handleAnalyze()}
+                      data-testid="adapt-analyze-btn"
+                    >
+                      {analyzing ? t.analyzing : needsPreview ? t.previewLink : t.submit}
+                    </Button>
+                  )}
                 </div>
               )}
             </div>

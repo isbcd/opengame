@@ -109,7 +109,9 @@ export async function encodeWindow(s: Sandbox, file: string, start: number, end:
   const duration = end - start;
   const rate = Math.max(40, Math.min(460, Math.floor(6 * 1024 ** 2 * 8 * 0.85 / duration / 1000) - 35));
   const side = rate > 140 ? 640 : 480;
-  const fps = Math.min(3, Math.max(1, 440 / duration));
+  // Bound the MP4 time base. An arbitrary decimal rate can turn into a
+  // fraction with a huge numerator and overflow packet offsets when muxing.
+  const fps = Math.round(Math.min(3, Math.max(1, 440 / duration)) * 100) + '/100';
   const path = join(s.dir, 'reader-' + start + '.mp4');
   await ffmpeg(s, [file], ['-ss', String(start), '-t', String(duration), '-map', '0:v:0', '-map', '0:a:0?',
     '-map_metadata', '-1', '-vf', 'fps=' + fps + ':eof_action=pass,scale=' + side + ':' + side +

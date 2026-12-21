@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { adaptErrorCode, adaptErrorKey, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
 import { register, type Output } from '../../workers/media/db.ts';
 import { transaction } from '../projects/common.ts';
@@ -21,6 +22,7 @@ export interface Ticket {
 }
 export type Enqueue = (ticket: Ticket) => Promise<void>;
 export interface Services {
+  recordFailure?: (key: string, code: string) => Promise<unknown>;
   media: (ticket: Ticket) => Promise<Record<string, Output> & { source?: Output & { duration?: number; hasAudio?: boolean } }>;
   authorize: (ticket: Ticket) => Promise<WorkspaceActor>;
   generate: (ticket: Ticket, actor: WorkspaceActor, data: object, sheet?: string, clips?: string[]) => Promise<Record<string, unknown>>;
@@ -170,6 +172,10 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
       await tx.query("UPDATE tv_dag_runs SET status='succeeded' WHERE workspace_id=$1 AND run_id=$2", [ws, jobId]);
     });
   } catch (error) {
+    // Publish before committing 'failed' so even the first terminal poll can read it.
+    const code = adaptErrorCode(error instanceof Error ? error.message : undefined);
+    const record = services.recordFailure;
+    if (code && record) await tryHint(() => record(adaptErrorKey(ws, jobId), code));
     await failed(db, ticket);
     throw error;
   }

@@ -157,7 +157,8 @@ export function cloudApp(
   app.get(cloudPrefix + '/pilot/status', c =>
     c.json({ ok: true, workspaceId: c.get('actor').workspaceId, issuer: 'opentv' }));
 
-  const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env));
+  const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
+    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
   app.route(cloudPrefix + '/projects', projects(db));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db));

@@ -3,6 +3,8 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import { downloadCode } from '../../adapt-errors.ts';
+import { downloadAdaptSource } from './adapt-source.ts';
 import { projectAssets } from './assets.ts';
 import { claim, finish, publish, type Output } from './db.ts';
 import { download } from './fetch.ts';
@@ -57,9 +59,14 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
           if (!source.rowCount) throw new Error('Unknown Adapt source');
           file = await store.get(s, ws, job.blobSha256, 'source');
         } else {
-          file = await fetchFile(s, job.videoUrl!, 'source', true);
+          file = await downloadAdaptSource(s, job.videoUrl!, fetchFile).catch(error => {
+            throw new Error(downloadCode(error, s.signal));
+          });
         }
-        metadata = await probe(s, file);
+        metadata = await probe(s, file).catch(error => {
+          if (error instanceof Error && error.message === 'Invalid media') throw new Error('INVALID_MEDIA');
+          throw error;
+        });
         const offset = job.startSec ?? 0;
         const until = Math.min(job.endSec ?? metadata.duration, metadata.duration);
         if (offset >= until) throw new Error('Invalid source range');

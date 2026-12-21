@@ -81,13 +81,14 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
   const [blocked, setBlocked] = useState(false);
   const [stale, setStale] = useState(false);
   const [selected, setSelected] = useState('');
+  const [retake, setRetake] = useState<{ nodeId: string; asset: string; model: string }>();
   const [quote, setQuote] = useState<FilmQuote>();
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [media, setMedia] = useState<'loading' | 'ready' | 'failed'>('loading');
   const player = useRef<HTMLVideoElement>(null);
   const pending = useRef(false);
-  const auto = useRef(false);
+  const auto = useRef('');
   const seq = useRef(0);
   const refresh = useCallback(async () => {
     const id = ++seq.current;
@@ -134,13 +135,16 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
   const missing = shots.filter(s => !s.asset);
   const complete = shots.length > 0 && !missing.length;
   const ready = state?.film?.asset;
+  const cut = complete ? JSON.stringify(shots.map(s => s.asset)) : '';
+  const replacing = shots.findIndex(s => s.asset && ['queued','submitting','running','cancelling'].includes(s.status));
   // Native video and link requests cannot send the workspace header. Keep
   // expiring links in the workspace's signing cache, outside production state.
   useEffect(() => {
     if (!state) return;
-    const { projectId, shots, film } = state;
+    const { projectId, shots, film, previousFilm } = state;
     const clips = shots.flatMap(shot => shot.asset ? [shot.asset] : []);
-    const ids = film?.asset ? [...clips, film.asset] : clips;
+    const films = [film?.asset, previousFilm].filter((id): id is string => !!id);
+    const ids = [...clips, ...films];
     if (!ids.length) return;
     const scope = cloudSignal();
     let live = true;
@@ -151,7 +155,7 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
       signing = true;
       setMedia('loading');
       // A deleted clip can invalidate a whole batch. Sign the film independently.
-      const batches = film?.asset ? [clips, [film.asset]] : [clips];
+      const batches = [clips, ...films.map(id => [id])];
       await Promise.allSettled(batches.map(batch => api.signVideos(projectId, batch)));
       signing = false;
       if (live && !scope?.aborted) setMedia(ids.every(id => api.video(projectId, id)) ? 'ready' : 'failed');
@@ -160,10 +164,18 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
     return () => { live = false; stop(); };
   }, [api, state]);
   const busy = sending || stale || blocked || !!state?.busy;
-  const supports = (m: ProductionModel) => m.ratios.includes(aspectRatio) && missing.every(s => m.durations.includes(s.durationSec));
+  const targets = retake ? shots.filter(s => s.id === retake.nodeId && s.asset === retake.asset) : missing;
+  const supports = (m: ProductionModel) => m.ratios.includes(aspectRatio) && targets.every(s => m.durations.includes(s.durationSec));
   const preferred = (state?.videoModel || workflow.videoModel)?.replace(/^opendesign:/, '').replace(/^alibaba\/(happywan)\/image-to-video$/, '$1');
-  const model = selected || models.find(m => m.model === preferred && supports(m))?.model || '';
+  const model = (retake ? retake.model : selected) || models.find(m => m.model === preferred && supports(m))?.model || '';
   const option = models.find(m => m.model === model);
+  useEffect(() => {
+    if (retake && (!targets.length || state?.busy)) {
+      setRetake(undefined);
+      setQuote(undefined);
+      setError(t.changed);
+    }
+  }, [retake, targets.length, state?.busy, t]);
   const execute = useCallback(async (action: () => Promise<unknown>) => {
     if (pending.current) return;
     const scope = cloudSignal();
@@ -185,57 +197,69 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
     }
   }, [refresh, t]);
   useEffect(() => {
-    if (!busy && complete && !state?.film && !auto.current) {
-      auto.current = true;
+    if (!busy && cut && !state?.film && auto.current !== cut) {
+      auto.current = cut;
       void execute(api.stitch);
     }
-  }, [api, busy, complete, execute, state?.film]);
+  }, [api, busy, cut, execute, state?.film]);
   const estimate = (preview: boolean) => execute(async () => {
-    const card = await api.quote({ model, preview, batchId: crypto.randomUUID() });
+    const card = await api.quote({ model, preview, batchId: crypto.randomUUID(),
+      ...(retake && { retake: { nodeId: retake.nodeId, asset: retake.asset } }) });
     setQuote(card);
   });
+  const cancel = () => { setQuote(undefined); setRetake(undefined); setError(''); };
+  const picker = <select className="adp-film-model" aria-label={t.model} data-testid="cloud-film-model"
+    value={model} disabled={busy} onChange={e => {
+      if (retake) setRetake({ ...retake, model: e.target.value });
+      else setSelected(e.target.value);
+      setError('');
+    }}>
+    <option value="">{t.model}</option>
+    {models.map(m => <option key={m.model} value={m.model} disabled={!supports(m)}>
+      {m.label} · {m.resolution}{supports(m) ? '' : ' · ' + t.unsupported}
+    </option>)}
+  </select>;
+  const confirmation = quote && <>
+    <span role="status">{t.price(quote.count, quote.credits, quote.model)} {quote.estimated && t.estimate}</span>
+    <Button disabled={busy} variant="primary" data-testid="cloud-film-confirm" onClick={() => void execute(async () => {
+      setQuote(undefined);
+      await api.confirm(quote);
+      setRetake(undefined);
+    })}>{quote.retake ? t.retakeConfirm(shots.indexOf(targets[0]) + 1) : t.confirm}</Button>
+    <Button disabled={busy} onClick={cancel}>{t.cancel}</Button>
+  </>;
   const url = (asset: string) => api.video(workflow.projectId, asset);
   const filmUrl = ready && url(ready);
+  const previousUrl = state?.previousFilm && url(state.previousFilm);
   return <div className="adp-prod" data-testid="adapt-production-stage">
     <section className="adp-block">
       <div className="adp-lead">
         <span className="adp-kicker">{t.progress(shots.length - missing.length, shots.length)}</span>
         <h1 className="adp-lead-title">{workflow.adaptedTitle}</h1>
-        <p className="adp-lead-text" role="status">{ready ? t.ready : state?.busy ? complete ? t.stitching : t.running : t.notice}</p>
+        <p className="adp-lead-text" role="status">{replacing >= 0 ? t.retaking(replacing + 1) :
+          ready ? t.ready : state?.busy ? complete ? t.stitching : t.running : t.notice}</p>
       </div>
       {filmUrl && <video ref={player} className="adp-prod-final-video" src={filmUrl} data-testid="cloud-film" controls playsInline />}
       <div className="adp-prod-toolbar">
         {ready ? (filmUrl ? <a href={filmUrl} target="_blank" rel="noreferrer">{t.open}</a> : t.wait) : complete ?
-          <Button disabled={busy} onClick={() => void execute(api.stitch)}>{t.stitch}</Button> : quote ? <>
-            <span role="status">{t.price(quote.count, quote.credits, quote.model)} {quote.estimated && t.estimate}</span>
-            <Button disabled={busy} variant="primary" data-testid="cloud-film-confirm" onClick={() => void execute(async () => {
-              setQuote(undefined);
-              await api.confirm(quote);
-            })}>{t.confirm}</Button>
-            <Button disabled={busy} onClick={() => setQuote(undefined)}>{t.cancel}</Button>
-          </> : <>
-            <select className="adp-film-model" aria-label={t.model} data-testid="cloud-film-model"
-              value={model} disabled={busy} onChange={e => { setSelected(e.target.value); setError(''); }}>
-              <option value="">{t.model}</option>
-              {models.map(m => <option key={m.model} value={m.model} disabled={!supports(m)}>
-                {m.label} · {m.resolution}{supports(m) ? '' : ' · ' + t.unsupported}
-              </option>)}
-            </select>
+          <Button disabled={busy || !!retake} onClick={() => void execute(api.stitch)}>{t.stitch}</Button> : retake ? null : confirmation ?? <>
+            {picker}
             <Button variant="primary" data-testid="adapt-run-full-btn" disabled={busy || !state || !option || !supports(option)}
               onClick={() => void estimate(false)}>{sending ? t.wait : t.full}</Button>
             {missing.length > 1 && <Button data-testid="cloud-film-preview" disabled={busy || !option || !supports(option)}
               onClick={() => void estimate(true)}>{t.preview}</Button>}
           </>}
+        {previousUrl && <a href={previousUrl} target="_blank" rel="noreferrer">{t.previousFilm}</a>}
         <Button variant="ghost" onClick={openDraft}>{t.draft}</Button>
         <Button variant="ghost" onClick={openCanvas}>{t.canvas}</Button>
       </div>
       {ready && state?.reviewEnabled === true && <CheckFilm key={JSON.stringify([source, run, ready])}
-        saved={state.review} review={() => api.review(ready)} seek={time => seekFilm(player.current, time)} shots={shots} disabled={busy || !filmUrl} />}
+        saved={state.review} review={() => api.review(ready)} seek={time => seekFilm(player.current, time)} shots={shots} disabled={busy || !!retake || !filmUrl} />}
       {(stale || media === 'failed') && <p className="adp-note" role="status">{t.stale}</p>}
-      {!complete && !busy && unavailable && <p className="adp-note">{t.unavailable} <Button onClick={() => setReload(v => v + 1)}>{t.reload}</Button></p>}
+      {!busy && unavailable && <p className="adp-note">{t.unavailable} <Button onClick={() => setReload(v => v + 1)}>{t.reload}</Button></p>}
       {state?.film?.status === 'failed' && <p className="adp-note" role="alert">{t.mergeFailed}</p>}
-      {!complete && !busy && state && models.length > 0 && (!option || !supports(option)) && <p className="adp-note">{t.choose}</p>}
-      {error && <p className="adp-note" role="alert">{error}</p>}
+      {!retake && !complete && !busy && state && models.length > 0 && (!option || !supports(option)) && <p className="adp-note">{t.choose}</p>}
+      {!retake && error && <p className="adp-note" role="alert">{error}</p>}
     </section>
     <section className="adp-block">
       <div className="adp-prod-shots-grid">
@@ -249,6 +273,22 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
           <div className="adp-prod-shot-body">
             <div className="adp-prod-shot-title">{i + 1} · {shot.title} · {shot.durationSec}s</div>
             <p className="adp-note">{workflow.shots[i]?.dialogue}</p>
+            {shot.asset && (replacing === i ? <span role="status">{t.retaking(i + 1)}</span> :
+              ['failed','cancelled'].includes(shot.status) && <span role="status">{t.retakeFailed}</span>)}
+            {shot.asset && (retake?.nodeId === shot.id && retake.asset === shot.asset ? <>
+              <span className="adp-note">{t.retakeNotice}</span>
+              {confirmation ?? <>
+                {picker}
+                <Button size="sm" disabled={busy || !option || !supports(option)}
+                  onClick={() => void estimate(false)}>{t.retakeCost}</Button>
+                <Button size="sm" disabled={busy} onClick={cancel}>{t.cancel}</Button>
+              </>}
+              {error && <span role="alert">{error}</span>}
+            </> : <Button size="sm" variant="ghost" disabled={busy || !!quote || !!retake || !models.length}
+              aria-label={t.reviewShot(i + 1) + ' · ' + t.retake} onClick={() => {
+                setError('');
+                if (shot.asset) setRetake({ nodeId: shot.id, asset: shot.asset, model: '' });
+              }}>{t.retake}</Button>)}
           </div>
         </article>)}
       </div>

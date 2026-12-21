@@ -242,6 +242,9 @@ export const remakeApi = {
     return postJson<GenerateRemakeCastResult>('/api/remake/cast/generate', compact({ ...input }));
   },
 
+  platformImport: (signal: AbortSignal) =>
+    request<{ platformImport?: boolean }>('/api/remake/capabilities', { signal }),
+
   async listAdaptSessions(): Promise<AdaptSessionSummary[]> {
     const data = await request<{ sessions: AdaptSessionSummary[] }>('/api/remake/adapt/sessions');
     return data.sessions ?? [];

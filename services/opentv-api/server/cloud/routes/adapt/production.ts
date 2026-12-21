@@ -12,12 +12,13 @@ import { redis } from '../../runtime.ts';
 import { orderKey } from '../../workers/gen/plan.ts';
 import { advance, transport, type Transport } from '../../workers/gen/queue.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
-import { orderedShots, planMissing, productionScript, videoOptions } from './shots.ts';
+import { orderedShots, planMissing, productionScript, retakeTarget, videoOptions } from './shots.ts';
 import { checkFilm } from './film-check.ts';
 import { save, session } from './store.ts';
 
 const request = z.strictObject({
   model: z.string().min(1).max(256), preview: z.boolean(), batchId: z.uuid(),
+  retake: retakeTarget.optional(),
   expiresAt: z.int().positive().optional(), quoteId: z.string().length(64).optional(), acceptEstimate: z.boolean().optional(),
 });
 const path = '/:source/:run/production';
@@ -36,10 +37,12 @@ async function snapshot(db: Pool | PoolClient, c: Context<CloudEnv>, lock = fals
     (lock ? ' FOR UPDATE' : ''), key);
   if (!row) throw new Denied(404, 'MISSING_CANVAS');
   const shots = orderedShots(script, JSON.parse(row.graph));
-  const { rows } = await db.query(`SELECT DISTINCT ON (j.node_id) j.node_id, j.job_id, j.status
+  const { rows } = await db.query(`SELECT * FROM (
+    SELECT DISTINCT ON (j.node_id) j.node_id, j.job_id, j.status, r.created_at
     FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id,run_id)
     WHERE r.workspace_id=$1 AND r.project_id=$2 AND r.canvas_id=$3
-    ORDER BY j.node_id,r.created_at DESC`, key);
+    ORDER BY j.node_id,(j.status = ANY($4::text[])) DESC,r.created_at DESC
+  ) latest ORDER BY created_at DESC`, [...key, active]);
   const busy = rows.some(j => active.includes(j.status));
   const clips = shots.map(s => s.asset).filter((id): id is string => !!id);
   const filmId = 'adapt-film/' + digest(JSON.stringify(clips));
@@ -48,10 +51,9 @@ async function snapshot(db: Pool | PoolClient, c: Context<CloudEnv>, lock = fals
     revision: row.revision as string, hash: digest(row.graph) };
 }
 
-export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv) {
+export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Transport) {
   const app = router();
   const call = mediaRequest(env);
-  let bus: Transport | undefined;
   let queue: Queue<MediaJob> | undefined;
   // The review endpoint only runs on explicit user action, never after stitching.
   const canReview = () => env.OPENTV_ADAPT_FILM_REVIEW === undefined || env.OPENTV_ADAPT_FILM_REVIEW === '1';
@@ -63,7 +65,9 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv) {
     const checked = doc.runs[script.runId]?.filmCheck;
     const review = reviewEnabled && checked && film?.status === 'succeeded' && checked.asset === film.job_id
       ? checked.result : undefined;
-    return c.json({ projectId, busy, reviewEnabled, review, videoModel: script.videoModel, shots: shots.map(({ id, asset, durationSec, title }) => ({
+    const previousFilm = rows.find(j => j.status === 'succeeded' && j.node_id.startsWith('adapt-film/') &&
+      j.node_id !== film?.node_id)?.job_id;
+    return c.json({ projectId, busy, reviewEnabled, review, previousFilm, videoModel: script.videoModel, shots: shots.map(({ id, asset, durationSec, title }) => ({
       id, asset, title, durationSec, status: rows.find(j => j.node_id === id)?.status ?? 'idle',
     })), film: film && { status: film.status, asset: film.status === 'succeeded' ? film.job_id : undefined } });
   });
@@ -116,7 +120,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv) {
     if (current.busy) throw new Denied(409, 'ACTIVE_GENERATION');
     const option = (await models(c)).find(m => m.model === input.model);
     if (!option) throw new Denied(409, 'MODEL_UNAVAILABLE');
-    const steps = planMissing(shots, option, input.preview);
+    const steps = planMissing(shots, option, input.preview, input.retake);
     const costs = new Map<string, bigint>();
     const estimates = new Map<string, bigint>();
     let estimated = false;
@@ -142,7 +146,8 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv) {
       costs.set(step.nodeId, cost);
     }
     const credits = String([...costs.values()].reduce((a,b) => a + b, 0n));
-    const run = digest(JSON.stringify(['adapt', key, revision, current.hash, input.batchId, steps, estimated, hash]));
+    const run = digest(JSON.stringify(['adapt', key, revision, current.hash, input.batchId, steps, estimated, hash,
+      ...(input.retake ? [input.retake] : [])]));
     // The expiry belongs to the signed quote, never to the execution's idempotency key.
     const expiresAt = input.quoteId ? input.expiresAt! : Date.now() + quoteLifetime;
     const quoteId = signQuoteCard(env.SESSION_SECRET!, actor, digest(JSON.stringify([run, expiresAt])), costs);
@@ -164,9 +169,9 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv) {
           JSON.stringify(latest.shots) !== JSON.stringify(shots)) throw new Denied(409, 'QUOTE_CHANGED');
       // Use one confirmation and one run. The gen worker recovers committed orders after a queue outage.
       const inserted = await tx.query(`INSERT INTO tv_quote_confirmations
-        (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id)
-        VALUES ($1,$2,$3,$4,$5,now()+interval '1 hour',$6,$7,$7,$8) ON CONFLICT DO NOTHING`,
-        [ws, digest(quoteId), projectId, actor.memberId, credits, input.batchId, run, login.auth_user_id]);
+        (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id)
+        VALUES ($1,$2,$3,$4,$5,now()+interval '1 hour',$6,$7,$7,$8,$9) ON CONFLICT DO NOTHING`,
+        [ws, digest(quoteId), projectId, actor.memberId, credits, input.batchId, run, login.auth_user_id, input.retake?.nodeId ?? null]);
       if (!inserted.rowCount) throw new Denied(409, 'ALREADY_CONFIRMED');
       await tx.query('INSERT INTO tv_dag_runs(workspace_id,project_id,canvas_id,run_id,revision) VALUES ($1,$2,$3,$4,$5)',
         [...key, run, revision]);
@@ -182,9 +187,12 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv) {
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'queued',now())`,
           [...key, step.nodeId, job, order, orderKey(ws,job,order), digest(step.body), digest(quoteId), run, input.batchId]);
       }
-      // Resume with the model the user confirmed, including after a one-shot preview.
-      latest.doc.runs[latest.script.runId].workflow!.videoModel = input.model;
-      await save(tx, ws, latest.doc);
+      // A one-off retake neither changes the default model nor clears the old
+      // take. writeTake switches assets on success; filmId then changes too.
+      if (!input.retake) {
+        latest.doc.runs[latest.script.runId].workflow!.videoModel = input.model;
+        await save(tx, ws, latest.doc);
+      }
       await connection.save(ws, run, { steps, sessionHash: hash });
     });
     await advance(db, connection, ws, run);
