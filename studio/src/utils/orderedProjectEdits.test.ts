@@ -5,6 +5,7 @@ import { confirmedSource, observeEditAssets, observeSourceRead, recentConfirmedS
 import { readStudioAssetVersion, saveOrderedStudioFile, tryStudioCommandPatches, tryStudioTextEdit } from './studioTextEdits';
 import { orderedEditFixture } from '../../tests/orderedEditFixture';
 import { setCachedCloudDisklessMode } from './cloudRuntime';
+import { buildProjectApiPath } from './projectRouting';
 import { applyTextPatch } from '../../../shared/text-patch';
 import { getStudioSaveSnapshot, trackStudioProjectSave } from './studioSaveState';
 import { RejectedCanvasGesture, StudioFileConflictError } from './studioSaveDiagnostics';
@@ -253,7 +254,7 @@ it('ODSM-113 retries the original operation after the committed response is lost
     await vi.advanceTimersByTimeAsync(100);
     const receipt = await lost.promise;
     expect(getStudioSaveSnapshot(project)).toMatchObject({ pending: 1, savedAt: null });
-    const read = await api.request('/api/projects/' + project + '/files/' + path);
+    const read = await api.request(buildProjectApiPath(project, '/files/' + path));
     expect(await read.json()).toMatchObject({ content: 'V2', version: await api.getVersion(path) });
     expect(transport).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1_000);
