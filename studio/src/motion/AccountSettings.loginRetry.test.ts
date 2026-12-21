@@ -4,6 +4,10 @@ import { createRoot } from 'react-dom/client';
 import { afterAll, expect, it, vi } from 'vitest';
 
 const hooks = vi.hoisted(() => {
+  // Node shares channel names across parallel Vitest workers.
+  vi.stubGlobal('BroadcastChannel', class extends BroadcastChannel {
+    constructor(name: string) { super('login-retry-test:' + name); }
+  });
   // The merged host announces its public base before any module reads it.
   const meta = document.createElement('meta');
   meta.name = 'od-public-base';
@@ -30,7 +34,10 @@ import {
 import { useAccountSummary, resetAccountSummaryCacheForTest } from './AccountSettings';
 import { resetOdSessionChannelForTest } from './odSessionChannel';
 
-afterAll(() => resetOdSessionChannelForTest());
+afterAll(() => {
+  resetOdSessionChannelForTest();
+  vi.unstubAllGlobals();
+});
 
 const signedIn = { authenticated: true, user: { id: 'u1', email: 'a@example.test', displayName: 'A' } };
 const settle = () => new Promise(resolve => setTimeout(resolve, 30));
@@ -51,7 +58,7 @@ it('keeps logout protection until a changed notice confirms a login and retries 
   const resolve = vi.fn().mockResolvedValueOnce(pending)
     .mockResolvedValueOnce(new Response(null, { status: 401 }))
     .mockResolvedValueOnce(Response.json({ appUserId: 'u1', sessionId: 's1' }));
-  vi.stubGlobal('fetch', resolve);
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(resolve);
   const root = createRoot(document.createElement('div'));
   const auth = new BroadcastChannel('od-auth-session');
   let state: string | undefined;
@@ -83,7 +90,7 @@ it('keeps logout protection until a changed notice confirms a login and retries 
     auth.close();
     act(() => root.unmount());
     frame.mockRestore();
-    vi.unstubAllGlobals();
+    fetchSpy.mockRestore();
   }
 });
 
@@ -93,7 +100,7 @@ it('keeps a guest cooldown on an unconfirmed change and retries handoff only aft
   const navigate = vi.spyOn(odSilentSignInPage, 'navigate').mockImplementation(() => {});
   const resolve = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }))
     .mockResolvedValueOnce(Response.json({ appUserId: 'u2', sessionId: 's2' }));
-  vi.stubGlobal('fetch', resolve);
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(resolve);
   const visit = () => {
     resetOdSilentSignInForTest();
     return startOdSilentSignInIfEligible();
@@ -126,6 +133,6 @@ it('keeps a guest cooldown on an unconfirmed change and retries handoff only aft
     auth.close();
     frame.mockRestore();
     navigate.mockRestore();
-    vi.unstubAllGlobals();
+    fetchSpy.mockRestore();
   }
 });

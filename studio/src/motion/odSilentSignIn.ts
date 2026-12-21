@@ -195,7 +195,7 @@ async function startSilentSignInPageFallback(): Promise<void> {
   }
   if (navigator.onLine === false) return;
   const start = () => {
-    if (interrupted || isOdSilentSignInOptedOut()) return;
+    if (!initialResolutionHandled || interrupted || isOdSilentSignInOptedOut()) return;
     const lease = readStorage(handoffLeaseKey);
     const remaining = Number(lease?.split(':')[0]) - Date.now();
     if (lease && remaining > 0 && remaining <= handoffLeaseMs) return watchHandoff(lease, remaining);
@@ -251,17 +251,19 @@ function canProbe(): boolean {
 /** Keep the original promise identity through the retry so every account reader invalidates the same cache entry. */
 async function probeWithLoginRetry(): Promise<boolean> {
   let returning = finishHandoff(false);
-  let authenticated = await odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS);
-  if (!initialResolutionHandled && !authenticated && !interrupted) {
-    // A confirmed login re-armed the page while the guest frame was loading. Consume it once.
+  // Each frame consumes the notices received before it starts. Only a newer login can re-arm it.
+  do {
     initialResolutionHandled = true;
-    if (!canProbe()) return false;
+    const authenticated = await odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS);
+    if (interrupted || isOdSilentSignInOptedOut()) return false;
+    if (authenticated) {
+      initialResolutionHandled = true;
+      return true;
+    }
+    if (initialResolutionHandled && !returning) await startSilentSignInPageFallback();
     returning = false;
-    authenticated = await odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS);
-  }
-  if (interrupted || isOdSilentSignInOptedOut()) return false;
-  if (!authenticated && !returning) await startSilentSignInPageFallback();
-  return authenticated;
+  } while (!initialResolutionHandled && !interrupted && canProbe());
+  return false;
 }
 
 /** Start one sync on the initial guest resolution or after a confirmed login. */
@@ -272,7 +274,6 @@ export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
   if (!canProbe()) return null;
   interrupted = false;
   inflight = probeWithLoginRetry().finally(() => {
-    initialResolutionHandled = true;
     inflight = null;
     notify();
   });

@@ -242,6 +242,24 @@ describe('merged host page fallback', () => {
       expect(startOdSilentSignInIfEligible()).toBeNull();
     });
 
+    it.each([true, false])('consumes a login arriving during the retry exactly once (result %s)', async success => {
+      let finishRetry!: (value: boolean) => void;
+      const retry = new Promise<boolean>(resolve => { finishRetry = resolve; });
+      odSilentSignInFrame.run = vi.fn().mockResolvedValueOnce(false)
+        .mockReturnValueOnce(retry).mockResolvedValueOnce(success);
+      const first = startOdSilentSignInIfEligible();
+      retryOdSilentSignInAfterLogin();
+      await Promise.resolve();
+      expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(2);
+      retryOdSilentSignInAfterLogin();
+      expect(startOdSilentSignInIfEligible()).toBe(first);
+      finishRetry(false);
+      expect(await first).toBe(success);
+      expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(3);
+      expect(navigations).toHaveLength(success ? 0 : 1);
+      expect(startOdSilentSignInIfEligible()).toBeNull();
+    });
+
     it('discards a late retry result on logout and releases the shared promise', async () => {
       let finish!: (value: boolean) => void;
       const retry = new Promise<boolean>(resolve => { finish = resolve; });
