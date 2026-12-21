@@ -8,6 +8,8 @@ import { isWorkspaceSettingsPage } from './workspace-url.ts';
  * assets, or host integration handlers. Neither the local server nor dev proxies
  * may rewrite these paths to `studio/build/index.html`.
  */
+export const ODI_ROUTE = '/odi' as const;
+
 export const RESERVED_BACKEND_PREFIXES = [
   '/api',
   '/motion-api',

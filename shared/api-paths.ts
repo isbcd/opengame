@@ -26,3 +26,6 @@ export function apiRelativePath(pathname: string): string | null {
   }
   return null;
 }
+
+export const CHANNELS_API_PATHS = ['/motion-api/channels', '/cloud-api/channels'] as const;
+export const PERSONAL_AGENT_API_PATHS = ['/motion-api/personal-agent', '/cloud-api/personal-agent'] as const;
