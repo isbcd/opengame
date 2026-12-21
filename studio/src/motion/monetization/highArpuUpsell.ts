@@ -129,8 +129,13 @@ type AnnualNudgeRecord = {
 };
 
 const annualNudgeRecordsInMemory = new Map<string, AnnualNudgeRecord>();
-const activeAnnualNudgeSlotByAccount = new Map<string, string>();
+const activeAnnualNudgeSlotByAccount = new Map<string, { slotId: string; claimedAt: number }>();
 const annualNudgeListeners = new Set<() => void>();
+let nextAnnualNudgeMountSeq = 0;
+
+export function createAnnualNudgeMountToken(artifactId: string): string {
+  return `${artifactId}#${++nextAnnualNudgeMountSeq}`;
+}
 
 const accountUpgradeDismissedInMemory = new Set<string>();
 const accountUpgradeListeners = new Set<() => void>();
@@ -186,35 +191,46 @@ export function isAnnualNudgeBlocked(accountKey: string, slotId: string, now = D
   const record = readAnnualNudgeRecord(accountKey);
   if (record.dismissedUntil !== undefined && now < record.dismissedUntil) return true;
   const activeSlot = activeAnnualNudgeSlotByAccount.get(accountKey);
-  if (activeSlot === slotId) return false;
-  if (activeSlot !== undefined) return true;
+  if (activeSlot) {
+    if (activeSlot.slotId === slotId) return false;
+    if (now - activeSlot.claimedAt < ANNUAL_NUDGE_COOLDOWN_MS) return true;
+  }
   if (record.shownAt !== undefined && now - record.shownAt < ANNUAL_NUDGE_COOLDOWN_MS) return true;
   return false;
 }
 
+export function isAnnualNudgeSlotOwner(accountKey: string, slotId: string, now = Date.now()): boolean {
+  const record = readAnnualNudgeRecord(accountKey);
+  if (record.dismissedUntil !== undefined && now < record.dismissedUntil) return false;
+  return activeAnnualNudgeSlotByAccount.get(accountKey)?.slotId === slotId;
+}
+
 /**
  * Claims the per-account 7-day display slot for an E25 annual nudge bar.
- * Returns `true` if this deliverable card slot is allowed to render the nudge.
+ * Returns `true` if this mounted deliverable card token is allowed to render the nudge.
  */
 export function claimAnnualNudgeSlot(accountKey: string, slotId: string, now = Date.now()): boolean {
   const record = readAnnualNudgeRecord(accountKey);
   if (record.dismissedUntil !== undefined && now < record.dismissedUntil) {
-    if (activeAnnualNudgeSlotByAccount.get(accountKey) === slotId) {
+    if (activeAnnualNudgeSlotByAccount.get(accountKey)?.slotId === slotId) {
       activeAnnualNudgeSlotByAccount.delete(accountKey);
     }
     return false;
   }
   const activeSlot = activeAnnualNudgeSlotByAccount.get(accountKey);
-  if (activeSlot === slotId) {
-    return true;
-  }
-  if (activeSlot !== undefined) {
-    return false;
+  if (activeSlot) {
+    if (activeSlot.slotId === slotId) {
+      return true;
+    }
+    if (now - activeSlot.claimedAt < ANNUAL_NUDGE_COOLDOWN_MS) {
+      return false;
+    }
+    activeAnnualNudgeSlotByAccount.delete(accountKey);
   }
   if (record.shownAt !== undefined && now - record.shownAt < ANNUAL_NUDGE_COOLDOWN_MS) {
     return false;
   }
-  activeAnnualNudgeSlotByAccount.set(accountKey, slotId);
+  activeAnnualNudgeSlotByAccount.set(accountKey, { slotId, claimedAt: now });
   writeAnnualNudgeRecord(accountKey, { ...record, shownAt: now });
   for (const listener of annualNudgeListeners) listener();
   return true;

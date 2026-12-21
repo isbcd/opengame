@@ -161,7 +161,7 @@ const HIGHER_TIER_SINGLE_LINE_COPY: Record<Exclude<UpgradeTargetTier, 'plus'>, {
 };
 
 export function deliverableUpsellStudioId(kind: string): 'motion' | 'game' | 'design' | null {
-  if (kind === 'game-project') return 'game';
+  if (kind === 'game-project' || kind === 'asset-3d') return 'game';
   if (kind === 'design-project' || kind === 'brand-kit' || kind === 'asset-image') return 'design';
   if (kind === 'motion-project' || kind === 'motion-export' || kind === 'asset-video' || kind === 'asset-audio') return 'motion';
   return null;

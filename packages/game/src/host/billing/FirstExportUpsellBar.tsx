@@ -13,7 +13,7 @@ import { openBalanceGate } from './gates.ts';
 const dismissed = new WeakSet<AbortSignal>();
 
 export function deliverableUpsellStudioId(kind: string): 'game' | null {
-  return kind === 'game-project' ? 'game' : null;
+  return kind === 'game-project' || kind === 'asset-3d' ? 'game' : null;
 }
 
 export function FirstExportUpsellBar({

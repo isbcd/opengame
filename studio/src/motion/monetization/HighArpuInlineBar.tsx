@@ -207,7 +207,7 @@ export function HighArpuInlineBar({
     } else {
       markCheckoutReturn(clickedId);
       routeUpgradeClick(event, source, clickedId, {
-        context: { studioId, modality: 'all' },
+        context: { studioId, modality: 'all', placementId },
         signedIn: true,
       });
     }

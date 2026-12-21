@@ -12,6 +12,8 @@ import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { safeLocalStorage } from '../../utils/safeStorage';
 import { YearEndAccountMenuItem } from '../BalanceEntry';
 import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_STARTS_AT } from '../campaignAttribution';
+import { CreationModelPicker } from '../GenerationModelPickers';
+import type { Model, ProviderState } from '../../../../shared/gateway';
 import { FirstExportUpsellBar, resetFirstExportUpsellDismissal } from './FirstExportUpsellBar';
 import { AccountTierUpgradeBar } from './AccountTierUpgradeBar';
 import { MonthlyToAnnualNudgeBar } from './MonthlyToAnnualNudgeBar';
@@ -41,6 +43,9 @@ const mocks = vi.hoisted(() => ({
   isTrackingV2Active: vi.fn(() => true),
   isTrackingV2Protocol: vi.fn(() => true),
   trackMotion: vi.fn(async () => 'queued'),
+  routeUpgradeClick: vi.fn((event: { preventDefault: () => void }) => {
+    event.preventDefault();
+  }),
 }));
 
 vi.mock('../AccountSettings', () => ({
@@ -55,6 +60,14 @@ vi.mock('../pageTracking', () => ({
 vi.mock('../tracking', () => ({
   trackMotion: mocks.trackMotion,
 }));
+
+vi.mock('../upgradeRouting', async importOriginal => {
+  const actual = await importOriginal<typeof import('../upgradeRouting')>();
+  return {
+    ...actual,
+    routeUpgradeClick: mocks.routeUpgradeClick,
+  };
+});
 
 vi.mock('../trackingV2', async importOriginal => {
   const actual = await importOriginal<typeof import('../trackingV2')>();
@@ -327,6 +340,152 @@ describe('E25 + E26 high-ARPU upsell resolvers & components', () => {
         );
       });
       expect(host.querySelector('[data-testid="e25-monthly-to-annual-bar"]')).not.toBeNull();
+    });
+
+    it('enforces the 7-day cap when the same artifact remounts without resetting session state, and re-enables after 7 days', async () => {
+      mocks.account = { state: 'signed-in', appUserId: 'usr_remount', plan: 'plus', billingInterval: 'month' };
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <MonthlyToAnnualNudgeBar artifactId="same-art-1" artifactKind="game-project" />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="e25-monthly-to-annual-bar"]')).not.toBeNull();
+
+      // Unmount and remount the exact same artifactId within 7 days WITHOUT calling resetAnnualNudgeSessionForTest.
+      await act(async () => { root.unmount(); });
+      vi.setSystemTime(Date.now() + 2 * 24 * 60 * 60 * 1000);
+      root = createRoot(host);
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <MonthlyToAnnualNudgeBar artifactId="same-art-1" artifactKind="game-project" />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="e25-monthly-to-annual-bar"]')).toBeNull();
+
+      // Once 7 days pass, another (or the same) artifact can claim again even without clearing session slots.
+      await act(async () => { root.unmount(); });
+      vi.setSystemTime(Date.now() + ANNUAL_NUDGE_COOLDOWN_MS + 1000);
+      root = createRoot(host);
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <MonthlyToAnnualNudgeBar artifactId="other-art-2" artifactKind="asset-3d" />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="e25-monthly-to-annual-bar"]')).not.toBeNull();
+    });
+
+    it('forwards dedicated placementId into routeUpgradeClick across E25, E26 low-quota, and E03 picker footer in local/desktop mode', async () => {
+      setCachedCloudDisklessMode(false);
+      mocks.account = { state: 'signed-in', authMode: 'oidc', appUserId: 'usr_local', plan: 'plus', billingInterval: 'month' };
+
+      // 1) HighArpuInlineBar (E25 deliverable)
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <MonthlyToAnnualNudgeBar artifactId="local-art-1" artifactKind="game-project" />
+          </I18nProvider>,
+        );
+      });
+      await act(async () => {
+        host.querySelector<HTMLAnchorElement>('[data-testid="e25-monthly-to-annual-bar"] a')!.click();
+      });
+      expect(mocks.routeUpgradeClick).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.any(String),
+        expect.any(String),
+        expect.objectContaining({
+          context: expect.objectContaining({
+            studioId: 'game',
+            modality: 'all',
+            placementId: 'cloud_web__annual_nudge__game__all__e25_monthly_to_annual',
+          }),
+        }),
+      );
+
+      // 2) BalanceEntry E26 low-quota row
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <Menu open trigger={<button type="button">menu</button>}>
+              <YearEndAccountMenuItem plan="plus" billingInterval="month" share={0.2} trackingPage="explore" />
+            </Menu>
+          </I18nProvider>,
+        );
+      });
+      await act(async () => {
+        document.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]')!.click();
+      });
+      expect(mocks.routeUpgradeClick).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.any(String),
+        expect.any(String),
+        expect.objectContaining({
+          context: expect.objectContaining({
+            studioId: 'account_menu',
+            modality: 'all',
+            placementId: 'cloud_web__account_menu__all__all__e26_low_quota_pro',
+          }),
+        }),
+      );
+
+      // 3) GenerationModelPickers E03 year-end footer
+      const pickerModel: Model = {
+        id: 'account:nano-banana-3',
+        provider: 'account',
+        modelId: 'nano-banana-3',
+        label: 'Nano Banana 3',
+        modality: 'image',
+        mode: 'text-to-image',
+        source: 'builtin',
+      };
+      const providers: ProviderState[] = [{
+        id: 'account',
+        label: 'OpenDesign',
+        available: true,
+        configured: true,
+        credentialSource: 'account',
+        plan: 'plus',
+        entitledModelIds: [pickerModel.id],
+      }];
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <CreationModelPicker
+              models={[pickerModel]}
+              providers={providers}
+              selected={pickerModel}
+              account={{ state: 'signed-in', plan: 'plus' }}
+              modelHeading={<span>Model</span>}
+              disabled={false}
+              onChoose={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>(`button[aria-label="${translate('zh-CN', 'Generation model')}"]`)!.click();
+      });
+      await act(async () => {
+        document.querySelector<HTMLAnchorElement>('.om-picker-yearend-link')!.click();
+      });
+      expect(mocks.routeUpgradeClick).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.any(String),
+        expect.any(String),
+        expect.objectContaining({
+          context: expect.objectContaining({
+            studioId: 'model_picker',
+            modality: 'image',
+            placementId: 'cloud_web__studio__model_picker__image__ye_picker_footer',
+          }),
+        }),
+      );
     });
   });
 

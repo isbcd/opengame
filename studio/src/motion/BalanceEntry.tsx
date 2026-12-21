@@ -182,7 +182,7 @@ export function YearEndAccountMenuItem({
       }
     };
     if (cloudWeb) report('landing_pricing');
-    else routeUpgradeClick(event, source, clickedId, { context: { studioId: 'account_menu', modality: 'all' }, report });
+    else routeUpgradeClick(event, source, clickedId, { context: { studioId: 'account_menu', modality: 'all', ...(placementId ? { placementId } : {}) }, report });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
   };
   return (

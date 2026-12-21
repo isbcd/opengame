@@ -16,6 +16,7 @@ import type { CreativePage } from '../exploreTracking';
 import { openDesignImageModelTier } from '../imageMenuModels';
 import { trackV2ElementClicked } from '../trackingV2';
 import { saveUpgradeIntent } from '../upgradeIntent';
+import { normalizePlanTier } from '../yearEndFlagships';
 import { openBalanceGate, openResolutionGate } from './monetizationGateBus';
 
 export type ResolutionLockInfo = {
@@ -82,18 +83,22 @@ export function getImageResolutionLock({
     cap = '1K';
   } else if (account?.state === 'signed-in') {
     if (account.billingUnavailable) return null;
-    const plan = (account.plan ?? providerPlan)?.trim().toLowerCase();
-    if (accountNotIncluded || plan === 'free' || plan === 'go') {
+    const accountTier = normalizePlanTier(account.plan);
+    const providerTier = normalizePlanTier(providerPlan);
+    const tier = accountTier ?? providerTier;
+    if (accountNotIncluded || tier === 'free' || tier === 'go') {
       cap = '1K';
+    } else if (accountTier) {
+      cap = imageResolutionCap({ ...account, plan: accountTier }, model.modelId);
     } else {
-      cap = imageResolutionCap(account, model.modelId) ?? imageResolutionCapForPlan(providerPlan, model.modelId);
+      cap = imageResolutionCapForPlan(providerTier ?? providerPlan, model.modelId);
     }
   } else {
-    const plan = providerPlan?.trim().toLowerCase();
-    if (accountNotIncluded || plan === 'free' || plan === 'go') {
+    const providerTier = normalizePlanTier(providerPlan);
+    if (accountNotIncluded || providerTier === 'free' || providerTier === 'go') {
       cap = '1K';
     } else {
-      cap = imageResolutionCapForPlan(plan, model.modelId);
+      cap = imageResolutionCapForPlan(providerTier ?? providerPlan, model.modelId);
     }
   }
 

@@ -8,9 +8,11 @@ import { HighArpuInlineBar } from './HighArpuInlineBar';
 import {
   annualNudgePlacementId,
   claimAnnualNudgeSlot,
+  createAnnualNudgeMountToken,
   deliverableAnnualStudioId,
   dismissAnnualNudge,
   isAnnualNudgeBlocked,
+  isAnnualNudgeSlotOwner,
   resolveAccountStorageKey,
   resolveMonthlyToAnnualPlan,
   subscribeAnnualNudgeChange,
@@ -39,6 +41,7 @@ export function MonthlyToAnnualNudgeBar({
   const accountKey = resolveAccountStorageKey(account);
   const storageEpoch = getPrivateStorageEpoch();
   const studio = deliverableAnnualStudioId(artifactKind);
+  const [mountToken] = useState(() => createAnnualNudgeMountToken(artifactId));
   const [allowed, setAllowed] = useState(false);
 
   useEffect(() => {
@@ -47,17 +50,17 @@ export function MonthlyToAnnualNudgeBar({
       return;
     }
     const syncAllowed = () => {
-      if (isAnnualNudgeBlocked(accountKey, artifactId)) {
+      if (isAnnualNudgeBlocked(accountKey, mountToken)) {
         setAllowed(false);
         return;
       }
-      setAllowed(claimAnnualNudgeSlot(accountKey, artifactId));
+      setAllowed(claimAnnualNudgeSlot(accountKey, mountToken));
     };
     syncAllowed();
     return subscribeAnnualNudgeChange(() => {
-      setAllowed(!isAnnualNudgeBlocked(accountKey, artifactId));
+      setAllowed(isAnnualNudgeSlotOwner(accountKey, mountToken));
     });
-  }, [currentPlan, accountKey, artifactId]);
+  }, [currentPlan, accountKey, mountToken]);
 
   if (!currentPlan || !allowed) return null;
 

@@ -233,6 +233,7 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       expect(bar.getAttribute('data-target-plan')).toBe('plus');
       expect(bar.getAttribute('data-placement-id')).toBe('cloud_web__artifact_ready__design__all__e15_deliverable');
       expect(deliverableUpsellStudioId('game-project')).toBe('game');
+      expect(deliverableUpsellStudioId('asset-3d')).toBe('game');
       expect(deliverableUpsellStudioId('design-project')).toBe('design');
       expect(deliverableUpsellStudioId('motion-export')).toBe('motion');
 
@@ -298,6 +299,27 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
 
       // Non-OpenDesign BYOK -> never locked
       expect(getImageResolutionLock({ model: { provider: 'fal', modality: 'image', modelId: 'flux' }, value: '4K', account: { state: 'signed-in', plan: 'free' } })).toBeNull();
+
+      // Suffixed / aliased plan names normalize via normalizePlanTier before cap lookup
+      for (const plan of ['free_monthly', 'go-annual', 'go_monthly']) {
+        expect(getImageResolutionLock({ model: nb3, value: '2K', account: { state: 'signed-in', plan } })).toMatchObject({ requiredPlan: 'pro', tierLabel: 'Pro' });
+        expect(getImageResolutionLock({ model: nb3, value: '4K', account: { state: 'signed-in', plan } })).toMatchObject({ requiredPlan: 'max', tierLabel: 'Max' });
+        expect(getImageResolutionLock({ model: nb3, value: '2K', providerPlan: plan })).toMatchObject({ requiredPlan: 'pro', tierLabel: 'Pro' });
+      }
+      for (const plan of ['plus_monthly', 'plus-annual', 'go-plus', 'go plus']) {
+        expect(getImageResolutionLock({ model: nb3, value: '2K', account: { state: 'signed-in', plan } })).toMatchObject({ requiredPlan: 'pro', tierLabel: 'Pro' });
+        expect(getImageResolutionLock({ model: gptImage2, value: '2K', account: { state: 'signed-in', plan } })).toBeNull();
+        expect(getImageResolutionLock({ model: gptImage2, value: '4K', account: { state: 'signed-in', plan } })).toMatchObject({ requiredPlan: 'max', tierLabel: 'Max' });
+        expect(getImageResolutionLock({ model: nb3, value: '2K', providerPlan: plan })).toMatchObject({ requiredPlan: 'pro', tierLabel: 'Pro' });
+      }
+      for (const plan of ['pro_yearly', 'pro_monthly', 'go-pro', 'go pro']) {
+        expect(getImageResolutionLock({ model: nb3, value: '2K', account: { state: 'signed-in', plan } })).toBeNull();
+        expect(getImageResolutionLock({ model: nb3, value: '4K', account: { state: 'signed-in', plan } })).toMatchObject({ requiredPlan: 'max', tierLabel: 'Max' });
+        expect(getImageResolutionLock({ model: nb3, value: '4K', providerPlan: plan })).toMatchObject({ requiredPlan: 'max', tierLabel: 'Max' });
+      }
+      for (const plan of ['max_monthly', 'ultra_yearly']) {
+        expect(getImageResolutionLock({ model: nb3, value: '4K', account: { state: 'signed-in', plan } })).toBeNull();
+      }
     });
 
     it('renders Pro/Max badges in GenerationParameters, keeps active resolution intact on locked click, and opens target-tier modal', async () => {
