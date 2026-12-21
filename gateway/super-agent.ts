@@ -8670,25 +8670,16 @@ export class SuperAgentConversations {
     });
   }
 
-  /**
-   * Lists the media the Agent saved into the conversation's outputs project in the workspace's library (OPEND-6755),
-   * however the turn ended: a completed turn indexes its committed revision; stopped/failed turns list the latest revision.
-   */
+  /** Indexes conversation `_outputs` media into the library and reconciles cards/workflow state (OPEND-6755). */
   private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome, skipWriteback = false): Promise<void> {
     await indexAndWriteBackPilotTurnOutputs({
-      directory: this.store.directory,
-      chat: active.chat,
-      deleted: active.deleted,
-      hasPilotStop: Boolean(active.pilotStop),
-      cancelledOutputs: active.cancelledOutputs,
-      setCancelledOutputs: next => { active.cancelledOutputs = next; },
-      turnStartedAt: active.turnStartedAt,
-      turnUserMessageId: active.turnUserMessageId,
-      turnArtifactIds: active.turnArtifactIds,
-      pilotRequestId: active.pilotRequestId,
-      pilotDelivery: active.pilotDelivery,
-      outcome,
+      directory: this.store.directory, chat: active.chat, deleted: active.deleted, hasPilotStop: Boolean(active.pilotStop),
+      cancelledOutputs: active.cancelledOutputs, setCancelledOutputs: next => { active.cancelledOutputs = next; },
+      turnStartedAt: active.turnStartedAt, turnUserMessageId: active.turnUserMessageId,
+      turnArtifactIds: active.turnArtifactIds, presentedArtifactIds: active.presentedArtifactIds,
+      pilotRequestId: active.pilotRequestId, pilotDelivery: active.pilotDelivery, outcome,
       designProjects: designProjectsFor(this.store.directory),
+      persistChat: () => this.persist(active, true),
       skipWriteback,
     });
   }
