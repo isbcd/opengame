@@ -3,6 +3,8 @@ export interface AmrSessionTarget {
   readonly sessionId: string;
 }
 
+export type StudioSignoutOwner = Pick<AmrSessionTarget, 'appUserId'> & Partial<Pick<AmrSessionTarget, 'sessionId'>>;
+
 interface AmrSessionResponse {
   readonly current?: unknown;
   readonly appUserId?: unknown;
@@ -23,7 +25,7 @@ function parseAmrSession(raw: unknown): AmrSessionTarget | null {
   const nested = payload.current && typeof payload.current === 'object' && !Array.isArray(payload.current)
     ? payload.current as AmrSessionResponse
     : payload;
-  return typeof nested.appUserId === 'string' && nested.appUserId && typeof nested.sessionId === 'string' && nested.sessionId
+  return typeof nested.appUserId === 'string' && nested.appUserId.trim() && typeof nested.sessionId === 'string' && nested.sessionId.trim()
     ? { appUserId: nested.appUserId, sessionId: nested.sessionId }
     : null;
 }
@@ -48,12 +50,24 @@ export async function resolveAmrSession(fetcher: typeof fetch, origin: string): 
 export async function postAmrSessionAction(
   fetcher: typeof fetch,
   origin: string,
-  target: AmrSessionTarget,
+  owner: AmrSessionTarget,
 ): Promise<Response> {
   return fetchWithTimeout(fetcher, `${origin}/api/auth/sign-out`, {
     method: 'POST', credentials: 'include', cache: 'no-store',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     keepalive: true,
-    body: JSON.stringify({ expectedAppUserId: target.appUserId, expectedSessionId: target.sessionId }),
+    body: JSON.stringify({ expectedAppUserId: owner.appUserId, expectedSessionId: owner.sessionId }),
   }, AMR_SIGNOUT_TIMEOUT_MS);
+}
+
+export async function postMergedStudioLogout(fetcher: typeof fetch, url: string, owner: StudioSignoutOwner): Promise<void> {
+  try {
+    const response = await fetchWithTimeout(fetcher, url, {
+      method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error', keepalive: true,
+      headers: { 'x-expected-app-user-id': encodeURIComponent(owner.appUserId) },
+    }, AMR_SIGNOUT_TIMEOUT_MS);
+    if (!response.ok && response.status !== 409) console.warn(`[auth] Studio logout rejected (${response.status})`);
+  } catch {
+    console.warn('[auth] Studio logout unavailable');
+  }
 }

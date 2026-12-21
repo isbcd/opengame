@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanupMounted, mountHost, trackedRoot } from '../components/ui/mountHost.testHelpers';
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../i18n/I18n';
+import { safeSessionStorage } from '../utils/safeStorage';
 import { readStudioUiPreferences } from '../utils/studioUiPreferences';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { getHostedAccountState, resetAccountSummaryCacheForTest } from './AccountSettings';
@@ -224,6 +225,24 @@ it('checks response.ok before suppressing One Tap and broadcasting sign-out from
   } finally {
     window.removeEventListener('motion:account-changed', accountChanged);
   }
+});
+
+it('binds the sign-out click to the displayed account when the cookie has switched owners', async () => {
+  accountHook.account = { state: 'signed-in', authMode: 'oidc', userId: 'local-a', appUserId: 'app+a', user: { name: 'A' } };
+  const logout = vi.fn(async () => Response.json({ code: 'ACCOUNT_MISMATCH' }, { status: 409 }));
+  vi.stubGlobal('fetch', logout);
+  vi.mocked(gatewayRequest).mockResolvedValue({ authenticated: true, user: { id: 'local-b', appUserId: 'app-b' } });
+  const openSettings = vi.fn();
+  mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={openSettings} /></I18nProvider>);
+  await click(document.querySelector('[aria-label="Account menu"]'));
+  await click([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Sign out'))!);
+  expect(logout).toHaveBeenCalledExactlyOnceWith('/auth/logout', {
+    method: 'POST', credentials: 'same-origin', headers: { 'x-expected-app-user-id': 'app%2Ba' },
+  });
+  expect(gatewayRequest).toHaveBeenCalledWith('account/summary');
+  expect(accountHook.resetIdentity).not.toHaveBeenCalled();
+  expect(safeSessionStorage()!.getItem('od_onetap_suppressed_once')).toBeNull();
+  expect(openSettings).not.toHaveBeenCalled();
 });
 
 it('syncs canonical appUserId and externalWorkspaceId to tracking and resets identity on sign-out', async () => {

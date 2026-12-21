@@ -1,6 +1,7 @@
 import { readPublicBase } from '../../../shared/public-base';
+import { getPrivateSwrIdentity } from './swrCache';
 import { safeLocalStorage } from '../utils/safeStorage';
-import { postAmrSessionAction, resolveAmrSession } from '../api/amrSession';
+import { postMergedStudioLogout, postAmrSessionAction, resolveAmrSession, type StudioSignoutOwner } from '../api/amrSession';
 
 interface MetaDocument {
   querySelector(selectors: string): { getAttribute(name: string): string | null } | null;
@@ -97,10 +98,10 @@ export function subscribeOdSessionChanges(onChange: (message: OdSessionChangedMe
   return () => target.removeEventListener('message', listener);
 }
 
-function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
+function readAmrSignoutConfig(doc?: MetaDocument): { origin: string; logout?: string } | null {
   const documentRef = doc ?? globalThis.document as MetaDocument | undefined;
   const base = readPublicBase(documentRef);
-  if (!base || !documentRef) return null;
+  if (!documentRef) return null;
   const meta = documentRef.querySelector('meta[data-amr-signout-enabled="1"]');
   if (!meta) return null;
   const raw = meta.getAttribute('data-amr-signout-origin')?.trim();
@@ -108,7 +109,11 @@ function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
   try {
     const origin = new URL(raw);
     if (!['https:', 'http:'].includes(origin.protocol) || origin.origin !== raw) return null;
-    return { origin: origin.origin };
+    if (base) return { origin: origin.origin };
+    if (meta.getAttribute('data-legacy-studio-origin') !== globalThis.location?.origin) return null;
+    const logout = new URL(meta.getAttribute('data-merged-studio-logout') ?? '');
+    if (!['https:', 'http:'].includes(logout.protocol) || !logout.pathname.endsWith('/auth/logout')) return null;
+    return { origin: origin.origin, logout: logout.href };
   } catch {
     // fail-open: malformed runtime metadata must not interrupt local logout.
     return null;
@@ -122,7 +127,7 @@ export type AmrAuthSessionMessage =
 
 function openAmrAuthSessionChannel(): BroadcastChannel | null {
   if (amrChannel) return amrChannel;
-  if (!readAmrSignoutConfig() || typeof BroadcastChannel !== 'function') return null;
+  if (!readPublicBase() || !readAmrSignoutConfig() || typeof BroadcastChannel !== 'function') return null;
   try {
     amrChannel = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
   } catch {
@@ -165,13 +170,13 @@ export function subscribeAmrAuthSessionChanges(
 }
 
 interface AmrSignoutNotificationState {
-  notified: boolean;
+  notice?: 'changed' | 'signed_out';
   timedOut: boolean;
 }
 
-function broadcastAmrAuthSession(message: AmrAuthSessionMessage, state?: AmrSignoutNotificationState): void {
-  if (state?.notified) return;
-  if (state) state.notified = true;
+function broadcastAmrAuthSession(message: Exclude<AmrAuthSessionMessage, { type: 'signing_out' }>, state?: AmrSignoutNotificationState): void {
+  if (state?.notice) return;
+  if (state) state.notice = message === 'changed' ? message : message.type;
   const target = openAmrAuthSessionChannel();
   if (!target) return;
   try {
@@ -181,24 +186,56 @@ function broadcastAmrAuthSession(message: AmrAuthSessionMessage, state?: AmrSign
   }
 }
 
+// Keep only the first matching AMR session observed for this signed-in Studio account.
+// A later console login must not replace this tab's binding during a summary refresh.
+let binding: StudioSignoutOwner | null = null;
+
+export function bindStudioSignoutOwner(appUserId: string | null | undefined, fetcher: typeof fetch = fetch): void {
+  if (!appUserId) {
+    binding = null;
+    return;
+  }
+  const config = readAmrSignoutConfig();
+  if (!config || binding?.appUserId === appUserId) return;
+  const entry: StudioSignoutOwner = { appUserId };
+  binding = entry;
+  void resolveAmrSession(fetcher, config.origin).then(({ target }) => {
+    if (binding === entry && target?.appUserId === appUserId) binding = { appUserId, sessionId: target.sessionId };
+  });
+}
+
+/** Snapshot Studio's verified owner before local logout clears the account store. */
+export function studioSignoutOwner(appUserId?: string | null): StudioSignoutOwner | null {
+  if (!appUserId) return null;
+  return binding?.appUserId === appUserId ? { ...binding } : { appUserId };
+}
+
 /** Ends the AMR browser session after local Studio logout, when enabled for a trusted merged-site page. */
 async function signOutMergedSiteAmrSessionInternal(
+  owner: StudioSignoutOwner | null,
   fetcher: typeof fetch,
   state?: AmrSignoutNotificationState,
 ): Promise<void> {
   const config = readAmrSignoutConfig();
-  if (!config) return;
+  if (!config || !owner?.appUserId) return;
   const resolved = await resolveAmrSession(fetcher, config.origin);
   if (resolved.failed) {
     broadcastAmrAuthSession('changed', state);
     return;
   }
-  if (!resolved.target) return;
-  const target = resolved.target;
+  if (!resolved.target || state?.timedOut) return;
+  if (resolved.target.appUserId !== owner.appUserId || (owner.sessionId && resolved.target.sessionId !== owner.sessionId)) {
+    broadcastAmrAuthSession('changed', state);
+    return;
+  }
+  // On cold reload the first binding may still be pending. Pin the matching
+  // resolve result for both attempts so a retry cannot target a later login.
+  const expected = { appUserId: owner.appUserId, sessionId: owner.sessionId ?? resolved.target.sessionId };
+  if (!expected.sessionId.trim()) return;
   let transientFailure = false;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 2 && !state?.timedOut; attempt++) {
     try {
-      const response = await postAmrSessionAction(fetcher, config.origin, target);
+      const response = await postAmrSessionAction(fetcher, config.origin, expected);
       if (response.status >= 200 && response.status < 300) {
         broadcastAmrAuthSession({ type: 'signed_out', confirmedAtMs: Date.now() }, state);
         return;
@@ -224,21 +261,19 @@ async function signOutMergedSiteAmrSessionInternal(
   broadcastAmrAuthSession('changed', state);
 }
 
-export async function signOutMergedSiteAmrSession(fetcher: typeof fetch = fetch): Promise<void> {
-  await signOutMergedSiteAmrSessionInternal(fetcher);
-}
-
-function isMergedSiteAmrSignoutEnabled(): boolean {
-  return readAmrSignoutConfig() !== null;
+export async function signOutMergedSiteAmrSession(owner: StudioSignoutOwner | null, fetcher: typeof fetch = fetch): Promise<void> {
+  await signOutMergedSiteAmrSessionInternal(owner, fetcher);
 }
 
 /** Wait for the AMR sign-out briefly so page navigation does not abort the browser request. */
 export async function signOutMergedSiteAmrSessionBeforeNavigation(
+  owner: StudioSignoutOwner | null,
   fetcher: typeof fetch = fetch,
   timeoutMs = AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS,
-): Promise<void> {
-  if (!isMergedSiteAmrSignoutEnabled()) return;
-  const state: AmrSignoutNotificationState = { notified: false, timedOut: false };
+): Promise<'logout' | 'changed'> {
+  const config = readAmrSignoutConfig();
+  if (!owner?.appUserId || !config) return 'logout';
+  const state: AmrSignoutNotificationState = { timedOut: false };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>(resolve => {
     timer = setTimeout(() => {
@@ -249,13 +284,18 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
     }, timeoutMs);
   });
   try {
-    await Promise.race([signOutMergedSiteAmrSessionInternal(fetcher, state), timeout]);
+    await Promise.race([Promise.all([
+      signOutMergedSiteAmrSessionInternal(owner, fetcher, state),
+      config.logout && postMergedStudioLogout(fetcher, config.logout, owner),
+    ]), timeout]);
+    // A recheck notice must not be followed by a logout on the other channel.
+    return state.notice === 'changed' ? 'changed' : 'logout';
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
 }
 
-type MergedSessionState = 'signed_out' | 'signed_in' | 'changed';
+export type MergedSessionState = 'signed_out' | 'signed_in' | 'changed';
 export type MergedSessionSource = 'od-session' | 'od-auth-session';
 
 interface MergedSessionSubscriptionOptions {
@@ -284,8 +324,36 @@ export function subscribeMergedSessionChanges(
   };
 }
 
+// A tab return requests verification only. Login subscribers must never re-arm a silent probe for it.
+export function subscribeMergedSessionReturn(revalidate: () => void, hadSession: () => boolean): () => void {
+  const merged = !!readPublicBase();
+  if (typeof window === 'undefined' || (!merged && !readAmrSignoutConfig())) return () => {};
+  const onFocus = () => {
+    if (getPrivateSwrIdentity() || hadSession()) revalidate();
+  };
+  const onRestore = (event: PageTransitionEvent) => {
+    if (!event.persisted) return;
+    if (merged) revalidate();
+    else onFocus();
+  };
+  const onVisible = () => {
+    if (document.visibilityState !== 'visible') return;
+    if (merged && !amrChannel) revalidate();
+    else onFocus();
+  };
+  window.addEventListener('focus', onFocus);
+  window.addEventListener('pageshow', onRestore);
+  document.addEventListener('visibilitychange', onVisible);
+  return () => {
+    window.removeEventListener('focus', onFocus);
+    window.removeEventListener('pageshow', onRestore);
+    document.removeEventListener('visibilitychange', onVisible);
+  };
+}
+
 /** Test hook: close the channel between isolated tests. */
 export function resetOdSessionChannelForTest(): void {
+  binding = null;
   channel?.close();
   channel = null;
   amrChannel?.close();

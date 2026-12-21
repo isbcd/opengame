@@ -781,6 +781,30 @@ describe('legacy host hand-off switched off', () => {
   });
 });
 
+for (const fromLegacy of [true, false]) {
+  it('revokes both linked sessions after a checked logout from ' + (fromLegacy ? 'legacy' : 'merged') + ' Studio', async () => {
+    const host = 'gateway.example.test';
+    const f = await fixture({ config: makeConfig({
+      APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: host,
+    }) });
+    const user = await f.user();
+    const legacy = await createBrowserSession(f.store, user);
+    const merged = (await handOff(f, legacy.token, { passthrough: true })).session!.value;
+    assert.equal(await signedIn(f, legacy.token), user.userId);
+    assert.equal(await signedIn(f, merged), user.userId);
+    const response = await f.app.request(fromLegacy ? '/auth/logout' : '/studio/auth/logout', {
+      method: 'POST', headers: {
+        ...(fromLegacy ? { origin: APP, host: new URL(APP).host } : { ...GATEWAY, origin: SITE, host }),
+        cookie: SESSION_COOKIE_NAME + '=' + (fromLegacy ? legacy.token : merged),
+        'x-expected-app-user-id': 'usr_app_1',
+      },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(await signedIn(f, legacy.token), null);
+    assert.equal(await signedIn(f, merged), null);
+  });
+}
+
 describe('console logout account binding', () => {
   for (const prefix of ['', '/studio']) {
     it('checks the expected account before any logout side effects at ' + prefix + '/auth/logout', async () => {
@@ -808,7 +832,7 @@ describe('console logout account binding', () => {
         assert.deepEqual(f.stoppedPilotSessions, []);
       }
       const guest = await logout(expected, '');
-      assert.equal(guest.status, 409);
+      assert.deepEqual([guest.status, await guest.json()], [200, { ok: true, status: 'no_session' }]);
       assert.equal(guest.headers.has('set-cookie'), false);
       const matched = await logout(expected);
       assert.equal(matched.status, 200);

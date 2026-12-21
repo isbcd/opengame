@@ -112,7 +112,7 @@ export function ApplicationAccountMenu({
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
   async function signOut() {
     try {
-      await signOutHostedAccount();
+      await signOutHostedAccount({ account });
     } catch {
       openSettings('account');
     }
