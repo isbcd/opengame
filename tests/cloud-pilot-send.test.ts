@@ -1794,6 +1794,9 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   });
   assert.ok(motionOnly);
   assert.match(motionOnly, /Cloud sandbox path & tools rule/);
+  assert.match(motionOnly, /at most 3–4 hero\/key images/);
+  assert.match(motionOnly, /NO `_outputs\/assets\/` subdirectory/);
+  assert.match(motionOnly, /opendesign_project_write\(action="create"\)` requires `requirements` and forbids `projectId`/);
 
   const readOnlyActive = pilotDesignRuntimeGuidance({
     entryMode: 'design',
