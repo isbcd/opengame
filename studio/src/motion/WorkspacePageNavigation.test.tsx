@@ -1,3 +1,4 @@
+import { mockDraftUpload, uploadDraftAttachment } from './workspaceDraftTestHelpers';
 import { loadWorkspaceSearchResults, workspaceMenuImports } from './workspaceFeatureImports';
 // @vitest-environment happy-dom
 import { skillCategories } from './skillCategories';
@@ -3150,44 +3151,44 @@ it('switches to AI Video inside Motion Studio without adding a history entry for
   expect(workspaceHistoryIndex()).toBe(index + 1);
 });
 
+it('keeps an attachment-only draft focused without a campaign modal after Clear mode', async () => {
+  history.replaceState(null, '', '/agent?mode=audio');
+  await mount();
+  const { queueSuperAgentHandoff } = await import('./superAgentHandoff');
+  await act(async () => queueSuperAgentHandoff({ prompt: '', mode: 'audio', attachments: [{ id: 'notes', kind: 'file', title: 'notes.txt' }] }));
+  const tray = () => container.querySelector('.om-sa-composer-chips');
+  await waitForMount(tray, 'attachment tray');
+  await click('Clear mode');
+  const input = container.querySelector('.om-sa-home [data-has-draft] .om-sa-composer-editor');
+  expect(input?.textContent).toBe('');
+  expect(tray()?.textContent).toContain('notes.txt');
+  await waitForMount(() => document.activeElement === input, 'composer focus');
+  expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
+});
+
 it.each(['Create', 'Clear mode'])('handles the unsent draft and attachment when leaving a mode via %s', async action => {
   history.replaceState(null, '', '/agent?mode=audio');
-  const baseFetcher = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation(async (input: string, init?: RequestInit) => {
-    if (new URL(input, location.origin).pathname.endsWith('/super-agent/uploads') && init?.method === 'POST') {
-      return Response.json({ attachment: {
-        id: 'draft-upload', kind: 'file', title: 'notes.txt', subtitle: 'Uploaded file',
-        rootKey: 'upload', filePath: 'notes.txt', sizeBytes: 5, mimeType: 'text/plain',
-      } });
-    }
-    return baseFetcher(input, init);
-  });
+  mockDraftUpload(fetcher);
   await mount();
   await click('Product launch soundtrack');
   const editor = () => container.querySelector<HTMLElement>('.om-sa-composer-editor')!;
-  const draft = editor().textContent;
-  expect(draft).toContain('Compose an upbeat');
-  const fileInput = container.querySelector<HTMLInputElement>('.om-sa-stream input[type="file"]')!;
-  await act(async () => {
-    Object.defineProperty(fileInput, 'files', { value: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] });
-    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  expect(editor().textContent).toContain('Compose an upbeat');
+  await uploadDraftAttachment(container);
   await waitForMount(() => editor().querySelector('.om-sa-inline-mention'), 'uploaded attachment');
-  expect(editor().textContent).toContain('notes.txt');
   const attachedDraft = editor().textContent;
+  expect(attachedDraft).toContain('notes.txt');
   const index = workspaceHistoryIndex();
   if (action === 'Create') {
     await openNewTaskFromSidebar();
     expect(editor().textContent).toBe('');
     expect(editor().querySelector('.om-sa-inline-mention')).toBeNull();
     return;
-  } else {
-    await click('Clear mode');
-    expect(location.pathname + location.search).toBe('/agent');
-    expect(container.querySelector('.om-sa-home')).not.toBeNull();
-    expect(workspaceHistoryIndex()).toBe(index);
-    await waitForMount(() => document.activeElement === editor(), 'composer focus');
   }
+  await click('Clear mode');
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
+  expect(workspaceHistoryIndex()).toBe(index);
+  await waitForMount(() => document.activeElement === editor(), 'composer focus');
   expect(editor().textContent).toBe(attachedDraft);
   expect(editor().querySelector('.om-sa-inline-mention')?.textContent).toContain('notes.txt');
 });

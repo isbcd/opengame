@@ -184,7 +184,7 @@ export function Magi2LaunchModal({
 
     if (!settledRef.current) {
       // Clearing a studio mode returns to Create with a live draft. Preserve composer focus.
-      if (document.querySelector('.om-sa-home .om-sa-composer-editor-shell:not([data-empty])')) return;
+      if (document.querySelector('.om-sa-home [data-has-draft]')) return;
       settledRef.current = true;
       closingRef.current = false;
       setMounted(true);

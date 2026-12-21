@@ -3878,6 +3878,7 @@ export function ConversationStream({
         <div
           ref={composerShellRef}
           className="om-sa-composer"
+          data-has-draft={hasDraft || attachments.length > 0 || uploading || Boolean(templateChip) || undefined}
           data-design-integrated={designIntegratedComposer || undefined}
           data-motion-integrated={motionIntegratedComposer || undefined}
           data-approval-pending={hasPendingApproval || undefined}
