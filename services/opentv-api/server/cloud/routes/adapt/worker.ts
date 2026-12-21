@@ -13,6 +13,7 @@ import type { MediaJob, processMedia } from '../../workers/media/jobs.ts';
 import { objects } from '../../workers/media/objects.ts';
 import { mediaConfig, withSandbox } from '../../workers/media/runtime.ts';
 import { stores } from '../assets/media.ts';
+import { readCompletion } from './completion.ts';
 import { execute, failed, type Services, type Ticket } from './jobs.ts';
 import { mediaRequest } from '../../pilot/media.ts';
 import { videoOptions } from './shots.ts';
@@ -95,7 +96,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         if (link && [504, 524].includes(response.status)) throw new Error('MODEL_TIMEOUT');
         throw new Error('Adapt generation rejected');
       }
-      return await response.json();
+      return link ? await readCompletion(response) : await response.json();
     } catch (error) {
       if (link && (signal.aborted || (error instanceof Error && error.name === 'TimeoutError'))) {
         throw new Error('MODEL_TIMEOUT');
@@ -141,6 +142,9 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         const result = await call(actor, key, '/v1/chat/completions', {
           ...(model === 'deepseek-v4.1-flash-1214' && (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan') &&
             { max_tokens: 24576 }),
+          // A long JSON response can exceed the gateway's idle timeout. The
+          // worker still commits one validated result, never partial deltas.
+          ...((model === reader || model === 'deepseek-v4.1-flash-1214') && { stream: true }),
           model, response_format: { type: 'json_object' }, messages: [
             { role: 'system', content: 'Return JSON only. ' + language + ' Never include URLs. ' + system },
             { role: 'user', content },

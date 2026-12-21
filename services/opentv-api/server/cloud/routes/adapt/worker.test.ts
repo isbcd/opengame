@@ -69,11 +69,17 @@ it('sends different request keys for writer, repair and director and stops when 
     const body = JSON.parse(String(req?.body));
     assert.equal(body.model, 'deepseek-v4.1-flash-1214');
     if (key === 'j-director-1') {
+      assert.equal(body.stream, undefined);
       assert.deepEqual(body.tools.map((t: { function: { name: string } }) => t.function.name), ['revise', 'approve']);
       return Response.json({ error: 'unsupported' }, { status: 400 });
     }
+    assert.equal(body.stream, true);
     assert.equal(body.max_tokens, 24576);
     const content = JSON.stringify(key === 'j' ? {} : key === 'j-repair' ? draft : { edits: [] });
+    if (key === 'j-repair') {
+      const frame = JSON.stringify({ choices: [{ delta: { content }, finish_reason: 'stop' }] });
+      return new Response('data: ' + frame + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    }
     return Response.json({ choices: [{ message: { content } }] });
   });
   const result = await api.generate(job, actor, { analysis: {} });
