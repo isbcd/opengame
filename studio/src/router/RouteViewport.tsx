@@ -52,6 +52,7 @@ import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
+import { PersonalAgentPanel } from '../motion/PersonalAgentPanel';
 
 function RouteLoadingFallback() {
   return (
@@ -282,7 +283,8 @@ export function RouteViewport({
     ...(page.superAgent || (gameStudioEnabled && page.specialty?.id === 'game') ? (['agent'] as const) : []),
     ...(assetsOpen ? (['assets'] as const) : []),
   ]);
-  const superAgentActive = page.superAgent && !templatesPage && !settings;
+  const odiActive = page.superAgentMode === 'odi';
+  const superAgentActive = page.superAgent && !templatesPage && !settings && !odiActive;
   const gameStudioActive = gameStudioEnabled && page.specialty?.id === 'game' && !skillsOpen && !settings && !templatesPage;
   const adsStudioActive = openAdsEnabled && page.specialty?.id === 'ads' && !skillsOpen && !settings && !templatesPage;
   // Retain the brief and the last template form without keeping the media-heavy hub mounted.
@@ -692,12 +694,12 @@ export function RouteViewport({
         className="om-super-agent-host"
       >
         <RouteSurface>
-          <LazySuperAgentWorkspace
+          {odiActive ? <PersonalAgentPanel onOpenChannels={() => openSettings('channels')} /> : <LazySuperAgentWorkspace
             active={unifiedSuperAgentActive}
             chatId={gameStudioActive ? null : page.superAgentChat}
             homeVisit={agentHomeVisit}
             requestedModeExplicit={Boolean(selectedAgentMode && selectedAgentMode === (gameStudioActive ? 'game' : page.superAgentMode))}
-            requestedMode={gameStudioActive ? 'game' : (page.superAgentMode ?? null)}
+            requestedMode={gameStudioActive ? 'game' : (odiActive ? null : (page.superAgentMode === 'odi' ? null : (page.superAgentMode ?? null)))}
             requestedDesignModule={gameStudioActive ? null : (page.superAgentDesignModule ?? null)}
             requestedGameId={(gameStudioActive || (page.superAgent && page.superAgentMode === 'game')) ? (page.gameId ?? null) : null}
             requestedGamePublicationId={gameStudioActive ? page.gamePublicationId : undefined}
@@ -769,7 +771,7 @@ export function RouteViewport({
                 onOpenProject={id => navigatePage({ designScene: 'projects', designProject: id, templates: false })}
               />
             }
-          />
+          />}
         </RouteSurface>
       </KeepAliveSlot>
 

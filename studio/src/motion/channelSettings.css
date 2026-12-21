@@ -59,3 +59,8 @@
 .om-channel-policy {
   margin-top: 16px;
 }
+.om-channel-pairing { display:grid; gap:8px; padding:10px; border-radius:var(--motion-radius-md); background:var(--motion-inset); font-size:12px; }
+.om-channel-pairing div { display:flex; gap:8px; }
+.om-channel-configured { color:var(--motion-success); font-size:12px; }
+.om-channel-settings { min-width: 0; }
+.om-channel-platform-icon-hub { background: var(--motion-inset); }

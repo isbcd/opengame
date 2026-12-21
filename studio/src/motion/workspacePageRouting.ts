@@ -54,7 +54,7 @@ export { findTemplateCollection, type TemplateCollection } from './templateColle
 export const defaultDesignScene = 'prototype';
 export type DesignSceneTarget = DesignScenarioId | 'projects';
 export type ScenarioWorkspaceMode = 'studio' | 'manual' | 'agent';
-const superAgentModes = ['game', 'design', 'research', 'visualization', 'coding', 'image', 'motion', 'audio', 'media', 'deck', 'document', 'website'] as const;
+const superAgentModes = ['game', 'design', 'research', 'visualization', 'coding', 'image', 'motion', 'audio', 'media', 'deck', 'document', 'website', 'odi'] as const;
 export type SuperAgentRouteMode = typeof superAgentModes[number];
 export type StudioRouteTab = 'guide' | 'library' | 'community';
 
@@ -125,7 +125,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
     };
   }
   const effectiveSearch = pathname && pathname !== '/' ? spaPathnameToSearch(pathname, search) : search;
-  const query = new URLSearchParams(effectiveSearch), page = workspacePageName(query, hash), section = query.get('section');
+  const query = new URLSearchParams(effectiveSearch), page = pathname === '/odi' ? 'agent' : workspacePageName(query, hash), section = query.get('section');
   const settings = page === 'brand-kit' ? 'brand-kit' : page === 'mcp' ? 'mcp' : page === 'settings'
     ? settingsSections.find(value => value === section) ?? 'general' : null;
   const sceneId = query.get('scene'), model = query.get('model') || null;
@@ -260,6 +260,7 @@ export function workspacePageHref(
   if (currentSearchPage === 'api') url.searchParams.delete('tool');
   if (current.creators || page.creators) { url.searchParams.delete('view'); url.searchParams.delete('creator'); }
   if (current.assets || page.assets) { url.searchParams.delete('asset'); url.searchParams.delete('version'); }
+  if (page.superAgentMode === 'odi') url.pathname = '/odi';
   if (current.superAgent || page.superAgent) {
     url.searchParams.delete('chat');
     url.searchParams.delete('scene');
@@ -487,6 +488,10 @@ export function workspacePageHref(
   } else if (page.settings) {
     url.pathname = `/settings/${encodeURIComponent(page.settings)}`;
     if (page.settings === 'providers' && page.provider) url.searchParams.set('provider', page.provider);
+  } else if (page.superAgent) {
+    url.pathname = page.superAgentMode === 'odi' ? '/odi' : '/agent';
+    if (page.superAgentChat) url.searchParams.set('chat', page.superAgentChat);
+    if (page.superAgentMode && page.superAgentMode !== 'odi') url.searchParams.set('mode', page.superAgentMode);
   } else if (page.templates && /^\/templates\/?$/.test(originalPathname)) {
     url.pathname = '/templates';
   } else if (retainedProject) {

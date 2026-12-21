@@ -43,6 +43,8 @@ export function ChannelSettings() {
   const { t } = useI18n();
   const [values, setValues] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
+  const [configured, setConfigured] = useState<Record<string, boolean>>({});
+  const [pairing, setPairing] = useState<Record<string, boolean>>({ feishu: true });
   return (
     <div className="om-settings-page om-channel-settings">
       <h1 className="om-title">{t("Channels")}</h1>
@@ -89,12 +91,14 @@ export function ChannelSettings() {
               <Button
                 variant="plain"
                 className="om-button"
-                onClick={() => setNotice(t("Channel settings saved"))}
+                onClick={() => { setConfigured(previous => ({ ...previous, [platform.id]: true })); setNotice(t("Channel settings saved")); }}
               >
                 {t("Save")}
               </Button>
             </div>
-            <p className="om-muted om-channel-help">
+            {configured[platform.id] && <p className="om-channel-configured">{t('Configured credentials are masked')}</p>}
+      {pairing[platform.id] && <div className="om-channel-pairing"><strong>{t('Pending DM pairing')}</strong><span>{t('Approve or reject the first pairing request')}</span><div><Button variant="plain" className="om-button" onClick={() => setPairing(previous => ({ ...previous, [platform.id]: false }))}>{t('Approve')}</Button><Button variant="ghost" className="om-button" onClick={() => setPairing(previous => ({ ...previous, [platform.id]: false }))}>{t('Reject')}</Button></div></div>}
+      <p className="om-muted om-channel-help">
               {t(
                 "Approve the first DM pairing code with /claim. In group chats, mention @Bot to bind the workspace and charge its quota.",
               )}
@@ -107,7 +111,7 @@ export function ChannelSettings() {
           </section>
         ))}
       </div>
-      <section className="om-card om-channel-policy">
+      <section className="om-card om-channel-policy"><Button variant="ghost" className="om-button" onClick={() => { if (window.confirm(t('Remove all channel access?'))) { setConfigured({}); setNotice(t('Channel access revoked')); } }}>{t('Remove access')}</Button>
         <h2 className="om-subtitle">{t("Cloud channel safety")}</h2>
         <p className="om-muted">
           {t(
