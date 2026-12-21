@@ -70,8 +70,11 @@ test('hosted media clients see the same batch stop rules during installation and
     assert.match(guide, /(?:action=)?status (?:with|using) the original jobId/);
     assert.match(guide, /job\.state and job\.errorCode/);
     assert.match(guide, /error\.stopBatch=true or insufficient_balance/);
-    assert.match(guide, /Do not retry with a new requestId/);
-    assert.match(guide, /check available credits and wait for their confirmation/);
+    assert.match(guide, /Do not retry automatically/);
+    assert.match(guide, /check available credits/);
+    assert.match(guide, /Only after the user confirms.*new requestId/);
+    assert.match(guide, /Reusing the original requestId returns the failed job/);
+    assert.doesNotMatch(guide, /Do not retry with a new requestId/);
   }
 });
 

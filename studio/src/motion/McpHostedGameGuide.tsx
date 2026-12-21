@@ -8,7 +8,7 @@ const starters = [
   { capability: 'private-game', tools: ['opendesign_project_write', 'opendesign_project_read', 'opendesign_file_write'], title: 'Build and preview a game', prompt: 'Make a game where I catch falling stars. Save it and open its private preview in Game Studio. If you can’t open my browser, give me a clickable Studio link.' },
   { capability: 'share-game', tools: ['opendesign_project_read', 'opendesign_present'], title: 'Share a saved game', prompt: 'Publish the saved game version I selected and give me a public link anyone can play without signing in.' },
   { capability: 'openmotion_media_use', tools: ['openmotion_media_use'], title: 'Find image models', prompt: 'List the image models available in my workspace.' },
-  { capability: 'openmotion_assets_use', tools: ['openmotion_media_use', 'openmotion_assets_use'], title: 'Create a game cover', prompt: 'Make a farming game cover and save it in Assets. If credits are insufficient, stop and ask me before retrying.' },
+  { capability: 'openmotion_assets_use', tools: ['openmotion_media_use', 'openmotion_assets_use'], title: 'Create a game cover', prompt: 'Generate a cover image for a cozy farming game and save it to my workspace Assets.' },
 ];
 
 export function McpHostedGameSteps({ agent, children, tools, enabled, onCopy }: {
@@ -59,7 +59,7 @@ export function McpHostedGameFaq({ tools, onOpen }: { tools: Set<string>; onOpen
           <details className="om-mcp-faq-acc" open>
             <summary onClick={event => { if (!event.currentTarget.closest('details')?.open) onOpen(1); }}>{t('What can my Agent do here?')}<RemixIcon name="arrow-down-s-line" size={18} aria-hidden="true" /></summary>
             <p className="om-mcp-faq-ans">{t('Your Agent can list, create, and edit games in your workspace. Ask for a preview to open your project in Game Studio and play the current save on the right. If your Agent cannot open a browser, it gives you a clickable Studio link. Saving and previewing are private.')}</p>
-            <p className="om-mcp-faq-ans">{t('Your Agent can generate images, video, and audio in Assets. If a job fails for insufficient credits, pause the batch. Check your workspace credits before asking your Agent to continue.')}</p>
+            <p className="om-mcp-faq-ans">{t('Your Agent can find image, video, and audio models, generate media, and check or retrieve saved results in Assets.')}</p>
           </details>
           <details className="om-mcp-faq-acc" onToggle={event => { if (event.currentTarget.open) onOpen(2); }}>
             <summary>{t('What if my Agent cannot connect?')}<RemixIcon name="arrow-down-s-line" size={18} aria-hidden="true" /></summary>

@@ -318,7 +318,7 @@ describe('hosted OpenGame MCP onboarding', () => {
     ['Build and preview a game', 'Make a game where I catch falling stars. Save it and open its private preview in Game Studio. If you can’t open my browser, give me a clickable Studio link.'],
     ['Share a saved game', 'Publish the saved game version I selected and give me a public link anyone can play without signing in.'],
     ['Find image models', 'List the image models available in my workspace.'],
-    ['Create a game cover', 'Make a farming game cover and save it in Assets. If credits are insufficient, stop and ask me before retrying.'],
+    ['Create a game cover', 'Generate a cover image for a cozy farming game and save it to my workspace Assets.'],
   ] as const;
 
   beforeEach(() => {
@@ -342,7 +342,8 @@ describe('hosted OpenGame MCP onboarding', () => {
     expect(faq?.textContent).toContain('open your project in Game Studio and play the current save on the right');
     expect(faq?.textContent).toContain('If your Agent cannot open a browser, it gives you a clickable Studio link');
     expect(faq?.textContent).toContain('Saving and previewing are private');
-    expect(faq?.textContent).toContain('Check your workspace credits before asking your Agent to continue');
+    expect(faq?.textContent).toContain('check or retrieve saved results in Assets');
+    expect(faq?.textContent).not.toContain('pause the batch');
     expect(faq?.textContent).toContain('anyone with the link can play without signing in');
     expect(faq?.textContent).toContain('stop sharing to disable the link');
     expect(faq?.textContent).toContain('Resuming restores the same link and version');
