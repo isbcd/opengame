@@ -4169,7 +4169,11 @@ describe('OpenDesign Tracking v2 — MCP Tool Attribution (#528 / #561 / #568)',
       insert() {
         return {
           values() {
-            return Promise.resolve([]);
+            return Object.assign(Promise.resolve([]), {
+              onConflictDoUpdate() {
+                return Promise.resolve([]);
+              },
+            });
           },
         };
       },

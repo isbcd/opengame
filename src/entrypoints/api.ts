@@ -405,6 +405,8 @@ import {
 } from '../mcp/index.ts';
 import { createAccountRoutes } from '../routes/account.ts';
 import { createLibraryUsageRoutes } from '../routes/library-usage.ts';
+import { libraryQuotaSettingsFromConfig } from '../services/library-quota-config.ts';
+import { createLibraryQuotaGuard, type LibraryQuotaGuard } from '../services/library-quota-ledger.ts';
 /** The cloud game calls of a Pilot turn, as the MCP dispatcher makes them; kept here so the strict cloud type check
  * does not follow the bridge into `gateway/`. */
 type PilotGamesPort = NonNullable<McpDomainPorts['pilotGames']>;
@@ -1114,6 +1116,8 @@ function createCloudMediaJobsPort(deps: {
   assets: AssetLibraryService;
   cloudTracking?: CloudTrackingHandle;
   queuedCapPerWorkspace?: number;
+  /** Library storage quota gate (OPEND-8106); capacity is enforced before billing and before any job row exists. */
+  libraryQuota?: LibraryQuotaGuard;
 }): MediaJobPort & {
   handleMediaAction(
     auth: AuthContext,
@@ -1347,6 +1351,12 @@ function createCloudMediaJobsPort(deps: {
       modelId,
       matchedCatalogModel,
     });
+    // Pre-billing library capacity interception (OPEND-8106). Replays returned above, so an accepted request is never
+    // re-blocked; `retry_save` and `resume` never reach this function and stay exempt because they are already paid.
+    await deps.libraryQuota?.assertCapacity(
+      gatewayCallContextFromAuth(auth),
+      deps.libraryQuota.settings.generationEstimateBytes[modality],
+    );
     // Only caller-supplied restrictions belong in the request hash. Freeze
     // automatic funding on the new job, after replaying any accepted request.
     if (auth.entry === 'mcp' && modality === 'image' && !rawRefs.length && !editTarget) {
@@ -3753,6 +3763,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const workRounds = new WorkRoundsService(db, { cloudTracking, workUsableMilestones });
   const archives = new ProjectArchiveService({ db, storage, workspace, files, publicOrigin: config.APP_PUBLIC_ORIGIN });
   const library = deps.library !== undefined ? deps.library : new ShelfLibraryFileStore({ db, client: gameShelf });
+  const libraryQuota = createLibraryQuotaGuard({ db, gateway, settings: libraryQuotaSettingsFromConfig(config) });
   const assets = new AssetLibraryService({
     db,
     storage,
@@ -3760,6 +3771,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     library,
     presignPutTtlSec: config.S3_PRESIGN_PUT_TTL_SEC,
+    libraryQuota,
   });
   cloudLibraryIndexer = assets;
   cloudMotionCatalog = { catalog, runtimeRoot };
@@ -3790,7 +3802,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     config,
   });
-  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, consoleUrl: config.OPENDESIGN_CONSOLE_URL, queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE });
+  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, libraryQuota, consoleUrl: config.OPENDESIGN_CONSOLE_URL, queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE });
 
   const previewTokenSecret = resolvePreviewTokenSecret(config);
   const defaultGameTemplatesRoot = path.join(runtimeRoot, 'templates', 'games');
@@ -5569,7 +5581,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/', createSessionsRouter({ workspace, catalog, exports: exportsService, cloudTracking, workUsableMilestones }));
   app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
-  app.route('/', createLibraryUsageRoutes({ db, gateway }));
+  app.route('/', createLibraryUsageRoutes({ db, guard: libraryQuota }));
   app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
   app.route(
     '/motion-api/models',

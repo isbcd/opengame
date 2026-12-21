@@ -1,20 +1,35 @@
 import { Hono } from 'hono';
 import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import type { Database } from '../db/client.ts';
-import type { PlatformModelGateway } from '../services/model-gateway.ts';
 import { gatewayCallContextFromAuth } from '../services/model-gateway.ts';
-import { getLibraryUsage } from '../services/library-quota-ledger.ts';
-export function createLibraryUsageRoutes(deps: { db: Database; gateway?: PlatformModelGateway }) {
+import {
+  getLibraryUsage,
+  reconcileWorkspaceLibraryLedger,
+  type LibraryQuotaGuard,
+} from '../services/library-quota-ledger.ts';
+
+export function createLibraryUsageRoutes(deps: { db: Database; guard: LibraryQuotaGuard }) {
   const app = new Hono<AuthEnv>();
+
+  // Aggregated usage across every Shelf shard of the workspace, served from the ledger (not from Shelf).
   app.get('/workspaces/:workspaceId/library/usage', async (c) => {
     const auth = getAuthContext(c);
     const workspaceId = c.req.param('workspaceId');
     if (workspaceId !== auth.workspaceId) return c.json({ code: 'FORBIDDEN' }, 403);
-    let plan = 'Free';
-    if (deps.gateway?.getBillingSummary) {
-      try { plan = (await deps.gateway.getBillingSummary(gatewayCallContextFromAuth(auth)))?.plan ?? plan; } catch { /* fail-open: usage remains readable during billing outage */ }
-    }
-    return c.json(await getLibraryUsage(deps.db, workspaceId, plan));
+    // Usage stays readable during a billing outage: the plan falls back to Free for display only.
+    const plan = (await deps.guard.resolvePlan(gatewayCallContextFromAuth(auth))) ?? 'free';
+    return c.json(await getLibraryUsage(deps.db, workspaceId, plan, deps.guard.settings));
   });
+
+  // Owner/admin drift check; `?repair=true` rewrites the ledger from asset_versions.
+  app.post('/workspaces/:workspaceId/library/usage/reconcile', async (c) => {
+    const auth = getAuthContext(c);
+    const workspaceId = c.req.param('workspaceId');
+    if (workspaceId !== auth.workspaceId) return c.json({ code: 'FORBIDDEN' }, 403);
+    if (auth.role !== 'owner' && auth.role !== 'admin') return c.json({ code: 'FORBIDDEN' }, 403);
+    const repair = c.req.query('repair') === 'true';
+    return c.json(await reconcileWorkspaceLibraryLedger(deps.db, workspaceId, { repair }));
+  });
+
   return app;
 }

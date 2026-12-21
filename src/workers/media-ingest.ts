@@ -91,8 +91,10 @@ import {
   AssetLibraryService,
   isHardenedPublicIp,
   lockChatOutputs,
+  uploadQuotaRequestId,
   validatePublicImportUrl,
 } from '../services/asset-library-service.ts';
+import { commitLibraryReservation, recordLibraryVersion } from '../services/library-quota-ledger.ts';
 import {
   renderImageThumbnailBuffer,
   thumbnailContentTypeForSpec,
@@ -1140,6 +1142,15 @@ async function insertLibraryVersion(
     .update(assets)
     .set(asUpdate(assets, { currentVersionId: input.versionId, updatedAt: input.now }))
     .where(and(eq(assets.id, input.assetId), eq(assets.workspaceId, input.workspaceId)));
+  // Every library save (upload commit, url import, library copy, export save) is counted in the quota ledger.
+  await recordLibraryVersion(tx, {
+    workspaceId: input.workspaceId,
+    assetId: input.assetId,
+    assetVersionId: input.versionId,
+    sizeBytes: input.sizeBytes,
+    shelfProjectId: input.location.projectId,
+    shelfPath: input.location.path,
+  });
 }
 
 function importProjectPath(raw: string): string {
@@ -1727,6 +1738,8 @@ async function promoteFileToLibraryOrProject(
       };
 
       if (params.uploadId) {
+        // The ledger row now carries the bytes the upload ticket held.
+        await commitLibraryReservation(tx, params.workspaceId, uploadQuotaRequestId(params.uploadId));
         await tx
           .update(uploadTickets)
           .set(
@@ -3801,7 +3814,7 @@ export async function handleShelfIndexJob(
         if (current?.etag !== payload.etag) return 'superseded' as const;
       }
       const [existingAsset] = await tx
-        .select({ id: assets.id })
+        .select({ id: assets.id, trashed: assets.trashed })
         .from(assets)
         .where(and(eq(assets.id, assetId), eq(assets.workspaceId, payload.workspaceId)))
         .for('update')
@@ -3853,6 +3866,15 @@ export async function handleShelfIndexJob(
         .update(assets)
         .set(asUpdate(assets, { currentVersionId: versionId, updatedAt: now }))
         .where(and(eq(assets.id, assetId), eq(assets.workspaceId, payload.workspaceId)));
+      await recordLibraryVersion(tx, {
+        workspaceId: payload.workspaceId,
+        assetId,
+        assetVersionId: versionId,
+        sizeBytes: bytes,
+        trashed: existingAsset?.trashed === true,
+        shelfProjectId: location.projectId,
+        shelfPath: location.path,
+      });
       return null;
     });
     if (skipped) return { status: 'skipped', reason: skipped };

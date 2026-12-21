@@ -135,6 +135,8 @@ class ApiTestPgClient {
       'assets',
       'asset_versions',
       'library_shelf_tombstones',
+      'library_quota_ledger',
+      'library_quota_reservations',
       'upload_tickets',
       'jobs',
       'idempotency_receipts',

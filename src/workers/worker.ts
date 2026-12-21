@@ -60,6 +60,8 @@ import {
   type PlatformModelGateway,
 } from './media-generate.ts';
 import { processMediaIngestJob } from './media-ingest.ts';
+import { libraryQuotaSettingsFromConfig } from '../services/library-quota-config.ts';
+import { createLibraryQuotaGuard } from '../services/library-quota-ledger.ts';
 import { logMediaWorkerFailure } from './media-worker-logging.ts';
 import { gameShelf } from '../../gateway/cloud/shelf/client.ts';
 import { ShelfLibraryFileStore } from '../services/shelf-asset-store.ts';
@@ -382,6 +384,11 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     },
   );
 
+  const libraryQuota = createLibraryQuotaGuard({
+    db,
+    gateway: modelGateway,
+    settings: libraryQuotaSettingsFromConfig(config),
+  });
   const MEDIA_GENERATE_REQUEUED = Symbol('media-generate-requeued');
   const mediaGenerateWorker = new Worker(
     QUEUE_NAMES.mediaGenerate,
@@ -393,7 +400,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
           const validated = validateMediaGeneratePayload(name, job.data);
           const result = await processMediaGenerateJob(
             {
-              db, storage, eventBus, workerId, gateway: modelGateway, library, cloudTracking,
+              db, storage, eventBus, workerId, gateway: modelGateway, library, cloudTracking, libraryQuota,
               logger: logger.child({ queue: QUEUE_NAMES.mediaGenerate, bullJobId: job.id, jobName: name }),
               maxRunningPerWorkspace: config.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE,
               videoBusyQueueWindowMs: config.APP_MEDIA_BUSY_QUEUE_WINDOW_MS,

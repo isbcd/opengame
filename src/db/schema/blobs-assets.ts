@@ -27,30 +27,49 @@ export type AssetVersionSource = 'upload' | 'generated' | 'game' | 'render';
 export type UploadTicketPurpose = 'library_asset' | 'project_asset' | 'project_archive';
 export type UploadTicketState = 'issued' | 'uploaded' | 'processing' | 'committed' | 'failed' | 'expired';
 export type LibraryQuotaLedgerState = 'active' | 'trash' | 'pending_delete' | 'released';
+export type LibraryQuotaReservationState = 'held' | 'committed' | 'released';
 
-export const workspaceLibraryQuota = pgTable('workspace_library_quota', {
-  workspaceId: uuid('workspace_id').primaryKey().references(() => workspaces.id, { onDelete: 'cascade' }),
-  reservedBytes: bigint('reserved_bytes', { mode: 'number' }).notNull().default(0),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
-
+/**
+ * Per-version storage ledger for the workspace asset library (OPEND-8106).
+ *
+ * One row per `asset_versions` row (or per Shelf object when no version row exists yet). `active` and `trash`
+ * rows count toward the plan quota; `released` rows are kept only for audit. `pending_delete` is reserved for the
+ * Trash physical-cleanup state machine (OPEND-8107) and is never written by the quota ledger.
+ */
 export const libraryQuotaLedger = pgTable('library_quota_ledger', {
   id: uuid('id').defaultRandom().primaryKey(),
   workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  assetId: uuid('asset_id'),
   assetVersionId: uuid('asset_version_id'),
   sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
   state: varchar('state', { length: 16 }).$type<LibraryQuotaLedgerState>().notNull(),
   shelfProjectId: text('shelf_project_id'),
   shelfPath: text('shelf_path'),
-  requestId: varchar('request_id', { length: 128 }),
-  jobId: uuid('job_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
-  uniqueIndex('uq_library_quota_ledger_shelf_object').on(t.workspaceId, t.shelfProjectId, t.shelfPath),
+  uniqueIndex('uq_library_quota_ledger_version').on(t.assetVersionId),
   index('idx_library_quota_ledger_workspace_state').on(t.workspaceId, t.state),
+  index('idx_library_quota_ledger_asset').on(t.workspaceId, t.assetId),
   check('chk_library_quota_ledger_state', sql`${t.state} IN ('active', 'trash', 'pending_delete', 'released')`),
   check('chk_library_quota_ledger_size_nonneg', sql`${t.sizeBytes} >= 0`),
+]);
+
+/** Short-lived capacity holds taken before an upload ticket is issued; they expire on their own (timeout release). */
+export const libraryQuotaReservations = pgTable('library_quota_reservations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  requestId: varchar('request_id', { length: 160 }).notNull(),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+  state: varchar('state', { length: 16 }).$type<LibraryQuotaReservationState>().notNull().default('held'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('uq_library_quota_reservations_request').on(t.workspaceId, t.requestId),
+  index('idx_library_quota_reservations_held').on(t.workspaceId, t.state, t.expiresAt),
+  check('chk_library_quota_reservations_state', sql`${t.state} IN ('held', 'committed', 'released')`),
+  check('chk_library_quota_reservations_size_nonneg', sql`${t.sizeBytes} >= 0`),
 ]);
 
 export const workspaceBlobs = pgTable(
