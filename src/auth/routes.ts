@@ -83,7 +83,7 @@ import {
 } from './session.ts';
 import { assertSafeReturnTo, randomBase64Url, sha256Hex, timingSafeStringEqual } from './store.ts';
 import {
-  buildReproofReturnToPath, isTerminalSessionProofRejection, readReproofStage, REPROOF_QUERY_KEYS, restoreReproofWorkspace,
+  buildReproofReturnToPath, readReproofStage, REPROOF_QUERY_KEYS, restoreReproofWorkspace,
 } from './upgrade-reproof.ts';
 
 const OIDC_RESTART_COOKIE = 'om_oidc_restart';
