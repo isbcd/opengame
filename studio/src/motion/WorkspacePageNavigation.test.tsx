@@ -2621,35 +2621,34 @@ it.each([
   history.replaceState(null, '', url);
   await mount();
 
-  expect(container.querySelectorAll('[data-testid="stage-topbar-monetization"] a[data-layout="header"], .om-app-collapsed-bar a[data-layout="header"]')).toHaveLength(1);
+  const pricingContext = { page_name: trackingPage, hook_id: 'header_pricing' };
+  const expectPricingClick = async (link: HTMLAnchorElement) => {
+    vi.mocked(trackMotion).mockClear();
+    link.addEventListener('click', event => event.preventDefault(), { once: true });
+    await act(async () => link.click());
+    expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ ...pricingContext, element: 'open_pricing' }));
+  };
+  const headers = container.querySelectorAll<HTMLAnchorElement>('[data-testid="stage-topbar-monetization"] a[data-layout="header"], .om-app-collapsed-bar a[data-layout="header"]');
+  expect(headers).toHaveLength(1);
+  await expectPricingClick(headers[0]!);
   if (drawer) {
     expect(document.querySelector(pricingEntry)).toBeNull();
     await click('Open sidebar');
     expect(document.querySelector('[data-testid="sidebar-download-desktop"]')).not.toBeNull();
-    expect(sidebarPricing()?.closest(pricingDrawer)).not.toBeNull();
   } else {
     expect(container.querySelector('.om-app-sidebar-slot [data-testid="sidebar-download-desktop"]')).not.toBeNull();
-    expect(sidebarPricing()?.closest('.om-app-sidebar-slot')).not.toBeNull();
   }
+  expect(sidebarPricing()!.closest(drawer ? pricingDrawer : '.om-app-sidebar-slot')).not.toBeNull();
   expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
   expect(sidebarPricing()?.textContent).toBe('Upgrade Now');
   expect(sidebarPricing()?.closest('section')?.textContent).toContain('Up to 60% off');
-
-  const link = sidebarPricing()!;
-  link.addEventListener('click', event => event.preventDefault());
-  await act(async () => link.click());
-  expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({
-    page_name: trackingPage, hook_id: 'header_pricing', element: 'open_pricing',
-  }));
-
+  await expectPricingClick(sidebarPricing()!);
   if (drawer) {
     await click('Collapse sidebar');
     await waitForMount(() => !document.querySelector(pricingDrawer), 'closed sidebar drawer');
     if (trackingPage === 'explore') await click('Motion Studio');
     await act(async () => window.dispatchEvent(new Event('focus')));
-    expect(trackMotion).toHaveBeenCalledWith('entitlement_refresh_result', expect.objectContaining({
-      page_name: trackingPage, hook_id: 'header_pricing',
-    }));
+    expect(trackMotion).toHaveBeenCalledWith('entitlement_refresh_result', expect.objectContaining(pricingContext));
   }
 });
 
@@ -2670,6 +2669,7 @@ it('keeps top-right pricing visible in both collapsed and expanded Agent convers
   await mount();
 
   expect(sidebarPricing()?.closest('[inert]')).not.toBeNull();
+  expect(container.querySelector(`.om-app-collapsed-bar ${pricingEntry}`)).toBeNull();
   expect(container.querySelector('.om-app-collapsed-bar a[data-layout="header"]')).not.toBeNull();
   await click('Open sidebar');
   expect(sidebarPricing()?.closest('[inert]')).toBeNull();
