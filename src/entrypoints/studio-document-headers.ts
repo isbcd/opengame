@@ -1,6 +1,17 @@
 import { prismGuideFiles } from '../../shared/template-motion-guide-document.ts';
+import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
+import type { AppConfig } from '../infra/config.ts';
 import { STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
 import { DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS, normalizeStrictHttpsCspOrigin, parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
+
+export function studioAuthCspOptions(config: AppConfig) {
+  return {
+    enforce: config.STUDIO_CSP_ENFORCE,
+    embeddedAuth: embeddedAuthConfigured(config),
+    // Silent OIDC login can run independently of embedded auth, including in report-only mode.
+    oidcIssuer: config.AUTH_MODE === 'oidc' ? config.OIDC_ISSUER : null,
+  };
+}
 
 export function normalizeCspOrigin(raw: string | null | undefined): string | null {
   const trimmed = raw?.trim();
@@ -20,8 +31,8 @@ export function normalizeCspOrigin(raw: string | null | undefined): string | nul
  * and Studio's embedded game/preview frames. Enforces the `identity-credentials-get`
  * Permissions-Policy and `Cross-Origin-Opener-Policy: same-origin-allow-popups` (never
  * `same-origin`). The document CSP `frame-src` allowlist merges `'self'`, `blob:`, GIS,
- * the OIDC issuer origin for silent sign-in, `previewOrigin`, server-derived embeddable game origins (embeddable community games plus
- * approved external playable H5 embed hosts), and validated HTTPS origins from
+ * the OIDC issuer origin for silent sign-in, `previewOrigin`, server-derived embeddable game origins
+ * (embeddable community games plus approved external playable H5 embed hosts), and validated HTTPS origins from
  * `STUDIO_CSP_EXTRA_FRAME_ORIGINS` so new embeddable partners can be onboarded via server
  * config without a frontend or desktop release. Framing is denied by default (`'none'` /
  * `DENY`) and relaxed to same-origin (`'self'` / `SAMEORIGIN`) only when

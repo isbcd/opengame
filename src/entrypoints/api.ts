@@ -381,7 +381,7 @@ import {
 import { ShutdownCoordinator, closeHttpServerWithDrain } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
-import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin } from './studio-document-headers.ts';
+import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioAuthCspOptions } from './studio-document-headers.ts';
 import { missingStudioBuildAssetResponse } from './studio-build-assets.ts';
 export { buildStudioDocumentSecurityHeaders };
 import {
@@ -4245,10 +4245,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
-    // Silent OIDC login can run independently of embedded auth, including in report-only mode.
-    oidcIssuer: config.AUTH_MODE === 'oidc' ? config.OIDC_ISSUER : null,
-    enforce: config.STUDIO_CSP_ENFORCE,
-    embeddedAuth: embeddedAuthConfigured(config),
+    ...studioAuthCspOptions(config),
     clarityEnabled: Boolean(cloudTracking.browserConfig().clarityProjectId),
   };
   const studioDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders(studioDocumentSecurityHeaderOptions);
