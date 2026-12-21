@@ -3799,7 +3799,7 @@ export function SuperAgentWorkspace({
       } catch (error) {
         if (!scopeStillOwned()) return;
         const activeRunning = conversations.filter(item => item.state === 'running').length;
-        const handoffStudioId = payload.mode === 'game' || payload.mode === 'motion' || payload.mode === 'design' ? payload.mode : handoffAttachments.some(item => item.kind === 'workflow') ? 'ads' : undefined;
+        const handoffStudioId = payload.sourceStudio ?? (payload.requestId?.startsWith('ads-hub-') ? 'ads' : payload.mode === 'game' || payload.mode === 'motion' || payload.mode === 'design' ? payload.mode : handoffAttachments.some(item => item.kind === 'workflow') ? 'ads' : undefined);
         const gateHandled = handleMonetizationGateError(error, {
           provider: selection.runtimeId === PILOT_RUNTIME_ID ? 'opendesign' : undefined, pageName: 'creative_studio',
           ...(handoffStudioId ? { studioId: handoffStudioId } : {}), ...(activeRunning > 0 ? { activeCount: activeRunning } : {}),

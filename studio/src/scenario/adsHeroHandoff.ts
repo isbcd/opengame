@@ -142,6 +142,7 @@ export function buildAdsHeroHandoffPayload({
   return {
     ...basePayload,
     title: chatTitle,
+    sourceStudio: 'ads',
     interactionTrack: 'direct',
     requestId: `ads-hub-${requestToken}`,
   };
