@@ -1020,7 +1020,7 @@ export type SuperAgentRemoteState = {
   /** The Shelf project holding conversation outputs without a writable project (OPEND-6755). */
   outputsShelfProjectId?: string;
   /** Pre-turn `_outputs` Shelf revision carried across interrupted workflow turns until writeback settles. */
-  workflowOutputsUnsettledBaseline?: { projectId?: string; revision?: string; empty?: boolean };
+  workflowOutputsUnsettledBaseline?: { projectId?: string; revision?: string; empty?: boolean; requestId?: string };
 };
 
 /**

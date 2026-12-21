@@ -43,6 +43,7 @@ type UnsettledBaselineRecord = {
   projectId?: string;
   revision?: string;
   empty?: boolean;
+  requestId?: string;
 };
 
 type CapturedTurnBaseline = {
@@ -72,6 +73,11 @@ function takeBaseline(chatId: string, pilotRequestId: string | undefined, consum
   const found = pendingTurnOutputBaselines.get(key);
   if (consume && found !== undefined) pendingTurnOutputBaselines.delete(key);
   return found;
+}
+
+/** Clears in-process turn baseline cache (used by tests to simulate a pod restart before pickup). */
+export function clearPendingWorkflowOutputBaselinesForTesting(): void {
+  pendingTurnOutputBaselines.clear();
 }
 
 export function setScenarioAccess(directory: string, access: CloudScenarioAccess | undefined): void {
@@ -144,16 +150,16 @@ async function loadBaselineFromRecord(
 }
 
 /**
- * Captures the conversation `_outputs` path->etag baseline before a workflow-bound Pilot turn so
- * turn-end writeback only considers files created or modified during this turn. When the previous
- * workflow turn ended interrupted before writeback settled, restores that carried pre-interruption
- * baseline so a resumed turn (`Continue`) still writes back outputs created before the stop.
+ * Captures the conversation `_outputs` path->etag baseline before a workflow-bound Pilot turn and
+ * persists it onto `chat.remote.workflowOutputsUnsettledBaseline` under the active turn hold so it
+ * survives pod restarts, failures, and cancellations until a settled `idle` turn clears it.
  */
 export async function snapshotWorkflowOutputsBeforeTurn(
   directory: string,
   chat: Pick<SuperAgentChat, 'id' | 'messages' | 'remote'>,
   turnUserMessageId?: string,
   pilotRequestId?: string,
+  persistChat?: () => Promise<unknown>,
 ): Promise<ReadonlyMap<string, string> | undefined> {
   if (!scenarioAccessFor(directory)) return undefined;
   if (!extractBoundWorkflowAttachment(chat.messages, turnUserMessageId)) return undefined;
@@ -167,14 +173,14 @@ export async function snapshotWorkflowOutputsBeforeTurn(
     if (baseline) record = unsettled;
   } else if (!projectId) {
     baseline = new Map();
-    record = { empty: true };
+    record = { empty: true, ...(pilotRequestId ? { requestId: pilotRequestId } : {}) };
   } else {
     const shelf = gameShelf();
     if (!shelf) return undefined;
     try {
       const { revision, files } = await listShelfFilesAt(shelf, projectId);
       baseline = new Map(files.map(file => [file.path, file.etag]));
-      record = { projectId, revision };
+      record = { projectId, revision, ...(pilotRequestId ? { requestId: pilotRequestId } : {}) };
     } catch {
       // fail-open: turn-end writeback falls back to version timestamps and synced-asset receipts.
       return undefined;
@@ -182,9 +188,38 @@ export async function snapshotWorkflowOutputsBeforeTurn(
   }
 
   if (!baseline || !record) return undefined;
+  if (!unsettled) {
+    chat.remote = { ...chat.remote, workflowOutputsUnsettledBaseline: record };
+  }
   const key = baselineKey(chat.id, pilotRequestId);
   if (key) rememberBaseline(key, { files: baseline, record });
+  if (!unsettled && persistChat) {
+    await persistChat().catch(error => {
+      console.warn('[super-agent] Could not persist workflow output baseline before turn', {
+        chatId: chat.id,
+        error: (error as Error)?.message,
+      });
+    });
+  }
   return baseline;
+}
+
+/** Ensures an interrupted workflow turn carries its pre-turn `_outputs` baseline before `stop()` saves and releases the turn hold. */
+export function preserveUnsettledWorkflowOutputsBaseline(
+  directory: string,
+  chat: Pick<SuperAgentChat, 'id' | 'messages' | 'remote'>,
+  turnUserMessageId?: string,
+  pilotRequestId?: string,
+): boolean {
+  if (chat.remote?.workflowOutputsUnsettledBaseline) return false;
+  if (!scenarioAccessFor(directory) || !extractBoundWorkflowAttachment(chat.messages, turnUserMessageId)) return false;
+  const captured = takeBaseline(chat.id, pilotRequestId, false);
+  const projectId = chatOutputsShelfProject(chat);
+  const recordToKeep: UnsettledBaselineRecord | undefined = captured?.record
+    ?? (!projectId ? { empty: true, ...(pilotRequestId ? { requestId: pilotRequestId } : {}) } : undefined);
+  if (!recordToKeep) return false;
+  chat.remote = { ...chat.remote, workflowOutputsUnsettledBaseline: recordToKeep };
+  return true;
 }
 
 export async function indexAndWriteBackPilotTurnOutputs(params: {
@@ -203,7 +238,6 @@ export async function indexAndWriteBackPilotTurnOutputs(params: {
   pilotDelivery?: Pick<PilotDeliveryEvidence, 'media'>;
   outcome: { state: 'idle' | 'failed' | 'cancelled' | 'stopped'; revisions?: Record<string, string> };
   designProjects?: Pick<DesignProjects, 'get'>;
-  persistChat?: () => Promise<unknown>;
   skipWriteback?: boolean;
 }): Promise<{ chatMutated: boolean }> {
   const projectId = chatOutputsShelfProject(params.chat);
@@ -221,10 +255,12 @@ export async function indexAndWriteBackPilotTurnOutputs(params: {
 
   if (projectId && library && shelf) {
     const committed = params.outcome.state === 'idle' ? params.outcome.revisions?.[projectId] : undefined;
-    const hasUnsettledBaseline = Boolean(unsettled);
+    const carriedFromPriorTurn = Boolean(
+      unsettled && (!unsettled.requestId || unsettled.requestId !== params.pilotRequestId),
+    );
     const writable = params.chat.remote?.session?.mounts?.some(mount =>
       mount.projectId === OUTPUTS_MOUNT && mount.shelfProjectId === projectId && mount.access === 'rw');
-    const canIndex = params.outcome.state === 'idle' ? Boolean(committed || hasUnsettledBaseline) : Boolean(writable);
+    const canIndex = params.outcome.state === 'idle' ? Boolean(committed || carriedFromPriorTurn) : Boolean(writable);
     if (canIndex) {
       const cancelled = params.outcome.state === 'cancelled' || (params.outcome.state === 'stopped' && Boolean(params.hasPilotStop));
       let listedFiles: readonly ShelfFileEntry[] | undefined;
@@ -286,19 +322,11 @@ export async function indexAndWriteBackPilotTurnOutputs(params: {
       }
     } else if (isBoundWorkflow && !params.chat.remote?.workflowOutputsUnsettledBaseline) {
       const recordToKeep: UnsettledBaselineRecord | undefined = captured?.record
-        ?? (!projectId ? { empty: true } : undefined);
+        ?? (!projectId ? { empty: true, ...(params.pilotRequestId ? { requestId: params.pilotRequestId } : {}) } : undefined);
       if (recordToKeep) {
         params.chat.remote = { ...params.chat.remote, workflowOutputsUnsettledBaseline: recordToKeep };
         chatMutated = true;
       }
-    }
-    if (chatMutated && params.persistChat && !params.deleted && (params.outcome.state !== 'idle' || params.hasPilotStop)) {
-      await params.persistChat().catch(error => {
-        console.warn('[super-agent] Could not persist unsettled workflow output state', {
-          chatId: params.chat.id,
-          error: (error as Error)?.message,
-        });
-      });
     }
     await runCloudPilotWorkflowWriteback({
       directory: params.directory,
