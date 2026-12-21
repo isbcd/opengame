@@ -470,6 +470,18 @@ export function RouteViewport({
         </div>
       )}
 
+      {page.shortDrama && !templatesPage && !settings && (
+        <div className="om-explore-host om-route-surface">
+          <iframe
+            className="om-short-drama-preview"
+            title={t('Short Drama Studio')}
+            sandbox="allow-scripts"
+            allow="autoplay"
+            src="/short-drama-preview/index.html"
+          />
+        </div>
+      )}
+
       {page.cinemaLanding && !templatesPage && !settings && (
         <div className="om-explore-host om-route-surface">
           <RouteSurface>

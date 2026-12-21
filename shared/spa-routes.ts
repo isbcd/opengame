@@ -37,6 +37,7 @@ export const SPA_ROUTE_PREFIXES = [
   '/explore',
   '/create',
   '/motion',
+  '/short-drama',
   '/cinema',
   '/design',
   '/sound',
@@ -292,6 +293,9 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
         break;
       case 'motion':
         query.set('page', 'motion');
+        break;
+      case 'short-drama':
+        if (!second) query.set('page', 'short-drama');
         break;
       case 'cinema':
         query.set('page', 'cinema');

@@ -487,7 +487,9 @@ export type AppNavigationProps = {
   specialty: TechniqueStudio | null;
   motionActive: boolean;
   designActive?: boolean;
+  onOpenShortDrama?: () => void;
   cinemaActive?: boolean;
+  shortDramaActive?: boolean;
   scenarioActive?: ScenarioId | 'hub' | null;
   settings: SettingsSection | null;
   trackingPage: CreativePage;
@@ -625,6 +627,7 @@ export function useEffectiveStudioContext({
   motionActive,
   designActive,
   cinemaActive,
+  shortDramaActive,
   scenarioActive,
   destination,
   soundTab,
@@ -636,6 +639,7 @@ export function useEffectiveStudioContext({
   motionActive?: boolean;
   designActive?: boolean;
   cinemaActive?: boolean;
+  shortDramaActive?: boolean;
   scenarioActive?: ScenarioId | 'hub' | null;
   destination?: StudioDestination | null;
   soundTab?: SoundTabId | null;
@@ -658,6 +662,7 @@ export function useEffectiveStudioContext({
     || currentPage === 'mcp'
     || currentPage === 'plugins'
     || Boolean(cinemaActive)
+    || Boolean(shortDramaActive)
     || Boolean(specialty && specialty.id !== 'game' && specialty.id !== 'ads')
     || Boolean(soundTab)
     || Boolean(destination)
@@ -694,9 +699,11 @@ export function AppSidebar({
   motionActive,
   designActive,
   cinemaActive,
+  shortDramaActive,
   scenarioActive,
   settings,
   trackingPage,
+  onOpenShortDrama,
   onNewTask, loginBonus,
   onOpenAgentStart,
   onSelectChat,
@@ -881,6 +888,7 @@ export function AppSidebar({
     motionActive,
     designActive,
     cinemaActive,
+    shortDramaActive,
     scenarioActive,
     destination,
     soundTab,
@@ -970,6 +978,21 @@ export function AppSidebar({
     action();
     onAfterNavigate?.();
   };
+
+  const shortDramaEntry = onOpenShortDrama && (
+    <Button
+      variant="plain"
+      type="button"
+      className="om-app-sidebar-item"
+      data-active={shortDramaActive || undefined}
+      aria-current={shortDramaActive ? 'page' : undefined}
+      onPointerEnter={() => scheduleCloseFlyout(70)}
+      onClick={() => navigateAndClose(onOpenShortDrama)}
+    >
+      <SidebarHoverIcon name="drama-slate-line" filled={shortDramaActive} />
+      <span className="om-app-sidebar-item-label">{t('Short Drama Studio')}</span>
+    </Button>
+  );
 
   const mediaStudios = creativeStudios.filter((studio): studio is MediaStudio => studio.surface === 'media');
   const threeDStudio = creativeStudios.find(studio => studio.id === '3d');
@@ -1551,6 +1574,7 @@ export function AppSidebar({
                   </Button>
                 );
               })}
+              {shortDramaEntry}
             </div>
           )}
 
@@ -1752,6 +1776,8 @@ export function AppSidebar({
               </div>
             )}
 
+            {shortDramaEntry}
+
             <div
               className="om-app-sidebar-split"
               data-active={currentPage === 'mcp' || undefined}
@@ -1925,6 +1951,7 @@ export function AppCollapsedTopBar({
   motionActive,
   designActive,
   cinemaActive,
+  shortDramaActive,
   scenarioActive,
   soundTab,
   destination,
@@ -1941,6 +1968,7 @@ export function AppCollapsedTopBar({
   | 'motionActive'
   | 'designActive'
   | 'cinemaActive'
+  | 'shortDramaActive'
   | 'scenarioActive'
   | 'soundTab'
   | 'onOpenPage'
@@ -1989,6 +2017,7 @@ export function AppCollapsedTopBar({
     motionActive,
     designActive,
     cinemaActive,
+    shortDramaActive,
     scenarioActive,
     destination,
     soundTab,
