@@ -1,3 +1,4 @@
+import { createPosthogSink, makeBrowserEvent } from './one-tap-tracking-fixtures.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -86,30 +87,6 @@ const TRACKING_TEST_ENV: NodeJS.ProcessEnv = {
   APP_TRACKING_ENV: 'test',
   APP_TRACKING_TEST_RUN_ID: '44444444-4444-4444-8444-444444444444',
 };
-
-/** Captures what the cloud tracking pipeline sends to PostHog. */
-function createPosthogSink() {
-  const events: Array<{ event: string; uuid: string; properties: Record<string, unknown> }> = [];
-  const posthogFetch: typeof fetch = async (_input, init) => {
-    const parsed = JSON.parse(String(init?.body ?? '{}')) as { batch?: typeof events };
-    events.push(...(parsed.batch ?? []));
-    return Response.json({ status: 1 });
-  };
-  return { events, posthogFetch, propertiesById: () => new Map(events.map((item) => [item.uuid, item.properties])) };
-}
-
-function makeBrowserEvent(event: string, properties: Record<string, unknown>, extra: Record<string, unknown> = {}) {
-  return {
-    event,
-    event_id: crypto.randomUUID(),
-    occurred_at: new Date().toISOString(),
-    entrypoint: 'studio',
-    device_timezone: 'UTC',
-    utc_offset_minutes: 0,
-    properties,
-    ...extra,
-  };
-}
 
 const UPGRADE_NOTICE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'";
 
