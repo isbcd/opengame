@@ -425,7 +425,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         : draft.references.map(r => ({
             assetId: r.reference.assetId,
             versionId: r.reference.versionId,
-            ...(maximumReferences > 1 && (draft.references.length > 1 || r.reference.role === 'reference') ? { role: 'reference' as const } : {}),
+            ...(maximumReferences > 1 ? { role: 'reference' as const } : {}),
           })))
     : draft.references.map(r => r.reference);
   const inputImageRatio = parameterModel && parameterInputImageRatio(parameterModel, parameters, submittedReferences);

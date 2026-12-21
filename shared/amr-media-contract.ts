@@ -184,8 +184,14 @@ export function usesInputImageRatio(
   const isFrame = (image: unknown) => isRecord(image) && (image.role === 'first_frame' || image.role === 'last_frame');
   if (Array.isArray(images) && images.some(isFrame)) return true;
   if (!amrRequiresFrameRoleForRatio(model.modelId)) return hasGenerationImage(input);
+  if (typeof input === 'boolean') {
+    const hasExplicitNonFrameImages = Array.isArray(images)
+      && images.length > 0
+      && images.every(image => isRecord(image) && typeof image.role === 'string' && !isFrame(image));
+    return input && !hasExplicitNonFrameImages;
+  }
   // A single legacy pin without a role is sent as first_frame by the video adapters.
-  return typeof input !== 'boolean' && (input.some(isFrame) || (input.length === 1 && !input[0]?.role));
+  return input.some(isFrame) || (input.length === 1 && !input[0]?.role);
 }
 
 // ── 4. Spatial (3D & World) Contracts (ADR 0005 returns `{}`) ────────────────

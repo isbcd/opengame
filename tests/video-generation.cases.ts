@@ -35,7 +35,7 @@ test('Seedance 2.6 validates duration, resolution and frame-specific ratios', ()
   for (const duration of [4, 5, 30]) validateGenerationOptions(model, { duration, resolution: '4K', generate_audio: false });
   for (const duration of [-1, 3, 4.5, 31]) assert.throws(() => validateGenerationOptions(model, { duration }), /Duration/);
   assert.throws(() => validateGenerationOptions(model, { resolution: '480p' }), /Resolution/);
-  assert.equal(resolveGenerationParameters(model, { ratio: '9:16' }, true).ratio, '9:16');
+  assert.throws(() => resolveGenerationParameters(model, { ratio: '9:16' }, true), /adaptive/);
   assert.throws(() => resolveGenerationParameters(model, { ratio: '9:16' }, [{}]), /adaptive/);
   for (const role of ['first_frame', 'last_frame']) {
     assert.throws(() => resolveGenerationParameters(model, { ratio: '9:16' }, [{ role }]), /adaptive/);
