@@ -288,6 +288,9 @@ it('highlights only MCP in the workspace sidebar on the standalone guide', async
   await mount();
   const selected = container.querySelectorAll('.om-app-sidebar-nav button[data-active="true"] .om-app-sidebar-item-label');
   expect([...selected].map(item => item.textContent)).toEqual(['MCP']);
+  const icon = button('MCP').querySelector('.om-app-sidebar-hover-icon');
+  expect(icon?.getAttribute('data-filled')).toBe('true');
+  expect(icon?.querySelector('[data-variant="fill"]')).not.toBeNull();
 });
 
 it('navigates settings, MCP tabs and history without remounting or flushing the editor', async () => {

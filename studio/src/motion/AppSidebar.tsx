@@ -1267,7 +1267,7 @@ export function AppSidebar({
         navigateAndClose(() => onOpenPage('mcp'));
       }}
     >
-      <span className="om-app-sidebar-item-icon" aria-hidden="true"><RemixIcon name="plug-line" size={16} /></span>
+      <SidebarHoverIcon name="plug-line" filled={currentPage === 'mcp'} />
       <span className="om-app-sidebar-item-label">MCP</span>
     </Button>
   );
