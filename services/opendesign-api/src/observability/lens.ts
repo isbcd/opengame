@@ -75,6 +75,57 @@ const STATIC_EXACT_ROUTES = new Set([
 
 const SCOPE_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const SAFE_ERROR_CODE_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+const SYNTHETIC_HEADER_NAMES = ['x-od-synthetic', 'x-synthetic', 'x-is-synthetic', 'x-vision-synthetic'] as const;
+const SYNTHETIC_COOKIE_NAMES = new Set(['od_synthetic', 'is_synthetic']);
+const PROXY_FORWARD_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded', 'cf-connecting-ip'] as const;
+
+const isTruthySyntheticFlag = (raw: string | undefined): boolean => {
+  const normalized = raw?.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true';
+};
+
+const readSingleHeaderValue = (req: IncomingMessage, name: string): string | undefined => {
+  const raw = req.headers[name];
+  return Array.isArray(raw) ? raw.join(', ') : typeof raw === 'string' ? raw : undefined;
+};
+
+function isInternalSocketAddress(rawIp: string | undefined): boolean {
+  if (!rawIp) return false;
+  const ip = rawIp.trim().toLowerCase().replace(/^::ffff:/, '');
+  if (ip === '::1' || ip.startsWith('127.') || ip.startsWith('10.') || ip.startsWith('192.168.')) return true;
+  if (ip.startsWith('172.')) {
+    const second = Number(ip.split('.')[1]);
+    return Number.isInteger(second) && second >= 16 && second <= 31;
+  }
+  return false;
+}
+
+/** True only when a synthetic marker is present AND trusted (token, non-prod, or direct non-proxied internal socket). */
+export function isSyntheticRequest(
+  req: IncomingMessage,
+  options: { readonly syntheticToken?: string; readonly allowUntrustedMarkers?: boolean } = {},
+): boolean {
+  const rawUrl = req.url ?? '';
+  const q = rawUrl.indexOf('?');
+  const h = q >= 0 ? rawUrl.indexOf('#', q + 1) : -1;
+  const query = q >= 0 ? (h >= 0 ? rawUrl.slice(q + 1, h) : rawUrl.slice(q + 1)) : '';
+  const hasMarker =
+    Boolean(query && new URLSearchParams(query).getAll('is_synthetic').some(isTruthySyntheticFlag)) ||
+    SYNTHETIC_HEADER_NAMES.some(name => isTruthySyntheticFlag(readSingleHeaderValue(req, name))) ||
+    Boolean(readSingleHeaderValue(req, 'cookie')?.split(';').some(pair => {
+      const eq = pair.indexOf('=');
+      return eq > 0 && SYNTHETIC_COOKIE_NAMES.has(pair.slice(0, eq).trim()) && isTruthySyntheticFlag(pair.slice(eq + 1));
+    }));
+  if (!hasMarker) return false;
+  const presented = readSingleHeaderValue(req, 'x-od-synthetic-token')?.trim() || readSingleHeaderValue(req, 'x-synthetic-token')?.trim();
+  if (options.syntheticToken && presented && timingSafeTokenMatch(presented, options.syntheticToken)) return true;
+  if (options.allowUntrustedMarkers) return true;
+  return !PROXY_FORWARD_HEADERS.some(name => readSingleHeaderValue(req, name) !== undefined) && isInternalSocketAddress(req.socket?.remoteAddress);
+}
+
+function normalizeHttpStatus(status: number): string {
+  return Number.isInteger(status) && status >= 100 && status <= 599 ? String(status) : 'unknown';
+}
 
 // Lens runs before mounted authentication. Discard ambiguous correlation data
 // before it can be echoed, logged or propagated. Never change headersDistinct.
@@ -372,6 +423,9 @@ export function createCloudObservability(
   const rawMetricsToken = firstNonEmpty(options.metricsToken, env.METRICS_TOKEN);
   const metricsTokenTooShort = Boolean(rawMetricsToken && Buffer.byteLength(rawMetricsToken) < MIN_METRICS_TOKEN_BYTES);
   const metricsToken = rawMetricsToken && !metricsTokenTooShort ? rawMetricsToken : undefined;
+  const rawSyntheticToken = firstNonEmpty(env.SYNTHETIC_PROBE_TOKEN);
+  const syntheticToken =
+    rawSyntheticToken && Buffer.byteLength(rawSyntheticToken) >= MIN_METRICS_TOKEN_BYTES ? rawSyntheticToken : undefined;
 
   const configWarnings: string[] = [];
   if (scopeIdInvalid) {
@@ -503,6 +557,10 @@ export function createCloudObservability(
   function instrument(req: IncomingMessage, res: ServerResponse, run: () => Promise<unknown> | unknown): void {
     const method = normalizeHttpMethod(req.method);
     const route = normalizeHttpRoute(req.url ?? '/');
+    const synthetic = isSyntheticRequest(req, {
+      ...(syntheticToken ? { syntheticToken } : {}),
+      allowUntrustedMarkers: /^(development|dev|test|local)$/i.test(environment),
+    });
     // Pass normalized route to Lens httpMiddleware so OTLP span names/paths stay low-cardinality
     // and never expose bearer capability paths such as `/private/<JWE>`.
     const sanitizedReq = {
@@ -534,13 +592,14 @@ export function createCloudObservability(
           const status = aborted && !res.headersSent
             ? 499
             : (typeof res.statusCode === 'number' ? res.statusCode : 500);
-          const statusClass = aborted && !res.headersSent ? '4xx' : `${Math.floor(status / 100)}xx`;
-          const tags = { method, route, status_class: statusClass };
+          // Emit exact bounded HTTP status (not folded status_class) so 501/402 are separable
+          // while keeping HTTP histogram labels strictly bounded to method/route/status.
+          const tags = { method, route, status: normalizeHttpStatus(status) };
 
-          if (route !== '/metrics') {
+          if (route !== '/metrics' && !synthetic) {
             lens.recordMetric('http_requests_total', 1, { unit: 'count', tags });
             lens.recordMetric('http_request_duration_seconds', durationSec, { unit: 's', tags });
-            if (status >= 500) {
+            if (status >= 500 && status !== 501) {
               lens.recordMetric('http_server_errors_total', 1, { unit: 'count', tags });
             }
           }
@@ -553,6 +612,7 @@ export function createCloudObservability(
               status,
               duration_ms: Math.round(durationSec * 1000 * 100) / 100,
               ...(aborted && { aborted: true }),
+              ...(synthetic && { is_synthetic: true }),
             });
           }
         } catch {

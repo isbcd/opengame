@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { hasIsolatedStudioContentOrigins, type AppConfig } from '../infra/config.ts';
 import { normalizeStrictHttpsCspOrigin } from '../infra/studio-csp.ts';
 import { resolveTrustedClientIp, WindowedRateLimiter } from '../infra/request-rate-limit.ts';
+import { isSyntheticTraffic, recordAuthLoginAttempt } from '../observability/metrics.ts';
 import type { AmrIdentityClient } from './amr-identity.ts';
 import type { AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import type { AuthEnv } from './middleware.ts';
@@ -200,6 +201,18 @@ export function createEmbeddedAuthRoutes(options: {
   app.use('*', bodyLimit({ maxSize: 16 * 1024 }));
   app.onError((error, c) => {
     const safe = error instanceof EmbeddedAuthError ? error : unavailable();
+    recordAuthLoginAttempt({
+      flow: 'embedded',
+      outcome: 'error',
+      failureCode: safe.code,
+      httpStatus: safe.status,
+      synthetic: isSyntheticTraffic({
+        url: c.req.url,
+        headers: c.req.raw.headers,
+        authToken: options.config.SYNTHETIC_PROBE_TOKEN,
+        allowUntrustedMarkers: options.config.NODE_ENV !== 'production',
+      }),
+    });
     if (safe.retryAfterSeconds) c.header('Retry-After', String(safe.retryAfterSeconds));
     return c.json({ code: safe.code, retryAfterSeconds: safe.retryAfterSeconds }, safe.status);
   });
@@ -349,6 +362,16 @@ export function createEmbeddedAuthRoutes(options: {
       // Keep the attempt cookie through account confirmation so closing a modal during
       // the response/confirmation race can still revoke its newly issued session.
       headers.append('Set-Cookie', serializeCookie(COOKIE, binding, cookieOptions));
+      recordAuthLoginAttempt({
+        flow: 'embedded',
+        outcome: 'ok',
+        synthetic: isSyntheticTraffic({
+        url: c.req.url,
+        headers: c.req.raw.headers,
+        authToken: options.config.SYNTHETIC_PROBE_TOKEN,
+        allowUntrustedMarkers: options.config.NODE_ENV !== 'production',
+      }),
+      });
       return new Response(JSON.stringify({ authenticated: true }), { headers });
     } catch (error) {
       // A definitive AMR credential/challenge error may be corrected; an ambiguous completion

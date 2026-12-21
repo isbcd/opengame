@@ -119,6 +119,86 @@ const KNOWN_DEPENDENCY_OPS = new Set<string>([
 
 export type HttpMethodLabel = string;
 export type PilotSseOutcome = 'completed' | 'aborted' | 'error';
+export type AuthLoginFlow = 'oidc' | 'embedded' | 'one_tap' | 'other';
+export type AuthLoginFailureCategory = 'none' | 'policy' | 'user' | 'system';
+
+const AUTH_LOGIN_FLOWS = new Set<string>(['oidc', 'embedded', 'one_tap', 'other']);
+const AUTH_LOGIN_POLICY_CODES = new Set<string>([
+  'challenge_invalid', 'turnstile_required', 'turnstile_failed', 'rate_limited',
+  'otp_rate_limited', 'too_many_attempts', 'email_domain_blocked', 'account_banned',
+  'account_frozen', 'origin_not_allowed',
+]);
+const AUTH_LOGIN_USER_CODES = new Set<string>([
+  'invalid_email_or_password', 'invalid_otp', 'email_flow_expired', 'email_flow_invalid',
+  'invalid_request', 'invalid_argument', 'name_required', 'password_required',
+  'password_already_set', 'registration_required', 'email_verification_required',
+  'account_changed', 'transaction_missing_or_expired',
+  'binding_failed', 'state_failed',
+]);
+const AUTH_LOGIN_SYSTEM_CODES = new Set<string>([
+  'auth_unavailable', 'service_unavailable', 'turnstile_unavailable',
+  'email_delivery_unavailable', 'oidc_start_failed', 'oidc_callback_failed', 'session_write_failed',
+  'authorization_failed', 'transaction_store_failed', 'discovery_failed', 'exchange_failed', 'id_token_failed', 'identity_failed',
+]);
+const SYNTHETIC_HEADER_NAMES = ['x-od-synthetic', 'x-synthetic', 'x-is-synthetic', 'x-vision-synthetic'] as const;
+const SYNTHETIC_COOKIE_NAMES = new Set(['od_synthetic', 'is_synthetic']);
+const MIN_SYNTHETIC_TOKEN_BYTES = 16;
+
+const isTruthySyntheticFlag = (raw: string | undefined): boolean => {
+  const normalized = raw?.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true';
+};
+
+function matchesSyntheticToken(headers: HeaderCollection | undefined, expectedToken: string | undefined): boolean {
+  const expected = expectedToken?.trim();
+  if (!headers || !expected || Buffer.byteLength(expected) < MIN_SYNTHETIC_TOKEN_BYTES) return false;
+  const presented = readHeaderValue(headers, 'x-od-synthetic-token') ?? readHeaderValue(headers, 'x-synthetic-token');
+  if (!presented) return false;
+  return timingSafeEqual(createHash('sha256').update(expected).digest(), createHash('sha256').update(presented).digest());
+}
+
+/** True only when a synthetic marker is present AND trusted (token, non-prod, or direct non-proxied internal peer). */
+export function isSyntheticTraffic(request: {
+  readonly url?: string;
+  readonly headers?: HeaderCollection;
+  readonly remoteAddress?: string;
+  readonly authToken?: string;
+  readonly allowUntrustedMarkers?: boolean;
+}): boolean {
+  let hasMarker = false;
+  if (request.url) {
+    const q = request.url.indexOf('?');
+    if (q >= 0) {
+      const h = request.url.indexOf('#', q + 1);
+      const query = h >= 0 ? request.url.slice(q + 1, h) : request.url.slice(q + 1);
+      hasMarker = Boolean(query && new URLSearchParams(query).getAll('is_synthetic').some(isTruthySyntheticFlag));
+    }
+  }
+  if (!hasMarker && request.headers) {
+    hasMarker = SYNTHETIC_HEADER_NAMES.some((name) => isTruthySyntheticFlag(readHeaderValue(request.headers!, name))) ||
+      Boolean(readHeaderValue(request.headers, 'cookie')?.split(';').some((pair) => {
+        const eq = pair.indexOf('=');
+        return eq > 0 && SYNTHETIC_COOKIE_NAMES.has(pair.slice(0, eq).trim()) && isTruthySyntheticFlag(pair.slice(eq + 1));
+      }));
+  }
+  if (!hasMarker) return false;
+  if (matchesSyntheticToken(request.headers, request.authToken) || request.allowUntrustedMarkers) return true;
+  return Boolean(request.headers && !hasProxyForwardHeaders(request.headers) && request.remoteAddress && isInternalOrLoopbackIp(request.remoteAddress));
+}
+
+export function classifyAuthLoginFailure(
+  rawCode: string | undefined,
+  httpStatus?: number,
+): { category: Exclude<AuthLoginFailureCategory, 'none'>; code: string } {
+  const code = (rawCode ?? '').trim().toLowerCase();
+  if (AUTH_LOGIN_POLICY_CODES.has(code)) return { category: 'policy', code };
+  if (httpStatus === 429) return { category: 'policy', code: 'rate_limited' };
+  if (AUTH_LOGIN_USER_CODES.has(code)) return { category: 'user', code };
+  if (AUTH_LOGIN_SYSTEM_CODES.has(code)) return { category: 'system', code };
+  if (typeof httpStatus === 'number' && httpStatus >= 500 && httpStatus !== 501) return { category: 'system', code: 'auth_unavailable' };
+  if (typeof httpStatus === 'number' && httpStatus >= 400 && httpStatus < 500) return { category: 'user', code: 'other' };
+  return { category: 'system', code: 'other' };
+}
 export type PilotRequestOp =
   | 'create_session'
   | 'get_session'
@@ -229,6 +309,14 @@ export const httpRequestDurationSeconds = new Histogram({
 export const httpInFlight = new Gauge({
   name: 'opengame_http_in_flight',
   help: 'Current number of in-flight HTTP requests in opengame-api.',
+  registers: [metricsRegistry],
+});
+
+// Route-less login attempt counter separating risk-control policy blocks from real system failures.
+export const authLoginAttemptsTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}auth_login_attempts_total`,
+  help: 'Total authentication login attempts by flow, outcome, failure category, and bounded failure code.',
+  labelNames: ['flow', 'outcome', 'failure_category', 'failure_code'] as const,
   registers: [metricsRegistry],
 });
 
@@ -442,6 +530,23 @@ export function recordHttpRequest(params: {
   };
   httpRequestsTotal.inc(labels);
   httpRequestDurationSeconds.observe(labels, Math.max(0, params.durationSeconds));
+}
+
+export function recordAuthLoginAttempt(params: {
+  flow: AuthLoginFlow | string;
+  outcome: BinaryOutcome;
+  failureCode?: string;
+  httpStatus?: number;
+  synthetic?: boolean;
+}): void {
+  if (params.synthetic) return;
+  const flow = AUTH_LOGIN_FLOWS.has(params.flow) ? params.flow : 'other';
+  if (params.outcome === 'ok') {
+    authLoginAttemptsTotal.inc({ flow, outcome: 'ok', failure_category: 'none', failure_code: 'none' });
+    return;
+  }
+  const { category, code } = classifyAuthLoginFailure(params.failureCode, params.httpStatus);
+  authLoginAttemptsTotal.inc({ flow, outcome: 'error', failure_category: category, failure_code: code });
 }
 
 export function trackPilotSseStream(): (outcome: PilotSseOutcome) => void {

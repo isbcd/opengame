@@ -372,6 +372,7 @@ import {
   beginHttpInFlight,
   elapsedSecondsSince,
   isMetricsScrapeAuthorized,
+  isSyntheticTraffic,
   normalizeHttpRouteLabel,
   observeDependencyOp,
   recordHttpRequest,
@@ -4300,20 +4301,32 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.res?.status ?? 500;
   };
 
+  const isTrustedSynthetic = (c: Context<AuthEnv>): boolean =>
+    isSyntheticTraffic({
+      url: c.req.url,
+      headers: c.req.raw.headers,
+      remoteAddress: (c.env as Partial<HttpBindings> | undefined)?.incoming?.socket?.remoteAddress,
+      authToken: config.SYNTHETIC_PROBE_TOKEN,
+      allowUntrustedMarkers: config.NODE_ENV !== 'production',
+    });
+
   app.use('*', async (c, next) => {
     const endInFlight = beginHttpInFlight();
     const startNs = process.hrtime.bigint();
+    const synthetic = isTrustedSynthetic(c);
     try {
       await next();
     } finally {
       endInFlight();
-      const status = resolveResponseStatus(c);
-      recordHttpRequest({
-        method: c.req.method,
-        route: normalizeHttpRouteLabel(routePath(c), c.req.path, status),
-        status,
-        durationSeconds: elapsedSecondsSince(startNs),
-      });
+      if (!synthetic) {
+        const status = resolveResponseStatus(c);
+        recordHttpRequest({
+          method: c.req.method,
+          route: normalizeHttpRouteLabel(routePath(c), c.req.path, status),
+          status,
+          durationSeconds: elapsedSecondsSince(startNs),
+        });
+      }
     }
   });
 
@@ -4333,6 +4346,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       return;
     }
     const startedAt = Date.now();
+    const synthetic = isTrustedSynthetic(c);
     await next();
     const auth = c.get('auth') as AuthContext | undefined;
     if (auth) {
@@ -4344,6 +4358,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       path: routePath(c),
       status: resolveResponseStatus(c),
       durationMs: Date.now() - startedAt,
+      ...(synthetic ? { is_synthetic: true } : {}),
       ...(auth
         ? {
             userId: auth.userId,

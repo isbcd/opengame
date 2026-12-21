@@ -12,7 +12,7 @@ import { normalizeStudio, normalizeWorkType, sanitizeV2EntityId, sanitizeV2Short
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
 import { resolveTrustedClientIp, type WindowedRateLimiter } from '../infra/request-rate-limit.ts';
-import { recordPilotGrantToken } from '../observability/metrics.ts';
+import { isSyntheticTraffic, recordAuthLoginAttempt, recordPilotGrantToken } from '../observability/metrics.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
 import { applyOAuthConsentSecurityHeaders, applyOAuthRedirectSecurityHeaders, storeOAuthConsentToken, verifyAndConsumeOAuthConsentToken } from './oauth-consent-security.ts';
@@ -790,6 +790,15 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     }));
   }
 
+  const isTrustedSynthetic = (c: { req: { url: string; raw: Request }; env?: unknown }): boolean =>
+    isSyntheticTraffic({
+      url: c.req.url,
+      headers: c.req.raw.headers,
+      remoteAddress: (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress,
+      authToken: deps.config.SYNTHETIC_PROBE_TOKEN,
+      allowUntrustedMarkers: deps.config.NODE_ENV !== 'production',
+    });
+
   // -------------------------------------------------------------------------
   // RFC 9728 & RFC 8414 Well-Known Metadata
   // -------------------------------------------------------------------------
@@ -928,6 +937,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     } catch (error) {
       // Record the stage only; the response stays exactly as before.
       new OidcAttempt(silent).failed('start_failed');
+      if (!silent) {
+        recordAuthLoginAttempt({ flow: 'oidc', outcome: 'error', failureCode: 'oidc_start_failed', httpStatus: isCloudError(error) ? error.status : 500, synthetic: isTrustedSynthetic(c) });
+      }
       throw error;
     }
     const { authorizationUrl, txCookieValue, state } = login;
@@ -1184,6 +1196,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           }),
         );
       }
+      if (!silentSignIn) recordAuthLoginAttempt({ flow: 'oidc', outcome: 'ok', synthetic: isTrustedSynthetic(c) });
       if (!desktopTarget) headers.append('Set-Cookie', attempt.probeCookie(deps.config));
       const switchScript = sameAccount ? clearSwitch : accountSwitchScript(state, { phase: 'callback' });
       if (popup && !desktopTarget) {
@@ -1203,6 +1216,15 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       return new Response(null, { status: 302, headers });
     } catch (error) {
       attempt.failed();
+      if (!silentSignIn) {
+        recordAuthLoginAttempt({
+          flow: 'oidc',
+          outcome: 'error',
+          failureCode: attempt.reason || (isCloudError(error) ? error.code : 'oidc_callback_failed'),
+          httpStatus: isCloudError(error) ? error.status : 500,
+          synthetic: isTrustedSynthetic(c),
+        });
+      }
       const verifiedPopup = verifiedPopupMeta as VerifiedOidcTransaction | null;
       if (verifiedPopup?.popup) {
         const clearHeaders = new Headers();
@@ -1541,6 +1563,29 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         }
         throw error;
       }
+    });
+
+    app.use('/auth/one-tap', async (c, next) => {
+      if (c.req.method !== 'POST') return next();
+      const synthetic = isTrustedSynthetic(c);
+      try {
+        await next();
+      } catch (error) {
+        recordAuthLoginAttempt({ flow: 'one_tap', outcome: 'error', failureCode: isCloudError(error) ? error.code : 'auth_unavailable', httpStatus: isCloudError(error) ? error.status : 500, synthetic });
+        throw error;
+      }
+      if (c.res.status >= 200 && c.res.status < 300) {
+        recordAuthLoginAttempt({ flow: 'one_tap', outcome: 'ok', synthetic });
+        return;
+      }
+      let code: string | undefined;
+      try {
+        const body = (await c.res.clone().json()) as { code?: unknown };
+        if (typeof body?.code === 'string') code = body.code;
+      } catch {
+        // fail-open: non-JSON error responses fall back to HTTP status classification.
+      }
+      recordAuthLoginAttempt({ flow: 'one_tap', outcome: 'error', failureCode: code, httpStatus: c.res.status, synthetic });
     });
 
     app.post('/auth/one-tap', async (c) => {
