@@ -1,5 +1,6 @@
 import type { Handler } from 'hono';
 import { z } from 'zod';
+import { authSegment } from '../../shared/billing-return-page.ts';
 import { isAmrOneTapError, type AmrIdentityClient } from '../auth/amr-identity.ts';
 import { parseCookies, readBrowserSessionToken, resolveBrowserSession, verifyCsrfOrigin } from '../auth/session.ts';
 import type { AuthStore } from '../auth/store.ts';
@@ -14,16 +15,20 @@ const requestSchema = z.object({
 const keys = new Set(['game', 'id', 'project', 'task', 'chat', 'model', 'template', 'view', 'section', 'tab', 'scene', 'skill', 'mode']);
 const segment = /^(?!\.{1,2}$)[a-zA-Z0-9_.-]+$/;
 
+function validBusinessSegment(value: string): boolean {
+  return segment.test(value) && !authSegment.test(value);
+}
+
 function validReturn(raw: string, webUrl: string): boolean {
   // Check the original spelling before URL parsing can collapse dot segments or backslashes.
   if (/[\\%#\s\p{Cc}]/u.test(raw) || !/^https:\/\/[^/?@]+\//.test(raw) || !URL.canParse(raw)) return false;
   const url = new URL(raw);
   if (url.origin !== new URL(webUrl).origin || raw.slice(raw.indexOf('/', 8)).split('?')[0] !== url.pathname) return false;
   const match = /^\/studio\/(?:(?:game|motion)\/|(?:(?:game|motion)\/)?editor\/([^/]+))$/.exec(url.pathname);
-  if (!match || (match[1] && !segment.test(match[1]))) return false;
+  if (!match || (match[1] && !validBusinessSegment(match[1]))) return false;
   const seen = new Set<string>();
   for (const [key, value] of url.searchParams) {
-    if (seen.has(key) || (key === 'billingReturn' ? value !== '1' : !keys.has(key) || !segment.test(value))) return false;
+    if (seen.has(key) || (key === 'billingReturn' ? value !== '1' : !keys.has(key) || !validBusinessSegment(value))) return false;
     seen.add(key);
   }
   return true;

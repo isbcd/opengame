@@ -82,6 +82,22 @@ it('allows only Studio business paths and unique navigation keys', async () => {
   assert.equal(calls.length, 5);
 });
 
+it('rejects reserved auth segments in editor IDs and navigation values before issuance', async () => {
+  const { post, calls } = await fixture();
+  for (const path of [
+    'motion/editor/Login', 'game/editor/AUTH', 'editor/callback', 'motion/editor/cAlLbAcK_1',
+    'game/editor/Sign-IN-next', 'game/?project=AUTH.foo', 'motion/?id=callback_1',
+    'editor/project-1?view=timeline&task=LoGiN', 'game/editor/scene-1?chat=OidC.next',
+  ]) {
+    assert.equal((await post({ billingReturnTo: origin + '/studio/' + path })).status, 400, path);
+  }
+  assert.equal(calls.length, 0);
+  for (const path of ['motion/editor/author?project=loginPage', 'game/editor/scene-1?id=callback2', 'editor/demo?tab=assets']) {
+    assert.equal((await post({ billingReturnTo: origin + '/studio/' + path })).status, 200, path);
+  }
+  assert.equal(calls.length, 3);
+});
+
 it('requires session, CSRF, JSON and matching local identifiers', async () => {
   const { post, calls } = await fixture();
   assert.equal((await post({}, { cookie: '' })).status, 401);
