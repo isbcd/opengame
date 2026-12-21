@@ -26,7 +26,15 @@ export {
   sourceMessage,
 } from './messages';
 export type { Locale, I18nNamespace, MessageValues, Translate } from './messages';
-import { LOCALE_STORAGE_KEY, readLocaleChoice, storageLocaleChoice } from './localePreference';
+import {
+  LANDING_LOCALE_STORAGE_KEY,
+  LOCALE_STORAGE_KEY,
+  landingStorageLocaleChoice,
+  persistLocalePreference,
+  readLocaleChoice,
+  storageLocaleChoice,
+  syncStartupLocalePreference,
+} from './localePreference';
 export { LOCALE_STORAGE_KEY, readLocale, readLocaleChoice } from './localePreference';
 import { syncDesktopLocale } from '../utils/platformHost';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
@@ -72,6 +80,12 @@ export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
   const requestSeq = useRef(0);
 
   useEffect(() => {
+    if (!initialLocale) syncStartupLocalePreference();
+    // Align storage once on mount when the provider resolves its own startup preference.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     setActiveLocale(locale);
   }, [locale]);
 
@@ -115,7 +129,7 @@ export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
 
   const setLocale = useCallback((next: Locale) => {
     if (!isLocale(next)) return;
-    try { localStorage.setItem(LOCALE_STORAGE_KEY, next); } catch { /* Switching still works without persistence. */ }
+    persistLocalePreference(next);
     preferredChoice.current = { locale: next, explicit: true };
     setLocaleExplicit(true);
     const onRouteChange = routeOverride.current?.onChange;
@@ -155,6 +169,14 @@ export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
       if (event.storageArea && event.storageArea !== localStorage) return;
       if (event.key === LOCALE_STORAGE_KEY || event.key === null) {
         const preferred = storageLocaleChoice(event.newValue);
+        preferredChoice.current = preferred;
+        if (routeOverride.current) return;
+        setLocaleExplicit(preferred.explicit);
+        applyLocale(preferred.locale);
+        return;
+      }
+      if (event.key === LANDING_LOCALE_STORAGE_KEY) {
+        const preferred = landingStorageLocaleChoice(event.newValue);
         preferredChoice.current = preferred;
         if (routeOverride.current) return;
         setLocaleExplicit(preferred.explicit);
