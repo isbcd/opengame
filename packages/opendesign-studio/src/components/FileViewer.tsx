@@ -521,7 +521,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
               )}
             </div>
           )}
-          {!revoked && !archived && props.cloud.workspaceReadOnly && (
+          {!revoked && !archived && (props.cloud.showWorkspaceReadOnlyBanner ?? props.cloud.workspaceReadOnly) && (
             <div role="status" className={`${editorStyles.row} ${editorStyles.notice}`} data-testid="cloud-editor-readonly-banner">
               <span>
                 {workspaceReadOnlyMessage(locale, {

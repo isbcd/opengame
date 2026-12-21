@@ -384,15 +384,14 @@ it('auto-sends a leaderboard Create-original pick exactly once while clearing pr
   await flush();
 });
 
-it('places random inspiration after the Game Studio examples and fills the draft without sending', async () => {
+it('places random inspiration inside the Game Studio composer toolbar and fills the draft without sending', async () => {
   const harness = renderStream();
   await flush();
   const row = container!.querySelector('.om-sa-prompt-starters')!;
-  const inspiration = row.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!;
-  expect(row.lastElementChild).toBe(inspiration);
-  expect(inspiration.previousElementSibling?.classList.contains('om-sa-prompt-starter-card')).toBe(true);
+  expect(row.querySelector('.om-sa-inspire-btn')).toBeNull();
+  const inspiration = container!.querySelector<HTMLButtonElement>('.om-sa-composer-tools .om-sa-inspire-btn')!;
+  expect(inspiration).toBeTruthy();
   expect(container!.querySelectorAll('.om-sa-inspire-btn')).toHaveLength(1);
-  expect(container!.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')).toBeNull();
   const editor = container!.querySelector('.om-sa-composer-editor')!;
   await act(async () => inspiration.click());
   const first = editor.textContent;
@@ -403,7 +402,7 @@ it('places random inspiration after the Game Studio examples and fills the draft
   expect(harness.sends).toHaveLength(0);
 });
 
-it('places random inspiration after Motion cards and replaces the selected suggestion without sending', async () => {
+it('places random inspiration inside the Motion composer toolbar and replaces the selected suggestion without sending', async () => {
   const harness = renderStream([], false, 'motion');
   await flush();
   expect(container!.querySelector('.om-sa-composer-send .om-sa-model-trigger[data-compact]')).toBeTruthy();
@@ -411,13 +410,15 @@ it('places random inspiration after Motion cards and replaces the selected sugge
   const row = container!.querySelector('.om-sa-prompt-starters')!;
   const cards = row.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card');
   expect(cards).toHaveLength(4);
-  expect(row.lastElementChild?.textContent).toBe('Random inspiration');
+  expect(row.querySelector('.om-sa-inspire-btn')).toBeNull();
+  const inspiration = container!.querySelector<HTMLButtonElement>('.om-sa-composer-tools .om-sa-inspire-btn')!;
+  expect(inspiration.textContent).toBe('Random inspiration');
   expect(container!.querySelectorAll('.om-sa-inspire-btn')).toHaveLength(1);
   await act(async () => cards[1]!.click());
   const editor = container!.querySelector('.om-sa-composer-editor')!;
   const prompt = editor.textContent;
   expect(prompt).toContain('3D orbital brand intro');
-  await act(async () => row.querySelector<HTMLButtonElement>('.om-sa-inspire-btn')!.click());
+  await act(async () => inspiration.click());
   expect(editor.textContent).not.toContain(prompt);
   expect(editor.textContent?.trim()).toBeTruthy();
   expect(row.querySelector('[data-active="true"]')).toBeNull();

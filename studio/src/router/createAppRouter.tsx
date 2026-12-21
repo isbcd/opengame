@@ -61,6 +61,7 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('cinema/:scene', 'studio'),
         leaf('design', 'design'),
         leaf('design/projects/:projectId', 'design'),
+        leaf('design/prototype', 'design', <LegacyQueryRedirect />),
         leaf('design/:scene', 'design'),
         leaf('sound', 'studio'),
         leaf('sound/:tab', 'studio'),

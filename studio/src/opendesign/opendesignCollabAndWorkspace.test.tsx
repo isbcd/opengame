@@ -18,6 +18,7 @@ import { projectMoveCopy } from '../../../packages/opendesign-studio/src/compone
 import { CloudVisualEditPanel } from '../../../packages/opendesign-studio/src/components/cloud/CloudVisualEditPanel';
 import { CloudWorkspaceSwitcher } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspaceSwitcher';
 import { useCloudWorkspaceSession } from '../../../packages/opendesign-studio/src/components/cloud/useCloudWorkspaceSession';
+import { workspaceReadOnlyState } from '../../../packages/opendesign-studio/src/components/cloud/workspace-readonly-copy';
 import {
   applyVisualPatchToHtml,
   canDeleteVisualElement,
@@ -615,6 +616,59 @@ describe('OPEND-7722 invite teammates & members console handoff in dual-service 
     } finally {
       Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
     }
+  });
+
+  it('hides the read-only workspace banner for guest/unauthenticated contexts while keeping it for authenticated read-only and billing-frozen workspaces', () => {
+    const guestContext: WorkspaceCollabContext = {
+      workspaceId: 'guest',
+      workspaceName: 'OpenDesign',
+      workspaceType: 'personal',
+      workspaceMemberId: '',
+      role: 'member',
+      memberStatus: 'active',
+      lifecycleState: 'active',
+      effectiveWriteAccess: 'read_only',
+      permissions: { canShareProjects: false, canWriteSyncedFiles: false },
+    };
+    expect(workspaceReadOnlyState(guestContext)).toMatchObject({
+      readOnly: true,
+      showBanner: false,
+      billingFrozen: false,
+      billingUrl: undefined,
+    });
+
+    const authedReadOnly: WorkspaceCollabContext = {
+      workspaceId: 'ws_team_ro',
+      workspaceName: 'Acme Design',
+      workspaceType: 'team',
+      workspaceMemberId: 'mem_1',
+      role: 'member',
+      memberStatus: 'active',
+      lifecycleState: 'active',
+      effectiveWriteAccess: 'read_only',
+      permissions: { canShareProjects: false, canWriteSyncedFiles: false },
+    };
+    expect(workspaceReadOnlyState(authedReadOnly, { authenticated: false }).showBanner).toBe(false);
+    expect(workspaceReadOnlyState(authedReadOnly, { authenticated: true })).toMatchObject({
+      readOnly: true,
+      showBanner: true,
+      billingFrozen: false,
+    });
+
+    const authedFrozenOwner: WorkspaceCollabContext = {
+      ...authedReadOnly,
+      role: 'owner',
+      billingState: 'locked',
+      workspaceSettingsUrl: 'https://open-design.ai/cloud/settings?workspaceId=ws_team_ro',
+      permissions: { canShareProjects: false, canWriteSyncedFiles: false, canManageBilling: true },
+    };
+    expect(workspaceReadOnlyState(authedFrozenOwner, { authenticated: true })).toMatchObject({
+      readOnly: true,
+      showBanner: true,
+      billingFrozen: true,
+      canManageBilling: true,
+      billingUrl: 'https://open-design.ai/cloud/settings?workspaceId=ws_team_ro',
+    });
   });
 });
 

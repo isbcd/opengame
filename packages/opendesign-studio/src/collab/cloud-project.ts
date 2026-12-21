@@ -7,6 +7,7 @@ export interface CloudProjectContext {
   onForkSuccess: (copy: DesignProjectDetail) => void;
   onVisibilityChange?: (project: DesignProjectSummary) => void;
   workspaceReadOnly?: boolean;
+  showWorkspaceReadOnlyBanner?: boolean;
   workspaceBillingFrozen?: boolean;
   canManageBilling?: boolean;
   workspaceBillingUrl?: string;

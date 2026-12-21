@@ -24,6 +24,7 @@ interface Props {
   hosted: boolean;
   pilotEnabled: boolean;
   workspaceReadOnly: boolean;
+  isGuest?: boolean;
   catalogOnly?: boolean;
   activeScenario?: string;
   headerTools?: ReactNode;
@@ -60,7 +61,10 @@ function Preview({
 
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') { setVisible(true); return; }
-    const observer = new IntersectionObserver(([entry]) => setVisible(!!entry?.isIntersecting));
+    const observer = new IntersectionObserver(
+      ([entry]) => setVisible(!!entry?.isIntersecting),
+      { rootMargin: '200px' },
+    );
     observer.observe(host.current!);
     return () => observer.disconnect();
   }, []);
@@ -112,7 +116,7 @@ function Preview({
   }, [showVideo]);
 
   return <span ref={host} className={styles.thumb}>
-    {visible && (useBaked ? <>
+    {useBaked ? <>
       {posterUrl && (
         <img src={posterUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
           onError={() => setMediaFailed(true)} />
@@ -124,20 +128,21 @@ function Preview({
           onError={() => { if (!posterUrl) setMediaFailed(true); }} />
       )}
     </> : (
-      <iframe src={fallbackSrc} title={template.title} sandbox="" loading="lazy" tabIndex={-1} aria-hidden="true" />
-    ))}
+      visible && <iframe src={fallbackSrc} title={template.title} sandbox="" loading="lazy" tabIndex={-1} aria-hidden="true" />
+    )}
   </span>;
 }
 
 function TemplateTile({
-  item, fallbackSrc, categoryLabel, attachLabel, useLabel, disabled, onOpen, onAttach, onUse,
+  item, fallbackSrc, categoryLabel, attachLabel, useLabel, attachDisabled, useDisabled, onOpen, onAttach, onUse,
 }: {
   item: DesignTemplate;
   fallbackSrc: string;
   categoryLabel: string;
   attachLabel: string;
   useLabel: string;
-  disabled: boolean;
+  attachDisabled: boolean;
+  useDisabled: boolean;
   onOpen(): void;
   onAttach(): void;
   onUse(): void;
@@ -151,8 +156,8 @@ function TemplateTile({
       <strong>{item.title}</strong><small>{categoryLabel} · {item.scenario ?? item.category ?? 'HTML'}</small>
     </button>
     <div className={styles.actions}>
-      <button disabled={disabled} onClick={onAttach}>{attachLabel}</button>
-      <button disabled={disabled} onClick={onUse}>{useLabel}</button>
+      <button disabled={attachDisabled} onClick={onAttach}>{attachLabel}</button>
+      <button disabled={useDisabled} onClick={onUse}>{useLabel}</button>
     </div>
   </article>;
 }
@@ -204,6 +209,7 @@ export function CloudDesignLanding({
   hosted,
   pilotEnabled,
   workspaceReadOnly,
+  isGuest = false,
   catalogOnly = false,
   activeScenario,
   headerTools,
@@ -217,16 +223,46 @@ export function CloudDesignLanding({
   const copy = catalogCopy(locale);
   const labels = sceneCopy(zh);
   const [scene, setScene] = useState<Scene>('prototype');
-  const [tab, setTab] = useState<Tab>('prototype');
+  const [tab, setTab] = useState<Tab>(activeScenario === 'all' ? 'all' : 'prototype');
   const [query, setQuery] = useState('');
   const [gallery, setGallery] = useState<Gallery>();
   const [template, attachTemplate] = useState<DesignTemplate>();
   const [system, attachSystem] = useState<DesignSystemSummary>();
   const [prompt, setPrompt] = useState('');
+  const [placeholderIndex, setPlaceholderIndex] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
+    setPlaceholderIndex(0);
+  }, [scene]);
+
+  useEffect(() => {
+    if (catalogOnly) return;
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+    const timer = window.setInterval(() => setPlaceholderIndex(n => n + 1), 7000);
+    return () => window.clearInterval(timer);
+  }, [catalogOnly, scene]);
+
+  function trackClick(area: string, element: string, extra?: Record<string, string>) {
+    workbenchHost()?.track('element_clicked', { area, element, ...extra });
+  }
+
+  function triggerGuestSignIn(area: string, element: string, workId?: string) {
+    trackClick(area, element, {
+      hook_id: 'header_signin',
+      ...(workId ? { work_id: workId } : {}),
+    });
+    workbenchHost()?.signIn();
+  }
+
+  useEffect(() => {
     if (!activeScenario) return;
+    if (activeScenario === 'all') {
+      setTab('all');
+      setQuery('');
+      return;
+    }
     if ((categories as readonly string[]).includes(activeScenario)) {
       const next = activeScenario as typeof categories[number];
       setScene(next);
@@ -235,7 +271,12 @@ export function CloudDesignLanding({
     }
   }, [activeScenario]);
 
-  function handleAttachTemplate(item: DesignTemplate) {
+  function handleAttachTemplate(item: DesignTemplate, sourceArea: 'template_library' | 'template_detail' = 'template_library') {
+    trackClick(sourceArea, 'use_template', {
+      page: sourceArea === 'template_detail' ? 'template_detail' : 'studio',
+      work_id: item.templateId,
+      option_value: 'attach_to_composer',
+    });
     if (onAttachTemplate) {
       setGallery(undefined);
       onAttachTemplate(item);
@@ -245,7 +286,12 @@ export function CloudDesignLanding({
     focusPrompt();
   }
 
-  function handleAttachSystem(item: DesignSystemSummary) {
+  function handleAttachSystem(item: DesignSystemSummary, sourceArea: 'template_library' | 'template_detail' = 'template_library') {
+    trackClick(sourceArea, 'use_template', {
+      page: sourceArea === 'template_detail' ? 'template_detail' : 'studio',
+      work_id: item.id,
+      option_value: 'attach_system',
+    });
     if (onAttachSystem) {
       setGallery(undefined);
       onAttachSystem(item);
@@ -254,8 +300,34 @@ export function CloudDesignLanding({
     attachSystem(item);
     focusPrompt();
   }
-  const disabled = workspaceReadOnly || !!creating;
-  const [label, placeholder, ...ideas] = labels[scene];
+
+  function handleCreateOrSignIn(
+    inputData: Omit<DesignTemplateProjectInput, 'requestId'>,
+    sourceArea: 'template_library' | 'template_detail' | 'design_studio' | 'studio_bar',
+    element: string,
+    workId?: string,
+  ) {
+    if (isGuest) {
+      triggerGuestSignIn(sourceArea, element, workId);
+      return;
+    }
+    trackClick(sourceArea, element, {
+      page: sourceArea === 'template_detail' ? 'template_detail' : 'studio',
+      ...(workId ? { work_id: workId } : {}),
+    });
+    void create(inputData);
+  }
+
+  const writeBlocked = workspaceReadOnly && !isGuest;
+  const disabled = writeBlocked || !!creating;
+  const composerDisabled = workspaceReadOnly || !!creating;
+  const [label, basePlaceholder, ...ideas] = labels[scene];
+  const rotatingPlaceholders = [basePlaceholder, ...ideas.map(idea => (
+    scene === 'web-clone'
+      ? idea + (zh ? '，参考网址为 https://…' : ' using https://…')
+      : (zh ? `请设计「${idea}」，突出核心内容和视觉层次。` : `Design "${idea}" with a clear visual hierarchy.`)
+  ))];
+  const placeholder = rotatingPlaceholders[placeholderIndex % rotatingPlaceholders.length] ?? basePlaceholder;
   const blank = zh ? '空白页' : 'Blank page';
   const useLabel = t('pluginCard.use');
   const remixLabel = t('pluginCard.duplicate');
@@ -291,7 +363,7 @@ export function CloudDesignLanding({
     focusPrompt();
   }
   const text = prompt.trim();
-  const canSend = !disabled && !!text && !text.includes('\0');
+  const canSend = !composerDisabled && !!text && !text.includes('\0');
   function submit() {
     if (!canSend) return;
     // A workspace can default to team visibility. Keep private briefs out of shared titles.
@@ -309,7 +381,7 @@ export function CloudDesignLanding({
     }
     void create(project, text);
   }
-  const modal = { client, workspaceReadOnly, creating, onClose: () => setGallery(undefined) };
+  const modal = { client, workspaceReadOnly, isGuest, creating, onClose: () => setGallery(undefined) };
   return <div className={styles.landing} data-catalog-only={catalogOnly ? 'true' : undefined}>
     {!catalogOnly && <section className={styles.hero}>
       <h1>{zh ? '从视觉大片到交互 HTML，一站式设计' : 'Design anything, from visuals to live HTML'}</h1>
@@ -323,7 +395,7 @@ export function CloudDesignLanding({
       <div className={styles.composer}>
         {template && <button className={styles.chip} onClick={() => attachTemplate(undefined)}>{template.title}<X size={14} /></button>}
         {system && <button className={styles.chip} onClick={() => attachSystem(undefined)}>{system.name}<X size={14} /></button>}
-        <textarea ref={input} disabled={disabled} maxLength={32768} value={prompt} placeholder={placeholder} aria-label={label}
+        <textarea ref={input} disabled={composerDisabled} maxLength={32768} value={prompt} placeholder={placeholder} aria-label={label}
           onChange={event => setPrompt(event.target.value)} onKeyDown={event => {
             if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
             event.preventDefault();
@@ -333,13 +405,19 @@ export function CloudDesignLanding({
           <Dropdown>
             <DropdownTrigger disabled={disabled} aria-label={t('entry.navNewProject')} className={styles.plus}><Plus size={16} /></DropdownTrigger>
             <DropdownContent>
-              <DropdownItem onClick={() => void create({ templateId: 'blank' })}>{blank}</DropdownItem>
-              <DropdownItem onClick={() => void create({ templateId: 'portfolio' })}>{zh ? '作品集' : 'Portfolio'}</DropdownItem>
+              <DropdownItem onClick={() => handleCreateOrSignIn({ templateId: 'blank' }, 'design_studio', 'create', 'blank')}>{blank}</DropdownItem>
+              <DropdownItem onClick={() => handleCreateOrSignIn({ templateId: 'portfolio' }, 'design_studio', 'create', 'portfolio')}>{zh ? '作品集' : 'Portfolio'}</DropdownItem>
               <DropdownItem onClick={() => setGallery({ kind: 'templates' })}>{copy.browseAllTemplates}</DropdownItem>
             </DropdownContent>
           </Dropdown>
           <button disabled={disabled || !systems.length} onClick={() => setGallery({ kind: 'systems' })}>
             <Brush size={14} />{t('chat.plus.designSystem')}<ChevronDown size={14} />
+          </button>
+          <button type="button" disabled={composerDisabled || !ideas.length} onClick={() => {
+            trackClick('prompt_starters', 'random_inspiration', { option_value: scene });
+            useIdea(ideas[Math.floor(Math.random() * ideas.length)]!);
+          }}>
+            <Sparkles size={14} />{zh ? '随机灵感' : 'Surprise me'}
           </button>
           <span className={styles.agent}>{hosted || pilotEnabled
             ? <><Sparkles size={14} />{hosted ? 'Super Agent' : 'Pilot'}</>
@@ -349,12 +427,17 @@ export function CloudDesignLanding({
       </div>
       {scene === 'image' && <p role="status">{zh ? '云端目前支持 HTML 视觉页面和模板，暂不支持直接生成图片。' : 'Cloud creates visual HTML pages and templates. Image generation is unavailable.'}</p>}
       <div className={styles.ideas}>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => handleCreateOrSignIn({ templateId: 'blank' }, 'studio_bar', 'open_in_editor', 'blank')}
+        >
+          {zh ? '打开设计工作室编辑器' : 'Open Design Editor'}
+          <ChevronRight size={14} />
+        </button>
         {ideas.map((idea, i) => <button key={idea} disabled={disabled} onClick={() => useIdea(idea)}>
           <span aria-hidden="true" data-art={i} />{idea}
         </button>)}
-        <button disabled={disabled} onClick={() => useIdea(ideas[Math.floor(Math.random() * ideas.length)]!)}>
-          <Sparkles size={14} />{zh ? '随机灵感' : 'Surprise me'}
-        </button>
       </div>
     </section>}
     <section className={styles.panel}>
@@ -385,23 +468,28 @@ export function CloudDesignLanding({
             categoryLabel={labels[category(item)][0]!}
             attachLabel={useLabel}
             useLabel={remixLabel}
-            disabled={disabled}
-            onOpen={() => setGallery({ kind: 'templates', id: item.templateId })}
-            onAttach={() => handleAttachTemplate(item)}
-            onUse={() => void create({ templateId: item.templateId })}
+            attachDisabled={!!creating || (writeBlocked && !onAttachTemplate)}
+            useDisabled={disabled}
+            onOpen={() => {
+              trackClick('template_library', 'open_template', { work_id: item.templateId });
+              setGallery({ kind: 'templates', id: item.templateId });
+            }}
+            onAttach={() => handleAttachTemplate(item, 'template_library')}
+            onUse={() => handleCreateOrSignIn({ templateId: item.templateId }, 'template_library', 'create', item.templateId)}
           />)}
       </div>
       {tab === 'projects' && !projects && <p role="status">{t('common.loading')}</p>}
       {tab === 'projects' && !projects?.length && projects ? <div className={styles.empty}>
         <span>{t('designs.emptyNoProjects')}</span>
-        <button disabled={disabled} onClick={() => void create({ templateId: 'blank' })}><Plus size={16} />{blank}</button>
+        <button disabled={disabled} onClick={() => handleCreateOrSignIn({ templateId: 'blank' }, 'design_studio', 'create', 'blank')}><Plus size={16} />{blank}</button>
       </div> : (tab === 'projects' ? visibleProjects : tab === 'systems' ? visibleSystems : visibleTemplates)?.length === 0 &&
         <p className={styles.empty}>{copy.noMatches}</p>}
     </section>
     {gallery?.kind === 'templates' && <CloudTemplateGalleryModal {...modal} templates={templates} initialTemplateId={gallery.id}
-      onAttachTemplate={handleAttachTemplate} onSelectTemplate={templateId => void create({ templateId })} />}
+      onAttachTemplate={item => handleAttachTemplate(item, 'template_detail')}
+      onSelectTemplate={templateId => handleCreateOrSignIn({ templateId }, 'template_detail', 'create', templateId)} />}
     {gallery?.kind === 'systems' && <CloudDesignSystemsModal {...modal} systems={systems} initialSystemId={gallery.id}
-      onAttachSystem={handleAttachSystem}
-      onCreateWithSystem={item => void create({ templateId: 'blank', title: item.name, designSystemId: item.id })} />}
+      onAttachSystem={item => handleAttachSystem(item, 'template_detail')}
+      onCreateWithSystem={item => handleCreateOrSignIn({ templateId: 'blank', title: item.name, designSystemId: item.id }, 'template_detail', 'create', item.id)} />}
   </div>;
 }
