@@ -1421,11 +1421,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     const label = t(control.label);
     const selectedChoice = control.choices.find(choice => choice.value === mergedCapabilityOptions[control.key])
       ?? defaultCapabilityControlChoice(control);
-    const selectChoice = (value: string) => setDraft(current => ({
-      ...current,
-      relight: { ...current.relight, [control.key]: value },
-      capabilityOptions: { ...current.capabilityOptions, [control.key]: value },
-    }));
+    const selectChoice = (value: string) => {
+      if (lockedPreview) { openLockedModel(lockedPreview); return; }
+      setDraft(current => ({
+        ...current,
+        relight: { ...current.relight, [control.key]: value },
+        capabilityOptions: { ...current.capabilityOptions, [control.key]: value },
+      }));
+    };
     if (isDock) {
       return <div className="om-image-setting" key={control.key}>
         <div className="om-image-setting-head"><strong>{label}</strong></div>
@@ -1453,11 +1456,14 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         <span className="om-eyebrow">{t(control.label)}</span>
         <Select appearance={formAppearance} popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}
           options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))}
-          onCommit={value => setDraft(current => ({
-            ...current,
-            videoChoices: { ...current.videoChoices, [control.key]: value },
-            capabilityOptions: { ...current.capabilityOptions, [control.key]: value },
-          }))} />
+          onCommit={value => {
+            if (lockedPreview) { openLockedModel(lockedPreview); return; }
+            setDraft(current => ({
+              ...current,
+              videoChoices: { ...current.videoChoices, [control.key]: value },
+              capabilityOptions: { ...current.capabilityOptions, [control.key]: value },
+            }));
+          }} />
       </div>)}
     </section>}
     {!feature && !videoFeatureRule && capabilityControls.length > 0 && <section className="om-relight-controls" aria-label={t(activeCapability?.title ?? scene?.label ?? 'Options')}>
@@ -1465,7 +1471,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         <span className="om-eyebrow">{t(control.label)}</span>
         <Select appearance={formAppearance} popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}
           options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))}
-          onCommit={value => setDraft(current => ({ ...current, capabilityOptions: { ...current.capabilityOptions, [control.key]: value } }))} />
+          onCommit={value => {
+            if (lockedPreview) { openLockedModel(lockedPreview); return; }
+            setDraft(current => ({ ...current, capabilityOptions: { ...current.capabilityOptions, [control.key]: value } }));
+          }} />
       </div>)}
     </section>}
   </>;
