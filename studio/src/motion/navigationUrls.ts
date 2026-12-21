@@ -7,6 +7,8 @@ export function siteOrigin(): string {
   return readPublicBase()?.origin ?? productionSite;
 }
 
+const routerLanguages: Partial<Record<Locale, string>> = { 'zh-CN': 'zh', ja: 'ja' };
+
 // Match the landing shell's corouterUrl. Only English, Chinese and Japanese have Router pages.
 export function routerUrl(locale: Locale): string | null {
   const configured = import.meta.env?.VITE_ROUTER_ORIGIN;
@@ -14,7 +16,7 @@ export function routerUrl(locale: Locale): string | null {
   if (!URL.canParse(origin)) return null;
   const url = new URL(origin);
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
-  const language = locale === 'zh-CN' ? 'zh' : locale === 'ja' ? 'ja' : 'en';
+  const language = routerLanguages[locale] ?? 'en';
   return url.origin + (language === 'en' ? '/' : '/' + language + '/') + '?od_locale=' + language;
 }
 
