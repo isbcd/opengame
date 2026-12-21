@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { RemixIcon } from '../icons/RemixIcons';
-import { useI18n, type Locale } from '../i18n/I18n';
+import { useI18n } from '../i18n/I18n';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
@@ -11,25 +11,8 @@ import type { CreativePage } from './exploreTracking';
 import { FeedbackPopover } from './FeedbackPopover';
 import { PricingEntry } from './PricingEntry';
 import { trackV2ElementClicked } from './trackingV2';
+import { openDesignLocalizedUrl, routerUrl } from './navigationUrls';
 import styles from './AppsCornerEntries.module.css';
-
-const OPEN_DESIGN_SITE = 'https://open-design.ai';
-const OPEN_DESIGN_LOCALE_PREFIX: Partial<Record<Locale, string>> = {
-  'zh-CN': '/zh',
-  ja: '/ja',
-  ko: '/ko',
-  de: '/de',
-  fr: '/fr',
-  ru: '/ru',
-  es: '/es',
-  'pt-BR': '/pt-br',
-  it: '/it',
-  tr: '/tr',
-};
-
-export function openDesignLocalizedUrl(locale: Locale, path: string): string {
-  return `${OPEN_DESIGN_SITE}${OPEN_DESIGN_LOCALE_PREFIX[locale] ?? ''}${path}`;
-}
 
 function detectDesktopOs(): 'mac' | 'windows' | 'other' {
   if (typeof navigator === 'undefined') return 'other';
@@ -39,11 +22,11 @@ function detectDesktopOs(): 'mac' | 'windows' | 'other' {
   return 'other';
 }
 
-/** Top-right navigation cluster: Router link (localized to open-design.ai/[locale]/router/). */
 export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage }) {
   const { locale, t } = useI18n();
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
-  const href = openDesignLocalizedUrl(locale, '/router/');
+  const href = routerUrl(locale);
+  if (!href) return null;
 
   return (
     <a
