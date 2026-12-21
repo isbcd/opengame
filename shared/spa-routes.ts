@@ -1,7 +1,7 @@
 import { findTechniqueStudio } from './studio-catalog.ts';
 import type { CapabilityDefinition } from './capability-registry.ts';
 import { legacyLocalizedModelHubSlug, parseLocalizedModelHubPath } from './localized-model-hub.ts';
-import { isWorkspaceSettingsPage } from './workspace-url.ts';
+import { copyPresentationParams, isWorkspaceSettingsPage } from './workspace-url.ts';
 
 /**
  * Prefixes owned by local/cloud HTTP APIs, MCP protocol endpoints, static build
@@ -89,9 +89,15 @@ export function openTemplateTarget(search: string) {
   const type = query.get('type');
   const slug = query.get('slug')?.trim();
   if (!slug || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(slug)) return null;
-  if (type === 'motion') return { slug, href: `/motion?template=${slug}`, detail: `/templates/${slug}` };
-  if (type === 'game') return { slug, href: `${gameHome}?game=${slug}`, detail: `/games/${slug}/card` };
-  return null;
+  if (type !== 'motion' && type !== 'game') return null;
+  const motion = type === 'motion';
+  const params = new URLSearchParams({ [motion ? 'template' : 'game']: slug });
+  copyPresentationParams(params, query);
+  return {
+    slug,
+    href: `${motion ? '/motion' : gameHome}?${params}`,
+    detail: motion ? `/templates/${slug}` : `/games/${slug}/card`,
+  };
 }
 
 // Preview, share and asset URLs belong to their services.
