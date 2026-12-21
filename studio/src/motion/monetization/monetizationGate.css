@@ -25,6 +25,12 @@
   box-shadow: var(--motion-shadow-lg);
   color: var(--motion-text);
   overflow: hidden;
+  outline: none;
+}
+
+.om-mg-popup:focus,
+.om-mg-popup:focus-visible {
+  outline: none;
 }
 
 :where([data-theme="paper"]) .om-mg-popup {

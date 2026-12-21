@@ -119,7 +119,14 @@
     "Go to top up": "去充值",
     "Go to upgrade": "去升级",
     "Could not open billing page. Try again.": "无法打开账单页面，请重试。",
-    "Free (signup grant)": "免费"
+    "Free (signup grant)": "免费",
+    "Upgrade to Plus to generate full-channel marketing posters, landing pages, and promo videos. Pro and Max include them too.": "升级至 Plus 即可一键生成全渠道营销海报、商详落地页与宣传短视频（Pro 和 Max 同样包含）。",
+    "Your OpenDesign billing needs attention before generating new marketing posters, landing pages, or promo videos.": "您的 OpenDesign 账单需要处理，处理完成后即可继续生成营销海报、落地页与宣传短视频。",
+    "Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating marketing posters, landing pages, and promo videos.": "当前可用额度或每周配额已用完。充值或升级套餐即可继续生成营销海报、落地页与宣传短视频。",
+    "Your available credits or weekly quota are depleted. Add credits to keep generating marketing posters, landing pages, and promo videos.": "当前可用额度或每周配额已用完。充值即可继续生成营销海报、落地页与宣传短视频。",
+    "Unlock 4K / 8K product posters & 1080p promo videos": "解锁 4K / 8K 商业海报与 1080p 宣传短视频",
+    "Marketing posters, landing pages & promo videos in one plan": "营销海报、商详落地页与宣传短视频一站打包",
+    "Year-End 60% off · Unlimited marketing assets up to 365 days": "年终特惠低至 4 折 · 营销素材最高 365 天无限生成"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -241,7 +248,14 @@
     "Go to top up": "チャージへ",
     "Go to upgrade": "アップグレード",
     "Could not open billing page. Try again.": "請求ページを開けませんでした。もう一度お試しください。",
-    "Free (signup grant)": "無料"
+    "Free (signup grant)": "無料",
+    "Upgrade to Plus to generate full-channel marketing posters, landing pages, and promo videos. Pro and Max include them too.": "Plus にアップグレードすると、全チャネル向けの広告ポスター・ランディングページ・PR動画を生成できます（Pro・Max にも含まれます）。",
+    "Your OpenDesign billing needs attention before generating new marketing posters, landing pages, or promo videos.": "新しい広告ポスター・ランディングページ・PR動画を生成する前に、OpenDesign のお支払い状況をご確認ください。",
+    "Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating marketing posters, landing pages, and promo videos.": "利用可能なクレジットまたは週間クォータが上限に達しました。チャージまたはアップグレードで広告ポスター・LP・PR動画の生成を続けられます。",
+    "Your available credits or weekly quota are depleted. Add credits to keep generating marketing posters, landing pages, and promo videos.": "利用可能なクレジットまたは週間クォータが上限に達しました。チャージすると広告ポスター・LP・PR動画の生成を続けられます。",
+    "Unlock 4K / 8K product posters & 1080p promo videos": "4K / 8K 商品ポスター＆1080p PR動画を解除",
+    "Marketing posters, landing pages & promo videos in one plan": "広告ポスター・ランディングページ・PR動画を1プランに統合",
+    "Year-End 60% off · Unlimited marketing assets up to 365 days": "年末最大60% OFF · マーケティング素材最大365日無制限"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -363,7 +377,14 @@
     "Go to top up": "충전하기",
     "Go to upgrade": "업그레이드",
     "Could not open billing page. Try again.": "결제 페이지를 열 수 없습니다. 다시 시도해 주세요.",
-    "Free (signup grant)": "무료"
+    "Free (signup grant)": "무료",
+    "Upgrade to Plus to generate full-channel marketing posters, landing pages, and promo videos. Pro and Max include them too.": "Plus로 업그레이드하면 전채널 마케팅 포스터, 상세 랜딩페이지, 홍보 영상을 생성할 수 있습니다(Pro·Max 포함).",
+    "Your OpenDesign billing needs attention before generating new marketing posters, landing pages, or promo videos.": "새 마케팅 포스터, 랜딩페이지 또는 홍보 영상을 생성하기 전에 OpenDesign 결제 상태를 확인해 주세요.",
+    "Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating marketing posters, landing pages, and promo videos.": "사용 가능한 크레딧 또는 주간 할당량을 모두 소진했습니다. 충전하거나 업그레이드하여 마케팅 포스터·랜딩페이지·홍보 영상을 계속 생성하세요.",
+    "Your available credits or weekly quota are depleted. Add credits to keep generating marketing posters, landing pages, and promo videos.": "사용 가능한 크레딧 또는 주간 할당량을 모두 소진했습니다. 크레딧을 충전하여 마케팅 포스터·랜딩페이지·홍보 영상을 계속 생성하세요.",
+    "Unlock 4K / 8K product posters & 1080p promo videos": "4K / 8K 상품 포스터 및 1080p 홍보 영상 잠금 해제",
+    "Marketing posters, landing pages & promo videos in one plan": "마케팅 포스터·랜딩페이지·홍보 영상을 한 플랜에",
+    "Year-End 60% off · Unlimited marketing assets up to 365 days": "연말 최대 60% 할인 · 마케팅 에셋 최대 365일 무제한"
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -485,7 +506,14 @@
     "Go to top up": "Aufladen",
     "Go to upgrade": "Upgraden",
     "Could not open billing page. Try again.": "Abrechnungsseite konnte nicht geöffnet werden. Bitte erneut versuchen.",
-    "Free (signup grant)": "Kostenlos"
+    "Free (signup grant)": "Kostenlos",
+    "Upgrade to Plus to generate full-channel marketing posters, landing pages, and promo videos. Pro and Max include them too.": "Upgrade auf Plus, um Marketing-Poster, Landingpages und Promo-Videos für alle Kanäle zu erstellen (auch in Pro und Max enthalten).",
+    "Your OpenDesign billing needs attention before generating new marketing posters, landing pages, or promo videos.": "Ihre OpenDesign-Abrechnung erfordert Ihre Aufmerksamkeit, bevor neue Marketing-Poster, Landingpages oder Promo-Videos erstellt werden können.",
+    "Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating marketing posters, landing pages, and promo videos.": "Ihr Guthaben oder Wochenkontingent ist aufgebraucht. Laden Sie Guthaben auf oder upgraden Sie für weitere Marketing-Poster, Landingpages und Promo-Videos.",
+    "Your available credits or weekly quota are depleted. Add credits to keep generating marketing posters, landing pages, and promo videos.": "Ihr Guthaben oder Wochenkontingent ist aufgebraucht. Laden Sie Guthaben auf, um weiter Marketing-Poster, Landingpages und Promo-Videos zu erstellen.",
+    "Unlock 4K / 8K product posters & 1080p promo videos": "4K-/8K-Produktposter & 1080p-Promo-Videos freischalten",
+    "Marketing posters, landing pages & promo videos in one plan": "Marketing-Poster, Landingpages & Promo-Videos in einem Plan",
+    "Year-End 60% off · Unlimited marketing assets up to 365 days": "Bis zu 60 % Rabatt · Marketing-Assets bis zu 365 Tage unbegrenzt"
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -607,7 +635,14 @@
     "Go to top up": "Recharger",
     "Go to upgrade": "Mettre à niveau",
     "Could not open billing page. Try again.": "Impossible d'ouvrir la page de facturation. Réessayez.",
-    "Free (signup grant)": "Gratuit"
+    "Free (signup grant)": "Gratuit",
+    "Upgrade to Plus to generate full-channel marketing posters, landing pages, and promo videos. Pro and Max include them too.": "Passez à Plus pour générer des affiches marketing, pages produit et vidéos promo multicanaux (également inclus dans Pro et Max).",
+    "Your OpenDesign billing needs attention before generating new marketing posters, landing pages, or promo videos.": "Votre facturation OpenDesign nécessite votre attention avant de générer de nouvelles affiches marketing, pages produit ou vidéos promo.",
+    "Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating marketing posters, landing pages, and promo videos.": "Vos crédits ou votre quota hebdomadaire sont épuisés. Rechargez ou passez à un forfait supérieur pour continuer à générer vos créations marketing.",
+    "Your available credits or weekly quota are depleted. Add credits to keep generating marketing posters, landing pages, and promo videos.": "Vos crédits ou votre quota hebdomadaire sont épuisés. Rechargez pour continuer à générer des affiches marketing, pages produit et vidéos promo.",
+    "Unlock 4K / 8K product posters & 1080p promo videos": "Débloquez les affiches produit 4K/8K et vidéos promo 1080p",
+    "Marketing posters, landing pages & promo videos in one plan": "Affiches marketing, pages produit et vidéos promo dans un seul forfait",
+    "Year-End 60% off · Unlimited marketing assets up to 365 days": "Fin d’année -60 % · Assets marketing illimités jusqu’à 365 jours"
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -729,7 +764,14 @@
     "Go to top up": "Пополнить",
     "Go to upgrade": "Обновить тариф",
     "Could not open billing page. Try again.": "Не удалось открыть страницу оплаты. Попробуйте ещё раз.",
-    "Free (signup grant)": "Бесплатно"
+    "Free (signup grant)": "Бесплатно",
+    "Upgrade to Plus to generate full-channel marketing posters, landing pages, and promo videos. Pro and Max include them too.": "Перейдите на Plus для генерации рекламных постеров, лендингов и промо-видео (также входит в Pro и Max).",
+    "Your OpenDesign billing needs attention before generating new marketing posters, landing pages, or promo videos.": "Требуется проверить оплату OpenDesign перед генерацией новых рекламных постеров, лендингов и промо-видео.",
+    "Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating marketing posters, landing pages, and promo videos.": "Кредиты или недельная квота исчерпаны. Пополните баланс или обновите тариф, чтобы продолжить генерацию рекламных постеров, лендингов и промо-видео.",
+    "Your available credits or weekly quota are depleted. Add credits to keep generating marketing posters, landing pages, and promo videos.": "Кредиты или недельная квота исчерпаны. Пополните баланс, чтобы продолжить генерацию рекламных постеров, лендингов и промо-видео.",
+    "Unlock 4K / 8K product posters & 1080p promo videos": "Откройте рекламные постеры 4K / 8K и промо-видео 1080p",
+    "Marketing posters, landing pages & promo videos in one plan": "Рекламные постеры, лендинги и промо-видео в одном тарифе",
+    "Year-End 60% off · Unlimited marketing assets up to 365 days": "До -60% · Безлимит маркетинговых ассетов до 365 дней"
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -851,7 +893,14 @@
     "Go to top up": "Recargar",
     "Go to upgrade": "Mejorar plan",
     "Could not open billing page. Try again.": "No se pudo abrir la página de facturación. Inténtalo de nuevo.",
-    "Free (signup grant)": "Gratis"
+    "Free (signup grant)": "Gratis",
+    "Upgrade to Plus to generate full-channel marketing posters, landing pages, and promo videos. Pro and Max include them too.": "Mejora a Plus para generar pósteres de marketing, landing pages y videos promocionales multicanal (también incluido en Pro y Max).",
+    "Your OpenDesign billing needs attention before generating new marketing posters, landing pages, or promo videos.": "Tu facturación de OpenDesign requiere atención antes de generar nuevos pósteres de marketing, landing pages o videos promocionales.",
+    "Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating marketing posters, landing pages, and promo videos.": "Tus créditos o cuota semanal se agotaron. Recarga o mejora tu plan para seguir generando pósteres de marketing, landing pages y videos promocionales.",
+    "Your available credits or weekly quota are depleted. Add credits to keep generating marketing posters, landing pages, and promo videos.": "Tus créditos o cuota semanal se agotaron. Añade créditos para seguir generando pósteres de marketing, landing pages y videos promocionales.",
+    "Unlock 4K / 8K product posters & 1080p promo videos": "Desbloquea pósteres de producto 4K / 8K y videos promocionales 1080p",
+    "Marketing posters, landing pages & promo videos in one plan": "Pósteres de marketing, landing pages y videos promocionales en un plan",
+    "Year-End 60% off · Unlimited marketing assets up to 365 days": "Hasta 60 % DTO · Assets de marketing ilimitados hasta 365 días"
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -973,7 +1022,14 @@
     "Go to top up": "Recarregar",
     "Go to upgrade": "Fazer upgrade",
     "Could not open billing page. Try again.": "Não foi possível abrir a página de cobrança. Tente novamente.",
-    "Free (signup grant)": "Grátis"
+    "Free (signup grant)": "Grátis",
+    "Upgrade to Plus to generate full-channel marketing posters, landing pages, and promo videos. Pro and Max include them too.": "Faça upgrade para Plus para gerar pôsteres de marketing, landing pages e vídeos promocionais multicanal (também incluído no Pro e Max).",
+    "Your OpenDesign billing needs attention before generating new marketing posters, landing pages, or promo videos.": "Sua cobrança do OpenDesign precisa de atenção antes de gerar novos pôsteres de marketing, landing pages ou vídeos promocionais.",
+    "Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating marketing posters, landing pages, and promo videos.": "Seus créditos ou cota semanal acabaram. Adicione créditos ou faça upgrade para continuar gerando pôsteres de marketing, landing pages e vídeos promocionais.",
+    "Your available credits or weekly quota are depleted. Add credits to keep generating marketing posters, landing pages, and promo videos.": "Seus créditos ou cota semanal acabaram. Adicione créditos para continuar gerando pôsteres de marketing, landing pages e vídeos promocionais.",
+    "Unlock 4K / 8K product posters & 1080p promo videos": "Desbloqueie pôsteres de produto 4K / 8K e vídeos promocionais 1080p",
+    "Marketing posters, landing pages & promo videos in one plan": "Pôsteres de marketing, landing pages e vídeos promocionais em um só plano",
+    "Year-End 60% off · Unlimited marketing assets up to 365 days": "Até 60% OFF · Assets de marketing ilimitados por até 365 dias"
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -1095,7 +1151,14 @@
     "Go to top up": "Ricarica",
     "Go to upgrade": "Effettua upgrade",
     "Could not open billing page. Try again.": "Impossibile aprire la pagina di fatturazione. Riprova.",
-    "Free (signup grant)": "Gratis"
+    "Free (signup grant)": "Gratis",
+    "Upgrade to Plus to generate full-channel marketing posters, landing pages, and promo videos. Pro and Max include them too.": "Passa a Plus per generare poster marketing, landing page e video promozionali multicanale (inclusi anche in Pro e Max).",
+    "Your OpenDesign billing needs attention before generating new marketing posters, landing pages, or promo videos.": "La fatturazione OpenDesign richiede attenzione prima di generare nuovi poster marketing, landing page o video promozionali.",
+    "Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating marketing posters, landing pages, and promo videos.": "I crediti o la quota settimanale sono esauriti. Ricarica o aggiorna il piano per continuare a generare poster marketing, landing page e video promozionali.",
+    "Your available credits or weekly quota are depleted. Add credits to keep generating marketing posters, landing pages, and promo videos.": "I crediti o la quota settimanale sono esauriti. Aggiungi crediti per continuare a generare poster marketing, landing page e video promozionali.",
+    "Unlock 4K / 8K product posters & 1080p promo videos": "Sblocca poster prodotto 4K / 8K e video promozionali 1080p",
+    "Marketing posters, landing pages & promo videos in one plan": "Poster marketing, landing page e video promozionali in un unico piano",
+    "Year-End 60% off · Unlimited marketing assets up to 365 days": "Fino al -60% · Asset marketing illimitati fino a 365 giorni"
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1217,6 +1280,13 @@
     "Go to top up": "Yükleme yap",
     "Go to upgrade": "Yükselt",
     "Could not open billing page. Try again.": "Faturalandırma sayfası açılamadı. Tekrar deneyin.",
-    "Free (signup grant)": "Ücretsiz"
+    "Free (signup grant)": "Ücretsiz",
+    "Upgrade to Plus to generate full-channel marketing posters, landing pages, and promo videos. Pro and Max include them too.": "Tüm kanallar için pazarlama posterleri, açılış sayfaları ve tanıtım videoları oluşturmak için Plus'a yükseltin (Pro ve Max'e de dahildir).",
+    "Your OpenDesign billing needs attention before generating new marketing posters, landing pages, or promo videos.": "Yeni pazarlama posterleri, açılış sayfaları veya tanıtım videoları oluşturmadan önce OpenDesign faturalandırmanızı kontrol edin.",
+    "Your available credits or weekly quota are depleted. Add credits or upgrade to keep generating marketing posters, landing pages, and promo videos.": "Kullanılabilir krediniz veya haftalık kotanız tükendi. Pazarlama posterleri, açılış sayfaları ve tanıtım videoları oluşturmaya devam etmek için kredi yükleyin veya planınızı yükseltin.",
+    "Your available credits or weekly quota are depleted. Add credits to keep generating marketing posters, landing pages, and promo videos.": "Kullanılabilir krediniz veya haftalık kotanız tükendi. Pazarlama posterleri, açılış sayfaları ve tanıtım videoları oluşturmaya devam etmek için kredi ekleyin.",
+    "Unlock 4K / 8K product posters & 1080p promo videos": "4K / 8K ürün posterleri ve 1080p tanıtım videolarının kilidini açın",
+    "Marketing posters, landing pages & promo videos in one plan": "Pazarlama posterleri, açılış sayfaları ve tanıtım videoları tek planda",
+    "Year-End 60% off · Unlimited marketing assets up to 365 days": "%60’a varan indirim · 365 güne kadar sınırsız pazarlama varlığı"
   }
 }

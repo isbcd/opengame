@@ -3797,24 +3797,23 @@ export function SuperAgentWorkspace({
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
         }
       } catch (error) {
-        // A stale failure must not inject the old handoff prompt/attachments into a newer conversation.
         if (!scopeStillOwned()) return;
-        if (existingChatId) {
-          showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
-          return;
-        }
-        setAttachments(handoffAttachments);
-        setDraftSeed({
-          id: ++handoffSeqRef.current,
-          text: payload.prompt,
-          ...(payload.requestId ? { requestId: payload.requestId } : {}),
-          ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
-          ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
-          ...(payload.motionOptions ? { motionOptions: payload.motionOptions } : {}),
-          mode: payload.mode,
-          ...(payload.designModule ? { designModule: payload.designModule } : {}),
+        const activeRunning = conversations.filter(item => item.state === 'running').length;
+        const handoffStudioId = payload.mode === 'game' || payload.mode === 'motion' || payload.mode === 'design' ? payload.mode : handoffAttachments.some(item => item.kind === 'workflow') ? 'ads' : undefined;
+        const gateHandled = handleMonetizationGateError(error, {
+          provider: selection.runtimeId === PILOT_RUNTIME_ID ? 'opendesign' : undefined, pageName: 'creative_studio',
+          ...(handoffStudioId ? { studioId: handoffStudioId } : {}), ...(activeRunning > 0 ? { activeCount: activeRunning } : {}),
         });
-        showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
+        if (!existingChatId) {
+          setAttachments(handoffAttachments);
+          setDraftSeed({
+            id: ++handoffSeqRef.current, text: payload.prompt, mode: payload.mode,
+            ...(payload.requestId ? { requestId: payload.requestId } : {}), ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
+            ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}), ...(payload.motionOptions ? { motionOptions: payload.motionOptions } : {}),
+            ...(payload.designModule ? { designModule: payload.designModule } : {}),
+          });
+        }
+        if (!gateHandled) showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
       } finally {
         endSending();
       }

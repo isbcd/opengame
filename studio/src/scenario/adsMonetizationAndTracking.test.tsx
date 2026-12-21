@@ -8,7 +8,9 @@ import * as tracking from '../motion/tracking';
 import {
   closeMonetizationGate,
   getMonetizationGateSnapshot,
+  openMonetizationGate,
 } from '../motion/monetization/monetizationGateBus';
+import { MonetizationGateModal } from '../motion/monetization/MonetizationGateModal';
 import {
   setCachedCloudDisklessMode,
   setCloudAuthHint,
@@ -155,5 +157,43 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
         expect.objectContaining({ area: 'ads_recreate', element: 'start_use', template_action: 'open_edit', modality: 'image' }),
       ]),
     );
+  });
+
+  it('renders Marketing Studio copy (without game/3D wording) in MonetizationGateModal for studioId ads', async () => {
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <MonetizationGateModal />
+        </I18nProvider>,
+      );
+    });
+
+    await act(async () => {
+      openMonetizationGate({
+        kind: 'balance',
+        reason: 'insufficient_balance',
+        pageName: 'creative_studio',
+        studioId: 'ads',
+      });
+    });
+
+    const balanceDialog = document.querySelector('[data-testid="balance-gate-dialog"]');
+    expect(balanceDialog?.textContent).toContain('营销海报');
+    expect(balanceDialog?.textContent).not.toContain('3D 模型');
+    expect(balanceDialog?.textContent).not.toContain('游戏素材');
+
+    await act(async () => {
+      openMonetizationGate({
+        kind: 'plan',
+        reason: 'plan_not_included',
+        pageName: 'creative_studio',
+        studioId: 'ads',
+      });
+    });
+
+    const planDialog = document.querySelector('[data-testid="plan-gate-dialog"]');
+    expect(planDialog?.textContent).toContain('全渠道营销海报');
+    expect(planDialog?.textContent).not.toContain('游戏美术');
+    expect(planDialog?.textContent).not.toContain('游戏素材');
   });
 });
