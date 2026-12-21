@@ -161,12 +161,12 @@ export function McpAccountRecoveryBanner({
         <h2 className="om-subtitle">
           {landing.hookId === 'mcp_balance_low'
             ? t('Top up credits to continue MCP generation')
-            : t('Upgrade to Go Plus or above for multimodal MCP')}
+            : t('Upgrade to Plus or above for multimodal MCP')}
         </h2>
         <p className="om-muted" data-quiet>
           {landing.hookId === 'mcp_balance_low'
             ? t('Your OpenDesign balance or plan quota ran out during an MCP media request. Top up or upgrade your plan, then retry in your Agent.')
-            : t('Your current plan does not include this multimodal model. Upgrade to Go Plus or above, then retry in your Agent.')}
+            : t('Your current plan does not include this multimodal model. Upgrade to Plus or above, then retry in your Agent.')}
         </p>
       </div>
       <div className="om-settings-actions shrink-0">

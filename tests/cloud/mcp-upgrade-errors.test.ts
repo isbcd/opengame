@@ -23,7 +23,8 @@ describe('Cloud model gateway MCP 402 and plan-entitlement upgrade URLs', () => 
       const err = new GatewayError(code, undefined, { status: 403 });
       assert.equal(err.message, GATEWAY_ERROR_MESSAGES[code]);
       assert.ok(err.message.includes(MCP_PLAN_UPGRADE_URL), `${code} missing MCP plan URL`);
-      assert.match(err.message, /Go Plus or above/i);
+      assert.match(err.message, /Plus or above/i);
+      assert.doesNotMatch(err.message, /Go Plus/i);
       assert.equal(classifyMonetizationGateError({ code, message: err.message })?.kind, 'plan');
     }
   });

@@ -103,7 +103,8 @@ it('handles /account MCP 402 and plan-upgrade landing params by preserving attri
     const signedInBanner = signedInPage.querySelector<HTMLElement>('[data-testid="mcp-upgrade-handoff-banner"]');
     expect(signedInBanner).not.toBeNull();
     expect(signedInBanner?.getAttribute('data-mcp-hook')).toBe('mcp_plan_upgrade');
-    expect(signedInBanner?.textContent).toContain('Go Plus or above');
+    expect(signedInBanner?.textContent).toContain('Plus or above');
+    expect(signedInBanner?.textContent).not.toContain('Go Plus');
     expect(readActiveTemplateAttribution()).toBeNull();
     expect(trackMotion).toHaveBeenCalledWith('surface_view', expect.objectContaining({ page_name: 'settings', area: 'entitlement_gate', hook_id: 'mcp_plan_upgrade', studio_id: 'mcp' }));
 

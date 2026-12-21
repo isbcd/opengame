@@ -163,11 +163,11 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   forbidden_api_key:
     'The OpenDesign platform API key is suspended or forbidden. Contact support@open-design.ai.',
   tier_model_not_entitled:
-    `Your OpenDesign plan does not include this model. Multimodal generation requires Go Plus or above — choose another model or upgrade at ${MCP_PLAN_UPGRADE_URL}.`,
+    `Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at ${MCP_PLAN_UPGRADE_URL}.`,
   tier_request_kind_not_entitled:
-    `Your OpenDesign plan does not include this model. Multimodal generation requires Go Plus or above — choose another model or upgrade at ${MCP_PLAN_UPGRADE_URL}.`,
+    `Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at ${MCP_PLAN_UPGRADE_URL}.`,
   model_access_denied:
-    `Your OpenDesign plan does not include this model. Multimodal generation requires Go Plus or above — choose another model or upgrade at ${MCP_PLAN_UPGRADE_URL}.`,
+    `Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at ${MCP_PLAN_UPGRADE_URL}.`,
   model_unavailable:
     'This model is no longer available on OpenDesign. Refresh models or choose another model.',
   insufficient_balance:

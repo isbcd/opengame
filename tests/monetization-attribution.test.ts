@@ -148,7 +148,8 @@ test('gateway account 402 and plan-entitlement errors embed clickable MCP upgrad
     assert.equal(reqErr.status, 403);
     assert.equal(reqErr.code, code);
     assert.ok(reqErr.message.includes(MCP_PLAN_UPGRADE_URL), `${code} request message missing URL: ${reqErr.message}`);
-    assert.match(reqErr.message, /Go Plus or above/i);
+    assert.match(reqErr.message, /Plus or above/i);
+    assert.doesNotMatch(reqErr.message, /Go Plus/i);
     assert.ok(
       accountTerminalTaskMessage(code).includes(MCP_PLAN_UPGRADE_URL),
       `${code} terminal task message missing URL`,
