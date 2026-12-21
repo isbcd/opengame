@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -110,8 +111,7 @@ export function SidebarDownloadDesktopLink({ trackingPage }: { trackingPage: Cre
   );
 }
 
-/** Bottom-right Intercom-style `?` floating help menu consolidating Help Center, Community, and Support/Feedback. */
-export function FloatingHelpWidget() {
+export function HelpMenu({ inDrawer = false }: { inDrawer?: boolean }) {
   const { locale, t } = useI18n();
   const community = useCommunityLink();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -122,16 +122,21 @@ export function FloatingHelpWidget() {
   const supportLabel = hasLiveChat ? t('Contact Support') : t('Send feedback');
   const communityLabel = community.platform === 'Discord' ? t('Join Discord') : t('Join Feishu group');
 
-  return (
-    <div className={styles.floatingHelpRoot} data-testid="floating-help-widget">
+  const menu = (
+    <>
       <Menu
-        tooltip={t('Help')}
+        tooltip={inDrawer ? undefined : t('Help')}
         modal={false}
         side="top"
-        align="end"
+        align={inDrawer ? "start" : "end"}
         aria-label={t('Help')}
         className="om-selection-panel om-menu-panel"
-        trigger={
+        trigger={inDrawer ? (
+          <Button variant="plain" type="button" className="om-app-sidebar-item">
+            <RemixIcon name="question-line" size={18} />
+            <span className="om-app-sidebar-item-label">{t('Help')}</span>
+          </Button>
+        ) : (
           <IconButton
             variant="ghost"
             type="button"
@@ -139,7 +144,7 @@ export function FloatingHelpWidget() {
             aria-label={t('Help')}
             icon={<RemixIcon name="question-line" size={18} />}
           />
-        }
+        )}
       >
         <MenuItem
           render={<a href={helpHref} target="_blank" rel="noopener noreferrer" />}
@@ -188,6 +193,9 @@ export function FloatingHelpWidget() {
         </MenuItem>
       </Menu>
       <FeedbackPopover open={feedbackOpen} onOpenChange={setFeedbackOpen} hideTrigger />
-    </div>
+    </>
+  );
+  return inDrawer ? menu : (
+    <div className={styles.floatingHelpRoot} data-testid="floating-help-widget">{menu}</div>
   );
 }

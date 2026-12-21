@@ -2655,6 +2655,21 @@ it.each([
   }));
 });
 
+it.each([390, 767, 768])('places help in the drawer only below the desktop breakpoint at %d px', async width => {
+  vi.stubGlobal('innerWidth', width);
+  history.replaceState(null, '', '/agent');
+  await mount();
+
+  const floating = document.querySelector('[data-testid="floating-help-widget"]');
+  if (width >= 768) {
+    expect(floating?.querySelector('[aria-label="Help"]')).toBeTruthy();
+    return;
+  }
+  expect(floating).toBeNull();
+  await click('Open sidebar');
+  expect(document.querySelector('.om-app-sidebar-drawer .om-app-sidebar-foot')?.textContent).toContain('Help');
+});
+
 it('keeps only the sidebar toggle on the left when the creation home sidebar is collapsed', async () => {
   history.replaceState(null, '', '/agent');
   await mount();

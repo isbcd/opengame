@@ -725,6 +725,7 @@ export function AppSidebar({
   onCollapse,
   onAfterNavigate,
   inDrawer = false,
+  footerHelp,
   workspaceOnly = false,
   showFooterAccount = false,
   visible = true,
@@ -733,6 +734,7 @@ export function AppSidebar({
   onCollapse: () => void;
   onAfterNavigate?: () => void;
   inDrawer?: boolean;
+  footerHelp?: ReactNode;
   workspaceOnly?: boolean;
   showFooterAccount?: boolean;
   /** False while the docked sidebar is collapsed: it stays mounted (inert, zero width) but nothing in it is shown. */
@@ -1919,6 +1921,7 @@ export function AppSidebar({
             />
           </div>
         )}
+        {footerHelp}
         <SidebarDownloadDesktopLink trackingPage={trackingPage} />
         <div className="om-app-sidebar-links">
           <CommunityLink />
