@@ -302,4 +302,3 @@
   .panel .bar .rail { flex-basis: calc(100% - 60px); }
   .panel .bar > button[aria-pressed] { flex: 1 0 40%; }
 }
-

@@ -3188,7 +3188,7 @@ export function ConversationStream({
   const integratedComposer = designIntegratedComposer || motionIntegratedComposer || activeMode?.id === 'game';
   const compactAgentPicker = integratedComposer || isGameStudioRoute || isHomeComposer;
   const examplePrompt = hasCreationLanding && showRotatingPlaceholder && !modeOptions.gameTemplate && !homeTemplate
-    && !remixBorderGlow && !scaffoldingGame && starterPlaceholderIndex >= 0 && placeholderPrompts.length > 0
+    && !remixBorderGlow && !scaffoldingGame && !cloneUrl && starterPlaceholderIndex >= 0 && placeholderPrompts.length > 0
     ? placeholderPrompts[starterPlaceholderIndex % placeholderPrompts.length]
     : undefined;
   const landingComposer = activeMode?.id === 'coding' || (!activeMode && !isHomeComposer)

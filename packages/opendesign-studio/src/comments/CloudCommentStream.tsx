@@ -380,25 +380,7 @@ export function CloudCommentStream({
           const isChecked = selectedIds.has(row.commentId);
           const atCap = !isChecked && selectedIds.size >= MAX_CLOUD_COMMENT_BATCH_IDS;
 
-          const manageableOpenIds = useMemo(() => {
-    if (!rows) return [];
-    return rows
-      .filter(r => r.status !== 'resolved' && r.canManage === true)
-      .map(r => r.commentId)
-      .slice(0, MAX_CLOUD_COMMENT_BATCH_IDS);
-  }, [rows]);
-
-  async function handleResolveAllOpen() {
-    if (!canWrite || comments.pending || agentBusy || manageableOpenIds.length < 2) return;
-    setActionError('');
-    const updated = await comments.batchSetStatus(manageableOpenIds, 'resolved');
-    if (updated) {
-      setSelectedIds(new Set());
-      setHandoff(null);
-    }
-  }
-
-  return (
+          return (
             <article
               key={row.commentId}
               className={`${editorStyles.commentCard} ${isFocused ? editorStyles.commentCardFocused : ''}`}

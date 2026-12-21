@@ -4206,31 +4206,6 @@ video.om-step-output-art {
   color: var(--motion-dim);
   flex: none;
 }
-.om-locked-tier-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px var(--motion-space-6);
-  border-radius: var(--motion-radius-full);
-  background: var(--motion-inset);
-  border: 1px solid var(--motion-border-subtle);
-  color: var(--motion-muted);
-  font-size: var(--motion-text-step-9);
-  font-weight: var(--motion-weight-semibold);
-  line-height: 1.3;
-  flex: none;
-}
-.om-trashed-design-section {
-  display: grid;
-  gap: var(--motion-space-10);
-  margin-bottom: var(--motion-space-16);
-}
-.om-trashed-design-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--motion-space-6);
-  flex: none;
-}
 .om-asset-visibility-pill {
   display: inline-flex;
   align-items: center;

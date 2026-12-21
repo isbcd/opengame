@@ -12,6 +12,7 @@ import { workspacePageHref } from './workspacePageRouting';
 import { projectHref } from './workspaceRouting';
 import { motionApi, type ProjectCatalog, type SavedProject } from './useWorkspace';
 import './assets.css';
+import './studioProjects.css';
 
 export type AssetLibraryViewMode = 'grid' | 'list';
 export type AssetVisibilityFilter = 'all' | 'private' | 'team';

@@ -55,25 +55,8 @@ import type { SuperAgentCreationModeId, SuperAgentModeSpec } from './ModeResourc
 import { DESIGN_DECK_ITEMS, DesignDeckArtwork } from './DesignModuleDeck';
 import type { ResourceCategoryTab } from './ResourcePickerDialog';
 
-export type DesignModeFormat = 'html' | 'image';
-export type DesignViewportTarget = 'responsive' | 'desktop' | 'tablet' | 'mobile';
-export type ImageDesignScene = 'text-to-image' | 'image-edit' | 'remove-background' | 'relight' | 'image-blend';
-export type ImageDesignStyle = 'auto' | 'photorealistic' | 'editorial' | '3d-render' | 'illustration' | 'poster' | 'minimalist';
-export type ImageDesignLighting = 'auto' | 'studio' | 'natural' | 'dramatic' | 'neon' | 'warm';
-export type ImageDesignBackground = 'auto' | 'transparent' | 'solid';
-export type HtmlDesignStyle = 'auto' | 'minimal' | 'editorial' | 'saas' | 'bento' | 'brutalist';
-export type HtmlDesignTheme = 'auto' | 'light' | 'dark' | 'both';
-export type HtmlDesignMotion = 'subtle' | 'expressive';
-export type DocPaperFormat = 'a4' | 'letter' | 'report';
-export type WebCloneFidelity = 'faithful' | 'brand-remix' | 'responsive-refresh';
-export type LiveArtifactView = 'kpi' | 'charts' | 'table';
-export type WebglSceneType = 'particles' | 'product-3d' | 'shader' | 'hero';
-export type WebglInteractionType = 'pointer' | 'orbit' | 'scroll';
-export type ResearchDeliverableFormat = 'report' | 'decision-room' | 'deck' | 'memo';
-export type ResearchDepth = 'quick' | 'balanced' | 'deep';
-export type VisualizationType = 'dashboard' | 'chart' | 'infographic' | 'diagram' | 'webgl';
-export type VisualizationEngine = 'html-svg' | 'd3' | 'webgl';
-export type VisualizationStyle = 'editorial' | 'minimal' | 'dark-terminal' | 'bento';
+import type { DesignModeFormat, DesignViewportTarget, DocPaperFormat, HtmlDesignMotion, HtmlDesignStyle, HtmlDesignTheme, ImageDesignBackground, ImageDesignLighting, ImageDesignScene, ImageDesignStyle, LiveArtifactView, ResearchDeliverableFormat, ResearchDepth, VisualizationEngine, VisualizationStyle, VisualizationType, WebCloneFidelity, WebglInteractionType, WebglSceneType } from './modeComposerTypes';
+export type { DesignModeFormat, DesignViewportTarget, DocPaperFormat, HtmlDesignMotion, HtmlDesignStyle, HtmlDesignTheme, ImageDesignBackground, ImageDesignLighting, ImageDesignScene, ImageDesignStyle, LiveArtifactView, ResearchDeliverableFormat, ResearchDepth, VisualizationEngine, VisualizationStyle, VisualizationType, WebCloneFidelity, WebglInteractionType, WebglSceneType } from './modeComposerTypes';
 
 const MOTION_DURATIONS = ['5s', '8s', '10s', '12s', '15s', '20s', '30s'] as const;
 
@@ -1677,6 +1660,8 @@ export function ModeComposerTopBar({
       'om-sa-two-column-choices',
     );
 
+    const renderDesignSystemMenu = () => <DesignSystemPalettePopover selectedId={options.designSystemId} selectedName={options.designSystemName} disabled={disabled} open={openMenu === 'design-system-palette'} onOpenChange={next => setOpenMenu(next ? 'design-system-palette' : null)} onSelect={sys => onChange({ designSystemId: sys?.id ?? null, designSystemName: sys?.name ?? null })} />;
+
     const renderStyleMenu = () => (
       <Popover
         open={openMenu === styleMenuKey}
@@ -2103,14 +2088,7 @@ export function ModeComposerTopBar({
           ) : renderViewportMenu()}
 
           {renderStyleMenu()}
-          <DesignSystemPalettePopover
-            selectedId={options.designSystemId}
-            selectedName={options.designSystemName}
-            disabled={disabled}
-            open={openMenu === 'design-system-palette'}
-            onOpenChange={next => setOpenMenu(next ? 'design-system-palette' : null)}
-            onSelect={sys => onChange({ designSystemId: sys?.id ?? null, designSystemName: sys?.name ?? null })}
-          />
+          {renderDesignSystemMenu()}
         </div>
       );
     }
@@ -2386,14 +2364,7 @@ export function ModeComposerTopBar({
 
             {/* Pill 4: Visual style & Theme */}
             {renderStyleMenu()}
-            <DesignSystemPalettePopover
-              selectedId={options.designSystemId}
-              selectedName={options.designSystemName}
-              disabled={disabled}
-              open={openMenu === 'design-system-palette'}
-              onOpenChange={next => setOpenMenu(next ? 'design-system-palette' : null)}
-              onSelect={sys => onChange({ designSystemId: sys?.id ?? null, designSystemName: sys?.name ?? null })}
-            />
+            {renderDesignSystemMenu()}
           </>
         ) : (
           <>
