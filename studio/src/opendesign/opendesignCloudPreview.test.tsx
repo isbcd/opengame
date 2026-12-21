@@ -3,11 +3,18 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  buildInteractivePreviewSrcDoc,
   buildStaticPreviewSrcDoc,
+  fitFixedDeckStageInDoc,
+  projectScripts,
+  renderPreviewMarkup,
   STATIC_PREVIEW_STYLE_ATTR,
+  stripDocumentCspMetas,
 } from '../../../packages/opendesign-studio/src/components/cloud/preview-stylesheets';
 import { CloudSpeakerNotes } from '../../../packages/opendesign-studio/src/components/cloud/CloudSpeakerNotes';
+import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
+import { OpenDesignRouterProvider } from '../../../packages/opendesign-studio/src/router';
 import { createDesignCloudClient, type DesignCloudClient } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import type { DesignCloudProjectController } from '../../../packages/opendesign-studio/src/providers/design-cloud-controller';
 import {
@@ -16,7 +23,9 @@ import {
   extractSpeakerNotesFromHtml,
   focusPreviewSlide,
 } from '../../../packages/opendesign-studio/src/runtime/speaker-notes';
-import { isVisualOutlineNode } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
+import { hasVisibleBodyContent, isVisualOutlineNode } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
+import { bytesToPreviewAssetUrl } from '../../../packages/opendesign-studio/src/components/cloud/usePreviewAssets';
+import { rewriteProjectAssetRefsToRawUrls } from '../../../packages/opendesign-studio/src/components/file-viewer-preview-assets';
 
 const activeRoots: Array<{ root: Root; container: HTMLElement }> = [];
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -187,6 +196,191 @@ describe('OPEND-7956 speaker notes slide count and preview synchronization', () 
     expect(slides[2]!.classList.contains('active')).toBe(true);
     expect(slides[2]!.getAttribute('data-od-preview-active-slide')).toBe('1');
   });
+
+  it('translates horizontal flex-track decks (kami-deck / zhangzara) and scrolls horizontal overflow decks (simple-deck)', () => {
+    const doc = document.implementation.createHTMLDocument('kami-deck');
+    doc.body.innerHTML = `<div id="deck">${Array.from({ length: 10 }, (_, idx) =>
+      `<section class="slide" data-idx="${idx + 1}">Slide ${idx + 1}</section>`,
+    ).join('')}</div>`;
+    const deck = doc.getElementById('deck') as HTMLElement;
+    const slides = collectPreviewSlideElements(doc);
+    slides.forEach((slide, idx) => {
+      Object.defineProperty(slide, 'offsetLeft', { configurable: true, value: idx * 1280 });
+      Object.defineProperty(slide, 'offsetWidth', { configurable: true, value: 1280 });
+      slide.getBoundingClientRect = () => ({
+        x: idx * 1280, y: 0, left: idx * 1280, right: (idx + 1) * 1280,
+        top: 0, bottom: 720, width: 1280, height: 720, toJSON: () => ({}),
+      });
+    });
+    Object.defineProperty(doc, 'defaultView', {
+      configurable: true,
+      value: {
+        innerWidth: 1280,
+        scrollX: 0,
+        scrollY: 0,
+        scrollTo: vi.fn(),
+        getComputedStyle: (el: Element) => ({
+          position: 'relative',
+          display: el === deck ? 'flex' : 'block',
+          flexDirection: el === deck ? 'row' : 'column',
+          visibility: 'visible',
+          opacity: '1',
+          overflow: 'hidden',
+          overflowX: 'hidden',
+          overflowY: 'hidden',
+        }),
+      },
+    });
+
+    expect(focusPreviewSlide(doc, 6)).toBe(true);
+    expect(deck.style.transform).toBe('translate3d(-7680px, 0, 0)');
+    expect(focusPreviewSlide(doc, 0)).toBe(true);
+    expect(deck.style.transform).toBe('translate3d(0, 0, 0)');
+  });
+
+  it('clears multi-class active+visible tokens and activates display:none slides in overlaid decks', () => {
+    const doc = document.implementation.createHTMLDocument('fs-deck');
+    doc.body.innerHTML = [
+      '<section class="slide active visible">S1</section>',
+      '<section class="slide">S2</section>',
+      '<section class="slide">S3</section>',
+    ].join('');
+    const slides = collectPreviewSlideElements(doc);
+    Object.defineProperty(doc, 'defaultView', {
+      configurable: true,
+      value: {
+        scrollX: 0,
+        scrollY: 0,
+        scrollTo: vi.fn(),
+        getComputedStyle: (el: Element) => ({
+          position: 'absolute',
+          display: el.classList.contains('active') ? 'flex' : 'none',
+          visibility: el.classList.contains('active') || el.classList.contains('visible') ? 'visible' : 'hidden',
+          opacity: el.classList.contains('active') || el.classList.contains('visible') ? '1' : '0',
+          overflow: 'hidden',
+          overflowY: 'hidden',
+        }),
+      },
+    });
+
+    expect(focusPreviewSlide(doc, 2)).toBe(true);
+    expect(slides[0]!.classList.contains('active')).toBe(false);
+    expect(slides[0]!.classList.contains('visible')).toBe(false);
+    expect(slides[0]!.getAttribute('data-od-preview-inactive-slide')).toBe('1');
+    expect(slides[2]!.classList.contains('active')).toBe(true);
+    expect(slides[2]!.classList.contains('visible')).toBe(true);
+    expect(slides[2]!.getAttribute('data-od-preview-active-slide')).toBe('1');
+
+    // Also handle display:none decks where NO slide initially has an active class (huashu-slides).
+    const hiddenDoc = document.implementation.createHTMLDocument('huashu-deck');
+    hiddenDoc.body.innerHTML = '<section class="slide">S1</section><section class="slide">S2</section>';
+    const hiddenSlides = collectPreviewSlideElements(hiddenDoc);
+    Object.defineProperty(hiddenDoc, 'defaultView', {
+      configurable: true,
+      value: {
+        scrollX: 0,
+        scrollY: 0,
+        scrollTo: vi.fn(),
+        getComputedStyle: () => ({
+          position: 'absolute',
+          display: 'none',
+          visibility: 'visible',
+          opacity: '1',
+          overflow: 'hidden',
+          overflowY: 'hidden',
+        }),
+      },
+    });
+    expect(focusPreviewSlide(hiddenDoc, 1)).toBe(true);
+    expect(hiddenSlides[1]!.classList.contains('active')).toBe(true);
+    expect(hiddenSlides[1]!.getAttribute('data-od-preview-show-block')).toBe('1');
+  });
+
+  it('translates vertical transform-track decks inside overflow:hidden parents and resets smooth horizontal scrollers (79/79 deck parity)', () => {
+    // Vertical transform-track deck (e.g. html-ppt-zhangzara-8-bit-orbit).
+    const vDoc = document.implementation.createHTMLDocument('vertical-track');
+    vDoc.body.innerHTML = `<div class="deck"><div class="slides-container">${Array.from({ length: 8 }, (_, idx) =>
+      `<section class="slide">V${idx + 1}</section>`,
+    ).join('')}</div></div>`;
+    const deck = vDoc.querySelector('.deck') as HTMLElement;
+    const track = vDoc.querySelector('.slides-container') as HTMLElement;
+    const vSlides = collectPreviewSlideElements(vDoc);
+    vSlides.forEach((slide, idx) => {
+      Object.defineProperty(slide, 'offsetTop', { configurable: true, value: idx * 760 });
+      Object.defineProperty(slide, 'offsetHeight', { configurable: true, value: 760 });
+      slide.getBoundingClientRect = () => ({
+        x: 0, y: idx * 760, left: 0, right: 900, top: idx * 760, bottom: (idx + 1) * 760, width: 900, height: 760, toJSON: () => ({}),
+      });
+    });
+    Object.defineProperty(vDoc, 'defaultView', {
+      configurable: true,
+      value: {
+        innerHeight: 760,
+        scrollX: 0,
+        scrollY: 0,
+        scrollTo: vi.fn(),
+        getComputedStyle: (el: Element) => ({
+          position: 'relative',
+          display: el === track ? 'block' : 'flex',
+          flexDirection: 'column',
+          visibility: 'visible',
+          opacity: '1',
+          overflow: el === deck || el === vDoc.body ? 'hidden' : 'visible',
+          overflowY: el === deck || el === vDoc.body ? 'hidden' : 'visible',
+        }),
+      },
+    });
+    expect(focusPreviewSlide(vDoc, 6)).toBe(true);
+    expect(track.style.transform).toBe('translate3d(0, -4560px, 0)');
+    expect(focusPreviewSlide(vDoc, 0)).toBe(true);
+    expect(track.style.transform).toBe('translate3d(0, 0, 0)');
+
+    // Horizontal smooth-scrolling deck (e.g. weekly-update) clears scrollBehavior before scrolling.
+    const hDoc = document.implementation.createHTMLDocument('horizontal-smooth');
+    hDoc.body.innerHTML = `<div class="deck">${Array.from({ length: 8 }, (_, idx) =>
+      `<section class="slide">H${idx + 1}</section>`,
+    ).join('')}</div>`;
+    const hDeck = hDoc.querySelector('.deck') as HTMLElement;
+    Object.defineProperty(hDeck, 'scrollWidth', { configurable: true, value: 7200 });
+    Object.defineProperty(hDeck, 'clientWidth', { configurable: true, value: 900 });
+    hDeck.getBoundingClientRect = () => ({
+      x: 0, y: 0, left: 0, right: 900, top: 0, bottom: 760, width: 900, height: 760, toJSON: () => ({}),
+    });
+    const hSlides = collectPreviewSlideElements(hDoc);
+    hSlides.forEach((slide, idx) => {
+      slide.getBoundingClientRect = () => ({
+        x: idx * 900, y: 0, left: idx * 900, right: (idx + 1) * 900, top: 0, bottom: 760, width: 900, height: 760, toJSON: () => ({}),
+      });
+    });
+    Object.defineProperty(hDoc, 'defaultView', {
+      configurable: true,
+      value: {
+        scrollX: 0,
+        scrollY: 0,
+        scrollTo: vi.fn(),
+        getComputedStyle: (el: Element) => ({
+          position: 'relative',
+          display: el === hDeck ? 'flex' : 'block',
+          flexDirection: 'row',
+          visibility: 'visible',
+          opacity: '1',
+          overflow: el === hDeck ? 'auto' : 'visible',
+          overflowX: el === hDeck ? 'auto' : 'visible',
+          overflowY: 'hidden',
+          scrollBehavior: el === hDeck ? 'smooth' : 'auto',
+        }),
+      },
+    });
+    expect(focusPreviewSlide(hDoc, 6)).toBe(true);
+    expect(hDeck.style.scrollBehavior).toBe('auto');
+    expect(hDeck.scrollLeft).toBe(5400);
+
+    // Static fallback CSS enforces instant transitions/animations and visible undefined <deck-stage>.
+    const srcDoc = buildStaticPreviewSrcDoc('<deck-stage><section>1</section></deck-stage>', "default-src 'none'");
+    expect(srcDoc).toContain('animation: none;');
+    expect(srcDoc).toContain('html:root body deck-stage');
+    expect(srcDoc).toContain('visibility: visible;');
+  });
 });
 
 describe('OPEND-7957 speaker notes per-slide draft retention', () => {
@@ -285,6 +479,172 @@ describe('OPEND-7957 speaker notes per-slide draft retention', () => {
     expect(persisted[0]).toBe('Unsaved draft on slide 1');
     expect(persisted[1]).toBe('Saved note 2');
     expect(persisted[2]).toBe('Unsaved draft on slide 3');
+
+    // Rerendering with a new headRevision/versionId after saving must stay on Slide 3 (not jump back to Slide 1).
+    await act(async () => {
+      root.render(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <CloudSpeakerNotes
+            client={client}
+            controller={controller}
+            projectId="proj-1"
+            filePath="index.html"
+            headRevision="rev-2"
+            versionId="ver-2"
+            readOnly={false}
+            onSlideChange={onSlideChange}
+          />
+        </OpenDesignLocaleProvider>,
+      );
+    });
+    await flushUi();
+    expect(container.textContent).toContain('第 3 / 5 页');
+    expect(onSlideChange).toHaveBeenLastCalledWith(2);
+
+    // Typing an unsaved draft and receiving a live versionId poll must NOT wipe the unsaved draft.
+    const liveTextarea = container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+    await act(async () => {
+      setTextareaValue(liveTextarea, 'Draft surviving live revision poll');
+    });
+    await act(async () => {
+      root.render(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <CloudSpeakerNotes
+            client={client}
+            controller={controller}
+            projectId="proj-1"
+            filePath="index.html"
+            headRevision="rev-3"
+            versionId="ver-3"
+            readOnly={false}
+            onSlideChange={onSlideChange}
+          />
+        </OpenDesignLocaleProvider>,
+      );
+    });
+    await flushUi();
+    const afterPollTextarea = container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+    expect(afterPollTextarea.value).toBe('Draft surviving live revision poll');
+  });
+
+  it('preserves unsaved speaker notes drafts and slide index across panel close/reopen and prompts before leaving file', async () => {
+    const projectId = 'proj_notes_panel_7957';
+    const workspaceId = 'ws_personal_7957';
+    const confirmMock = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirmMock);
+
+    const deckHtml = [
+      '<!doctype html><html><body><div class="deck">',
+      '<section class="slide">S1</section>',
+      '<section class="slide">S2</section>',
+      '<section class="slide">S3</section>',
+      '</div></body></html>',
+    ].join('');
+
+    const caps = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const manifest = [
+      { path: 'index.html', sizeBytes: deckHtml.length, blobSha256: 'a'.repeat(64), contentType: 'text/html; charset=utf-8' },
+      { path: 'notes.md', sizeBytes: 10, blobSha256: 'b'.repeat(64), contentType: 'text/markdown; charset=utf-8' },
+    ];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, 'http://127.0.0.1:5173');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId, workspaceId, ownerMemberId: 'mem_1', visibility: 'private', projectMode: 'editable',
+          isOwner: true, capabilities: caps, title: 'Deck 7957', description: '', templateId: 'deck-guizang-editorial',
+          entryPath: 'index.html', headRevision: '1', currentVersionId: 'ver_1',
+          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), filesManifest: manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '1', currentVersionId: 'ver_1', updatedAt: new Date().toISOString(),
+          versionCount: 1, openCommentCount: 0, capabilities: caps,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
+        const fp = url.searchParams.get('filePath');
+        return new Response(fp === 'notes.md' ? '# Other' : deckHtml, {
+          status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      }
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/preview-token`) {
+        return new Response(JSON.stringify({ error: { code: 'PREVIEW_UNAVAILABLE' } }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    activeRoots.push({ root, container });
+
+    const context = {
+      workspaceId, workspaceName: 'Personal', workspaceType: 'personal' as const,
+      workspaceMemberId: 'mem_1', role: 'owner' as const, memberStatus: 'active' as const,
+      lifecycleState: 'active' as const, effectiveWriteAccess: 'writable' as const,
+      permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+    };
+
+    await act(async () => {
+      root.render(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+            <CloudWorkspace
+              context={context}
+              workspaceMemberId="mem_1"
+              pilotEnabled={false}
+              select={async () => {}}
+              logout={async () => {}}
+              refreshSession={async () => {}}
+            />
+          </OpenDesignRouterProvider>
+        </OpenDesignLocaleProvider>,
+      );
+    });
+    await flushUi();
+    await flushUi();
+
+    // Open Speaker Notes panel, move to Slide 2, type an unsaved draft.
+    const notesToggle = container.querySelector('[data-testid="cloud-speaker-notes-toggle"]') as HTMLButtonElement;
+    expect(notesToggle).toBeTruthy();
+    await act(async () => { notesToggle.click(); });
+    await flushUi();
+
+    const nextBtn = container.querySelector('button[aria-label="下一页"]') as HTMLButtonElement;
+    await act(async () => { nextBtn.click(); });
+    await flushUi();
+    expect(container.textContent).toContain('第 2 / 3 页');
+
+    const ta = container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+    await act(async () => { setTextareaValue(ta, 'Persisted across panel toggle'); });
+    await flushUi();
+
+    // Close Speaker Notes panel and reopen it -> both Slide 2 and unsaved draft MUST be preserved.
+    await act(async () => { notesToggle.click(); });
+    await flushUi();
+    expect(container.querySelector('[data-testid="cloud-speaker-notes-panel"]')).toBeNull();
+
+    await act(async () => { notesToggle.click(); });
+    await flushUi();
+    expect(container.textContent).toContain('第 2 / 3 页');
+    expect((container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement).value).toBe('Persisted across panel toggle');
+
+    // Clicking another file in the sidebar while Speaker Notes has unsaved drafts must prompt before discarding.
+    const otherFileBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.includes('notes.md')) as HTMLButtonElement | undefined;
+    expect(otherFileBtn).toBeTruthy();
+    await act(async () => { otherFileBtn!.click(); });
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    // Because user clicked Cancel (false), we remain on index.html with the draft intact.
+    expect((container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement).value).toBe('Persisted across panel toggle');
   });
 });
 
@@ -322,5 +682,740 @@ describe('OPEND-7958 cloud client archive endpoints use /api/design/* prefix', (
       'POST /api/design/workspaces/ws_team_1/archives/finalize',
       'DELETE /api/design/workspaces/ws_team_1/archives/projects/proj_99',
     ]);
+  });
+});
+
+describe('OPEND-7989 source edit, externalRevision sync, reload, and version history consistency', () => {
+  const fullCapabilities = {
+    canWrite: true,
+    canComment: true,
+    canFork: true,
+    canRestoreVersion: true,
+    canExport: true,
+    canPublish: true,
+    canStopShare: true,
+    canManageProject: true,
+  };
+
+  function createCloudBackendMock() {
+    const projectId = 'proj_7989_ui';
+    const workspaceId = 'ws_personal_7989';
+    const versions: Array<{
+      version_id: string;
+      project_id: string;
+      shelf_revision: string;
+      source: 'init' | 'manual' | 'agent';
+      label: string;
+      summary: string;
+      restored_from_version_id: null;
+      request_id: string;
+      created_by_app_user_id: string;
+      created_by_member_id: string;
+      files_manifest: Array<{ path: string; sizeBytes: number; blobSha256: string; contentType: string }>;
+      created_at: string;
+      html: string;
+    }> = [];
+
+    function pushVersion(source: 'init' | 'manual' | 'agent', html: string) {
+      const rev = String(versions.length + 1);
+      const versionId = `ver_${rev}`;
+      const manifest = [
+        { path: 'index.html', sizeBytes: html.length, blobSha256: rev.repeat(64).slice(0, 64), contentType: 'text/html; charset=utf-8' },
+        { path: 'styles.css', sizeBytes: 18, blobSha256: 'b'.repeat(64), contentType: 'text/css; charset=utf-8' },
+      ];
+      versions.push({
+        version_id: versionId,
+        project_id: projectId,
+        shelf_revision: rev,
+        source,
+        label: `v${rev}`,
+        summary: source,
+        restored_from_version_id: null,
+        request_id: `req_${rev}`,
+        created_by_app_user_id: 'usr_1',
+        created_by_member_id: 'mem_1',
+        files_manifest: manifest,
+        created_at: new Date().toISOString(),
+        html,
+      });
+      return versions.at(-1)!;
+    }
+
+    pushVersion('init', '<!doctype html><html><body><h1>Initial Title</h1></body></html>');
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const url = new URL(rawUrl, 'http://127.0.0.1:5173');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const current = versions.at(-1)!;
+
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId,
+          workspaceId,
+          ownerMemberId: 'mem_1',
+          visibility: 'private',
+          projectMode: 'editable',
+          isOwner: true,
+          capabilities: fullCapabilities,
+          title: 'Fixture Project',
+          description: '',
+          templateId: null,
+          entryPath: 'index.html',
+          headRevision: current.shelf_revision,
+          currentVersionId: current.version_id,
+          createdAt: current.created_at,
+          updatedAt: current.created_at,
+          filesManifest: current.files_manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId,
+          headRevision: current.shelf_revision,
+          currentVersionId: current.version_id,
+          updatedAt: current.created_at,
+          versionCount: versions.length,
+          openCommentCount: 0,
+          capabilities: fullCapabilities,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/versions`) {
+        const ordered = [...versions].reverse().map(({ html: _html, ...row }) => row);
+        return new Response(JSON.stringify(ordered), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
+        const reqVersionId = url.searchParams.get('versionId');
+        const reqPath = url.searchParams.get('filePath');
+        const ver = (reqVersionId ? versions.find(v => v.version_id === reqVersionId) : current) ?? current;
+        const body = reqPath === 'styles.css' ? 'h1 { color: #222; }' : ver.html;
+        return new Response(body, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      }
+
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/preview-token`) {
+        return new Response(JSON.stringify({ error: { code: 'PREVIEW_UNAVAILABLE', message: 'Fallback to /file' } }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/snapshot`) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { puts?: Array<{ path: string; content: string }>; source?: 'manual' | 'visual' };
+        const putHtml = body.puts?.find(p => p.path === 'index.html')?.content ?? current.html;
+        const next = pushVersion(body.source === 'visual' ? 'manual' : 'manual', putHtml);
+        const { html: _html, ...versionRow } = next;
+        return new Response(JSON.stringify({
+          applied: true,
+          idempotentReplay: false,
+          versionId: next.version_id,
+          revision: next.shelf_revision,
+          version: versionRow,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      return new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: url.pathname } }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    return { projectId, workspaceId, versions, pushVersion, mockFetch };
+  }
+
+  it('keeps preview, reload, reopen, and version history aligned across manual source edits and agent externalRevision updates', async () => {
+    const backend = createCloudBackendMock();
+    vi.stubGlobal('fetch', backend.mockFetch);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    activeRoots.push({ root, container });
+
+    const context = {
+      workspaceId: backend.workspaceId,
+      workspaceName: 'Personal',
+      workspaceType: 'personal' as const,
+      workspaceMemberId: 'mem_1',
+      role: 'owner' as const,
+      memberStatus: 'active' as const,
+      lifecycleState: 'active' as const,
+      effectiveWriteAccess: 'writable' as const,
+      permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+    };
+
+    const renderWorkspace = async (externalRevision: string, externalReloadKey: number) => {
+      await act(async () => {
+        root.render(
+          <OpenDesignLocaleProvider locale="en">
+            <OpenDesignRouterProvider
+              route={{ kind: 'project', projectId: backend.projectId, fileName: 'index.html' }}
+              onNavigate={() => {}}
+            >
+              <CloudWorkspace
+                context={context}
+                workspaceMemberId="mem_1"
+                pilotEnabled={false}
+                externalRevision={externalRevision}
+                externalReloadKey={externalReloadKey}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignLocaleProvider>,
+        );
+      });
+      await flushUi();
+      await flushUi();
+    };
+
+    // Initial render shows v1 in preview iframe.
+    await renderWorkspace('1:100', 0);
+    const initialIframe = container.querySelector('iframe');
+    expect(initialIframe?.getAttribute('srcdoc')).toContain('Initial Title');
+
+    // Switch to Source tab, edit h1, and Save.
+    const sourceTab = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.includes('Code') || btn.textContent?.includes('Source'));
+    expect(sourceTab).toBeTruthy();
+    await act(async () => {
+      sourceTab!.click();
+    });
+    await flushUi();
+
+    const textarea = container.querySelector('textarea');
+    expect(textarea?.value).toContain('Initial Title');
+    await act(async () => {
+      setTextareaValue(textarea!, '<!doctype html><html><body><h1>Edited H1 Manual</h1></body></html>');
+    });
+    await flushUi();
+
+    const saveBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Save');
+    expect(saveBtn).toBeTruthy();
+    await act(async () => {
+      saveBtn!.click();
+    });
+    await flushUi();
+    await flushUi();
+
+    // Switch back to Preview tab -> must show Edited H1 Manual (not Initial Title).
+    const previewTab = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.includes('Preview'));
+    expect(previewTab).toBeTruthy();
+    await act(async () => {
+      previewTab!.click();
+    });
+    await flushUi();
+    expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Edited H1 Manual');
+
+    // Simulate agent committing v3 remotely and updating externalRevision -> preview immediately updates.
+    backend.pushVersion('agent', '<!doctype html><html><body><h1>Agent H1 Update</h1></body></html>');
+    await renderWorkspace('3:300', 0);
+    await flushUi();
+    expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Agent H1 Update');
+
+    // Simulate outer ArtifactBrowserPane Reload button incrementing externalReloadKey -> still shows v3.
+    await renderWorkspace('3:300', 1);
+    await flushUi();
+    expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Agent H1 Update');
+
+    // Open Version History panel -> all 3 versions (v3, v2, v1) are listed and readable.
+    const historyBtn = Array.from(container.querySelectorAll('button')).find(btn =>
+      (btn.getAttribute('aria-label') || btn.getAttribute('title') || '').toLowerCase().includes('version'),
+    );
+    expect(historyBtn).toBeTruthy();
+    await act(async () => {
+      historyBtn!.click();
+    });
+    await flushUi();
+    await flushUi();
+    expect(container.textContent).toContain('v3');
+    expect(container.textContent).toContain('v2');
+    expect(container.textContent).toContain('v1');
+  });
+});
+
+describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive vs static preview sandboxes', () => {
+  it('strips author CSP meta tags so static and interactive srcdoc outputs always emit strictly one CSP meta', () => {
+    const authorHtml = [
+      '<!doctype html><html><head>',
+      '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\';">',
+      '<meta http-equiv="Content-Security-Policy-Report-Only" content="default-src \'self\'">',
+      '</head><body>',
+      '<button id="btn" onclick="document.body.dataset.clicked=\'yes\'">Test</button>',
+      '<script>const example = "<meta http-equiv=\\"Content-Security-Policy\\" content=\\"foo\\">";</script>',
+      '</body></html>',
+    ].join('\n');
+
+    const stripped = stripDocumentCspMetas(authorHtml);
+    // Author <meta> tags removed, string literal inside <script> untouched.
+    expect(stripped).not.toContain("script-src 'unsafe-inline'");
+    expect(stripped).not.toContain('Content-Security-Policy-Report-Only');
+    expect(stripped).toContain('const example = "<meta http-equiv=');
+
+    const interactivePolicy = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'; connect-src 'none'";
+    const interactiveDoc = buildInteractivePreviewSrcDoc(authorHtml, interactivePolicy);
+    const interactiveMetaMatches = interactiveDoc.match(/<meta\b[^>]*http-equiv="Content-Security-Policy"/gi) ?? [];
+    expect(interactiveMetaMatches).toHaveLength(1);
+    expect(interactiveDoc).toContain(`content="${interactivePolicy}"`);
+    expect(interactiveDoc).not.toContain(STATIC_PREVIEW_STYLE_ATTR);
+
+    const staticPolicy = "default-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; base-uri 'none'";
+    const staticDoc = buildStaticPreviewSrcDoc(authorHtml, staticPolicy);
+    const staticMetaMatches = staticDoc.match(/<meta\b[^>]*http-equiv="Content-Security-Policy"/gi) ?? [];
+    expect(staticMetaMatches).toHaveLength(1);
+    expect(staticDoc).toContain(`content="${staticPolicy}"`);
+    expect(staticDoc).toContain(STATIC_PREVIEW_STYLE_ATTR);
+  });
+
+  it('inlines local project .js scripts safely during interactive preview rendering without leaving external src', () => {
+    const html = '<!doctype html><html><head><script src="assets/deck-stage.js"></script></head><body><deck-stage></deck-stage></body></html>';
+    const paths = new Set(['index.html', 'assets/deck-stage.js']);
+    const scripts = projectScripts(html, 'index.html', paths);
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0]!.path).toBe('assets/deck-stage.js');
+
+    const rendered = renderPreviewMarkup(
+      html,
+      [],
+      {
+        urls: new Map(),
+        cssByUrl: new Map(),
+        jsByPath: new Map([['assets/deck-stage.js', 'window.__deckReady = true; const x = "</script>";']]),
+      },
+      chunk => chunk,
+      scripts,
+    );
+    expect(rendered).toContain('data-inlined="assets/deck-stage.js"');
+    expect(rendered).toContain('window.__deckReady = true;');
+    expect(rendered).not.toContain('src="assets/deck-stage.js"');
+    expect(rendered).toContain('<\\/script>');
+  });
+
+  it('hoists inlined classic <script defer src> tags to before </body> in document order (OPEND-8119)', () => {
+    const html = [
+      '<!doctype html><html><head>',
+      '<script src="./assets/early.js"></script>',
+      '<script defer src="./assets/data.js"></script>',
+      '<script defer src="./assets/app.js"></script>',
+      '<script type="module" defer src="./assets/mod.js"></script>',
+      '</head><body><div id="root"></div></body></html>',
+    ].join('');
+    const paths = new Set(['index.html', 'assets/early.js', 'assets/data.js', 'assets/app.js', 'assets/mod.js']);
+    const scripts = projectScripts(html, 'index.html', paths);
+    expect(scripts.map(s => ({ path: s.path, defer: Boolean(s.defer) }))).toEqual([
+      { path: 'assets/early.js', defer: false },
+      { path: 'assets/data.js', defer: true },
+      { path: 'assets/app.js', defer: true },
+      { path: 'assets/mod.js', defer: true },
+    ]);
+    const rendered = renderPreviewMarkup(
+      html,
+      [],
+      {
+        urls: new Map(),
+        cssByUrl: new Map(),
+        jsByPath: new Map([
+          ['assets/early.js', 'window.__early = 1;'],
+          ['assets/data.js', 'const ITEMS = [1];'],
+          ['assets/app.js', 'document.getElementById("root").textContent = String(ITEMS[0]);'],
+          ['assets/mod.js', 'export const modOk = true;'],
+        ]),
+      },
+      chunk => chunk,
+      scripts,
+      paths,
+    );
+    const earlyIdx = rendered.indexOf('data-inlined="assets/early.js"');
+    const modIdx = rendered.indexOf('data-inlined="assets/mod.js"');
+    const rootIdx = rendered.indexOf('<div id="root"></div>');
+    const dataIdx = rendered.indexOf('data-inlined="assets/data.js" data-od-deferred="1"');
+    const appIdx = rendered.indexOf('data-inlined="assets/app.js" data-od-deferred="1"');
+    const bodyCloseIdx = rendered.lastIndexOf('</body>');
+    expect(earlyIdx).toBeGreaterThan(0);
+    expect(earlyIdx).toBeLessThan(rootIdx);
+    expect(modIdx).toBeGreaterThan(0);
+    expect(modIdx).toBeLessThan(rootIdx);
+    expect(dataIdx).toBeGreaterThan(rootIdx);
+    expect(appIdx).toBeGreaterThan(dataIdx);
+    expect(appIdx).toBeLessThan(bodyCloseIdx);
+  });
+
+  it('uses sandbox="allow-scripts" (never combined with allow-same-origin) for default HTML preview and switches cleanly to static sandbox in Visual Edit', async () => {
+    const projectId = 'proj_7990_csp';
+    const workspaceId = 'ws_personal_7990';
+    const fixtureHtml = [
+      '<!doctype html><html><head>',
+      '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\';">',
+      '</head><body>',
+      '<button id="test-btn">Test</button>',
+      '<script>document.getElementById("test-btn").onclick = () => { window.__clicked = true; };</script>',
+      '</body></html>',
+    ].join('\n');
+
+    const caps = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const manifest = [
+      { path: 'index.html', sizeBytes: fixtureHtml.length, blobSha256: 'a'.repeat(64), contentType: 'text/html; charset=utf-8' },
+    ];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, 'http://127.0.0.1:5173');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId, workspaceId, ownerMemberId: 'mem_1', visibility: 'private', projectMode: 'editable',
+          isOwner: true, capabilities: caps, title: 'Matrix Fixture', description: '', templateId: null,
+          entryPath: 'index.html', headRevision: '1', currentVersionId: 'ver_1',
+          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), filesManifest: manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '1', currentVersionId: 'ver_1', updatedAt: new Date().toISOString(),
+          versionCount: 1, openCommentCount: 0, capabilities: caps,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
+        return new Response(fixtureHtml, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      }
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/preview-token`) {
+        return new Response(JSON.stringify({ error: { code: 'PREVIEW_UNAVAILABLE' } }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    activeRoots.push({ root, container });
+
+    const context = {
+      workspaceId, workspaceName: 'Personal', workspaceType: 'personal' as const,
+      workspaceMemberId: 'mem_1', role: 'owner' as const, memberStatus: 'active' as const,
+      lifecycleState: 'active' as const, effectiveWriteAccess: 'writable' as const,
+      permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+    };
+
+    await act(async () => {
+      root.render(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+            <CloudWorkspace
+              context={context}
+              workspaceMemberId="mem_1"
+              pilotEnabled={false}
+              select={async () => {}}
+              logout={async () => {}}
+              refreshSession={async () => {}}
+            />
+          </OpenDesignRouterProvider>
+        </OpenDesignLocaleProvider>,
+      );
+    });
+    await flushUi();
+    await flushUi();
+
+    // Default HTML preview -> interactive opaque sandbox with strictly one CSP permitting inline scripts.
+    const iframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+    expect(iframe).not.toBeNull();
+    expect(iframe!.getAttribute('data-preview-mode')).toBe('interactive');
+    expect(iframe!.getAttribute('sandbox')).toBe('allow-scripts');
+    const srcDoc = iframe!.getAttribute('srcdoc') ?? '';
+    expect(srcDoc.match(/<meta\b[^>]*http-equiv="Content-Security-Policy"/gi) ?? []).toHaveLength(1);
+    expect(srcDoc).toContain("script-src 'unsafe-inline' blob:");
+    expect(container.querySelector('[data-testid="cloud-preview-scripts-paused"]')).toBeNull();
+
+    // Enter Speaker Notes (static DOM-inspect mode) -> switches to scriptless allow-same-origin + explicit notice.
+    const notesToggle = container.querySelector('[data-testid="cloud-speaker-notes-toggle"]') as HTMLButtonElement;
+    expect(notesToggle).toBeTruthy();
+    await act(async () => { notesToggle.click(); });
+    await flushUi();
+
+    const staticIframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+    expect(staticIframe!.getAttribute('data-preview-mode')).toBe('static');
+    expect(staticIframe!.getAttribute('sandbox')).toBe('allow-same-origin');
+    const staticSrcDoc = staticIframe!.getAttribute('srcdoc') ?? '';
+    expect(staticSrcDoc.match(/<meta\b[^>]*http-equiv="Content-Security-Policy"/gi) ?? []).toHaveLength(1);
+    expect(staticSrcDoc).not.toContain('script-src');
+    expect(container.querySelector('[data-testid="cloud-preview-scripts-paused"]')).not.toBeNull();
+
+    // Close Speaker Notes -> resumes interactive sandbox cleanly.
+    await act(async () => { notesToggle.click(); });
+    await flushUi();
+    const resumedIframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+    expect(resumedIframe!.getAttribute('data-preview-mode')).toBe('interactive');
+    expect(resumedIframe!.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(container.querySelector('[data-testid="cloud-preview-scripts-paused"]')).toBeNull();
+  });
+
+  it('hasVisibleBodyContent detects empty, comment-only, and non-visible HTML bodies (OPEND-7910 / EDIT-06)', () => {
+    expect(hasVisibleBodyContent('')).toBe(false);
+    expect(hasVisibleBodyContent('<!doctype html><html><body></body></html>')).toBe(false);
+    expect(hasVisibleBodyContent('<html><body>   <!-- comment only -->  </body></html>')).toBe(false);
+    expect(hasVisibleBodyContent('<html><body><style>body{color:red}</style><script>1</script><div hidden>x</div><p style="display:none">y</p></body></html>')).toBe(false);
+    expect(hasVisibleBodyContent('<html><body><main><h1>Visible heading</h1></main></body></html>')).toBe(true);
+    expect(hasVisibleBodyContent('<html><body>Direct visible text</body></html>')).toBe(true);
+  });
+
+  it('scales fixed 1920x1080 deck stages cleanly in interactive and script-paused preview panes', () => {
+    const fixedDeckHtml = '<!doctype html><html><head><style>#stage{width:1920px;height:1080px}</style></head><body><div id="viewport"><div id="stage"><section class="slide">1</section><section class="slide">2</section></div></div></body></html>';
+    const landingHtml = '<!doctype html><html><head><style>body{max-width:1280px}</style></head><body><main><h1>Landing</h1></main></body></html>';
+
+    const interactiveDeck = buildInteractivePreviewSrcDoc(fixedDeckHtml, "default-src 'none'; script-src 'unsafe-inline'");
+    expect(interactiveDeck).toContain('data-od-preview-stage-fit="1"');
+    const interactiveLanding = buildInteractivePreviewSrcDoc(landingHtml, "default-src 'none'; script-src 'unsafe-inline'");
+    expect(interactiveLanding).not.toContain('data-od-preview-stage-fit="1"');
+
+    const staticDeck = buildStaticPreviewSrcDoc(fixedDeckHtml, "default-src 'none'; style-src 'unsafe-inline'");
+    expect(staticDeck).toContain('[data-od-preview-fit-stage="1"]');
+
+    const doc = document.implementation.createHTMLDocument('deck');
+    doc.body.innerHTML = '<div id="viewport"><div id="stage"><section class="slide">1</section><section class="slide">2</section></div></div>';
+    Object.defineProperty(doc.documentElement, 'clientWidth', { value: 520, configurable: true });
+    Object.defineProperty(doc.documentElement, 'clientHeight', { value: 680, configurable: true });
+    const stage = doc.getElementById('stage')!;
+    Object.defineProperty(stage, 'offsetWidth', { value: 1920, configurable: true });
+    Object.defineProperty(stage, 'offsetHeight', { value: 1080, configurable: true });
+
+    expect(fitFixedDeckStageInDoc(doc)).toBe(true);
+    expect(stage.getAttribute('data-od-preview-fit-stage')).toBe('1');
+    expect(Number(doc.documentElement.style.getPropertyValue('--od-preview-stage-scale'))).toBeCloseTo(520 / 1920, 4);
+
+    // Fixed-pixel 3:4 poster stage (e.g. 1080x1440 with body overflow: hidden) must also be detected & centered.
+    const fixedPosterHtml = '<!doctype html><html><head><style>body{overflow:hidden;display:grid;place-items:center}.stage{width:1080px;height:1440px}</style></head><body><div class="stage" id="stage"><h1>Poster</h1></div></body></html>';
+    expect(buildInteractivePreviewSrcDoc(fixedPosterHtml, "default-src 'none'; script-src 'unsafe-inline'")).toContain('data-od-preview-stage-fit="1"');
+  });
+
+  it('injects runtime asset map for JS-assigned local SVG/image paths in interactive srcdoc without relaxing CSP (OPEND-8105)', () => {
+    const html = '<!doctype html><html><head></head><body><img id="av"><script>document.getElementById("av").src="./assets/portrait-a.svg";</script></body></html>';
+    const assetUrls = new Map([
+      ['assets/portrait-a.svg', 'data:image/svg+xml,%3Csvg%3E%3C/svg%3E'],
+      ['assets/unused.png', 'data:image/png;base64,AAAA'],
+    ]);
+    const srcDoc = buildInteractivePreviewSrcDoc(html, "default-src 'none'; script-src 'unsafe-inline'; img-src data: blob:", {
+      assetUrls,
+      entryPath: 'index.html',
+    });
+    expect(srcDoc).toContain('data-od-preview-asset-map="1"');
+    expect(srcDoc).toContain('"assets/portrait-a.svg":"data:image/svg+xml,%3Csvg%3E%3C/svg%3E"');
+    expect(srcDoc).not.toContain('assets/unused.png');
+  });
+
+  it('inlines raster preview assets as data URLs for opaque-origin interactive srcdoc without corrupting query suffixes', async () => {
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).buffer;
+    const dataUrl = await bytesToPreviewAssetUrl(pngBytes, 'image/png');
+    expect(dataUrl.startsWith('data:image/png;base64,')).toBe(true);
+    expect(dataUrl).not.toContain('blob:');
+
+    const html = '<main><img src="./assets/hero.png?v=2" alt="Hero" /><div style="background-image:url(\'assets/hero.png?v=3\')"></div></main>';
+    const rewritten = rewriteProjectAssetRefsToRawUrls(
+      html,
+      'index.html',
+      new Set(['index.html', 'assets/hero.png']),
+      () => dataUrl,
+    );
+    expect(rewritten).toContain(`src="${dataUrl}"`);
+    expect(rewritten).toContain(`url('${dataUrl}')`);
+    expect(rewritten).not.toContain('?v=2');
+    expect(rewritten).not.toContain('?v=3');
+  });
+
+  it('injects a read-only in-memory fetch shim for project JSON/CSV data files in interactive srcdoc while keeping connect-src none', async () => {
+    const policy = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'; connect-src 'none'";
+    const dataFiles = new Map([
+      ['data.json', { text: '{"gmv":653000000,"title":"NexusPay</script>"}', contentType: 'application/json; charset=utf-8' }],
+    ]);
+    const srcDoc = buildInteractivePreviewSrcDoc(
+      '<html><head></head><body><div id="kpi"></div><script>fetch("./data.json?t=1")</script></body></html>',
+      policy,
+      { dataFiles, entryPath: 'index.html' },
+    );
+    expect(srcDoc).toContain("connect-src 'none'");
+    expect(srcDoc).toContain('data-od-preview-data-shim="1"');
+    expect(srcDoc).not.toContain('NexusPay</script>');
+    expect(srcDoc).toContain('NexusPay\\u003c/script>');
+    // Shim executes before author <script>.
+    expect(srcDoc.indexOf('data-od-preview-data-shim="1"')).toBeLessThan(srcDoc.indexOf('fetch("./data.json?t=1")'));
+
+    // Execute the shim in a mock window and verify fetch('./data.json?t=1') resolves to the inlined JSON
+    // while external HTTPS URLs still delegate to the original fetch.
+    const shimMatch = srcDoc.match(/<script data-od-preview-data-shim="1">([\s\S]*?)<\/script>/);
+    expect(shimMatch).toBeTruthy();
+    const delegated: string[] = [];
+    const fakeWindow: Record<string, unknown> = {
+      fetch: (url: string) => {
+        delegated.push(url);
+        return Promise.reject(new TypeError('blocked by CSP'));
+      },
+    };
+    const runShim = new Function('window', 'Response', 'URL', 'XMLHttpRequest', shimMatch![1]);
+    runShim(fakeWindow, Response, URL, undefined);
+    const localResp = await (fakeWindow.fetch as typeof fetch)('./data.json?cache=no');
+    expect(localResp.status).toBe(200);
+    expect(await localResp.json()).toEqual({ gmv: 653000000, title: 'NexusPay</script>' });
+    await expect((fakeWindow.fetch as typeof fetch)('https://evil.example/data.json')).rejects.toThrow('blocked by CSP');
+    expect(delegated).toEqual(['https://evil.example/data.json']);
+  });
+
+  it('bundles local ES module imports (static, dynamic, transitive, and importmap) for opaque interactive srcdoc without relaxing CSP', () => {
+    const policy = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'; connect-src 'none'";
+    const markup = '<!doctype html><html><head><script type="importmap">{"imports":{"three":"./assets/three.module.js"}}</script></head><body><script type="module" src="./assets/app.js"></script></body></html>';
+    const paths = new Set(['index.html', 'assets/app.js', 'assets/math.js', 'assets/three.module.js']);
+    const jsByPath = new Map([
+      ['assets/app.js', 'import { factor } from "./math.js";\nasync function init(){ const T = await import("./three.module.js"); return [factor, T]; }'],
+      ['assets/math.js', 'export const factor = 2; // </script>'],
+      ['assets/three.module.js', 'export const REVISION = "160";'],
+    ]);
+    const scripts = projectScripts(markup, 'index.html', paths);
+    const body = renderPreviewMarkup(markup, [], { urls: new Map(), cssByUrl: new Map(), jsByPath }, html => html, scripts, paths);
+    const srcDoc = buildInteractivePreviewSrcDoc(body, policy, { jsByPath, paths, entryPath: 'index.html' });
+
+    expect(srcDoc).toContain("script-src 'unsafe-inline' blob:");
+    expect(srcDoc).toContain("connect-src 'none'");
+    expect(srcDoc).toContain('data-od-preview-module-map="1"');
+    expect(srcDoc).toContain('@od-local/assets/math.js');
+    expect(srcDoc).toContain('@od-local/assets/three.module.js');
+    expect(srcDoc).toContain('"three":"@od-local/assets/three.module.js"');
+    expect(srcDoc).not.toContain('// </script>');
+    expect(srcDoc).toContain('\\u003c/script>');
+    // Bootstrap importmap script must precede the inlined module script.
+    expect(srcDoc.indexOf('data-od-preview-module-map="1"')).toBeLessThan(srcDoc.indexOf('data-inlined="assets/app.js"'));
+  });
+
+  it('defers iframe srcdoc until linked project stylesheets load and caches them across Code <-> Preview switches (no FOUC)', async () => {
+    const projectId = 'proj_fouc_css';
+    const workspaceId = 'ws_fouc';
+    const html = '<!doctype html><html><head><link rel="stylesheet" href="./assets/deck.css" /></head><body><main class="deck"><h1>LATTICE</h1></main></body></html>';
+    const deckCss = '.deck { background: #07131a; color: #f4f7f5; }';
+
+    let resolveCss!: (resp: Response) => void;
+    let cssFetchCount = 0;
+
+    const caps = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const manifest = [
+      { path: 'index.html', sizeBytes: html.length, blobSha256: '1'.repeat(64), contentType: 'text/html; charset=utf-8' },
+      { path: 'assets/deck.css', sizeBytes: deckCss.length, blobSha256: '2'.repeat(64), contentType: 'text/css; charset=utf-8' },
+    ];
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, 'http://127.0.0.1:5173');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId, workspaceId, ownerMemberId: 'mem_1', visibility: 'private', projectMode: 'editable',
+          isOwner: true, capabilities: caps, title: 'Deck FOUC Fixture', description: '', templateId: null,
+          entryPath: 'index.html', headRevision: '1', currentVersionId: 'ver_1',
+          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), filesManifest: manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '1', currentVersionId: 'ver_1', updatedAt: new Date().toISOString(),
+          versionCount: 1, openCommentCount: 0, capabilities: caps,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
+        const filePath = url.searchParams.get('filePath');
+        if (filePath === 'index.html') {
+          return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+        }
+        if (filePath === 'assets/deck.css') {
+          cssFetchCount += 1;
+          return await new Promise<Response>(resolve => {
+            resolveCss = resolve;
+          });
+        }
+      }
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/preview-token`) {
+        return new Response(JSON.stringify({ error: { code: 'PREVIEW_UNAVAILABLE' } }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    activeRoots.push({ root, container });
+
+    const context = {
+      workspaceId, workspaceName: 'Personal', workspaceType: 'personal' as const,
+      workspaceMemberId: 'mem_1', role: 'owner' as const, memberStatus: 'active' as const,
+      lifecycleState: 'active' as const, effectiveWriteAccess: 'writable' as const,
+      permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+    };
+
+    await act(async () => {
+      root.render(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+            <CloudWorkspace
+              context={context}
+              workspaceMemberId="mem_1"
+              pilotEnabled={false}
+              select={async () => {}}
+              logout={async () => {}}
+              refreshSession={async () => {}}
+            />
+          </OpenDesignRouterProvider>
+        </OpenDesignLocaleProvider>,
+      );
+    });
+    await flushUi();
+    await flushUi();
+    await flushUi();
+    await flushUi();
+
+    // While assets/deck.css is still in flight, do not render unstyled raw HTML into an iframe.
+    expect(cssFetchCount).toBe(1);
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('[data-preview-loading="true"]')).not.toBeNull();
+
+    // Resolve stylesheet -> iframe mounts once with inlined CSS.
+    await act(async () => {
+      resolveCss(new Response(deckCss, { status: 200, headers: { 'Content-Type': 'text/css; charset=utf-8' } }));
+    });
+    await flushUi();
+    await flushUi();
+
+    const firstIframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+    expect(firstIframe).not.toBeNull();
+    expect(firstIframe!.getAttribute('srcdoc')).toContain('.deck { background: #07131a; color: #f4f7f5; }');
+    expect(firstIframe!.getAttribute('srcdoc')).not.toContain('href="./assets/deck.css"');
+
+    // Switch to Code view and back to Preview -> instant synchronous cache hit, zero re-fetch, zero loading flash.
+    const codeTab = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.includes('代码'));
+    const previewTab = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.includes('预览'));
+    expect(codeTab).toBeTruthy();
+    expect(previewTab).toBeTruthy();
+
+    await act(async () => { codeTab!.click(); });
+    await flushUi();
+    expect(container.querySelector('textarea')?.value).toContain('LATTICE');
+
+    await act(async () => { previewTab!.click(); });
+    // Even before flushing extra ticks, cached CSS is immediately present on the restored iframe.
+    const restoredIframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+    expect(restoredIframe).not.toBeNull();
+    expect(container.querySelector('[data-preview-loading="true"]')).toBeNull();
+    expect(restoredIframe!.getAttribute('srcdoc')).toContain('.deck { background: #07131a; color: #f4f7f5; }');
+    expect(cssFetchCount).toBe(1);
   });
 });

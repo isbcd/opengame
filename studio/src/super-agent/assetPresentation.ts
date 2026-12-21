@@ -155,10 +155,62 @@ export function collapseSupersededProjectArtifacts(artifacts: readonly SuperAgen
   };
 }
 
+function normalizedMediaStem(value?: string | null): string {
+  if (!value) return '';
+  const base = value.split('/').pop() ?? value;
+  return base.replace(/\.[a-z0-9]{2,5}$/i, '').trim().toLowerCase();
+}
+
+/**
+ * Collapses a temporary workspace `pilot-asset:` media card when the same turn also
+ * archived that exact file into the Assets Library (`asset:<assetId>:...`), keeping the
+ * persistent library card (with previewUrl fallback) so single-image turns render as one
+ * hero preview card instead of two duplicate compact cards.
+ */
+export function dedupeArchivedPilotMediaArtifacts(
+  artifacts: readonly SuperAgentArtifact[],
+): SuperAgentArtifact[] {
+  if (artifacts.length < 2) return [...artifacts];
+  const archivedByKindAndStem = new Map<string, SuperAgentArtifact>();
+  const pilotByKindAndStem = new Map<string, SuperAgentArtifact>();
+  for (const item of artifacts) {
+    if (!isMediaArtifact(item.kind)) continue;
+    if (item.assetId && item.id.startsWith('asset:')) {
+      const stem = normalizedMediaStem(item.title || item.filePath);
+      if (stem) archivedByKindAndStem.set(`${item.kind}:${stem}`, item);
+    } else if (item.id.startsWith('pilot-asset:')) {
+      const stem = normalizedMediaStem(item.filePath || item.title);
+      if (stem) pilotByKindAndStem.set(`${item.kind}:${stem}`, item);
+    }
+  }
+  if (archivedByKindAndStem.size === 0 || pilotByKindAndStem.size === 0) return [...artifacts];
+
+  const out: SuperAgentArtifact[] = [];
+  for (const item of artifacts) {
+    if (isMediaArtifact(item.kind) && item.id.startsWith('pilot-asset:')) {
+      const stem = normalizedMediaStem(item.filePath || item.title);
+      if (stem && archivedByKindAndStem.has(`${item.kind}:${stem}`)) {
+        continue;
+      }
+    }
+    if (isMediaArtifact(item.kind) && item.assetId && item.id.startsWith('asset:')) {
+      const stem = normalizedMediaStem(item.title || item.filePath);
+      const pairedPilot = stem ? pilotByKindAndStem.get(`${item.kind}:${stem}`) : undefined;
+      if (pairedPilot && !item.previewUrl && pairedPilot.previewUrl) {
+        out.push({ ...item, previewUrl: pairedPilot.previewUrl });
+        continue;
+      }
+    }
+    out.push(item);
+  }
+  return out;
+}
+
 /**
  * Collapses duplicate project-version artifacts (e.g. `game:<id>@1` and `game:<id>@4`) that land
  * within the same turn so each project renders at most one deliverable card per turn while
- * preserving per-turn snapshots across different turns.
+ * preserving per-turn snapshots across different turns. Also deduplicates temporary workspace
+ * `pilot-asset:` media files superseded by an archived library `asset:` card in the same turn.
  */
 export function dedupeTurnProjectArtifacts(artifacts: readonly SuperAgentArtifact[]): SuperAgentArtifact[] {
   if (artifacts.length < 2) return [...artifacts];
@@ -185,7 +237,7 @@ export function dedupeTurnProjectArtifacts(artifacts: readonly SuperAgentArtifac
     emittedKeys.add(key);
     result.push(winnerByKey.get(key)!.item);
   }
-  return result;
+  return dedupeArchivedPilotMediaArtifacts(result);
 }
 
 export function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {

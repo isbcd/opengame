@@ -269,12 +269,22 @@ export function CloudVisualEditPanel({
               <span className={styles.badge}>&lt;{selected.tagName}&gt;</span>
               <span className={styles.visualElLabel} title={selected.label}>{selected.label}</span>
             </div>
-            {writable && (
-              <Button variant="ghost" size="xs" icon={<RiDeleteBinLine />}
-                aria-label={copy.deleteEl} title={copy.deleteEl} disabled={disabled}
-                onClick={() => onApplyPatch({ delete: true })} />
-            )}
+            {writable && (() => {
+              const deleteBlocked = selected.canDelete === false;
+              const deleteLabel = deleteBlocked ? copy.cannotDeleteLastEl : copy.deleteEl;
+              return (
+                <Button variant="ghost" size="xs" icon={<RiDeleteBinLine />}
+                  data-testid="cloud-visual-delete-button"
+                  aria-label={deleteLabel} title={deleteLabel} disabled={disabled || deleteBlocked}
+                  onClick={() => onApplyPatch({ delete: true })} />
+              );
+            })()}
           </div>
+          {writable && selected.canDelete === false && (
+            <p className={styles.notice} role="status" data-testid="cloud-visual-last-element-notice">
+              {copy.cannotDeleteLastEl}
+            </p>
+          )}
 
           {selected.ancestors.length > 0 && (
             <Breadcrumb className={styles.visualBreadcrumb} aria-label={copy.hierarchy}>

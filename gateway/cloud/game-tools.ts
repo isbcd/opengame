@@ -173,13 +173,15 @@ export type CloudGameTools = {
   createDesign(claims: PilotTurnClaims, call: CloudDesignCreateCall): Promise<CloudDesignCreated>;
   /** Lists the games mounted in this Pilot conversation with their current metadata and mount access. */
   listGames(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
+  /** Lists the design projects mounted in this Pilot conversation with their current metadata and mount access. */
+  listDesigns(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
   /** Returns current Shelf revision info for a mounted game. */
   getGameVersions(
     claims: PilotTurnClaims,
     call: { gameId: string; revisions: PilotShelfRevisions },
   ): Promise<Record<string, unknown>>;
   /** Reads metadata for a design project mounted in this Pilot conversation. */
-  getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  getDesign(claims: PilotTurnClaims, projectId: string, options?: { syncAgentChange?: boolean }): Promise<Record<string, unknown>>;
   /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
   applyDesignSystem(claims: PilotTurnClaims, call: CloudDesignApplySystemCall): Promise<CloudDesignAppliedSystem>;
   /** Indexes mounted game assets or a single conversation output in the workspace library. */
@@ -616,7 +618,44 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       };
     },
 
-    async getDesign(claims, projectId) {
+    async listDesigns(claims, listOptions = {}) {
+      const owner = ownerOf(claims);
+      if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
+      if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
+      const mounted = (await projects.forOwner(owner).list(claims.chatId)).filter(item => item.studio === 'design');
+      const store = await storeFor(owner);
+      const designs = designProjectsFor(store.directory);
+      const start = typeof listOptions.cursor === 'string' && /^\d+$/.test(listOptions.cursor) ? Number(listOptions.cursor) : 0;
+      const safeLimit =
+        typeof listOptions.limit === 'number' && Number.isFinite(listOptions.limit)
+          ? Math.max(1, Math.min(200, Math.floor(listOptions.limit)))
+          : undefined;
+      const sliced = safeLimit !== undefined ? mounted.slice(start, start + safeLimit) : mounted.slice(start);
+      const nextCursor = safeLimit !== undefined && start + safeLimit < mounted.length ? String(start + safeLimit) : null;
+      const items = await Promise.all(
+        sliced.map(async record => {
+          const detail = await designs.get(record.projectId).catch(() => null);
+          return {
+            id: record.projectId,
+            projectId: record.projectId,
+            ...(detail ? { title: detail.title, scenario: detail.scenario, entry: detail.entry, revision: detail.revision } : {}),
+            access: record.access,
+            mount: {
+              path: projectMountPath(record.projectId, record.access),
+              writable: record.access === 'rw',
+            },
+          };
+        }),
+      );
+      return {
+        studio: 'design',
+        total: mounted.length,
+        projects: items,
+        nextCursor,
+      };
+    },
+
+    async getDesign(claims, projectId, options) {
       const owner = ownerOf(claims);
       if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
       if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
@@ -624,7 +663,17 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       const mounted = mountedList.find(project => project.studio === 'design' && project.projectId === projectId);
       if (!mounted) throw await notMountedError(owner, claims.chatId, 'design', projectId, mountedList);
       const store = await storeFor(owner);
-      const detail = await designProjectsFor(store.directory).get(projectId);
+      const designs = designProjectsFor(store.directory);
+      let detail;
+      if (options?.syncAgentChange && mounted.access === 'rw') {
+        try {
+          detail = (await designs.recordAgentChange(projectId)).project;
+        } catch {
+          detail = await designs.get(projectId);
+        }
+      } else {
+        detail = await designs.get(projectId);
+      }
       return {
         studio: 'design',
         projectId: detail.id,
@@ -697,6 +746,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       const games = gameProjectsFor(store.directory);
       const outputs = call.outputPath !== undefined;
       let shelfProjectId: string;
+      let mountedStudio: 'game' | 'design' | undefined;
       if (outputs) {
         const chat = await superAgentConversations(store).get(claims.chatId);
         const id = chatOutputsShelfProject(chat);
@@ -707,14 +757,24 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       } else {
         if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
         const mountedList = await projects.forOwner(owner).list(claims.chatId);
-        const mounted = mountedList.find(project => project.studio === 'game' && project.projectId === call.gameId);
+        const mounted = mountedList.find(
+          project => (project.studio === 'game' || project.studio === 'design') && project.projectId === call.gameId,
+        );
         if (!mounted) throw await notMountedError(owner, claims.chatId, 'game', call.gameId, mountedList);
-        const id = await games.getShelfBinding(call.gameId);
-        if (mounted.shelfProjectId && mounted.shelfProjectId !== id) {
-          throw fail('The mounted game binding changed.', 403, 'project_not_mounted');
+        mountedStudio = mounted.studio === 'design' ? 'design' : 'game';
+        if (mountedStudio === 'design') {
+          const designs = designProjectsFor(store.directory);
+          const id = mounted.shelfProjectId ?? await designs.shelfProject(call.gameId);
+          if (!id) throw fail('This design project has no Shelf project, so its assets cannot be indexed.', 409, 'design_not_on_shelf');
+          shelfProjectId = id;
+        } else {
+          const id = await games.getShelfBinding(call.gameId);
+          if (mounted.shelfProjectId && mounted.shelfProjectId !== id) {
+            throw fail('The mounted game binding changed.', 403, 'project_not_mounted');
+          }
+          if (!id) throw fail('This game has no Shelf project, so its assets cannot be indexed.', 409, 'game_not_on_shelf');
+          shelfProjectId = id;
         }
-        if (!id) throw fail('This game has no Shelf project, so its assets cannot be indexed.', 409, 'game_not_on_shelf');
-        shelfProjectId = id;
       }
       const library = libraryAccessFor(store.directory);
       if (!library) throw fail('Workspace asset indexing is unavailable.', 503, 'library_unavailable');
@@ -747,13 +807,13 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         }
         selected = paths.map(p => byPath.get(p)!);
       }
-      const card = outputs ? null : await games.get(call.gameId).catch(() => null);
+      const card = outputs || mountedStudio === 'design' ? null : await games.get(call.gameId).catch(() => null);
       const indexed = await library.index({
         projectId: shelfProjectId,
         revision,
         files: selected,
         ...(call.checkJobId ? { checkJobId: call.checkJobId, checkPath } : {}),
-        ...(outputs
+        ...(outputs || mountedStudio === 'design'
           ? { source: 'generated' as const }
           : { source: 'game' as const, game: { id: call.gameId, title: card?.title || call.gameId } }),
       });
@@ -761,7 +821,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         throw fail('No library index acknowledgement.', 503, 'library_unavailable');
       }
       return {
-        ...(outputs ? { source: 'conversation_outputs' } : { studio: 'game', projectId: call.gameId }),
+        ...(outputs ? { source: 'conversation_outputs' } : { studio: mountedStudio ?? 'game', projectId: call.gameId }),
         revision,
         indexedPaths: checkPath ? [checkPath] : selected.map(file => file.path),
         queued: indexed.queued,

@@ -45,10 +45,20 @@ APP_REMOTE_STUDIO_ORIGIN=https://<your-dual-service-lane-host>
 npm run dev
 ```
 
-3. Open `http://127.0.0.1:5173/design/prototype`:
+   - Or override the target lane / local port directly from the CLI without editing `.env.local` (useful if port `5173` is already in use):
+
+```bash
+npm run dev -- --target=https://<your-dual-service-lane-host> --port=5174
+```
+
+3. Open `http://127.0.0.1:5173/design/prototype` (or your chosen `--port`) in a standard desktop browser:
    - Edits in both `studio/src/` and `packages/opendesign-studio/src/` hot-reload immediately.
-   - Sign in directly from the page (or open `/__dev-auth`) to use real OIDC sessions, SuperAgent (Pilot), AMR models, and `/api/design/*` on the target lane.
+   - Sign in directly from the page (or open `/__dev-auth`) to complete the loopback OIDC handoff (`/auth/desktop/start` -> `/__dev-auth/callback` -> `POST /auth/desktop/exchange`) and use real OIDC sessions, SuperAgent (Pilot), AMR models, and `/api/design/*` on the target lane.
    - Vite automatically syncs `<meta name="cloud-features">` (including `opendesignCloud`) and rewrites `Origin`/`Referer` so cookie-authenticated writes pass CSRF checks.
+   - **Quick verification**: after sign-in, confirm the model selector on `/design/prototype` is populated (or `GET /cloud-api/agent-runtimes` returns `status: "online"` with a non-empty `models` list).
+   - **Troubleshooting local sign-in**:
+     - Keep using `127.0.0.1` consistently (avoid mixing `localhost` and `127.0.0.1`), and sign in with a standard desktop browser (some sandboxed/automated browsers block cross-origin redirects from an HTTPS lane back to `127.0.0.1`).
+     - If you switch target lanes, the remote Redis cache resets, or `GET /cloud-api/agent-runtimes` shows Pilot `offline` / empty `models` after sign-in, open `http://127.0.0.1:<port>/__dev-auth`, click **Clear & Use Guest Mode**, then click **Sign in with Studio and return to the local preview** to mint a fresh session with AMR Pilot identity cached.
 
 ---
 
@@ -246,10 +256,11 @@ When `SHARE_PUBLIC_ORIGIN` is configured (must be a distinct hostname from both 
 | `SHARE_PUBLIC_ORIGIN` | Yes (to enable 3-origin Share Shell) | Public share shell origin, e.g. `https://open-design.app` (or `https://test-share.open-design.app`) |
 | `SHARE_OIDC_ISSUER` | Production | OIDC issuer URL for isolated share-domain sign-in |
 | `SHARE_OIDC_CLIENT_ID` | Production | OIDC client ID registered for the share shell callback |
-| `SHARE_OIDC_CLIENT_SECRET` | Optional (confidential client) | OIDC client secret if the client requires token-endpoint authentication |
+| `SHARE_OIDC_CLIENT_SECRET` | Production | OIDC client secret for `client_secret_post` token exchange |
 | `SHARE_OIDC_CALLBACK_URL` | Optional (defaults to `<SHARE_PUBLIC_ORIGIN>/api/share-auth/callback`) | Explicit OIDC redirect URI |
-| `SHARE_OIDC_SCOPE` | Optional (defaults to `openid profile email`) | OIDC scopes |
-| `SHARE_AUTHOR_KEY_SECRET` | Recommended in production | HMAC-SHA256 secret (min 16 chars) for pseudonymous `authorKey` derivation (falls back to `DESIGN_PRIVATE_PREVIEW_SECRET` if omitted) |
+| `SHARE_OIDC_SCOPES` | Optional (defaults to `openid profile email`) | OIDC scopes |
+| `SHARE_AUTHOR_KEY_SECRET` | Production (or `SESSION_SECRET` fallback) | HMAC-SHA256 secret for pseudonymous `authorKey` derivation |
+| `SHARE_TRUST_PROXY_HOPS` | Optional (defaults to `TRUST_PROXY_HOPS`, else `0`) | Trusted reverse-proxy hop count specifically on `SHARE_PUBLIC_ORIGIN` (e.g. `3` when Share traffic traverses `Cloudflare -> ALB -> ingress-nginx -> opendesign-api` while direct-ALB routes stay on `TRUST_PROXY_HOPS=2`) |
 | `SHARE_AUTH_DEV_LOGIN` | Local / non-prod only (`true`) | Enables `/api/share-auth/dev-callback` without live OIDC; unconditionally blocked when `NODE_ENV=production` |
 
 #### Ingress / ALB Routing & Legacy Redirects

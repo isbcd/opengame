@@ -10,7 +10,12 @@ import { createApp } from '../src/app.js';
 import { listComments } from '../src/collab/comments.js';
 import type { DesignAuthContext } from '../src/contracts/auth.js';
 import { createProbes } from '../src/health.js';
-import { createShareAuthService } from '../src/share-auth/service.js';
+import {
+  SHARE_AUTH_REQUESTS_PER_IP_PER_MINUTE,
+  createShareAuthService,
+  extractClientIp,
+  resolveShareAuthConfigFromEnv,
+} from '../src/share-auth/service.js';
 import { resolveShareShellOrigin } from '../src/share/origin.js';
 import { SHARE_VIEWER_BRIDGE_RUNTIME_REVISION } from '../src/share/bridge/share-viewer-bridge.js';
 import { createSqlitePgDb } from './helpers/design-db.js';
@@ -472,4 +477,86 @@ test('share-auth OIDC authorization code + PKCE + jose id_token verification', a
   const sess = sessRes.json() as { authenticated: boolean; user: { name: string } };
   assert.equal(sess.authenticated, true);
   assert.equal(sess.user.name, 'OIDC Guest');
+});
+
+test('extractClientIp and SHARE_TRUST_PROXY_HOPS resist forged X-Forwarded-For prefixes across 2-hop and 3-hop paths', t => {
+  // 0 trusted hops: never trust X-Forwarded-For, always use normalized socket peer
+  assert.equal(
+    extractClientIp({ 'x-forwarded-for': '198.51.100.9, 203.0.113.5' }, '::ffff:10.0.0.10', 0),
+    '10.0.0.10',
+  );
+
+  // 2 trusted hops (Cloudflare -> ALB -> opendesign-api): legitimate and forged-prefix requests
+  assert.equal(
+    extractClientIp({ 'x-forwarded-for': '203.0.113.5, 172.67.70.1' }, '10.10.0.15', 2),
+    '203.0.113.5',
+  );
+  assert.equal(
+    extractClientIp({ 'x-forwarded-for': '198.51.100.99, 198.51.100.100, 203.0.113.5, 172.67.70.1' }, '10.10.0.15', 2),
+    '203.0.113.5',
+  );
+
+  // 3 trusted hops (Cloudflare -> ALB -> ingress-nginx compute-full-forwarded-for -> opendesign-api)
+  assert.equal(
+    extractClientIp({ 'x-forwarded-for': '203.0.113.5, 172.67.70.1, 10.10.0.15' }, '::ffff:10.0.12.34', 3),
+    '203.0.113.5',
+  );
+  assert.equal(
+    extractClientIp({ 'x-forwarded-for': '198.51.100.7, 203.0.113.5, 172.67.70.1, 10.10.0.15' }, '10.0.12.34', 3),
+    '203.0.113.5',
+  );
+  // Multi-header X-Forwarded-For array with forged first line
+  assert.equal(
+    extractClientIp({ 'x-forwarded-for': ['198.51.100.7', '203.0.113.5, 172.67.70.1, 10.10.0.15'] }, '10.0.12.34', 3),
+    '203.0.113.5',
+  );
+  // Underflow (direct pod hit without upstream XFF) safely falls back to socket peer
+  assert.equal(extractClientIp({}, '::ffff:10.0.12.34', 3), '10.0.12.34');
+
+  // SHARE_TRUST_PROXY_HOPS overrides TRUST_PROXY_HOPS for SHARE_PUBLIC_ORIGIN only
+  const overridden = resolveShareAuthConfigFromEnv(
+    { NODE_ENV: 'production', SHARE_AUTHOR_KEY_SECRET: '0123456789abcdef', TRUST_PROXY_HOPS: '2', SHARE_TRUST_PROXY_HOPS: '3' },
+    'https://share.opendesign.test',
+  );
+  assert.equal(overridden.trustProxyHops, 3);
+
+  const inherited = resolveShareAuthConfigFromEnv(
+    { NODE_ENV: 'production', SHARE_AUTHOR_KEY_SECRET: '0123456789abcdef', TRUST_PROXY_HOPS: '2' },
+    'https://share.opendesign.test',
+  );
+  assert.equal(inherited.trustProxyHops, 2);
+
+  assert.throws(
+    () =>
+      resolveShareAuthConfigFromEnv(
+        { NODE_ENV: 'production', SHARE_AUTHOR_KEY_SECRET: '0123456789abcdef', SHARE_TRUST_PROXY_HOPS: '-1' },
+        'https://share.opendesign.test',
+      ),
+    /SHARE_TRUST_PROXY_HOPS/,
+  );
+
+  // Rotating forged XFF prefixes cannot evade per-IP throttling on the 3-hop Share Shell path
+  const db = createSqlitePgDb(t);
+  const svc = createShareAuthService({
+    config: { shellOrigin: SHARE_ORIGIN, authorKeySecret: 'test-author-key-secret-32-bytes', trustProxyHops: 3 },
+    db,
+  });
+  for (let i = 0; i < SHARE_AUTH_REQUESTS_PER_IP_PER_MINUTE; i += 1) {
+    const retry = svc.throttle(
+      { 'x-forwarded-for': `198.51.100.${i}, 203.0.113.42, 172.67.70.1, 10.10.0.15` },
+      '10.0.12.34',
+    );
+    assert.equal(retry, 0);
+  }
+  const throttled = svc.throttle(
+    { 'x-forwarded-for': '198.51.100.250, 203.0.113.42, 172.67.70.1, 10.10.0.15' },
+    '10.0.12.34',
+  );
+  assert.ok(throttled > 0, 'real client IP must be throttled despite rotating forged leftmost XFF prefixes');
+  // A distinct real client behind the same Cloudflare/ALB/nginx proxies is unaffected
+  const otherClient = svc.throttle(
+    { 'x-forwarded-for': '203.0.113.99, 172.67.70.1, 10.10.0.15' },
+    '10.0.12.34',
+  );
+  assert.equal(otherClient, 0);
 });

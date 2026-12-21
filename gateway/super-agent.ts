@@ -6004,10 +6004,27 @@ export class SuperAgentConversations {
         ),
       );
       if (!hasExplicitProjectAttachment && typeof input.activeArtifactId === 'string' && input.activeArtifactId.trim()) {
-        const visibleArtifact = chat.artifacts.find(item => item.id === input.activeArtifactId!.trim());
-        if (visibleArtifact) chat.activeArtifactId = visibleArtifact.id;
+        const activeId = input.activeArtifactId.trim();
+        const visibleArtifact = chat.artifacts.find(item => item.id === activeId);
+        if (visibleArtifact) {
+          chat.activeArtifactId = visibleArtifact.id;
+        } else if (activeId.startsWith('design:')) {
+          // A Design project opened in the right-hand preview pane of an existing chat may not
+          // yet be listed in `chat.artifacts`. Resolve it through the authorized Design store so
+          // the Pilot session mounts its workspace on this turn (OPEND-7996).
+          const designProjectId = activeId.slice('design:'.length).trim();
+          if (designProjectId) {
+            const resolved = await this.resolvePresentedArtifact({ kind: 'design-project', projectId: designProjectId }).catch(() => null);
+            if (resolved) {
+              upsertChatArtifact(chat, resolved, true);
+            }
+          }
+        }
       }
-      if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
+      const maxActiveConversations = deploymentMode() === 'cloud'
+        ? Math.max(4, Number.parseInt(process.env.SUPER_AGENT_CLOUD_MAX_ACTIVE_PER_POD ?? '', 10) || 64)
+        : 4;
+      if (this.pending > maxActiveConversations) throw new Error('Finish an active conversation before starting another');
 
       let resolvedRuntimeId: string;
       let resolvedBin: string | undefined;
@@ -9043,10 +9060,10 @@ export class SuperAgentConversations {
     for (const project of projects) {
       if (project.studio !== 'design') continue;
       const shown = active.chat.artifacts.some(item => item.kind === 'design-project' && item.projectId === project.projectId);
-      const edited = project.access === 'rw' && Boolean(project.shelfProjectId && revisions[project.shelfProjectId]);
-      if (shown && !edited) continue;
+      const writableShelf = project.access === 'rw' && Boolean(project.shelfProjectId);
+      if (shown && !writableShelf) continue;
       try {
-        const recorded = edited
+        const recorded = writableShelf
           ? await runWithCloudTrackingActor(deliveryActor, this.store.directory, () =>
               designs.recordAgentChange(project.projectId, '', { chatId: active.chat.id, ...(turnId ? { turnId } : {}) }),
             )
@@ -12010,9 +12027,13 @@ export class SuperAgentConversations {
       && value.artifact?.id
     ) {
       const candidate = value.artifact as SuperAgentArtifact;
-      const alreadyPresented = Boolean(
+      const existingArtifact = active.chat.artifacts.find(item => item.id === candidate.id);
+      const revisionAdvanced = candidate.kind === 'design-project'
+        && Boolean(candidate.revision)
+        && candidate.revision !== existingArtifact?.revision;
+      const alreadyPresented = !revisionAdvanced && Boolean(
         active.presentedArtifactIds?.has(candidate.id)
-        || active.chat.artifacts.some(item => item.id === candidate.id && item.presentedAt !== undefined),
+        || (existingArtifact && existingArtifact.presentedAt !== undefined),
       );
       if (alreadyPresented) {
         return candidate;
@@ -13185,6 +13206,8 @@ export class SuperAgentConversations {
       this.storeTurnUsageDelta(active, resolvedTurnUsage);
     }
     active.chat.turnActivity = undefined;
+    let unsettledPilotWriteTool = false;
+    const isPilotRuntime = active.runtimeId === PILOT_RUNTIME_ID;
     for (const msg of active.chat.messages) {
       if (msg.status === 'streaming') {
         msg.status = 'completed';
@@ -13196,12 +13219,30 @@ export class SuperAgentConversations {
         msg.text = this.sanitizeAssistantTextForChat(active.chat, msg.text).slice(0, 100_000);
       }
       if (msg.role === 'tool' && msg.toolEvent?.status === 'running') {
+        // On Cloud Pilot, a tool card still `running` at turn end never received a settled `tool.finished`
+        // event (e.g. model output truncated mid-`write`); never report an unexecuted call as `completed`.
+        const nextStatus = error || isPilotRuntime ? 'failed' : 'completed';
+        if (isPilotRuntime && (msg.toolEvent.tool === 'write' || msg.toolEvent.tool === 'edit')) {
+          unsettledPilotWriteTool = true;
+        }
         msg.toolEvent = {
           ...msg.toolEvent,
-          status: error ? 'failed' : 'completed',
+          status: nextStatus,
           finishedAt,
           durationMs: Math.max(0, finishedAt - msg.toolEvent.startedAt),
         };
+      }
+    }
+    if (!active.deleted && !error && state === 'idle' && unsettledPilotWriteTool) {
+      const lastMsg = active.chat.messages.at(-1);
+      if (lastMsg?.role === 'tool' && lastMsg.toolEvent?.status === 'failed') {
+        active.chat.messages.push({
+          id: randomUUID(),
+          role: 'assistant',
+          text: 'The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.',
+          createdAt: finishedAt,
+          status: 'completed',
+        });
       }
     }
     if (!active.deleted) {

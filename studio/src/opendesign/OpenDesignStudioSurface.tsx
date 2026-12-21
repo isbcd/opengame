@@ -47,6 +47,7 @@ export interface OpenDesignStudioSurfaceProps {
   catalogOnly?: boolean;
   activeScenario?: string;
   externalRevision?: string;
+  externalReloadKey?: number;
   onNavigateDesign: (next: { scene: DesignSceneTarget; projectId: string | null }, replace?: boolean) => void;
   onOpenSuperAgentDesign?: (moduleId: SuperAgentDesignModuleId) => void;
   onAttachResource?: (attachment: SuperAgentResourceAttachment) => void;
@@ -103,6 +104,7 @@ export default function OpenDesignStudioSurface({
   catalogOnly = false,
   activeScenario,
   externalRevision,
+  externalReloadKey,
   onNavigateDesign,
   onOpenSuperAgentDesign,
   onAttachResource,
@@ -147,6 +149,7 @@ export default function OpenDesignStudioSurface({
         );
         queueSuperAgentHandoff({
           prompt: `Please address these design review annotations:\n${summaryLines.join('\n')}`,
+          attachments: toSuperAgentAttachments(event.attachments),
           mode: 'design',
           designModule: 'prototype',
           newChat: false,
@@ -275,7 +278,7 @@ export default function OpenDesignStudioSurface({
     (item: DesignSystemSummary) => {
       if (!onAttachResource) return;
       onAttachResource({
-        id: `design-system:${item.id}`,
+        id: `catalog:${item.id}`,
         kind: 'brand-kit',
         title: item.name,
         subtitle: item.category || item.description,
@@ -329,6 +332,7 @@ export default function OpenDesignStudioSurface({
               catalogOnly={catalogOnly}
               activeScenario={activeScenario}
               externalRevision={externalRevision}
+              externalReloadKey={externalReloadKey}
               onAttachTemplate={onAttachResource ? handleAttachTemplate : undefined}
               onAttachSystem={onAttachResource ? handleAttachSystem : undefined}
               workspaceRevoked={workspaceRevoked}

@@ -13,11 +13,8 @@ import { TRAILER_ENDPOINT } from '../contracts/trailer-recording.ts';
 import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
-import {
-  renderRoutePreloadHints,
-  routePreloadKeyForPath,
-  type RoutePreloadManifest,
-} from './route-preloads.ts';
+import { renderRoutePreloadHints, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
+import { mountOpentvStaticApp } from '../opentv/static-app.ts';
 import { injectCloudPageMetadata } from '../../packages/design-system/metadata.js';
 import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type PublishApprovalStore } from '../../shared/publish-approval.ts';
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
@@ -42,6 +39,7 @@ import { isPhase1MotionWriteTool, phase1MotionWriteProjectId } from '../../share
 import { readMcpProjectFile, type ProjectFileQuery } from '../mcp/project-file-read.ts';
 import {
   createCloudTracking,
+  resolveCloudTrackingAppCommit,
   type CloudTrackingHandle,
   type CloudTrackingOptions,
 } from '../cloud-tracking.ts';
@@ -398,6 +396,7 @@ import {
   InMemoryMcpSessionStore,
   McpToolDispatcher,
   RedisMcpSessionStore,
+  createHttpPilotTvPort,
   createMcpHttpRoutes,
   createPgImportAssetsStore,
   type McpDomainPorts,
@@ -540,13 +539,15 @@ interface CloudBridge extends CloudBridgeRequestHandler {
   designProjectsFor?(owner: CloudDataOwner): Promise<unknown | null>;
   /** Lists the games mounted in the turn's conversation. */
   listGames(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
+  /** Lists the Design projects mounted in the turn's conversation. */
+  listDesigns(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
   /** Returns current Shelf revision metadata for a mounted game. */
   getGameVersions(
     claims: PilotTurnClaims,
     call: Parameters<NonNullable<PilotGamesPort['getGameVersions']>>[1],
   ): Promise<Record<string, unknown>>;
   /** Reads metadata for a design project mounted in the turn's conversation. */
-  getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  getDesign(claims: PilotTurnClaims, projectId: string, options?: { syncAgentChange?: boolean }): Promise<Record<string, unknown>>;
   /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
   applyDesignSystem(
     claims: PilotTurnClaims,
@@ -850,7 +851,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
               baseUrl: config.OPENDESIGN_INTERNAL_BASE_URL!,
               serviceToken: config.OPENDESIGN_SUPERAGENT_SERVICE_TOKEN!,
               ...(authStore ? { authStore } : {}),
-              ...(activeCloudBridgeAmrIdentity ? { amrIdentity: activeCloudBridgeAmrIdentity } : {}),
+              getAmrIdentity: () => activeCloudBridgeAmrIdentity,
             });
             const isolatedPreview = isolatedPreviewOrigin({
               APP_PUBLIC_ORIGIN: config.APP_PUBLIC_ORIGIN,
@@ -3983,6 +3984,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
         : undefined,
       mediaJobs,
     }), gamePublication: publication, motionPublication, designPublication, wechatPublish, publishApprovals,
+    ...(config.OPENTV_INTERNAL_BASE_URL && config.OPENTV_SUPERAGENT_SERVICE_TOKEN
+      ? {
+          pilotTv: createHttpPilotTvPort({
+            baseUrl: config.OPENTV_INTERNAL_BASE_URL,
+            serviceToken: config.OPENTV_SUPERAGENT_SERVICE_TOKEN,
+          }),
+        }
+      : {}),
     // The cloud Pilot Agent's game tools run in the bridge against the Shelf revision Pilot committed (OPEND-6188).
     ...(isCloudBridgeEnabled(config)
       ? {
@@ -4007,12 +4016,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
             ) => (await loadCloudBridge(config, authStore)).createDesign(claims, call, trackingActor),
             listGames: async (claims: PilotTurnClaims, listOptions?: { limit?: number; cursor?: string }) =>
               (await loadCloudBridge(config, authStore)).listGames(claims, listOptions),
+            listDesigns: async (claims: PilotTurnClaims, listOptions?: { limit?: number; cursor?: string }) =>
+              (await loadCloudBridge(config, authStore)).listDesigns(claims, listOptions),
             getGameVersions: async (
               claims: PilotTurnClaims,
               call: Parameters<NonNullable<PilotGamesPort['getGameVersions']>>[1],
             ) => (await loadCloudBridge(config, authStore)).getGameVersions(claims, call),
-            getDesign: async (claims: PilotTurnClaims, projectId: string) =>
-              (await loadCloudBridge(config, authStore)).getDesign(claims, projectId),
+            getDesign: async (claims: PilotTurnClaims, projectId: string, options?: { syncAgentChange?: boolean }) =>
+              (await loadCloudBridge(config, authStore)).getDesign(claims, projectId, options),
             applyDesignSystem: async (
               claims: PilotTurnClaims,
               call: Parameters<NonNullable<PilotGamesPort['applyDesignSystem']>>[1],
@@ -4687,20 +4698,41 @@ export function createApiApp(deps: CreateApiAppDeps): {
     });
   });
 
+  app.get('/api/version', (c) => {
+    c.header('Cache-Control', 'no-store');
+    c.header(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
+    return c.json(
+      {
+        ok: true,
+        service: 'api',
+        appVersion: VERSION,
+        appCommit: resolveCloudTrackingAppCommit(effectiveTrackingEnv),
+        env: cloudTracking.env(),
+      },
+      200,
+    );
+  });
+
   app.get('/api/health/live', (c) => {
+    c.header(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
     return c.json({ ok: true, status: 'live', service: 'api', version: VERSION, ts: Date.now() }, 200);
   });
 
   app.get('/api/health/ready', async (c) => {
+    c.header(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
     const report = await checkReadiness();
     return c.json(report, report.ok ? 200 : 503);
   });
 
   app.get('/api/health', async (c) => {
+    c.header(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
     const report = await checkReadiness();
     return c.json(
       {
         ...report,
+        env: cloudTracking.env(),
+        appVersion: VERSION,
+        appCommit: resolveCloudTrackingAppCommit(effectiveTrackingEnv),
         mcp: externalMcpCapabilities,
       },
       report.ok ? 200 : 503,
@@ -4856,6 +4888,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/web/inline-video.css', handleStaticPath);
   app.get('/web/inline-video.js', handleStaticPath);
   app.get('/web/inline-video-notices.txt', handleStaticPath);
+  mountOpentvStaticApp(app, { runtimeRoot, documentHeaders: studioEmbeddedDocumentSecurityHeaders });
   app.get('/web/final-video-component.js', handleStaticPath);
   app.get('/mcp-ui/template-recommendations/*', handleStaticPath);
 

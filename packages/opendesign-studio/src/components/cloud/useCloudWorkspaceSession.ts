@@ -63,6 +63,20 @@ function toDirectoryItem(
   };
 }
 
+function buildWorkspaceSettingsUrl(base: string | null | undefined, workspaceId: string): string | null {
+  if (!base?.trim()) return null;
+  try {
+    const url = new URL(base.trim());
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    url.pathname = url.pathname.replace(/\/settings\/?$/, '').replace(/\/?$/, '/settings');
+    url.search = new URLSearchParams({ workspaceId }).toString();
+    url.hash = '';
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
 function toCollabContext(
   payload: DesignSessionPayload,
   ws: NonNullable<DesignSessionPayload['workspaces']>[number],
@@ -82,7 +96,7 @@ function toCollabContext(
     isDefault: ws.isDefault,
     planTier: ws.planTier,
     amrConsoleUrl: payload.amrConsoleUrl ?? null,
-    workspaceSettingsUrl: payload.amrConsoleUrl ?? null,
+    workspaceSettingsUrl: buildWorkspaceSettingsUrl(payload.amrConsoleUrl, ws.workspaceId),
     permissions: {
       canShareProjects: writable,
       canWriteSyncedFiles: writable,

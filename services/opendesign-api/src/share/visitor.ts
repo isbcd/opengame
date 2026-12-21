@@ -110,7 +110,8 @@ async function serveBridgedHtml(
   if (file.sizeBytes > MAX_BRIDGED_HTML_BYTES) {
     return fail(res, 413, 'ARTIFACT_TOO_LARGE');
   }
-  res.setHeader('Cache-Control', 'no-store');
+  // Include `no-transform` so edge proxies never rewrite user-authored HTML (e.g. Cloudflare email obfuscation).
+  res.setHeader('Cache-Control', 'private, no-store, no-transform');
   res.setHeader('Content-Security-Policy', artifactCsp(frameAncestors, true));
   res.setHeader('Content-Type', mime['.html']!);
   // Allow the dedicated share shell origin to issue credential-free HEAD probes.

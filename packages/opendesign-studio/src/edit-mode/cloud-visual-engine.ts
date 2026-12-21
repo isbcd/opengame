@@ -50,6 +50,8 @@ export interface CloudVisualSelectedElement {
   imageAlt?: string;
   isLinkOrButton: boolean;
   href?: string;
+  /** False when deleting this element would leave `<body>` with no remaining visible elements. */
+  canDelete?: boolean;
   ancestors: CloudVisualAncestor[];
   styles: CloudVisualStyles;
   rect: { x: number; y: number; width: number; height: number };
@@ -316,6 +318,79 @@ export function isVisualOutlineNode(el: Element | null): boolean {
   );
 }
 
+const NON_VISIBLE_BODY_TAGS = new Set([
+  'script', 'style', 'link', 'meta', 'title', 'template', 'noscript', 'base', 'head',
+]);
+
+function isBodyElementVisible(el: Element): boolean {
+  if (isVisualOutlineNode(el)) return false;
+  if (NON_VISIBLE_BODY_TAGS.has(el.tagName.toLowerCase())) return false;
+  if (el.hasAttribute('hidden')) return false;
+  const inlineDisplay = (el as HTMLElement).style?.display?.trim().toLowerCase();
+  if (inlineDisplay === 'none') return false;
+  return true;
+}
+
+/**
+ * Guard against deleting the last visible element in `<body>` so visual editing
+ * never produces an empty blank document. Pure ancestor wrappers of `target`
+ * count as remaining visible content only if they carry non-whitespace text
+ * directly outside `target`.
+ */
+export function canDeleteVisualElement(target: Element, doc: Document = target.ownerDocument): boolean {
+  const body = doc?.body;
+  if (!body || target === doc.documentElement || target === body || !body.contains(target)) {
+    return false;
+  }
+
+  const ancestors = new Set<Element>();
+  let cur: Element | null = target.parentElement;
+  while (cur && cur !== body && cur !== doc.documentElement) {
+    ancestors.add(cur);
+    cur = cur.parentElement;
+  }
+
+  const walk = (parent: Element): boolean => {
+    for (const child of Array.from(parent.childNodes)) {
+      if (child === target) continue;
+      if (child.nodeType === 3) {
+        if ((child.nodeValue ?? '').trim().length > 0) return true;
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const el = child as Element;
+      if (!isBodyElementVisible(el)) continue;
+      if (!ancestors.has(el)) return true;
+      if (walk(el)) return true;
+    }
+    return false;
+  };
+
+  return walk(body);
+}
+
+/**
+ * Determine whether an HTML document still has at least one visible body element
+ * or non-whitespace body text node (ignoring script/style/meta/hidden/outline nodes).
+ * Used to prevent silently saving an empty body document in source or visual edits.
+ */
+export function hasVisibleBodyContent(sourceHtml: string): boolean {
+  if (!sourceHtml.trim()) return false;
+  const doc = new DOMParser().parseFromString(sourceHtml, 'text/html');
+  const body = doc?.body;
+  if (!body) return false;
+  for (const child of Array.from(body.childNodes)) {
+    if (child.nodeType === 3) {
+      if ((child.nodeValue ?? '').trim().length > 0) return true;
+      continue;
+    }
+    if (child.nodeType === 1 && isBodyElementVisible(child as Element)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Snap SVG child primitives (`<path>`, `<g>`, etc.) up to their enclosing `<svg>` container. */
 export function normalizeVisualTarget(el: Element | null): Element | null {
   if (!el || el.nodeType !== 1) return null;
@@ -454,6 +529,7 @@ export function describeVisualElement(
     ...(isLinkOrButton
       ? { href: closestLink ? (closestLink.getAttribute('href') ?? '') : (el.getAttribute('data-href') ?? '') }
       : {}),
+    canDelete: canDeleteVisualElement(el, doc),
     ancestors,
     styles: {
       color: htmlEl.style.color || cs?.color || '',
@@ -481,6 +557,7 @@ export function applyVisualPatchToElement(
   if (!doc || target === doc.documentElement || target === doc.body) return false;
 
   if (patch.delete) {
+    if (!canDeleteVisualElement(target, doc)) return false;
     target.remove();
     return true;
   }

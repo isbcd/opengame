@@ -120,9 +120,11 @@ function discoverBridge() {
   const host = window as unknown as {
     openDesignDesktop?: { cloudMigration?: DesktopMigrationBridge };
     __OPEN_DESIGN_MIGRATION_BRIDGE__?: DesktopMigrationBridge;
+    __OPEN_DESIGN_MIGRATION_DAEMON_ORIGIN__?: string;
   };
   return host.openDesignDesktop?.cloudMigration ?? host.__OPEN_DESIGN_MIGRATION_BRIDGE__ ??
     createHttpDesktopMigrationBridge(new URLSearchParams(location.search).get('migrationDaemon') ||
+      host.__OPEN_DESIGN_MIGRATION_DAEMON_ORIGIN__ ||
       workbenchHost()?.storage.migrationDaemonOrigin?.() || 'http://127.0.0.1:43110');
 }
 

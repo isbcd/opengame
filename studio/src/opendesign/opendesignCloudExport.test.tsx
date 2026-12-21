@@ -1,11 +1,15 @@
 // @vitest-environment happy-dom
 import JSZip from 'jszip';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { cloudExportMenuItems } from '../../../packages/opendesign-studio/src/components/FileViewer';
 import {
   buildPrintableHtmlDocument,
   buildPptxBlobFromFrames,
+  createExportAbortError,
+  isExportAbortError,
+  nextFrameWithFallback,
   sanitizeExportBaseName,
+  stripExternalStylesheetLinks,
   wrapMarkdownForExport,
 } from '../../../packages/opendesign-studio/src/runtime/cloud-export';
 import {
@@ -170,5 +174,68 @@ describe('Deck detection, print PDF sandbox hardening, and export menu gating', 
     expect(mdHtml).toContain('<title>Spec</title>');
     expect(mdHtml).toContain('<h1');
     expect(mdHtml).toContain('World');
+  });
+});
+
+describe('OPEND-7997 deck export stall prevention, external font stripping, and abort safety', () => {
+  it('strips remote Google Fonts / CDN stylesheet links and external @import rules while preserving inline styles and local assets', () => {
+    const deckHtml = [
+      '<!doctype html><html><head>',
+      '<link rel="preconnect" href="https://fonts.googleapis.com">',
+      '<link href="https://fonts.googleapis.com/css2?family=Newsreader&family=Noto+Serif+SC&display=swap" rel="stylesheet" />',
+      '<link href="//cdn.example.com/theme.css" rel="stylesheet">',
+      '<link href="styles/local.css" rel="stylesheet">',
+      '<style>',
+      '@import url("https://fonts.googleapis.com/css2?family=Inter");',
+      '@font-face { font-family: LocalFont; src: url("data:font/woff2;base64,AAAA"); }',
+      '.slide { color: #111; }',
+      '</style>',
+      '</head><body><section class="slide">Slide 5 — &minus;85% №1</section></body></html>',
+    ].join('\n');
+
+    const cleaned = stripExternalStylesheetLinks(deckHtml);
+    expect(cleaned).not.toContain('fonts.googleapis.com');
+    expect(cleaned).not.toContain('cdn.example.com');
+    expect(cleaned).toContain('href="styles/local.css"');
+    expect(cleaned).toContain('@font-face { font-family: LocalFont; src: url("data:font/woff2;base64,AAAA"); }');
+    expect(cleaned).toContain('.slide { color: #111; }');
+    expect(cleaned).toContain('Slide 5 — &minus;85% №1');
+  });
+
+  it('resolves nextFrameWithFallback promptly via timer even when off-screen requestAnimationFrame never fires', async () => {
+    const cancelSpy = vi.fn();
+    const hungWin = {
+      requestAnimationFrame: vi.fn(() => 42),
+      cancelAnimationFrame: cancelSpy,
+    };
+
+    const started = Date.now();
+    await nextFrameWithFallback(hungWin, undefined, 25);
+    const elapsed = Date.now() - started;
+
+    expect(hungWin.requestAnimationFrame).toHaveBeenCalledTimes(1);
+    expect(cancelSpy).toHaveBeenCalledWith(42);
+    expect(elapsed).toBeLessThan(1000);
+  });
+
+  it('rejects nextFrameWithFallback and buildPptxBlobFromFrames cleanly with AbortError when cancelled', async () => {
+    const abortController = new AbortController();
+    const hungWin = {
+      requestAnimationFrame: vi.fn(() => 99),
+      cancelAnimationFrame: vi.fn(),
+    };
+
+    const pendingFrame = nextFrameWithFallback(hungWin, abortController.signal, 5_000);
+    abortController.abort();
+    await expect(pendingFrame).rejects.toSatisfy((err: unknown) => isExportAbortError(err));
+    expect(hungWin.cancelAnimationFrame).toHaveBeenCalledWith(99);
+
+    await expect(
+      buildPptxBlobFromFrames(
+        [{ dataUrl: TINY_JPEG_DATA_URL, widthPx: 1280, heightPx: 720 }],
+        { title: 'Cancelled Deck', signal: abortController.signal },
+      ),
+    ).rejects.toSatisfy((err: unknown) => isExportAbortError(err));
+    expect(isExportAbortError(createExportAbortError())).toBe(true);
   });
 });

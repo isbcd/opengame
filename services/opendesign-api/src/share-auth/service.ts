@@ -50,6 +50,8 @@ export interface ShareAuthDevUser {
 export interface ShareAuthConfig {
   shellOrigin: string;
   authorKeySecret: string;
+  /** Number of trusted reverse proxies between the browser and opendesign-api on SHARE_PUBLIC_ORIGIN. */
+  trustProxyHops?: number;
   oidc?: ShareAuthOidcConfig;
   /** Strictly non-production local testing sign-in bypass. */
   devLoginUser?: ShareAuthDevUser;
@@ -155,14 +157,48 @@ class SlidingWindowRateLimiter {
   }
 }
 
-export function extractClientIp(headers: IncomingHttpHeaders, remoteAddress?: string): string {
-  const xff = headers['x-forwarded-for'];
-  const raw = Array.isArray(xff) ? xff[0] : xff;
-  if (raw) {
-    const first = raw.split(',')[0]?.trim();
-    if (first) return first.slice(0, 128);
+function normalizeRemoteAddress(remoteAddress?: string): string {
+  const trimmed = (remoteAddress || '').trim();
+  if (!trimmed) return 'unknown';
+  return (trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed).slice(0, 128);
+}
+
+export function parseTrustProxyHops(raw: string | undefined, envName: string): number | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`${envName} must be an integer between 0 and 10`);
   }
-  return (remoteAddress || 'unknown').slice(0, 128);
+  const value = Number.parseInt(trimmed, 10);
+  if (!Number.isInteger(value) || value < 0 || value > 10) {
+    throw new Error(`${envName} must be an integer between 0 and 10`);
+  }
+  return value;
+}
+
+/**
+ * Resolves the real client IP by stripping `trustedProxyHops` trusted proxies
+ * from the right of `[...X-Forwarded-For, socket.remoteAddress]`.
+ * Prevents forged leftmost `X-Forwarded-For` prefixes from spoofing rate limits.
+ */
+export function extractClientIp(
+  headers: IncomingHttpHeaders,
+  remoteAddress?: string,
+  trustedProxyHops = 0,
+): string {
+  const remoteIp = normalizeRemoteAddress(remoteAddress);
+  const hops = Number.isInteger(trustedProxyHops) && trustedProxyHops > 0 ? trustedProxyHops : 0;
+  if (hops === 0) return remoteIp;
+  const xff = headers['x-forwarded-for'];
+  const raw = Array.isArray(xff) ? xff.join(',') : (xff ?? '');
+  const entries = raw
+    .split(',')
+    .map(part => part.trim())
+    .filter(Boolean);
+  if (entries.length === 0) return remoteIp;
+  const chain = [...entries, remoteIp];
+  const clientIndex = Math.max(0, chain.length - 1 - hops);
+  return (chain[clientIndex] || remoteIp).slice(0, 128);
 }
 
 function appendAuthError(returnTo: string, reason: ShareAuthFailure, shellOrigin: string): string {
@@ -226,9 +262,15 @@ export function resolveShareAuthConfigFromEnv(
     throw new Error('SHARE_AUTHOR_KEY_SECRET (or SESSION_SECRET) is required when SHARE_PUBLIC_ORIGIN is configured');
   }
 
+  const trustProxyHops =
+    parseTrustProxyHops(env.SHARE_TRUST_PROXY_HOPS, 'SHARE_TRUST_PROXY_HOPS') ??
+    parseTrustProxyHops(env.TRUST_PROXY_HOPS, 'TRUST_PROXY_HOPS') ??
+    0;
+
   return {
     shellOrigin,
     authorKeySecret: secretCandidate,
+    trustProxyHops,
     ...(oidc && { oidc }),
     ...(devLoginUser && { devLoginUser }),
   };
@@ -429,7 +471,10 @@ export function createShareAuthService(deps: {
     transactionMaxAgeSeconds: Math.floor(SHARE_AUTH_TRANSACTION_TTL_MS / 1000),
 
     throttle(headers, remoteAddress) {
-      return limiter.retryAfterSeconds(extractClientIp(headers, remoteAddress), now().getTime());
+      return limiter.retryAfterSeconds(
+        extractClientIp(headers, remoteAddress, config.trustProxyHops ?? 0),
+        now().getTime(),
+      );
     },
 
     authorKeyForAppUser(appUserId) {

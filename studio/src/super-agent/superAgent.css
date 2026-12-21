@@ -13804,7 +13804,10 @@
 }
 
 .om-sa-home .om-sa-composer-placeholder {
-  color: var(--motion-dim);
+  color: light-dark(
+    var(--motion-placeholder),
+    color-mix(in srgb, var(--motion-neutral-n7) 75%, var(--motion-neutral-n8))
+  );
 }
 
 .om-sa-composer-placeholder:has(.om-sa-example-text) {
