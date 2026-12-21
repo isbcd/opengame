@@ -2527,12 +2527,6 @@ it.each([
     expect(hero()).toBe(heroVisible);
     // Only Create home may show the campaign modal. Explore keeps its hero and banner.
     expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
-    await act(async () => {
-      history.pushState(null, '', '/agent');
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    });
-    await waitForMount(() => document.querySelector('[data-testid="magi2-launch-modal"]'), 'Create campaign modal');
-
     // Workspaces with an expanded desktop sidebar hide HomeTopNav and keep the banner at the very top of the app shell.
     await click('Motion Studio');
     expect(container.querySelector('.om-home-topnav')).toBeNull();
@@ -2541,7 +2535,8 @@ it.each([
     expect(banner()!.previousElementSibling).toBeNull();
     expect(banner()!.nextElementSibling?.classList.contains('om-app-shell-body')).toBe(true);
 
-    // Entering an active Super Agent conversation keeps the banner at the very top of the app shell.
+    await openNewTaskFromSidebar();
+    await waitForMount(() => document.querySelector('[data-testid="magi2-launch-modal"]'), 'Create campaign modal');
     await act(async () => {
       history.pushState(null, '', '/agent/review-chat');
       window.dispatchEvent(new PopStateEvent('popstate'));
