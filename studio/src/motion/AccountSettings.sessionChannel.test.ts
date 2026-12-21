@@ -33,6 +33,13 @@ const signedIn = { authenticated: true, user: { id: 'u1', email: 'a@example.test
 const summaryReads = () => hooks.request.mock.calls.filter(([route]) => String(route).startsWith('settings/account') || String(route).startsWith('account/summary')).length;
 const settle = () => new Promise(resolve => setTimeout(resolve, 30));
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+
 it('re-reads the account summary when the OpenDesign site announces a session change', async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setCachedCloudDisklessMode(true);
@@ -53,16 +60,102 @@ it('re-reads the account summary when the OpenDesign site announces a session ch
     expect(before).toBeGreaterThan(0);
     expect(states.at(-1)).toBe('signed-in');
 
-    hooks.request.mockRejectedValue(Object.assign(new Error('Unauthorized'), { status: 401 }));
+    hooks.request.mockRejectedValue(new Error('Network failure'));
     await act(async () => {
       site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
       await settle();
     });
     expect(summaryReads()).toBeGreaterThan(before);
-    expect(states.at(-1)).toBe('signed-out');
+    expect(states.at(-1)).toBeUndefined();
+
+    const afterRejectedReread = summaryReads();
+    hooks.request.mockResolvedValue(signedIn);
+    await act(async () => {
+      site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'login' });
+      await settle();
+    });
+    expect(summaryReads()).toBeGreaterThan(afterRejectedReread);
+
+    const beforeSecondLogout = summaryReads();
+    await act(async () => {
+      site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+      await settle();
+    });
+    expect(summaryReads()).toBeGreaterThan(beforeSecondLogout);
+
+    hooks.request.mockResolvedValue(signedIn);
+    await act(async () => {
+      site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'login' });
+      await settle();
+    });
+    const beforePairedLogout = summaryReads();
+    const auth = new BroadcastChannel('od-auth-session');
+    await act(async () => {
+      site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+      auth.postMessage({ type: 'signed_out', confirmedAtMs: 123 });
+      await settle();
+    });
+    expect(summaryReads()).toBe(beforePairedLogout + 1);
+    auth.close();
   } finally {
     site.close();
     act(() => root.unmount());
     container.remove();
+  }
+});
+
+
+it('holds refreshes pending across repeated logouts and rejects late sign-in', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  setCachedCloudDisklessMode(true);
+  setPrivateSwrIdentity(null);
+  const refreshes = [deferred<typeof signedIn>(), deferred<typeof signedIn>(), deferred<typeof signedIn>()];
+  hooks.request.mockReset();
+  hooks.request.mockImplementation(() => refreshes.shift()?.promise ?? Promise.resolve(signedIn));
+  const states: Array<string | undefined> = [];
+  const Consumer = () => { states.push(useAccountSummary().account?.state); return null; };
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container); const site = new BroadcastChannel(OD_SESSION_CHANNEL_NAME);
+  try {
+    hooks.request.mockImplementationOnce(() => Promise.resolve(signedIn));
+    await act(async () => { root.render(createElement(Consumer)); await settle(); });
+    const before = summaryReads();
+    await act(async () => { site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' }); await settle(); });
+    expect(summaryReads()).toBe(before + 1);
+    await act(async () => { site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'login' }); await settle(); });
+    expect(summaryReads()).toBe(before + 2);
+    await act(async () => { site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' }); await settle(); });
+    expect(summaryReads()).toBe(before + 3);
+    refreshes[0]?.resolve({ authenticated: false }); refreshes[2]?.resolve({ authenticated: false }); refreshes[1]?.resolve(signedIn);
+    await act(async () => { await settle(); });
+    expect(states.at(-1)).toBeUndefined();
+  } finally { site.close(); act(() => root.unmount()); container.remove(); }
+});
+
+it('does not dedupe two same-channel logouts while the first refresh is pending', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  setCachedCloudDisklessMode(true); setPrivateSwrIdentity(null); hooks.request.mockReset();
+  const pending = [deferred<typeof signedIn>(), deferred<typeof signedIn>()];
+  hooks.request.mockImplementationOnce(() => Promise.resolve(signedIn)).mockImplementation(() => pending.shift()!.promise);
+  const Consumer = () => { useAccountSummary(); return null; }; const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container); const site = new BroadcastChannel(OD_SESSION_CHANNEL_NAME);
+  try { await act(async () => { root.render(createElement(Consumer)); await settle(); }); const before = summaryReads();
+    await act(async () => { site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' }); await settle(); });
+    await act(async () => { site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' }); await settle(); });
+    expect(summaryReads()).toBe(before + 2);
+  } finally { site.close(); act(() => root.unmount()); container.remove(); }
+});
+
+it('dedupes either channel order while the refresh is pending', async () => {
+  for (const reverse of [false, true]) {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; setCachedCloudDisklessMode(true); setPrivateSwrIdentity(null); hooks.request.mockReset();
+    const pending = deferred<typeof signedIn>(); hooks.request.mockImplementationOnce(() => Promise.resolve(signedIn)).mockImplementation(() => pending.promise);
+    const Consumer = () => { useAccountSummary(); return null; }; const container = document.createElement('div'); document.body.append(container); const root = createRoot(container);
+    const site = new BroadcastChannel(OD_SESSION_CHANNEL_NAME); const auth = new BroadcastChannel('od-auth-session');
+    try { await act(async () => { root.render(createElement(Consumer)); await settle(); }); const before = summaryReads();
+      await act(async () => { if (reverse) auth.postMessage({ type: 'signed_out', confirmedAtMs: 1 }); else site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' }); await settle(); });
+      await act(async () => { if (reverse) site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' }); else auth.postMessage({ type: 'signed_out', confirmedAtMs: 1 }); await settle(); });
+      expect(summaryReads()).toBe(before + 1); pending.resolve(signedIn);
+    } finally { site.close(); auth.close(); act(() => root.unmount()); container.remove(); }
   }
 });

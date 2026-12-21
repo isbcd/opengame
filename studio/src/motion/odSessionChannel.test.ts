@@ -3,16 +3,71 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetPublicBaseCache } from '../../../shared/public-base';
 import { safeLocalStorage } from '../utils/safeStorage';
 import {
+  OD_AUTH_SESSION_CHANNEL_NAME,
   OD_SESSION_CHANNEL_NAME,
   announceOdSessionChange,
+  isAmrAuthSessionMessage,
   isOdSessionChangedMessage,
   noteOdSessionAccount,
   resetOdSessionChannelForTest,
   signOutMergedSiteAmrSession,
   signOutMergedSiteAmrSessionBeforeNavigation,
+  subscribeAmrAuthSessionChanges,
+  subscribeMergedSessionChanges,
   subscribeOdSessionChanges,
   type OdSessionChangedMessage,
 } from './odSessionChannel';
+
+type FakeMessageListener = (event: MessageEvent) => void;
+const fakeChannels = new Map<string, Set<FakeBroadcastChannel>>();
+class FakeBroadcastChannel {
+  onmessage: FakeMessageListener | null = null;
+  private readonly listeners = new Set<EventListenerOrEventListenerObject>();
+  private closed = false;
+
+  constructor(private readonly name: string) {
+    let peers = fakeChannels.get(name);
+    if (!peers) {
+      peers = new Set();
+      fakeChannels.set(name, peers);
+    }
+    peers.add(this);
+  }
+
+  postMessage(data: unknown): void {
+    if (this.closed) throw new DOMException('Channel is closed', 'InvalidStateError');
+    for (const peer of fakeChannels.get(this.name) ?? []) {
+      if (peer === this || peer.closed) continue;
+      queueMicrotask(() => peer.dispatch(data));
+    }
+  }
+
+  addEventListener(type: string, listener: EventListenerOrEventListenerObject): void {
+    if (type !== 'message') return;
+    this.listeners.add(listener);
+  }
+
+  removeEventListener(type: string, listener: EventListenerOrEventListenerObject): void {
+    if (type !== 'message') return;
+    this.listeners.delete(listener);
+  }
+
+  close(): void {
+    this.closed = true;
+    fakeChannels.get(this.name)?.delete(this);
+  }
+
+  private dispatch(data: unknown): void {
+    const event = { data } as MessageEvent;
+    this.onmessage?.(event);
+    for (const listener of this.listeners) {
+      if (typeof listener === 'function') listener(event);
+      else listener.handleEvent(event);
+    }
+  }
+}
+
+const nativeBroadcastChannel = globalThis.BroadcastChannel;
 
 function useMergedSite(): void {
   const meta = document.createElement('meta');
@@ -42,7 +97,7 @@ function useAmrMergedSite(enabled = true): void {
 
 function amrChannel() {
   const received: unknown[] = [];
-  const page = new BroadcastChannel('od-auth-session');
+  const page = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
   page.onmessage = event => { received.push(event.data); };
   return { received, page };
 }
@@ -58,12 +113,15 @@ function otherPage() {
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 
 beforeEach(() => {
+  Object.defineProperty(globalThis, 'BroadcastChannel', { configurable: true, writable: true, value: FakeBroadcastChannel });
   resetOdSessionChannelForTest();
   safeLocalStorage()?.clear();
 });
 
 afterEach(() => {
   resetOdSessionChannelForTest();
+  fakeChannels.clear();
+  Object.defineProperty(globalThis, 'BroadcastChannel', { configurable: true, writable: true, value: nativeBroadcastChannel });
   document.head.querySelectorAll('meta[name="od-public-base"], meta[name="openmotion-auth"]').forEach(meta => meta.remove());
   resetPublicBaseCache();
 });
@@ -150,6 +208,148 @@ it('treats the next account after a sign-out on the OpenDesign site as a sign-in
   noteOdSessionAccount('user-a');
   await settle();
   expect(received.map(message => (message as OdSessionChangedMessage).reason)).toEqual(['login', 'login']);
+  unsubscribe();
+  page.close();
+});
+
+it('re-reads once and clears the last account after a console signed_out notice', async () => {
+  useAmrMergedSite();
+  safeLocalStorage()?.setItem('od.session.lastAccount.v1', 'user-a');
+  const changes = vi.fn();
+  let isSignedOut = false;
+  const unsubscribe = subscribeMergedSessionChanges(changes, { isSignedOut: () => isSignedOut });
+  const { page } = amrChannel();
+  page.postMessage({ type: 'signed_out', confirmedAtMs: 123 });
+  await settle();
+  expect(changes).toHaveBeenCalledOnce();
+  expect(safeLocalStorage()?.getItem('od.session.lastAccount.v1')).toBeNull();
+  unsubscribe();
+  page.close();
+});
+
+it('dedupes od:session logout and the matching console signed_out notice', async () => {
+  useAmrMergedSite();
+  const changes = vi.fn();
+  let isSignedOut = false;
+  const unsubscribe = subscribeMergedSessionChanges(changes, { isSignedOut: () => isSignedOut });
+  changes.mockImplementation(() => { isSignedOut = true; });
+  const odPage = otherPage().page;
+  const amrPage = amrChannel().page;
+  odPage.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+  amrPage.postMessage({ type: 'signed_out', confirmedAtMs: 123 });
+  await settle();
+  expect(changes).toHaveBeenCalledOnce();
+  unsubscribe();
+  odPage.close();
+  amrPage.close();
+});
+
+it('applies logout and a quick sign-in as two transitions', async () => {
+  useAmrMergedSite();
+  const changes = vi.fn();
+  const unsubscribe = subscribeMergedSessionChanges(changes);
+  const page = otherPage().page;
+  page.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+  await settle();
+  safeLocalStorage()?.setItem('od.session.lastAccount.v1', 'user-a');
+  page.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'login' });
+  await settle();
+  expect(changes).toHaveBeenCalledTimes(2);
+  unsubscribe();
+  page.close();
+});
+
+it('re-reads after logout, console re-login, and a second logout', async () => {
+  useAmrMergedSite();
+  let isSignedOut = false;
+  const changes = vi.fn(() => { isSignedOut = true; });
+  const unsubscribe = subscribeMergedSessionChanges(changes, { isSignedOut: () => isSignedOut });
+  const odPage = otherPage().page;
+  const amrPage = amrChannel().page;
+  odPage.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+  await settle();
+  expect(changes).toHaveBeenCalledOnce();
+  isSignedOut = false;
+  amrPage.postMessage({ type: 'signed_out', confirmedAtMs: 456 });
+  await settle();
+  expect(changes).toHaveBeenCalledTimes(2);
+  unsubscribe();
+  odPage.close();
+  amrPage.close();
+});
+
+it('re-reads for every changed notice', async () => {
+  useAmrMergedSite();
+  const changes = vi.fn();
+  const unsubscribe = subscribeMergedSessionChanges(changes);
+  const page = amrChannel().page;
+  page.postMessage('changed');
+  page.postMessage('changed');
+  await settle();
+  expect(changes).toHaveBeenCalledTimes(2);
+  unsubscribe();
+  page.close();
+});
+
+it('announces a same-account re-login after a console sign-out clears the account key', async () => {
+  useAmrMergedSite();
+  safeLocalStorage()?.setItem('od.session.lastAccount.v1', 'user-a');
+  const unsubscribe = subscribeMergedSessionChanges(() => {});
+  const { page: consolePage } = amrChannel();
+  const { received, page: other } = otherPage();
+  consolePage.postMessage({ type: 'signed_out', confirmedAtMs: 123 });
+  await settle();
+  expect(safeLocalStorage()?.getItem('od.session.lastAccount.v1')).toBeNull();
+  noteOdSessionAccount('user-a');
+  await settle();
+  expect(received).toEqual([{ type: 'od-session-changed', source: 'studio', reason: 'login' }]);
+  unsubscribe();
+  consolePage.close();
+  other.close();
+});
+
+it('does not handle a broadcast from the signing tab itself', async () => {
+  useAmrMergedSite();
+  const changes = vi.fn();
+  const unsubscribe = subscribeMergedSessionChanges(changes);
+  announceOdSessionChange('logout');
+  await settle();
+  expect(changes).not.toHaveBeenCalled();
+  unsubscribe();
+});
+
+it('ignores signing_out-only and malformed console notices', async () => {
+  useAmrMergedSite();
+  const notices: unknown[] = [];
+  const unsubscribe = subscribeAmrAuthSessionChanges(message => notices.push(message));
+  const { page } = amrChannel();
+  for (const message of [
+    { type: 'signing_out' },
+    { type: 'signed_out' },
+    { type: 'signed_out', confirmedAtMs: '123' },
+    { type: 'signed_out', confirmedAtMs: Number.NaN },
+    { type: 'signed_out', confirmedAtMs: 123, extra: true },
+    { type: 'other', confirmedAtMs: 123 },
+    null,
+    'changed with extra text',
+  ]) page.postMessage(message);
+  await settle();
+  expect(notices).toEqual([]);
+  expect(isAmrAuthSessionMessage({ type: 'signed_out', confirmedAtMs: 123 })).toBe(true);
+  expect(isAmrAuthSessionMessage({ type: 'signing_out' })).toBe(true);
+  expect(isAmrAuthSessionMessage({ type: 'signed_out', confirmedAtMs: Number.NaN })).toBe(false);
+  unsubscribe();
+  page.close();
+});
+
+it('does nothing when the merged-site AMR flag is off', async () => {
+  useAmrMergedSite(false);
+  const changes = vi.fn();
+  const unsubscribe = subscribeMergedSessionChanges(changes);
+  const page = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
+  page.postMessage({ type: 'signed_out', confirmedAtMs: 123 });
+  await settle();
+  expect(changes).not.toHaveBeenCalled();
   unsubscribe();
   page.close();
 });
