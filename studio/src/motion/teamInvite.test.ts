@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CloudAccountSummary } from './cloudAccountTypes';
 import {
   TEAM_INVITE_COOLDOWN_KEYS,
+  buildTeamConsoleUrl,
   buildTeamInviteUrl,
   canInviteToWorkspace,
   dismissInvitePrompt,
@@ -34,7 +35,10 @@ describe('teamInvite helpers', () => {
     vi.restoreAllMocks();
   });
 
-  it('builds the AMR /team invite URL with workspaceId, invite=auto, and workspaceScope=invite', () => {
+  it('builds the AMR /team URLs for both members management and invite intents', () => {
+    expect(buildTeamConsoleUrl(makeAccount(), 'members')).toBe(
+      'https://account.opendesign.ai/team?workspaceId=ext-ws-1',
+    );
     expect(buildTeamInviteUrl(makeAccount())).toBe(
       'https://account.opendesign.ai/team?workspaceId=ext-ws-1&invite=auto&workspaceScope=invite',
     );

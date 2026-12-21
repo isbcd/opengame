@@ -15,7 +15,7 @@ import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
 import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
 import { signOutHostedAccount, useAccountSummary } from './AccountSettings';
-import { buildTeamInviteUrl } from './teamInvite';
+import { buildTeamConsoleUrl } from './teamInvite';
 import { startDirectAccountSignIn } from './directSignIn';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
@@ -149,11 +149,17 @@ export function ApplicationAccountMenu({
       // Keep menu resilient on transient network errors.
     }
   };
-  const openInviteMembers = () => {
-    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'open_external', nav_target: 'external', option_value: 'invite_teammates' });
-    const inviteHref = buildTeamInviteUrl(account);
-    if (inviteHref) {
-      window.open(inviteHref, '_blank', 'noopener,noreferrer');
+  const openTeamConsole = (intent: 'members' | 'invite') => {
+    trackV2ElementClicked({
+      ...v2RouteFields,
+      area: 'user_menu',
+      element: 'open_external',
+      nav_target: 'external',
+      option_value: intent === 'members' ? 'manage_members' : 'invite_teammates',
+    });
+    const href = buildTeamConsoleUrl(account, intent);
+    if (href) {
+      window.open(href, '_blank', 'noopener,noreferrer');
       return;
     }
     openSettings('account');
@@ -222,12 +228,22 @@ export function ApplicationAccountMenu({
             </MenuSubmenu>
           )}
           {canInviteMembers && (
-            <MenuItem onClick={openInviteMembers}>
-              <span className="om-menu-label">
-                <RemixIcon name="user-add-line" size={16} />
-                {isZh ? '添加成员' : 'Invite members'}
-              </span>
-            </MenuItem>
+            <>
+              <MenuItem onClick={() => openTeamConsole('members')}>
+                <span className="om-menu-label">
+                  <RemixIcon name="group-line" size={16} />
+                  {isZh ? '成员管理' : 'Members'}
+                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+                </span>
+              </MenuItem>
+              <MenuItem onClick={() => openTeamConsole('invite')}>
+                <span className="om-menu-label">
+                  <RemixIcon name="user-add-line" size={16} />
+                  {isZh ? '添加成员' : 'Invite members'}
+                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+                </span>
+              </MenuItem>
+            </>
           )}
         </>
       )}

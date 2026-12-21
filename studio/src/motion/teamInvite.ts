@@ -27,7 +27,12 @@ export function shouldShowSoloTeamInvitePrompt(account: CloudAccountSummary | nu
   return true;
 }
 
-export function buildTeamInviteUrl(account: CloudAccountSummary | null | undefined): string | null {
+export type TeamConsoleIntent = 'members' | 'invite';
+
+export function buildTeamConsoleUrl(
+  account: CloudAccountSummary | null | undefined,
+  intent: TeamConsoleIntent = 'invite',
+): string | null {
   const rawBase = account?.consoleUrl?.trim();
   if (!rawBase) return null;
   const externalWsId = account?.activeWorkspace?.externalWorkspaceId?.trim();
@@ -35,18 +40,25 @@ export function buildTeamInviteUrl(account: CloudAccountSummary | null | undefin
     const url = new URL(rawBase);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
     url.pathname = url.pathname.replace(/\/(?:settings|team)\/?$/, '').replace(/\/?$/, '/team');
-    url.search = externalWsId
-      ? new URLSearchParams({
-          workspaceId: externalWsId,
-          invite: 'auto',
-          workspaceScope: 'invite',
-        }).toString()
-      : '';
+    if (externalWsId) {
+      const params = new URLSearchParams({ workspaceId: externalWsId });
+      if (intent === 'invite') {
+        params.set('invite', 'auto');
+        params.set('workspaceScope', 'invite');
+      }
+      url.search = params.toString();
+    } else {
+      url.search = '';
+    }
     url.hash = '';
     return url.href;
   } catch {
     return null;
   }
+}
+
+export function buildTeamInviteUrl(account: CloudAccountSummary | null | undefined): string | null {
+  return buildTeamConsoleUrl(account, 'invite');
 }
 
 export function isInvitePromptDismissed(storageKey: string): boolean {
