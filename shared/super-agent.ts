@@ -1015,8 +1015,8 @@ export type SuperAgentRemoteState = {
   modelSwitch?: SuperAgentPilotModelSwitch;
   /** The last session event shown in the conversation; the next turn reads events after it. */
   cursor?: { sessionId: string; value: string };
-  /** Optional candidate Prism Skills package version pinned for non-production evaluation runs. */
-  evalSkillsVersion?: string;
+  /** Optional candidate Prism Skills version or explicit evalMode (gated by `APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE`). */
+  evalSkillsVersion?: string; evalMode?: boolean;
   /** The Shelf project holding conversation outputs without a writable project (OPEND-6755). */
   outputsShelfProjectId?: string;
   /** Pre-turn `_outputs` Shelf revision carried across interrupted workflow turns until writeback settles. */

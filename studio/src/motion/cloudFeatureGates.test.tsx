@@ -259,7 +259,7 @@ describe('Cloud Phase 1 feature gates', () => {
     const header = container.querySelector('.om-home-topnav')!;
     const headerButtons = [...header.querySelectorAll('button')].map(el => el.getAttribute('aria-label') || el.querySelector('.om-app-sidebar-item-label')?.textContent || el.textContent?.trim());
     expect(headerButtons).toContain('Explore');
-    expect(headerButtons).toContain('OpenAds');
+    expect(headerButtons).toContain('Marketing Studio');
     expect(headerButtons).toContain('Image');
     expect(headerButtons).toContain('Video');
     expect(headerButtons).toContain('MCP');
@@ -487,7 +487,7 @@ describe('Cloud Phase 1 feature gates', () => {
     await act(() => vi.dynamicImportSettled());
 
     expect(location.pathname).toBe('/studios/ads');
-    expect(container.querySelector('.om-fr-closing')).not.toBeNull();
+    expect(container.querySelector('[data-scenario-hub]')).not.toBeNull();
     expect(calledUrls().some(u => u.includes('/scenarios'))).toBe(false);
   });
 
