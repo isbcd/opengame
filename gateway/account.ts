@@ -298,7 +298,7 @@ const requestMessages: Record<string, string> = {
   quota_exceeded: `You have used up your OpenDesign plan quota. Top up or upgrade at ${MCP_BALANCE_LOW_UPGRADE_URL}, then try again.`,
   tier_limit_exceeded: 'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
   video_concurrency_limit_exceeded: 'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
-  provider_concurrency_exceeded: 'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
+  provider_concurrency_exceeded: 'The model provider is temporarily at capacity. Wait a moment, then try again.',
   upstream_rate_limited: 'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
   rate_limit_exceeded: 'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
   provider_error: 'The model provider could not complete this request. Try again later or choose another model.',
