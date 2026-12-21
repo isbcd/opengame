@@ -46,7 +46,7 @@ it.each([null, '/studio', '/studio/_api/site'])('downloads the archive with API 
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Actions for First film"]')!.click());
     await act(async () => menuItem('Export project').click());
     await act(async () => button('Download').click());
-    const expected = apiPrefix ? location.origin + apiPrefix + '/motion-api/project-archives/archive/file' : downloadUrl;
+    const expected = apiPrefix ? location.origin + apiPrefix + new URL(downloadUrl).pathname : downloadUrl;
     expect(links).toEqual([expected, expected]);
   } finally {
     document.querySelector('meta[name="od-public-base"]')?.remove();
