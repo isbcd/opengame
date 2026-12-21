@@ -78,6 +78,20 @@ it('dispatches signed-in Studio requests to the same Cloud Bridge routes as the 
   }
   await checkRoute('/cloud-api/settings/agents', 401);
 
+  const write = await studioHttpRequest(port, '/studio/cloud-api/super-agent/chats', 'POST', {
+    'x-forwarded-host': gateway,
+    'x-od-public-origin': MERGED_ORIGIN,
+    origin: MERGED_ORIGIN,
+    referer: MERGED_ORIGIN + '/studio/explore?tab=recent',
+    cookie: SESSION_COOKIE_NAME + '=' + session.token,
+    'content-type': 'application/json',
+  }, '{}');
+  assert.equal(write.status, 200, write.body);
+  assert.ok(JSON.parse(write.body).conversation.id);
+  const forwarded = handle.mock.calls.at(-1)!.arguments[0].headers;
+  assert.equal(forwarded.origin, PUBLIC_ORIGIN);
+  assert.equal(forwarded.referer, PUBLIC_ORIGIN + '/explore?tab=recent');
+
   // Stop at the bridge boundary for persistence-backed routes and verify the original body stream.
   handle.mock.mockImplementation(async (req, res) => {
     res.end(await text(req));
