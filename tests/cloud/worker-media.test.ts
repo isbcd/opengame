@@ -3340,7 +3340,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
           S3_PRESIGN_PUT_TTL_SEC: 900,
           ALLOW_DOH_FAKEIP_FALLBACK: false,
         },
-        libraryQuota: { gateUpload: async (_auth, uploadId) => { quotaGates.push(uploadId); } } as never,
+        libraryQuota: { gateUpload: async (_auth: unknown, uploadId: string) => { quotaGates.push(uploadId); } } as never,
         urlValidation: {
           resolveDns: true,
           dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],

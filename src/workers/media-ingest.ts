@@ -30,7 +30,7 @@ import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
 import { exportArchiveGeneration } from '../services/export-archive.ts';
 import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
-import { refreshLibraryCopyReservation, settleLibraryCopyReservation } from '../services/library-quota-ledger.ts';
+import { lockWorkspaceLibraryQuota, refreshLibraryCopyReservation, settleLibraryCopyReservation } from '../services/library-quota-ledger.ts';
 import { syncPrismGameTemplatesToS3, type SyncPrismGameS3Deps } from '../services/prism-game-s3-sync.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
 import {
@@ -465,7 +465,7 @@ export interface MediaIngestDeps {
   readonly allowDohFakeIpFallback?: boolean;
   /** False while BullMQ still has retries left for this job; transient failures keep the job queued instead of failed. */
   readonly isFinalAttempt?: boolean;
-  readonly libraryQuotaReservationTtlSec?: number;
+  readonly libraryQuotaReservationTtlSec?: number; readonly libraryQuotaHardBlockEnabled?: boolean;
   readonly tmpBaseDir?: string;
   readonly probeMedia?: (filePath: string) => Promise<ProbedMediaInfo>;
   readonly fetchPublicUrlToFile?: (
@@ -3954,8 +3954,8 @@ export async function handleLibraryCopyJob(
     // A failed transaction keeps the file: the retry writes the same version and records it. Removing it first would
     // let Shelf replay the original write for the retry's identical request, recording a file no longer current.
     const outcome = await deps.db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`library-copy:${payload.workspaceId}:${payload.sha256}`}, 0))`);
-      const refreshed = await refreshLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, streamed.bytes, deps.libraryQuotaReservationTtlSec); if (!refreshed) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 });
+      await lockWorkspaceLibraryQuota(tx, payload.workspaceId);
+      const refreshed = await refreshLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, streamed.bytes, deps.libraryQuotaReservationTtlSec); if (!refreshed && deps.libraryQuotaHardBlockEnabled) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 });
       const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256);
       if (same) { await settleLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'reused' as const, ...same }; }
       await insertLibraryVersion(tx, {
