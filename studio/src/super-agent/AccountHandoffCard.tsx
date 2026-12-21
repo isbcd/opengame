@@ -59,7 +59,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   const v2TemplateIds = templateTrackingIds(activeTpl);
   const {
     state, alreadySignedIn, signedInForPlans, entryId, hookId, beginAttempt, start, retry, cancel, refresh, openPlans,
-  } = useAccountHandoff(card, onResume, handoffKey, explicitTemplateContext);
+  } = useAccountHandoff(card, onResume, handoffKey, explicitTemplateContext, resolvedStudio);
   const publish = card.kind === 'web_publish_sign_in';
   const signIn = card.kind === 'sign_in' || publish;
   // Exposure / click tracking matches the commercialization gate cards (#24): same hook ids, page and campaign.

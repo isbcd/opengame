@@ -50,6 +50,16 @@ export function pickMediaAttributionFields(source: MediaStudioAttributionFields)
   };
 }
 
+export function pickMediaContextArgs(args: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...(args.projectId !== undefined ? { projectId: args.projectId } : {}),
+    ...(args.studioId !== undefined ? { studioId: args.studioId } : {}),
+    ...(args.gameId !== undefined ? { gameId: args.gameId } : {}),
+    ...(args.templateId !== undefined ? { templateId: args.templateId } : {}),
+    ...(args.hubId !== undefined ? { hubId: args.hubId } : {}),
+  };
+}
+
 export function resolveMediaStudioContext(
   store: WorkspaceStore,
   args: Record<string, unknown> = {},

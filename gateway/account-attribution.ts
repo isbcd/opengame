@@ -7,7 +7,6 @@ import {
   type MonetizationModality,
 } from '../shared/product-identity.ts';
 import { toPlacementContext } from '../shared/template-attribution.ts';
-import { slug } from '../tracking/core.ts';
 import {
   entitlementHookIds,
   providerSetupEntries,
@@ -61,10 +60,7 @@ export const validEntryId = (value: unknown): string | undefined =>
   typeof value === 'string' && uuidPattern.test(value) ? value : undefined;
 
 export const validStudioId = (value: unknown): string | undefined =>
-  typeof value === 'string' && slug.test(value) ? value : undefined;
-
-const validPlacementStudioId = (value: unknown): string | undefined =>
-  typeof value === 'string' && placementStudioId.test(value) ? value : undefined;
+  typeof value === 'string' && value.length <= 64 && placementStudioId.test(value) ? value : undefined;
 
 export const validModality = (value: unknown): MonetizationModality | undefined =>
   typeof value === 'string' && (['image', 'video', 'audio', 'all'] as const).includes(value as MonetizationModality)
@@ -118,7 +114,7 @@ export function pickAccountAttribution(raw: unknown): {
  */
 export function consoleAttributionParams(entryId: string, attribution?: AccountAttribution): Record<string, string> {
   const hookId = validHookId(attribution?.hookId) ?? 'settings_subscription';
-  const studioId = validPlacementStudioId(attribution?.studioId) ?? 'settings';
+  const studioId = validStudioId(attribution?.studioId) ?? 'settings';
   const modality = validModality(attribution?.modality) ?? 'all';
   const billing = validBillingMode(attribution?.billing) ?? 'plan';
   const gameId = validEntityId(attribution?.gameId);

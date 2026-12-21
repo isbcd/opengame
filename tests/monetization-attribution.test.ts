@@ -898,3 +898,36 @@ test('local /api/settings/account/login and subscription routes forward hubId, s
     await gateway.close();
   }
 }));
+
+test('OpenDesignAccount login accepts underscore studioId (super_agent) for AMR placement and emits schema-valid sign-in telemetry', t => fixture(async store => {
+  await chmod(accountFixtureBinary, 0o755);
+  const { spawn } = await import('node:child_process');
+  let spawnedEnv: NodeJS.ProcessEnv | undefined;
+  const records: Array<Record<string, unknown>> = [];
+  const entryId = randomUUID();
+  const account = new OpenDesignAccount(store.directory, {
+    binary: accountFixtureBinary,
+    track: record => records.push(record),
+    spawn: ((command, args, options) => {
+      spawnedEnv = options?.env;
+      return spawn(command, args, options);
+    }) as typeof spawn,
+  });
+  t.after(() => account.close());
+
+  await account.login({
+    hookId: 'studio_generate',
+    entryId,
+    studioId: 'super_agent',
+    modality: 'all',
+  });
+  await pollUntil(() => account.summary(), summary => Boolean(summary.authorizationUrl));
+  await mkdir(account.home, { recursive: true });
+  await writeFile(path.join(account.home, 'authorize'), 'yes');
+  await pollUntil(() => account.summary(), summary => summary.state === 'signed-in');
+
+  assert.equal(spawnedEnv?.OPEN_DESIGN_AMR_PLACEMENT_ID, 'gui__studio__super_agent__all');
+  assert.equal(records.length, 1);
+  assert.equal(records[0].studio_id, 'super-agent');
+  assert.equal(validProperties(omEvents, 'account_sign_in_result', records[0]), true, JSON.stringify(records[0]));
+}));

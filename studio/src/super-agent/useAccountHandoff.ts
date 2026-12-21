@@ -44,6 +44,7 @@ export function useAccountHandoff(
   onResume?: AccountHandoffResume,
   handoffKey = card.id,
   templateContext?: ActiveTemplateIds,
+  studioId = 'game',
 ) {
   const cloud = useCloudWebMode();
   const lifetime = useAccountLifetime(resetAccountHandoffSessions);
@@ -75,6 +76,8 @@ export function useAccountHandoff(
   resume.current = onResume;
   const templateContextRef = useRef(templateContext);
   templateContextRef.current = templateContext;
+  const studioIdRef = useRef(studioId);
+  studioIdRef.current = studioId;
   const polling = useRef<object | null>(null);
   const cancellation = useRef<Promise<unknown> | null>(null);
 
@@ -120,7 +123,7 @@ export function useAccountHandoff(
           entryId: entryId.current,
           returnTo: currentReturnToPath(),
           attribution: {
-            studioId: 'game',
+            studioId: studioIdRef.current,
             ...(resolvedTpl?.gameId ? { gameId: resolvedTpl.gameId } : {}),
             ...(resolvedTpl?.templateId ? { templateId: resolvedTpl.templateId } : {}),
             ...(resolvedTpl?.hubId ? { hubId: resolvedTpl.hubId } : {}),
@@ -133,6 +136,7 @@ export function useAccountHandoff(
         summary = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', {
           hookId: hookId.current,
           entryId: entryId.current,
+          studioId: studioIdRef.current,
           ...(resolvedTpl?.gameId ? { gameId: resolvedTpl.gameId } : {}),
           ...(resolvedTpl?.templateId ? { templateId: resolvedTpl.templateId } : {}),
           ...(resolvedTpl?.hubId ? { hubId: resolvedTpl.hubId } : {}),

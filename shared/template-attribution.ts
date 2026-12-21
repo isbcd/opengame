@@ -5,6 +5,15 @@ export const templateEntries = ['website', 'editor'] as const;
 export type TemplateEntry = typeof templateEntries[number];
 export const copyAttemptPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$';
 
+const mediaContextIdSchema = { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' } as const;
+
+export const mediaStudioContextSchemaProperties = {
+  studioId: { enum: ['game', 'motion', 'design', 'assets', 'unknown'] },
+  gameId: mediaContextIdSchema,
+  templateId: mediaContextIdSchema,
+  hubId: mediaContextIdSchema,
+} as const;
+
 export type TemplateAttributionKind = PlacementContextKind;
 
 /**
