@@ -2605,50 +2605,27 @@ it('shows neutral game cover placeholders until the catalog loads', async () => 
 
 const pricingEntry = 'a[data-layout="sidebar"]';
 const pricingDrawer = '.om-app-sidebar-drawer';
-const sidebarPricing = () => document.querySelector<HTMLAnchorElement>(`.om-app-sidebar-upgrade ${pricingEntry}`);
 
 it.each([
-  ['/motion', 'creative_studio', 1280, false],
-  ['/agent/review-chat', 'creative_studio', 1280, false],
-  ['/studios/game', 'skills', 1280, false],
-  ['/studios/game?game=community-omw-castle-valley', 'skills', 700, true],
-] as const)('keeps pricing in the sidebar on %s with source %s at %d px', async (url, trackingPage, width, drawer) => {
+  ['/motion', 1280, false],
+  ['/agent/review-chat', 1280, false],
+  ['/studios/game', 1280, false],
+  ['/studios/game?game=community-omw-castle-valley', 700, true],
+] as const)('omits the sidebar upgrade card on %s at %d px', async (url, width, drawer) => {
   vi.stubGlobal('innerWidth', width);
-  const { trackMotion } = await import('./tracking');
-  const baseFetcher = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((input: string, init?: RequestInit) => {
-    if (String(input).includes('/settings/account/subscription')) return Promise.resolve(Response.json({ opened: true }));
-    return baseFetcher(input, init);
-  });
   history.replaceState(null, '', url);
   await mount();
 
   if (drawer) {
-    expect(document.querySelector(pricingEntry)).toBeNull();
     await click('Open sidebar');
-    expect(sidebarPricing()?.closest(pricingDrawer)).not.toBeNull();
-  } else {
-    expect(sidebarPricing()?.closest('.om-app-sidebar-slot')).not.toBeNull();
+    expect(document.querySelector(pricingDrawer)).not.toBeNull();
   }
-  expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
-  expect(sidebarPricing()?.textContent).toBe('Upgrade Now');
-  expect(sidebarPricing()?.closest('section')?.textContent).toContain('Up to 60% off');
-
-  const link = sidebarPricing()!;
-  link.addEventListener('click', event => event.preventDefault());
-  await act(async () => link.click());
-  expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({
-    page_name: trackingPage, hook_id: 'header_pricing', element: 'open_pricing',
-  }));
+  expect(document.querySelector('.om-app-sidebar-upgrade')).toBeNull();
+  expect(document.querySelectorAll(pricingEntry)).toHaveLength(0);
 
   if (drawer) {
     await click('Collapse sidebar');
     await waitForMount(() => !document.querySelector(pricingDrawer), 'closed sidebar drawer');
-    if (trackingPage === 'explore') await click('Motion Studio');
-    await act(async () => window.dispatchEvent(new Event('focus')));
-    expect(trackMotion).toHaveBeenCalledWith('entitlement_refresh_result', expect.objectContaining({
-      page_name: trackingPage, hook_id: 'header_pricing',
-    }));
   }
 });
 
@@ -2663,16 +2640,17 @@ it('keeps only the sidebar toggle on the left when the creation home sidebar is 
   expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
 });
 
-it('reopens the desktop sidebar to reach pricing from a collapsed Agent conversation', async () => {
+it('reopens the desktop sidebar cleanly from a collapsed Agent conversation without a sidebar upgrade card', async () => {
   history.replaceState(null, '', '/agent/review-chat');
   localStorage.setItem('openmotion.app-sidebar.open', '0');
   await mount();
 
-  expect(sidebarPricing()?.closest('[inert]')).not.toBeNull();
+  expect(container.querySelector('.om-app-sidebar-slot')?.hasAttribute('inert')).toBe(true);
   expect(container.querySelector(`.om-app-collapsed-bar ${pricingEntry}`)).toBeNull();
   await click('Open sidebar');
-  expect(sidebarPricing()?.closest('[inert]')).toBeNull();
-  expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
+  expect(container.querySelector('.om-app-sidebar-slot')?.hasAttribute('inert')).toBe(false);
+  expect(document.querySelector('.om-app-sidebar-upgrade')).toBeNull();
+  expect(document.querySelectorAll(pricingEntry)).toHaveLength(0);
 });
 
 it('opens Game Studio workspace search beside the attachment actions with the keyboard', async () => {

@@ -17,7 +17,6 @@ import { AgentModelPicker } from '../super-agent/AgentModelPicker';
 import { GameBuildWaitStage } from '../super-agent/GameBuildWait';
 import { CreationModelPicker } from './GenerationModelPickers';
 import { PricingEntry } from './PricingEntry';
-import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { trackMotion } from './tracking';
 
 // Only the transports are replaced, to read the payloads.
@@ -135,30 +134,6 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     expect(container.querySelector<HTMLAnchorElement>('a')!.href).toContain(next);
   });
 
-  it('04 sidebar upgrade card', async () => {
-    await render(<SidebarUpgradeCard trackingPage="studio" />);
-    await clickLink(container.querySelector<HTMLAnchorElement>('section a')!);
-    const { view, click } = await expectFunnel('ye_04', 'sidebar', { page: 'studio', area: 'sidebar', element: 'pricing_entry', hook_id: 'pricing_cta', nav_target: 'pricing' });
-    expect(view).toMatchObject({ element: 'upgrade', billing_cycle: 'yearly', offer_variant: 'non_annual_free' });
-    expect(click).toMatchObject({ element: 'open_pricing', hook_id: 'header_pricing' });
-    await expectRotatedExposure('ye_04');
-  });
-
-  it('04 sidebar card reports no exposure while the docked sidebar is collapsed, and one once it opens', async () => {
-    await render(<SidebarUpgradeCard trackingPage="studio" visible={false} />);
-    await settle();
-    expect(v1Calls('surface_view')).toHaveLength(0);
-    expect(v2Views()).toHaveLength(0);
-    await render(<SidebarUpgradeCard trackingPage="studio" visible />);
-    await vi.waitFor(() => expect(v1Calls('surface_view')).toHaveLength(1));
-    expect(v2Views()).toHaveLength(1);
-    expect(v2Views()[0]!.entry_id).toBe(v1Calls('surface_view')[0]!.entry_id);
-    // Collapsing and opening again is a new showing of the same entry.
-    await render(<SidebarUpgradeCard trackingPage="studio" visible={false} />);
-    await render(<SidebarUpgradeCard trackingPage="studio" visible />);
-    await vi.waitFor(() => expect(v1Calls('surface_view')).toHaveLength(2));
-  });
-
   it('05 media model picker Year-End footer, with a fresh entry per opening', async () => {
     const model: Model = { id: 'account:seedance-2-5', provider: 'account', modelId: 'seedance-2-5', label: 'SeeDance 2.5', modality: 'video', mode: 'text-to-video', source: 'builtin' };
     const providers: ProviderState[] = [{ id: 'account', label: 'OpenDesign', available: true, configured: true, credentialSource: 'account', plan: 'free', entitledModelIds: [model.id] }];
@@ -253,11 +228,10 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     expect(checkout.external).not.toHaveBeenCalled();
   });
 
-  it('suppresses SidebarUpgradeCard and PricingEntry exposures when V2RouteContext is suppressed and uses canonical page on /studios/game', async () => {
+  it('suppresses PricingEntry exposures when V2RouteContext is suppressed and uses canonical page on /studios/game', async () => {
     await render(
       <V2RouteContext.Provider value={{ arrival: null, suppressed: true }}>
         <PricingEntry trackingPage="skills" />
-        <SidebarUpgradeCard trackingPage="skills" />
       </V2RouteContext.Provider>,
     );
     expect(v1Calls('surface_view')).toHaveLength(0);
@@ -271,13 +245,11 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
         }}
       >
         <PricingEntry trackingPage="skills" />
-        <SidebarUpgradeCard trackingPage="skills" />
       </V2RouteContext.Provider>,
     );
-    await vi.waitFor(() => expect(v2Views()).toHaveLength(2));
+    await vi.waitFor(() => expect(v2Views()).toHaveLength(1));
     expect(v2Views()).toEqual([
       expect.objectContaining({ page: 'studio', area: 'header', element: 'pricing_entry', hook_id: 'pricing_cta' }),
-      expect.objectContaining({ page: 'studio', area: 'sidebar', element: 'pricing_entry', hook_id: 'pricing_cta' }),
     ]);
   });
 });
