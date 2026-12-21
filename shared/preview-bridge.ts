@@ -547,7 +547,7 @@ ${designAnnotations ? DESIGN_ANNOTATION_BRIDGE + DESIGN_DECK_BRIDGE : ''}
 
   function isNonTransparentColor(color) {
     if (!color || color === 'transparent') return false;
-    var m = /^rgba\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*,\s*([\d.]+)\s*\)$/i.exec(String(color).trim());
+    var m = /^rgba\\(\\s*[\\d.]+\\s*,\\s*[\\d.]+\\s*,\\s*[\\d.]+\\s*,\\s*([\\d.]+)\\s*\\)$/i.exec(String(color).trim());
     if (m && parseFloat(m[1]) <= 0.001) return false;
     return true;
   }
