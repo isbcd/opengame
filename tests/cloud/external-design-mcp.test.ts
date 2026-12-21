@@ -199,7 +199,7 @@ describe('External Design Streamable HTTP MCP (OPEND-8205)', () => {
 
   it('supports Design create (idempotent + conflict), list, get, file list/read/write, pinned read, and share status', async () => {
     const fake = makeFakeDesignClient();
-    const appOrigin = 'https://studio.example.com';
+    const appOrigin = 'https://design.example.com';
     const fakePublication = {
       async status(_auth: AuthContext, projectId: string) {
         return {
