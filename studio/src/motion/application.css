@@ -147,8 +147,8 @@
 [data-motion-studio][data-theme="paper"] .om-app-header .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-avatar { background: var(--color-hover); border-color: var(--motion-border-strong); color: var(--motion-strong); }
 .om-account-menu { width: 258px; max-width: calc(100vw - 24px); }
 /* Signed in: a round avatar framed by the remaining-credits ring, with exact concentric alignment and no outer border. */
-[data-motion-studio] :is(.om-app-header, .om-home-topnav) .om-account-trigger .om-avatar[data-round],
-[data-motion-studio] :is(.om-app-header, .om-home-topnav) .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-avatar[data-round] {
+[data-motion-studio] :is(.om-app-header, .om-home-topnav, .om-stage-top-right-bar, .om-app-collapsed-bar) .om-account-trigger .om-avatar[data-round],
+[data-motion-studio] :is(.om-app-header, .om-home-topnav, .om-stage-top-right-bar, .om-app-collapsed-bar) .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-avatar[data-round] {
   position: relative;
   display: grid;
   place-items: center;
@@ -160,12 +160,13 @@
   overflow: visible;
   background: transparent;
 }
-[data-motion-studio] :is(.om-app-header, .om-home-topnav) .om-nav-item.om-account-trigger:has(.om-avatar[data-round]) {
+[data-motion-studio] :is(.om-app-header, .om-home-topnav, .om-stage-top-right-bar, .om-app-collapsed-bar) .om-nav-item.om-account-trigger:has(.om-avatar[data-round]) {
   width: 28px;
   height: 28px;
   min-width: 28px;
   min-height: 28px;
   padding: 0;
+  border: 0;
   border-radius: 50% !important;
 }
 .om-application .motion-workspace { min-width: 0; }

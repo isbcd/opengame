@@ -1,5 +1,5 @@
 import { CategoryStrip } from '../../motion/CategoryStrip';
-import { stageFilterBar } from '../../motion/stageFilterBar';
+import { stageFilterBar } from '../../utils/stageFilterBar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';

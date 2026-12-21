@@ -2664,7 +2664,7 @@ it.each([
   expect(headerPricing).not.toBeNull();
 
   if (drawer) await click('Open sidebar');
-  expect(headerPricing!.closest('[data-testid="stage-topbar-monetization"], .om-app-collapsed-bar')?.querySelector('.om-header-github')).toBeTruthy();
+  expect(headerPricing!.closest('[data-testid="stage-topbar-monetization"], .om-app-collapsed-bar')?.querySelector('.om-header-action.motion-github-link')).toBeTruthy();
   const sidebar = document.querySelector('.om-app-sidebar');
   expect(sidebar).not.toBeNull();
   expect(sidebar?.querySelector('[data-testid="sidebar-download-desktop"], .motion-community-link, .motion-github-link')).toBeNull();
@@ -3518,7 +3518,7 @@ it('tracks visible workspace navigation and individual header and rail clicks', 
   history.replaceState(null, '', '/studios/game');
   await mount();
   const audio = button('Audio');
-  const github = container.querySelector<HTMLAnchorElement>('.om-header-github')!;
+  const github = container.querySelector<HTMLAnchorElement>('.om-header-action.motion-github-link')!;
   const logo = container.querySelector<HTMLButtonElement>('.om-app-sidebar-head .om-app-brand')!;
   view.mockClear();
   observers.get(audio)!(0.25);

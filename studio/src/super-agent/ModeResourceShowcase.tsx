@@ -1,4 +1,4 @@
-import { stageFilterBar } from '../motion/stageFilterBar';
+import { stageFilterBar } from '../utils/stageFilterBar';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { useGameGallery } from '../motion/game/useGameGallery';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';

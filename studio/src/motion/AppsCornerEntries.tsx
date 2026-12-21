@@ -55,7 +55,7 @@ export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage 
 export function TopBarGitHubLink({ trackingPage }: { trackingPage: CreativePage }) {
   const route = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const navView = useNavigationViews(route, 'header');
-  return <GitHubLink showMilestone className="om-header-action om-header-github" linkRef={navView('github_link')} onClick={() => {
+  return <GitHubLink showMilestone className="om-header-action" linkRef={navView('github_link')} onClick={() => {
     if (!route.suppressed) trackV2ElementClicked({
       page: route.page, scene: route.scene, area: 'header', element: 'github_link', nav_target: 'external',
     });

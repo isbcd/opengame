@@ -1,4 +1,4 @@
-import { stageFilterBar } from './stageFilterBar';
+import { stageFilterBar } from '../utils/stageFilterBar';
 import type { ReactNode, Ref } from 'react';
 import { Button } from 'open-design-ui/button';
 import { CategoryStrip } from './CategoryStrip';

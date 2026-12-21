@@ -67,6 +67,7 @@ async function resolvable(candidates: string[]): Promise<Set<string>> {
     "../motion/appSidebar.css",
     "../motion/homeLanding.css",
     "../motion/PluginsPage.css",
+    "../motion/McpClientGrid.css",
     "../motion/nanoBananaHub.css",
     "../motion/siteFooter.css",
   ];
