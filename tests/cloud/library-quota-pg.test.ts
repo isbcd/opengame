@@ -241,7 +241,10 @@ test('with PostgreSQL, locked refresh serializes against a concurrent reservatio
       refreshLibraryCopyReservationLocked(handle.db, workspaceId, oldId, 60 * MIB, 1_800, 100 * MIB, true, false),
       reserveLibraryCapacity(handle.db, { workspaceId, plan: 'free', requestId: `upload:${randomUUID()}`, sizeBytes: 50 * MIB, settings: enforcing }),
     ]);
-    assert.equal([refresh, reserve].filter((result) => result.status === 'fulfilled').length, 1);
+    const refreshWon = refresh.status === 'fulfilled' && refresh.value === true;
+    const reserveWon = reserve.status === 'fulfilled';
+    assert.equal(Number(refreshWon) + Number(reserveWon), 1);
+    if (refreshWon) assert.equal(reserve.status, 'rejected');
   } finally {
     await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
     await handle.pool.end();

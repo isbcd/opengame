@@ -124,7 +124,6 @@ const execFileAsync = promisify(execFile);
 const JID_B = '55555555-5555-4555-8555-555555555555';
 const SHA_A = 'a'.repeat(64);
 const SILENT_LOGGER = createLogger({ level: 'error', sink: () => {} });
-
 function crc32(buf: Buffer): number {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i += 1) {
@@ -135,7 +134,6 @@ function crc32(buf: Buffer): number {
   }
   return (c ^ 0xffffffff) >>> 0;
 }
-
 function makePngChunk(type: string, data: Buffer): Buffer {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(data.length, 0);
@@ -144,7 +142,6 @@ function makePngChunk(type: string, data: Buffer): Buffer {
   crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
-
 /** Build a valid PNG with an explicit SDR gAMA chunk so stripSdrPngColourTags actually transforms it. */
 async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   const basePng = await sharp({
@@ -152,7 +149,6 @@ async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   })
     .png()
     .toBuffer();
-
   // Insert gAMA chunk right after PNG signature (8 bytes) + IHDR chunk (25 bytes = 4 len + 4 type + 13 data + 4 crc).
   const gamaData = Buffer.alloc(4);
   gamaData.writeUInt32BE(45455, 0); // standard sRGB gamma 1/2.2
@@ -160,7 +156,6 @@ async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   const insertOffset = 8 + 25;
   return Buffer.concat([basePng.subarray(0, insertOffset), gamaChunk, basePng.subarray(insertOffset)]);
 }
-
 describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Reference CAS & /tmp cleanup', () => {
   it('streams staged PNG, strips SDR gAMA tag, writes the library file to Shelf BEFORE PG tx, deletes staging, and cleans /tmp', async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-media-'));
@@ -169,11 +164,9 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
       const rawPng = await buildPngWithSdrGamaChunk();
       assert.ok(rawPng.includes(Buffer.from('gAMA', 'ascii')), 'Test fixture must contain gAMA chunk');
       const rawSha = createHash('sha256').update(rawPng).digest('hex');
-
       const stagingKey = uploadStagingKey(WID_A, UID_A);
       await storage.putObject(stagingKey, rawPng, 'image/png');
       storage.trace.length = 0;
-
       const published: Array<{ channel: string; payload: unknown }> = [];
       const orderTrace: string[] = [];
       const library = new FakeLibraryFileStore();
@@ -182,7 +175,6 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
         orderTrace.push(`shelf:put:${input.versionId}`);
         return libraryPut(input);
       };
-
       const ticketRow = {
         id: UID_A,
         workspaceId: WID_A,
@@ -206,12 +198,10 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
         error: null,
         expiresAt: new Date(Date.now() + 60_000),
       };
-
       const db = createFakeDb({
         selectQueue: [[ticketRow]],
         trace: orderTrace,
       });
-
       const result = await handleUploadCommitJob(
         {
           db,
@@ -246,10 +236,8 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
           name: 'Hero Photo',
         },
       );
-
       const finalSha = String(result.sha256);
       assert.notEqual(finalSha, rawSha, 'Stripping SDR gAMA chunk must change the recorded sha256');
-
       // The library file is in Shelf, without the gAMA chunk; nothing is written to the S3 blob store.
       const stored = library.bytesAt(`${result.assetId}/${result.versionId}/media.png`);
       assert.ok(stored);
@@ -4931,6 +4919,7 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
     streamError?: Error;
     isFinalAttempt?: boolean;
     libraryFailure?: Error;
+    libraryQuotaLimitBytes?: number;
   }) {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-archive-'));
     const storage = new InMemoryStorage();
@@ -4989,6 +4978,8 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
         }),
         applyBlobDeltas: async () => {},
         library,
+        libraryQuotaHardBlockEnabled: options.libraryQuotaLimitBytes !== undefined,
+        libraryQuotaLimitBytes: options.libraryQuotaLimitBytes,
       },
       { jobId: ARCHIVE_JOB, workspaceId: WID_A, exportJobId: EXPORT_JOB },
     );
@@ -5063,6 +5054,15 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
     } finally {
       await rm(ctx.tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it('permanently rejects an export archive that exceeds the hard library quota', async () => {
+    const ctx = await runArchive({ libraryQuotaLimitBytes: Buffer.from('rendered mp4 bytes').byteLength - 1, isFinalAttempt: false });
+    try {
+      await assert.rejects(() => ctx.run(), (err: unknown) => err instanceof Error && err.name === 'UnrecoverableError' && (err as { code?: string }).code === 'LIBRARY_QUOTA_EXCEEDED');
+      assert.deepEqual([ctx.updates.at(-1)?.state, ctx.updates.at(-1)?.errorCode], ['failed', 'LIBRARY_QUOTA_EXCEEDED']);
+      assert.equal(ctx.inserts.filter((entry) => entry.table === assetVersions).length, 0);
+    } finally { await rm(ctx.tmpRoot, { recursive: true, force: true }); }
   });
 
   it('records ASSET_TOO_LARGE when the streamed size check rejects an export with no recorded size', async () => {
