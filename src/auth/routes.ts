@@ -4,6 +4,7 @@ import {
 } from './silent-signin.ts';
 import { updateAccountSwitch, type AccountSwitchAction } from '../../shared/account-switch.ts';
 import { redirectWithAccountSwitch, renderAuthPopupCallbackResponse, serializeScriptJson } from './browser-handoff.ts';
+import { isPublicPricingTargetPath, normalizePricingTicket } from './pricing-ticket.ts';
 import { LOCALIZED_PRICING_PREFIXES } from '../../shared/pricing-locales.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -108,7 +109,6 @@ const OIDC_RESTART_COOKIE = 'om_oidc_restart';
 const OAUTH_CONSENT_TTL_SEC = 600;
 const ONETAP_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const UPGRADE_ALLOWED_TARGET_PREFIXES = ['/dashboard', '/cloud/dashboard', '/pricing', '/plans', ...LOCALIZED_PRICING_PREFIXES] as const;
-const PUBLIC_PRICING_TARGET_PREFIXES = ['/pricing', '/plans', ...LOCALIZED_PRICING_PREFIXES] as const;
 // Attribution the upgrade handoff may forward to the console. Studio's cloud subscription and plan links emit
 // `od_placement_id`, so the allowlist must carry it or placement attribution survives the direct console URL only.
 const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
@@ -139,18 +139,6 @@ const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
 function isRechargeTargetPath(targetPath: string): boolean {
   try {
     return new URL(targetPath, 'https://example.invalid').searchParams.get('billing') === 'recharge';
-  } catch {
-    return false;
-  }
-}
-
-function isPublicPricingTargetPath(targetPath: string): boolean {
-  try {
-    const parsed = new URL(targetPath, 'https://example.invalid');
-    const normalized = parsed.pathname.replace(/\/+$/, '') || '/';
-    return PUBLIC_PRICING_TARGET_PREFIXES.some(
-      (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
-    );
   } catch {
     return false;
   }
@@ -2143,6 +2131,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (externalWorkspaceId) {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
       }
+      if (publicPricing && !campaign) normalizePricingTicket(ticketTarget);
       const billingReturnTo = externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)
         ? publicBillingReturn(deps.config, c.req.raw, returnPage)
         : undefined;
