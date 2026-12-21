@@ -2,6 +2,14 @@ import { ErrorNotice } from "../ui/ErrorNotice";
 import { RemixIcon } from "../../icons/RemixIcons";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n, type Translate } from "../../i18n/I18n";
+import { useAccountSummary } from "../../motion/AccountSettings";
+import {
+  TEAM_INVITE_COOLDOWN_KEYS,
+  dismissInvitePrompt,
+  isInvitePromptDismissed,
+  openTeamInvitePage,
+  shouldShowSoloTeamInvitePrompt,
+} from "../../motion/teamInvite";
 import { memo, useState, useRef, useEffect } from "react";
 import { CANVAS_DIMENSIONS } from "@hyperframes/parsers";
 import { RenderDurationNote } from "./RenderDurationNote";
@@ -457,7 +465,12 @@ export const RenderQueue = memo(function RenderQueue({
   onRecheckFfmpeg,
   onClose,
 }: RenderQueueProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale.toLowerCase().startsWith('zh');
+  const { account } = useAccountSummary({ eager: false, enabled: false });
+  const [inviteDismissed, setInviteDismissed] = useState(() =>
+    isInvitePromptDismissed(TEAM_INVITE_COOLDOWN_KEYS.exportBanner),
+  );
   const listRef = useRef<HTMLDivElement>(null);
 
   const mvp = useMvpEditor();
@@ -473,6 +486,7 @@ export const RenderQueue = memo(function RenderQueue({
   }, [newestJobId]);
 
   const completedCount = jobs.filter((j) => !isPendingRender(j)).length;
+  const showExportInvite = completedCount > 0 && !inviteDismissed && shouldShowSoloTeamInvitePrompt(account);
   const lastRenderDurationMs = sortedJobs
     .find((j) => j.status === "complete" && j.durationMs !== undefined)?.durationMs;
 
@@ -521,6 +535,42 @@ export const RenderQueue = memo(function RenderQueue({
                   <Button size="sm" variant="ghost" onClick={onClearCompleted}>
                     {t("Hide finished")}</Button>
                 </Tooltip>}
+              </div>
+            )}
+            {showExportInvite && (
+              <div
+                data-testid="export-invite-teammates-banner"
+                className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-border bg-surface-2 px-2.5 py-2 text-step-11 text-text-2"
+              >
+                <RemixIcon name="user-add-line" size={14} className="shrink-0 text-text-3" />
+                <span className="min-w-0 flex-1 truncate">
+                  {isZh ? '发给同事看？免费拉进空间一起改' : 'Sharing with teammates? Invite them to collaborate'}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    openTeamInvitePage(account, {
+                      page: 'studio',
+                      area: 'modal',
+                      optionValue: 'invite_teammates_export',
+                      workId: projectId,
+                      ctx: { studio: 'motion' },
+                    });
+                  }}
+                >
+                  {isZh ? '邀请' : 'Invite'}
+                </Button>
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t('Close')}
+                  icon={<RemixIcon name="close-line" size={13} />}
+                  onClick={() => {
+                    dismissInvitePrompt(TEAM_INVITE_COOLDOWN_KEYS.exportBanner, 14);
+                    setInviteDismissed(true);
+                  }}
+                />
               </div>
             )}
             {sortedJobs.map((job) => (

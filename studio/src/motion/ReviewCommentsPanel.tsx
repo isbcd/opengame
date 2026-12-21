@@ -11,6 +11,8 @@ import { Menu, MenuRadioGroup, MenuRadioItem } from '../components/ui/Menu';
 import { Skeleton } from '../components/ui/Skeleton';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
+import { useAccountSummary } from './AccountSettings';
+import { openTeamInvitePage, shouldShowSoloTeamInvitePrompt } from './teamInvite';
 import { elementHandleMatchesProject, parseElementHandle, resolveElementHandle } from '../webmcp/handles';
 import { captureReviewAnchor, reviewTime } from './reviewCommentsClient';
 import { useReviewComments } from './useReviewComments';
@@ -33,7 +35,10 @@ export function ReviewCommentsPanel() {
 }
 
 function ProjectReviewComments() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale.toLowerCase().startsWith('zh');
+  const { account } = useAccountSummary({ eager: false, enabled: false });
+  const showSoloInvite = shouldShowSoloTeamInvitePrompt(account);
   const { projectId, activeCompPath, setActiveCompPath, waitForPendingDomEditSaves, writeBlockedReason, previewIframeRef, showToast } = useStudioShellContext();
   const { domEditSelectionRef, buildDomSelectionFromTarget, applyDomSelection } = useDomEditContext();
   const visible = useDockLayoutStore(state => state.visiblePanels.has('comments') && !state.collapsedZones?.includes('right'));
@@ -283,6 +288,24 @@ function ProjectReviewComments() {
       {!review.data ? (review.error ? null : <div role="status" aria-label={t('Loading comments…')}><Skeleton className="mb-2 h-24 w-full" /><Skeleton className="h-24 w-full" /></div>)
         : !shown.length ? (!review.error && <div className="flex flex-col items-center gap-3 px-3 py-8 text-center text-text-3">
           <RemixIcon name="chat-1-line" size={24} /><p className="text-text-1">{t('No comments here yet')}</p><p>{t('Open Comments below the player to add a comment.')}</p>
+          {showSoloInvite && (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="comments-empty-invite-teammates"
+              icon={<RemixIcon name="user-add-line" size={14} />}
+              onClick={() => {
+                openTeamInvitePage(account, {
+                  page: 'studio',
+                  area: 'side_panel',
+                  optionValue: 'invite_teammates_comments',
+                  workId: projectId,
+                });
+              }}
+            >
+              {isZh ? '免费邀请同事一起审阅' : 'Invite teammates to review'}
+            </Button>
+          )}
         </div>) : <div className="flex flex-col gap-3">{shown.map(comment => <ReviewCommentCard key={comment.id} comment={comment} stale={comment.sourceRevision !== review.data!.sourceRevision} busy={review.busy} locatingDisabled={Boolean(draft)}
           selecting={selecting} checked={selected.has(comment.id)} onCheck={value => setSelected(previous => { const next = new Set(previous); if (value) next.add(comment.id); else next.delete(comment.id); return next; })}
           onLocate={() => locate(comment)} onComplete={() => run(async () => { await review.change(comment, 'update', comment.status === 'open' ? 'resolved' : 'open'); showToast(t('Comment updated')); })}

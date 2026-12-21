@@ -33,6 +33,8 @@ import {
 import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } from '../utils/platformHost';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
+import { useAccountSummary } from './AccountSettings';
+import { canInviteToWorkspace, openTeamInvitePage } from './teamInvite';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
@@ -1905,6 +1907,7 @@ export function AppSidebar({
         data-monetization-safe-zone="sidebar"
         onPointerEnter={() => scheduleCloseFlyout(70)}
       >
+        <SidebarInviteTeammatesRow trackingPage={trackingPage} />
         <SidebarUpgradeCard
           trackingPage={trackingPage}
           onCheckout={onPricingCheckout}
@@ -2083,6 +2086,7 @@ export function AppCollapsedTopBar({
           <div className={isOverlay ? 'om-app-overlay-cluster' : 'om-app-collapsed-actions'}>
             {sidebarCollapsed && (
               <div className="om-app-header-links">
+                <HeaderInviteTeammatesButton trackingPage={trackingPage} />
                 <FeedbackPopover />
                 <CommunityLink />
                 <PricingEntry trackingPage={trackingPage} layout="header" />
@@ -2102,5 +2106,61 @@ export function AppCollapsedTopBar({
         </div>
       )}
     </header>
+  );
+}
+
+function SidebarInviteTeammatesRow({ trackingPage }: { trackingPage: CreativePage }) {
+  const { locale } = useI18n();
+  const isZh = locale.toLowerCase().startsWith('zh');
+  const { account } = useAccountSummary({ eager: false, enabled: false });
+  if (!canInviteToWorkspace(account)) return null;
+  return (
+    <button
+      type="button"
+      className="om-app-sidebar-invite-row"
+      data-testid="sidebar-invite-teammates"
+      onClick={() => {
+        openTeamInvitePage(account, {
+          page: mapCreativePageToV2Page(trackingPage) ?? 'home',
+          area: 'sidebar',
+          optionValue: 'invite_teammates_sidebar',
+        });
+      }}
+    >
+      <RemixIcon name="user-add-line" size={14} />
+      <span className="om-app-sidebar-invite-label">
+        {isZh ? '邀请同事协作' : 'Invite teammates'}
+      </span>
+      <span className="om-app-sidebar-invite-tag">
+        {isZh ? '免费' : 'Free'}
+      </span>
+    </button>
+  );
+}
+
+function HeaderInviteTeammatesButton({ trackingPage }: { trackingPage: CreativePage }) {
+  const { locale } = useI18n();
+  const isZh = locale.toLowerCase().startsWith('zh');
+  const { account } = useAccountSummary({ eager: false, enabled: false });
+  if (!canInviteToWorkspace(account)) return null;
+  const label = isZh ? '免费邀请同事协作' : 'Invite teammates for free';
+  return (
+    <Tooltip label={label} side="bottom">
+      <IconButton
+        variant="ghost"
+        size="sm"
+        type="button"
+        aria-label={label}
+        data-testid="header-invite-teammates"
+        icon={<RemixIcon name="user-add-line" size={16} />}
+        onClick={() => {
+          openTeamInvitePage(account, {
+            page: mapCreativePageToV2Page(trackingPage) ?? 'home',
+            area: 'header',
+            optionValue: 'invite_teammates_header',
+          });
+        }}
+      />
+    </Tooltip>
   );
 }

@@ -15,6 +15,7 @@ import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
 import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
 import { signOutHostedAccount, useAccountSummary } from './AccountSettings';
+import { buildTeamInviteUrl } from './teamInvite';
 import { startDirectAccountSignIn } from './directSignIn';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
@@ -149,26 +150,11 @@ export function ApplicationAccountMenu({
     }
   };
   const openInviteMembers = () => {
-    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'open_external', nav_target: 'external' });
-    const rawBase = account?.consoleUrl?.trim();
-    const externalWsId = activeWorkspace?.externalWorkspaceId?.trim();
-    if (rawBase && externalWsId) {
-      try {
-        const url = new URL(rawBase);
-        if (url.protocol === 'https:' || url.protocol === 'http:') {
-          url.pathname = url.pathname.replace(/\/(?:settings|team)\/?$/, '').replace(/\/?$/, '/team');
-          url.search = new URLSearchParams({
-            workspaceId: externalWsId,
-            invite: 'auto',
-            workspaceScope: 'invite',
-          }).toString();
-          url.hash = '';
-          window.open(url.href, '_blank', 'noopener,noreferrer');
-          return;
-        }
-      } catch {
-        // Fall through to account settings.
-      }
+    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'open_external', nav_target: 'external', option_value: 'invite_teammates' });
+    const inviteHref = buildTeamInviteUrl(account);
+    if (inviteHref) {
+      window.open(inviteHref, '_blank', 'noopener,noreferrer');
+      return;
     }
     openSettings('account');
   };
