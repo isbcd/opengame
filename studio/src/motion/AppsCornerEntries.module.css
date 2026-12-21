@@ -60,6 +60,13 @@
   gap: 8px;
 }
 
+@media (max-width: 554px) {
+  /* Keep the help button within the page gutter and starter cards’ trailing padding. */
+  body:has(:global(.om-sa-home)) .floatingHelpRoot {
+    right: var(--motion-space-4);
+  }
+}
+
 .floatingHelpFab {
   width: 36px;
   height: 36px;
