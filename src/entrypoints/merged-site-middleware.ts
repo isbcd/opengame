@@ -25,6 +25,26 @@ import {
 const WRITABILITY_PROBE = 'x-merged-site-writable';
 const CSP_HEADERS = ['Content-Security-Policy', 'Content-Security-Policy-Report-Only'] as const;
 
+// Accessing the Node adapter's body starts draining IncomingMessage. Leave it untouched
+// until a Fetch consumer reads it, since the Cloud Bridge reads the Node stream directly.
+function translatedRequest(request: Request, url: string | URL, headers: Headers): Request {
+  const { method, signal } = request;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  const body = method === 'GET' || method === 'HEAD' ? null : new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      reader ??= request.body?.getReader();
+      const chunk = await reader?.read();
+      if (!chunk || chunk.done) controller.close();
+      else controller.enqueue(chunk.value);
+    },
+    cancel(reason) {
+      return reader ? reader.cancel(reason) : request.body?.cancel(reason);
+    },
+  }, { highWaterMark: 0 });
+  const init = { method, headers, body, signal, duplex: 'half' as const };
+  return new Request(url, init);
+}
+
 /** Moves `report-uri` paths and same-origin `Reporting-Endpoints` URLs under the API prefix. */
 function publicReportEndpoints(headers: Headers, base: PublicBase, appOrigin: string): void {
   for (const name of CSP_HEADERS) {
@@ -97,7 +117,7 @@ function presentAsApplicationOrigin(c: Context, base: PublicBase, appOrigin: str
   if (refererUrl && refererFromMergedOrigin) {
     headers.set('referer', appOrigin + fromPublic(refererUrl.pathname + refererUrl.search, base));
   }
-  c.req.raw = new Request(c.req.raw, { headers });
+  c.req.raw = translatedRequest(c.req.raw, c.req.raw.url, headers);
 }
 
 /** Server-rendered sign-in pages carry their own links; the Studio document is rewritten where it is rendered. */
@@ -135,7 +155,10 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
         c.req.path === '/auth/logout' && !acceptsLogoutOrigin(c.req.raw, base, origins.length > 1)) {
       return c.json({ code: 'FORBIDDEN', error: 'CSRF Origin check failed on logout' }, 403);
     }
-    if (base) presentAsApplicationOrigin(c, base, appOrigin);
+    if (base) {
+      c.set('mergedSiteBase', base);
+      presentAsApplicationOrigin(c, base, appOrigin);
+    }
     await next();
     // Streamed responses were written to the socket already; the shared sentinel must never be changed.
     if (!origins.length || c.res === RESPONSE_ALREADY_SENT) return;
@@ -164,8 +187,17 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
 }
 
 // Cloud Bridge routes on the Node request. Reuse Hono's trusted translation without replacing the body stream.
-export function mergedSiteBridgeRequest<T extends { url?: string }>(config: MergedSiteConfig, request: Request, incoming: T): T {
-  if (config.APP_MERGED_SITE_PASSTHROUGH && resolveMergedSiteBase(config, request)) {
+export function mergedSiteBridgeRequest<T extends { url?: string; headers: { origin?: string; referer?: string } }>(config: MergedSiteConfig, request: Request, incoming: T): T {
+  const base = resolveMergedSiteBase(config, request);
+  if (base) {
+    // Reuse the validated browser headers without undoing bearer-specific normalization.
+    if (incoming.headers.origin === base.origin) {
+      incoming.headers.origin = request.headers.get('origin') ?? incoming.headers.origin;
+    }
+    const referer = request.headers.get('referer');
+    if (referer && incoming.headers.referer) incoming.headers.referer = referer;
+  }
+  if (config.APP_MERGED_SITE_PASSTHROUGH && base) {
     const url = new URL(request.url);
     incoming.url = url.pathname + url.search;
   }
@@ -192,7 +224,7 @@ export function installMergedSite<E extends Env>(app: Hono<E>, config: MergedSit
       const internal = internalStudioPath(url.pathname);
       if (internal === url.pathname) return dispatch(request, ...args);
       url.pathname = internal;
-      return dispatch(new Request(url, { method: request.method, headers: request.headers, signal: request.signal }), ...args);
+      return dispatch(translatedRequest(request, url, request.headers), ...args);
     }
     const relative = url.pathname.startsWith(prefix + '/') ? url.pathname.slice(prefix.length) : url.pathname;
     if (documentRequest && relative.startsWith('/studios/')) {
@@ -205,10 +237,7 @@ export function installMergedSite<E extends Env>(app: Hono<E>, config: MergedSit
     const path = url.pathname.slice(prefix.length) || '/';
     if (path.startsWith('//')) return new Response(null, { status: 400 });
     url.pathname = documentRequest ? internalStudioPath(path) : path;
-    // The Node adapter exposes a lazy Request, not a RequestInit dictionary.
-    const { method, headers, body, signal } = request;
-    const init = { method, headers, body, signal, duplex: 'half' as const };
-    return dispatch(new Request(url, init), ...args);
+    return dispatch(translatedRequest(request, url, request.headers), ...args);
   };
   app.use('*', mergedSiteMiddleware(config));
 }

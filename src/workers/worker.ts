@@ -5,7 +5,6 @@ import http from 'node:http';
 import os from 'node:os';
 import { DelayedError, Worker, type Job } from 'bullmq';
 import { VERSION } from '../../shared/version.ts';
-import { sanitizeV2UpstreamErrorCode } from '../../tracking/v2/contract.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import { createCloudTracking, type CloudTrackingHandle } from '../cloud-tracking.ts';
 import {
@@ -45,7 +44,6 @@ import {
   validateMediaIngestPayload,
   validateRenderExportPayload,
 } from '../infra/queues.ts';
-import { GatewayError } from '../services/model-gateway.ts';
 import { RedisPrismPublicationIndex } from '../services/prism-publication-index.ts';
 import { RedisEventBus, gameTrailerRecordChannel, createRedisClient } from '../infra/redis.ts';
 import { ShutdownCoordinator } from '../infra/shutdown.ts';
@@ -62,6 +60,7 @@ import {
   type PlatformModelGateway,
 } from './media-generate.ts';
 import { processMediaIngestJob } from './media-ingest.ts';
+import { logMediaWorkerFailure } from './media-worker-logging.ts';
 import { gameShelf } from '../../gateway/cloud/shelf/client.ts';
 import { ShelfLibraryFileStore } from '../services/shelf-asset-store.ts';
 import {
@@ -314,23 +313,7 @@ export interface MediaWorkerDeps {
   readonly shutdown: ShutdownCoordinator;
 }
 
-export function buildMediaWorkerFailureLogFields(
-  queue: string,
-  job: Pick<Job, 'id' | 'name'> | undefined,
-  error: unknown,
-): Record<string, unknown> {
-  const upstreamErrorCode =
-    error instanceof GatewayError && typeof error.upstreamCode === 'string'
-      ? sanitizeV2UpstreamErrorCode(error.upstreamCode)
-      : undefined;
-  return {
-    queue,
-    bullJobId: job?.id,
-    jobName: job?.name,
-    ...(upstreamErrorCode ? { upstreamErrorCode } : {}),
-    error,
-  };
-}
+export { buildMediaWorkerFailureLogFields, logMediaWorkerFailure } from './media-worker-logging.ts';
 
 /**
  * Start BullMQ consumers for `WORKER_ROLE=media`:
@@ -410,14 +393,10 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
           const validated = validateMediaGeneratePayload(name, job.data);
           const result = await processMediaGenerateJob(
             {
-              db,
-              storage,
-              eventBus,
+              db, storage, eventBus, workerId, gateway: modelGateway, library, cloudTracking,
               logger: logger.child({ queue: QUEUE_NAMES.mediaGenerate, bullJobId: job.id, jobName: name }),
-              workerId,
-              gateway: modelGateway,
-              library,
-              cloudTracking,
+              maxRunningPerWorkspace: config.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE,
+              videoBusyQueueWindowMs: config.APP_MEDIA_BUSY_QUEUE_WINDOW_MS,
               ...(token
                 ? {
                     delayJob: async (delayMs: number) => {
@@ -476,9 +455,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     instrumentBullMqWorker(worker.name, worker);
     worker.on('failed', (job, error) => {
       if (error instanceof DelayedError) return;
-      const logFailure = () => {
-        logger.error('Media worker job failed', buildMediaWorkerFailureLogFields(worker.name, job, error));
-      };
+      const logFailure = () => logMediaWorkerFailure(logger, worker.name, job, error);
       if (lens) {
         lens.withCarrier(extractTraceCarrier(job?.data).carrier, logFailure, {
           requestId: job?.id ? String(job.id) : undefined,

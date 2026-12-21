@@ -52,7 +52,7 @@ async function mountOnce(t, path, extra) {
 }
 
 test("the packaged mount sends every gateway request through the host API prefix", async (t) => {
-  for (const [path, card] of [["/editor/trial?templatePublicationId=release", true], ["/play/trial", true], ["/", false]]) {
+  for (const [path, card] of [["/?templatePublicationId=release&game=trial", true], ["/play/trial", true], ["/", false]]) {
     await t.test(path, async (t) => {
       const paths = await mountOnce(t, path, { apiPrefix });
       assert.ok(paths.length, "expected gateway requests");

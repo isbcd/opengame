@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Model, ProviderState } from '../../../shared/gateway';
 import type { LocalAgent } from '../../../shared/local-agents';
+import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
+import { configureTrackingV2, resetTrackingV2ForTests } from './trackingV2';
 import { studioEvents } from '../../../tracking/events.ts';
 import { validProperties } from '../../../tracking/core.ts';
 import { V2_AREAS, V2_ELEMENTS, V2_HOOK_IDS, V2_NAV_TARGETS, V2_PAGES } from '../../../tracking/v2/enums.ts';
@@ -15,6 +17,7 @@ import { AgentModelPicker } from '../super-agent/AgentModelPicker';
 import { GameBuildWaitStage } from '../super-agent/GameBuildWait';
 import { CreationModelPicker } from './GenerationModelPickers';
 import { PricingEntry } from './PricingEntry';
+import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { trackMotion } from './tracking';
 
 // Only the transports are replaced, to read the payloads.
@@ -53,6 +56,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  resetTrackingV2ForTests();
   setCachedCloudDisklessMode(null);
   act(() => root.unmount());
   container.remove();
@@ -131,6 +135,30 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     expect(container.querySelector<HTMLAnchorElement>('a')!.href).toContain(next);
   });
 
+  it('04 sidebar upgrade card', async () => {
+    await render(<SidebarUpgradeCard trackingPage="studio" />);
+    await clickLink(container.querySelector<HTMLAnchorElement>('section a')!);
+    const { view, click } = await expectFunnel('ye_04', 'sidebar', { page: 'studio', area: 'sidebar', element: 'pricing_entry', hook_id: 'pricing_cta', nav_target: 'pricing' });
+    expect(view).toMatchObject({ element: 'upgrade', billing_cycle: 'yearly', offer_variant: 'non_annual_free' });
+    expect(click).toMatchObject({ element: 'open_pricing', hook_id: 'header_pricing' });
+    await expectRotatedExposure('ye_04');
+  });
+
+  it('04 sidebar card reports no exposure while the docked sidebar is collapsed, and one once it opens', async () => {
+    await render(<SidebarUpgradeCard trackingPage="studio" visible={false} />);
+    await settle();
+    expect(v1Calls('surface_view')).toHaveLength(0);
+    expect(v2Views()).toHaveLength(0);
+    await render(<SidebarUpgradeCard trackingPage="studio" visible />);
+    await vi.waitFor(() => expect(v1Calls('surface_view')).toHaveLength(1));
+    expect(v2Views()).toHaveLength(1);
+    expect(v2Views()[0]!.entry_id).toBe(v1Calls('surface_view')[0]!.entry_id);
+    // Collapsing and opening again is a new showing of the same entry.
+    await render(<SidebarUpgradeCard trackingPage="studio" visible={false} />);
+    await render(<SidebarUpgradeCard trackingPage="studio" visible />);
+    await vi.waitFor(() => expect(v1Calls('surface_view')).toHaveLength(2));
+  });
+
   it('05 media model picker Year-End footer, with a fresh entry per opening', async () => {
     const model: Model = { id: 'account:seedance-2-5', provider: 'account', modelId: 'seedance-2-5', label: 'SeeDance 2.5', modality: 'video', mode: 'text-to-video', source: 'builtin' };
     const providers: ProviderState[] = [{ id: 'account', label: 'OpenDesign', available: true, configured: true, credentialSource: 'account', plan: 'free', entitledModelIds: [model.id] }];
@@ -156,20 +184,35 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     expect(v2Views().map(props => props.entry_id)).toContain(second!.entry_id);
   });
 
-  it('05 Agent model picker Year-End bar', async () => {
+  it.each(['super_agent', 'game', 'motion', 'design'] as const)('05 Agent model picker attributes the Year-End bar to %s', async studioId => {
+    configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+      protocol: 'v2', env: 'test', surface: 'cloud_web', appVersion: '2.0.0', appCommit: '1234567',
+      posthogEnabled: true, allowlistEnabled: true,
+    }));
     const agent: LocalAgent = { id: 'pi', label: 'Pi', bin: 'pi', icon: 'pi', website: 'https://example.invalid', installed: true, auth: 'signed-in', checkedAt: 'now', models: [] };
     // The picker closes on the click, as in the composer, so the rotated entry is not shown again.
     function Host() {
       const [open, setOpen] = useState(true);
-      return <AgentModelPicker open={open} onOpenChange={setOpen} selection={{ engine: 'pi', model: 'default', reasoning: 'default' } as never}
+      return <AgentModelPicker studioId={studioId} open={open} onOpenChange={setOpen} selection={{ engine: 'pi', model: 'default', reasoning: 'default' } as never}
         activeAgent={agent} activeRuntime={undefined} runtimeOnline engineChoices={[{ id: 'pi', label: 'Pi', agent, ready: true }]}
         browsingEngine="pi" inspectingEngine={null} onBrowseEngine={() => {}} onChangeSelection={() => {}} onOpenAgentSettings={() => {}} />;
     }
     await render(<Host />);
-    await clickLink(document.querySelector<HTMLAnchorElement>('a.om-sa-model-yearend-bar')!);
-    const { view } = await expectFunnel('ye_05', 'model_picker', { page: 'chat', area: 'composer', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing' });
-    expect(view).toMatchObject({ studio_id: 'game', hook_id: 'header_pricing' });
-    expect(checkout.external).toHaveBeenCalledExactlyOnceWith('header_pricing', view.entry_id, { studioId: 'game' });
+    const link = document.querySelector<HTMLAnchorElement>('a.om-sa-model-yearend-bar')!;
+    const renderedHref = link.href;
+    await clickLink(link);
+    for (const href of [renderedHref, link.href]) {
+      const params = new URL(href).searchParams;
+      expect(params.get('studio')).toBe(studioId);
+      expect(params.get('studio_id')).toBe(studioId);
+      expect(params.get('od_placement_id')).toBe(`gui__studio__${studioId}__all`);
+    }
+    const { view, click } = await expectFunnel('ye_05', 'model_picker', { page: 'chat', area: 'composer', element: 'upgrade', hook_id: 'pricing_cta', nav_target: 'pricing' });
+    for (const event of [view, click]) expect(event).toMatchObject({ studio_id: studioId, hook_id: 'header_pricing' });
+    for (const transport of [v2.viewed, v2.clicked]) {
+      expect(transport).toHaveBeenCalledWith(expect.objectContaining({ entry_id: view.entry_id }), expect.objectContaining({ studio: studioId }));
+    }
+    expect(checkout.external).toHaveBeenCalledExactlyOnceWith('header_pricing', view.entry_id, { studioId });
   });
 
   it('05 Agent model picker gives each opening its own Year-End entry', async () => {
@@ -210,10 +253,11 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
     expect(checkout.external).not.toHaveBeenCalled();
   });
 
-  it('suppresses PricingEntry exposures when V2RouteContext is suppressed and uses canonical page on /studios/game', async () => {
+  it('suppresses SidebarUpgradeCard and PricingEntry exposures when V2RouteContext is suppressed and uses canonical page on /studios/game', async () => {
     await render(
       <V2RouteContext.Provider value={{ arrival: null, suppressed: true }}>
         <PricingEntry trackingPage="skills" />
+        <SidebarUpgradeCard trackingPage="skills" />
       </V2RouteContext.Provider>,
     );
     expect(v1Calls('surface_view')).toHaveLength(0);
@@ -227,11 +271,13 @@ describe('Year-End touchpoints report v1 and v2 exposure and click under one ent
         }}
       >
         <PricingEntry trackingPage="skills" />
+        <SidebarUpgradeCard trackingPage="skills" />
       </V2RouteContext.Provider>,
     );
-    await vi.waitFor(() => expect(v2Views()).toHaveLength(1));
+    await vi.waitFor(() => expect(v2Views()).toHaveLength(2));
     expect(v2Views()).toEqual([
       expect.objectContaining({ page: 'studio', area: 'header', element: 'pricing_entry', hook_id: 'pricing_cta' }),
+      expect.objectContaining({ page: 'studio', area: 'sidebar', element: 'pricing_entry', hook_id: 'pricing_cta' }),
     ]);
   });
 });
