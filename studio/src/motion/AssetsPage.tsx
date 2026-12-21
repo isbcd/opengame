@@ -1324,6 +1324,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         motionView={motionView}
         gamesView={gamesView}
         browser={browser}
+        taskControls={taskMenu}
         onOpenTrash={() => setKind('trash')}
         onGuestUpload={() => openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' })}
         onUploadLocal={() => { tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}

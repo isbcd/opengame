@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { LibraryAsset } from '../../../shared/asset-library';
@@ -103,6 +104,7 @@ export function AssetsLibraryHeader({
   motionView,
   gamesView,
   browser,
+  taskControls,
   onOpenTrash,
   onGuestUpload,
   onUploadLocal,
@@ -120,6 +122,7 @@ export function AssetsLibraryHeader({
   motionView: boolean;
   gamesView: boolean;
   browser: ReturnType<typeof useAssetBrowser>;
+  taskControls?: ReactNode;
   onOpenTrash: () => void;
   onGuestUpload: () => void;
   onUploadLocal: () => void;
@@ -179,6 +182,7 @@ export function AssetsLibraryHeader({
             />
           </Tooltip>
         )}
+        {taskControls}
         {!workspaceReadOnly && (hostedGuest ? (
           <Button variant="ghost" className="om-button h-auto" disabled={uploading} onClick={onGuestUpload}>
             <RemixIcon name="upload-2-line" size={16} />
