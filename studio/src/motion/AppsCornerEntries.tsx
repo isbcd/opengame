@@ -21,25 +21,8 @@ import { trackV2ElementClicked } from './trackingV2';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 import { isMaxPlanTier, isUltraPlanTier, resolveBillingInterval } from './yearEndFlagships';
 import { reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
+import { openDesignLocalizedUrl, routerUrl } from './navigationUrls';
 import styles from './AppsCornerEntries.module.css';
-
-const OPEN_DESIGN_SITE = 'https://open-design.ai';
-const OPEN_DESIGN_LOCALE_PREFIX: Partial<Record<Locale, string>> = {
-  'zh-CN': '/zh',
-  ja: '/ja',
-  ko: '/ko',
-  de: '/de',
-  fr: '/fr',
-  ru: '/ru',
-  es: '/es',
-  'pt-BR': '/pt-br',
-  it: '/it',
-  tr: '/tr',
-};
-
-export function openDesignLocalizedUrl(locale: Locale, path: string): string {
-  return `${OPEN_DESIGN_SITE}${OPEN_DESIGN_LOCALE_PREFIX[locale] ?? ''}${path}`;
-}
 
 function detectDesktopOs(): 'mac' | 'windows' | 'other' {
   if (typeof navigator === 'undefined') return 'other';
@@ -114,11 +97,11 @@ function dispatchHeaderPricingClick({
   window.setTimeout(() => afterExposure(rotateEntryId), 0);
 }
 
-/** Top-right monetization cluster: Router link (localized to open-design.ai/[locale]/router/). */
 export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage }) {
   const { locale, t } = useI18n();
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
-  const href = openDesignLocalizedUrl(locale, '/router/');
+  const href = routerUrl(locale);
+  if (!href) return null;
 
   return (
     <a

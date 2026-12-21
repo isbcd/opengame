@@ -111,7 +111,7 @@ describe('HomeTopNav navigation & top-right monetization cluster', () => {
     const enEl = renderTopNav('en');
     const enRouter = enEl.querySelector('[data-testid="topbar-router-link"]') as HTMLAnchorElement;
     expect(enRouter).not.toBeNull();
-    expect(enRouter.getAttribute('href')).toBe('https://open-design.ai/router/');
+    expect(enRouter.getAttribute('href')).toBe('https://router.open-design.ai/?od_locale=en');
     expect(enEl.querySelector('.om-home-topnav-actions .motion-github-link')).toBeNull();
     expect(enEl.querySelector('.om-home-topnav-actions .motion-community-link')).toBeNull();
 
@@ -125,7 +125,7 @@ describe('HomeTopNav navigation & top-right monetization cluster', () => {
     const zhEl = renderTopNav('zh-CN');
     const zhRouter = zhEl.querySelector('[data-testid="topbar-router-link"]') as HTMLAnchorElement;
     expect(zhRouter).not.toBeNull();
-    expect(zhRouter.getAttribute('href')).toBe('https://open-design.ai/zh/router/');
+    expect(zhRouter.getAttribute('href')).toBe('https://router.open-design.ai/zh/?od_locale=zh');
   });
 
   it('tracks Router click and uses openExternalUrl on desktop', () => {
@@ -145,7 +145,7 @@ describe('HomeTopNav navigation & top-right monetization cluster', () => {
       element: 'nav_item',
       nav_target: 'router',
     }));
-    expect(openExternalSpy).toHaveBeenCalledWith('https://open-design.ai/router/');
+    expect(openExternalSpy).toHaveBeenCalledWith('https://router.open-design.ai/?od_locale=en');
   });
 
   it.each([true, false])('omits OpenAds from Explore navigation when openAds is %s', openAds => {
