@@ -58,6 +58,7 @@ import { trackMotion } from './tracking';
 import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
 import { ApplicationAccountMenu, WorkspaceUtilityActions } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
+import { MediaTabsHost } from './MediaTabsHost';
 import { SessionActionsContext } from '../super-agent/SessionActions';
 import { PricingEntry } from './PricingEntry';
 import { FloatingHelpWidget, StageTopRightBar } from './AppsCornerEntries';
@@ -490,6 +491,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
   }, [showProjectNavigation, editorActive, openSettings, toggleSidebar]);
   const cloudWeb = useCloudWebMode();
+  const [mediaTabsHost, setMediaTabsHost] = useState<HTMLDivElement | null>(null);
   const [sidebarTriggerHost, setSidebarTriggerHost] = useState<HTMLSpanElement | null>(null);
   const [sourceUpdateAnchor, setSourceUpdateAnchor] = useState<HTMLElement | null>(null);
   const { account: hostedAccount, refresh: refreshHostedAccount } = useAccountSummary({ eager: false });
@@ -1269,6 +1271,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [dockWorkspaceRail, appSidebarOpen, updateAppSidebarOpen]);
   const showCollapsedWorkspaceBar = dockWorkspaceRail && !appSidebarOpen;
   const showTopHeader = (narrow && showTopHeaderBase) || showCollapsedWorkspaceBar;
+  const mediaTabs = isMediaToolPage && !showHomeTopNav ? <div data-media-tabs ref={setMediaTabsHost} /> : null;
   const sessionHeader = !hostChrome && navSuperAgentActive && Boolean(navPage.superAgentChat);
   const bfBannerVisible = !hostChrome && bfBannerShown;
   const desktopApp = isDesktopApp();
@@ -1453,12 +1456,13 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             />}
             <div className="om-app-stage-body">
               {!hostChrome && !showTopHeader && !showHomeTopNav && <DesktopWindowControls floating />}
-              {!hostChrome && !showTopHeader && !showHomeTopNav && !editorRoute && !sessionHeader && <StageTopRightBar trackingPage={navTrackingPage}>
+              {!hostChrome && !showTopHeader && !showHomeTopNav && !editorRoute && !sessionHeader && <StageTopRightBar mediaTabs={mediaTabs} trackingPage={navTrackingPage}>
                 <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={navTrackingPage} />
               </StageTopRightBar>}
               {showTopHeader && (
                 <AppCollapsedTopBar
                   {...appNavProps}
+                  mediaTabs={mediaTabs}
                   underTopNav={showHomeTopNav}
                   triggerHost={(showCollapsedWorkspaceBar || sessionHeader) && navSuperAgentActive ? sidebarTriggerHost : null}
                   sidebarCollapsed={!appSidebarOpen || narrow}
@@ -1507,6 +1511,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
           <ApplicationAccountMenu sessionLinks settings={settings} openSettings={openSettings} trackingPage={navTrackingPage} />
         </div>
       ) : null}>
+      <MediaTabsHost.Provider value={mediaTabsHost}>
       <RouteViewport
         page={page}
         projectId={projectId}
@@ -1553,6 +1558,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         returnToSuperAgent={returnToSuperAgent}
         selectAssetRoute={selectAssetRoute}
       />
+      </MediaTabsHost.Provider>
       </SessionActionsContext.Provider>
       <OverlayLayer {...overlaySharedProps} placement="in-workspace" />
       {!cloudWeb && !hostChrome && (

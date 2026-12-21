@@ -3966,3 +3966,25 @@ video.om-step-output-art {
 [data-theme="paper"] .om-studio-community .om-hub-editorial-title-block p {
   color: var(--motion-dim);
 }
+
+/* Keep the action cluster fixed and let only the media tabs scroll. */
+.om-app-stage-body [data-media-tabs] {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+[data-media-tabs]:empty,
+.om-app-collapsed-bar:has([data-media-tabs]:not(:empty)) .om-app-collapsed-bar-left > :is(.om-app-brand, .om-app-collapsed-title, .om-app-collapsed-divider) {
+  display: none;
+}
+[data-media-tabs] > :is(.om-studio-bar, .om-studio-bar-views) {
+  padding: 0;
+  border: 0;
+}
+[data-media-tabs] > .om-studio-bar {
+  min-width: 0;
+  flex: 1;
+}

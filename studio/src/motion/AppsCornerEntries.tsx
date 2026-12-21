@@ -64,14 +64,17 @@ export function TopBarGitHubLink({ trackingPage }: { trackingPage: CreativePage 
 
 /** Top-right stage cluster combining Router, GitHub, Pricing and the account trigger. */
 export function StageTopRightBar({
+  mediaTabs,
   trackingPage,
   children,
 }: {
   trackingPage: CreativePage;
+  mediaTabs?: ReactNode;
   children?: ReactNode;
 }) {
   return (
     <div className={`${styles.stageTopRightBar} om-stage-top-right-bar`} data-testid="stage-topbar-monetization">
+      {mediaTabs}
       <TopBarRouterLink trackingPage={trackingPage} />
       <TopBarGitHubLink trackingPage={trackingPage} />
       <PricingEntry trackingPage={trackingPage} layout="header" />

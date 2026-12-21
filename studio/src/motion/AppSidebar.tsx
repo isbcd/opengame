@@ -1895,6 +1895,7 @@ export function AppSidebar({
 }
 
 export function AppCollapsedTopBar({
+  mediaTabs,
   onNewTask,
   triggerHost,
   underTopNav = false,
@@ -1946,6 +1947,7 @@ export function AppCollapsedTopBar({
   | 'settings'
   | 'trackingPage'
 > & {
+  mediaTabs?: ReactNode;
   triggerHost?: HTMLSpanElement | null;
   underTopNav?: boolean;
   sidebarCollapsed?: boolean;
@@ -2045,6 +2047,7 @@ export function AppCollapsedTopBar({
         ) : null)}
       </div>
 
+      {mediaTabs}
       {!underTopNav && (
         <div className="om-app-collapsed-bar-right">
           <div className={isOverlay ? 'om-app-overlay-cluster' : 'om-app-collapsed-actions'}>
