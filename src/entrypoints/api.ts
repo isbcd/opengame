@@ -14,7 +14,7 @@ import { mergedSiteAmrSignoutMeta, mergedSiteVary, renderMergedSiteDocument, res
 import { installMergedSite, mergedSiteBridgeRequest } from './merged-site-middleware.ts';
 import { mountLegacyHostHandoff } from '../auth/legacy-host-handoff.ts';
 import { stopPilotSessionsOnLogout } from '../auth/session-lineage.ts';
-import { injectCloudPageMetadata } from '../../packages/design-system/metadata.js';
+import { localizeStudioDocument } from './studio-document-metadata.ts';
 import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type PublishApprovalStore } from '../../shared/publish-approval.ts';
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
 import { parseWebMcpTrackingReport } from '../routes/webmcp-tracking.ts';
@@ -113,7 +113,6 @@ import { isUuid, validateStableRequestId } from '../../shared/project-validation
 import { loadCaptionSourceOperations } from '../../shared/transcript-captions.ts';
 import { VERSION } from '../../shared/version.ts';
 import { readGithubStars } from '../../shared/github-stars.ts';
-import { injectLocalizedModelHubSeo, parseLocalizedModelHubPath } from '../../shared/localized-model-hub.ts';
 import { editorProjectIdFromPath, isEditorSpaPath, isNotFoundSpaPath } from '../../shared/spa-routes.ts';
 import {
   providerSettingsPreview,
@@ -6461,10 +6460,11 @@ export function createApiApp(deps: CreateApiAppDeps): {
     // while returning an authentic HTTP 404 status code.
     try {
       const rawHtml = await readFile(path.join(studioBuildDir, 'index.html'), 'utf8');
-      const modelHubLocale = parseLocalizedModelHubPath(pathname)?.locale;
-      const localizedHtml = injectLocalizedModelHubSeo(rawHtml, pathname, config.APP_PUBLIC_ORIGIN);
+      const localizedHtml = localizeStudioDocument(
+        rawHtml, pathname, config.APP_PUBLIC_ORIGIN, c.req.header('accept-language'),
+      );
       const renderedHtml = injectTrackingRuntimeConfigIntoHtml(
-        injectRuntimeConfigIntoHtml(injectCloudPageMetadata(localizedHtml, modelHubLocale), browserObservabilityConfig),
+        injectRuntimeConfigIntoHtml(localizedHtml, browserObservabilityConfig),
         cloudTracking.browserConfig(),
       );
       const preconnectHints = [
@@ -6529,7 +6529,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const htmlCacheHeaders = {
         ...(clearProbe ? { 'Set-Cookie': clearProbe } : {}),
         'Cache-Control': config.AUTH_MODE === 'oidc' ? 'private, no-cache' : 'no-cache',
-        Vary: mergedSiteVary(config, config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary),
+        Vary: mergedSiteVary(config, config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, Accept-Language, ${studioCountryVary}` : `Accept-Language, ${studioCountryVary}`),
       };
       const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
       const documentSecurityHeaders = allowSameOriginEmbed

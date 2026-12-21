@@ -353,7 +353,8 @@ it('localizes singular, plural and parameterized undo/redo operations without ch
 it.each(languages)('uses the cloud product metadata in $locale', ({ locale }) => {
   setCachedCloudDisklessMode(true);
   act(() => root.render(<I18nProvider initialLocale={locale}><EditorState /></I18nProvider>));
-  expect(document.title).toBe('OpenDesign — AI Game & Video Studio');
+  expect(document.title).toBe(pageMetadata(locale, true).title);
+  expect(document.documentElement.lang).toBe(locale);
   const description = document.head.querySelector('meta[name="description"]')?.getAttribute('content');
   expect(description).toBe(pageMetadata(locale, true).name.description);
   expect(description).not.toMatch(/open[ -]source|开源|オープンソース|오픈소스|Открытая|Açık kaynaklı/i);
@@ -361,4 +362,14 @@ it.each(languages)('uses the cloud product metadata in $locale', ({ locale }) =>
   for (const selector of ['meta[property="og:description"]', 'meta[name="twitter:description"]']) {
     expect(document.head.querySelector(selector)?.getAttribute('content')).toBe(description);
   }
+});
+
+it('keeps the English cloud fallback and updates the document on a language switch', () => {
+  setCachedCloudDisklessMode(true);
+  act(() => root.render(<I18nProvider><EditorState /></I18nProvider>));
+  expect(document.documentElement.lang).toBe('en');
+  expect(document.title).toBe('OpenDesign — AI Game & Video Studio');
+  act(() => host.querySelector('button')!.click());
+  expect(document.documentElement.lang).toBe('zh-CN');
+  expect(document.title).toBe('OpenDesign — AI 游戏与视频创作工作室');
 });

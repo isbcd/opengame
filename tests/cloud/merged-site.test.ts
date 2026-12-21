@@ -150,6 +150,28 @@ describe('merged-host Studio documents', () => {
   before(async () => { runtimeRoot = await createMergedSiteTestRuntime(); });
   after(() => rm(runtimeRoot, { recursive: true, force: true }));
 
+  it('serves matching Studio language and title before hydration', async () => {
+    const app = createMergedSiteTestApp(runtimeRoot, ENABLED);
+    for (const path of ['/', '/game/', '/motion/']) {
+      for (const [header, locale, title] of [
+        ['en-US', 'en', 'AI Game &amp; Video Studio'],
+        ['zh-Hans', 'zh-CN', 'AI 游戏与视频创作工作室'],
+        ['en;q=0.3, ja-JP;q=0.9', 'ja', 'AI ゲーム＆動画スタジオ'],
+        ['xx, ja;q=0', 'en', 'AI Game &amp; Video Studio'],
+      ]) {
+        const response = await captureResponse(app, { name: path, path }, {
+          [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN, 'accept-language': header,
+        });
+        assert.equal(response.status, 200);
+        assert.match(response.headers.vary, /Accept-Language/i);
+        assert.ok(response.body.includes(`<html lang="${locale}"`), path);
+        assert.ok(response.body.includes(`<title>OpenDesign — ${title}</title>`), path);
+      }
+    }
+    const localized = await app.request('/ja/models/nano-banana-3', { headers: { 'accept-language': 'en' } });
+    assert.match(await localized.text(), /<title>OpenDesign — AI ゲーム＆動画スタジオ<\/title>/);
+  });
+
   it('injects AMR sign-out runtime config only for enabled trusted passthrough pages', async () => {
     const gateway = 'gateway.example.test';
     const requestHeaders = { 'x-forwarded-host': gateway, [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN };

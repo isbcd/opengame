@@ -56,8 +56,9 @@ export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
   initialLocale?: Locale;
   initialRouteLocale?: Locale;
 }) {
+  const cloudDiskless = useCloudDisklessMode();
   const initialChoice = useMemo(
-    () => (initialLocale ? { locale: initialLocale, explicit: true } : readLocaleChoice()),
+    () => (initialLocale ? { locale: initialLocale, explicit: true } : readLocaleChoice(cloudDiskless ? 'en' : 'zh-CN')),
     // Initial mount reads persisted/browser locale once unless initialLocale is supplied.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -67,7 +68,6 @@ export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
   // The opt-in editorial route override must not replace the user's preference.
   const preferredChoice = useRef(initialChoice);
   const routeOverride = useRef<{ onChange?: RouteLocaleChange } | null>(initialRouteLocale ? {} : null);
-  const cloudDiskless = useCloudDisklessMode();
   const [loadedVersion, setLoadedVersion] = useState(0);
   const requestSeq = useRef(0);
 
@@ -155,7 +155,7 @@ export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
       if (event.storageArea && event.storageArea !== localStorage) return;
       if (event.key === LOCALE_STORAGE_KEY || event.key === null) {
         const detected = isLocale(event.newValue) ? event.newValue : browserLocale();
-        const preferred = { locale: detected ?? 'zh-CN', explicit: Boolean(detected) };
+        const preferred = { locale: detected ?? (cloudDiskless ? 'en' : 'zh-CN'), explicit: Boolean(detected) };
         preferredChoice.current = preferred;
         if (routeOverride.current) return;
         setLocaleExplicit(preferred.explicit);
