@@ -355,6 +355,73 @@ it.each([
 });
 
 it.each([
+  ['free', 'relight', 'direction', 'left', 'Backlight', 'back'],
+  ['go', 'video-camera-control', 'movement', 'push-in', 'Orbit', 'orbit'],
+  ['free', 'video-multi-shot', 'shots', '3', '4 shots', '4'],
+] as const)('gates %s preview feature controls in %s until the model is runnable', async (plan, scene, key, initial, label, next) => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { mediaEditorDestination, supportsScene } = await import('./creativeStudios');
+  const { guestMediaCatalog } = await import('./guestMediaCatalog');
+  const gate = await import('./monetization/monetizationGateBus');
+  const balance = vi.spyOn(gate, 'openBalanceGate').mockImplementation(() => {});
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockReturnValue(new Promise(() => {}));
+  try {
+    const destination = mediaEditorDestination(scene);
+    const preview = guestMediaCatalog.models.find(model => supportsScene(model, destination.scene))!;
+    const field = scene === 'relight' ? 'relight' : 'videoChoices';
+    const draft: AssetDraft = {
+      modality: preview.modality, prompt: 'Ocean sunset', references: scene === 'relight' ? [reference('source')] : [],
+      [field]: { [key]: initial }, capabilityOptions: { [key]: initial },
+    };
+    const original = structuredClone(draft);
+    const render = (provider: ProviderState, models: Model[]) => act(async () => root.render(
+      <AssetComposer {...props} draft={draft} studio={{
+        destination: { ...destination, model: preview.id }, chooseModel: vi.fn(), remember: vi.fn(),
+        catalog: { catalog: { mode: 'opendesign', models, status: { routes: {}, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+      }} />,
+    ));
+    const changeFeature = async () => {
+      if (scene === 'relight') {
+        const trigger = container.querySelector<HTMLButtonElement>('.om-relight-trigger')!;
+        if (trigger.getAttribute('aria-expanded') !== 'true') await act(async () => trigger.click());
+      } else {
+        const control = scene === 'video-camera-control' ? 'Camera movement' : 'Shot count';
+        await act(async () => container.querySelector<HTMLElement>(`[role="combobox"][aria-label="${control}"]`)!.click());
+      }
+      const selector = scene === 'relight' ? '.om-relight-popover [role="group"] button' : '[data-slot="select-item"]';
+      const option = [...document.querySelectorAll<HTMLElement>(selector)].find(item => item.textContent === label)!;
+      await act(async () => option.click());
+    };
+
+    await render({ ...unifiedCloudProvider, plan, available: false, mediaEntitlement: 'not-included' }, []);
+    await changeFeature();
+    expect(balance).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ hookId: 'model_picker_upgrade', modality: draft.modality }));
+    expect(props.setDraft).not.toHaveBeenCalled();
+    expect(draft).toEqual(original);
+    expect(generate).not.toHaveBeenCalled();
+
+    balance.mockClear();
+    await render({ ...unifiedCloudProvider, plan: 'pro' }, [{ ...preview, source: 'live' }]);
+    await changeFeature();
+    expect(balance).not.toHaveBeenCalled();
+    expect(props.setDraft).toHaveBeenCalledOnce();
+    const [update] = vi.mocked(props.setDraft).mock.calls[0];
+    expect(typeof update === 'function' ? update(draft) : update).toEqual({
+      ...original, [field]: { [key]: next }, capabilityOptions: { [key]: next },
+    });
+  } finally {
+    balance.mockRestore();
+    vi.unstubAllGlobals();
+    setCachedCloudDisklessMode(null);
+    resetAccountSummaryCacheForTest();
+  }
+});
+
+it.each([
   ['opengame', 'go', true],
   ['opengame', 'plus', false],
   ['openmotion', 'go', false],
