@@ -774,11 +774,11 @@ export function SuperAgentWorkspace({
   // switch or blank-task reset (`homeVisit` / New task) bumps the scope key and clears it.
   const [blankResetSeq, setBlankResetSeq] = useState(0);
   const pendingMaterializedRef = useRef<{ chatId: string; fromScopeKey: number } | null>(null);
-  const markMaterializedInPlace = (nextChatId: string) => {
+  const markMaterializedInPlace = useCallback((nextChatId: string) => {
     if (!routedChatIdRef.current) {
       pendingMaterializedRef.current = { chatId: nextChatId, fromScopeKey: composerScopeRef.current.key };
     }
-  };
+  }, []);
   // Only landing pages own studio drafts. A conversation, even one with no messages yet,
   // must never be filed under the studio that happened to open it.
   const studio: DraftStudio | null = !active || chatId ? null
@@ -2457,8 +2457,10 @@ export function SuperAgentWorkspace({
       const existing = await listSuperAgentChats(projectId).catch(() => ({ conversations: [], externalTasks: [] }));
       const linked = existing.conversations[0];
       if (linked) {
-        openedDesignProjectRef.current = null;
-        setActiveTabId(`design:${projectId}`);
+        const linkedArtifactId = `design:${projectId}`;
+        handedOffDesignProjectRef.current = projectId;
+        setOpenTabIds(prev => (prev.includes(linkedArtifactId) ? prev : [...prev, linkedArtifactId]));
+        setActiveTabId(linkedArtifactId);
         setViewerWidth(prev => prev ?? 720);
         setViewerOpen(true);
         onChatIdChange(linked.id, replace);
@@ -2499,6 +2501,7 @@ export function SuperAgentWorkspace({
         requestId: `open-design:${projectId}`,
       });
       applyChatSnapshot(conversation, true);
+      setOpenTabIds(prev => (prev.includes(artifactId) ? prev : [...prev, artifactId]));
       setActiveTabId(artifactId);
       setViewerWidth(prev => prev ?? 720);
       setViewerOpen(true);
@@ -2508,7 +2511,7 @@ export function SuperAgentWorkspace({
         title: resolvedTitle,
       }]);
       markMaterializedInPlace(conversation.id);
-      openedDesignProjectRef.current = null;
+      handedOffDesignProjectRef.current = projectId;
       onChatIdChange(conversation.id, replace);
     } catch {
       // Fallback to local split preview when unauthenticated or chat creation is unavailable.
@@ -2543,17 +2546,23 @@ export function SuperAgentWorkspace({
   ]);
 
   const openedDesignProjectRef = useRef<string | null>(null);
+  const handedOffDesignProjectRef = useRef<string | null>(null);
   useEffect(() => {
     const prevId = openedDesignProjectRef.current;
     if (!active || !requestedDesignProjectId) {
-      if (prevId && !requestedDesignProjectId) {
+      const handedOff = handedOffDesignProjectRef.current;
+      if (prevId && !requestedDesignProjectId && handedOff !== prevId) {
         setViewerOpen(false);
         setOpenTabIds(prev => prev.filter(id => id !== `design:${prevId}`));
       }
-      openedDesignProjectRef.current = null;
+      if (!requestedDesignProjectId) {
+        openedDesignProjectRef.current = null;
+        handedOffDesignProjectRef.current = null;
+      }
       return;
     }
     if (openedDesignProjectRef.current === requestedDesignProjectId) return;
+    handedOffDesignProjectRef.current = null;
     openedDesignProjectRef.current = requestedDesignProjectId;
     void openDesignProjectInAgent(requestedDesignProjectId, true);
   }, [active, requestedDesignProjectId, openDesignProjectInAgent]);

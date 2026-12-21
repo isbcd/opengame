@@ -146,7 +146,8 @@ export function canDiscoverExternalGameTool(auth: AuthContext, name: ExternalGam
 export function requireExternalGameAccess(auth: AuthContext, name: ExternalGameToolName, args: Args) {
   if (!hasExternalGameOwner(auth)) throw new CloudError('FORBIDDEN', 'An authenticated workspace owner identity is required.');
   if (name === 'opendesign_present' && args.target === 'artifact') {
-    throw new CloudError('INVALID_ARGUMENT', 'For a preview, call opendesign_project_read with studio="game", action="get", and projectId, then open studioUrl. Use target="share" and action="publish" with the current versionId only for an explicitly requested public link.', { applied: false });
+    const studio = args.studio === 'design' ? 'design' : 'game';
+    throw new CloudError('INVALID_ARGUMENT', `For a preview, call opendesign_project_read with studio="${studio}", action="get", and projectId, then open studioUrl. Use target="share" and action="publish" with the current versionId only for an explicitly requested public link.`, { applied: false });
   }
   const write = isExternalGameWrite(name, args.action);
   const scope = write ? 'projects:write' : 'projects:read';
