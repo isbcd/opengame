@@ -6363,12 +6363,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       // Authorization header) and One Tap availability so Studio skips auth-only cold-load
       // fetches for guests without delaying sign-in transitions.
       // Validate the selected browser session before including authenticated editor preloads.
-      const hasAuthHeader = c.req.header('authorization') !== undefined;
-      const { cookies: browserCookies, hasSession: hasValidBrowserSession } = page;
-      const cloudAuthState = config.AUTH_MODE === 'dev'
-        ? 'dev'
-        : hasAuthHeader || hasValidBrowserSession ? 'session'
-        : hasValidBrowserSession === undefined ? 'unknown' : 'guest';
+      const { cookies: browserCookies, hasSession: hasValidBrowserSession, cloudAuthState } = page;
       const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity ? '1' : '0'}"${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.

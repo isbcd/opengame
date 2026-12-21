@@ -108,6 +108,9 @@ export function createPageRollout(config: AppConfig, store: AuthStore, cache: Au
     const hasSession = token && !target && !alias
       ? await hasActiveBrowserSessionToken(store, token, { authMode, cache })
       : session === undefined ? undefined : session !== null;
+    const cloudAuthState = authMode === 'dev' ? 'dev'
+      : request.headers.has('authorization') || hasSession ? 'session'
+      : hasSession === undefined ? 'unknown' : 'guest';
     const page = pageGroup(new URL(request.url).pathname);
     const result = target ? await decide(cache, session, cookies[guestCookie]) : null;
     if (result) decisions.inc({ page, ...result });
@@ -129,6 +132,6 @@ export function createPageRollout(config: AppConfig, store: AuthStore, cache: Au
       if (studio || target) documents.inc({ site: studio ? 'studio' : 'apps', page, status: response.status });
       return response;
     }
-    return { cookies, hasSession, redirect, finish, vary };
+    return { cookies, hasSession, cloudAuthState, redirect, finish, vary };
   };
 }
