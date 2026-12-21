@@ -154,7 +154,10 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
         c.req.path === '/auth/logout' && !acceptsLogoutOrigin(c.req.raw, base, origins.length > 1)) {
       return c.json({ code: 'FORBIDDEN', error: 'CSRF Origin check failed on logout' }, 403);
     }
-    if (base) presentAsApplicationOrigin(c, base, appOrigin);
+    if (base) {
+      c.set('mergedSiteBase', base);
+      presentAsApplicationOrigin(c, base, appOrigin);
+    }
     await next();
     // Streamed responses were written to the socket already; the shared sentinel must never be changed.
     if (!origins.length || c.res === RESPONSE_ALREADY_SENT) return;
