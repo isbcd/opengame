@@ -838,9 +838,12 @@ function selectNewTurnObservedUploads(
 ): ObservedUserAttachment[] {
   try {
     if (!observedUploads?.length) return [];
+    const currentIdx = currentUserMessageId
+      ? chat.messages.findIndex(msg => msg.id === currentUserMessageId)
+      : -1;
+    const priorMessages = currentIdx >= 0 ? chat.messages.slice(0, currentIdx) : [];
     const priorUploadIds = new Set<string>();
-    for (const msg of chat.messages) {
-      if (currentUserMessageId && msg.id === currentUserMessageId) break;
+    for (const msg of priorMessages) {
       if (msg.role !== 'user' || !Array.isArray(msg.attachments)) continue;
       for (const att of msg.attachments) {
         if (att && att.rootKey === 'upload' && typeof att.id === 'string' && att.id) {

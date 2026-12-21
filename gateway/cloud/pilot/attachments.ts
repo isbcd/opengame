@@ -615,6 +615,7 @@ const DOCUMENT_MIMES = new Set([
 const DOCUMENT_EXT_RE = /\.(?:pdf|txt|md|markdown|csv|tsv|json|xml|yaml|yml|doc|docx|xls|xlsx|ppt|pptx|rtf|html|htm)$/i;
 const SHA256_RE = /^[0-9a-f]{64}$/i;
 const SHELF_PROJECT_ID_RE = /^[a-zA-Z0-9._-]{1,128}$/;
+const MIME_TYPE_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/;
 
 /** Classifies a user-uploaded file into a bounded Langfuse attachment category. */
 export function classifyObservedAttachmentCategory(mimeType: string, name: string): ObservedUserAttachmentCategory {
@@ -634,13 +635,21 @@ export function classifyObservedAttachmentCategory(mimeType: string, name: strin
   return 'other';
 }
 
+function normalizeObservedMimeType(raw: string): string {
+  const base = raw.split(';')[0].trim().toLowerCase();
+  return base.length <= 128 && MIME_TYPE_RE.test(base) ? base : 'application/octet-stream';
+}
+
 function buildObservedStorageRef(shelf: ShelfLocation | null): string | undefined {
   if (!shelf || !SHELF_PROJECT_ID_RE.test(shelf.projectId)) return undefined;
   const rawPath = shelf.path.replace(/^\/+/, '');
-  if (!rawPath || /[\x00-\x1f\x7f?#\\]/.test(rawPath)) return undefined;
+  if (!rawPath || /[\x00-\x1f\x7f]/.test(rawPath)) return undefined;
   const segments = rawPath.split('/');
   if (segments.some(seg => !seg || seg === '.' || seg === '..')) return undefined;
-  const ref = `shelf://${shelf.projectId}/${rawPath}`;
+  const encodedPath = segments
+    .map(seg => seg.replace(/[%?#\\]/g, ch => `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`))
+    .join('/');
+  const ref = `shelf://${shelf.projectId}/${encodedPath}`;
   return ref.length <= 512 ? ref : undefined;
 }
 
@@ -652,11 +661,17 @@ function collectObservedUploads(resolved: readonly Resolved[]): ObservedUserAtta
       if (item.kind !== 'upload') continue;
       const id = item.uploadId?.trim();
       if (!id || seen.has(id)) continue;
+      if (!item.file.shelf) continue;
       const storageRef = buildObservedStorageRef(item.file.shelf);
-      if (!storageRef) continue;
+      if (!storageRef) {
+        console.warn('[attachments] Skipped observed upload telemetry with invalid Shelf ref', { id });
+        continue;
+      }
       const name = item.originalName.trim().slice(0, 256);
       if (!name) continue;
-      const mimeType = item.file.mimeType.trim().toLowerCase();
+      const sizeBytes = item.file.sizeBytes;
+      if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0) continue;
+      const mimeType = normalizeObservedMimeType(item.file.mimeType);
       const sha256 = item.sha256 && SHA256_RE.test(item.sha256) ? item.sha256.toLowerCase() : undefined;
       seen.add(id);
       observed.push({
@@ -664,7 +679,7 @@ function collectObservedUploads(resolved: readonly Resolved[]): ObservedUserAtta
         name,
         mimeType,
         category: classifyObservedAttachmentCategory(mimeType, name),
-        sizeBytes: item.file.sizeBytes,
+        sizeBytes,
         ...(sha256 ? { sha256 } : {}),
         storageRef,
       });

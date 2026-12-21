@@ -8380,7 +8380,10 @@ export class SuperAgentConversations {
         const located = meta.shelf ? await (store as ShelfAttachmentStore).find(uploadFile(meta), uploadLocation(meta)) : null;
         if (meta.shelf && !located) return null;
         const shelf = located ? { projectId: located.projectId, path: located.path } : null;
-        const sha256 = meta.sha256 ?? sha256FromShelfEtag(located?.etag);
+        const storedSha = typeof meta.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(meta.sha256)
+          ? meta.sha256.toLowerCase()
+          : undefined;
+        const sha256 = storedSha ?? sha256FromShelfEtag(located?.etag);
         return {
           name: meta.name,
           relativePath: meta.relativePath,

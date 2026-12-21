@@ -187,6 +187,7 @@ test('preparePilotAttachments collects only user-uploaded files with persistent 
     ['u-doc', { name: 'spec.pdf', relativePath: 'spec.pdf', mimeType: 'application/pdf', sizeBytes: 400, shelf: { projectId: 'proj-uploads', path: 'u-doc/spec.pdf' } }],
     ['u-zip', { name: 'bundle.zip', relativePath: 'bundle.zip', mimeType: 'application/octet-stream', sizeBytes: 500, sha256: shaZip, shelf: { projectId: 'proj-uploads', path: 'u-zip/bundle.zip' } }],
     ['u-bin', { name: 'raw.dat', relativePath: 'raw.dat', mimeType: 'application/octet-stream', sizeBytes: 600, shelf: { projectId: 'proj-uploads', path: 'u-bin/raw.dat' } }],
+    ['u-special', { name: 'banner #1?100%.png', relativePath: 'banner #1?100%.png', mimeType: 'image/png; charset=utf-8', sizeBytes: 700, shelf: { projectId: 'proj-uploads', path: 'u-special/banner #1?100%.png' } }],
   ]);
 
   const prepared = await preparePilotAttachments([
@@ -196,6 +197,7 @@ test('preparePilotAttachments collects only user-uploaded files with persistent 
     { id: 'u-doc', kind: 'file', title: 'spec.pdf', rootKey: 'upload', filePath: 'spec.pdf' },
     { id: 'u-zip', kind: 'file', title: 'bundle.zip', rootKey: 'upload', filePath: 'bundle.zip' },
     { id: 'u-bin', kind: 'file', title: 'raw.dat', rootKey: 'upload', filePath: 'raw.dat' },
+    { id: 'u-special', kind: 'file', title: 'banner #1?100%.png', rootKey: 'upload', filePath: 'banner #1?100%.png' },
     // Non-upload attachments must be excluded from user original upload telemetry:
     { id: 'gen-file', kind: 'file', title: 'index.html', rootKey: 'game:game-1', filePath: 'index.html' },
     { id: 'lib-1', kind: 'asset', title: 'generated.png', versionId: 'v-1' },
@@ -221,6 +223,7 @@ test('preparePilotAttachments collects only user-uploaded files with persistent 
     { id: 'u-doc', name: 'spec.pdf', mimeType: 'application/pdf', category: 'document', sizeBytes: 400, storageRef: 'shelf://proj-uploads/u-doc/spec.pdf' },
     { id: 'u-zip', name: 'bundle.zip', mimeType: 'application/octet-stream', category: 'archive', sizeBytes: 500, sha256: shaZip, storageRef: 'shelf://proj-uploads/u-zip/bundle.zip' },
     { id: 'u-bin', name: 'raw.dat', mimeType: 'application/octet-stream', category: 'other', sizeBytes: 600, storageRef: 'shelf://proj-uploads/u-bin/raw.dat' },
+    { id: 'u-special', name: 'banner #1?100%.png', mimeType: 'image/png', category: 'image', sizeBytes: 700, storageRef: 'shelf://proj-uploads/u-special/banner %231%3F100%25.png' },
   ]);
   assert.equal(classifyObservedAttachmentCategory('text/markdown', 'notes.md'), 'document');
   assert.equal(classifyObservedAttachmentCategory('application/zip', 'archive'), 'archive');
@@ -325,4 +328,24 @@ test('runPilotTurn records only newly uploaded attachments per turn across 3 tur
     ...owner, chatId: 'chat-7933', turnId: pilotInputRequestId('chat-7933', 'r4'),
   });
   assert.ok(warnings.some(w => w.message.includes('user attachment telemetry')));
+
+  // Turn 5: omitted turnUserMessageId must not mistakenly treat current user message in chat.messages as prior history
+  const attD: ObservedUserAttachment = {
+    id: 'up-d', name: 'd.pdf', mimeType: 'application/pdf', category: 'document',
+    sizeBytes: 404, sha256: 'd'.repeat(64), storageRef: 'shelf://proj-ws/up-d/d.pdf',
+  };
+  chat.messages.push({
+    id: randomUUID(), role: 'user', text: 'Round 5 unanchored', createdAt: 5,
+    attachments: [{ id: 'up-d', kind: 'file', title: 'd.pdf', rootKey: 'upload' }],
+  } as SuperAgentChat['messages'][number]);
+  deps.attachments = {
+    hasFiles: true,
+    observedUploads: [attD],
+    conversationProject: async () => 'conv-att',
+    handOver: async () => ({ text: '', attachments: [] }),
+  };
+  assert.equal((await runPilotTurn({ chat }, { requestId: 'r5', text: 'Round 5 unanchored' }, deps)).state, 'idle');
+  assert.deepEqual(sends[4].options.observationContext, {
+    ...owner, chatId: 'chat-7933', turnId: pilotInputRequestId('chat-7933', 'r5'), attachments: [attD],
+  });
 });
