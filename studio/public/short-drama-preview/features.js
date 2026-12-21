@@ -130,6 +130,12 @@ document.fonts.ready.then(layout);
 
 const video = document.querySelector('#hero-video');
 new IntersectionObserver(([entry]) => {
-  if (entry.isIntersecting && !reducedMotion.matches) video.play().catch(() => {});
-  else video.pause();
+  if (!entry.isIntersecting || reducedMotion.matches) {
+    video.pause();
+    return;
+  }
+  video.play().catch(error => {
+    // Scrolling out of view can interrupt the pending play request.
+    if (error.name !== 'AbortError') console.warn('Short Drama Studio preview playback failed', error);
+  });
 }).observe(video);
