@@ -132,7 +132,7 @@ it('tracks V2 clicks across MCP guide, MCP client cards, featured skills, and Vi
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('/motion-api/tracking')) {
+      if (url.endsWith('/tracking-test')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as { events?: typeof sent };
         sent.push(...(body.events ?? []));
         return new Response(JSON.stringify({ ok: true }), { status: 202 });
@@ -148,6 +148,7 @@ it('tracks V2 clicks across MCP guide, MCP client cards, featured skills, and Vi
       appVersion: '0.1.0',
       appCommit: 'abcdef1',
     }),
+    { endpoint: '/tracking-test' },
   );
   syncMotionTrackingIdentity({ signedIn: false });
 

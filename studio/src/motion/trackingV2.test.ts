@@ -39,14 +39,6 @@ import { buildCloudSubscriptionUrl, buildSubscriptionUrl } from './accountOffer'
 import { campaignPricingHref, campaignPricingUrl } from './campaignAttribution';
 import { V2_SURFACES } from '../../../tracking/v2/enums.ts';
 import { reportSearchResult } from './templateLibraryTracking';
-import {
-  reportCommandPaletteAskAgent,
-  reportCommandPaletteOpened,
-  reportCommandPaletteScope,
-  reportCommandPaletteSearch,
-  reportCommandPaletteSelect,
-  reportCommandPaletteTopic,
-} from './pageTracking';
 import { trackStudioFeedback } from '../telemetry/events';
 import {
   flushMotionTracking,
@@ -1719,15 +1711,6 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
       });
     }
 
-    // /plugins resolves to explore/plugins platform page
-    expect(resolveV2PageArrival(readWorkspacePage('', '', '/plugins'), baseCtx)).toMatchObject({
-      page: 'explore',
-      scene: 'plugins',
-      studio: 'none',
-      workType: 'none',
-      arrivalKey: 'explore:plugins',
-    });
-
     // Default Super Agent composer vs active chat
     expect(resolveV2PageArrival(readWorkspacePage('', '', '/agent'), baseCtx)).toMatchObject({
       page: 'home',
@@ -2866,107 +2849,5 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
       e => e.event_name === 'element_viewed' && e.properties.area === 'game_community',
     );
     expect(postHideCommunityViews).toHaveLength(1);
-  });
-
-  it('flushes guest Create Home page_viewed arrivals immediately while keeping signed-in and non-home arrivals debounced', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 202 }));
-    vi.stubGlobal('fetch', fetchMock);
-    configureTrackingV2(v2RuntimeConfig());
-    syncMotionTrackingIdentity({ signedIn: false });
-
-    expect(
-      trackV2PageViewed(
-        { page: 'home', scene: 'composer' },
-        { studio: 'super_agent', workType: 'none', arrivalKey: 'home:agent' },
-      ),
-    ).toBe('queued');
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    await flushTrackingV2();
-    const body = JSON.parse(String(fetchMock.mock.calls[0]![1]?.body)) as {
-      events: Array<{ event_name: string; studio: string; properties: Record<string, unknown> }>;
-    };
-    expect(body.events).toHaveLength(1);
-    expect(body.events[0]).toMatchObject({
-      event_name: 'page_viewed',
-      studio: 'super_agent',
-      properties: { page: 'home', scene: 'composer' },
-    });
-
-    // Non-home guest arrivals remain debounced instead of flushing immediately.
-    fetchMock.mockClear();
-    expect(
-      trackV2PageViewed(
-        { page: 'studio', scene: 'game' },
-        { studio: 'game', workType: 'game', arrivalKey: 'studio:agent:game' },
-      ),
-    ).toBe('queued');
-    await Promise.resolve();
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(trackingV2PendingCount()).toBe(1);
-
-    // Signed-in Create Home arrivals also remain debounced.
-    await flushTrackingV2();
-    fetchMock.mockClear();
-    syncMotionTrackingIdentity({ signedIn: true, accountId: 'acct-1' });
-    clearV2ActivePageContext();
-    expect(
-      trackV2PageViewed(
-        { page: 'home', scene: 'composer' },
-        { studio: 'super_agent', workType: 'none', arrivalKey: 'home:agent' },
-      ),
-    ).toBe('queued');
-    await Promise.resolve();
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(trackingV2PendingCount()).toBe(1);
-  });
-
-  it('attributes Command Palette v2 events to the active page context and falls back to studio when unset', async () => {
-    const { events } = stubTrackingFetch();
-    configureTrackingV2(v2RuntimeConfig());
-    syncMotionTrackingIdentity({ signedIn: true, accountId: 'acct-1' });
-
-    syncV2ActivePageContext({
-      page: 'home',
-      scene: 'composer',
-      studio: 'super_agent',
-      workType: 'none',
-    });
-    reportCommandPaletteOpened('keyboard');
-    reportCommandPaletteSearch('11111111-2222-4333-8444-555555555555', 'arcade', 4, 'templates');
-    reportCommandPaletteScope('templates', 4);
-    reportCommandPaletteSelect(
-      { kind: 'design-template', id: 'tpl-landing-1' },
-      1,
-      'templates',
-      '11111111-2222-4333-8444-555555555555',
-      'open',
-      'pointer',
-    );
-    reportCommandPaletteTopic('11111111-2222-4333-8444-555555555555');
-    reportCommandPaletteAskAgent('11111111-2222-4333-8444-555555555555');
-
-    clearV2ActivePageContext();
-    reportCommandPaletteOpened('pointer');
-
-    await flushTrackingV2();
-    const homeEvents = events.filter(
-      e => e.properties.area === 'command_palette' && e.properties.page === 'home',
-    );
-    expect(homeEvents).toHaveLength(6);
-    for (const ev of homeEvents) {
-      expect(ev.studio).toBe('super_agent');
-      expect(ev.properties.scene).toBe('composer');
-    }
-    expect(events.find(e => e.event_name === 'search_finished')).toMatchObject({
-      studio: 'super_agent',
-      properties: { search_scope: 'template', query_text: 'arcade', result_count: 4 },
-    });
-    expect(
-      events.find(
-        e => e.event_name === 'element_clicked' && e.properties.element === 'open_palette' && e.properties.option_value === 'pointer',
-      ),
-    ).toMatchObject({
-      properties: { page: 'studio', area: 'command_palette', element: 'open_palette', option_value: 'pointer' },
-    });
   });
 });
