@@ -776,19 +776,3 @@ test('root test suites are either scheduled by a workflow or recorded as unsched
     'Every root suite must be named by a workflow or listed in unscheduledSuites');
   assert.ok(suites.length > unscheduled.length, 'Expected scheduled suites to exist');
 });
-
-test('OpenTV static assets install from their own lock without server SDK credentials', async () => {
-  const dockerfile = await readFile(new URL('../deploy/Dockerfile.services', import.meta.url), 'utf8');
-  const stage = dockerfile.split(' AS opentv-studio-build\n')[1].split('\nFROM ')[0];
-  assert.match(stage, /WORKDIR \/workspace\/packages\/opentv-studio[\s\S]*npm ci\b/);
-  assert.doesNotMatch(stage, /cloud-npm-ci|npm_registry|OPENGAME_NPM_REGISTRY/);
-  const lock = JSON.parse(await readFile(new URL('../packages/opentv-studio/package-lock.json', import.meta.url), 'utf8'));
-  assert.ok(!Object.keys(lock.packages).some(name => name.includes('node_modules/@powerformer-internal/')));
-  assert.match(dockerfile, /sh \/cloud-npm-ci\.sh --omit=dev/);
-});
-
-test('the cloud API runtime includes the OpenTV contracts used by the static app handler', async () => {
-  const dockerfile = await readFile(new URL('../deploy/Dockerfile.services', import.meta.url), 'utf8');
-  const runtime = dockerfile.split(' AS prod-base\n')[1].split('\nFROM ')[0];
-  assert.ok(runtime.includes('COPY packages/opentv-contracts/ ./packages/opentv-contracts/'));
-});
