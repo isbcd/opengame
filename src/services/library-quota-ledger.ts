@@ -7,7 +7,7 @@
  *   stop counting once `expires_at` passes (timeout release) without needing a sweeper to run first.
  * - Enforcement is opt-in (`LIBRARY_QUOTA_HARD_BLOCK_ENABLED`); usage reporting and ledger sync are always on.
  */
-import { and, eq, inArray, lt, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Database, DbExecutor, DbTransaction } from '../db/client.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { libraryQuotaLedger, libraryQuotaReservations } from '../db/schema/index.ts';
@@ -247,21 +247,20 @@ export async function reserveLibraryCapacity(db: Database, input: ReserveLibrary
     const exceeded = quotaDecision(usage, input.sizeBytes, input.settings.hardBlockEnabled);
     if (exceeded) throw libraryQuotaExceededError(exceeded);
     const expiresAt = new Date(Date.now() + input.settings.reservationTtlSec * 1000);
-    const [row] = await tx
-      .insert(libraryQuotaReservations)
-      .values({
-        workspaceId: input.workspaceId,
-        requestId: input.requestId,
-        reservedBytes: input.sizeBytes,
-        jobId: input.jobId ?? null,
-        state: 'active',
-        expiresAt,
-      })
-      .onConflictDoUpdate({
-        target: [libraryQuotaReservations.workspaceId, libraryQuotaReservations.requestId],
-        set: { reservedBytes: input.sizeBytes, jobId: input.jobId ?? null, state: 'active', expiresAt, updatedAt: new Date() },
-      })
-      .returning({ id: libraryQuotaReservations.id });
+    const result = await tx.execute(sql`
+      INSERT INTO library_quota_reservations
+        (workspace_id, request_id, reserved_bytes, job_id, state, expires_at)
+      VALUES
+        (${input.workspaceId}, ${input.requestId}, ${input.sizeBytes}, ${input.jobId ?? null}, 'active', ${expiresAt})
+      ON CONFLICT (workspace_id, request_id) DO UPDATE SET
+        reserved_bytes = EXCLUDED.reserved_bytes,
+        job_id = EXCLUDED.job_id,
+        state = 'active',
+        expires_at = EXCLUDED.expires_at,
+        updated_at = now()
+      RETURNING id
+    `);
+    const row = (result.rows as Array<{ id: string }>)[0];
     return row?.id ?? null;
   });
 }
@@ -286,11 +285,13 @@ export async function releaseExpiredLibraryReservations(
   workspaceId: string,
   now = new Date(),
 ): Promise<number> {
-  const rows = await db
-    .update(libraryQuotaReservations)
-    .set({ state: 'expired', updatedAt: now })
-    .where(and(eq(libraryQuotaReservations.workspaceId, workspaceId), eq(libraryQuotaReservations.state, 'active'), lt(libraryQuotaReservations.expiresAt, now)))
-    .returning({ id: libraryQuotaReservations.id });
+  const result = await db.execute(sql`
+    UPDATE library_quota_reservations
+    SET state = 'expired', updated_at = ${now}
+    WHERE workspace_id = ${workspaceId} AND state = 'active' AND expires_at < ${now}
+    RETURNING id
+  `);
+  const rows = result.rows as Array<{ id: string }>;
   return rows.length;
 }
 
@@ -307,27 +308,19 @@ export interface RecordLibraryVersionInput {
 /** Ledger sync for a newly committed library version. Run it in the transaction that inserts the version row. */
 export async function recordLibraryVersion(db: DbExecutor, input: RecordLibraryVersionInput): Promise<void> {
   const state: LibraryQuotaLedgerState = input.trashed ? 'trash' : 'active';
-  await db
-    .insert(libraryQuotaLedger)
-    .values({
-      workspaceId: input.workspaceId,
-      assetId: input.assetId,
-      assetVersionId: input.assetVersionId,
-      sizeBytes: input.sizeBytes,
-      state,
-      shelfProjectId: input.shelfProjectId ?? null,
-      shelfPath: input.shelfPath ?? null,
-    })
-    .onConflictDoUpdate({
-      target: [libraryQuotaLedger.assetVersionId],
-      set: {
-        sizeBytes: input.sizeBytes,
-        state,
-        shelfProjectId: input.shelfProjectId ?? null,
-        shelfPath: input.shelfPath ?? null,
-        updatedAt: new Date(),
-      },
-    });
+  await db.execute(sql`
+    INSERT INTO library_quota_ledger
+      (workspace_id, asset_id, asset_version_id, size_bytes, state, shelf_project_id, shelf_path)
+    VALUES
+      (${input.workspaceId}, ${input.assetId}, ${input.assetVersionId}, ${input.sizeBytes}, ${state},
+       ${input.shelfProjectId ?? null}, ${input.shelfPath ?? null})
+    ON CONFLICT (asset_version_id) DO UPDATE SET
+      size_bytes = EXCLUDED.size_bytes,
+      state = EXCLUDED.state,
+      shelf_project_id = EXCLUDED.shelf_project_id,
+      shelf_path = EXCLUDED.shelf_path,
+      updated_at = now()
+  `);
 }
 
 export interface LibraryLedgerReconcileResult {
@@ -419,10 +412,12 @@ export async function reconcileWorkspaceLibraryLedger(
         });
       }
       if (stale.length > 0) {
-        await tx
-          .update(libraryQuotaLedger)
-          .set({ state: 'released', updatedAt: new Date() })
-          .where(inArray(libraryQuotaLedger.id, stale.map((row) => row.id)));
+        const staleIds = stale.map((row) => row.id);
+        await tx.execute(sql`
+          UPDATE library_quota_ledger
+          SET state = 'released', updated_at = now()
+          WHERE id IN (${sql.join(staleIds.map((id) => sql`${id}::uuid`), sql`, `)})
+        `);
       }
     }
 
