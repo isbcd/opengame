@@ -786,3 +786,9 @@ test('OpenTV static assets install from their own lock without server SDK creden
   assert.ok(!Object.keys(lock.packages).some(name => name.includes('node_modules/@powerformer-internal/')));
   assert.match(dockerfile, /sh \/cloud-npm-ci\.sh --omit=dev/);
 });
+
+test('the cloud API runtime includes the OpenTV contracts used by the static app handler', async () => {
+  const dockerfile = await readFile(new URL('../deploy/Dockerfile.services', import.meta.url), 'utf8');
+  const runtime = dockerfile.split(' AS prod-base\n')[1].split('\nFROM ')[0];
+  assert.ok(runtime.includes('COPY packages/opentv-contracts/ ./packages/opentv-contracts/'));
+});
