@@ -1,7 +1,8 @@
 import { healthPaths } from '../../gateway/health-paths.ts';
 import { accountPaths, phaseOneCallPath } from '../../gateway/account-paths.ts';
 import { resolveGenerationModeAndModel, serializeJob } from './media-job-response.ts';
-import { appendVary, buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
+import { createPageRollout } from './legacy-page-rollout.ts';
+import { buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
 import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
 import { runCloudScenario, registerScenarioBundleRoutes } from './cloud-scenarios.ts';
 import { createCloudLibraryBridge, createDelegatedScenarioStores, type CloudLibraryBridge } from '../services/cloud-scenario-bridge.ts';
@@ -15,7 +16,7 @@ import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import { renderRoutePreloadHints, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
-import { mergedSiteAmrSignoutMeta, mergedSiteVary, renderMergedSiteDocument, resolveMergedSiteBase } from '../infra/merged-site.ts';
+import { mergedSiteAmrSignoutMeta, renderMergedSiteDocument, resolveMergedSiteBase } from '../infra/merged-site.ts';
 import { installMergedSite, mergedSiteBridgeRequest } from './merged-site-middleware.ts';
 import { mountLegacyHostHandoff } from '../auth/legacy-host-handoff.ts';
 import { stopPilotSessionsOnLogout } from '../auth/session-lineage.ts';
@@ -84,7 +85,7 @@ import { publicDesignFiles, resolveDesignSystemFile } from '../../packages/desig
 import { injectRuntimeConfigIntoHtml } from '../../packages/observability/config.ts';
 import { studioWebObservability } from '../infra/web-sentry-build.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../../shared/tracking-runtime-config.ts';
-import { detectRequestCountry, injectRuntimeCountry, studioCountryVary } from '../../shared/runtime-country.ts';
+import { detectRequestCountry, injectRuntimeCountry } from '../../shared/runtime-country.ts';
 import { commitProjectEdit } from '../services/project-edit.ts';
 import type { CanvasFit, CanvasRatio } from '../../shared/composition-canvas.ts';
 import type { AudioKind } from '../../shared/audio-kind.ts';
@@ -174,7 +175,6 @@ import {
   amrPilotPatCacheKey,
   amrPilotPatSessionKey,
   DEFAULT_PAT_AMR_PILOT_TTL_SEC,
-  hasActiveBrowserSessionToken,
   isMutatingMethod,
   parseCookies,
   PAT_PILOT_SESSION_PREFIX,
@@ -4672,14 +4672,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/motion-api/github-stars', respondGithubStars);
 
   // Preserve legacy `/super-agent` bookmarks from OpenMotion by redirecting to `/agent`.
-  app.get('/super-agent', (c) => {
-    const reqUrl = new URL(c.req.url);
-    return c.redirect(`/agent${reqUrl.search}`, 301);
-  });
-  app.get('/super-agent/*', (c) => {
+  const preparePage = createPageRollout(config, authStore, authCache);
+  app.on('GET', ['/super-agent', '/super-agent/*'], async (c) => {
+    const page = await preparePage(c, true);
+    if (page.redirect) return page.redirect;
     const reqUrl = new URL(c.req.url);
     const suffix = reqUrl.pathname.slice('/super-agent'.length);
-    return c.redirect(`/agent${suffix}${reqUrl.search}`, 301);
+    return page.finish(c.redirect(`/agent${suffix}${reqUrl.search}`, 301));
   });
 
   // -------------------------------------------------------------------------
@@ -6329,6 +6328,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
     const notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search);
 
+    const page = await preparePage(c);
+    if (page.redirect) return page.redirect;
+
     // SPA index.html fallback for client-side routes, with runtime observability config injected when enabled.
     // Unknown routes still serve the Studio shell so the browser renders the dedicated 404 page,
     // while returning an authentic HTTP 404 status code.
@@ -6362,14 +6364,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       // fetches for guests without delaying sign-in transitions.
       // Validate the selected browser session before including authenticated editor preloads.
       const hasAuthHeader = c.req.header('authorization') !== undefined;
-      const browserCookies = parseCookies(c.req.header('cookie'));
-      const rawSessionCookie = readBrowserSessionToken(browserCookies);
-      const hasValidBrowserSession = rawSessionCookie
-        ? await hasActiveBrowserSessionToken(authStore, rawSessionCookie, {
-            authMode: config.AUTH_MODE,
-            cache: authCache,
-          })
-        : false;
+      const { cookies: browserCookies, hasSession: hasValidBrowserSession } = page;
       const cloudAuthState = config.AUTH_MODE === 'dev'
         ? 'dev'
         : (hasAuthHeader || hasValidBrowserSession ? 'session' : 'guest');
@@ -6407,19 +6402,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
         ? { 'Origin-Agent-Cluster': '?1' }
         : {};
       const clearProbe = headOnly ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
-      const baseHtmlVary = config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary;
-      const htmlVary = appendVary(appendVary(baseHtmlVary, 'Accept-Language'), 'Accept-Encoding');
       const htmlCacheHeaders = {
         ...(clearProbe ? { 'Set-Cookie': clearProbe } : {}),
         'Cache-Control': config.AUTH_MODE === 'oidc' ? 'private, no-cache' : 'no-cache',
-        Vary: mergedSiteVary(config, htmlVary),
+        Vary: page.vary,
       };
       const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
       const documentSecurityHeaders = allowSameOriginEmbed
         ? studioEmbeddedDocumentSecurityHeaders
         : studioDocumentSecurityHeaders;
       if (!notFoundRoute && matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
-        return new Response(null, {
+        return page.finish(new Response(null, {
           status: 304,
           headers: {
             ...documentSecurityHeaders,
@@ -6428,9 +6421,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
             'X-Content-Type-Options': 'nosniff',
             ...originAgentClusterHeaders,
           },
-        });
+        }));
       }
-      return new Response(headOnly ? null : new Uint8Array(htmlPayload), {
+      return page.finish(new Response(headOnly ? null : new Uint8Array(htmlPayload), {
         status: notFoundRoute ? 404 : 200,
         headers: {
           ...documentSecurityHeaders,
@@ -6442,22 +6435,22 @@ export function createApiApp(deps: CreateApiAppDeps): {
           'X-Content-Type-Options': 'nosniff',
           ...originAgentClusterHeaders,
         },
-      });
+      }));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
 
     if (notFoundRoute) {
-      return new Response('Page not found.', {
+      return page.finish(new Response('Page not found.', {
         status: 404,
         headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-      });
+      }));
     }
 
-    return new Response('OpenMotion Studio has not been built yet. Run npm run build:studio.', {
+    return page.finish(new Response('OpenMotion Studio has not been built yet. Run npm run build:studio.', {
       status: 503,
       headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-    });
+    }));
   });
 
   return {
