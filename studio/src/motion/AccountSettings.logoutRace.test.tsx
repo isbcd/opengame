@@ -3,7 +3,8 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterAll, expect, it, vi } from 'vitest';
 
-const hooks = vi.hoisted(() => {
+const hooks = await vi.hoisted(async () => {
+  const { amrTestOrigin } = await import('../api/amrSession.testHelpers');
   // The merged host announces its public base before any module reads it.
   const meta = document.createElement('meta');
   meta.name = 'od-public-base';
@@ -13,7 +14,7 @@ const hooks = vi.hoisted(() => {
   meta.dataset.auth = '/studio/_api/game';
   meta.dataset.assets = '/studio-assets/game/abc1234';
   meta.dataset.amrSignoutEnabled = '1';
-  meta.dataset.amrSignoutOrigin = 'https://amr.example.test';
+  meta.dataset.amrSignoutOrigin = amrTestOrigin;
   document.head.appendChild(meta);
   // Node shares native channels across Vitest workers. Give this simulated origin its own namespace.
   const scope = crypto.randomUUID();
@@ -36,6 +37,8 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
   isCloudWebMode: () => true,
 }));
 
+import { resolveUrl, signoutUrl } from '../api/amrSession.testHelpers';
+import { safeLocalStorage } from '../utils/safeStorage';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { getHostedAccountState, resetAccountSummaryCacheForTest, signOutHostedAccount, useAccountSummary } from './AccountSettings';
 import { getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
@@ -108,8 +111,8 @@ async function captureSenderLogout() {
     const messages = Promise.all([nextNotice(site), nextNotice(auth)]);
     const fetcher = vi.fn(async (input: string) => {
       if (input === '/auth/logout') return Response.json({ ok: true });
-      if (input.endsWith('/resolve')) return Response.json({ current: { appUserId: 'app-a', sessionId: 'S1' } });
-      if (input.endsWith('/sign-out')) return Response.json({ success: true });
+      if (input === resolveUrl) return Response.json({ current: { appUserId: 'app-a', sessionId: 'S1' } });
+      if (input === signoutUrl) return Response.json({ success: true });
       throw new Error('Unexpected session request');
     });
     vi.stubGlobal('fetch', fetcher);
@@ -151,8 +154,11 @@ it.each(['od:session', 'od-auth-session'])('ODSM-139 refreshes once with %s firs
   const items = () => Array.from(document.querySelectorAll('[role="menuitem"]'), item => item.textContent);
   const pending = Promise.withResolvers<typeof guest>();
   try {
-    const menu = createElement(ApplicationAccountMenu, { settings: null, openSettings: vi.fn() });
-    await act(async () => root.render(createElement(I18nProvider, { initialLocale: 'en', children: menu })));
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <ApplicationAccountMenu settings={null} openSettings={vi.fn()} />
+      </I18nProvider>,
+    ));
     await toggle();
     expect(items()).toContain('Sign out');
     expect(items()).toContain('A');
@@ -160,7 +166,8 @@ it.each(['od:session', 'od-auth-session'])('ODSM-139 refreshes once with %s firs
     expect(items()).toHaveLength(0);
     const before = summaryReads();
     const lastAccount = 'od.session.lastAccount.v1';
-    expect(window.localStorage.getItem(lastAccount)).toBe('u1');
+    const storage = safeLocalStorage()!;
+    expect(storage.getItem(lastAccount)).toBe('u1');
     hooks.request.mockReturnValue(pending.promise);
     const siteFirst = first === OD_SESSION_CHANNEL_NAME;
     await deliver(first, siteFirst ? siteNotice : authNotice);
@@ -173,7 +180,7 @@ it.each(['od:session', 'od-auth-session'])('ODSM-139 refreshes once with %s firs
     expect(items()).toContain('Account');
     expect(items()).not.toContain('A');
     expect(items()).not.toContain('Sign out');
-    expect(window.localStorage.getItem(lastAccount)).toBeNull();
+    expect(storage.getItem(lastAccount)).toBeNull();
     expect(getHostedAccountState()).toBe('signed-out');
     expect(getPrivateSwrIdentity()).toBeNull();
     expect(summaryReads()).toBe(before + 1);

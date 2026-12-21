@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetPublicBaseCache } from '../../../shared/public-base';
 import { resolveAmrSession } from '../api/amrSession';
+import { amrTestOrigin as origin, resolveUrl, signoutUrl } from '../api/amrSession.testHelpers';
+import { safeLocalStorage } from '../utils/safeStorage';
 import { installMotionLane } from '../utils/motionLaneTestUtils';
 import {
   getHostedAccountState, readHostedAccountSummary, resetAccountSummaryCacheForTest,
@@ -14,9 +16,6 @@ const request = vi.hoisted(() => vi.fn());
 vi.mock('./gatewayClient', () => ({ gatewayRequest: request }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
 
-const origin = 'https://amr.example.test';
-const resolveUrl = origin + '/api/auth/account/resolve';
-const signoutUrl = origin + '/api/auth/sign-out';
 const a = { appUserId: 'A', sessionId: 'S1' };
 const b = { appUserId: 'B', sessionId: 'S2' };
 const pinnedA = { expectedAppUserId: 'A', expectedSessionId: 'S1' };
@@ -35,7 +34,7 @@ afterEach(() => {
   resetAccountSummaryCacheForTest();
   resetOdSessionChannelForTest();
   setPrivateSwrIdentity(null);
-  window.localStorage.clear();
+  safeLocalStorage()?.clear();
   document.head.querySelectorAll('meta[name="od-public-base"], meta[name="openmotion-auth"]').forEach(meta => meta.remove());
   resetPublicBaseCache();
   vi.restoreAllMocks();
