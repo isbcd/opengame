@@ -1093,6 +1093,15 @@
   border-radius: var(--motion-radius-md);
   color: var(--motion-muted);
 }
+[data-motion-studio] [data-media-tabs] .om-community-back {
+  align-self: center;
+  margin: 0;
+  flex-shrink: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 [data-motion-studio] .om-community-back:hover { color: var(--motion-strong); background: var(--motion-hover); }
 .om-explore[data-home-community] { display: flex; flex-direction: column; }
 .om-home-community { flex: 1 0 auto; width: 100%; padding: var(--motion-space-20) var(--motion-space-24) var(--motion-space-48); max-width: 1440px; margin: 0 auto; }

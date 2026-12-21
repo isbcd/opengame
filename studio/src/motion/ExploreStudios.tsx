@@ -7,7 +7,9 @@ import { TemplateIndustryMenu } from './TemplateIndustryMenu';
 import { SkillSubmissionLink } from './SkillSubmissionLink';
 import { templateContributionUrl } from './templateContribution';
 import { MotionIcon } from './icons';
-import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { MediaTabsHost } from './MediaTabsHost';
+import { memo, Suspense, useContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { exploreCommunities, findMediaStudio, findTechniqueStudio, type CreativeStudio, type ExploreCommunity, type MediaStudio } from '../../../shared/studio-catalog';
 import type { GalleryTemplate, TemplatePage } from '../../../shared/catalog';
 import { workspacePageHref, type ExploreFilters, type TemplateCollection } from './workspacePageRouting';
@@ -731,14 +733,16 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
       && restoreWorkspaceSource(source)) return;
     writeWorkspaceHistory(inspirationHref(), true);
   };
+  const headerHost = useContext(MediaTabsHost);
+  const backButton = workspaceCommunity && (
+    <Button type="button" variant="plain" className="om-community-back" onClick={backToInspiration}>
+      <RemixIcon name="arrow-left-line" size={16} />
+      {t('Back to {studio}', { studio: t('Explore inspiration') })}
+    </Button>
+  );
   const feed = showingCommunity && (
     <main className="om-explore" data-home-community>
-      {workspaceCommunity && (
-        <Button type="button" variant="plain" className="om-community-back" onClick={backToInspiration}>
-          <RemixIcon name="arrow-left-line" size={16} />
-          {t('Back to {studio}', { studio: t('Explore inspiration') })}
-        </Button>
-      )}
+      {props.active && headerHost ? createPortal(backButton, headerHost) : backButton}
       <Suspense fallback={null}><HomeCommunity footer={footer} onOpenGame={id => openGame(id)} onOpenAgent={() => props.onBuildGameInSuperAgent ? props.onBuildGameInSuperAgent() : openGame()} /></Suspense>
     </main>
   );

@@ -1433,3 +1433,15 @@
 }
 /* The account menu's Upgrade row, for plans below the top tier. */
 .om-account-upgrade .om-menu-label { color: var(--motion-accent); font-weight: var(--motion-weight-medium); }
+
+/* Reserve the leading space for media tabs or the community back button. */
+.om-app-stage-body [data-media-tabs] {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.om-app-stage-body [data-media-tabs]:empty,
+.om-app-collapsed-bar:has([data-media-tabs]:not(:empty)) .om-app-collapsed-bar-left > :is(.om-app-brand, .om-app-collapsed-title, .om-app-collapsed-divider) {
+  display: none;
+}

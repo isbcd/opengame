@@ -58,6 +58,7 @@ import { trackMotion } from './tracking';
 import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
 import { ApplicationAccountMenu, WorkspaceUtilityActions } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
+import { HOME_COMMUNITY_PATH } from './homeRoutes';
 import { MediaTabsHost } from './MediaTabsHost';
 import { SessionActionsContext } from '../super-agent/SessionActions';
 import { PricingEntry } from './PricingEntry';
@@ -1271,7 +1272,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [dockWorkspaceRail, appSidebarOpen, updateAppSidebarOpen]);
   const showCollapsedWorkspaceBar = dockWorkspaceRail && !appSidebarOpen;
   const showTopHeader = (narrow && showTopHeaderBase) || showCollapsedWorkspaceBar;
-  const mediaTabs = isMediaToolPage && !showHomeTopNav ? <div data-media-tabs ref={setMediaTabsHost} /> : null;
+  const communityHeader = navPage.workspaceRail && routerLocation.pathname.replace(/\/$/, '') === HOME_COMMUNITY_PATH;
+  const mediaTabs = (isMediaToolPage || communityHeader) && !showHomeTopNav ? <div data-media-tabs ref={setMediaTabsHost} /> : null;
   const sessionHeader = !hostChrome && navSuperAgentActive && Boolean(navPage.superAgentChat);
   const bfBannerVisible = !hostChrome && bfBannerShown;
   const desktopApp = isDesktopApp();

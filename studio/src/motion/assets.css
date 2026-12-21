@@ -3977,17 +3977,6 @@ video.om-step-output-art {
   color: var(--motion-dim);
 }
 
-/* Keep the action cluster fixed and let only the media tabs scroll. */
-.om-app-stage-body [data-media-tabs] {
-  display: flex;
-  align-items: center;
-  flex: 1 1 0;
-  min-width: 0;
-}
-.om-app-stage-body [data-media-tabs]:empty,
-.om-app-collapsed-bar:has([data-media-tabs]:not(:empty)) .om-app-collapsed-bar-left > :is(.om-app-brand, .om-app-collapsed-title, .om-app-collapsed-divider) {
-  display: none;
-}
 [data-media-tabs] > .om-studio-bar,
 [data-media-tabs] .om-studio-bar-views {
   padding: 0;

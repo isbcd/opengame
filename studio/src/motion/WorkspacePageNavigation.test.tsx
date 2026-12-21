@@ -3406,7 +3406,8 @@ it('opens the community feed from News and returns to inspiration in the workspa
   await waitForMount(() => container.querySelector('.om-home-community'), 'community feed');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(container.querySelector('.om-app-sidebar')).not.toBeNull();
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-community-back')!.click());
+  expect(container.querySelectorAll('.om-community-back')).toHaveLength(1);
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-media-tabs] .om-community-back')!.click());
   await waitForMount(() => location.pathname === '/explore', 'inspiration');
   expect(page().workspaceRail).toBe(true);
   expect(viewAll()?.closest('main')?.hidden).toBe(false);
