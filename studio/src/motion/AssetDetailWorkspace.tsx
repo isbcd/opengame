@@ -1,4 +1,6 @@
 import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
+import { SettingsDialog } from './settingsPrimitives';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { assetMediaUrl, assetSourceLabel, assetVersion, type AssetReference, type LibraryAsset } from '../../../shared/asset-library';
 import { useI18n } from '../i18n/I18n';
@@ -76,7 +78,21 @@ function AssetVersionAction({ label, icon, primary = false, onClick }: { label: 
   return <Tooltip label={label} disabled={!overflow} wrap withinDialog><Button variant="ghost" className="om-button h-auto" data-primary={primary || undefined} onClick={onClick}>{icon}<span className="om-asset-version-action-label" ref={text}>{label}</span></Button></Tooltip>;
 }
 
-function AssetVersionItem({ preview, selected, onSelect, children }: { preview: ReactNode; selected: boolean; onSelect: () => void; children: ReactNode }) {
+function AssetVersionItem({
+  preview,
+  selected,
+  onSelect,
+  onDelete,
+  deleteLabel,
+  children,
+}: {
+  preview: ReactNode;
+  selected: boolean;
+  onSelect: () => void;
+  onDelete?: () => void;
+  deleteLabel?: string;
+  children: ReactNode;
+}) {
   const details = useRef<HTMLSpanElement>(null), [previewSize, setPreviewSize] = useState<number>();
   useLayoutEffect(() => {
     const element = details.current!;
@@ -89,21 +105,44 @@ function AssetVersionItem({ preview, selected, onSelect, children }: { preview: 
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return <Button variant="plain" className="om-nav-item om-asset-version" aria-pressed={selected} onClick={onSelect}
-    style={previewSize ? { '--asset-version-preview-size': `${previewSize}px` } as CSSProperties : undefined}>
-    {preview}<span ref={details}>{children}</span>{selected && <RemixIcon name="check-line" size={14} />}
-  </Button>;
+  return (
+    <div className="om-asset-version-row">
+      <Button variant="plain" className="om-nav-item om-asset-version" aria-pressed={selected} onClick={onSelect}
+        style={previewSize ? { '--asset-version-preview-size': `${previewSize}px` } as CSSProperties : undefined}>
+        {preview}<span ref={details}>{children}</span>{selected && <RemixIcon name="check-line" size={14} />}
+      </Button>
+      {onDelete && (
+        <IconButton
+          size="sm"
+          variant="plain"
+          type="button"
+          className="om-asset-version-delete"
+          aria-label={deleteLabel ?? 'Delete version'}
+          icon={<RemixIcon name="delete-bin-line" size={13} />}
+          onClick={event => {
+            event.stopPropagation();
+            onDelete();
+          }}
+        />
+      )}
+    </div>
+  );
 }
 
-export function AssetDetailWorkspace({ asset, versionId, active, uploading, saving = false, navigation, editor, activity, taskControls, backLabel, modelDisplayName, voiceName, durationLabel, editLabel, onBack, onVersion, onUpdate, onEdit, onReference, onFirstFrame, onContinueFromLastFrame, continuingLastFrame = false, onOpenReference, onUpload, onDownload }: {
+export function AssetDetailWorkspace({ asset, versionId, active, uploading, saving = false, navigation, editor, activity, taskControls, backLabel, modelDisplayName, voiceName, durationLabel, editLabel, onBack, onVersion, onUpdate, onDeleteVersion, onEdit, onReference, onFirstFrame, onContinueFromLastFrame, continuingLastFrame = false, onOpenReference, onUpload, onDownload }: {
   asset: LibraryAsset; versionId: string; active: boolean; uploading: boolean; saving?: boolean; navigation: ReactNode; editor?: ReactNode; activity?: ReactNode; taskControls?: ReactNode;
   backLabel?: string; modelDisplayName?: string; voiceName?: string; durationLabel?: string; editLabel?: string;
   onBack: () => void; onVersion: (id: string) => void;
-  onUpdate: (changes: Record<string, unknown>) => Promise<boolean | void>; onEdit: () => void; onFirstFrame?: () => void; onReference?: () => void;
+  onUpdate: (changes: Record<string, unknown>) => Promise<boolean | void>;
+  onDeleteVersion?: (versionId: string) => Promise<boolean | void>;
+  onEdit: () => void; onFirstFrame?: () => void; onReference?: () => void;
   onContinueFromLastFrame?: () => void; continuingLastFrame?: boolean;
   onOpenReference: (reference: AssetReference) => void; onUpload: () => void; onDownload: () => void;
 }) {
-  const { t, formatDate } = useI18n();
+  const { t, locale, formatDate } = useI18n();
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  const [confirmDeleteVersionId, setConfirmDeleteVersionId] = useState<string | null>(null);
+  const [deletingVersion, setDeletingVersion] = useState(false);
   const editing = Boolean(editor);
   const viewer = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -140,12 +179,45 @@ export function AssetDetailWorkspace({ asset, versionId, active, uploading, savi
           {version.references.length > 0 && <section className="om-asset-provenance"><h3 className="om-eyebrow">{t('References')}</h3>{version.references.map(ref => <Button variant="plain" className="om-nav-item" key={`${ref.assetId}/${ref.versionId}`} onClick={() => onOpenReference(ref)}><RemixIcon name="links-line" size={14} />{t('View reference')} · {ref.assetId.slice(0, 8)}</Button>)}</section>}
           {!asset.trashedAt && (asset.modality !== '3d' || onReference || onFirstFrame || onContinueFromLastFrame) && <div className="om-asset-version-actions">{asset.modality !== '3d' && <AssetVersionAction label={editLabel ?? t('Edit as new version')} icon={<RemixIcon name="sparkling-line" size={16} />} primary onClick={onEdit} />}{onReference && <AssetVersionAction label={t('Use as reference')} icon={<RemixIcon name="add-line" size={16} />} onClick={onReference} />}{onFirstFrame && <AssetVersionAction label={t('Use as first frame')} icon={<RemixIcon name="film-line" size={16} />} onClick={onFirstFrame} />}{onContinueFromLastFrame && <AssetVersionAction label={t(continuingLastFrame ? 'Extracting last frame…' : 'Continue from last frame')} icon={<RemixIcon name={continuingLastFrame ? 'loader-4-line' : 'clapperboard-line'} size={16} />} onClick={onContinueFromLastFrame} />}</div>}
           <section className="om-asset-versions" aria-label={t('Version history')}><div className="om-asset-inspector-title"><h3 className="om-subtitle">{t('Version history')}</h3><span className="om-eyebrow">{asset.versions.length}</span></div>
-            <div className="om-asset-version-list">{[...asset.versions].reverse().map((item, i) => <AssetVersionItem key={item.id} preview={<AssetPreview asset={asset} version={item} />} selected={item.id === version.id} onSelect={() => onVersion(item.id)}><strong>V{asset.versions.length - i}{item.id === asset.currentVersionId && <span className="om-badge">{t('Current')}</span>}</strong><small>{formatDate(item.createdAt, { dateStyle: 'medium', timeStyle: 'short' })}</small><small>{t(assetSourceLabel(item.source, item.mimeType))}{item.parentVersionId ? ` · ${t('Based on')} V${asset.versions.findIndex(v => v.id === item.parentVersionId) + 1}` : ''}</small></AssetVersionItem>)}</div>
+            <div className="om-asset-version-list">{[...asset.versions].reverse().map((item, i) => <AssetVersionItem key={item.id} preview={<AssetPreview asset={asset} version={item} />} selected={item.id === version.id} onSelect={() => onVersion(item.id)} onDelete={onDeleteVersion && asset.versions.length >= 2 && !asset.trashedAt ? () => setConfirmDeleteVersionId(item.id) : undefined} deleteLabel={isZh ? '删除该版本' : 'Delete version'}><strong>V{asset.versions.length - i}{item.id === asset.currentVersionId && <span className="om-badge">{t('Current')}</span>}</strong><small>{formatDate(item.createdAt, { dateStyle: 'medium', timeStyle: 'short' })}</small><small>{t(assetSourceLabel(item.source, item.mimeType))}{item.parentVersionId ? ` · ${t('Based on')} V${asset.versions.findIndex(v => v.id === item.parentVersionId) + 1}` : ''}</small></AssetVersionItem>)}</div>
             {version.id !== asset.currentVersionId && <Button variant="ghost" className="om-button h-auto" disabled={saving} onClick={() => void update({ currentVersionId: version.id })}><RemixIcon name="history-line" size={15} />{t('Make current version')}</Button>}
           </section>
           <div className="om-asset-inspector-footer">{!asset.trashedAt && <Button variant="plain" className="om-nav-item" disabled={uploading} onClick={onUpload}><RemixIcon name="upload-2-line" size={15} />{t('Upload new version')}</Button>}<Button variant="plain" className="om-nav-item" disabled={saving} onClick={() => void update({ trashed: !asset.trashedAt })}><RemixIcon name={asset.trashedAt ? 'history-line' : 'delete-bin-line'} size={15} />{t(asset.trashedAt ? 'Restore asset' : 'Move to trash')}</Button></div>
         </aside>}
       </ResizablePane>
     </div>
+    {confirmDeleteVersionId && onDeleteVersion && (
+      <SettingsDialog
+        onClose={() => { if (!deletingVersion) setConfirmDeleteVersionId(null); }}
+        title={isZh ? '删除历史版本' : 'Delete version'}
+      >
+        <div className="om-asset-action-dialog">
+          <p className="om-muted">
+            {isZh ? '确认删除该版本？删除后不可恢复。' : 'Delete this version? This cannot be undone.'}
+          </p>
+          <div className="om-asset-action-dialog-foot">
+            <Button type="button" variant="ghost" disabled={deletingVersion} onClick={() => setConfirmDeleteVersionId(null)}>
+              {t('Cancel')}
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              loading={deletingVersion}
+              onClick={async () => {
+                setDeletingVersion(true);
+                try {
+                  await onDeleteVersion(confirmDeleteVersionId);
+                  setConfirmDeleteVersionId(null);
+                } finally {
+                  setDeletingVersion(false);
+                }
+              }}
+            >
+              {isZh ? '确认删除' : 'Delete'}
+            </Button>
+          </div>
+        </div>
+      </SettingsDialog>
+    )}
   </section>;
 }

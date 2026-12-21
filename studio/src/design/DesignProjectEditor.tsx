@@ -1476,9 +1476,13 @@ export function DesignProjectEditor({
 
   const deckControls = embedded && isDeck && effectiveViewMode === 'preview' && (
     <div className="om-design-header-group om-design-embedded-deck-ctl">
-      <IconButton aria-label={t('Previous slide')} icon={<RemixIcon name="arrow-left-s-line" size={15} />} onClick={() => sendDeckCommand('prev')} />
+      <Tooltip label={t('Previous slide')}>
+        <IconButton aria-label={t('Previous slide')} icon={<RemixIcon name="arrow-left-s-line" size={15} />} onClick={() => sendDeckCommand('prev')} />
+      </Tooltip>
       <span className="om-design-muted" style={{ minWidth: 36, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{activeSlide + 1} / {Math.max(1, slideCount || deckSlides.length)}</span>
-      <IconButton aria-label={t('Next slide')} icon={<RemixIcon name="arrow-right-s-line" size={15} />} onClick={() => sendDeckCommand('next')} />
+      <Tooltip label={t('Next slide')}>
+        <IconButton aria-label={t('Next slide')} icon={<RemixIcon name="arrow-right-s-line" size={15} />} onClick={() => sendDeckCommand('next')} />
+      </Tooltip>
       <Button type="button" size="sm" variant={notesOpen ? 'secondary' : 'ghost'} onClick={() => setNotesOpen(v => !v)}>{t('Notes')}</Button>
       <Tooltip label={t('Present')}>
         <IconButton aria-label={t('Present')} icon={<RemixIcon name="fullscreen-line" size={14} />} onClick={() => iframeRef.current?.requestFullscreen?.()} />
@@ -1525,11 +1529,17 @@ export function DesignProjectEditor({
       )}
 
       <div className="om-design-header-group om-design-embedded-zoom" style={{ gap: 2 }}>
-        <IconButton aria-label={t('Zoom out')} icon={<RemixIcon name="zoom-out-line" size={14} />}
-          onClick={() => setZoom(z => ZOOM_STEPS[Math.max(0, ZOOM_STEPS.indexOf(z) - 1)] ?? 75)} />
-        <Button type="button" size="sm" variant="ghost" onClick={() => setZoom(100)}>{zoom}%</Button>
-        <IconButton aria-label={t('Zoom in')} icon={<RemixIcon name="zoom-in-line" size={14} />}
-          onClick={() => setZoom(z => ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, ZOOM_STEPS.indexOf(z) + 1)] ?? 125)} />
+        <Tooltip label={t('Zoom out')}>
+          <IconButton aria-label={t('Zoom out')} icon={<RemixIcon name="zoom-out-line" size={14} />}
+            onClick={() => setZoom(z => ZOOM_STEPS[Math.max(0, ZOOM_STEPS.indexOf(z) - 1)] ?? 75)} />
+        </Tooltip>
+        <Tooltip label={t('Zoom')}>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setZoom(100)}>{zoom}%</Button>
+        </Tooltip>
+        <Tooltip label={t('Zoom in')}>
+          <IconButton aria-label={t('Zoom in')} icon={<RemixIcon name="zoom-in-line" size={14} />}
+            onClick={() => setZoom(z => ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, ZOOM_STEPS.indexOf(z) + 1)] ?? 125)} />
+        </Tooltip>
       </div>
     </>
   );
@@ -1637,9 +1647,12 @@ export function DesignProjectEditor({
         ))}
         <Popover.Root modal={false} open={versionsOpen} onOpenChange={setVersionsOpen}>
           <Popover.Trigger render={
-            <Button type="button" size="sm" variant="ghost" icon={<RemixIcon name="history-line" size={14} />}>
-              {project.versionLabel ?? 'v1'}
-            </Button>
+            <Tooltip label={t('Version history')}>
+              <Button type="button" size="sm" variant="ghost" icon={<RemixIcon name="history-line" size={14} />}>
+                {project.versionLabel ?? 'v1'}
+                <RemixIcon name="arrow-down-s-line" size={13} />
+              </Button>
+            </Tooltip>
           } />
           <Popover.Portal>
             <Popover.Positioner side="bottom" align="start" sideOffset={6} className="z-150">
@@ -1865,9 +1878,13 @@ export function DesignProjectEditor({
           {/* Deck controls (centered in 3-column toolbar grid) */}
           {isDeck && effectiveViewMode === 'preview' ? (
             <div className="om-design-header-group">
-              <IconButton aria-label={t('Previous slide')} icon={<RemixIcon name="arrow-left-s-line" size={16} />} onClick={() => sendDeckCommand('prev')} />
+              <Tooltip label={t('Previous slide')}>
+                <IconButton aria-label={t('Previous slide')} icon={<RemixIcon name="arrow-left-s-line" size={16} />} onClick={() => sendDeckCommand('prev')} />
+              </Tooltip>
               <span className="om-design-muted" style={{ minWidth: 40, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{activeSlide + 1} / {Math.max(1, slideCount || deckSlides.length)}</span>
-              <IconButton aria-label={t('Next slide')} icon={<RemixIcon name="arrow-right-s-line" size={16} />} onClick={() => sendDeckCommand('next')} />
+              <Tooltip label={t('Next slide')}>
+                <IconButton aria-label={t('Next slide')} icon={<RemixIcon name="arrow-right-s-line" size={16} />} onClick={() => sendDeckCommand('next')} />
+              </Tooltip>
               <Button type="button" size="sm" variant={notesOpen ? 'secondary' : 'ghost'} onClick={() => setNotesOpen(v => !v)}>{t('Notes')}</Button>
               <Button type="button" size="sm" variant="ghost" icon={<RemixIcon name="fullscreen-line" size={14} />} onClick={() => iframeRef.current?.requestFullscreen?.()}>{t('Present')}</Button>
               <Button type="button" size="sm" variant="ghost" onClick={() => void openPresenterPopup()}>{t('Presenter view')}</Button>
@@ -1927,11 +1944,17 @@ export function DesignProjectEditor({
             </Tooltip>
 
             <div className="om-design-header-group" style={{ gap: 2 }}>
-              <IconButton aria-label={t('Zoom out')} icon={<RemixIcon name="zoom-out-line" size={14} />}
-                onClick={() => setZoom(z => ZOOM_STEPS[Math.max(0, ZOOM_STEPS.indexOf(z) - 1)] ?? 75)} />
-              <Button type="button" size="sm" variant="ghost" onClick={() => setZoom(100)}>{zoom}%</Button>
-              <IconButton aria-label={t('Zoom in')} icon={<RemixIcon name="zoom-in-line" size={14} />}
-                onClick={() => setZoom(z => ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, ZOOM_STEPS.indexOf(z) + 1)] ?? 125)} />
+              <Tooltip label={t('Zoom out')}>
+                <IconButton aria-label={t('Zoom out')} icon={<RemixIcon name="zoom-out-line" size={14} />}
+                  onClick={() => setZoom(z => ZOOM_STEPS[Math.max(0, ZOOM_STEPS.indexOf(z) - 1)] ?? 75)} />
+              </Tooltip>
+              <Tooltip label={t('Zoom')}>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setZoom(100)}>{zoom}%</Button>
+              </Tooltip>
+              <Tooltip label={t('Zoom in')}>
+                <IconButton aria-label={t('Zoom in')} icon={<RemixIcon name="zoom-in-line" size={14} />}
+                  onClick={() => setZoom(z => ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, ZOOM_STEPS.indexOf(z) + 1)] ?? 125)} />
+              </Tooltip>
             </div>
           </div>
         </div>

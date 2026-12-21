@@ -2193,6 +2193,37 @@ export function ModeResourceShowcase({
     onFocusComposer?.();
   }
 
+  const selectedFreeGameAssetIds = useMemo(
+    () => new Set(attachments.filter(item => item.kind === 'asset' && item.modality === '3d').map(item => item.id)),
+    [attachments],
+  );
+
+  function handleToggleFreeGameAsset(
+    prompt: string,
+    asset: { id: string; title: string; category: string; thumbnailUrl: string },
+  ) {
+    const attachment: SuperAgentResourceAttachment = {
+      kind: 'asset',
+      id: asset.id,
+      title: asset.title,
+      subtitle: asset.category,
+      modality: '3d',
+      versionId: 'kit',
+      previewUrl: asset.thumbnailUrl,
+    };
+    const added = onToggleAttachment(attachment);
+    if (added !== false) {
+      const trimmed = composerText.trim();
+      if (!trimmed) {
+        onPickPrompt(prompt, { optionsPatch: { gameTemplate: null } });
+      } else if (!trimmed.includes(asset.id)) {
+        onPickPrompt(`${trimmed}\n${prompt}`, { optionsPatch: { gameTemplate: null } });
+      }
+      onApplyTemplate();
+      onFocusComposer?.();
+    }
+  }
+
   const routeCtx = useV2RouteContext({ page: 'studio', studio: normalizeStudio(mode.id) });
 
   useEffect(() => {
@@ -2329,7 +2360,7 @@ export function ModeResourceShowcase({
         </TabPanel>
         <TabPanel value="templates" className="om-sa-game-template-panel">{templates}</TabPanel>
         {gameDiscoveryAvailable && <>
-          <TabPanel value="assets"><GameAssets3D onUse={prefillGameBrief} /></TabPanel>
+          <TabPanel value="assets"><GameAssets3D onUse={handleToggleFreeGameAsset} selectedIds={selectedFreeGameAssetIds} /></TabPanel>
           <TabPanel value="news">{renderGameNews()}</TabPanel>
         </>}
       </Tabs>

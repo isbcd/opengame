@@ -1199,9 +1199,59 @@ export function ConversationStream({
     () => (isHomeComposer ? getHomePlaceholderPrompts(locale, t) : randomInspirations),
     [isHomeComposer, locale, t, randomInspirations],
   );
+  const followUpPlaceholders = useMemo(() => {
+    const zh = (locale ?? '').toLowerCase().startsWith('zh');
+    const modeId = activeMode?.id ?? starterStudio;
+    if (modeId === 'design') {
+      return zh
+        ? ['为当前设计寻找参考素材或配色…', '把当前页面改成深色模式…', '补充移动端适配与交互细节…', '优化排版层级与按钮对比度…']
+        : ['Find reference visuals or color palettes for this design…', 'Switch this page to dark mode…', 'Add mobile responsiveness and micro-interactions…', 'Refine typography hierarchy and button contrast…'];
+    }
+    if (modeId === 'motion') {
+      return zh
+        ? ['加快开场转场节奏，增加弹性缓动…', '替换背景配乐并调整字幕出现时机…', '把结尾画面改成竖屏 9:16 版本…']
+        : ['Speed up the intro transition with snappier easing…', 'Swap the soundtrack and adjust caption timing…', 'Adapt the ending scene to vertical 9:16…'];
+    }
+    if (modeId === 'game') {
+      return zh
+        ? ['增加关卡难度曲线与连击加分特效…', '优化主角操作手感与碰撞反馈…', '加上背景音效和通关结算弹窗…']
+        : ['Add level difficulty progression and combo effects…', 'Tighten player controls and collision feedback…', 'Add sound effects and a victory summary modal…'];
+    }
+    return zh
+      ? ['继续优化当前作品细节，或提出下一轮修改想法…', '尝试换一种视觉风格或配色方案…', '补充导出格式、交互细节或文案微调…']
+      : ['Describe your next refinement or iteration…', 'Try a different visual style or palette…', 'Polish copy, layout details, or export format…'];
+  }, [activeMode?.id, starterStudio, locale]);
+  const [followUpPlaceholderIndex, setFollowUpPlaceholderIndex] = useState(0);
+  useEffect(() => {
+    setFollowUpPlaceholderIndex(0);
+  }, [chat?.id, activeMode?.id]);
+  useEffect(() => {
+    if (!active || !chat || isRunning || followUpPlaceholders.length <= 1) return;
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+    const timer = window.setInterval(() => {
+      setFollowUpPlaceholderIndex(prev => (prev + 1) % followUpPlaceholders.length);
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [active, chat, isRunning, followUpPlaceholders.length]);
   const initialStarterIndex = isHomeComposer ? 0 : -1;
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
-  const [starterHandDismissed, setStarterHandDismissed] = useState(false);
+  const STARTER_HAND_SEEN_KEY = 'om:starter-hand-seen';
+  const [starterHandDismissed, setStarterHandDismissed] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem(STARTER_HAND_SEEN_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const dismissStarterHand = useCallback(() => {
+    setStarterHandDismissed(true);
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(STARTER_HAND_SEEN_KEY, '1');
+    } catch { /* ignore storage restrictions */ }
+  }, []);
   const lastRandomPromptRef = useRef<string | null>(null);
   const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId
     && (isHomeComposer || starterStudio === 'motion' || !modeOptions.gameTemplate) && starterStudio !== 'design';
@@ -1213,12 +1263,12 @@ export function ConversationStream({
     if (!active || !showPromptStarters || isHomeComposer || starterHandDismissed) return;
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (reduced) {
-      setStarterHandDismissed(true);
+      dismissStarterHand();
       return;
     }
-    const timer = window.setTimeout(() => setStarterHandDismissed(true), 5200);
+    const timer = window.setTimeout(dismissStarterHand, 5200);
     return () => window.clearTimeout(timer);
-  }, [active, showPromptStarters, isHomeComposer, starterHandDismissed]);
+  }, [active, showPromptStarters, isHomeComposer, starterHandDismissed, dismissStarterHand]);
   useEffect(() => {
     if (!active || !showPromptStarters || placeholderPrompts.length <= 1) return;
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -3588,7 +3638,10 @@ export function ConversationStream({
                       coverUrl={starter.coverUrl}
                       title={starter.hint}
                       preview={starter.preview}
-                      onClick={() => applyStarterPrompt(starter, index + 1)}
+                      onClick={() => {
+                    dismissStarterHand();
+                    applyStarterPrompt(starter, index + 1);
+                  }}
                     >
                       <span className="om-sa-prompt-starter-title">{starter.label}</span>
                     </PromptStarterCard>
@@ -4262,16 +4315,21 @@ export function ConversationStream({
                     ? t('Queue a follow-up message…')
                     : t('Send a follow-up to steer the current run…');
                 }
-                if (!activeMode && chat && chat.messages.length > 0) {
-                  const primaryDeliverable = selectPrimaryDeliverableArtifact(chat.artifacts);
-                  if (primaryDeliverable) {
-                    const rawLabel = (primaryDeliverable.title || chat.title || '').split('·')[0].trim();
-                    const shortTitle = rawLabel.length > 18 ? `${rawLabel.slice(0, 18)}…` : rawLabel;
-                    if (shortTitle) {
-                      return primaryDeliverable.kind === 'game-project'
-                        ? t('Continue tuning "{title}" — adjust controls, visuals, levels, or difficulty…', { title: shortTitle })
-                        : t('Describe changes for "{title}", or ask a follow-up…', { title: shortTitle });
+                if (chat && chat.messages.length > 0) {
+                  if (!activeMode) {
+                    const primaryDeliverable = selectPrimaryDeliverableArtifact(chat.artifacts);
+                    if (primaryDeliverable) {
+                      const rawLabel = (primaryDeliverable.title || chat.title || '').split('·')[0].trim();
+                      const shortTitle = rawLabel.length > 18 ? `${rawLabel.slice(0, 18)}…` : rawLabel;
+                      if (shortTitle) {
+                        return primaryDeliverable.kind === 'game-project'
+                          ? t('Continue tuning "{title}" — adjust controls, visuals, levels, or difficulty…', { title: shortTitle })
+                          : t('Describe changes for "{title}", or ask a follow-up…', { title: shortTitle });
+                      }
                     }
+                  }
+                  if (followUpPlaceholders.length > 0) {
+                    return followUpPlaceholders[followUpPlaceholderIndex % followUpPlaceholders.length];
                   }
                 }
                 return isHomeComposer ? '' : getModeComposerPlaceholder(activeMode, modeOptions, t);
@@ -4538,7 +4596,10 @@ export function ConversationStream({
                   coverUrl={starter.coverUrl}
                   title={starter.hint}
                   data-active={isStarterActive ? 'true' : undefined}
-                  onClick={() => applyStarterPrompt(starter, index + 1)}
+                  onClick={() => {
+                    dismissStarterHand();
+                    applyStarterPrompt(starter, index + 1);
+                  }}
                 >
                   <span className="om-sa-prompt-starter-title">{starter.label}</span>
                   <span

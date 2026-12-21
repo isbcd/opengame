@@ -29,7 +29,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { MediaDurationBadge } from '../components/sidebar/MediaDurationBadge';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
-import { Menu, MenuGroup, MenuGroupLabel, MenuRadioGroup, MenuRadioItem, POPUP_LAYER } from '../components/ui/Menu';
+import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, POPUP_LAYER } from '../components/ui/Menu';
 import { Select } from '../components/ui/Select';
 import { Tooltip } from '../components/ui/Tooltip';
 import { AssetAudioPreview } from './AssetAudioPreview';
@@ -42,6 +42,7 @@ import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCa
 import { assetRequest } from './assetClient';
 import { invalidateAssetListCache, peekCachedAssetList, runCachedAssetList, type AssetListArgs, type AssetListResult } from './assetCache';
 import { AssetsGuestEmptyState } from './EntitlementTouchpointCards';
+import { formatRelativeTime, type AssetLibraryViewMode } from './StudioProjectsSection';
 export const assetKinds = [{ id: 'all', label: 'All assets', icon: 'folder-open-line' }, { id: 'image', label: 'Images', icon: 'image-line' }, { id: 'video', label: 'Videos', icon: 'movie-line' }, { id: 'audio', label: 'Audio', icon: 'music-2-line' }] as const;
 /** `assets.css` names these ancestors as the `asset-gallery` and `asset-workspace` containers. */
 const ASSET_GRID_CONTEXT_SELECTORS = ['.om-assets-main', '.om-assets-host'] as const;
@@ -264,16 +265,22 @@ export function assetProjectLabel(project: AssetVersionProject, t: ReturnType<ty
   const title = project.title || t('Untitled project');
   return project.versionNumber ? t('{project} · project V{version}', { project: title, version: project.versionNumber }) : title;
 }
-function AssetTileSource({ version, position }: { version: AssetVersion | undefined; position: number }) {
+function modalityTypeTag(modality: LibraryAsset['modality'], isZh: boolean): string {
+  if (modality === 'image') return isZh ? '# 图片' : '# Image';
+  if (modality === 'video') return isZh ? '# 视频' : '# Video';
+  if (modality === 'audio') return isZh ? '# 音频' : '# Audio';
+  return '# 3D';
+}
+function AssetTileSource({ asset, version, position, isZh }: { asset: LibraryAsset; version: AssetVersion | undefined; position: number; isZh: boolean }) {
   const { t } = useI18n();
+  const rel = formatRelativeTime(version?.createdAt ?? asset.updatedAt ?? asset.createdAt, isZh);
   if (version?.source === 'game' && version.game) {
-    return <span className="om-muted om-asset-tile-game" title={version.game.title}><RemixIcon name="gamepad-line" size={12} /><span>{version.game.title}</span><span>{` · V${position}`}</span></span>;
+    return <span className="om-muted om-asset-tile-game" title={version.game.title}><RemixIcon name="gamepad-line" size={12} /><span>{version.game.title}</span><span>{rel ? ` · ${rel}` : ` · V${position}`}</span></span>;
   }
-  if (version?.source === 'render' && version.project) {
-    const title = version.project.title || t('Untitled project');
-    return <span className="om-muted om-asset-tile-game" title={assetProjectLabel(version.project, t)}><RemixIcon name="film-line" size={12} /><span>{title}</span><span>{` · V${position}`}</span></span>;
-  }
-  return <span className="om-muted">{`${t(assetSourceLabel(version?.source ?? 'generated', version?.mimeType))} · V${position}`}</span>;
+  const srcLabel = version?.source === 'render'
+    ? (isZh ? '工程导出' : t('Rendered export'))
+    : t(assetSourceLabel(version?.source ?? 'generated', version?.mimeType));
+  return <span className="om-muted">{rel ? `${srcLabel} · ${rel}` : `${srcLabel} · V${position}`}</span>;
 }
 type BrowserActions = {
   onOpen: (asset: LibraryAsset) => void;
@@ -350,8 +357,18 @@ function UploadPickerFilters({ browser, imageOnly, setKind }: {
   </div>;
 }
 
-export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, compact = false, minimalTiles = false, fixedColumns, selectedId, selectedIds, attachedIds, onLoadedAssets, toolbar, emptyContent, leadingTiles, hoverPreview = false }: BrowserActions & { browser: ReturnType<typeof useAssetBrowser>; fixedColumns?: number; toolbar?: ReactNode; emptyContent?: ReactNode; leadingTiles?: ReactNode; hoverPreview?: boolean }) {
-  const { t } = useI18n();
+export type AssetCardActions = {
+  onDownload?: (asset: LibraryAsset) => void;
+  onRename?: (asset: LibraryAsset) => void;
+  onReuse?: (asset: LibraryAsset) => void;
+  onTrash?: (asset: LibraryAsset) => void;
+  onRestore?: (asset: LibraryAsset) => void;
+  onDeletePermanently?: (asset: LibraryAsset) => void;
+};
+
+export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, cardActions, selectable = false, onToggleSelect, viewMode = 'grid', onExitTrash, compact = false, minimalTiles = false, fixedColumns, selectedId, selectedIds, attachedIds, onLoadedAssets, toolbar, emptyContent, leadingTiles, hoverPreview = false }: BrowserActions & { browser: ReturnType<typeof useAssetBrowser>; cardActions?: AssetCardActions; selectable?: boolean; onToggleSelect?: (asset: LibraryAsset) => void; viewMode?: AssetLibraryViewMode; onExitTrash?: () => void; fixedColumns?: number; toolbar?: ReactNode; emptyContent?: ReactNode; leadingTiles?: ReactNode; hoverPreview?: boolean }) {
+  const { t, locale } = useI18n();
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const { kind, query, setQuery, source, setSource, sort, setSort, data, stale, loading, error, page, setPage, retry } = browser;
   const sourceOptions = useAssetSourceOptions();
   const [previewId, setPreviewId] = useState<string>();
@@ -385,7 +402,8 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
   const leadingList = useMemo(() => (leadingTiles ? Children.toArray(leadingTiles) : []), [leadingTiles]);
   const assetList = data?.assets ?? [];
   const totalItems = leadingList.length + assetList.length;
-  const shouldVirtualize = Boolean((data || leadingList.length > 0) && totalItems > DEFAULT_VIRTUALIZE_THRESHOLD);
+  const isListView = viewMode === 'list' && !compact && !minimalTiles;
+  const shouldVirtualize = Boolean(!isListView && (data || leadingList.length > 0) && totalItems > DEFAULT_VIRTUALIZE_THRESHOLD);
   // The virtual rows reuse the static grid's column recipe, so the list keeps one density
   // whether it renders above or below the virtualization threshold.
   const virtualMetrics = useVirtualContainerMetrics(shouldVirtualize || fixedColumns !== undefined, { contextSelectors: ASSET_GRID_CONTEXT_SELECTORS });
@@ -448,10 +466,17 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
     const current = assetVersion(asset);
     const game = !compact && !minimalTiles && onOpenGame && current?.source === 'game' ? current.game : undefined;
     const isSelected = selectedId === asset.id || Boolean(selectedIds?.has(asset.id));
-    return <div key={asset.id} className="om-asset-tile om-card" data-attached={isAttached || undefined} data-minimal={minimalTiles || undefined}><Button variant="plain" className="om-nav-item om-asset-open" onClick={() => onOpen(asset)} title={minimalTiles ? asset.name : undefined} aria-label={asset.name} aria-current={selectedId === asset.id ? 'true' : undefined} aria-pressed={selectedIds ? selectedIds.has(asset.id) : undefined}
+    const isTrashed = Boolean(asset.trashedAt) || kind === 'trash';
+    const showCardMenu = !compact && !minimalTiles && !selectable && Boolean(cardActions);
+    return <div key={asset.id} className="om-asset-tile om-card" data-attached={isAttached || undefined} data-minimal={minimalTiles || undefined} data-has-menu={showCardMenu || undefined} data-selected={selectable && isSelected ? 'true' : undefined}><Button variant="plain" className="om-nav-item om-asset-open" onClick={() => (selectable && onToggleSelect ? onToggleSelect(asset) : onOpen(asset))} title={minimalTiles ? asset.name : undefined} aria-label={asset.name} aria-current={selectedId === asset.id ? 'true' : undefined} aria-pressed={selectedIds ? selectedIds.has(asset.id) : undefined}
     onPointerEnter={event => { if (event.pointerType !== 'touch') preview(asset); }} onPointerLeave={() => setPreviewId(undefined)} onPointerCancel={() => setPreviewId(undefined)}
     onFocus={event => { if (event.currentTarget.matches(':focus-visible')) preview(asset); }} onBlur={() => setPreviewId(undefined)}>
     <AssetPreview asset={asset} previewing={canPreview && previewId === asset.id} />
+    {selectable && (
+      <span className="om-asset-select-check" data-checked={isSelected || undefined} aria-hidden="true">
+        {isSelected && <RemixIcon name="check-line" size={13} />}
+      </span>
+    )}
     {minimalTiles ? (
       <>
         <span className="om-sr-only">{asset.name}</span>
@@ -459,9 +484,84 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
         {isSelected && <span className="om-picker-check" aria-hidden="true"><RemixIcon name="check-line" size={13} /></span>}
       </>
     ) : (
-      <span className="om-asset-tile-caption"><AssetTitle name={asset.name} />{!compact && (isAttached ? <span className="om-muted">{t('Already attached')}</span> : <AssetTileSource version={current} position={asset.versions.findIndex(v => v.id === asset.currentVersionId) + 1} />)}</span>
+      <span className="om-asset-tile-caption">
+        <AssetTitle name={asset.name} />
+        {!compact && (
+          isAttached
+            ? <span className="om-muted">{t('Already attached')}</span>
+            : <>
+                <AssetTileSource asset={asset} version={current} position={asset.versions.findIndex(v => v.id === asset.currentVersionId) + 1} isZh={isZh} />
+                <span className="om-asset-tile-meta">
+                  <span className="om-asset-type-pill">{modalityTypeTag(asset.modality, isZh)}</span>
+                </span>
+              </>
+        )}
+      </span>
     )}
-  </Button>{game && <Tooltip label={t('Open {title} in Game Studio', { title: game.title })}><IconButton size="sm" variant="plain" className="om-asset-game-link" aria-label={t('Open {title} in Game Studio', { title: game.title })} icon={<RemixIcon name="external-link-line" size={14} />} onClick={() => onOpenGame?.(game)} /></Tooltip>}</div>;
+  </Button>{game && !selectable && <Tooltip label={t('Open {title} in Game Studio', { title: game.title })}><IconButton size="sm" variant="plain" className="om-asset-game-link" aria-label={t('Open {title} in Game Studio', { title: game.title })} icon={<RemixIcon name="external-link-line" size={14} />} onClick={() => onOpenGame?.(game)} /></Tooltip>}{showCardMenu && cardActions && (
+    <Menu
+      modal={false}
+      side="bottom"
+      align="end"
+      aria-label={isZh ? '更多操作' : 'More actions'}
+      className="om-selection-panel om-menu-panel"
+      trigger={
+        <IconButton
+          size="sm"
+          variant="plain"
+          type="button"
+          className="om-asset-card-menu-btn"
+          aria-label={isZh ? '更多操作' : 'More actions'}
+          icon={<RemixIcon name="more-line" size={15} />}
+          onClick={event => event.stopPropagation()}
+        />
+      }
+    >
+      {!isTrashed ? (
+        <>
+          {cardActions.onDownload && (
+            <MenuItem onClick={() => cardActions.onDownload!(asset)}>
+              <span className="om-menu-label"><RemixIcon name="download-2-line" size={15} />{isZh ? '下载' : 'Download'}</span>
+            </MenuItem>
+          )}
+          {cardActions.onRename && (
+            <MenuItem onClick={() => cardActions.onRename!(asset)}>
+              <span className="om-menu-label"><RemixIcon name="edit-line" size={15} />{isZh ? '重命名' : 'Rename'}</span>
+            </MenuItem>
+          )}
+          {cardActions.onReuse && (
+            <MenuItem onClick={() => cardActions.onReuse!(asset)}>
+              <span className="om-menu-label"><RemixIcon name="sparkling-line" size={15} />{isZh ? '以此继续创作' : 'Create from asset'}</span>
+            </MenuItem>
+          )}
+          {cardActions.onTrash && (
+            <>
+              <MenuSeparator />
+              <MenuItem className="om-menu-danger" onClick={() => cardActions.onTrash!(asset)}>
+                <span className="om-menu-label"><RemixIcon name="delete-bin-line" size={15} />{isZh ? '移入回收站' : 'Move to Trash'}</span>
+              </MenuItem>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          {cardActions.onRestore && (
+            <MenuItem onClick={() => cardActions.onRestore!(asset)}>
+              <span className="om-menu-label"><RemixIcon name="arrow-go-back-line" size={15} />{isZh ? '恢复' : 'Restore'}</span>
+            </MenuItem>
+          )}
+          {cardActions.onDeletePermanently && (
+            <>
+              <MenuSeparator />
+              <MenuItem className="om-menu-danger" onClick={() => cardActions.onDeletePermanently!(asset)}>
+                <span className="om-menu-label"><RemixIcon name="delete-bin-line" size={15} />{isZh ? '彻底删除' : 'Delete permanently'}</span>
+              </MenuItem>
+            </>
+          )}
+        </>
+      )}
+    </Menu>
+  )}</div>;
   };
 
   return <section data-compact={compact} aria-label={t('Asset library')}>
@@ -535,8 +635,107 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
         </>
         : !data?.assets.length && !leadingTiles && emptyContent && !query && source === 'all' ? emptyContent
         : !data?.assets.length && !leadingTiles && onCreate && !query && source === 'all' && kind !== 'trash' ? <div className="om-asset-welcome"><span className="om-creation-kicker">{t('YOUR NEXT CREATION STARTS HERE')}</span><h2 className="om-title">{t('One idea. Endless possibilities.')}</h2><p className="om-muted">{t('Upload your own media or create an image, video or audio asset.')}</p><div className="om-asset-starters">{creationKinds.filter(k => kind === 'all' || kind === k.id).map(item => <Button variant="plain" className="om-creation-suggestion om-asset-starter" key={item.id} onClick={() => onCreate(item.id)}><CreationEmblem kind={item.id} /><strong>{t(item.title)}</strong><span className="om-muted">{t(item.hint)}</span><span className="om-asset-starter-action">{t(item.action)}<RemixIcon name="arrow-right-line" size={16} /></span></Button>)}</div></div>
-        : !data?.assets.length && !leadingTiles ? <div className="om-empty om-asset-empty"><RemixIcon name={kind === 'trash' ? 'delete-bin-line' : 'image-line'} size={40} /><h2 className="om-subtitle">{t(query || source !== 'all' ? 'No matching assets' : kind === 'trash' ? 'Trash is empty' : 'Your next idea starts here')}</h2><p className="om-muted">{t(kind === 'trash' ? 'Assets moved to trash can be restored.' : 'Upload your own media or create an image, video or audio asset.')}</p></div>
-        : <>{data && data.total > 0 && <p className="om-muted">{t('{count} assets', { count: data.total })}</p>}{virtualRows.virtualized ? (
+        : !data?.assets.length && !leadingTiles ? <div className="om-empty om-asset-empty"><RemixIcon name={kind === 'trash' ? 'delete-bin-line' : 'image-line'} size={40} /><h2 className="om-subtitle">{t(query || source !== 'all' ? 'No matching assets' : kind === 'trash' ? 'Trash is empty' : 'Your next idea starts here')}</h2><p className="om-muted">{t(kind === 'trash' ? 'Assets moved to trash can be restored.' : 'Upload your own media or create an image, video or audio asset.')}</p>{kind === 'trash' && onExitTrash && <Button variant="secondary" onClick={onExitTrash}><RemixIcon name="arrow-left-line" size={15} />{isZh ? '返回资产库' : 'Back to assets'}</Button>}</div>
+        : <>{data && data.total > 0 && <p className="om-muted">{t('{count} assets', { count: data.total })}</p>}{isListView ? (
+          <div className="om-asset-list" role="list" aria-label={t('Asset library')}>
+            {leadingTiles}
+            {assetList.map(asset => {
+              const current = assetVersion(asset);
+              const isSelected = selectedId === asset.id || Boolean(selectedIds?.has(asset.id));
+              const isTrashed = Boolean(asset.trashedAt) || kind === 'trash';
+              const showCardMenu = !selectable && Boolean(cardActions);
+              return (
+                <div key={asset.id} className="om-asset-list-row om-card" role="listitem" data-selected={selectable && isSelected ? 'true' : undefined}>
+                  <Button
+                    variant="plain"
+                    className="om-nav-item om-asset-list-open"
+                    onClick={() => (selectable && onToggleSelect ? onToggleSelect(asset) : onOpen(asset))}
+                    aria-label={asset.name}
+                    aria-pressed={selectedIds ? selectedIds.has(asset.id) : undefined}
+                  >
+                    {selectable && (
+                      <span className="om-asset-list-check" data-checked={isSelected || undefined} aria-hidden="true">
+                        {isSelected && <RemixIcon name="check-line" size={13} />}
+                      </span>
+                    )}
+                    <span className="om-asset-list-thumb om-media-surface">
+                      <AssetPreview asset={asset} previewing={false} />
+                    </span>
+                    <span className="om-asset-list-main">
+                      <AssetTitle name={asset.name} />
+                      <AssetTileSource asset={asset} version={current} position={asset.versions.findIndex(v => v.id === asset.currentVersionId) + 1} isZh={isZh} />
+                    </span>
+                    <span className="om-asset-type-pill">{modalityTypeTag(asset.modality, isZh)}</span>
+                  </Button>
+                  {showCardMenu && cardActions && (
+                    <Menu
+                      modal={false}
+                      side="bottom"
+                      align="end"
+                      aria-label={isZh ? '更多操作' : 'More actions'}
+                      className="om-selection-panel om-menu-panel"
+                      trigger={
+                        <IconButton
+                          size="sm"
+                          variant="plain"
+                          type="button"
+                          className="om-asset-list-menu-btn"
+                          aria-label={isZh ? '更多操作' : 'More actions'}
+                          icon={<RemixIcon name="more-line" size={15} />}
+                          onClick={event => event.stopPropagation()}
+                        />
+                      }
+                    >
+                      {!isTrashed ? (
+                        <>
+                          {cardActions.onDownload && (
+                            <MenuItem onClick={() => cardActions.onDownload!(asset)}>
+                              <span className="om-menu-label"><RemixIcon name="download-2-line" size={15} />{isZh ? '下载' : 'Download'}</span>
+                            </MenuItem>
+                          )}
+                          {cardActions.onRename && (
+                            <MenuItem onClick={() => cardActions.onRename!(asset)}>
+                              <span className="om-menu-label"><RemixIcon name="edit-line" size={15} />{isZh ? '重命名' : 'Rename'}</span>
+                            </MenuItem>
+                          )}
+                          {cardActions.onReuse && (
+                            <MenuItem onClick={() => cardActions.onReuse!(asset)}>
+                              <span className="om-menu-label"><RemixIcon name="sparkling-line" size={15} />{isZh ? '以此继续创作' : 'Create from asset'}</span>
+                            </MenuItem>
+                          )}
+                          {cardActions.onTrash && (
+                            <>
+                              <MenuSeparator />
+                              <MenuItem className="om-menu-danger" onClick={() => cardActions.onTrash!(asset)}>
+                                <span className="om-menu-label"><RemixIcon name="delete-bin-line" size={15} />{isZh ? '移入回收站' : 'Move to Trash'}</span>
+                              </MenuItem>
+                            </>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {cardActions.onRestore && (
+                            <MenuItem onClick={() => cardActions.onRestore!(asset)}>
+                              <span className="om-menu-label"><RemixIcon name="arrow-go-back-line" size={15} />{isZh ? '恢复' : 'Restore'}</span>
+                            </MenuItem>
+                          )}
+                          {cardActions.onDeletePermanently && (
+                            <>
+                              <MenuSeparator />
+                              <MenuItem className="om-menu-danger" onClick={() => cardActions.onDeletePermanently!(asset)}>
+                                <span className="om-menu-label"><RemixIcon name="delete-bin-line" size={15} />{isZh ? '彻底删除' : 'Delete permanently'}</span>
+                              </MenuItem>
+                            </>
+                          )}
+                        </>
+                      )}
+                    </Menu>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : virtualRows.virtualized ? (
           <div
             ref={virtualMetrics.containerRef}
             className="om-asset-grid-virtual"
