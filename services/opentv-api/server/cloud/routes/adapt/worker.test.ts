@@ -86,7 +86,12 @@ it('sends different request keys for writer, repair and director and stops when 
   assert.deepEqual(calls, ['j', 'j-repair', 'j-director-1', 'j-review']);
   env.OPENTV_ADAPT_DIRECTOR = '1';
   calls.length = 0;
-  const fallback = await api.generate(job, actor, { analysis: {} });
+  for (const input of [{}, { directorPass: false }]) {
+    await api.generate({ ...job, input }, actor, { analysis: {} });
+    assert.deepEqual(calls, ['j', 'j-repair', 'j-review']);
+    calls.length = 0;
+  }
+  const fallback = await api.generate(selected, actor, { analysis: {} });
   assert.deepEqual(calls, ['j', 'j-repair', 'j-director-1', 'j-review']);
   assert.equal(fallback.directorStatus, 'unavailable');
   assert.equal(fallback.initialReview, 'passed');

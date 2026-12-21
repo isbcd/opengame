@@ -48,10 +48,9 @@ export function creativeRoute(env: NodeJS.ProcessEnv, kind: Ticket['kind'], hasS
 
 // Keep the operator kill switch. A fresh deployment offers an opt-in,
 // so existing clients do not incur extra calls when a lane has no overrides.
-export function directorMode(env: NodeJS.ProcessEnv) {
-  if (env.OPENTV_ADAPT_DIRECTOR !== undefined && env.OPENTV_ADAPT_DIRECTOR !== '1') return 'disabled';
-  if (creativeRoute(env, 'adapt_draft_script', true).attachSheet) return 'disabled';
-  return env.OPENTV_ADAPT_DIRECTOR === '1' ? 'on' : 'optional';
+export function directorAvailable(env: NodeJS.ProcessEnv) {
+  if (env.OPENTV_ADAPT_DIRECTOR !== undefined && env.OPENTV_ADAPT_DIRECTOR !== '1') return false;
+  return !creativeRoute(env, 'adapt_draft_script', true).attachSheet;
 }
 
 export function parseCreativeResult(content: string) {
@@ -136,9 +135,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
       };
       if (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan') {
         const profiles = await mediaRequest(env, request)(actor, 'models');
-        const mode = directorMode(env);
-        const requested = ticket.input.directorPass ?? (mode === 'on');
-        const director: DirectorRequest | undefined = mode !== 'disabled' && requested === true && !attachSheet
+        const director: DirectorRequest | undefined = ticket.input.directorPass === true && directorAvailable(env) && !attachSheet
           ? async (turn, body) => {
             await checkActive();
             const key = { ...ticket, jobId: ticket.jobId + '-director-' + turn };

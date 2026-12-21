@@ -100,7 +100,7 @@ export interface AdaptSuggestion {
 }
 
 export interface AdaptAnalysis {
-  directorMode?: 'disabled' | 'optional' | 'on';
+  directorAvailable?: boolean;
   id: string;
   sourceKind: 'url' | 'upload' | 'sample' | 'story';
   sourceTitle: string;

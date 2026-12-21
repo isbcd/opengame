@@ -893,9 +893,9 @@ export function AdaptStudio() {
   // A new script on the same source must never change the open production's settings.
   const [scriptModelId, setScriptModelId] = useState<string>();
   const [directorChoice, setDirectorChoice] = useState<{ source: string; enabled: boolean }>();
-  const showDirector = isCloud() && (analysis?.directorMode === 'optional' || analysis?.directorMode === 'on');
+  const showDirector = isCloud() && analysis?.directorAvailable === true;
   const directorPass = directorChoice && directorChoice.source === analysis?.id
-    ? directorChoice.enabled : analysis?.directorMode === 'on';
+    ? directorChoice.enabled : false;
 
   const [historySessions, setHistorySessions] = useState<AdaptSessionSummary[]>([]);
   const [historyState, setHistoryState] = useState<'loading' | 'ready' | 'error'>('loading');

@@ -35,7 +35,7 @@ function productionQueue(db: Pool, { env }: Pick<NodeJS.Process, 'env'>): Enqueu
 }
 
 export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process), filming?: ReturnType<typeof production>,
-  directorMode: 'disabled' | 'optional' | 'on' = 'disabled') {
+  directorAvailable = false) {
   const app = router();
   const studio = router();
   const ws = (c: Context<CloudEnv>) => c.get('actor').workspaceId;
@@ -141,13 +141,13 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
     });
     if (!result) return c.notFound();
     if (result.pending) return accepted(c, result.pending);
-    if (result.cached) return c.json({ ...result.cached, analysis: { ...result.cached.analysis, directorMode }, reused: true });
+    if (result.cached) return c.json({ ...result.cached, analysis: { ...result.cached.analysis, directorAvailable }, reused: true });
     return submit(c, result.ticket);
   });
 
   studio.get('/:analysisId', async c => {
     const state = await session(db, ws(c), c.req.param('analysisId'), c.req.query('runId'));
-    return state ? c.json({ ...state.detail, analysis: { ...state.detail.analysis, directorMode } }) : c.notFound();
+    return state ? c.json({ ...state.detail, analysis: { ...state.detail.analysis, directorAvailable } }) : c.notFound();
   });
   studio.post('/:analysisId/runs/:runId/duplicate', async c => transaction(db, async tx => {
     const { analysisId, runId } = c.req.param();

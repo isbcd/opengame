@@ -1,5 +1,5 @@
 import { production } from './adapt/production.ts';
-import { directorMode } from './adapt/worker.ts';
+import { directorAvailable } from './adapt/worker.ts';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -157,7 +157,7 @@ export function cloudApp(
   app.get(cloudPrefix + '/pilot/status', c =>
     c.json({ ok: true, workspaceId: c.get('actor').workspaceId, issuer: 'opentv' }));
 
-  const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorMode(env));
+  const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env));
   app.route(cloudPrefix + '/projects', projects(db));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db));
