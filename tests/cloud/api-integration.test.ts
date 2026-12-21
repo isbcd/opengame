@@ -1,4 +1,5 @@
 import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
+import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
 import { connectMcp, registerSignupGrantCases } from './signup-grant-api-cases.ts';
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
 import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
@@ -2703,6 +2704,8 @@ describe('Cloud API Entrypoint — Health Probes', () => {
     assert.equal((await pick({ ...request, limit: 500 })).status, 400);
   });
 
+  registerPrismReadinessCases(createApiFixture);
+
   it('serves /api/health/live (200), /api/health/ready (200 healthy, 503 degraded), and /api/health', async () => {
     let pgOk = true;
     let redisOk = true;
@@ -2749,11 +2752,7 @@ describe('Cloud API Entrypoint — Health Probes', () => {
     redisOk = false;
     const degradedRes = await app.request('/api/health/ready');
     assert.equal(degradedRes.status, 503);
-    const degraded = (await degradedRes.json()) as {
-      ok: boolean;
-      status: string;
-      checks: { postgres: boolean; redis: boolean; storage: boolean };
-    };
+    const degraded = (await degradedRes.json()) as typeof ready;
     assert.equal(degraded.ok, false);
     assert.equal(degraded.status, 'not_ready');
     assert.deepEqual(degraded.checks, { postgres: true, redis: false, storage: true });

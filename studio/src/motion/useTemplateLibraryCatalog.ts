@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GalleryTemplate, TemplatePage } from '../../../shared/catalog';
-import { isColdTemplatePage, loadCoveredTemplates, readCachedCoveredTemplates, TemplateCatalogNotReady } from './useCoveredTemplates';
+import { isColdTemplatePage, loadCoveredTemplates, readCachedCoveredTemplates, TemplateCatalogNotReady, validTemplatePage } from './useCoveredTemplates';
 import { motionApi } from './useWorkspace';
 
 export const libraryBatchSize = 16;
@@ -69,7 +69,7 @@ export function useTemplateLibraryCatalog(locale: string, open: boolean, progres
         const page = await motionApi<TemplatePage>(`/template-catalog?limit=1&locale=${encodeURIComponent(locale)}`, {
           signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
         });
-        if (signal.aborted) return;
+        if (signal.aborted || !validTemplatePage(page)) return;
         if (isColdTemplatePage(page) || page.catalogVersion !== complete?.catalogVersion) {
           pending = false;
           await load();

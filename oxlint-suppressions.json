@@ -4476,9 +4476,6 @@
     }
   },
   "src/mcp/tool-dispatcher.ts": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-api-path-literal": {
       "count": 2
     },
@@ -8381,9 +8378,6 @@
     }
   },
   "studio/src/motion/campaignAttribution.ts": {
-    "od/no-locale-branch": {
-      "count": 1
-    },
     "od/no-product-literal": {
       "count": 1
     },
@@ -8398,9 +8392,6 @@
     }
   },
   "studio/src/motion/campaignPricingEnvironment.test.ts": {
-    "od/no-locale-branch": {
-      "count": 1
-    },
     "od/no-product-literal": {
       "count": 1
     }
@@ -8799,7 +8790,7 @@
       "count": 5
     },
     "od/no-swallowed-catch": {
-      "count": 8
+      "count": 6
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 1
@@ -11247,9 +11238,6 @@
     "od/no-product-token": {
       "count": 7
     },
-    "od/no-swallowed-catch": {
-      "count": 1
-    },
     "react-hooks/exhaustive-deps": {
       "count": 3
     }
@@ -11322,7 +11310,7 @@
   },
   "studio/src/super-agent/SuperAgentWorkspace.test.tsx": {
     "od/no-api-path-literal": {
-      "count": 139
+      "count": 137
     },
     "od/no-locale-branch": {
       "count": 5
@@ -11351,7 +11339,7 @@
   },
   "studio/src/super-agent/SuperAgentWorkspace.tsx": {
     "no-unused-vars": {
-      "count": 4
+      "count": 3
     },
     "od/no-api-path-literal": {
       "count": 4

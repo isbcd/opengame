@@ -1,3 +1,4 @@
+import { healthPaths } from '../../gateway/health-paths.ts';
 import { accountPaths, modelPaths, phaseOneCallPath } from '../../gateway/account-paths.ts';
 import {
   admitWorkspaceMediaGeneration,
@@ -127,7 +128,8 @@ import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-ar
 import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
 import { loadCaptionSourceOperations } from '../../shared/transcript-captions.ts';
 import { VERSION } from '../../shared/version.ts';
-import { readGithubStars } from '../../shared/github-stars.ts';
+import { createStarsHandler, redisStarsCache } from '../services/github-stars.ts';
+import type { StarsCache } from '../../shared/github-stars.ts';
 import { injectLocalizedModelHubSeo, parseLocalizedModelHubPath } from '../../shared/localized-model-hub.ts';
 import { editorProjectIdFromPath, isEditorSpaPath, isNotFoundSpaPath } from '../../shared/spa-routes.ts';
 import {
@@ -331,10 +333,7 @@ import { ShelfGameSource } from '../services/shelf-game-source.ts';
 import { createExternalGameTool, type CreateOwnedGame, type ExternalGameProjectTool } from '../services/external-game-projects.ts';
 import { gameShelf, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import {
-  cloudRuntimeDirectory,
-  getCachedCloudModels,
-  listCloudModels,
-  listPublicCloudModels,
+  guestPilotDirectory,
   warmCloudModels,
 } from '../../gateway/cloud/pilot/models.ts';
 import { ShelfLibraryFileStore, type LibraryFileStore } from '../services/shelf-asset-store.ts';
@@ -390,7 +389,7 @@ import {
   RedisEventBus,
   createRedisClient,
 } from '../infra/redis.ts';
-import { ShutdownCoordinator, closeHttpServerWithDrain } from '../infra/shutdown.ts';
+import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin } from './studio-document-headers.ts';
@@ -868,6 +867,7 @@ export interface CreateApiAppDeps {
   readonly catalogFilmstripBakeState?: CatalogFilmstripBakeStatePort;
   readonly rateLimiter?: RateLimiter;
   readonly authStore?: AuthStore;
+  readonly starsCache?: StarsCache;
   readonly chatTickets?: Pick<Redis, 'set' | 'getdel'>;
   readonly gameReplayStore?: Redis;
   readonly authCache?: AuthKeyValueCache;
@@ -2902,15 +2902,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
         })
       : undefined;
 
+  const prismCatalog = config.PRISM_CONTENT_ENV ? new PrismMotionCatalog(config.PRISM_CONTENT_ENV, {
+    publicOrigin: config.PRISM_PUBLIC_ORIGIN,
+    onRefreshError: error => logger.warn('Prism catalog refresh failed', { error }),
+    onPublicationChanged: catalogFilmstripAutoBake
+      ? (templates, catalogVersion) =>
+          catalogFilmstripAutoBake.scheduleForPublication(templates, catalogVersion)
+      : undefined,
+  }) : undefined;
+  const isCatalogReady = prismCatalog?.startReadinessWarmup(config.PRISM_CATALOG_READINESS_TIMEOUT_MS);
   const catalog = new CatalogService({
-    prismCatalog: config.PRISM_CONTENT_ENV ? new PrismMotionCatalog(config.PRISM_CONTENT_ENV, {
-      publicOrigin: config.PRISM_PUBLIC_ORIGIN,
-      onRefreshError: error => logger.warn('Prism catalog refresh failed', { error }),
-      onPublicationChanged: catalogFilmstripAutoBake
-        ? (templates, catalogVersion) =>
-            catalogFilmstripAutoBake.scheduleForPublication(templates, catalogVersion)
-        : undefined,
-    }) : undefined,
+    prismCatalog,
     db,
     storage,
     textCache: deps.hotTextCache instanceof HotTextCache ? deps.hotTextCache : undefined,
@@ -4135,10 +4137,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
     logger, limiter: requestRateLimiter, trustProxyHops: config.TRUST_PROXY_HOPS, appOrigin: appOriginUrl.origin,
   }));
 
-  // Signal keep-alive clients and upstream proxies to release TCP sockets once shutdown starts.
+  // Setting a header on a finalized Hono response clones the bridge sentinel and triggers a second writeHead.
   app.use('*', async (c, next) => {
     await next();
-    if (deps.isShuttingDown?.()) {
+    if (deps.isShuttingDown?.() && c.res !== RESPONSE_ALREADY_SENT) {
       c.header('Connection', 'close');
     }
   });
@@ -4205,7 +4207,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
     };
 
     const [postgres, redis, s3] = await Promise.all([checkPg(), checkRedis(), checkS3()]);
-    const ok = postgres && redis && s3;
+    const catalogReady = isCatalogReady?.() ?? true;
+    if (!catalogReady) errors.push('prism: waiting for initial catalog');
+    const ok = postgres && redis && s3 && catalogReady;
     return {
       ok,
       status: ok ? 'ready' : 'not_ready',
@@ -4243,36 +4247,21 @@ export function createApiApp(deps: CreateApiAppDeps): {
     });
   });
 
-  app.get('/api/health/live', (c) => {
+  app.get(healthPaths.live, (c) => {
     return c.json({ ok: true, status: 'live', service: 'api', version: VERSION, ts: Date.now() }, 200);
   });
 
-  app.get('/api/health/ready', async (c) => {
+  app.get(healthPaths.ready, async (c) => {
     const report = await checkReadiness();
     return c.json(report, report.ok ? 200 : 503);
   });
 
-  app.get('/api/health', async (c) => {
+  const respondHealth = async (c: Context<AuthEnv>) => {
     const report = await checkReadiness();
-    return c.json(
-      {
-        ...report,
-        mcp: externalMcpCapabilities,
-      },
-      report.ok ? 200 : 503,
-    );
-  });
-
-  app.get('/motion-api/health', async (c) => {
-    const report = await checkReadiness();
-    return c.json(
-      {
-        ...report,
-        mcp: externalMcpCapabilities,
-      },
-      report.ok ? 200 : 503,
-    );
-  });
+    return c.json({ ...report, mcp: externalMcpCapabilities }, report.ok ? 200 : 503);
+  };
+  app.get('/api/health', respondHealth);
+  app.get('/motion-api/health', respondHealth);
 
   // -------------------------------------------------------------------------
   // 1b. Cutover Handoff Endpoint & Legacy Route Compatibility
@@ -4298,12 +4287,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
   app.get('/motion-api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
 
-  const respondGithubStars = async (c: Context) => {
-    const stars = await readGithubStars();
-    if (!stars) return c.json({ error: 'GITHUB_STARS_UNAVAILABLE' }, 503);
-    c.header('Cache-Control', 'public, max-age=300');
-    return c.json(stars, 200);
-  };
+  const respondGithubStars = createStarsHandler(deps.starsCache, logger);
   app.get('/api/github-stars', respondGithubStars);
   app.get('/motion-api/github-stars', respondGithubStars);
 
@@ -5545,15 +5529,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const publicAgentRuntimes = async (c: Context<AuthEnv>) => {
     if (c.get('auth')) return guardedCloudBridge(c);
     c.header('Cache-Control', 'private, no-store');
-    let models = await listPublicCloudModels();
-    if (!models?.length) {
-      if (!bridgeAmrPilotAuth && (process.env.PILOT_TICKET_FILE?.trim() || process.env.PILOT_TICKET?.trim())) {
-        models = await listCloudModels();
-      } else {
-        models = getCachedCloudModels();
-      }
-    }
-    return c.json(cloudRuntimeDirectory(models, publicOriginForBridge ?? config.APP_PUBLIC_ORIGIN));
+    const origin = publicOriginForBridge ?? config.APP_PUBLIC_ORIGIN;
+    const allowStaticFallback = !bridgeAmrPilotAuth && Boolean(process.env.PILOT_TICKET_FILE?.trim() || process.env.PILOT_TICKET?.trim());
+    return c.json(await guestPilotDirectory(origin, allowStaticFallback));
   };
   app.get('/cloud-api/agent-runtimes', optionalGameAuth(authMiddleware), publicAgentRuntimes);
   app.get('/motion-api/agent-runtimes', optionalGameAuth(authMiddleware), publicAgentRuntimes);
@@ -6240,6 +6218,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     config,
     db: dbHandle.db,
     gameReplayStore,
+    starsCache: redisStarsCache(redisCache, operation => logger.warn('GitHub stars cache unavailable', { operation })),
     chatTickets: redisCmd,
     storage,
     queues,
@@ -6294,12 +6273,12 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
       if (!resolved) reject(error);
     });
   });
-
   registerHttpShutdown(
     shutdown,
     () => closeHttpServerWithDrain(server, { activeDrainTimeoutMs: options.httpDrainTimeoutMs, logger }),
     isCloudBridgeEnabled(config) ? () => loadCloudBridge(config, authStore) : undefined,
   );
+  retireDrainingSockets(server, shutdown);
 
   // Periodic cleanup of anonymous DCR OAuth clients that never exchanged a token (spec §6.6).
   if (config.AUTH_MODE === 'oidc' && config.MCP_OAUTH_MODE === 'proxy') {
