@@ -241,13 +241,22 @@ export function ApplicationAccountMenu({
             </MenuSubmenu>
           )}
           {canInviteMembers && (
-            <MenuItem onClick={() => openTeamConsole('members')}>
-              <span className="om-menu-label">
-                <RemixIcon name="group-line" size={16} />
-                {isZh ? '团队成员' : 'Team members'}
-                <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
-              </span>
-            </MenuItem>
+            <>
+              <MenuItem onClick={() => openTeamConsole('members')}>
+                <span className="om-menu-label">
+                  <RemixIcon name="group-line" size={16} />
+                  {isZh ? '成员管理' : 'Members'}
+                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+                </span>
+              </MenuItem>
+              <MenuItem onClick={() => openTeamConsole('invite')}>
+                <span className="om-menu-label">
+                  <RemixIcon name="user-add-line" size={16} />
+                  {isZh ? '添加成员' : 'Invite members'}
+                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+                </span>
+              </MenuItem>
+            </>
           )}
         </>
       )}
