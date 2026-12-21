@@ -325,6 +325,180 @@ describe('BalanceGateActionCard anchor attribution and paid-tier routing', () =>
     },
   );
 
+  it('pauses recovery polling while the checkout tab is hidden and resumes on visibility return', async () => {
+    setCachedCloudDisklessMode(true);
+    setHostedSubscriptionAccount({
+      state: 'signed-in',
+      plan: 'free',
+      balance: '0.02',
+      consoleUrl: 'https://open-design.ai/console',
+    });
+    const mockGateway = vi.mocked(gatewayClient.gatewayRequest);
+    mockGateway.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.02' });
+    const onResume = vi.fn(async () => {});
+    const saRouteCtx = {
+      arrival: { page: 'chat' as const, studio: 'super_agent' as const, workType: 'none' as const },
+      suppressed: false,
+    };
+
+    let hidden = true;
+    const originalHidden = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+
+    try {
+      await render(
+        <V2RouteContext.Provider value={saRouteCtx}>
+          <GateActionCard
+            card={{ id: 'e07-hidden-poll', kind: 'top_up', entry: 'agent_media_balance_low' }}
+            handoffKey="chat-sa:hidden-poll"
+            onResume={onResume}
+          />
+        </V2RouteContext.Provider>,
+      );
+
+      vi.useFakeTimers();
+      const anchor = container!.querySelector<HTMLAnchorElement>('[data-cta="top_up_credits"]')!;
+      anchor.addEventListener('click', event => event.preventDefault());
+      mockGateway.mockClear();
+
+      await act(async () => {
+        anchor.click();
+      });
+
+      // Advancing well past POLL_INTERVAL_MS while hidden must issue zero background refresh calls.
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+        await Promise.resolve();
+      });
+      expect(mockGateway).not.toHaveBeenCalled();
+      expect(onResume).not.toHaveBeenCalled();
+
+      // Returning to the tab triggers an immediate visibility check and resumes once.
+      mockGateway.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '10.02' });
+      hidden = false;
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(mockGateway).toHaveBeenCalledTimes(1);
+      expect(onResume).toHaveBeenCalledTimes(1);
+    } finally {
+      if (originalHidden) {
+        Object.defineProperty(document, 'hidden', originalHidden);
+      } else {
+        delete (document as unknown as { hidden?: boolean }).hidden;
+      }
+    }
+  });
+
+  it('keeps recovery armed and retries when onResume rejects, then disarms after success', async () => {
+    setCachedCloudDisklessMode(true);
+    setHostedSubscriptionAccount({
+      state: 'signed-in',
+      plan: 'free',
+      balance: '0.02',
+      consoleUrl: 'https://open-design.ai/console',
+    });
+    const mockGateway = vi.mocked(gatewayClient.gatewayRequest);
+    mockGateway.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.02' });
+    const onResume = vi.fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error('transient send failure'))
+      .mockResolvedValueOnce(undefined);
+    const saRouteCtx = {
+      arrival: { page: 'chat' as const, studio: 'super_agent' as const, workType: 'none' as const },
+      suppressed: false,
+    };
+
+    await render(
+      <V2RouteContext.Provider value={saRouteCtx}>
+        <GateActionCard
+          card={{ id: 'e07-retry-resume', kind: 'top_up', entry: 'agent_media_balance_low' }}
+          handoffKey="chat-sa:retry-resume"
+          onResume={onResume}
+        />
+      </V2RouteContext.Provider>,
+    );
+
+    vi.useFakeTimers();
+    const anchor = container!.querySelector<HTMLAnchorElement>('[data-cta="top_up_credits"]')!;
+    anchor.addEventListener('click', event => event.preventDefault());
+
+    await act(async () => {
+      anchor.click();
+    });
+
+    // First poll triggers onResume, which rejects — recovery must remain armed.
+    mockGateway.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '10.02' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(onResume).toHaveBeenCalledTimes(1);
+
+    // Next visibility poll retries onResume and succeeds, then disarms further polling.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(onResume).toHaveBeenCalledTimes(2);
+
+    mockGateway.mockClear();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(mockGateway).not.toHaveBeenCalled();
+    expect(onResume).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not infer recovery from an unknown baseline when initial low-balance snapshot arrives', async () => {
+    setCachedCloudDisklessMode(true);
+    setHostedSubscriptionAccount(null);
+    const mockGateway = vi.mocked(gatewayClient.gatewayRequest);
+    mockGateway.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.02' });
+    const onResume = vi.fn(async () => {});
+    const saRouteCtx = {
+      arrival: { page: 'chat' as const, studio: 'super_agent' as const, workType: 'none' as const },
+      suppressed: false,
+    };
+
+    await render(
+      <V2RouteContext.Provider value={saRouteCtx}>
+        <GateActionCard
+          card={{ id: 'e07-unknown-baseline', kind: 'top_up', entry: 'agent_media_balance_low' }}
+          handoffKey="chat-sa:unknown-baseline"
+          onResume={onResume}
+        />
+      </V2RouteContext.Provider>,
+    );
+
+    vi.useFakeTimers();
+    const anchor = container!.querySelector<HTMLAnchorElement>('[data-cta="top_up_credits"]')!;
+    anchor.addEventListener('click', event => event.preventDefault());
+
+    await act(async () => {
+      anchor.click();
+    });
+
+    // First hydrated low-balance snapshot ($0.02) seeds the baseline instead of falsely resuming.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(onResume).not.toHaveBeenCalled();
+
+    // Unchanged $0.02 snapshot still does not resume.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(onResume).not.toHaveBeenCalled();
+
+    // Real top-up ($10.02 > $0.02) resumes once.
+    mockGateway.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '10.02' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(onResume).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     {
       label: 'requiredPlan=pro without explicit recommendedPlan',
