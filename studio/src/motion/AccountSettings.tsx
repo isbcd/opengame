@@ -582,6 +582,7 @@ function rereadHostedAccount(): void {
   publishHostedAccount(null);
 }
 function checkMergedSession(state: MergedSessionState, source: MergedSessionSource | 'resume') {
+  if (state === 'signed_out' && getHostedAccountState() === 'signed-out' && !hadAuthenticatedSession()) return;
   const pending = pendingMergedSessionSignOut;
   if (state === 'signed_out' && pending?.source && pending.source !== 'resume' && pending.source !== source && !pending.consumed) {
     pending.consumed = true;
@@ -593,9 +594,7 @@ function checkMergedSession(state: MergedSessionState, source: MergedSessionSour
   rereadHostedAccount();
   dispatchPrivateAccountChanged(false, true);
 }
-subscribeSilentSignInChanges(checkMergedSession, {
-  isSignedOut: () => getHostedAccountState() === 'signed-out' && !hadAuthenticatedSession(),
-});
+subscribeSilentSignInChanges(checkMergedSession);
 subscribeMergedSessionReturn(() => checkMergedSession('changed', 'resume'), hadAuthenticatedSession);
 
 subscribeRemoteAccountChange(change => {

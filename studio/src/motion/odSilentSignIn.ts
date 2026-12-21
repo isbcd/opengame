@@ -309,10 +309,7 @@ function clearHandoffCooldown(): void {
 let loginNoticeRevision = 0;
 
 /** Re-arm before the account refresh. Even a redundant sign-out cancels a pending AMR check. */
-export function subscribeSilentSignInChanges(
-  onChange: Parameters<typeof subscribeMergedSessionChanges>[0],
-  options?: Parameters<typeof subscribeMergedSessionChanges>[1],
-): () => void {
+export function subscribeSilentSignInChanges(onChange: Parameters<typeof subscribeMergedSessionChanges>[0]): () => void {
   return subscribeMergedSessionChanges(async (state, source) => {
     const revision = ++loginNoticeRevision;
     if (state === 'signed_out') {
@@ -324,7 +321,7 @@ export function subscribeSilentSignInChanges(
       if (login) retryOdSilentSignInAfterLogin();
     }
     onChange(state, source);
-  }, options);
+  });
 }
 
 /** Let the next guest summary retry once without releasing a navigation owned by another tab. */
