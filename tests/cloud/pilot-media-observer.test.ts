@@ -799,6 +799,12 @@ test('createPilotMediaTurnObserver: 401/403 disable, 404 stop after 2x, 429/503 
   assert.equal(computeMediaPollIntervalMs('videos', 0, 500, () => 0.5), 2_000);
   assert.equal(computeMediaPollIntervalMs('videos', 0, 4_500, () => 0.5), 4_500);
   assert.equal(computeMediaPollIntervalMs('3d', 0, 30_000, () => 0.5), 8_000);
+  // Fast endpoints (audio/images) also honor explicit Retry-After, floored to base cadence and capped at 8000ms.
+  assert.equal(computeMediaPollIntervalMs('audio', 0, 4_000, () => 0.5), 4_000);
+  assert.equal(computeMediaPollIntervalMs('images', 0, 4_000, () => 0.5), 4_000);
+  assert.equal(computeMediaPollIntervalMs('audio', 0, 500, () => 0.5), 1_500);
+  assert.equal(computeMediaPollIntervalMs('images', 90_000, 2_000, () => 0.5), 5_000);
+  assert.equal(computeMediaPollIntervalMs('audio', 0, 30_000, () => 0.5), 8_000);
 
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
 

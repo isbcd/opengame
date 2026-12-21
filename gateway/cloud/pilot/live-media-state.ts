@@ -19,12 +19,7 @@ import type {
 export const CLOUD_QUEUE_CONFIRM_GRACE_MS = 2_000;
 export const LOCAL_QUEUE_CONFIRM_GRACE_MS = 1_500;
 
-export type LiveMediaUpdateSource =
-  | 'started'
-  | 'amr_poll'
-  | 'pilot_progress'
-  | 'pilot_settled'
-  | 'gateway_live';
+export type LiveMediaUpdateSource = 'started' | 'amr_poll' | 'pilot_progress' | 'pilot_settled' | 'gateway_live';
 
 export type LiveMediaJobPatch = Partial<SuperAgentLiveMediaJob> & {
   modality?: SuperAgentLiveMediaModality;
@@ -393,15 +388,18 @@ export function mergeLiveMediaJob(
       // Advisory AMR polling never resurrects or mutates a terminal job.
     } else if (existing.state === 'failed') {
       const normalizedPhase = typeof patch.phase === 'string' ? patch.phase.trim().toLowerCase() : '';
+      const isRetriedAttempt = remoteTaskChanged || (patch.attemptNo !== undefined && patch.attemptNo > 1);
       const explicitRecovery =
-        incomingRawState === 'completed'
-        || (patch.attemptNo !== undefined && patch.attemptNo > 1)
-        || normalizedPhase === 'resuming'
-        || normalizedPhase === 'saving'
-        || incomingRawStage === 'saving'
-        || incomingRawStage === 'downloading'
-        || remoteTaskChanged
-        || (source === 'pilot_settled' && existing.remoteCompletedAt !== undefined && incomingRawState !== 'failed');
+        incomingRawState !== 'failed'
+        && (
+          incomingRawState === 'completed'
+          || isRetriedAttempt
+          || normalizedPhase === 'resuming'
+          || normalizedPhase === 'saving'
+          || incomingRawStage === 'saving'
+          || incomingRawStage === 'downloading'
+          || (source === 'pilot_settled' && existing.remoteCompletedAt !== undefined)
+        );
 
       if (explicitRecovery) {
         if (explicitQueueReason) {
@@ -422,14 +420,8 @@ export function mergeLiveMediaJob(
           nextSuperseded = undefined;
           nextErrorSummary = undefined;
         } else {
-          const graceAnchor = nextAcceptedAt ?? nowMs;
           const resolved = resolvePlainQueuedStateAndStage(
-            incomingRawState,
-            incomingRawStage,
-            explicitQueueReason,
-            nowMs,
-            graceAnchor,
-            queueGraceMs,
+            incomingRawState, incomingRawStage, explicitQueueReason, nowMs, nextAcceptedAt ?? nowMs, queueGraceMs,
           );
           nextState = resolved.state;
           nextStage = resolved.stage;
@@ -440,12 +432,17 @@ export function mergeLiveMediaJob(
           if (incomingRank < 8) nextRemoteCompletedAt = remoteTaskChanged ? undefined : patch.remoteCompletedAt;
           nextProgress = incomingProgress;
         }
-      } else if (source === 'pilot_settled' && incomingRawState === 'failed') {
-        // Authoritative failure refines advisory AMR failure details while preserving remoteCompletedAt.
+      } else if (incomingRawState === 'failed' && (source === 'pilot_settled' || isRetriedAttempt)) {
+        // Authoritative failure refines advisory AMR details or records a retried attempt's new failure metadata.
+        nextState = 'failed';
         nextStage = incomingRawStage;
-        nextFinishedAt = patch.finishedAt ?? existing.finishedAt ?? nowMs;
+        nextQueueReason = undefined;
+        nextFinishedAt = patch.finishedAt ?? (isRetriedAttempt ? nowMs : existing.finishedAt ?? nowMs);
         if (patch.superseded !== undefined) nextSuperseded = patch.superseded;
-        if (patch.errorSummary) nextErrorSummary = patch.errorSummary;
+        else if (incomingRawStage === 'cancelled') nextSuperseded = true;
+        else if (isRetriedAttempt) nextSuperseded = undefined;
+        if (patch.errorSummary !== undefined) nextErrorSummary = patch.errorSummary;
+        if (isRetriedAttempt) nextProgress = incomingProgress;
       }
     }
     // `completed` is strictly terminal; metadata enrichment already ran above.

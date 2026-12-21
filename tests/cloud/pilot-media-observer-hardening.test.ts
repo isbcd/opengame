@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { upsertLiveMediaJobOnTurn, type LiveMediaTurnState } from '../../gateway/cloud/pilot/live-media-coordinator.ts';
 import { mergeLiveMediaJob } from '../../gateway/cloud/pilot/live-media-state.ts';
 import {
   createPilotMediaTurnObserver,
@@ -575,4 +576,100 @@ test('PilotMediaTurnObserver: non-retryable 4xx (400/422) drops only the bad tas
   } finally {
     observer.stop();
   }
+});
+
+test('live-media-state: failed-to-failed authoritative retry preserves new error details, finishedAt, and cancelled state', () => {
+  const t0 = 1_700_000_000_000;
+  const firstFailed = mergeLiveMediaJob(
+    'job-double-fail',
+    undefined,
+    {
+      modality: 'audio',
+      title: 'Battle SFX',
+      state: 'failed',
+      stage: 'failed',
+      progress: 72,
+      remoteTaskId: 'amr_fail_1',
+      remoteEndpoint: 'audio',
+      finishedAt: t0 + 1_000,
+      errorSummary: 'Initial provider timeout',
+    },
+    { source: 'pilot_settled', nowMs: t0 + 1_000 },
+  );
+  assert.equal(firstFailed.job.state, 'failed');
+  assert.equal(firstFailed.job.finishedAt, t0 + 1_000);
+  assert.equal(firstFailed.job.errorSummary, 'Initial provider timeout');
+
+  // Authoritative failure for attempt 2 with a new remoteTaskId must record the new failure metadata instead of clearing it.
+  const secondFailed = mergeLiveMediaJob(
+    'job-double-fail',
+    firstFailed.job,
+    {
+      state: 'failed',
+      stage: 'failed',
+      attemptNo: 2,
+      remoteTaskId: 'amr_fail_2',
+      finishedAt: t0 + 5_000,
+      errorSummary: 'Upstream quota exhausted',
+    },
+    { source: 'pilot_settled', nowMs: t0 + 5_000 },
+  );
+  assert.equal(secondFailed.changed, true);
+  assert.equal(secondFailed.job.state, 'failed');
+  assert.equal(secondFailed.job.stage, 'failed');
+  assert.equal(secondFailed.job.remoteTaskId, 'amr_fail_2');
+  assert.equal(secondFailed.job.finishedAt, t0 + 5_000);
+  assert.equal(secondFailed.job.errorSummary, 'Upstream quota exhausted');
+  assert.equal(secondFailed.job.progress, undefined, 'Retried failed attempt must clear stale progress from attempt 1');
+
+  // Cancelled retry via pilot_progress also records cancelled stage, superseded, finishedAt, and errorSummary.
+  const cancelledRetry = mergeLiveMediaJob(
+    'job-double-fail',
+    secondFailed.job,
+    {
+      state: 'failed',
+      stage: 'cancelled',
+      attemptNo: 3,
+      remoteTaskId: 'amr_fail_3',
+      errorSummary: 'Cancelled by user',
+    },
+    { source: 'pilot_progress', nowMs: t0 + 8_000 },
+  );
+  assert.equal(cancelledRetry.job.state, 'failed');
+  assert.equal(cancelledRetry.job.stage, 'cancelled');
+  assert.equal(cancelledRetry.job.superseded, true);
+  assert.equal(cancelledRetry.job.finishedAt, t0 + 8_000);
+  assert.equal(cancelledRetry.job.errorSummary, 'Cancelled by user');
+});
+
+test('upsertLiveMediaJobOnTurn: stamps active.lastMediaCompletionAt on first completion to preserve #1307 queue lease ceiling', () => {
+  const active: LiveMediaTurnState = { chat: {} };
+  upsertLiveMediaJobOnTurn({
+    active,
+    rawKey: 'job-1',
+    patch: { modality: 'image', title: 'Hero', state: 'running', stage: 'generating' },
+    source: 'pilot_progress',
+    publish: () => {},
+  });
+  assert.equal(active.lastMediaCompletionAt, undefined);
+
+  upsertLiveMediaJobOnTurn({
+    active,
+    rawKey: 'job-1',
+    patch: { state: 'completed', stage: 'completed' },
+    source: 'pilot_settled',
+    publish: () => {},
+  });
+  assert.equal(typeof active.lastMediaCompletionAt, 'number');
+  const firstStamp = active.lastMediaCompletionAt!;
+
+  // Duplicate completed update is a no-op and does not overwrite lastMediaCompletionAt.
+  upsertLiveMediaJobOnTurn({
+    active,
+    rawKey: 'job-1',
+    patch: { state: 'completed', stage: 'completed' },
+    source: 'pilot_settled',
+    publish: () => {},
+  });
+  assert.equal(active.lastMediaCompletionAt, firstStamp);
 });

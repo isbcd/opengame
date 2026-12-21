@@ -109,12 +109,20 @@ export function computeMediaPollIntervalMs(
   retryAfterMs: number | undefined,
   random: () => number = Math.random,
 ): number {
+  const validRetryAfterMs =
+    typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0
+      ? Math.round(retryAfterMs)
+      : undefined;
   if (isFastEndpoint(endpoint)) {
     const baseMs = elapsedMs < 15_000 ? 1_500 : elapsedMs < 60_000 ? 3_000 : 5_000;
-    return jitteredMs(baseMs, random);
+    const cadenceMs = jitteredMs(baseMs, random);
+    if (validRetryAfterMs !== undefined) {
+      return Math.min(SLOW_MAX_RETRY_AFTER_MS, Math.max(cadenceMs, validRetryAfterMs));
+    }
+    return cadenceMs;
   }
-  if (typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
-    return Math.min(SLOW_MAX_RETRY_AFTER_MS, Math.max(SLOW_MIN_RETRY_AFTER_MS, Math.round(retryAfterMs)));
+  if (validRetryAfterMs !== undefined) {
+    return Math.min(SLOW_MAX_RETRY_AFTER_MS, Math.max(SLOW_MIN_RETRY_AFTER_MS, validRetryAfterMs));
   }
   return jitteredMs(SLOW_BASE_POLL_MS, random);
 }
