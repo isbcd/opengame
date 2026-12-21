@@ -46,10 +46,15 @@ COPY packages/opentv-contracts/package.json packages/opentv-contracts/
 COPY packages/opentv-shared/package.json packages/opentv-shared/
 COPY packages/opentv-studio/package.json packages/opentv-studio/package-lock.json packages/opentv-studio/
 WORKDIR /workspace/packages/opentv-studio
-RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true \
+RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=false \
     --mount=type=cache,target=/root/.npm \
-    --mount=type=bind,source=scripts/cloud-npm-ci.sh,target=/cloud-npm-ci.sh \
-    sh /cloud-npm-ci.sh
+    OPENTV_SKIP_YTDLP_DOWNLOAD=1 \
+    sh -c 'if [ -n "${OPENGAME_NPM_REGISTRY:-}" ]; then \
+      env "npm_config_@powerformer-internal:registry=${OPENGAME_NPM_REGISTRY}" \
+        npm ci --omit-lockfile-registry-resolved --no-audit --no-fund; \
+    else \
+      npm ci --omit-lockfile-registry-resolved --no-audit --no-fund; \
+    fi'
 WORKDIR /workspace
 COPY packages/opentv-contracts packages/opentv-contracts
 COPY packages/opentv-shared packages/opentv-shared
