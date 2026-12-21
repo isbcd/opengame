@@ -11,24 +11,15 @@ import { signupImageFamilies } from './signupImageFamilies';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import styles from './SidebarLoginBonusCard.module.css';
 
-const delayMs = 2000;
-
 export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: boolean; oneTapSettled: boolean; page: Parameters<typeof reportEntitlementGateView>[0] }) {
   const { t } = useI18n();
   const offer = useSignupGrantOffer(guest);
-  const [visible, setVisible] = useState(false);
   const [entryId] = useState(newTrackingId);
-  const showCard = guest && visible && oneTapSettled && Boolean(defaultSignupGrantImageModel(offer));
+  const showCard = guest && oneTapSettled && Boolean(defaultSignupGrantImageModel(offer));
 
   useEffect(() => {
     if (showCard) reportEntitlementGateView(page, 'explore_grant_float_card', { entry_id: entryId });
   }, [showCard, entryId, page]);
-
-  useEffect(() => {
-    if (!guest) return;
-    const timer = window.setTimeout(() => setVisible(true), delayMs);
-    return () => window.clearTimeout(timer);
-  }, [guest]);
 
   if (!showCard) return null;
 

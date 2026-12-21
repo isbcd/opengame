@@ -118,6 +118,13 @@
 }
 
 
+.om-app-sidebar-bonus {
+  flex-shrink: 0;
+  padding: 0 var(--motion-space-8) var(--motion-space-6);
+  background: var(--design-shell);
+}
+.om-app-sidebar-bonus:empty { display: none; }
+
 .om-app-floating-login-bonus {
   position: absolute;
   /* Mounted inside .motion-workspace, directly below any campaign banner and top header. */
