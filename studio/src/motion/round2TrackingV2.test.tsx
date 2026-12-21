@@ -56,15 +56,15 @@ describe('Round-2 Tracking v2 coverage (Ads, onboarding, templates & navigation)
       p.event_name === 'element_viewed'
       && p.properties.area === 'template_detail'
       && p.properties.element === 'detail'
-      && p.properties.work_id === 'ad_tpl_coffee_01',
+      && p.properties.template_id === 'ad_tpl_coffee_01',
     )).toBe(true);
     expect(sentPackets.some(p =>
       p.event_name === 'element_clicked'
       && p.properties.area === 'template_library'
       && p.properties.element === 'open_template'
-      && p.properties.work_id === 'ad_tpl_coffee_01'
+      && p.properties.template_id === 'ad_tpl_coffee_01'
       && p.properties.option_value === 'product_launch'
-      && p.properties.position === 2,
+      && p.properties.position === 3,
     )).toBe(true);
   });
 });
