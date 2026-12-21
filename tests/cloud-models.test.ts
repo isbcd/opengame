@@ -389,6 +389,9 @@ describe('public cloud model catalog and fallback', () => {
         { provider: HAIKU.provider, id: HAIKU.id, label: HAIKU.label, minPlan: 'go' }, paid, other,
       ]);
       const empty = (await registry.directory(origin, makeAccess('empty-ticket').access)).runtimes[0];
+      assert.equal(empty?.status, 'online');
+      assert.equal(empty?.emptyModelGrant, true);
+      assert.equal(empty?.error, undefined);
       assert.deepEqual(empty?.agents[0]?.models, []);
       assert.deepEqual(empty?.runnableAgentIds, []);
       assert.deepEqual(empty?.agents[0]?.previewModels, guest?.previewModels);
@@ -423,6 +426,7 @@ describe('public cloud model catalog and fallback', () => {
       const down = makeAccess('pro-ticket', () => new CloudTurnError(503, 'PILOT_AUTH_UNAVAILABLE', 'AMR down'));
       const degraded503 = await quiet(() => registry.directory('https://app.example.test', down.access));
       assert.equal(down.opens(), 2);
+      assert.equal(degraded503.runtimes[0]?.emptyModelGrant, undefined);
       assert.equal(degraded503.runtimes[0]?.status, 'offline');
       assert.equal(degraded503.runtimes[0]?.agents[0]?.previewModels, undefined);
 
