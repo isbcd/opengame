@@ -28,7 +28,7 @@ import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
 import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
-import { signupGrantImageModel, signupImageParameters, signupUsageState } from '../../shared/signup-grant.ts';
+import { SIGNUP_RESTRICTED, signupRestrictionMessage, signupGrantImageModel, signupImageParameters, signupUsageState } from '../../shared/signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
@@ -1345,7 +1345,7 @@ function createCloudMediaJobsPort(deps: {
     });
     // Only caller-supplied restrictions belong in the request hash. Freeze
     // automatic funding on the new job, after replaying any accepted request.
-    if (auth.entry === 'mcp' && modality === 'image' && !rawRefs.length && !editTarget) {
+    if (modality === 'image' && !rawRefs.length && !editTarget && !(Array.isArray(parameters.images) && parameters.images.length)) {
       const billing = await deps.gateway.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
       const grant = billing?.signupGrantUsage;
       const rule = signupGrantImageModel(grant, modelId);
@@ -1360,13 +1360,14 @@ function createCloudMediaJobsPort(deps: {
           if (eligible) {
             grantOnly = true;
             parameters = eligible;
-          } else if (grantOnly) {
-            throw new CloudError('FORBIDDEN', 'These settings are not covered by signup credit.', {
-              status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
+          } else {
+            throw new CloudError('FORBIDDEN', signupRestrictionMessage(rule.parameters), {
+              status: 403, applied: false, retryable: false,
+              details: { legacyCode: SIGNUP_RESTRICTED, upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
             });
           }
         }
-        if (billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
+        if (auth.entry === 'mcp' && billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
           && (state === 'exhausted' || state === 'expired')) {
           throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
             status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },

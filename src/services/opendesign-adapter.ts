@@ -18,6 +18,7 @@ import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
 import {
+  SIGNUP_RESTRICTED, signupRestrictionMessage, signupGrantImageModel,
   parseSignupGrantOffer,
   parseSignupGrantUsage,
   type SignupGrantOffer,
@@ -200,7 +201,28 @@ function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: nu
   };
 }
 
+class MissingSignupOptionsError extends GatewayError {}
+
+// AMR sends issues on generation requests, but estimates only include details.
+export function signupRestrictionError(status: number, body: Record<string, unknown>): GatewayError | undefined {
+  if (status !== 403) return;
+  const legacy = body.error === 'invalid_request' && Array.isArray(body.issues)
+    && body.issues.some(issue => typeof issue?.message === 'string'
+      && issue.message.includes('not available for signup credit'));
+  if (body.error !== SIGNUP_RESTRICTED && !legacy) return;
+
+  const { field, allowed, defaultValue } = (body.details ?? {}) as Record<string, unknown>;
+  const valid = (field === 'quality' || field === 'size') && Array.isArray(allowed)
+    && allowed.length <= 32 && allowed.every(value => typeof value === 'string' && /^[a-z0-9_.-]{1,32}$/i.test(value))
+    && typeof defaultValue === 'string' && allowed.includes(defaultValue);
+  if (!valid) return new MissingSignupOptionsError(SIGNUP_RESTRICTED, signupRestrictionMessage(), { status, upstreamCode: SIGNUP_RESTRICTED });
+  const message = signupRestrictionMessage({ [field]: { allowedValues: allowed, defaultValue } });
+  return new GatewayError(SIGNUP_RESTRICTED, message, { status, retryable: false, upstreamCode: SIGNUP_RESTRICTED });
+}
+
 function httpGatewayError(status: number, body: Record<string, unknown> = {}, headerRetryAfterMs?: number): GatewayError {
+  const restriction = signupRestrictionError(status, body);
+  if (restriction) return restriction;
   const details = readErrorDetails(body, headerRetryAfterMs);
   const error = classifyGatewayError({
     ...details,
@@ -796,7 +818,11 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       }),
       body: JSON.stringify(payload),
       signal: ctx.signal,
-    }).catch((error: unknown) => {
+    }).catch(async (error: unknown) => {
+      if (error instanceof MissingSignupOptionsError) {
+        const offer = await this.getSignupGrantOffer(ctx.signal);
+        error.message = signupRestrictionMessage(signupGrantImageModel(offer, input.modelId)?.parameters);
+      }
       if (ctx.signal?.aborted || !isTimeoutErrorLike(error)) throw error;
       throw new GatewayError('upstream_timeout', undefined, { outcomeUnknown: true });
     });
