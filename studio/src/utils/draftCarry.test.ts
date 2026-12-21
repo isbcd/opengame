@@ -11,6 +11,7 @@ import {
 } from '../../../shared/draft-carry';
 import { applyDraftCarry, expectDraftCarry, mergedHostReturnTo, takeCarriedProducts } from './draftCarry';
 import { safeLocalStorage, safeSessionStorage } from './safeStorage';
+import { guestHomeDraft } from '../motion/legacyComposerDrafts';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { savePersistedStudioDraft, matchesAuthReturnPath, readAuthPendingDraft, readPersistedStudioDrafts } from '../motion/authRecoveryStore';
 
@@ -477,4 +478,27 @@ describe('draft carry write-back on the merged host', () => {
     const imports = [...entrySource.matchAll(/^import\s+(?:[^'"]+from\s+)?['"]([^'"]+)['"]/gm)].map(match => match[1]);
     expect(imports.slice(0, 2)).toEqual(['./publicBaseBoot', './draftCarryBoot']);
   });
+});
+
+it.each([true, false])('marks a carried guest home draft for exactly one first login (with session draft: %s)', withSession => {
+  setPrivateSwrIdentity(null);
+  addMeta();
+  const drafts = { ...(withSession ? { [GUEST]: JSON.stringify(guestDraft()) } : {}), [HOME]: 'guest home' };
+  land('/studio/explore#og_carry=' + encode({ v: 1, drafts }));
+  try {
+    expect(applyDraftCarry({ now: NOW }).written).toContain(HOME);
+    expect(guestHomeDraft(local())).toBe('guest home');
+    const first = { userId: 'user-1', workspaceId: 'workspace-1' };
+    setPrivateSwrIdentity(first);
+    expect(local().getItem(owned(HOME))).toBe('guest home');
+    expect(local().getItem(HOME)).toBeNull();
+    local().setItem(owned(HOME), 'edited');
+    setPrivateSwrIdentity(first);
+    expect(local().getItem(owned(HOME))).toBe('edited');
+    setPrivateSwrIdentity({ ...first, userId: 'other' });
+    expect(local().getItem(HOME + ':other%3Aworkspace-1')).toBeNull();
+    expect(session().getItem(GUEST)).toBeNull();
+  } finally {
+    setPrivateSwrIdentity(null);
+  }
 });

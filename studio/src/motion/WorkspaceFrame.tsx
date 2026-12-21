@@ -1,5 +1,5 @@
-import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, isVerifyingPrivateOwner, subscribePrivateSwrIdentity } from './swrCache';
-import { useWorkspaceOwner, useStudioDraftBoundary } from './useStudioDraftBoundary';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from './swrCache';
+import { useWorkspaceOwner, useStudioDraftBoundary, useOwnerVerification } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
@@ -30,7 +30,7 @@ import { hasStudioHome, mediaEditorDestination, scenesForStudio, studioDestinati
 import { findMediaShowcaseHubTarget } from './mediaHubTargets';
 import type { AssetDraft } from './AssetComposer';
 import type { SkillParameters } from './skillCatalog';
-import { Activity, useSyncExternalStore, Component, Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
+import { Activity, Component, Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
 import { useInRouterContext, useLocation } from 'react-router';
 import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from './icons';
@@ -1381,7 +1381,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => {
     if ((!magi2Suppressed || magi2SeenParam) && !magi2Activated) setMagi2Activated(true);
   }, [magi2Suppressed, magi2SeenParam, magi2Activated]);
-  const checkingOwner = useSyncExternalStore(subscribePrivateSwrIdentity, isVerifyingPrivateOwner, () => false);
+  const checkingOwner = useOwnerVerification(refreshHostedAccount);
   return <Activity mode={checkingOwner ? 'hidden' : 'visible'}><AgentTasksProvider activeChatId={page.superAgent ? page.superAgentChat : null}>
     <V2RouteContext.Provider value={v2RouteContextValue}>
     <WorkspaceChromeContext.Provider value={value}>
