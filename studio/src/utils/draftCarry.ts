@@ -13,7 +13,7 @@ import {
   readDraftCarryHash,
   type DraftCarryArea,
 } from '../../../shared/draft-carry';
-import { bindStudioStorage } from '../motion/studioDraftSession';
+import { bindStudioStorage, markGuestHomeDraft } from '../motion/studioDraftSession';
 import { PENDING_DRAFT_TTL_MS, scopedDraftKey } from '../motion/authRecoveryStore';
 import { safeLocalStorage, safeSessionStorage } from './safeStorage';
 
@@ -277,6 +277,7 @@ export function applyDraftCarry(options: ApplyDraftCarryOptions = {}): DraftCarr
         const next = storage ? mergeValue(key, carried, { base, now, existing: storage.getItem(destination) }) : null;
         if (storage && next !== null) {
           storage.setItem(destination, next);
+          if (key === CARRY_HOME_DRAFT_KEY && !owner) markGuestHomeDraft(storage, areas.sessionStorage);
           written.push(key);
         } else {
           skipped.push(key);

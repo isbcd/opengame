@@ -5,8 +5,9 @@ import { studioPathname } from '../utils/publicBase';
 import { redirectAfterLogout } from '../utils/motionLane';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import type { AssetDraft } from './AssetComposer';
-import { getPrivateAccountLeaveEpoch, getPrivateSwrIdentity, subscribePrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
+import { getPrivateAccountLeaveEpoch, getPrivateSwrIdentity, isVerifyingPrivateOwner, subscribePrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
 import { clearGuestStudioAutoSubmit, retireUnclaimedStudioIntent } from './authRecoveryStore';
+import { activeWorkspaceInterval, watchWorkspaceRead } from './workspaceRefresh';
 import { subscribeStudioDraftReset } from './studioDraftSession';
 
 /** Retire uncontrolled editors and route-local drafts together on verified account departure. */
@@ -58,4 +59,23 @@ export function useStudioDraftBoundary(pathname = window.location.pathname) {
     setStudioVisit(visit => visit + 1);
   }, retireUnclaimedStudioIntent), []);
   return { studioDrafts, studioVisit, setStudioVisit, assetLibraryEpoch };
+}
+
+// The account event starts the initial read. Keep recovery outside the hidden
+// Activity so a failed or superseded read cannot strand the workspace.
+export function useOwnerVerification(refresh: (billing: boolean, coalesce: boolean) => Promise<unknown>) {
+  const checking = useSyncExternalStore(subscribePrivateSwrIdentity, isVerifyingPrivateOwner, () => false);
+  useEffect(() => {
+    if (!checking) return;
+    const controller = new AbortController();
+    let delay = activeWorkspaceInterval;
+    watchWorkspaceRead(controller.signal, async () => {
+      if (!isVerifyingPrivateOwner()) return Infinity;
+      await refresh(false, true);
+      delay = Math.min(30_000, delay * 2);
+      return isVerifyingPrivateOwner() ? delay : Infinity;
+    }, () => {}, activeWorkspaceInterval);
+    return () => controller.abort();
+  }, [checking, refresh]);
+  return checking;
 }

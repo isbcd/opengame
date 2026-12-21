@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { observeStudioSavedAt } from '../utils/studioSaveState';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { setPrivateSwrIdentity } from './swrCache';
+import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache';
 import { saveAuthPendingDraft, readAuthPendingDraft } from './authRecoveryStore';
 import { useWorkspace } from './useWorkspace';
 import { notifyProjectActivity } from './workspaceRefresh';
@@ -897,5 +897,34 @@ it.each(['create', 'startSession'] as const)('cancels delayed %s and stale renam
     expect(readAuthPendingDraft()?.instruction).toBe('Private B');
   } finally {
     act(() => { setPrivateSwrIdentity(null); });
+  }
+});
+
+it('pauses both reads across a console check and resumes on same-owner confirmation', async () => {
+  vi.useFakeTimers();
+  const account = { userId: 'a', workspaceId: 'w' };
+  setPrivateSwrIdentity(account);
+  try {
+    await mount(async () => {}, first);
+    fetcher.mockClear();
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    await act(async () => {
+      dispatchPrivateAccountChanged(false, true);
+      notifyProjectActivity(first, 'reconnected');
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(timer.mock.calls.filter(([, delay]) => delay === 0).length).toBeLessThanOrEqual(2);
+    expect(fetcher).not.toHaveBeenCalled();
+    await act(async () => {
+      setPrivateSwrIdentity(account);
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(workspace.status?.projectTitle).toBe('First');
+    expect(workspace.projects[0].title).toBe('First');
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+    vi.restoreAllMocks();
+    vi.useRealTimers();
   }
 });

@@ -5,8 +5,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { resetPublicBaseCache } from '../../../shared/public-base';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { redirectAfterLogout } from '../utils/motionLane';
-import { setPrivateSwrIdentity } from './swrCache';
-import { useWorkspaceOwner } from './useStudioDraftBoundary';
+import { dispatchPrivateAccountChanged, isVerifyingPrivateOwner, setPrivateSwrIdentity } from './swrCache';
+import { useOwnerVerification, useWorkspaceOwner } from './useStudioDraftBoundary';
 import { motionApi } from './useWorkspace';
 
 vi.mock('../utils/motionLane', async original => ({
@@ -59,5 +59,42 @@ it.each(['401', 'switch'])('removes a previously resolved editor on %s even when
   } finally {
     act(() => root.unmount());
     meta.remove();
+  }
+});
+
+it('stops retrying while offline and resumes verification when the network returns', async () => {
+  vi.useFakeTimers();
+  const account = { userId: 'a', workspaceId: 'w' };
+  const root = createRoot(document.createElement('div'));
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  const listeners = vi.spyOn(window, 'addEventListener');
+  const removed = vi.spyOn(window, 'removeEventListener');
+  const refresh = vi.fn(async () => setPrivateSwrIdentity(account));
+  function Probe() {
+    return useOwnerVerification(refresh) ? null : 'verified';
+  }
+  try {
+    setPrivateSwrIdentity(account);
+    act(() => root.render(<Probe />));
+    act(() => dispatchPrivateAccountChanged(false, true));
+    await act(async () => vi.advanceTimersByTimeAsync(90_000));
+    expect(refresh).not.toHaveBeenCalled();
+    expect(isVerifyingPrivateOwner()).toBe(true);
+    const resume = listeners.mock.calls.find(([type]) => type === 'online')?.[1];
+    if (typeof resume !== 'function') throw new Error('Missing online listener');
+    online.mockReturnValue(true);
+    await act(async () => {
+      resume(new Event('online'));
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(removed).toHaveBeenCalledWith('online', resume);
+    expect(isVerifyingPrivateOwner()).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    listeners.mockRestore();
+    removed.mockRestore();
+    online.mockRestore();
+    vi.useRealTimers();
   }
 });

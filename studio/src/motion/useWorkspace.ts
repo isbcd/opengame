@@ -19,7 +19,7 @@ import {
   saveAuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
-import { clearPrivateSwrCache, isVerifyingPrivateOwner, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from './swrCache';
+import { clearPrivateSwrCache, isVerifyingPrivateOwner, subscribePrivateSwrIdentity, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from './swrCache';
 import { apiUrl } from '../../../shared/api-paths';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, setCloudAuthHint, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { readV2ShareReferral } from './trackingV2';
@@ -302,7 +302,7 @@ export function useWorkspace(
     const controller = new AbortController();
     const openedAt = Date.now();
     const refreshCatalog = watchWorkspaceRead(controller.signal, async () => {
-      if (isKnownCloudGuest()) return Infinity;
+      if (isKnownCloudGuest() || isVerifyingPrivateOwner()) return Infinity;
       const accountEpoch = getPrivateCacheEpoch();
       let catalog: ProjectCatalog;
       try {
@@ -318,7 +318,7 @@ export function useWorkspace(
           throw new Error('Workspace returned an invalid project catalog');
         }
       } catch (err) {
-        if ((err as { name?: string } | null)?.name === 'AbortError') return 0;
+        if ((err as { name?: string } | null)?.name === 'AbortError') return isVerifyingPrivateOwner() ? Infinity : 0;
         const status = (err as { status?: number } | null)?.status;
         if (status === 401) {
           if (!controller.signal.aborted) {
@@ -368,13 +368,13 @@ export function useWorkspace(
     }
     const controller = new AbortController();
     const refreshStatus = watchWorkspaceRead(controller.signal, async () => {
-      if (isKnownCloudGuest()) return Infinity;
+      if (isKnownCloudGuest() || isVerifyingPrivateOwner()) return Infinity;
       const accountEpoch = getPrivateCacheEpoch();
       let data: WorkspaceStatus;
       try {
         data = await request<WorkspaceStatus>(workspaceStatusPath, { signal: controller.signal });
       } catch (err) {
-        if ((err as { name?: string } | null)?.name === 'AbortError') return 0;
+        if ((err as { name?: string } | null)?.name === 'AbortError') return isVerifyingPrivateOwner() ? Infinity : 0;
         const statusCode = (err as { status?: number } | null)?.status;
         if (statusCode === 401) {
           if (!controller.signal.aborted) {
@@ -436,7 +436,7 @@ export function useWorkspace(
       }
     });
     const refreshForAccount = () => {
-      if (isKnownCloudGuest()) return;
+      if (isKnownCloudGuest() || isVerifyingPrivateOwner()) return;
       refreshStatus(0);
       refreshWorkspaceCatalog.current?.(0);
     };
@@ -459,6 +459,7 @@ export function useWorkspace(
       refreshStatus(0);
     };
     const unsubscribeAccount = subscribePrivateCacheInvalidation(handleAccountChanged);
+    const unsubscribeOwner = subscribePrivateSwrIdentity(() => { if (getPrivateSwrIdentity()) refreshForAccount(); });
     window.addEventListener('motion:account-changed', refreshForAccount);
     window.addEventListener('focus', handleFocus);
     return () => {
@@ -467,6 +468,7 @@ export function useWorkspace(
       unsubscribeSaves();
       unsubscribeActivity();
       unsubscribeAccount();
+      unsubscribeOwner();
       window.removeEventListener('motion:account-changed', refreshForAccount);
       window.removeEventListener('focus', handleFocus);
     };

@@ -1,5 +1,5 @@
 import { composerStorageKey, guestHomeDraft } from './legacyComposerDrafts';
-import { AUTH_PENDING_DRAFT_KEY, GUEST_STUDIO_AUTOSUBMIT_KEY, STUDIO_DRAFTS_STORAGE_KEY, markGuestHomeDraft, revokeStudioIntent, studioSessionStorage } from './studioDraftSession';
+import { AUTH_PENDING_DRAFT_KEY, GUEST_STUDIO_AUTOSUBMIT_KEY, STUDIO_DRAFTS_STORAGE_KEY, markGuestHomeDraft, revokeStudioIntent, studioSessionStorage as bindSession } from './studioDraftSession';
 import { localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
 import { studioPathname, studioHref } from '../utils/publicBase';
 import { safeLocalStorage } from '../utils/safeStorage';
@@ -19,6 +19,11 @@ function readHomeDraft() {
 export const HOME_DRAFT_STORAGE_KEY = 'motion.home.draft.v1';
 export { STUDIO_DRAFTS_STORAGE_KEY };
 export const HAD_AUTH_SESSION_KEY = 'openmotion.auth.had-session.v1';
+
+export function studioSessionStorage() {
+  return bindSession(HAD_AUTH_SESSION_KEY);
+}
+
 export const AUTH_RECOVERY_EVENT = 'motion:auth-recovery';
 export const AUTH_PENDING_DRAFT_CHANGED_EVENT = 'motion:auth-pending-draft-changed';
 export const PENDING_DRAFT_TTL_MS = 30 * 60_000;
