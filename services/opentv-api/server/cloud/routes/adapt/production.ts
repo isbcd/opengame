@@ -55,6 +55,16 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
   const app = router();
   const call = mediaRequest(env);
   let queue: Queue<MediaJob> | undefined;
+  async function requireWriter(c: Context<CloudEnv>, hash = cookieHash(c)) {
+    const actor = c.get('actor');
+    if (!actor.writable) throw new Denied(403, 'READ_ONLY');
+    const { rows: [login] } = await db.query(`SELECT auth_user_id FROM tv_auth_sessions WHERE workspace_id=$1
+      AND session_sha256=$2 AND app_user_id=$3 AND revoked_at IS NULL AND expires_at>now()`,
+      [actor.workspaceId, hash, actor.appUserId]);
+    if (!login) throw new Denied(403, 'SESSION_REVOKED');
+    await verifyWriter(amr, login.auth_user_id, actor);
+    return login.auth_user_id;
+  }
   // The review endpoint only runs on explicit user action, never after stitching.
   const canReview = () => env.OPENTV_ADAPT_FILM_REVIEW === undefined || env.OPENTV_ADAPT_FILM_REVIEW === '1';
   const models = async (c: Context<CloudEnv>) => videoOptions((await call(c.get('actor'), 'models')).models);
@@ -75,11 +85,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
     const actor = c.get('actor');
     if (!actor.writable || !canReview()) throw new Denied(403, 'REVIEW_DISABLED');
     const { asset } = z.strictObject({ asset: z.uuid() }).parse(await c.req.json());
-    const { rows: [login] } = await db.query(`SELECT auth_user_id FROM tv_auth_sessions WHERE workspace_id=$1
-      AND session_sha256=$2 AND app_user_id=$3 AND revoked_at IS NULL AND expires_at>now()`,
-      [actor.workspaceId, cookieHash(c), actor.appUserId]);
-    if (!login) throw new Denied(403, 'SESSION_REVOKED');
-    await verifyWriter(amr, login.auth_user_id, actor);
+    await requireWriter(c);
     // Claim in the shared source document. Never hold a DB lock during inference.
     const pending = await transaction(db, async tx => {
       const s = await snapshot(tx, c, true);
@@ -153,10 +159,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
     const quoteId = signQuoteCard(env.SESSION_SECRET!, actor, digest(JSON.stringify([run, expiresAt])), costs);
     if (!input.quoteId) return c.json({ quoteId, expiresAt, credits, estimated, count: steps.length });
     if (!sameSecret(input.quoteId, quoteId) || (estimated && !input.acceptEstimate)) throw new Denied(409, 'QUOTE_CHANGED');
-    const { rows: [login] } = await db.query(`SELECT auth_user_id FROM tv_auth_sessions WHERE workspace_id=$1
-      AND session_sha256=$2 AND app_user_id=$3 AND revoked_at IS NULL AND expires_at>now()`, [ws, hash, actor.appUserId]);
-    if (!login) throw new Denied(403, 'SESSION_REVOKED');
-    await verifyWriter(amr, login.auth_user_id, actor);
+    const authUserId = await requireWriter(c, hash);
     if (!bus) {
       bus = transport(env);
       process.once('SIGTERM', () => bus?.close());
@@ -171,7 +174,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
       const inserted = await tx.query(`INSERT INTO tv_quote_confirmations
         (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id)
         VALUES ($1,$2,$3,$4,$5,now()+interval '1 hour',$6,$7,$7,$8,$9) ON CONFLICT DO NOTHING`,
-        [ws, digest(quoteId), projectId, actor.memberId, credits, input.batchId, run, login.auth_user_id, input.retake?.nodeId ?? null]);
+        [ws, digest(quoteId), projectId, actor.memberId, credits, input.batchId, run, authUserId, input.retake?.nodeId ?? null]);
       if (!inserted.rowCount) throw new Denied(409, 'ALREADY_CONFIRMED');
       await tx.query('INSERT INTO tv_dag_runs(workspace_id,project_id,canvas_id,run_id,revision) VALUES ($1,$2,$3,$4,$5)',
         [...key, run, revision]);
@@ -201,7 +204,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
 
   app.post(path + '/stitch', async c => {
     const actor = c.get('actor');
-    cookieHash(c);
+    await requireWriter(c);
     if (!queue) {
       queue = new Queue<MediaJob>('tv-worker-media', { connection: redis(env) });
       process.once('SIGTERM', () => queue?.close());

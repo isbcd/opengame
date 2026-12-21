@@ -2,9 +2,48 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { it } from 'node:test';
 import type { Pool } from 'pg';
-import type { Amr } from '../../auth/amr.ts';
+import { digest, type Amr } from '../../auth/amr.ts';
 import { router } from '../../pilot/access.ts';
 import { production } from './production.ts';
+
+it('revalidates the login and live writer before starting a stitch transaction', async () => {
+  const actor = { workspaceId: 'w', memberId: 'm', appUserId: 'u', role: 'owner', writable: true };
+  let loggedIn = false;
+  let member: typeof actor | null = null;
+  const events: string[] = [];
+  const db = {
+    async query(sql: string, params: string[]) {
+      events.push('session');
+      assert.match(sql, /FROM tv_auth_sessions/);
+      assert.match(sql, /revoked_at IS NULL AND expires_at>now\(\)/);
+      assert.deepEqual(params, ['w', digest('session'), 'u']);
+      return { rows: loggedIn ? [{ auth_user_id: 'auth' }] : [] };
+    },
+    async connect() { events.push('transaction'); throw new Error('Unexpected write'); },
+  } as unknown as Pool;
+  const amr = { async membership(user: string, workspace: string) {
+    events.push('membership');
+    assert.deepEqual([user, workspace], ['auth', 'w']);
+    return member;
+  } } as unknown as Amr;
+  const app = router();
+  app.use('*', async (c, next) => { c.set('actor', actor); c.set('sessionSecret', 'session'); await next(); });
+  app.route('/', production(db, amr, {}));
+  async function denied(error: string, expected: string[]) {
+    events.length = 0;
+    const response = await app.request('/s/r/production/stitch', { method: 'POST' });
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { error });
+    assert.deepEqual(events, expected);
+  }
+  await denied('SESSION_REVOKED', ['session']);
+  loggedIn = true;
+  for (member of [null, { ...actor, writable: false }, { ...actor, memberId: 'changed' }, { ...actor, role: 'editor' }]) {
+    await denied('ACCESS_REVOKED', ['session', 'membership']);
+  }
+  actor.writable = false;
+  await denied('READ_ONLY', []);
+});
 
 it('binds quotes to a session, time, price and ordered missing shots before any order is created', async t => {
   const actor = { workspaceId: 'w', memberId: 'm', appUserId: 'u', role: 'owner', writable: true };
@@ -84,7 +123,6 @@ it('only reviews the current complete film, rejects concurrent work and reuses a
   const actor = { workspaceId: 'w', memberId: 'm', appUserId: 'u', role: 'owner' as const, writable: true };
   const env = { OPENTV_ADAPT_FILM_REVIEW: '1', AMR_API_INTERNAL_URL: 'https://media.invalid' };
   const asset = randomUUID();
-  const { digest } = await import('../../auth/amr.ts');
   const { stores } = await import('../assets/media.ts');
   const bytes = Buffer.from('000000146674797069736f6d0000020069736f6d', 'hex');
   const workflow = { projectId: 'p', canvasId: 'c', runId: 'r', shots: [{ title: '取件' }] };

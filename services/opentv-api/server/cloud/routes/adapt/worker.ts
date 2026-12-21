@@ -67,6 +67,15 @@ export function requestTimeoutMs(link: boolean, videoInput: boolean) {
   return videoInput ? 285_000 : 210_000;
 }
 
+// Only an explicit lack of tool support permits another paid request.
+const unsupportedTools = z.object({
+  error: z.union([
+    z.enum(['unsupported_tools', 'tools_not_supported']),
+    z.object({ code: z.enum(['unsupported_tools', 'tools_not_supported']) }),
+    z.object({ code: z.literal('unsupported_parameter'), param: z.literal('tools') }),
+  ]),
+});
+
 export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['media'], request = fetch): Services {
   const api = amr(env, request);
   const config = mediaConfig({ ...env, OPENTV_UPLOAD_MAX_BYTES: String(20 * 1024 ** 2) });
@@ -91,9 +100,16 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         },
       });
       if (!response.ok) {
-        await response.body?.cancel();
+        if (link && data && 'tools' in data && [400, 422].includes(response.status)) {
+          const details = await response.json().catch(error => {
+            if (!(error instanceof SyntaxError)) throw error;
+          });
+          if (unsupportedTools.safeParse(details).success) return undefined;
+        } else {
+          await response.body?.cancel();
+        }
         if (link && response.status === 402) throw new Error('INSUFFICIENT_BALANCE');
-        if (link && [504, 524].includes(response.status)) throw new Error('MODEL_TIMEOUT');
+        if (link && [408, 504, 524].includes(response.status)) throw new Error('MODEL_TIMEOUT');
         throw new Error('Adapt generation rejected');
       }
       return link ? await readCompletion(response) : await response.json();
@@ -159,10 +175,10 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
           ? async (turn, body) => {
             await checkActive();
             const key = { ...ticket, jobId: ticket.jobId + '-director-' + turn };
-            // This pass is optional. A tool-incompatible provider must not
-            // discard a valid script. Cancellation stays outside the fallback.
-            const result = await call(actor, key, '/v1/chat/completions', { model, ...body }).catch(() => undefined);
-            return result?.choices?.[0];
+            const result = await call(actor, key, '/v1/chat/completions', { model, ...body });
+            if (result === undefined) return;
+            if (result?.error || !result?.choices?.[0]) throw new Error('Adapt generation rejected');
+            return result.choices[0];
           } : undefined;
         return directDraft(context, ticket.input, videoOptions(profiles.models), model, ticket.kind === 'adapt_replan', ask, director);
       }

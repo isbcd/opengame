@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { shootingShots } from './workflow.ts';
-import { creativeRoute, parseCreativeResult, requestTimeoutMs } from './worker.ts';
+import { creativeRoute, parseCreativeResult, requestTimeoutMs, services } from './worker.ts';
 
 it('extends the deadline for video reads without changing text or media calls', () => {
   assert.equal(requestTimeoutMs(true, true), 285_000);
@@ -48,8 +48,7 @@ it('accepts a single JSON string wrapper from the reader but still requires an o
   }
 });
 
-it('sends different request keys for writer, repair and director and stops when the job is cancelled', async () => {
-  const { services } = await import('./worker.ts');
+function directorFixture(respond: (key: string) => Response) {
   const env = { AMR_API_INTERNAL_URL: 'https://mock.invalid', AMR_INTERNAL_TOKEN: 'test', OPENTV_ADAPT_DIRECTOR: '0' };
   const actor = { appUserId: 'u', memberId: 'm', workspaceId: 'w', writable: true, role: 'owner' };
   const job = { jobId: 'j', workspaceId: 'w', sessionHash: 'session', kind: 'adapt_draft_script' as const, input: {} };
@@ -68,10 +67,10 @@ it('sends different request keys for writer, repair and director and stops when 
     calls.push(key);
     const body = JSON.parse(String(req?.body));
     assert.equal(body.model, 'deepseek-v4.1-flash-1214');
-    if (key === 'j-director-1') {
+    if (key.startsWith('j-director-')) {
       assert.equal(body.stream, undefined);
       assert.deepEqual(body.tools.map((t: { function: { name: string } }) => t.function.name), ['revise', 'approve']);
-      return Response.json({ error: 'unsupported' }, { status: 400 });
+      return respond(key);
     }
     assert.equal(body.stream, true);
     assert.equal(body.max_tokens, 24576);
@@ -82,6 +81,12 @@ it('sends different request keys for writer, repair and director and stops when 
     }
     return Response.json({ choices: [{ message: { content } }] });
   });
+  return { api, actor, job, env, calls, cancel() { active = false; } };
+}
+
+it('sends different request keys for writer, repair and director and stops when the job is cancelled', async () => {
+  const { api, actor, job, env, calls, cancel } = directorFixture(() =>
+    Response.json({ error: { code: 'unsupported_parameter', param: 'tools' } }, { status: 400 }));
   const result = await api.generate(job, actor, { analysis: {} });
   assert.deepEqual(calls, ['j', 'j-repair', 'j-review']);
   assert.equal(result.initialReview, 'passed');
@@ -108,8 +113,30 @@ it('sends different request keys for writer, repair and director and stops when 
   assert.equal(fallback.directorStatus, 'unavailable');
   assert.equal(fallback.initialReview, 'passed');
   assert.deepEqual(fallback.shots, result.shots);
-  active = false;
+  cancel();
   calls.length = 0;
   await assert.rejects(api.generate(job, actor, { analysis: {} }), /cancelled/);
   assert.deepEqual(calls, ['j']);
+});
+
+it('stops before paid review on a failed director request in either turn', async () => {
+  const revision = { id: '1', type: 'function', function: { name: 'revise',
+    arguments: JSON.stringify({ changes: [{ index: 1, camera: '中景' }] }) } };
+  for (const [status, message] of [
+    [402, 'INSUFFICIENT_BALANCE'], [408, 'MODEL_TIMEOUT'], [504, 'MODEL_TIMEOUT'], [524, 'MODEL_TIMEOUT'],
+    ['timeout', 'MODEL_TIMEOUT'], [400, 'Adapt generation rejected'], [500, 'Adapt generation rejected'],
+    [200, 'Adapt generation rejected'],
+  ] as const) {
+    for (const turn of [1, 2]) {
+      const { api, actor, job, env, calls } = directorFixture(key => {
+        if (key !== 'j-director-' + turn) return Response.json({ choices: [{ message: { tool_calls: [revision] } }] });
+        if (status === 'timeout') throw new DOMException('Deadline expired', 'TimeoutError');
+        return Response.json({ error: { code: 'unsupported_parameter', param: 'model' } }, { status });
+      });
+      env.OPENTV_ADAPT_DIRECTOR = '1';
+      const selected = { ...job, input: { directorPass: true } };
+      await assert.rejects(api.generate(selected, actor, { analysis: {} }), { message });
+      assert.deepEqual(calls, ['j', 'j-repair', 'j-director-1', 'j-director-2'].slice(0, 2 + turn));
+    }
+  }
 });
