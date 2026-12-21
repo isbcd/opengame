@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import React, { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import { cleanupMounted, mountHost, trackedRoot } from '../components/ui/mountHost.testHelpers';
-import { I18nProvider, LOCALE_STORAGE_KEY } from '../i18n/I18n';
+import { ensureLocaleNamespaces, I18nProvider, LOCALE_STORAGE_KEY, translate, type Locale } from '../i18n/I18n';
 import { readStudioUiPreferences } from '../utils/studioUiPreferences';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { getHostedAccountState, resetAccountSummaryCacheForTest } from './AccountSettings';
@@ -81,6 +82,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanupMounted();
   accountHook.account = null;
+  document.querySelector('meta[name="od-public-base"]')?.remove();
+  resetPublicBaseCache();
   delete document.documentElement.dataset.theme;
   delete document.documentElement.dataset.themePreference;
   delete window.google;
@@ -129,18 +132,67 @@ it('switches the shared locale from the account submenu and keeps settings in sy
   expect(document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toBe('简体中文');
 });
 
-it('uses the same direct GitHub destinations in the account menu and settings resources', async () => {
+it('uses the same support destinations in the account menu and settings resources with standalone fallbacks', async () => {
   mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings="help" openSettings={() => {}} /><SettingsCenter section="help" onSection={() => {}} openConnections={() => {}} /></I18nProvider>);
   await settle();
   await click(document.querySelector('[aria-label="Account menu"]'));
-  for (const [label, href] of [["What's new", 'https://github.com/nexu-io/openmotion/releases'], ['Feedback', 'https://github.com/nexu-io/openmotion/issues/new/choose']]) {
+  for (const [label, href] of [["What's new", 'https://open-design.ai/updates/'], ['Feedback', 'https://github.com/nexu-io/openmotion/issues/new/choose']]) {
     const links = [...document.querySelectorAll<HTMLAnchorElement>('a')].filter(link => link.textContent === label);
     expect(links).toHaveLength(2);
     expect(links.every(link => link.href === href && link.target === '_blank' && link.rel.includes('noopener'))).toBe(true);
     expect(links.some(link => link.getAttribute('role') === 'menuitem')).toBe(true);
     expect(links.some(link => link.closest('.om-settings-main'))).toBe(true);
   }
+  const helpLink = [...document.querySelectorAll<HTMLAnchorElement>('.om-account-menu a[role="menuitem"]')].find(link => link.textContent === 'Help');
+  expect(helpLink?.href).toBe('https://open-design.ai/help/');
 });
+
+it.each([
+  ['header', 'en', '/updates/', '/help/'],
+  ['sidebar', 'en', '/updates/', '/help/'],
+  ['header', 'zh-CN', '/zh/updates/', '/zh/help/'],
+  ['sidebar', 'zh-CN', '/zh/updates/', '/zh/help/'],
+  ['header', 'ja', '/ja/updates/', '/ja/help/'],
+  ['sidebar', 'pt-BR', '/pt-br/updates/', '/pt-br/help/'],
+] as const)(
+  'routes %s account menu What\'s new and Help to same-origin merged-site paths for %s (OPEND-8210)',
+  async (variant, locale, updatesPath, helpPath) => {
+    await ensureLocaleNamespaces(locale as Locale, ['core']);
+    const mergedOrigin = 'https://merged.example.test';
+    document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+      origin: mergedOrigin,
+      pagePrefix: '/studio',
+      apiPrefix: '/studio/_api/site',
+      authPrefix: '/studio/_api/game',
+      assetPrefix: '/studio-assets/game/build',
+    }));
+    resetPublicBaseCache();
+    accountHook.account = {
+      state: 'signed-in',
+      authMode: 'oidc',
+      user: { name: 'Ada', email: 'ada@example.test' },
+    };
+    mountHost(
+      <I18nProvider initialLocale={locale as Locale}>
+        <ApplicationAccountMenu variant={variant} settings={null} openSettings={() => {}} />
+      </I18nProvider>,
+    );
+    await settle();
+    await click(document.querySelector('.om-account-trigger'));
+    const menuLinks = [...document.querySelectorAll<HTMLAnchorElement>('.om-account-menu a[role="menuitem"]')];
+    const updatesLabel = translate(locale as Locale, "What's new");
+    const helpLabel = translate(locale as Locale, 'Help');
+    const updatesLink = menuLinks.find(link => link.textContent === updatesLabel);
+    const helpLink = menuLinks.find(link => link.textContent === helpLabel);
+    expect(updatesLink?.href).toBe(`${mergedOrigin}${updatesPath}`);
+    expect(updatesLink?.target).toBe('_blank');
+    expect(updatesLink?.rel).toContain('noopener');
+    expect(helpLink?.href).toBe(`${mergedOrigin}${helpPath}`);
+    expect(helpLink?.target).toBe('_blank');
+    expect(helpLink?.rel).toContain('noopener');
+    expect(menuLinks.some(link => link.href.includes('github.com/nexu-io/openmotion/releases'))).toBe(false);
+  },
+);
 
 it('switches the theme from the appearance submenu without navigating to settings', async () => {
   const openSettings = vi.fn();
