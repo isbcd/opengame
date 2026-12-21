@@ -782,6 +782,56 @@ describe('legacy host hand-off switched off', () => {
 });
 
 describe('console logout account binding', () => {
+  it('ODSM-071 refuses a logout pinned to A after Studio switches to B', async () => {
+    const gateway = 'gateway.example.test';
+    const f = await fixture({ config: makeConfig({
+      APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: gateway,
+    }) });
+    const userA = await f.user('A');
+    const userB = await f.user('B');
+    const a = await createBrowserSession(f.store, userA);
+    const b = await createBrowserSession(f.store, userB);
+    const response = await f.app.request('/studio/auth/logout', {
+      method: 'POST',
+      headers: {
+        ...GATEWAY, host: gateway, origin: SITE,
+        cookie: SESSION_COOKIE_NAME + '=' + b.token,
+        'X-Expected-App-User-Id': 'app_A',
+      },
+    });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { ok: false, code: 'ACCOUNT_MISMATCH' });
+    assert.equal(response.headers.has('set-cookie'), false);
+    assert.equal(await signedIn(f, a.token), userA.userId);
+    assert.equal(await signedIn(f, b.token), userB.userId);
+    assert.deepEqual(f.stoppedPilotSessions, []);
+  });
+
+  it('ODSM-073 returns 409 without repeating revocation when the logout response is lost', async () => {
+    const gateway = 'gateway.example.test';
+    const f = await fixture({ config: makeConfig({
+      APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: gateway,
+    }) });
+    const session = await createBrowserSession(f.store, await f.user());
+    const logout = () => f.app.request('/studio/auth/logout', {
+      method: 'POST',
+      headers: {
+        ...GATEWAY, host: gateway, origin: SITE,
+        cookie: SESSION_COOKIE_NAME + '=' + session.token,
+        'X-Expected-App-User-Id': 'usr_app_1',
+      },
+    });
+    // The server committed the first request, but the browser never received Set-Cookie.
+    assert.equal((await logout()).status, 200);
+    assert.equal(await signedIn(f, session.token), null);
+    assert.deepEqual(f.stoppedPilotSessions, [session.tokenHash]);
+    const retry = await logout();
+    assert.equal(retry.status, 409);
+    assert.deepEqual(await retry.json(), { ok: false, code: 'ACCOUNT_MISMATCH' });
+    assert.equal(retry.headers.has('set-cookie'), false);
+    assert.deepEqual(f.stoppedPilotSessions, [session.tokenHash]);
+  });
+
   for (const prefix of ['', '/studio']) {
     it('checks the expected account before any logout side effects at ' + prefix + '/auth/logout', async () => {
       const gateway = 'gateway.example.test';
