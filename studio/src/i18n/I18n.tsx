@@ -26,7 +26,7 @@ export {
   sourceMessage,
 } from './messages';
 export type { Locale, I18nNamespace, MessageValues, Translate } from './messages';
-import { browserLocale, LOCALE_STORAGE_KEY, readLocaleChoice } from './localePreference';
+import { LOCALE_STORAGE_KEY, readLocaleChoice, storageLocaleChoice } from './localePreference';
 export { LOCALE_STORAGE_KEY, readLocale, readLocaleChoice } from './localePreference';
 import { syncDesktopLocale } from '../utils/platformHost';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
@@ -58,7 +58,7 @@ export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
 }) {
   const cloudDiskless = useCloudDisklessMode();
   const initialChoice = useMemo(
-    () => (initialLocale ? { locale: initialLocale, explicit: true } : readLocaleChoice(cloudDiskless ? 'en' : 'zh-CN')),
+    () => (initialLocale ? { locale: initialLocale, explicit: true } : readLocaleChoice()),
     // Initial mount reads persisted/browser locale once unless initialLocale is supplied.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -154,8 +154,7 @@ export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
     const onStorage = (event: StorageEvent) => {
       if (event.storageArea && event.storageArea !== localStorage) return;
       if (event.key === LOCALE_STORAGE_KEY || event.key === null) {
-        const detected = isLocale(event.newValue) ? event.newValue : browserLocale();
-        const preferred = { locale: detected ?? (cloudDiskless ? 'en' : 'zh-CN'), explicit: Boolean(detected) };
+        const preferred = storageLocaleChoice(event.newValue);
         preferredChoice.current = preferred;
         if (routeOverride.current) return;
         setLocaleExplicit(preferred.explicit);

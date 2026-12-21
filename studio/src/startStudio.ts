@@ -6,7 +6,7 @@ import { captureLandingAttribution } from '../../tracking/browser-attribution';
 import { installTrackingContextFetch } from './utils/trackingContextFetch';
 import { studioPathname } from './utils/publicBase';
 import { parseLocalizedModelHubPath } from '../../shared/localized-model-hub';
-import { readLocale } from './i18n/localePreference';
+import { readInitialLocaleChoice } from './i18n/initialLocale';
 import { importLocaleChunk } from './i18n/importLocaleChunk';
 import { attemptChunkReload, bindVitePreloadErrorReload, isChunkLoadError, warmModule } from './utils/chunkLoadRecovery';
 import { showStartupFailure } from './utils/startupFailure';
@@ -26,7 +26,9 @@ import.meta.hot?.dispose(unbindPreloadErrorReload);
 
 // Discover the shell, selected dictionary and confirmed landing route together.
 // Mount still waits for localization; the page uses its normal Suspense boundary.
-const locale = parseLocalizedModelHubPath(studioPathname())?.locale ?? readLocale();
+// Before React and the runtime probe load, the server declares cloud mode in the shell.
+const cloudShell = Boolean(globalThis.document?.head?.querySelector('meta[content="cloud-diskless"]'));
+const locale = parseLocalizedModelHubPath(studioPathname())?.locale ?? readInitialLocaleChoice(cloudShell).locale;
 const initialShell = typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('#root > .motion-loading');
 void import('./main').catch(error => {
   // Vite attempts a bounded reload for vite:preloadError, and a speculative
