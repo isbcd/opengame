@@ -1,6 +1,7 @@
 @import './composerInput.css';
 
 .om-super-agent {
+  --sa-divider: color-mix(in srgb, var(--motion-border-subtle) 55%, transparent);
   position: relative;
   display: flex;
   flex: 1 1 auto;
@@ -3382,7 +3383,7 @@
   width: 1px;
   flex: 0 0 1px;
   cursor: col-resize;
-  background: var(--motion-border-subtle);
+  background: var(--sa-divider);
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
@@ -3492,18 +3493,14 @@
 .om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-center-slot .om-sa-stream-head {
   min-height: 44px;
   background: var(--motion-bg);
-  border-bottom: 1px solid var(--motion-border-subtle);
-}
-
-.om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-resizer {
-  background: var(--motion-border);
+  border-bottom: 1px solid var(--sa-divider);
 }
 
 .om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-viewer-slot .om-sa-viewer-tabs-bar {
   min-height: 44px;
   padding: var(--motion-space-6) var(--motion-space-10);
   background: light-dark(var(--motion-panel), var(--motion-bg));
-  border-bottom: 1px solid var(--motion-border-subtle);
+  border-bottom: 1px solid var(--sa-divider);
 }
 
 .om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-viewer-slot .om-sa-viewer-toolbar {
@@ -3658,7 +3655,7 @@
   align-items: center;
   gap: var(--motion-space-6);
   padding: 6px var(--motion-space-10);
-  border-bottom: 1px solid color-mix(in srgb, var(--motion-border-subtle) 55%, transparent);
+  border-bottom: 1px solid var(--sa-divider);
   background: var(--motion-bg);
   flex-wrap: nowrap;
   min-width: 0;
