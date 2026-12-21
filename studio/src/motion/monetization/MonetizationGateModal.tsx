@@ -450,7 +450,7 @@ export function MonetizationGateModal() {
         modality: gate.modality ?? 'all',
       }),
       undefined,
-      { requireAuth: true, persistAuthContext: false, ...(gate.recommendedPlan ? { recommendedPlan: gate.recommendedPlan } : {}), ...(gate.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
+      { requireAuth: true, persistAuthContext: false, ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}), ...(gate.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
     )
     : pricingHref;
   const isUltra = isUltraPlanTier(accountPlanRaw);
@@ -538,7 +538,7 @@ export function MonetizationGateModal() {
           ...(activeTpl?.templateId ? { templateId: activeTpl.templateId } : {}),
         }),
         undefined,
-        { requireAuth: true, ...(gate?.recommendedPlan ? { recommendedPlan: gate.recommendedPlan } : {}), ...(gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
+        { requireAuth: true, ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}), ...(gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
       );
       reportEntitlementModalClick(pageName, 'open_pricing', hookId, {
         ...(gate?.studioId ? { studio_id: gate.studioId } : {}),

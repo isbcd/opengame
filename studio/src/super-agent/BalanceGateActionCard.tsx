@@ -15,6 +15,7 @@ import { reportEntitlementGateClick } from '../motion/pageTracking';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { yearEndFields } from '../motion/yearEndTracking';
+import { useCloudBalanceRecovery } from './useCloudBalanceRecovery';
 import './balanceGateActionCard.css';
 
 export type ResolvedGateStudio = 'game' | 'motion' | 'design' | 'super_agent';
@@ -124,6 +125,12 @@ export function BalanceGateActionCard({
     ? { tier: recommendedPlan, ...(billingCycle ? { interval: 'month' as const } : {}) }
     : undefined;
 
+  const { armRecovery } = useCloudBalanceRecovery({
+    enabled: cloud && Boolean(onRecovered),
+    account,
+    onRecovered,
+  });
+
   const rotateTimerRef = useRef<number | null>(null);
   useEffect(() => () => {
     if (rotateTimerRef.current !== null) {
@@ -155,6 +162,7 @@ export function BalanceGateActionCard({
     });
     reportClick('upgrade', 'more_plans', clickedId, plansTarget);
     markExternalCheckoutPending(checkoutPendingHookId, clickedId, { studioId: resolvedStudio, userPlan: signedInPlan });
+    armRecovery();
     scheduleRotateEntryId();
   }
 
@@ -185,6 +193,7 @@ export function BalanceGateActionCard({
     });
     reportClick('recharge', 'topup', clickedId);
     markExternalCheckoutPending(checkoutPendingHookId, clickedId, { studioId: resolvedStudio, userPlan: signedInPlan });
+    armRecovery();
     scheduleRotateEntryId();
   }
 

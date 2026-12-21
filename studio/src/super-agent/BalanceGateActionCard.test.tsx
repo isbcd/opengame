@@ -10,7 +10,7 @@ import { setHostedSubscriptionAccount } from '../motion/accountOffer';
 import * as entitlementModalBus from '../motion/entitlementModalBus';
 import * as gatewayClient from '../motion/gatewayClient';
 import { MonetizationGateModal } from '../motion/monetization/MonetizationGateModal';
-import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import { closeMonetizationGate, getMonetizationGateSnapshot, openBalanceGate } from '../motion/monetization/monetizationGateBus';
 import * as trackingV2 from '../motion/trackingV2';
 import { V2RouteContext } from '../router/V2RouteContext';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -231,6 +231,159 @@ describe('BalanceGateActionCard anchor attribution and paid-tier routing', () =>
       const clickedUrl = new URL(cta.href);
       expect(clickedUrl.searchParams.get('plan')).toBe(expectedRecommended ?? null);
       expect(clickedUrl.searchParams.get('plan_id')).toBe(expectedRecommended ?? null);
+    },
+  );
+
+  it.each([
+    {
+      cta: 'top_up_credits' as const,
+      returnEvent: 'focus' as const,
+      improvedAccount: { state: 'signed-in' as const, plan: 'free', balance: '10.02' },
+    },
+    {
+      cta: 'more_plans' as const,
+      returnEvent: 'visibilitychange' as const,
+      improvedAccount: { state: 'signed-in' as const, plan: 'plus', balance: '0.02' },
+    },
+  ])(
+    'auto-resumes GateActionCard when Cloud Web $cta anchor returns with improved account',
+    async ({ cta, returnEvent, improvedAccount }) => {
+      setCachedCloudDisklessMode(true);
+      setHostedSubscriptionAccount({
+        state: 'signed-in',
+        plan: 'free',
+        balance: '0.02',
+        consoleUrl: 'https://open-design.ai/console',
+      });
+      const mockGateway = vi.mocked(gatewayClient.gatewayRequest);
+      mockGateway.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.02' });
+      const onResume = vi.fn(async () => {});
+      const saRouteCtx = {
+        arrival: { page: 'chat' as const, studio: 'super_agent' as const, workType: 'none' as const },
+        suppressed: false,
+      };
+
+      await render(
+        <V2RouteContext.Provider value={saRouteCtx}>
+          <GateActionCard
+            card={{ id: `e07-resume-${cta}`, kind: 'top_up', entry: 'agent_media_balance_low' }}
+            handoffKey={`chat-sa:resume:${cta}`}
+            onResume={onResume}
+          />
+        </V2RouteContext.Provider>,
+      );
+
+      vi.useFakeTimers();
+      const windowListeners = vi.spyOn(window, 'addEventListener');
+      const documentListeners = vi.spyOn(document, 'addEventListener');
+      const anchor = container!.querySelector<HTMLAnchorElement>(`[data-cta="${cta}"]`)!;
+      expect(anchor).not.toBeNull();
+      anchor.addEventListener('click', event => event.preventDefault());
+
+      await act(async () => {
+        anchor.click();
+      });
+
+      const triggerReturn = () => {
+        const calls = returnEvent === 'focus' ? windowListeners.mock.calls : documentListeners.mock.calls;
+        const entry = calls.find(([name]) => name === returnEvent);
+        expect(entry).toBeDefined();
+        const listener = entry![1];
+        if (typeof listener === 'function') {
+          listener(new Event(returnEvent));
+        } else {
+          listener.handleEvent(new Event(returnEvent));
+        }
+      };
+
+      // Returning before checkout settles (no balance/plan improvement) must not resume prematurely.
+      await act(async () => {
+        triggerReturn();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(onResume).not.toHaveBeenCalled();
+
+      // Returning after throttle window with an upgraded plan or topped-up balance invokes onResume once.
+      mockGateway.mockResolvedValue(improvedAccount);
+      await act(async () => {
+        vi.advanceTimersByTime(1600);
+        triggerReturn();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(onResume).toHaveBeenCalledTimes(1);
+      expect(container!.querySelector('[data-recovered="true"]')).not.toBeNull();
+
+      // Subsequent return events do not double-resume after recovery.
+      await act(async () => {
+        vi.advanceTimersByTime(1600);
+        triggerReturn();
+        await Promise.resolve();
+      });
+      expect(onResume).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    {
+      label: 'requiredPlan=pro without explicit recommendedPlan',
+      accountPlan: 'free',
+      gate: { reason: 'plan_not_included' as const, requiredPlan: 'pro' as const },
+      expectedPlan: 'pro',
+      expectedCycle: null,
+    },
+    {
+      label: 'free plan_not_included with billingCycle',
+      accountPlan: 'free',
+      gate: { reason: 'plan_not_included' as const, billingCycle: 'monthly' as const },
+      expectedPlan: 'plus',
+      expectedCycle: 'monthly',
+    },
+    {
+      label: 'paid max plan_not_included without recommendedPlan',
+      accountPlan: 'max',
+      gate: { reason: 'plan_not_included' as const },
+      expectedPlan: null,
+      expectedCycle: null,
+    },
+  ])(
+    'propagates resolvedRecommendedPlan to Cloud Web handoff ($label)',
+    async ({ accountPlan, gate, expectedPlan, expectedCycle }) => {
+      setCachedCloudDisklessMode(true);
+      setHostedSubscriptionAccount({
+        state: 'signed-in',
+        plan: accountPlan,
+        balance: '0.00',
+        consoleUrl: 'https://open-design.ai/console',
+      });
+      vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: accountPlan, balance: '0.00' });
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true })));
+
+      await render(<MonetizationGateModal />);
+      await act(async () => {
+        openBalanceGate({ ...gate, pageName: 'assets', studioId: 'assets' });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      expect(cta).not.toBeNull();
+      const renderedUrl = new URL(cta.href);
+      expect(renderedUrl.pathname).toBe('/auth/upgrade-handoff');
+      expect(renderedUrl.searchParams.get('plan')).toBe(expectedPlan);
+      expect(renderedUrl.searchParams.get('plan_id')).toBe(expectedPlan);
+      expect(renderedUrl.searchParams.get('billing_cycle')).toBe(expectedCycle);
+
+      cta.addEventListener('click', event => event.preventDefault());
+      await act(async () => {
+        cta.click();
+      });
+      const clickedUrl = new URL(cta.href);
+      expect(clickedUrl.pathname).toBe('/auth/upgrade-handoff');
+      expect(clickedUrl.searchParams.get('plan')).toBe(expectedPlan);
+      expect(clickedUrl.searchParams.get('plan_id')).toBe(expectedPlan);
+      expect(clickedUrl.searchParams.get('billing_cycle')).toBe(expectedCycle);
     },
   );
 });
