@@ -33,6 +33,7 @@ import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } fro
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { TopBarGitHubLink, TopBarRouterLink } from './AppsCornerEntries';
+import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { PricingEntry } from './PricingEntry';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { BetaBadge } from './BetaBadge';
@@ -1877,6 +1878,13 @@ export function AppSidebar({
         />
       </div>
 
+      <div
+        className="om-app-sidebar-upgrade"
+        data-monetization-safe-zone="sidebar"
+        onPointerEnter={() => scheduleCloseFlyout(70)}
+      >
+        <SidebarUpgradeCard trackingPage={trackingPage} visible={visible} isCreatePage={isNewTaskActive} />
+      </div>
       {showFooterAccount && (
         <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
           <div className="om-app-sidebar-foot-account">

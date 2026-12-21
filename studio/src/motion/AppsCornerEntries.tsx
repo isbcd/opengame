@@ -46,7 +46,6 @@ export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage 
         }
       }}
     >
-      <RemixIcon name="route-line" size={14} />
       <span>{t('Router')}</span>
     </a>
   );

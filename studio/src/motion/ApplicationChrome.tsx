@@ -197,7 +197,7 @@ export function ApplicationAccountMenu({
             void openExternalUrl(routerHref);
           }
         }}
-      ><span className="om-menu-label"><RemixIcon name="route-line" size={16} />{t('Router')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>}
+      ><span className="om-menu-label">{t('Router')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>}
       {sessionLinks && <MenuItem
         render={<a href={OPENDESIGN_GITHUB_REPOSITORY} target="_blank" rel="noopener noreferrer" />}
         onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'github_link', nav_target: 'external' })}
