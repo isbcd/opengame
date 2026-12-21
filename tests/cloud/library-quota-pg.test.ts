@@ -8,6 +8,7 @@ import {
   releaseExpiredLibraryReservations,
   reserveLibraryCapacity,
   reconcileWorkspaceLibraryLedger,
+  settleLibraryCopyReservation,
 } from '../../src/services/library-quota-ledger.ts';
 
 const { env: testEnv } = await import('node:process');
@@ -147,6 +148,32 @@ test('with PostgreSQL, concurrent reservations cannot oversubscribe a workspace'
     assert.equal(attempts.filter((result) => result.status === 'fulfilled').length, 3, '100 MiB fits exactly three 30 MiB holds');
     const usage = await getLibraryUsage(handle.db, workspaceId, 'free', enforcing);
     assert.equal(usage.reservedBytes, 90 * MIB);
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
+
+test('with PostgreSQL, project-media holds survive ticket commit until library_copy settles them', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  const { db } = handle;
+  try {
+    const uploadId = randomUUID();
+    await db.execute(sql`INSERT INTO upload_tickets(id, workspace_id, purpose, filename, max_bytes, s3_staging_key, expires_at)
+      VALUES (${uploadId}, ${workspaceId}, 'project_asset', 'a.png', ${60 * MIB}, ${`k/${uploadId}`}, now() + interval '1 hour')`);
+    await reserveLibraryCapacity(db, {
+      workspaceId, plan: 'free', requestId: `project-upload:${uploadId}`, sizeBytes: 60 * MIB, settings: enforcing,
+    });
+    await db.execute(sql`UPDATE upload_tickets SET state = 'committed' WHERE id = ${uploadId}`);
+    assert.equal((await getLibraryUsage(db, workspaceId, 'free', enforcing)).reservedBytes, 60 * MIB);
+    await assert.rejects(
+      reserveLibraryCapacity(db, {
+        workspaceId, plan: 'free', requestId: `project-upload:${randomUUID()}`, sizeBytes: 50 * MIB, settings: enforcing,
+      }),
+      (error: { code?: string }) => error.code === 'LIBRARY_QUOTA_EXCEEDED',
+    );
+    await settleLibraryCopyReservation(db, workspaceId, uploadId, 'committed');
+    assert.equal((await getLibraryUsage(db, workspaceId, 'free', enforcing)).reservedBytes, 0);
   } finally {
     await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
     await handle.pool.end();

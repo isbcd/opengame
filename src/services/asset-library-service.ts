@@ -1680,7 +1680,7 @@ export class AssetLibraryService {
       }
 
       // Only a genuinely new import is capacity-checked; invalid input (400) and replays never reach this.
-      await this.libraryQuota.assertImport(ctx);
+      await this.libraryQuota.assertImport(ctx, tx);
       const jobId = randomUUID();
       const now = new Date();
       await tx.insert(jobs).values(

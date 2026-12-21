@@ -8,7 +8,7 @@
  * - Enforcement is opt-in (`LIBRARY_QUOTA_HARD_BLOCK_ENABLED`); usage reporting and ledger sync are always on.
  */
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import type { Database, DbExecutor, DbTransaction } from '../db/client.ts';
+import type { Database, DbExecutor } from '../db/client.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { libraryQuotaLedger, libraryQuotaReservations } from '../db/schema/index.ts';
 import type { LibraryQuotaLedgerState } from '../db/schema/index.ts';
@@ -110,7 +110,7 @@ function toNumber(value: unknown): number {
 }
 
 /** Serializes quota-affecting work for one workspace for the rest of the transaction. */
-export async function lockWorkspaceLibraryQuota(tx: DbTransaction, workspaceId: string): Promise<void> {
+export async function lockWorkspaceLibraryQuota(tx: DbExecutor, workspaceId: string): Promise<void> {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`library-quota:${workspaceId}`}, 0))`);
 }
 
@@ -268,16 +268,21 @@ export async function reserveLibraryCapacity(db: Database, input: ReserveLibrary
 
 /** Read-only capacity check under the workspace lock (no hold is taken). */
 export async function assertLibraryCapacity(
-  db: Database,
+  db: DbExecutor,
   input: Omit<ReserveLibraryCapacityInput, 'requestId'>,
 ): Promise<void> {
   if (!input.settings.hardBlockEnabled) return;
-  await db.transaction(async (tx) => {
+  const check = async (tx: DbExecutor) => {
     await lockWorkspaceLibraryQuota(tx, input.workspaceId);
     const usage = await getLibraryUsage(tx, input.workspaceId, input.plan, input.settings);
     const exceeded = quotaDecision(usage, input.sizeBytes, true);
     if (exceeded) throw libraryQuotaExceededError(exceeded);
-  });
+  };
+  if ('transaction' in db && typeof db.transaction === 'function') {
+    await db.transaction((tx) => check(tx));
+  } else {
+    await check(db);
+  }
 }
 
 /** Housekeeping: flips elapsed holds to `expired`. Expired holds already stop counting without this. */
@@ -451,14 +456,14 @@ export interface LibraryQuotaGuard {
   /** Plan name used for quota lookup, or `null` when billing is unavailable (never mapped to Free or unlimited). */
   resolvePlan(ctx: GatewayCallContext): Promise<string | null>;
   /** Pre-billing capacity interception for work whose result size is only estimated (import, generation). */
-  assertCapacity(ctx: GatewayCallContext, requiredBytes: number): Promise<void>;
+  assertCapacity(ctx: GatewayCallContext, requiredBytes: number, executor?: DbExecutor): Promise<void>;
   /** `assertCapacity` with the configured size estimate of one generated file of `modality`. */
   assertGeneration(ctx: GatewayCallContext, modality: LibraryQuotaModality): Promise<void>;
   /** Capacity check for a URL import of unknown size. */
-  assertImport(auth: AuthContext): Promise<void>;
+  assertImport(auth: AuthContext, executor?: DbExecutor): Promise<void>;
   /** Capacity check plus an expiring hold keyed by `requestId`. Returns whether a hold was taken. */
   reserve(ctx: GatewayCallContext, requestId: string, requiredBytes: number): Promise<boolean>;
-  /** Hold for an upload ticket; the ticket's state change releases or consumes it (database trigger). */
+  /** Hold for an upload ticket. Project-media holds stay active until library_copy settles them. */
   reserveUpload(auth: AuthContext, uploadId: string, requiredBytes: number): Promise<boolean>;
   /**
    * Quota gate for an upload ticket. Library uploads reserve space. Project media uploads are copied into the
@@ -509,14 +514,14 @@ export function createLibraryQuotaGuard(deps: {
   const guard: LibraryQuotaGuard = {
     settings,
     resolvePlan,
-    async assertCapacity(ctx, requiredBytes) {
+    async assertCapacity(ctx, requiredBytes, executor) {
       if (!settings.hardBlockEnabled) return;
       const plan = await resolvePlan(ctx);
       if (plan === null) return;
-      await assertLibraryCapacity(db, { workspaceId: ctx.workspaceId, plan, sizeBytes: requiredBytes, settings });
+      await assertLibraryCapacity(executor ?? db, { workspaceId: ctx.workspaceId, plan, sizeBytes: requiredBytes, settings });
     },
     assertGeneration: (ctx, modality) => guard.assertCapacity(ctx, settings.generationEstimateBytes[modality]),
-    assertImport: (auth) => guard.assertCapacity(gatewayCallContextFromAuth(auth), 1),
+    assertImport: (auth, executor) => guard.assertCapacity(gatewayCallContextFromAuth(auth), 1, executor),
     async reserve(ctx, requestId, requiredBytes) {
       if (!settings.hardBlockEnabled) return false;
       const plan = await resolvePlan(ctx);
@@ -529,12 +534,38 @@ export function createLibraryQuotaGuard(deps: {
     async gateUpload(auth, uploadId, upload) {
       const copiedToLibrary = upload.purpose === 'project_asset' && /^(image|video|audio)\//.test(upload.mimeType);
       if (upload.purpose !== 'library_asset' && !copiedToLibrary) return;
-      if (upload.instantCommit && copiedToLibrary) {
-        await guard.assertCapacity(gatewayCallContextFromAuth(auth), upload.sizeBytes);
+      if (copiedToLibrary) {
+        const ctx = gatewayCallContextFromAuth(auth);
+        if (!settings.hardBlockEnabled) return;
+        const plan = await resolvePlan(ctx);
+        if (plan === null) return;
+        await reserveLibraryCapacity(db, {
+          workspaceId: ctx.workspaceId,
+          plan,
+          requestId: `project-upload:${uploadId}`,
+          sizeBytes: upload.sizeBytes,
+          settings,
+        });
         return;
       }
       await guard.reserveUpload(auth, uploadId, upload.sizeBytes);
     },
   };
   return guard;
+}
+
+/** Settles a project-media hold after its asynchronous library_copy outcome is known. */
+export async function settleLibraryCopyReservation(
+  db: DbExecutor,
+  workspaceId: string,
+  sourceId: string,
+  state: 'committed' | 'released',
+): Promise<void> {
+  await db.execute(sql`
+    UPDATE library_quota_reservations
+    SET state = ${state}, updated_at = now()
+    WHERE workspace_id = ${workspaceId}
+      AND request_id = ${`project-upload:${sourceId}`}
+      AND state = 'active'
+  `);
 }

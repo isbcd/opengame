@@ -30,6 +30,7 @@ import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
 import { exportArchiveGeneration } from '../services/export-archive.ts';
 import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
+import { settleLibraryCopyReservation } from '../services/library-quota-ledger.ts';
 import { syncPrismGameTemplatesToS3, type SyncPrismGameS3Deps } from '../services/prism-game-s3-sync.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
 import {
@@ -1833,7 +1834,7 @@ async function promoteFileToLibraryOrProject(
       ...(params.purpose === 'project_asset' && committed.projectPath
         ? {
             libraryCopy: {
-              sourceId: params.jobId,
+              sourceId: params.uploadId ?? params.jobId,
               name: libraryCopyName(params.name || path.posix.basename(committed.projectPath)),
             },
           }
@@ -3903,10 +3904,10 @@ export async function handleLibraryCopyJob(
       workspaceId: payload.workspaceId,
       sourceId: payload.sourceId,
     });
-    return { status: 'skipped', reason: 'no_library' };
+    await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released'); return { status: 'skipped', reason: 'no_library' };
   }
   const existing = await findLibraryCopy(deps.db, payload.workspaceId, payload.sha256);
-  if (existing) return { status: 'reused', ...existing };
+  if (existing) { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'reused', ...existing }; }
 
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-libcopy-${randomUUID()}`);
   const runCmd = deps.runFfmpegCommand ?? defaultRunFfmpegCommand;
@@ -3926,10 +3927,8 @@ export async function handleLibraryCopyJob(
     let probed: ProbedMediaInfo;
     try {
       probed = await probe(localFile);
-    } catch {
-      return { status: 'skipped', reason: 'not_media' };
-    }
-    if (!isLibraryModality(probed.modality)) return { status: 'skipped', reason: 'not_media' };
+    } catch { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released'); return { status: 'skipped', reason: 'not_media' }; }
+    if (!isLibraryModality(probed.modality)) { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released'); return { status: 'skipped', reason: 'not_media' }; }
 
     const assetId = deterministicUuid(`library-copy:${payload.sourceId}:asset`);
     const versionId = deterministicUuid(`library-copy:${payload.sourceId}:version`);
@@ -3957,7 +3956,7 @@ export async function handleLibraryCopyJob(
     const outcome = await deps.db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`library-copy:${payload.workspaceId}:${payload.sha256}`}, 0))`);
       const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256);
-      if (same) return { status: 'reused' as const, ...same };
+      if (same) { await settleLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'reused' as const, ...same }; }
       await insertLibraryVersion(tx, {
         workspaceId: payload.workspaceId,
         assetId,
@@ -3974,7 +3973,7 @@ export async function handleLibraryCopyJob(
         requestHash: null,
         now: new Date(),
       });
-      return { status: 'copied' as const, assetId, versionId };
+      await settleLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'copied' as const, assetId, versionId };
     });
     // Another upload of the same content recorded its copy first; a retry of this job finds its own.
     if (outcome.versionId !== versionId) {

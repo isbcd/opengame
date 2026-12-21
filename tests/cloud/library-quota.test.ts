@@ -240,16 +240,29 @@ test('usage route requires assets:read; reconcile requires a writable workspace,
   assert.equal((await post(usageApp({}))).status, 500, 'admin + workspace:admin reaches reconcile');
 });
 
-function importService(rows: unknown[], assertImport: () => Promise<void>) {
+function importService(
+  rows: unknown[],
+  assertImport: (auth: unknown, executor?: unknown) => Promise<void>,
+  seenExecutor?: { value?: unknown },
+) {
   const select = () => {
     const chain: any = new Proxy(() => chain, {
       get: (_target, key) => (key === 'then' ? (resolve: (value: unknown) => void) => resolve(rows) : () => chain),
     });
     return chain;
   };
-  const db = { transaction: async (run: (tx: unknown) => unknown) => run({ select }) } as never;
+  const tx = { select };
+  const db = { transaction: async (run: (value: unknown) => unknown) => run(tx) } as never;
   return new AssetLibraryService({
-    db, storage: {} as never, queues: {} as never, libraryQuota: { assertImport } as never,
+    db,
+    storage: {} as never,
+    queues: {} as never,
+    libraryQuota: {
+      assertImport: async (auth: unknown, executor?: unknown) => {
+        if (seenExecutor) seenExecutor.value = executor;
+        return assertImport(auth, executor);
+      },
+    } as never,
   });
 }
 
@@ -261,6 +274,7 @@ test('import-url validates input and replays accepted requests before the capaci
     throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'full', { status: 413 });
   };
   const base = { url, name: 'logo', requestId: 'req-import-00001' };
+  const seenExecutor: { value?: unknown } = {};
 
   await assert.rejects(
     importService([], assertImport).importFromPublicUrl({ workspaceId: 'w' } as never, { ...base, expectedModality: 'nope' as never }),
@@ -278,8 +292,9 @@ test('import-url validates input and replays accepted requests before the capaci
   assert.deepEqual(calls, [], 'an accepted requestId replays even at the hard limit');
 
   await assert.rejects(
-    importService([], assertImport).importFromPublicUrl({ workspaceId: 'w' } as never, base),
+    importService([], assertImport, seenExecutor).importFromPublicUrl({ workspaceId: 'w' } as never, base),
     (error: CloudError) => error.status === 413,
   );
   assert.deepEqual(calls, ['assert'], 'a new import is capacity-checked');
+  assert.ok(seenExecutor.value, 'capacity check receives the caller transaction');
 });
