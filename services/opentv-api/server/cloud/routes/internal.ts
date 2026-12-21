@@ -876,7 +876,7 @@ export function internalSuperAgentRoutes(
     return c.json(authored.body, authored.status);
   });
 
-  function mapRouteError(error: unknown): { status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 423 | 503; body: Record<string, unknown> } | null {
+  function mapRouteError(error: unknown): { status: Denied['status'] | 413 | 422; body: Record<string, unknown> } | null {
     if (error instanceof z.ZodError) {
       return { status: 400, body: invalidInputBody(error) };
     }

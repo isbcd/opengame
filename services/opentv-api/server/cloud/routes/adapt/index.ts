@@ -10,6 +10,7 @@ import { body, digest, name, router, transaction } from '../projects/common.ts';
 import { failed, reserve, type Enqueue, type Ticket } from './jobs.ts';
 import { addRun, binding, draftSchema, initial, mediaUrl, reference, samples, save, session, sessions, source, validDraft } from './store.ts';
 import { startQueue } from './worker.ts';
+import type { production } from './production.ts';
 import { build } from './workflow.ts';
 
 const cast = z.strictObject({
@@ -21,7 +22,7 @@ const action = binding.extend({
   note: z.string().max(300).optional(), suggestionId: name.optional(), customDirection: z.string().max(8192).optional(),
   targetStyle: name.optional(), shotCount: z.union([z.literal('auto'), z.int().min(1).max(300)]).optional(),
   aspectRatio: z.enum(['9:16','16:9','1:1']).optional(), useCustomOnly: z.boolean().optional(),
-  videoModelMode: z.enum(['auto','fixed']).optional(),
+  videoModelMode: z.enum(['auto','fixed']).optional(), directorPass: z.boolean().optional(),
 });
 const suggestions = z.object({ runId: name.optional(), excludeTitles: z.array(name).max(20).optional(),
   preferenceHint: z.string().max(8192).optional() });
@@ -33,7 +34,8 @@ function productionQueue(db: Pool, { env }: Pick<NodeJS.Process, 'env'>): Enqueu
   return queue.enqueue;
 }
 
-export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process)) {
+export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process), filming?: ReturnType<typeof production>,
+  directorMode: 'disabled' | 'optional' | 'on' = 'disabled') {
   const app = router();
   const studio = router();
   const ws = (c: Context<CloudEnv>) => c.get('actor').workspaceId;
@@ -132,20 +134,20 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process))
       await tx.query(`INSERT INTO tv_adapt_sources(workspace_id,source_id,blob_sha256,source_kind,source_key,source_text)
         VALUES ($1,$2,$3,$4,$5,$6)`, [workspace, analysisId, ref.sha, ref.kind, ref.key, JSON.stringify(doc)]);
       const ticket = await reserve(tx, c.get('actor'), cookie(c), { kind: 'adapt_analyze', analysisId,
-        input: { startSec: input.startSec, endSec: input.endSec }, ref: { sha: ref.sha, videoUrl: ref.videoUrl } });
+        input: { locale: input.locale, startSec: input.startSec, endSec: input.endSec }, ref: { sha: ref.sha, videoUrl: ref.videoUrl } });
       doc.analysisJobId = ticket.jobId;
       ticket.runId = await addRun(tx, workspace, doc);
       return { ticket };
     });
     if (!result) return c.notFound();
     if (result.pending) return accepted(c, result.pending);
-    if (result.cached) return c.json({ ...result.cached, reused: true });
+    if (result.cached) return c.json({ ...result.cached, analysis: { ...result.cached.analysis, directorMode }, reused: true });
     return submit(c, result.ticket);
   });
 
   studio.get('/:analysisId', async c => {
     const state = await session(db, ws(c), c.req.param('analysisId'), c.req.query('runId'));
-    return state ? c.json(state.detail) : c.notFound();
+    return state ? c.json({ ...state.detail, analysis: { ...state.detail.analysis, directorMode } }) : c.notFound();
   });
   studio.post('/:analysisId/runs/:runId/duplicate', async c => transaction(db, async tx => {
     const { analysisId, runId } = c.req.param();
@@ -242,6 +244,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process))
     });
   });
 
+  if (filming) studio.route('/', filming);
   app.route('/adapt', studio);
   // Also support the short /adapt/... mount without reviving /remake/sessions.
   app.use('*', async (c, next) => c.req.path.startsWith(cloudPrefix + '/adapt/') ? next() : c.notFound());

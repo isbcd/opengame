@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { orderedShots, planMissing, productionScript, videoOptions } from './shots.ts';
+
+const script = productionScript.parse({
+  projectId: 'p', canvasId: 'c', runId: 'r',
+  characters: [{ id: 'a', name: 'Lin', visualPrompt: 'red coat' }, { id: 'b', name: 'Pat', visualPrompt: 'green coat' }],
+  shots: [{ characterIds: ['a'] }, { characterIds: ['b'] }, { characterIds: ['a', 'b'] }],
+});
+const nodes = [3, 1, 2].map(i => ({
+  id: 'shot-' + i, type: 'video',
+  data: { model: 'legacy', prompt: 'action ' + i, aspectRatio: '9:16', durationSec: 5 },
+}));
+const model = { model: 'm', kind: 'video', capabilities: {
+  durations: { values: [4, 5] }, ratios: { values: ['9:16'] },
+  resolutions: { values: ['720p'] }, supports_audio_toggle: true,
+} };
+const [option] = videoOptions([model]);
+
+it('plans existing shot IDs in script order with only the relevant cast', () => {
+  const shots = orderedShots(script, { nodes });
+  assert.deepEqual(shots.map(s => s.id), ['shot-1','shot-2','shot-3']);
+  assert.match(shots[0].prompt, /red coat/);
+  assert.doesNotMatch(shots[0].prompt, /green coat/);
+  assert.match(shots[2].prompt, /red coat.*green coat/s);
+  const steps = planMissing(shots, option, false);
+  assert.deepEqual(steps.map(s => s.parents), [[], ['shot-1'], ['shot-2']]);
+  assert.equal(JSON.parse(steps[0].body).generate_audio, true);
+  assert.equal(JSON.parse(steps[0].body).model, 'm');
+});
+
+it('previews only one missing shot, resumes without rebilling outputs and refuses an empty batch', () => {
+  const shots = orderedShots(script, { nodes: nodes.map(n => n.id !== 'shot-1' ? n : {
+    ...n, data: { ...n.data, status: 'completed', outputAssets: [{ id: 'v', kind: 'video' }] },
+  }) });
+  assert.deepEqual(planMissing(shots, option, true).map(s => s.nodeId), ['shot-2']);
+  assert.deepEqual(planMissing(shots, option, false).map(s => s.parents), [[], ['shot-2']]);
+  assert.throws(() => planMissing(shots.map(s => ({ ...s, asset: 'v' })), option, false), /NO_MISSING_SHOTS/);
+});
+
+it('fails closed on graph drift, disabled models, unsupported durations and aspect ratios', () => {
+  assert.throws(() => orderedShots(script, { nodes: nodes.slice(1) }), /CANVAS_CHANGED/);
+  assert.throws(() => orderedShots(script, { nodes: [nodes[0],nodes[0],nodes[2]] }), /CANVAS_CHANGED/);
+  assert.deepEqual(videoOptions([{ ...model, enabled: false }, { kind: 'image' }]), []);
+  const shots = orderedShots(script, { nodes });
+  assert.throws(() => planMissing(shots, { ...option, durations: [4] }, false), /UNSUPPORTED_PROFILE/);
+  assert.throws(() => planMissing(shots, { ...option, ratios: ['1:1'] }, false), /UNSUPPORTED_PROFILE/);
+});
+
+it('does not rebill stale, invalid or missing completed outputs', () => {
+  for (const change of [
+    { stale: true },
+    { status: 'completed' },
+    { status: 'completed', outputAssets: [{ id: 'photo', kind: 'image' }] },
+    { status: 'failed', outputAssets: [{ id: 'previous', kind: 'video' }] },
+  ]) {
+    assert.throws(() => orderedShots(script, { nodes: nodes.map(n => ({ ...n, data: { ...n.data, ...change } })) }), /CANVAS_CHANGED/);
+  }
+});
+
+it('keeps shared lighting and location across cuts without importing a different scene', () => {
+  const locations = productionScript.parse({
+    ...script, visualStyle: 'warm dawn', scenes: [
+      { id: 'stall', visualPrompt: 'steel counter' }, { id: 'park', description: 'wooden bench' },
+    ], shots: [{ sceneId: 'stall' }, { sceneId: 'stall' }, { sceneId: 'park' }],
+  });
+  const steps = planMissing(orderedShots(locations, { nodes }), option, false);
+  const prompts = steps.map(s => JSON.parse(s.body).prompt);
+  for (const prompt of prompts.slice(0, 2)) {
+    assert.match(prompt, /warm dawn.*steel counter/s);
+    assert.doesNotMatch(prompt, /wooden bench/);
+  }
+  assert.match(prompts[2], /warm dawn.*wooden bench/s);
+  assert.doesNotMatch(prompts[2], /steel counter/);
+});

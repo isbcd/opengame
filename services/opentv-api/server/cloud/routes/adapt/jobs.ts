@@ -21,9 +21,9 @@ export interface Ticket {
 }
 export type Enqueue = (ticket: Ticket) => Promise<void>;
 export interface Services {
-  media: (ticket: Ticket) => Promise<Record<string, Output>>;
+  media: (ticket: Ticket) => Promise<Record<string, Output> & { source?: Output & { duration?: number; hasAudio?: boolean } }>;
   authorize: (ticket: Ticket) => Promise<WorkspaceActor>;
-  generate: (ticket: Ticket, actor: WorkspaceActor, data: object, sheet?: string) => Promise<Record<string, unknown>>;
+  generate: (ticket: Ticket, actor: WorkspaceActor, data: object, sheet?: string, clips?: string[]) => Promise<Record<string, unknown>>;
   cast: (ticket: Ticket, actor: WorkspaceActor) => Promise<Output>;
 }
 
@@ -63,7 +63,7 @@ async function attachMedia(tx: PoolClient, ticket: Ticket, outputs: Record<strin
   const { workspaceId: ws, jobId, analysisId } = ticket;
   const manifest: Record<string, string> = {};
   for (const [filename, ref] of Object.entries(outputs)) {
-    if (!/^(source|contact\.jpg|frame-\d+\.jpg)$/.test(filename)) throw new Error('Invalid media manifest');
+    if (!/^(source|reader-[0-5]\.mp4|contact\.jpg|frame-\d+\.jpg)$/.test(filename)) throw new Error('Invalid media manifest');
     manifest[filename] = ref.blobSha256;
     if (filename !== 'source') {
       await tx.query(`INSERT INTO tv_project_assets(workspace_id,project_id,asset_id,blob_sha256)
@@ -123,8 +123,10 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
   try {
     const state = analysisId ? await session(db, ws, analysisId, runId) : undefined;
     if (analysisId && !state) throw new Error('Missing source');
+    let source: { duration?: number; hasAudio?: boolean } | undefined;
     if (ref && (ref.videoUrl || ref.sha)) {
       const outputs = await services.media(ticket);
+      source = outputs.source;
       await transaction(db, async tx => {
         const current = await session(tx, ws, analysisId!, runId, true);
         if (!current) throw new Error('Missing source');
@@ -141,7 +143,21 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
     const cast = kind === 'adapt_cast_generate' ? await services.cast(ticket, actor) : undefined;
     const result = cast ? {} : await services.generate(ticket, actor, {
       storyText: state?.doc.storyText, analysis: state?.doc.analysis, draft: state?.detail.draft, request: ticket.input,
-    }, state?.doc.media['contact.jpg']);
+    }, state?.doc.media['contact.jpg'], Object.entries(state?.doc.media ?? {})
+      .filter(([name]) => /^reader-[0-5]\.mp4$/.test(name)).sort().map(([, sha]) => sha));
+    if (kind === 'adapt_analyze' && source?.duration) {
+      const video = result.coverageMode === 'video' || result.coverageMode === 'chapters';
+      const audioSent = video && !!source.hasAudio;
+      const startSec = Number(ticket.input.startSec ?? 0);
+      const endSec = Math.min(Number(ticket.input.endSec ?? source.duration), source.duration);
+      result.durationSec = endSec - startSec;
+      result.evidence = {
+        version: 1, sourceDurationSec: source.duration, ranges: [{ startSec, endSec }],
+        coverageMode: result.coverageMode, videoReader: video ? result.modelUsed : undefined,
+        audioSent, audioFallback: audioSent ? undefined : source.hasAudio ? 'unavailable' : 'no-track',
+        reviewCount: 0, captionCount: 0, frameCount: video ? 0 : Object.keys(state?.doc.media ?? {}).filter(n => n.startsWith('frame-')).length,
+      };
+    }
     await transaction(db, async tx => {
       const done = await tx.query(`UPDATE tv_jobs SET status='succeeded' WHERE workspace_id=$1 AND job_id=$2
         AND status='running'`, [ws, jobId]);

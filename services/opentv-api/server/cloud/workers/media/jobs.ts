@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { projectAssets } from './assets.ts';
 import { claim, finish, publish, type Output } from './db.ts';
 import { download } from './fetch.ts';
-import { extractFrames, probe, stitch } from './ffmpeg.ts';
+import { encodeWindow, readerWindows, extractFrames, probe, stitch } from './ffmpeg.ts';
 import type { MediaObjects } from './objects.ts';
 import { withSandbox, type MediaConfig } from './runtime.ts';
 import { build, render, sculta } from './sculta.ts';
@@ -23,10 +23,11 @@ const cue = z.object({
 const schema = z.discriminatedUnion('kind', [
   z.object({ ...scope, kind: z.literal('probe'), assetId: id }),
   z.object({ ...scope, kind: z.enum(['stitch', 'export']),
-    clips: z.array(id).min(1), audio: z.array(id).max(16).default([]), subtitles: z.array(cue).max(5000).default([]) }),
+    adaptFilm: z.boolean().optional(), clips: z.array(id).min(1), audio: z.array(id).max(16).default([]), subtitles: z.array(cue).max(5000).default([]) }),
   build.extend(scope),
   render.extend(scope),
-  z.object({ kind: z.literal('adapt_analyze'), workspaceId, sourceId: id,
+  z.object({ kind: z.literal('adapt_analyze'), readVideo: z.boolean().optional(), workspaceId,
+    startSec: z.number().nonnegative().optional(), endSec: z.number().positive().optional(), sourceId: id,
     jobId: id.optional(), projectId: id.optional(),
     videoUrl: z.string().min(1).max(8192).optional(), blobSha256: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
 ]);
@@ -59,7 +60,17 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
           file = await fetchFile(s, job.videoUrl!, 'source', true);
         }
         metadata = await probe(s, file);
-        const { sheet, frames } = await extractFrames(s, file, metadata);
+        const offset = job.startSec ?? 0;
+        const until = Math.min(job.endSec ?? metadata.duration, metadata.duration);
+        if (offset >= until) throw new Error('Invalid source range');
+        const { sheet, frames } = await extractFrames(s, file, metadata, offset, until);
+        if (job.readVideo) {
+          for (const [i, { start, end }] of readerWindows(until - offset).entries()) {
+            const clip = await encodeWindow(s, file, offset + start, offset + end);
+            if ((await stat(clip)).size > 6 * 1024 ** 2) throw new Error('Reader clip too large');
+            await output('reader-' + i + '.mp4', clip, 'video/mp4');
+          }
+        }
         const type = metadata.format.startsWith('matroska') ? 'video/webm' : 'video/mp4';
         if (!job.blobSha256) await output('source', file, type);
         else outputs.source = { blobSha256: job.blobSha256, contentType: type, sizeBytes: (await stat(file)).size };
@@ -90,6 +101,8 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
           const result = await stitch(s, clips, audio, job.subtitles);
           metadata = result.info;
           await output('video', result.file, 'video/mp4');
+          // Make the film addressable after BullMQ expires its result.
+          if (job.kind === 'stitch' && job.adaptFilm) outputs.video.assetId = job.jobId;
           await output('cover', result.cover, 'image/jpeg');
         }
       }

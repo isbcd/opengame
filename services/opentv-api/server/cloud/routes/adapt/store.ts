@@ -16,6 +16,7 @@ export const samples = ([
 }));
 
 export const reference = z.strictObject({
+  locale: z.enum(['zh-CN', 'en-US', 'ja-JP', 'ko-KR']).optional(),
   blobSha256: digest.optional(), fileHash: digest.optional(), storyText: z.string().trim().min(1).max(15000).optional(),
   videoUrl: z.string().trim().min(1).max(8192).optional(), sampleId: name.optional(),
   title: name.optional(), aspectRatio: z.enum(['9:16','16:9','1:1']).optional(), force: z.boolean().optional(),
@@ -53,11 +54,20 @@ export const draftSchema = z.looseObject({
   aspectRatio: z.enum(['9:16','16:9','1:1']).optional(),
   shots: z.array(z.looseObject({
     index: z.int().positive(), title: name.optional(), durationSec: z.number().positive().optional(),
+    camera: z.string().optional(), sceneId: z.string().optional(),
+    handoff: z.enum(['continue', 'reverse', 'reset']).optional(), timeJump: z.boolean().optional(),
+    joinedDurations: z.array(z.int().positive()).min(2).max(300).optional(),
+    lines: z.array(z.object({ speakerName: z.string().max(256), text: z.string().max(8000),
+      startSec: z.number(), endSec: z.number() })).max(60).optional(),
     visualPrompt: z.string().optional(), motionPrompt: z.string().optional(), dialogue: z.string().optional(),
   })).max(300).optional(),
 });
 export type Draft = z.infer<typeof draftSchema>;
-type Run = { draft?: Draft; workflow?: Record<string, unknown> };
+type Run = {
+  draft?: Draft;
+  workflow?: Record<string, unknown>;
+  filmCheck?: { asset: string; started: number; result?: import('./direction/film-review.ts').FilmReview };
+};
 
 // 0008 has a single text payload and no draft/manifest columns. Keep one versioned
 // document per source. Writers lock the source before merging a single run.

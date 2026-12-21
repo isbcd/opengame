@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Queue, QueueEvents, Worker } from 'bullmq';
 import type { Pool } from 'pg';
@@ -13,20 +14,52 @@ import { objects } from '../../workers/media/objects.ts';
 import { mediaConfig, withSandbox } from '../../workers/media/runtime.ts';
 import { stores } from '../assets/media.ts';
 import { execute, failed, type Services, type Ticket } from './jobs.ts';
+import { mediaRequest } from '../../pilot/media.ts';
+import { videoOptions } from './shots.ts';
+import type { DirectorRequest } from './direction/director.ts';
+import { directDraft } from './direction/index.ts';
+import { loadCreativeSopBundle } from './direction/creative-sop.ts';
+import copy from './direction/scene-plan-copy.json' with { type: 'json' };
 
 const suggestions = 'suggestions [{id,title,genreTag,hookPitch,characterShifts:string[],keptStructure,visualStyle,recommendedKind,recommendedVideoModel}]';
 const shot = '{index:number,title,sceneId,characterIds:string[],durationSec:number,camera,visualPrompt,motionPrompt,dialogue}';
-const draft = 'adaptedTitle, logline, recommendedVideoModel, genreTag, visualStyle, recommendedKind, aspectRatio, ' +
-  'characters [{id,name,role,description,visualPrompt,voiceStyle}], scenes [{id,name,description,visualPrompt}], shots [' + shot + ']';
 const instructions = {
   adapt_analyze: 'Analyze the story or video contact sheet. Return logline, viralFormula {openingHook,coreConflict,turningPoint,pacingNote}, ' +
     'characters [{id,name,archetype,appearance,motivation,arc}], relationships [{from,to,label,tension}], ' +
-    'beats [{index,timeRange,durationSec,stage,summary,camera,emotion}], ' + suggestions,
+    'beats [{index,timeRange,durationSec,stage,summary,camera,emotion,visibleAction,keyLine,reaction}], ' + suggestions,
   adapt_regenerate_suggestions: 'Propose new adaptations respecting the exclusions. Return ' + suggestions,
-  adapt_draft_script: 'Write a short drama based on the requested direction. Return ' + draft,
-  adapt_replan: 'Replan the supplied script for the requested model. Return ' + draft,
   adapt_revise_shot: 'Revise just the requested shot in the script. Return ' + shot,
 };
+
+// Preserve an explicit legacy single-model deployment. The default separates
+// the video reader from every text-only step, including the director review.
+const reader = 'google/gemini-4-neon';
+function readVideo(env: NodeJS.ProcessEnv) {
+  return env.OPENTV_ADAPT_VIDEO_INPUT === '1' || (env.OPENTV_ADAPT_VIDEO_INPUT === undefined &&
+    (!env.OPENTV_ADAPT_MODEL?.trim() || env.OPENTV_ADAPT_MODEL.trim() === reader));
+}
+
+export function creativeRoute(env: NodeJS.ProcessEnv, kind: Ticket['kind'], hasSheet: boolean) {
+  const configured = env.OPENTV_ADAPT_MODEL?.trim();
+  const writer = env.OPENTV_ADAPT_TEXT_MODEL?.trim() || (!configured ? 'deepseek-v4.1-flash-1214' : '');
+  if (writer && !(kind === 'adapt_analyze' && hasSheet)) return { model: writer, attachSheet: false };
+  return { model: configured || reader, attachSheet: hasSheet };
+}
+
+// Keep the operator kill switch. A fresh deployment offers an opt-in,
+// so existing clients do not incur extra calls when a lane has no overrides.
+export function directorMode(env: NodeJS.ProcessEnv) {
+  if (env.OPENTV_ADAPT_DIRECTOR !== undefined && env.OPENTV_ADAPT_DIRECTOR !== '1') return 'disabled';
+  if (creativeRoute(env, 'adapt_draft_script', true).attachSheet) return 'disabled';
+  return env.OPENTV_ADAPT_DIRECTOR === '1' ? 'on' : 'optional';
+}
+
+export function parseCreativeResult(content: string) {
+  const first: unknown = JSON.parse(content);
+  // Some structured-output providers return a JSON string containing the object.
+  const value: unknown = typeof first === 'string' ? JSON.parse(first) : first;
+  return z.record(z.string(), z.unknown()).parse(value);
+}
 
 export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['media'], request = fetch): Services {
   const api = amr(env, request);
@@ -64,19 +97,79 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
       if (!live || live.appUserId !== session.app_user_id) throw new Error('Access revoked');
       return live;
     },
-    async generate(ticket, actor, context, sheet) {
+    async generate(ticket, actor, context, sheet, clips = []) {
       if (ticket.kind === 'adapt_cast_generate') throw new Error('Expected text job');
-      const content: object[] = [{ type: 'text', text: JSON.stringify(context) }];
-      if (sheet) content.push({ type: 'image_url', image_url: { url: await store().signGet(blobKey(actor.workspaceId, sheet)) } });
-      const model = env.OPENTV_ADAPT_MODEL || 'google/gemini-3.8-flash';
-      const result = await call(actor, ticket, '/v1/chat/completions', {
-        model, response_format: { type: 'json_object' }, messages: [
-          { role: 'system', content: 'Return JSON only in the source language. Use one-based shot indices. ' +
-            'recommendedKind is short-drama or comic-drama. Never include URLs. ' + instructions[ticket.kind] },
-          { role: 'user', content },
-        ],
-      });
-      return { ...z.record(z.string(), z.unknown()).parse(JSON.parse(result.choices[0].message.content)), modelUsed: model };
+      const { model, attachSheet } = creativeRoute(env, ticket.kind, !!sheet);
+      const video = ticket.kind === 'adapt_analyze' && readVideo(env) && clips.length > 0;
+      const language = sheet && ticket.kind === 'adapt_analyze' && ticket.input.locale
+        ? 'Write all user-facing analysis and suggestions in ' + ticket.input.locale + '. Keep JSON keys and model IDs unchanged.'
+        : 'Use the source language.';
+      const checkActive = async () => {
+        const active = await db.query(`SELECT 1 FROM tv_jobs j JOIN tv_auth_sessions s USING(workspace_id)
+          WHERE j.workspace_id=$1 AND job_id=$2 AND j.status='running' AND s.session_sha256=$3
+          AND s.revoked_at IS NULL AND s.expires_at>now()`, [ticket.workspaceId, ticket.jobId, ticket.sessionHash]);
+        if (!active.rowCount) throw new Error('Job cancelled');
+      };
+      const ask = async (phase: 'write' | 'repair' | 'review' | `chapter-${number}`, system: string, user: string, clip?: string) => {
+        const content: object[] = [{ type: 'text', text: user }];
+        if (phase !== 'write') await checkActive();
+        if (clip) {
+          const url = await withSandbox(config, async sandbox => {
+            const file = await objects(store(), env.S3_BUCKET!).get(sandbox, actor.workspaceId, clip, 'reader.mp4');
+            return 'data:video/mp4;base64,' + await readFile(file, 'base64');
+          });
+          content.push({ type: 'image_url', image_url: { url } });
+        } else if (phase === 'write' && attachSheet && sheet && !video) {
+          content.push({ type: 'image_url', image_url: { url: await store().signGet(blobKey(actor.workspaceId, sheet)) } });
+        }
+        const key = phase === 'write' ? ticket : { ...ticket, jobId: ticket.jobId + '-' + phase };
+        const result = await call(actor, key, '/v1/chat/completions', {
+          ...(model === 'deepseek-v4.1-flash-1214' && (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan') &&
+            { max_tokens: 24576 }),
+          model, response_format: { type: 'json_object' }, messages: [
+            { role: 'system', content: 'Return JSON only. ' + language + ' Never include URLs. ' + system },
+            { role: 'user', content },
+          ],
+        });
+        if (['length', 'max_tokens'].includes(result.choices[0]?.finish_reason)) throw new Error('Adapt output truncated');
+        return parseCreativeResult(result.choices[0].message.content);
+      };
+      if (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan') {
+        const profiles = await mediaRequest(env, request)(actor, 'models');
+        const mode = directorMode(env);
+        const requested = ticket.input.directorPass ?? (mode === 'on');
+        const director: DirectorRequest | undefined = mode !== 'disabled' && requested === true && !attachSheet
+          ? async (turn, body) => {
+            await checkActive();
+            const key = { ...ticket, jobId: ticket.jobId + '-director-' + turn };
+            // This pass is optional. A tool-incompatible provider must not
+            // discard a valid script. Cancellation stays outside the fallback.
+            const result = await call(actor, key, '/v1/chat/completions', { model, ...body }).catch(() => undefined);
+            return result?.choices?.[0];
+          } : undefined;
+        return directDraft(context, ticket.input, videoOptions(profiles.models), model, ticket.kind === 'adapt_replan', ask, director);
+      }
+      const guides = loadCreativeSopBundle();
+      const sop = ticket.kind === 'adapt_analyze' ? [guides.breakdownSop, copy.breakdown]
+        : ticket.kind === 'adapt_regenerate_suggestions' ? [guides.breakdownSop, guides.screenwritingSop]
+        : [guides.dialogueSop, guides.directorSop];
+      const system = [...sop, 'Use one-based shot indices. recommendedKind is short-drama or comic-drama.',
+        instructions[ticket.kind]].join('\n');
+      const chapters = [];
+      if (video && clips.length > 1) {
+        for (const [i, clip] of clips.entries()) {
+          chapters.push(await ask(`chapter-${i}`, guides.breakdownSop + '\n' + copy.breakdown +
+            ' Return events [{timeRange,summary,visibleAction,keyLine,reaction}]. Use clip-relative times.',
+          'Source part ' + (i + 1) + ' of ' + clips.length, clip));
+        }
+      }
+      const evidence = chapters.length ? { context, chapters, overlapSeconds: 2 } : context;
+      const task = !video ? system : system.replace('story or video contact sheet', chapters.length
+        ? 'ordered chapter notes, merging overlaps' : 'entire video with available audio through the ending');
+      const result = await ask('write', task, JSON.stringify(evidence), video && !chapters.length ? clips[0] : undefined);
+      return { ...result, modelUsed: model, ...(ticket.kind === 'adapt_analyze' && sheet && {
+        coverageMode: video ? chapters.length ? 'chapters' : 'video' : 'frames',
+      }) };
     },
     async cast(ticket, actor) {
       const { description, imageModel, styleHint, aspectRatio } = ticket.input;
@@ -113,13 +206,17 @@ export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, pr
   const queue = new Queue<Ticket>(name, producer);
   const media = new Queue<MediaJob, Awaited<ReturnType<typeof processMedia>>>('tv-worker-media', producer);
   const events = new QueueEvents(media.name, { connection, prefix });
-  const handlers = services(db, env, async ({ ref, workspaceId, jobId }) => {
+  const handlers = services(db, env, async ({ ref, workspaceId, jobId, input }) => {
     const sourceId = 'media-' + jobId;
     const task = await media.add('adapt_analyze', { kind: 'adapt_analyze', workspaceId, sourceId,
-      blobSha256: ref?.sha, videoUrl: ref?.videoUrl }, { jobId, removeOnComplete: 100, removeOnFail: 100 });
+      startSec: typeof input.startSec === 'number' ? input.startSec : undefined,
+      endSec: typeof input.endSec === 'number' ? input.endSec : undefined,
+      readVideo: readVideo(env), blobSha256: ref?.sha, videoUrl: ref?.videoUrl }, { jobId, removeOnComplete: 100, removeOnFail: 100 });
     const result = await task.waitUntilFinished(events, 960000);
     if (result.workspaceId !== workspaceId || result.sourceId !== sourceId) throw new Error('Media scope mismatch');
-    return result.outputs;
+    const info = result.metadata;
+    return { ...result.outputs, source: { ...result.outputs.source,
+      duration: info?.duration, hasAudio: info?.hasAudio } };
   }, request);
   const worker = new Worker<Ticket>(name, async job => {
     // Never re-submit a paid request after losing the worker lock.

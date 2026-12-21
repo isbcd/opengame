@@ -100,6 +100,7 @@ export interface AdaptSuggestion {
 }
 
 export interface AdaptAnalysis {
+  directorMode?: 'disabled' | 'optional' | 'on';
   id: string;
   sourceKind: 'url' | 'upload' | 'sample' | 'story';
   sourceTitle: string;
@@ -158,6 +159,7 @@ export interface AdaptedSceneSpec {
 }
 
 export interface AdaptedShotSpec {
+  joinedDurations?: number[];
   handoff?: 'continue' | 'reverse' | 'reset';
   lines?: import('./scene-dialogue.ts').SceneLine[];
   index: number;
@@ -182,6 +184,7 @@ export interface AdaptedShotSpec {
 }
 
 export interface AdaptDraft {
+  directorStatus?: 'revised' | 'approved' | 'unavailable' | 'rejected' | 'unchanged';
   videoModelMode?: 'auto' | 'fixed';
   analysisId: string;
   runId?: string;

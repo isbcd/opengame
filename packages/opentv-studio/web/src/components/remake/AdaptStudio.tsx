@@ -49,6 +49,7 @@ import { editedPortraitRisk, hasLiveCast, LIVE_ACTION_STYLE, liveGenre, preferDi
 import {
   episodeLimitWarning, MAX_EPISODE_SEC, planShotTiming, runtimeSec, supportsTimedTakes, timingNote,
 } from '@shared/adapt-timing';
+import { dialogueSections, prepareSceneDialogue } from '@shared/scene-dialogue';
 import type { AdaptProductionSettings } from '@shared/types';
 import { buildAdaptStoryboardPath } from '../../router/paths';
 import { cloudEnabled, cloudScope, isCloud } from '@/api/cloud';
@@ -67,6 +68,8 @@ import { ComposerAttachmentTray } from '../common/ComposerAttachmentTray';
 import { useExampleReplacement } from '../common/useExampleReplacement';
 import { trackUiClick } from '../../tracking/tracert';
 import { SelectDropdown } from '../common/SelectDropdown';
+import { CloudProduction } from './CloudProduction';
+import { buildWorkspacePath as cloudCanvasPath } from '../../router/paths';
 import { AdaptProductionStage } from './AdaptProductionStage';
 import { portraitError, runPortraitQueue } from './cast-portraits';
 import { ElapsedTime, sourceClock } from './ElapsedTime';
@@ -859,7 +862,9 @@ export function AdaptStudio() {
   const [shotCount, setShotCount] = useState<number | 'auto'>('auto');
   const [aspectRatio, setAspectRatio] = useState<'9:16' | '16:9'>('9:16');
 
-  const [drafting, setDrafting] = useState(false);
+  const [submittingDraft, setDrafting] = useState(false);
+  const [recoveringDraft, setRecoveringDraft] = useState<string>();
+  const drafting = submittingDraft || (!!recoveringDraft && recoveringDraft === analysis?.id);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [draft, setDraft] = useState<AdaptDraft | null>(null);
   const [runs, setRuns] = useState<AdaptRunSummary[]>([]);
@@ -887,6 +892,10 @@ export function AdaptStudio() {
   const [preferences, setPreferences] = useState<AdaptProductionSettings | null>(null);
   // A new script on the same source must never change the open production's settings.
   const [scriptModelId, setScriptModelId] = useState<string>();
+  const [directorChoice, setDirectorChoice] = useState<{ source: string; enabled: boolean }>();
+  const showDirector = isCloud() && (analysis?.directorMode === 'optional' || analysis?.directorMode === 'on');
+  const directorPass = directorChoice && directorChoice.source === analysis?.id
+    ? directorChoice.enabled : analysis?.directorMode === 'on';
 
   const [historySessions, setHistorySessions] = useState<AdaptSessionSummary[]>([]);
   const [historyState, setHistoryState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -1070,6 +1079,7 @@ export function AdaptStudio() {
   useEffect(() => {
     refreshLibrary();
     refreshHistory();
+    let disposed = false;
     if (boot) {
       void (async () => {
         const landing: Landing = !boot.fromUrl ? 'auto' : boot.runId ? 'latest' : 'source';
@@ -1078,12 +1088,28 @@ export function AdaptStudio() {
         if (outcome === 'failed' && boot.runId) {
           outcome = await openSession(boot.id, { landing: 'source', silent: true });
         }
-        if (outcome === 'superseded') return;
+        if (disposed || outcome === 'superseded') return;
         if (outcome === 'failed') syncSessionUrl(null, null);
         setRestoring(false);
+        if (outcome !== 'opened' || !boot.fromUrl) return;
+        const pending = remakeApi.resumeDraft(boot.id, boot.runId);
+        if (!pending) return;
+        const request = sessionRequestRef.current;
+        setRecoveringDraft(boot.id);
+        try {
+          const runId = await pending;
+          if (!disposed && request === sessionRequestRef.current) {
+            await openSession(boot.id, { runId, landing: 'latest' });
+          }
+        } catch (err) {
+          if (!disposed && request === sessionRequestRef.current) setDraftError(remakeErrorMessage(err, t.openFailed));
+        } finally {
+          if (!disposed) setRecoveringDraft(undefined);
+        }
       })();
     }
     return () => {
+      disposed = true;
       void flushPendingSave();
     };
   }, []);
@@ -1281,7 +1307,7 @@ export function AdaptStudio() {
       if (sourceTab === 'link') {
         if (!link) return;
         setAnalyzeStatus(t.readingVideo);
-        result = await remakeApi.analyzeReference({ videoUrl: link, previewId: videoLink.consume(), force });
+        result = await remakeApi.analyzeReference({ videoUrl: link, previewId: videoLink.consume(), force }, { locale });
       } else if (sourceTab === 'story') {
         setAnalyzeStatus(t.readingStory);
         result = await remakeApi.analyzeReference({
@@ -1292,7 +1318,7 @@ export function AdaptStudio() {
         });
       } else if (sourceTab === 'upload' && videoFile) {
         setAnalyzeStatus(t.readingVideo);
-        result = await remakeApi.analyzeReference({ videoFile, fileHash: videoHash ?? undefined, force });
+        result = await remakeApi.analyzeReference({ videoFile, fileHash: videoHash ?? undefined, force }, { locale });
       } else {
         return;
       }
@@ -1375,9 +1401,11 @@ export function AdaptStudio() {
         customDirection: customDirection.trim() || undefined,
         targetStyle: liveAction ? LIVE_ACTION_STYLE : selectedSug?.visualStyle,
         shotCount,
+        ...(showDirector && { directorPass }),
         aspectRatio,
       });
       adoptDraft(result);
+      setDirectorChoice(undefined);
       setActiveRunId(result.runId ?? null);
       setWorkflow(null);
       setPreferences({ ...productionDefaults(catalog, result.recommendedVideoModel),
@@ -1590,7 +1618,7 @@ export function AdaptStudio() {
       void refreshProjects();
       refreshRuns(analysis.id);
       pushToast(
-        production.directVideo ? '剧本已就绪，可直接按段落生成视频' :
+        isCloud() ? cloud.film.next : production.directVideo ? '剧本已就绪，可直接按段落生成视频' :
           `已带图搭建 ${result.nodeCount} 节点工作流（${result.lockedCastCount}/${result.characters.length} 角色已定妆锁定）`,
         'success',
       );
@@ -2029,12 +2057,17 @@ export function AdaptStudio() {
       ? analysis.sourceTitle
       : draft?.adaptedTitle || workflow?.adaptedTitle || analysis.sourceTitle;
   const draftVideo = catalog.videoModel.find(m => m.id === production.videoModel);
-  const replan = !!draft?.runId && !!sceneDurations && supportsTimedTakes(draftVideo) &&
+  const replan = !isCloud() && !!draft?.runId && !!sceneDurations && supportsTimedTakes(draftVideo) &&
     !fitsScene(draftVideo, sceneDurations) && (production.directVideo || !requiresDirect(draftVideo));
   const timings = draft?.shots.map(shot => planShotTiming(shot, replan ? undefined : draftVideo)) ?? [];
   const draftRuntime = runtimeSec(timings);
-  const portraitRisk = editedPortraitRisk(production.videoModel, liveCast, production.directVideo);
-  const limitWarning = portraitRisk && production.videoModelMode === 'auto' ? t.editedPortraitAuto : !draftVideo ? '原视频模型当前不可用，请在「模型与声音设置」更换模型。' :
+  const portraitRisk = !isCloud() && editedPortraitRisk(production.videoModel, liveCast, production.directVideo);
+  const badTiming = isCloud() && draft?.shots.find(s => {
+    const sections = dialogueSections(s);
+    return sections && s.lines && !prepareSceneDialogue(s.dialogue, s.lines, s.durationSec, sections).ok;
+  });
+  const limitWarning = isCloud() ? (badTiming ? cloud.film.dialogueTiming(badTiming.index) :
+    draft && draft.shots.length > 60 ? cloud.film.limit : '') : portraitRisk && production.videoModelMode === 'auto' ? t.editedPortraitAuto : !draftVideo ? '原视频模型当前不可用，请在「模型与声音设置」更换模型。' :
     !production.directVideo && requiresDirect(draftVideo) ? '定妆后需首帧生视频，请更换支持首帧的视频模型。' :
     sceneDurations && !fitsScene(draftVideo, sceneDurations)
       ? (replan ? '' : '请在「模型与声音设置」选择支持原声及本剧本时长的视频模型。')
@@ -2405,6 +2438,14 @@ export function AdaptStudio() {
                     '推荐 ' + scriptVideo.displayName + '，全剧使用同一视频模型'}
               </span>
             </div>
+            {showDirector && <div className="adp-row">
+              <Button type="button" variant={directorPass ? 'primary' : 'ghost'} size="sm" disabled={drafting}
+                aria-pressed={directorPass} data-testid="adapt-director-pass" icon={directorPass ? <Check size={15} /> : undefined}
+                onClick={() => setDirectorChoice({ source: analysis.id, enabled: !directorPass })}>
+                {cloud.film.direct}
+              </Button>
+              <span className="adp-note">{cloud.film.directCost}</span>
+            </div>}
           </section>
         </BreakdownPanel>
       )}
@@ -2495,6 +2536,8 @@ export function AdaptStudio() {
       {/* Step 2 · Casting & script */}
       {effectiveStep === 2 && draft && (
         <div className="adp-stage">
+          {!workflow && (draft.directorStatus === 'unavailable' || draft.directorStatus === 'rejected') &&
+            <Alert variant="neutral" description={cloud.film.directFallback} />}
           {!workflow && (draft.initialReview === 'invalid' || draft.initialReview === 'unavailable') && (
             <Alert variant="neutral" description={`${draft.initialReviewReason ? reviewReason[draft.initialReviewReason] : '自动复核未完成'}，已保留初稿。开拍前请检查分镜衔接和台词时长。`} />
           )}
@@ -2543,7 +2586,7 @@ export function AdaptStudio() {
               <div className="adp-heading">
                 <h2 className="adp-section-title">角色定妆</h2>
                 <span className="adp-note">
-                  {production.directVideo ? '文生视频可直接开拍，定妆后需用首帧生视频' :
+                  {isCloud() ? cloud.film.cast : production.directVideo ? '文生视频可直接开拍，定妆后需用首帧生视频' :
                     `已定妆 ${lockedCastCount} / ${draft.characters.length}`}
                 </span>
               </div>
@@ -2843,7 +2886,7 @@ export function AdaptStudio() {
             </div>
           </section>
 
-          {replan ? (
+          {isCloud() ? <p className="adp-note">{cloud.film.notice}</p> : replan ? (
             <Alert variant="neutral" description="所选模型无法按原时长拍摄。可另存一版重排分镜，原稿和已拍视频都会保留。" />
           ) : (production.directVideo || production.autoFilmReview) && (
             <p className="adp-note" data-testid="adapt-shooting-notice">
@@ -2855,14 +2898,14 @@ export function AdaptStudio() {
           {buildError && <Alert variant="error" description={buildError} />}
 
           <footer className="adp-dock">
-            <ProductionSettings stage="draft" list={catalog} value={production} liveCast={liveCast}
+            {!isCloud() && <ProductionSettings stage="draft" list={catalog} value={production} liveCast={liveCast}
               sourceLocked={lockedCastCount > 0} sceneDurations={sceneDurations} busy={castBusy}
               onChange={next => {
                 setBuildError(null);
                 setPreferences({ ...next, directVideo: next.directVideo === production.directVideo ? chosen.directVideo : next.directVideo });
-              }} />
+              }} />}
             <div className="adp-dock-actions">
-              {workflow && (
+              {workflow && !isCloud() && (
                 <Button type="button" variant="ghost" size="lg" onClick={() => setActiveStep(3)}>
                   回到出片台
                   <ArrowRight size={14} aria-hidden="true" />
@@ -2874,11 +2917,11 @@ export function AdaptStudio() {
                 size="lg"
                 loading={building}
                 disabled={castBusy || Boolean(limitWarning)}
-                onClick={() => void (replan ? handleReplan() : handleBuildWorkflow())}
+                onClick={() => isCloud() && workflow ? setActiveStep(3) : void (replan ? handleReplan() : handleBuildWorkflow())}
                 data-testid={replan ? 'adapt-replan-btn' : 'adapt-build-btn'}
               >
                 {replan ? (building ? '正在重排分镜…' : '按新模型重排剧本') :
-                  building ? '正在同步角色与分镜…' : workflow ? '按当前剧本重新开拍' : '确认并开拍'}
+                  building ? '正在同步角色与分镜…' : isCloud() ? (workflow ? cloud.film.back : cloud.film.next) : workflow ? '按当前剧本重新开拍' : '确认并开拍'}
                 {!building && <ArrowRight size={14} aria-hidden="true" />}
               </Button>
             </div>
@@ -2889,7 +2932,11 @@ export function AdaptStudio() {
       {/* Step 3 · Production */}
       {effectiveStep === 3 && workflow && (
         <div className="adp-stage">
-          <AdaptProductionStage
+          {isCloud() && analysis && workflow.runId ? <CloudProduction
+            key={workflow.projectId} source={analysis.id} run={workflow.runId} workflow={workflow} aspectRatio={draft?.aspectRatio ?? analysis.aspectRatio}
+            openCanvas={() => navigate(cloudCanvasPath(workflow.projectId, 'canvas', workflow.canvasId))}
+            openDraft={() => setActiveStep(2)}
+          /> : <AdaptProductionStage
             key={workflow.projectId}
             analysisId={analysis?.id}
             workflow={workflow} liveCast={liveCast}
@@ -2902,7 +2949,7 @@ export function AdaptStudio() {
             )}
             onCopyBrief={handleCopyBrief}
             onAdaptAgain={() => setActiveStep(1)}
-          />
+          />}
         </div>
       )}
     </div>

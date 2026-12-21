@@ -18,8 +18,8 @@ const mediaInput = z.object({
   batchCount: z.literal(1).optional(),
 });
 
-export function media(env: NodeJS.ProcessEnv, request = fetch) {
-  async function call(actor: WorkspaceActor, path: string, body?: object) {
+export function mediaRequest(env: NodeJS.ProcessEnv, request = fetch) {
+  return async function call(actor: WorkspaceActor, path: string, body?: object) {
     const origin = new URL(env.AMR_API_INTERNAL_URL!);
     if (
       origin.href !== origin.origin + '/' ||
@@ -41,11 +41,21 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
       },
     });
     if (response.status !== 200) {
-      await response.body?.cancel();
+      if (response.status === 402 && path === 'pricing/estimate') {
+        const details = await response.json().catch(() => null);
+        const code = details?.error?.code ?? details?.error;
+        if (code === 'insufficient_balance') throw new Denied(402, 'INSUFFICIENT_BALANCE');
+      } else {
+        await response.body?.cancel();
+      }
       throw new Denied(response.status === 403 ? 403 : 503, 'MEDIA_UNAVAILABLE');
     }
     return response.json();
-  }
+  };
+}
+
+export function media(env: NodeJS.ProcessEnv, request = fetch) {
+  const call = mediaRequest(env, request);
   return {
     async models(actor: WorkspaceActor) {
       const result = await call(actor, 'models');

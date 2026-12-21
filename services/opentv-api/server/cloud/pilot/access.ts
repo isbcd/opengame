@@ -7,7 +7,7 @@ import { digest, type Amr } from '../auth/amr.ts';
 import { resolveSessionSecret, type CloudEnv } from '../auth/session.ts';
 
 export class Denied extends Error {
-  readonly status: 400 | 401 | 403 | 404 | 409 | 423 | 503;
+  readonly status: 400 | 401 | 402 | 403 | 404 | 409 | 423 | 503;
   constructor(status: Denied['status'], code: string) {
     super(code);
     this.status = status;

@@ -1,3 +1,4 @@
+import type { AdaptSessionDetail } from '../../../../../packages/opentv-shared/remake-types.ts';
 import type { JobStatus } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
 import { ApiError, JobCancelledError } from './job-poll.ts';
@@ -18,10 +19,31 @@ export function workflowJob(row: JobRow): WorkflowJob {
   };
 }
 
-type Submission = { jobId: string };
+export type Submission = { jobId: string; kind?: string; analysisId?: string; runId?: string };
+
+// Cloud job snapshots carry status only. Adaptation results are committed to
+// the submitted session and run, which may no longer be the most recent run.
+async function readAdaptResult(read: CloudRequest, { kind, analysisId, runId }: Submission, signal: AbortSignal) {
+  if (!analysisId || !runId || !kind || ![
+    'adapt_analyze', 'adapt_regenerate_suggestions', 'adapt_draft_script', 'adapt_replan',
+  ].includes(kind)) return;
+  const path = '/remake/adapt/' + encodeURIComponent(analysisId) + '?runId=' + encodeURIComponent(runId);
+  const { analysis, draft, activeRunId } = await read<AdaptSessionDetail>(path, { signal, cache: 'no-store' });
+  signal.throwIfAborted();
+  if (analysis?.id !== analysisId || activeRunId !== runId) return;
+  if (kind === 'adapt_analyze') return { analysis, reused: false };
+  if (kind === 'adapt_regenerate_suggestions') {
+    if (Array.isArray(analysis.suggestions)) return { suggestions: analysis.suggestions, modelUsed: analysis.modelUsed };
+    return;
+  }
+  if (draft?.runId === runId && draft.analysisId === analysisId) return { draft };
+}
+
 type Snapshot<T> = { status: JobStatus; result?: T; result_payload?: T; job?: JobRow };
 
-export async function pollCloudResult<T>(read: CloudRequest, submission: Submission, signal: AbortSignal, interval = 1000) {
+export async function pollCloudResult<T>(
+  read: CloudRequest, submission: Submission, signal: AbortSignal, interval = 1000, onTerminal?: () => void,
+) {
   if (!submission?.jobId) throw new Error('Missing job ID');
   const path = '/generation/jobs/' + encodeURIComponent(submission.jobId);
   const lifetime = AbortSignal.any([signal, AbortSignal.timeout(60 * 60 * 1000)]);
@@ -30,15 +52,77 @@ export async function pollCloudResult<T>(read: CloudRequest, submission: Submiss
     const snapshot = await read<Snapshot<T>>(path, { signal: lifetime, cache: 'no-store' });
     lifetime.throwIfAborted();
     const status = snapshot.job?.status ?? snapshot.status;
+    if (status === 'cancelled' || status === 'failed' || status === 'skipped_upstream_failed') onTerminal?.();
     if (status === 'cancelled') throw new JobCancelledError();
     if (status === 'succeeded') {
-      const result = snapshot.result ?? snapshot.result_payload;
+      const result = snapshot.result ?? snapshot.result_payload ?? await readAdaptResult(read, submission, lifetime);
       if (result === undefined) throw new Error('Missing job result');
-      return result;
+      if (submission.kind === 'adapt_draft_script') {
+        const draft = (result as Pick<AdaptSessionDetail, 'draft'>)?.draft;
+        if (!draft || draft.analysisId !== submission.analysisId || draft.runId !== submission.runId) {
+          throw new Error('Mismatched draft result');
+        }
+      }
+      onTerminal?.();
+      return result as T;
     }
     if (!['queued', 'running', 'submitting', 'cancelling'].includes(status)) throw new ApiError('Job failed', 500);
     await new Promise<void>(resolve => setTimeout(resolve, interval));
   }
+}
+
+// A lost GET does not imply a failed draft. Retain the accepted job across
+// reloads and user retries, without storing prompts or replaying its POST.
+export function draftTracker(
+  read: CloudRequest, workspace: string, analysisId: string, from: string | null, signal: AbortSignal, interval = 1000,
+) {
+  const key = (run: string | null) => JSON.stringify(['opentv-draft', workspace, analysisId, run]);
+  const retryRead: CloudRequest = async <T>(path: string, init?: RequestInit) => {
+    for (let attempt = 0; ; attempt++) {
+      init?.signal?.throwIfAborted();
+      try {
+        return await read<T>(path, init);
+      } catch (error) {
+        const transient = error instanceof TypeError || (error instanceof ApiError && error.status >= 500);
+        if (!transient || attempt >= 3 || init?.signal?.aborted) throw error;
+        await new Promise(resolve => setTimeout(resolve, interval * (attempt + 1)));
+      }
+    }
+  };
+  type Ticket = Submission & { from: string | null; expires: number };
+  function watch<T>(ticket: Ticket, save: boolean) {
+    const { kind, jobId, runId } = ticket;
+    if (kind !== 'adapt_draft_script' || ticket.analysisId !== analysisId || !runId ||
+        ![jobId, runId].every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id))) return;
+    const keys = new Set([key(ticket.from), key(runId)]);
+    if (save) {
+      try {
+        for (const k of keys) sessionStorage.setItem(k, JSON.stringify(ticket));
+      } catch { /* Polling still works without storage. */ }
+    }
+    return pollCloudResult<T>(retryRead, ticket, signal, interval, () => {
+      try {
+        for (const k of keys) {
+          if (JSON.parse(sessionStorage.getItem(k) ?? 'null')?.jobId === jobId) sessionStorage.removeItem(k);
+        }
+      } catch { /* Optional storage. */ }
+    });
+  }
+  return {
+    accept<T>(job: Submission) {
+      const { kind, jobId, runId, analysisId } = job;
+      return watch<T>({ kind, jobId, runId, analysisId, from, expires: Date.now() + 3600000 }, true);
+    },
+    resume<T>() {
+      if (signal.aborted) return;
+      try {
+        const ticket: Ticket | null = JSON.parse(sessionStorage.getItem(key(from)) ?? 'null');
+        if (ticket && (ticket.from === from || ticket.runId === from) && ticket.expires > Date.now()) {
+          return watch<T>(ticket, false);
+        }
+      } catch { /* Optional storage. */ }
+    },
+  };
 }
 
 type Batch = { canvasId: string; expectedRevision: string; batchId: string; nodeId?: string };
