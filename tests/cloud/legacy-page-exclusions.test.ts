@@ -25,6 +25,8 @@ it('requires unambiguous direct legacy host, HTML and explicit top-level metadat
   assert.equal(target('/agent', {}, 'GET', ['Host', host, 'HOST', host]), null);
   for (const method of ['HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE']) assert.equal(target('/agent', {}, method), null);
   for (const [name, value] of [
+    ['host', host + ':443'], ['x-forwarded-host', host + ':443'], ['x-forwarded-host', ''],
+    ['host', host.toUpperCase()], ['x-forwarded-host', host.toUpperCase()],
     ['host', ''], ['host', host + ':444'], ['host', host + ',example.test'], ['host', host + '.'],
     ['host', 'preview.open-design.app'], ['host', 'open-design.ai'], ['x-forwarded-host', 'gateway.example.test'],
     ['x-forwarded-host', host + ',' + host], ['x-od-public-origin', 'https://open-design.ai'],
@@ -50,6 +52,11 @@ it('leaves callbacks, payment, handoff, malformed and ambiguous routes on the or
   for (const query of [
     'billingReturn=1', 'a=1&billingReturn=&billingReturn=1', 'billing%52eturn', '%62illingReturnContext=x',
     'auth_cancelled', 'od_sso', 'code=x', 'ticket=x', 'access_token=x', 'id_token=x', 'refresh_token=x',
+    'token', 't%6Fken=', 'a=1&ToKeN=&a=2', 'authorization_code', 'AUTHORIZATION%5FCode',
+    'authorizationCode', 'authorization-code', 'auth.code', 'oauth_code', 'authCode', 'authorization%255Fcode',
+    'oauth2_code', 'ssoCode', 'login_code', 'code_verifier', 'one-time-code', 'bearer', 'authorisation_code',
+    'accessToken', 'ID-Token', 'refresh.token', 'session_token', 'auth_ticket', 'handoffTicket',
+    'ticket%5B%5D', 'ToKeN%5B0%5D', 'code%5B%5D', '%74icket', 'od_sso', 'state', 'og_carry',
     'handoff=x', 'embed=0&embed=1', 'hostChrome=1', 'desktop=1', 'download=1', 'bad=%XX',
   ]) {
     for (const path of ['/', '/settings/subscription', '/super-agent', '/agent']) assert.equal(target(path + '?' + query), null, query);

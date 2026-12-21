@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import { after, before, it } from 'node:test';
 import { InMemoryAuthCache, InMemoryAuthStore, createBrowserSession, oidcEndSessionOnLogoutCacheKey } from '../../src/auth/index.ts';
 import { renderPrometheusMetrics } from '../../src/observability/metrics.ts';
-import { createMergedSiteTestApp, createMergedSiteTestRuntime } from './merged-site-harness.ts';
+import { createMergedSiteTestApp, createMergedSiteTestRuntime, PROJECT_ID } from './merged-site-harness.ts';
 
 const apps = 'apps.open-design.ai';
 const site = 'https://open-design.ai';
@@ -74,16 +74,20 @@ it('keeps unconfirmed guests local, preserves other cookies and uses the returne
   assert.equal((await b.request('/agent', { headers: nav })).status, 302);
 });
 
-it('prefers a verified explicit or silent identity and never falls back on auth errors or desktop sessions', async () => {
-  const { b, c, cache, store, switchTo } = replicas();
+async function accountIds(store: InMemoryAuthStore) {
   const { user, workspace } = await store.projectAmrUserAndWorkspace({
     oidcSub: 'fixture', appUserId: 'fixture', email: 'fixture@example.test', displayName: 'Fixture',
     avatarUrl: null, externalWorkspaceId: 'fixture', workspaceName: 'Fixture', role: 'owner',
   });
-  const ids = { userId: user.id, workspaceId: workspace.id };
+  return { userId: user.id, workspaceId: workspace.id };
+}
+
+it('prefers a verified explicit or silent identity and never falls back on auth errors or desktop sessions', async () => {
+  const { b, c, cache, store, switchTo } = replicas();
+  const ids = await accountIds(store);
   const explicit = await createBrowserSession(store, ids);
   const silent = await createBrowserSession(store, { ...ids, token: 'binding.intent.' + 'x'.repeat(32) });
-  const inGroup = createHash('sha256').update('apps-pages:v1:user:' + user.id).digest().readUInt32BE(0) % 10000 < 5000;
+  const inGroup = createHash('sha256').update('apps-pages:v1:user:' + ids.userId).digest().readUInt32BE(0) % 10000 < 5000;
   const other = guest(inGroup ? 0 : 2);
   const cookie = 'om_session=' + explicit.token + '; ' + other;
   const find = store.findMembership.bind(store);
@@ -103,7 +107,7 @@ it('prefers a verified explicit or silent identity and never falls back on auth 
   const failure = await c.request('/agent', { headers: { ...viaC, cookie: silentCookie } });
   assert.equal(failure.status, 200);
   assert.equal(failure.headers.has('set-cookie'), false);
-  assert.match(await failure.text(), /name="openmotion-auth" content="guest"/);
+  assert.match(await failure.text(), /name="openmotion-auth" content="unknown"/);
 });
 
 it('keeps old documents on malformed, deleted, failed and stalled reads after a positive result', async () => {
@@ -137,7 +141,7 @@ it('redirects to corresponding trusted pages once, retaining the exact query and
     ['/open?type=motion&slug=demo', '/open?type=motion&slug=demo'],
   ]) {
     const suffix = (source.includes('?') ? '&' : '?') + attribution;
-    const result = await b.request(source + suffix, { headers: { ...nav, host: apps + ':443' } });
+    const result = await b.request(source + suffix, { headers: nav });
     assert.equal(result.status, 302, source);
     assert.equal(result.headers.get('location'), site + '/studio' + destination + suffix);
     const landed = await c.request('/studio' + destination + suffix, { headers: gateway });
@@ -148,4 +152,82 @@ it('redirects to corresponding trusted pages once, retaining the exact query and
   assert.ok(metrics.some(line => line.includes('decision="redirect"')));
   assert.ok(metrics.some(line => line.includes('site="studio"') && line.includes('status="200"')));
   assert.doesNotMatch(metrics.join('\n'), /utm_source|nano-banana|fixture|om_session|example\.test/);
+});
+
+it('keeps the original response for explicit ports and credential query names even at 100%', async () => {
+  const { b, c, switchTo } = replicas();
+  await switchTo(100);
+  for (const headers of [{ ...nav, host: apps + ':443' }, { ...viaC, 'x-forwarded-host': apps + ':443' }]) {
+    assert.equal((await b.request('/agent', { headers })).status, 200);
+    assert.equal((await c.request('/super-agent', { headers })).status, 301);
+  }
+  for (const name of ['token', 'AUTHORIZATION_code', 'authorization%2DCode', 'authTicket', 'IDToken']) {
+    const query = '?tag=one&' + name + '=&tag=two';
+    const page = await b.request('/agent' + query, { headers: nav });
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.has('location'), false);
+    const alias = await c.request('/super-agent' + query, { headers: viaC });
+    assert.equal(alias.status, 301);
+    assert.equal(alias.headers.get('location'), '/agent' + query);
+  }
+});
+
+it('includes first-time guests only at full rollout on both replicas and restores holdout on downgrade', async () => {
+  const { b, c, switchTo } = replicas();
+  for (const percent of [0, 5, 20, 50, 100, 50, 0]) {
+    await switchTo(percent);
+    for (const [app, headers] of [[b, nav], [c, viaC]] as const) {
+      const page = await app.request('/game', { headers });
+      assert.equal(page.status, percent === 100 ? 302 : 200);
+      assert.equal(page.headers.has('set-cookie'), percent > 0 && percent < 100);
+      const alias = await app.request('/super-agent', { headers });
+      assert.equal(alias.status, percent === 100 ? 302 : 301);
+      assert.equal(alias.headers.has('set-cookie'), false);
+    }
+  }
+});
+
+it('bounds each migration read and preserves known and unknown document state across failures', { timeout: 5000 }, async () => {
+  const { b, c, store, cache, switchTo } = replicas();
+  const session = await createBrowserSession(store, await accountIds(store));
+  const cookie = 'om_session=' + session.token + '; ' + guest(2) + '; om_oidc_probe=interactive.x.0.y';
+  const desktopKey = oidcEndSessionOnLogoutCacheKey(session.token);
+  const originalGet = cache.get.bind(cache);
+  const originalFind = store.findMembership.bind(store);
+  const load = () => Promise.all([
+    b.request('/editor/' + PROJECT_ID, { headers: { ...nav, cookie } }),
+    c.request('/editor/' + PROJECT_ID, { headers: { ...viaC, cookie } }),
+  ]);
+  await switchTo(100);
+  for (const response of await load()) assert.equal(response.status, 302);
+  for (const source of ['control', 'session', 'desktop']) {
+    for (const reason of ['error', 'timeout']) {
+      const fail = async (): Promise<never> => {
+        if (reason === 'error') throw new Error('Synthetic dependency error');
+        return new Promise(() => {});
+      };
+      cache.get = name => (source === 'control' && name === key) || (source === 'desktop' && name === desktopKey)
+        ? fail() : originalGet(name);
+      store.findMembership = source === 'session' ? fail : originalFind;
+      for (const response of await load()) {
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.has('location'), false);
+        const html = await response.text();
+        const verified = source !== 'session';
+        assert.ok(html.includes('name="openmotion-auth" content="' + (verified ? 'session' : 'unknown') + '"'));
+        assert.equal(html.includes('data-editor-bootstrap'), verified);
+        const cookies = response.headers.getSetCookie();
+        assert.equal(cookies.some(value => value.startsWith('om_oidc_probe=')), verified);
+        assert.equal(cookies.some(value => value.startsWith('__Host-om_apps_rollout=')), false);
+      }
+      const metrics = await renderPrometheusMetrics();
+      const label = 'opengame_apps_navigation_read_errors_total{source="' + source + '",reason="' + reason + '"}';
+      const sample = metrics.split('\n').find(line => line.startsWith(label + ' '));
+      assert.ok(sample && Number(sample.slice(label.length)) >= 2, label);
+    }
+  }
+  cache.get = originalGet;
+  store.findMembership = originalFind;
+  await switchTo(0);
+  for (const response of await load()) assert.match(await response.text(), /name="openmotion-auth" content="session"/);
 });

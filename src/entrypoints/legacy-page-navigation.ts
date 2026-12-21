@@ -9,9 +9,17 @@ import {
 const legacyHost = 'apps.open-design.ai';
 export const studioOrigin = 'https://open-design.ai';
 const blockedKeys = new Set([
-  'billingreturn', 'billingreturncontext', 'auth_cancelled', 'od_sso', 'code', 'ticket',
-  'access_token', 'id_token', 'refresh_token', 'download', 'desktop', 'handoff', 'state', 'og_carry',
+  'billingreturn', 'billingreturncontext', 'authcancelled', 'odsso', 'code',
+  'download', 'desktop', 'handoff', 'state', 'ogcarry',
 ]);
+
+// Inspect decoded names only. Never copy credential-bearing parameters to the new origin.
+function blockedParameter(name: string): boolean {
+  const compact = name.replace(/[^a-z0-9]/g, '');
+  return name.includes('%') || blockedKeys.has(compact) ||
+    /token|ticket|authori[zs]ation|bearer|codeverifier|(?:auth2?|handoff|login|exchange|verification|sso|onetime)code/.test(compact);
+}
+
 const excludedHeaders = [
   'authorization', 'upgrade', 'range', 'transfer-encoding', 'sec-websocket-key', 'sec-websocket-version',
   'x-requested-with', 'content-disposition',
@@ -48,15 +56,14 @@ export function isDocumentNavigation(request: Request): boolean {
 }
 
 function directLegacyHost(request: Request, incoming?: IncomingMessage): boolean {
-  const direct = request.headers.get('host')?.toLowerCase();
-  if (direct !== legacyHost && direct !== legacyHost + ':443') return false;
+  if (request.headers.get('host') !== legacyHost) return false;
   if (incoming?.rawHeaders) {
     const hosts = incoming.rawHeaders.filter((name, i) => i % 2 === 0 && name.toLowerCase() === 'host');
     if (hosts.length !== 1) return false;
   }
-  const forwarded = request.headers.get('x-forwarded-host')?.toLowerCase();
+  const forwarded = request.headers.get('x-forwarded-host');
   return !request.headers.has(MERGED_SITE_ORIGIN_HEADER) &&
-    (forwarded === undefined || forwarded === legacyHost || forwarded === legacyHost + ':443');
+    (forwarded === null || forwarded === legacyHost);
 }
 
 function safePath(path: string): boolean {
@@ -94,7 +101,7 @@ export function legacyPageTarget(config: MergedSiteConfig, request: Request, inc
   const query = new URLSearchParams(search);
   for (const [name, value] of query) {
     const key = name.toLowerCase();
-    if (blockedKeys.has(key) || ((key === 'embed' || key === 'hostchrome') && value === '1') ||
+    if (blockedParameter(key) || ((key === 'embed' || key === 'hostchrome') && value === '1') ||
         (key === 'page' && value === '404')) return null;
   }
 

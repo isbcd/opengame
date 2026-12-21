@@ -4,7 +4,8 @@ import type { Context } from 'hono';
 import { Counter, Gauge } from 'prom-client';
 import { studioCountryVary } from '../../shared/runtime-country.ts';
 import {
-  oidcEndSessionOnLogoutCacheKeyForHash, parseCookies, readBrowserSessionToken, resolveBrowserSession, serializeCookie,
+  hasActiveBrowserSessionToken, oidcEndSessionOnLogoutCacheKeyForHash, parseCookies,
+  readBrowserSessionToken, resolveBrowserSession, serializeCookie,
 } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
 import type { AppConfig } from '../infra/config.ts';
@@ -25,7 +26,7 @@ const documents = new Counter({
 });
 const readErrors = new Counter({
   name: `${METRIC_NAME_PREFIX}apps_navigation_read_errors_total`, help: 'Failed page eligibility checks.',
-  labelNames: ['source'], registers: [metricsRegistry],
+  labelNames: ['source', 'reason'], registers: [metricsRegistry],
 });
 const revision = new Gauge({
   name: `${METRIC_NAME_PREFIX}apps_rollout_revision`, help: 'Last observed control revision, zero on missing or failed read.',
@@ -39,15 +40,19 @@ function pageGroup(path: string): string {
   return ['game', 'motion', 'agent', 'explore', 'templates', 'editor', 'settings', 'open'].includes(head) ? head : 'other';
 }
 
-async function read(cache: AuthKeyValueCache, key: string) {
+// A deadline stops waiting for a decision. Underlying store operations may still settle later.
+async function boundedRead<T>(source: 'control' | 'session' | 'desktop', load: () => Promise<T>): Promise<T | undefined> {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([
-      cache.get(key),
-      new Promise<undefined>(resolve => { timeout = setTimeout(() => resolve(undefined), 75); }),
-    ]);
+    const deadline = new Promise<undefined>(resolve => {
+      timeout = setTimeout(() => {
+        readErrors.inc({ source, reason: 'timeout' });
+        resolve(undefined);
+      }, 75);
+    });
+    return await Promise.race([load(), deadline]);
   } catch {
-    readErrors.inc({ source: key === controlKey ? 'control' : 'desktop' });
+    readErrors.inc({ source, reason: 'error' });
     return undefined;
   } finally {
     clearTimeout(timeout);
@@ -61,7 +66,7 @@ function bucket(kind: 'user' | 'guest', id: string) {
 type Session = Awaited<ReturnType<typeof resolveBrowserSession>> | undefined;
 
 async function decide(cache: AuthKeyValueCache, session: Session, guest: string | undefined) {
-  const raw = await read(cache, controlKey);
+  const raw = await boundedRead('control', () => cache.get(controlKey));
   const control = raw && /^v1:([1-9]\d{0,9}):(0|5|20|50|100)$/.exec(raw);
   revision.set(control ? Number(control[1]) : 0);
   if (!control) return { percent: 0, decision: raw === null ? 'unset' : 'control_error' };
@@ -69,7 +74,7 @@ async function decide(cache: AuthKeyValueCache, session: Session, guest: string 
   if (!percent) return { percent, decision: 'off' };
   if (session === undefined) return { percent, decision: 'session_error' };
   if (session) {
-    const desktop = await read(cache, oidcEndSessionOnLogoutCacheKeyForHash(session.tokenHash));
+    const desktop = await boundedRead('desktop', () => cache.get(oidcEndSessionOnLogoutCacheKeyForHash(session.tokenHash)));
     if (desktop !== null) return { percent, decision: desktop ? 'desktop' : 'session_error' };
   }
   if (percent === 100) return { percent, decision: 'redirect' };
@@ -95,13 +100,14 @@ export function createPageRollout(config: AppConfig, store: AuthStore, cache: Au
     const target = authMode === 'oidc' && cache.getdel ? legacyPageTarget(config, request, incoming) : null;
     const cookies = parseCookies(request.headers.get('cookie'));
     const token = readBrowserSessionToken(cookies);
-    // Keep a failed lookup distinct from a verified absence, even at 100%.
-    const session = token && (!alias || target)
-      ? await resolveBrowserSession(store, token, { authMode, cache }).catch(() => {
-          readErrors.inc({ source: 'session' });
-          return undefined;
-        })
+    // Preserve the original document probe outside the rollout. For eligible pages,
+    // distinguish an inconclusive lookup from a confirmed guest and reuse it for HTML.
+    const session = token && target
+      ? await boundedRead('session', () => resolveBrowserSession(store, token, { authMode, cache }))
       : null;
+    const hasSession = token && !target && !alias
+      ? await hasActiveBrowserSessionToken(store, token, { authMode, cache })
+      : session === undefined ? undefined : session !== null;
     const page = pageGroup(new URL(request.url).pathname);
     const result = target ? await decide(cache, session, cookies[guestCookie]) : null;
     if (result) decisions.inc({ page, ...result });
@@ -123,6 +129,6 @@ export function createPageRollout(config: AppConfig, store: AuthStore, cache: Au
       if (studio || target) documents.inc({ site: studio ? 'studio' : 'apps', page, status: response.status });
       return response;
     }
-    return { cookies, hasSession: Boolean(session), redirect, finish, vary };
+    return { cookies, hasSession, redirect, finish, vary };
   };
 }
