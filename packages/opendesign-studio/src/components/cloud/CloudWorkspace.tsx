@@ -395,10 +395,12 @@ function ProjectSession({
 
   useEffect(() => {
     let live = true;
+    let lostReported = false;
     denialRechecked.current = false;
     const session = createDesignCloudProjectController({
       client, projectId,
       onStateChange: next => {
+        if (!next.hasUnsavedChanges && !unsavedNotesRef.current) lostReported = false;
         onUnsavedDraftChange?.(next.hasUnsavedChanges || unsavedNotesRef.current);
         setState(next);
       },
@@ -430,13 +432,38 @@ function ProjectSession({
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (session.hasUnsavedChanges || unsavedNotesRef.current) { event.preventDefault(); event.returnValue = true; }
     };
+    const onPageHide = (event: PageTransitionEvent) => {
+      // Pages entering bfcache keep their editor state and unsaved drafts intact.
+      if (event.persisted || lostReported) return;
+      const failure = session.getLastSaveFailure();
+      if (!failure) return;
+      const hasMatchingUnsavedDraft =
+        failure.saveMode === 'visual'
+          ? session.hasUnsavedChanges
+          : unsavedNotesRef.current || session.hasUnsavedChanges;
+      if (!hasMatchingUnsavedDraft) return;
+      lostReported = true;
+      try {
+        workbenchHost()?.track('editor_save_failed', {
+          studio: 'design',
+          save_mode: failure.saveMode,
+          ...(failure.statusCode !== undefined ? { status_code: failure.statusCode } : {}),
+          error_code: failure.errorCode,
+          unsaved_changes_lost: true,
+        });
+      } catch {
+        // fail-open: draft-loss telemetry must never interfere with page teardown
+      }
+    };
     window.addEventListener('beforeunload', beforeUnload);
+    window.addEventListener('pagehide', onPageHide);
     const unregister = registerNavigationGuard(() => !(session.hasUnsavedChanges || unsavedNotesRef.current) || window.confirm(discard.current));
     return () => {
       live = false;
       session.dispose();
       unregister();
       window.removeEventListener('beforeunload', beforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
     };
   }, [client, projectId, attempt, refreshSession, onUnsavedDraftChange]);
 
@@ -487,7 +514,9 @@ function ProjectSession({
         }
       }}
       onUnsavedNotesChange={dirtyNotes => {
+        const wasDirty = unsavedNotesRef.current;
         unsavedNotesRef.current = dirtyNotes;
+        if (wasDirty && !dirtyNotes) controller.clearSaveFailure('manual');
         onUnsavedDraftChange?.(controller.hasUnsavedChanges || dirtyNotes);
       }}
       cloud={{

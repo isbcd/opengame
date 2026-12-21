@@ -1,4 +1,22 @@
-import { wasDiscardedStudioEdit } from './studioSaveDiagnostics';
+import {
+  RejectedCanvasGesture,
+  StudioSaveHttpError,
+  StudioSaveNetworkError,
+  wasDiscardedStudioEdit,
+} from './studioSaveDiagnostics';
+import {
+  extractEditorSaveStatusCode,
+  markEditorSaveFailureReported,
+  reportEditorSaveFailed,
+  wasEditorSaveFailureReported,
+} from '../motion/editorStability';
+
+function isPersistedSaveFailure(error: unknown): boolean {
+  if (error instanceof Error && error.name === 'AbortError') return false;
+  if (error instanceof RejectedCanvasGesture) return false;
+  if (error instanceof StudioSaveHttpError || error instanceof StudioSaveNetworkError) return true;
+  return extractEditorSaveStatusCode(error) !== undefined;
+}
 
 /** Confirmed file writes and native history, scoped to each open project. No polling or source copies. */
 export interface StudioSaveSnapshot {
@@ -78,6 +96,15 @@ export async function trackStudioProjectSave<T>(projectId: string, path: string,
       if (!wasDiscardedStudioEdit(error)) state.failures.add(path);
       state.snapshot = { ...state.snapshot, pending: state.snapshot.pending - 1, failed: state.failures.size > 0 };
     });
+    if (isPersistedSaveFailure(error) && !wasEditorSaveFailureReported(error)) {
+      markEditorSaveFailureReported(error);
+      reportEditorSaveFailed({
+        studio: 'motion',
+        saveMode: 'commit',
+        error,
+        unsavedChangesLost: false,
+      });
+    }
     throw error;
   } finally {
     const count = writingFiles.get(key)! - 1;

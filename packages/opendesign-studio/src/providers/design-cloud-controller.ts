@@ -1,3 +1,4 @@
+import { workbenchHost } from '../platform/hosted-runtime';
 import {
   DesignCloudApiError,
   type DesignCloudClient,
@@ -23,6 +24,29 @@ export interface DesignCloudConflict {
   remoteHeadRevision: string | null;
   remoteState: RemoteState | null;
   error: DesignCloudApiError;
+}
+
+export interface DesignSaveFailureInfo {
+  readonly saveMode: 'visual' | 'manual';
+  readonly statusCode?: number;
+  readonly errorCode: string;
+}
+
+function classifyDesignSaveError(error: unknown): { statusCode?: number; errorCode: string } {
+  if (error instanceof DesignCloudApiError) {
+    const s = error.status;
+    const errorCode =
+      s === 409 ? 'CONFLICT'
+        : s === 401 ? 'UNAUTHORIZED'
+          : s === 403 ? 'FORBIDDEN'
+            : s === 404 ? 'NOT_FOUND'
+              : s === 423 ? 'LOCKED'
+                : s === 429 ? 'RATE_LIMITED'
+                  : s >= 500 ? 'SERVER_ERROR'
+                    : s >= 400 ? 'REQUEST_REJECTED' : 'UNKNOWN';
+    return { statusCode: s, errorCode };
+  }
+  return { errorCode: 'NETWORK_ERROR' };
 }
 
 type Viewers = NonNullable<DesignProjectState['activeViewers']>;
@@ -88,6 +112,7 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
   let manifestFailed = false;
   let edits = 0;
   let retry: { key: string; requestId: string } | undefined;
+  let lastSaveFailure: (DesignSaveFailureInfo & { readonly editVersion: number }) | null = null;
   let initializing: Promise<DesignCloudSessionState> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let poll: { controller: AbortController; promise: Promise<void> } | undefined;
@@ -262,9 +287,15 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
   }
 
   function setDirty(dirty: boolean) {
-    // A second edit can arrive while the first save is awaiting its response.
-    if (dirty) edits++;
-    else retry = undefined;
+    // A second edit can arrive while the first save is awaiting its response, or
+    // supersede an earlier failed save attempt before the user retries or discards.
+    if (dirty) {
+      edits++;
+      lastSaveFailure = null;
+    } else {
+      retry = undefined;
+      lastSaveFailure = null;
+    }
     update({ hasUnsavedChanges: dirty, ...(!dirty && { conflict: null, busy: null }) });
   }
 
@@ -301,12 +332,36 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
     }
     if (mutating) throw new Error('Project mutation already in progress');
     mutating = true;
+    if (save) lastSaveFailure = null;
     cancelPoll();
     const startedAt = edits;
     let result: DesignSnapshotResult;
     try {
       result = await write();
     } catch (error) {
+      if (save) {
+        const saveMode: 'visual' | 'manual' = save.source === 'visual' ? 'visual' : 'manual';
+        const { statusCode, errorCode } = classifyDesignSaveError(error);
+        if (!disposed) {
+          lastSaveFailure = {
+            saveMode,
+            ...(statusCode !== undefined ? { statusCode } : {}),
+            errorCode,
+            editVersion: startedAt,
+          };
+        }
+        try {
+          workbenchHost()?.track('editor_save_failed', {
+            studio: 'design',
+            save_mode: saveMode,
+            ...(statusCode !== undefined ? { status_code: statusCode } : {}),
+            error_code: errorCode,
+            unsaved_changes_lost: false,
+          });
+        } catch {
+          // fail-open: save-failure telemetry must never mask the real save error
+        }
+      }
       if (!disposed && error instanceof DesignCloudApiError) {
         if (error.status === 409 && save) {
           retry = undefined;
@@ -326,6 +381,7 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
     }
     if (!disposed) {
       retry = undefined;
+      lastSaveFailure = null;
       const { revision, versionId, version } = result;
       update({
         headRevision: revision, remoteHeadRevision: revision, currentVersionId: versionId,
@@ -370,6 +426,19 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
     setViewingFile(path?: string) { viewingFile = path; },
     revokeAccess: (error: DesignCloudApiError) => { restrictOnDenial(error); },
     getState: () => state,
+    getLastSaveFailure: (): DesignSaveFailureInfo | null => {
+      if (disposed || mutating || !lastSaveFailure) return null;
+      if (lastSaveFailure.editVersion !== edits) return null;
+      if (lastSaveFailure.saveMode === 'visual' && !state.hasUnsavedChanges) return null;
+      return {
+        saveMode: lastSaveFailure.saveMode,
+        ...(lastSaveFailure.statusCode !== undefined ? { statusCode: lastSaveFailure.statusCode } : {}),
+        errorCode: lastSaveFailure.errorCode,
+      };
+    },
+    clearSaveFailure(mode?: 'visual' | 'manual') {
+      if (!mode || lastSaveFailure?.saveMode === mode) lastSaveFailure = null;
+    },
     get mutating() { return mutating; },
     get hasUnsavedChanges() { return state.hasUnsavedChanges; },
     readFile: (path: string, opts?: DesignProjectFileOptions) => client.readProjectFile(projectId, path, opts),
@@ -380,6 +449,7 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
       disposed = true;
       stopPolling();
       retry = undefined;
+      lastSaveFailure = null;
     },
   };
 }

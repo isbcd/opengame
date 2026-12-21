@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { isStudioEditSaving } from '../utils/studioPendingEdits';
+import { reportEditorSaveFailed, wasEditorSaveFailureReported } from '../motion/editorStability';
 
 export const STUDIO_AUTOSAVE_INTERVAL_MS = 15_000;
 
@@ -18,7 +19,16 @@ export function useStudioAutosave({ projectId, blocked, flush }: {
       if (running || current.current.blocked || isStudioEditSaving()) return;
       running = true;
       try { await current.current.flush(); }
-      catch { /* The existing save queues own failure feedback and recovery. */ }
+      catch (error) {
+        if (!(error instanceof Error && error.name === 'AbortError') && !wasEditorSaveFailureReported(error)) {
+          reportEditorSaveFailed({
+            studio: 'motion',
+            saveMode: 'autosave',
+            error,
+            unsavedChangesLost: false,
+          });
+        }
+      }
       finally { running = false; }
     };
     const timer = window.setInterval(() => {

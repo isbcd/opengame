@@ -26,14 +26,20 @@ import {
 } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
 import { OPEN_DESIGN_MESSAGES } from '../../../packages/opendesign-studio/src/i18n/messages';
-import type {
-  DesignCloudClient,
-  DesignCommentRecord,
-  DesignProjectDetail,
-  DesignProjectState,
-  DesignProjectSummary,
+import {
+  DesignCloudApiError,
+  type DesignCloudClient,
+  type DesignCommentRecord,
+  type DesignProjectDetail,
+  type DesignProjectState,
+  type DesignProjectSummary,
 } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import { createDesignCloudProjectController } from '../../../packages/opendesign-studio/src/providers/design-cloud-controller';
+import {
+  installWorkbenchHost,
+  workbenchHost,
+  type WorkbenchHost,
+} from '../../../packages/opendesign-studio/src/platform/hosted-runtime';
 import type { WorkspaceCollabContext } from '../../../packages/opendesign-studio/src/shims/contracts';
 
 const activeRoots: Array<{ root: Root; container: HTMLElement }> = [];
@@ -751,5 +757,79 @@ describe('Team workspace private visibility label clarity', () => {
     await flushUi();
     const enSwitch = enContainer.querySelector('button[role="switch"]');
     expect(enSwitch?.textContent).toContain('Only me');
+  });
+});
+
+describe('OPEND-8241 Design controller save failure scoping against stale retries and edits', () => {
+  it('clears lastSaveFailure on continued editing, in-flight retry, and explicit discard while emitting Lens failure telemetry', async () => {
+    const track = vi.fn();
+    const previousHost = workbenchHost();
+    installWorkbenchHost({
+      apiPrefix: '',
+      fetch: globalThis.fetch.bind(globalThis),
+      track,
+    } as unknown as WorkbenchHost);
+    const capabilities = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const detail: DesignProjectDetail = {
+      projectId: 'proj_save_1',
+      workspaceId: 'ws_team',
+      title: 'Save Scoping Project',
+      visibility: 'team',
+      projectMode: 'editable',
+      headRevision: '1',
+      currentVersionId: 'ver_1',
+      entryFile: 'index.html',
+      ownerMemberId: 'mem_a',
+      isOwner: true,
+      isImported: false,
+      capabilities,
+      files: [{ path: 'index.html', sizeBytes: 10, contentType: 'text/html', sha256: 'abc' }],
+    };
+    let rejectRetry!: (error: unknown) => void;
+    const saveSnapshot = vi.fn()
+      .mockRejectedValueOnce(new DesignCloudApiError(503, 'UPSTREAM_DOWN', 'Service unavailable', true, false))
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectRetry = reject; }));
+    const mockClient = {
+      workspaceId: 'ws_team',
+      workspaceMemberId: 'mem_a',
+      getProject: vi.fn(async () => detail),
+      getProjectState: vi.fn(async (): Promise<DesignProjectState> => ({
+        projectId: 'proj_save_1', headRevision: '1', currentVersionId: 'ver_1',
+        projectMode: 'editable', activeViewers: [], capabilities,
+      })),
+      saveSnapshot,
+    } as unknown as DesignCloudClient;
+    const controller = createDesignCloudProjectController({ client: mockClient, projectId: 'proj_save_1' });
+    try {
+      await controller.initialize();
+      controller.setDirty(true);
+      await expect(controller.saveSnapshot({ source: 'visual', summary: 'edit 1', puts: [] })).rejects.toThrow();
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'visual', status_code: 503, error_code: 'SERVER_ERROR', unsaved_changes_lost: false,
+      }));
+      expect(controller.getLastSaveFailure()).toEqual({ saveMode: 'visual', statusCode: 503, errorCode: 'SERVER_ERROR' });
+
+      // Continuing to edit supersedes the prior failed draft version.
+      controller.setDirty(true);
+      expect(controller.getLastSaveFailure()).toBeNull();
+
+      // An in-flight retry must not expose a stale failure until it actually fails.
+      const pendingRetry = controller.saveSnapshot({ source: 'visual', summary: 'edit 2', puts: [] });
+      expect(controller.mutating).toBe(true);
+      expect(controller.getLastSaveFailure()).toBeNull();
+      rejectRetry(new DesignCloudApiError(502, 'BAD_GATEWAY', 'Bad gateway', true, false));
+      await expect(pendingRetry).rejects.toThrow();
+      expect(controller.getLastSaveFailure()).toEqual({ saveMode: 'visual', statusCode: 502, errorCode: 'SERVER_ERROR' });
+
+      // Explicit discard clears the failure cleanly.
+      controller.setDirty(false);
+      expect(controller.getLastSaveFailure()).toBeNull();
+    } finally {
+      controller.dispose();
+      installWorkbenchHost(previousHost as unknown as WorkbenchHost);
+    }
   });
 });

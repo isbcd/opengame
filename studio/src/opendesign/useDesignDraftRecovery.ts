@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReadRevokedDraft } from '../../../packages/opendesign-studio/src/components/cloud/draftRecovery';
+import { reportEditorSaveFailed } from '../motion/editorStability';
 import { superAgentCacheOwner } from '../super-agent/superAgentClient';
 
 // Cross-tab scope and account notifications advance the cache epoch separately.
@@ -33,11 +34,25 @@ export function useDesignDraftRecovery(owner: string) {
       return;
     }
     let cancelled = false;
-    void pending.read().catch(() => null).then(text => {
-      if (cancelled || superAgentCacheOwner() !== owner) return;
-      if (text) setDraft({ owner, text });
-      else dismiss();
-    });
+    void pending.read().then(
+      text => {
+        if (cancelled || superAgentCacheOwner() !== owner) return;
+        if (text) setDraft({ owner, text });
+        else dismiss();
+      },
+      error => {
+        if (cancelled || superAgentCacheOwner() !== owner) return;
+        // Retain `pending` when session verification fails (offline/5xx) so beforeunload
+        // protection and retry on the next session refresh stay intact; emit Lens only.
+        reportEditorSaveFailed({
+          studio: 'design',
+          saveMode: 'manual',
+          error,
+          errorCode: 'REVOKED_DRAFT_RECOVERY_FAILED',
+          unsavedChangesLost: false,
+        });
+      },
+    );
     return () => { cancelled = true; };
   }, [owner, pending, dismiss]);
 

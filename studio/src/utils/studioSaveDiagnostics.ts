@@ -1,5 +1,10 @@
 import { trackStudioEvent } from "./studioTelemetry";
 import { reportSaveFailure } from "../motion/editorTracking";
+import {
+  markEditorSaveFailureReported,
+  reportEditorSaveFailed,
+  wasEditorSaveFailureReported,
+} from "../motion/editorStability";
 
 type StudioTelemetryValue = string | number | boolean | null | undefined;
 const STUDIO_SAVE_ATTEMPT_PROPERTY = "__studioSaveAttempt";
@@ -226,9 +231,20 @@ function gsapBlockDetail(error: unknown): string | undefined {
 }
 
 export function trackStudioSaveFailure(input: StudioSaveFailureInput): void {
+  const statusCode = input.statusCode ?? getStudioSaveStatusCode(input.error);
   trackStudioEvent("save_failure", buildStudioSaveFailureProperties(input));
   // Category and status class only: never the message, path, selector or target.
-  reportSaveFailure(input.label ?? undefined, input.statusCode ?? getStudioSaveStatusCode(input.error));
+  reportSaveFailure(input.label ?? undefined, statusCode);
+  if (!wasEditorSaveFailureReported(input.error)) {
+    markEditorSaveFailureReported(input.error);
+    reportEditorSaveFailed({
+      studio: "motion",
+      saveMode: input.source === "code_editor" ? "autosave" : "commit",
+      statusCode,
+      error: input.error,
+      unsavedChangesLost: false,
+    });
+  }
 }
 
 export function trackStudioEditBlocked(input: StudioSaveFailureInput): void {

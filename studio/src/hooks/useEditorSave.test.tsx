@@ -9,9 +9,10 @@ vi.mock("../utils/studioSaveDiagnostics", async (importOriginal) => ({
   trackStudioSaveFailure,
 }));
 
-import { StudioFileConflictError } from "../utils/studioSaveDiagnostics";
+import { StudioFileConflictError, StudioSaveHttpError } from "../utils/studioSaveDiagnostics";
 import { useEditorSave, type EditorSaveHandle } from "./useEditorSave";
 import { flushStudioPendingEdits } from '../utils/studioPendingEdits';
+import * as editorStability from "../motion/editorStability";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -323,7 +324,92 @@ describe("useEditorSave pending work", () => {
     await expect(mounted.handle.flushPendingSave()).resolves.toEqual({ status: "clean" });
     expect(writeProjectFile).not.toHaveBeenCalled();
 
-
     await mounted.unmount();
+  });
+
+  it("excludes bfcache, active retries, continued edits, and explicit discard from lost-draft pagehide signals", async () => {
+    const reportSpy = vi.spyOn(editorStability, "reportEditorSaveFailed").mockImplementation(() => {});
+    const pageHideHandlers: Array<(event: PageTransitionEvent) => void> = [];
+    const origAdd = window.addEventListener.bind(window);
+    vi.spyOn(window, "addEventListener").mockImplementation(((type: string, listener: EventListenerOrEventListenerObject, opts?: AddEventListenerOptions | boolean) => {
+      if (type === "pagehide" && typeof listener === "function") {
+        pageHideHandlers.push(listener as (event: PageTransitionEvent) => void);
+      }
+      return origAdd(type, listener, opts);
+    }) as typeof window.addEventListener);
+    const firePageHide = (persisted: boolean) => {
+      for (const handler of pageHideHandlers) handler({ persisted } as PageTransitionEvent);
+    };
+    const fail503 = new StudioSaveHttpError("Server unavailable", 503);
+    let releaseRetry!: () => void;
+    const writeProjectFile = vi
+      .fn<WriteProjectFile>()
+      .mockRejectedValueOnce(fail503)
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { releaseRetry = resolve; }))
+      .mockRejectedValueOnce(fail503);
+    const mounted = await mountEditorSave(writeProjectFile);
+    try {
+      act(() => mounted.handle.handleContentChange("unsaved v1"));
+      await mounted.handle.flushPendingSave();
+
+      // bfcache transition preserves live memory and must not report lost draft.
+      firePageHide(true);
+      expect(reportSpy).not.toHaveBeenCalled();
+
+      // Starting a retry clears failed state while in flight -> pagehide must not false-positive.
+      const retrying = mounted.handle.flushPendingSave();
+      await vi.waitFor(() => expect(writeProjectFile).toHaveBeenCalledTimes(2));
+      firePageHide(false);
+      expect(reportSpy).not.toHaveBeenCalled();
+      releaseRetry();
+      await retrying;
+
+      // Continuing to edit supersedes an older failed draft -> pagehide does not blame the old failure.
+      act(() => mounted.handle.handleContentChange("unsaved v2"));
+      await mounted.handle.flushPendingSave();
+      act(() => mounted.handle.handleContentChange("unsaved v3"));
+      firePageHide(false);
+      expect(reportSpy).not.toHaveBeenCalled();
+
+      // Explicit discard clears the pending session -> pagehide does not report lost draft.
+      act(() => mounted.handle.discardPendingSave());
+      firePageHide(false);
+      expect(reportSpy).not.toHaveBeenCalled();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it("reports confirmed lost draft once on permanent pagehide with an unsettled failed edit", async () => {
+    const reportSpy = vi.spyOn(editorStability, "reportEditorSaveFailed").mockImplementation(() => {});
+    const pageHideHandlers: Array<(event: PageTransitionEvent) => void> = [];
+    const origAdd = window.addEventListener.bind(window);
+    vi.spyOn(window, "addEventListener").mockImplementation(((type: string, listener: EventListenerOrEventListenerObject, opts?: AddEventListenerOptions | boolean) => {
+      if (type === "pagehide" && typeof listener === "function") {
+        pageHideHandlers.push(listener as (event: PageTransitionEvent) => void);
+      }
+      return origAdd(type, listener, opts);
+    }) as typeof window.addEventListener);
+    const firePageHide = (persisted: boolean) => {
+      for (const handler of pageHideHandlers) handler({ persisted } as PageTransitionEvent);
+    };
+    const fail503 = new StudioSaveHttpError("Server unavailable", 503);
+    const mounted = await mountEditorSave(async () => { throw fail503; });
+    try {
+      act(() => mounted.handle.handleContentChange("unsaved edit"));
+      await mounted.handle.flushPendingSave();
+
+      firePageHide(false);
+      firePageHide(false);
+      expect(reportSpy).toHaveBeenCalledTimes(1);
+      expect(reportSpy).toHaveBeenCalledWith(expect.objectContaining({
+        studio: "motion",
+        saveMode: "autosave",
+        error: fail503,
+        unsavedChangesLost: true,
+      }));
+    } finally {
+      await mounted.unmount();
+    }
   });
 });
