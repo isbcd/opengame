@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiPath, readPublicBase } from '../../../shared/public-base';
+import { apiPath, readPublicBase, toPublic } from '../../../shared/public-base';
 import { isIntegrationInfo, isStreamableHttpTransport, type IntegrationInfo } from '../../../shared/integration';
 import { isKnownCloudGuest, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
@@ -130,5 +130,7 @@ export function useIntegrationInfo() {
     };
     return subscribePrivateCacheInvalidation(onAccountChanged);
   }, []);
-  return { info, failed, retry: () => retry(value => value + 1) };
+  const base = info?.deployment?.type === 'cloud' ? readPublicBase() : null;
+  const setupHelpUrl = base ? base.origin + toPublic('/mcp-setup', base) : undefined;
+  return { info, setupHelpUrl, failed, retry: () => retry(value => value + 1) };
 }

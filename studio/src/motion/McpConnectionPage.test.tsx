@@ -313,6 +313,47 @@ it('hides scenario-workflows on the cloud MCP page when workflows is explicitly 
   }
 });
 
+describe.each(['en', 'zh-CN'] as const)('cloud setup links in %s', locale => {
+  it.each(['', '/studio', '/studio/_api/site'])('separates help and transport URLs with API prefix "%s"', async apiPrefix => {
+    const publicOrigin = 'https://design.example.test';
+    const legacyOrigin = 'https://motion.example.test';
+    const cloud = buildCloudIntegrationInfo({ publicOrigin: legacyOrigin, version: '1', authMode: 'oidc', tools: info.tools });
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(cloud)));
+    setCachedCloudDisklessMode(true);
+    if (apiPrefix) {
+      document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+        origin: publicOrigin, pagePrefix: '/studio', apiPrefix, authPrefix: '/studio', assetPrefix: '/assets',
+      }));
+    }
+    resetPublicBaseCache();
+    try {
+      await mount(locale, 'project');
+      const endpoint = (apiPrefix ? publicOrigin + apiPrefix : legacyOrigin) + '/mcp';
+      const help = (apiPrefix ? publicOrigin + '/studio' : legacyOrigin) + '/mcp-setup';
+      await act(async () => button(translate(locale, 'Copy setup instructions for {agent}', { agent: 'Codex' })).click());
+      const primary = copy.mock.lastCall![0];
+      await act(async () => document.querySelector<HTMLButtonElement>('#dev-drawer > button')!.click());
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-mcp-scenario="project-file"] button')!.click());
+      const task = copy.mock.lastCall![0];
+      expect(task).toContain('openmotion_get_project');
+      for (const text of [primary, task]) {
+        expect(text).toContain(endpoint);
+        expect(text).toContain(help);
+      }
+      await act(async () => tab('Claude Code').click());
+      await act(async () => button(translate(locale, 'Manual setup')).click());
+      await act(async () => button(translate(locale, 'Copy configuration')).click());
+      expect(copy.mock.lastCall![0]).toContain('claude mcp add');
+      expect(copy.mock.lastCall![0]).toContain(endpoint);
+    } finally {
+      document.head.querySelector('meta[name="od-public-base"]')?.remove();
+      resetPublicBaseCache();
+      setCachedCloudDisklessMode(null);
+    }
+  });
+});
+
 describe('hosted OpenGame MCP onboarding', () => {
   const origin = 'https://game.example.test';
   const examples = [
