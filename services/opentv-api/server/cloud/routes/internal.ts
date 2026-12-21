@@ -121,9 +121,12 @@ const NODE_TYPE_ALIASES: Record<string, string> = {
   illustration: 'image',
   ref: 'image',
   reference: 'image',
+  visual: 'image',
   clip: 'video',
   motion: 'video',
   vid: 'video',
+  videoshot: 'video',
+  video_shot: 'video',
   animation: 'video',
   movie: 'video',
   cut: 'video',
@@ -219,13 +222,80 @@ function ensureNodeLabel<T extends { id: string; type?: string; position?: { x: 
   return cleaned as T;
 }
 
+function preprocessAuthorNode(rawNode: unknown): unknown {
+  if (!rawNode || typeof rawNode !== 'object' || Array.isArray(rawNode)) return rawNode;
+  const rec = rawNode as Record<string, unknown>;
+  const id =
+    typeof rec.id === 'string' && rec.id.trim()
+      ? rec.id
+      : typeof rec.nodeId === 'string' && rec.nodeId.trim()
+        ? rec.nodeId
+        : typeof rec.id === 'number' && Number.isFinite(rec.id)
+          ? String(rec.id)
+          : undefined;
+  const next: Record<string, unknown> = { ...rec };
+  if (id !== undefined) next.id = id;
+  if (next.type !== undefined && typeof next.type !== 'string') {
+    delete next.type;
+  }
+  return next;
+}
+
+function preprocessAuthorEdge(rawEdge: unknown): unknown {
+  if (!rawEdge || typeof rawEdge !== 'object' || Array.isArray(rawEdge)) return rawEdge;
+  const rec = rawEdge as Record<string, unknown>;
+  const source = [rec.source, rec.from, rec.fromNodeId, rec.fromId, rec.sourceNodeId].find(
+    v => typeof v === 'string' && v.trim().length > 0,
+  ) as string | undefined;
+  const target = [rec.target, rec.to, rec.toNodeId, rec.toId, rec.targetNodeId].find(
+    v => typeof v === 'string' && v.trim().length > 0,
+  ) as string | undefined;
+  const sourceHandle =
+    typeof rec.sourceHandle === 'string'
+      ? rec.sourceHandle
+      : typeof rec.fromHandle === 'string'
+        ? rec.fromHandle
+        : undefined;
+  const targetHandle =
+    typeof rec.targetHandle === 'string'
+      ? rec.targetHandle
+      : typeof rec.toHandle === 'string'
+        ? rec.toHandle
+        : undefined;
+  return {
+    ...rec,
+    ...(source ? { source } : {}),
+    ...(target ? { target } : {}),
+    ...(sourceHandle !== undefined ? { sourceHandle } : {}),
+    ...(targetHandle !== undefined ? { targetHandle } : {}),
+  };
+}
+
+function preprocessAuthorGraph(rawGraph: unknown): unknown {
+  if (!rawGraph || typeof rawGraph !== 'object' || Array.isArray(rawGraph)) return rawGraph;
+  const rec = rawGraph as Record<string, unknown>;
+  return {
+    ...rec,
+    ...(Array.isArray(rec.nodes) ? { nodes: rec.nodes.map(preprocessAuthorNode) } : {}),
+    ...(Array.isArray(rec.edges) ? { edges: rec.edges.map(preprocessAuthorEdge) } : {}),
+  };
+}
+
 function preprocessAuthorOperation(rawOp: unknown): unknown {
   if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) return rawOp;
   const rec = rawOp as Record<string, unknown>;
   const op = rec.op;
-  if (op === 'add_node' && !rec.node && typeof rec.id === 'string') {
-    const { op: _op, ...rest } = rec;
-    return { op: 'add_node', node: rest };
+  if (op === 'replace_graph' && rec.graph) {
+    return { ...rec, graph: preprocessAuthorGraph(rec.graph) };
+  }
+  if (op === 'add_node') {
+    if (rec.node) {
+      return { ...rec, node: preprocessAuthorNode(rec.node) };
+    }
+    if (typeof rec.id === 'string' || typeof rec.nodeId === 'string') {
+      const { op: _op, ...rest } = rec;
+      return { op: 'add_node', node: preprocessAuthorNode(rest) };
+    }
   }
   if (op === 'update_node') {
     const nodeObj = rec.node && typeof rec.node === 'object' && !Array.isArray(rec.node)
@@ -260,17 +330,24 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
   if (op === 'delete_node' && !rec.nodeId && typeof rec.id === 'string') {
     return { op: 'delete_node', nodeId: rec.id };
   }
-  if (op === 'connect_nodes' && !rec.edge && typeof rec.source === 'string' && typeof rec.target === 'string') {
-    const edge: Record<string, unknown> = {
-      source: rec.source,
-      target: rec.target,
-      ...(typeof rec.id === 'string' ? { id: rec.id } : {}),
-      ...(typeof rec.edgeId === 'string' ? { id: rec.edgeId } : {}),
-      ...(typeof rec.sourceHandle === 'string' ? { sourceHandle: rec.sourceHandle } : {}),
-      ...(typeof rec.targetHandle === 'string' ? { targetHandle: rec.targetHandle } : {}),
-      ...(typeof rec.label === 'string' ? { label: rec.label } : {}),
-    };
-    return { op: 'connect_nodes', edge };
+  if (op === 'connect_nodes') {
+    if (rec.edge) {
+      return { ...rec, edge: preprocessAuthorEdge(rec.edge) };
+    }
+    const source = [rec.source, rec.from, rec.fromNodeId].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+    const target = [rec.target, rec.to, rec.toNodeId].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+    if (source && target) {
+      const edge: Record<string, unknown> = {
+        source,
+        target,
+        ...(typeof rec.id === 'string' ? { id: rec.id } : {}),
+        ...(typeof rec.edgeId === 'string' ? { id: rec.edgeId } : {}),
+        ...(typeof rec.sourceHandle === 'string' ? { sourceHandle: rec.sourceHandle } : typeof rec.fromHandle === 'string' ? { sourceHandle: rec.fromHandle } : {}),
+        ...(typeof rec.targetHandle === 'string' ? { targetHandle: rec.targetHandle } : typeof rec.toHandle === 'string' ? { targetHandle: rec.toHandle } : {}),
+        ...(typeof rec.label === 'string' ? { label: rec.label } : {}),
+      };
+      return { op: 'connect_nodes', edge };
+    }
   }
   return rawOp;
 }
@@ -278,10 +355,10 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
 function preprocessAuthorRequestBody(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
   const rec = raw as Record<string, unknown>;
-  if (!Array.isArray(rec.operations)) return raw;
   return {
     ...rec,
-    operations: rec.operations.map(preprocessAuthorOperation),
+    ...(rec.graph !== undefined ? { graph: preprocessAuthorGraph(rec.graph) } : {}),
+    ...(Array.isArray(rec.operations) ? { operations: rec.operations.map(preprocessAuthorOperation) } : {}),
   };
 }
 
@@ -299,6 +376,51 @@ const FIRST_LAST_FRAME_MODES = new Set([
  * - Normalizes legacy image mode `image-edit` -> canonical `image-to-image` on image nodes.
  * - Normalizes legacy edge target handle `end_frame` -> canonical `last_frame` on `first-last-frame` video nodes.
  */
+function assignDefaultDagPositions<
+  N extends { id: string; position?: { x: number; y: number } },
+  E extends { source: string; target: string },
+>(nodes: N[], edges: E[]): N[] {
+  if (!nodes.some(n => !n.position)) return nodes;
+  const idSet = new Set(nodes.map(n => n.id));
+  const parents = new Map<string, string[]>();
+  for (const n of nodes) parents.set(n.id, []);
+  for (const e of edges) {
+    if (idSet.has(e.source) && idSet.has(e.target) && e.source !== e.target) {
+      parents.get(e.target)!.push(e.source);
+    }
+  }
+  const depthMemo = new Map<string, number>();
+  const visiting = new Set<string>();
+  const depthOf = (id: string): number => {
+    const cached = depthMemo.get(id);
+    if (cached !== undefined) return cached;
+    if (visiting.has(id)) return 0;
+    visiting.add(id);
+    let maxParent = -1;
+    for (const p of parents.get(id) ?? []) {
+      maxParent = Math.max(maxParent, depthOf(p));
+    }
+    visiting.delete(id);
+    const d = maxParent + 1;
+    depthMemo.set(id, d);
+    return d;
+  };
+  const colRows = new Map<number, number>();
+  return nodes.map(n => {
+    if (n.position) return n;
+    const col = depthOf(n.id);
+    const row = colRows.get(col) ?? 0;
+    colRows.set(col, row + 1);
+    return {
+      ...n,
+      position: {
+        x: 120 + col * 440,
+        y: 120 + row * 380,
+      },
+    };
+  });
+}
+
 function normalizeAuthorGraph(graph: TvCanvasGraphDocument): TvCanvasGraphDocument {
   const firstLastFrameVideoIds = new Set<string>();
   const nodes = graph.nodes.map(node => {
@@ -953,22 +1075,20 @@ export function internalSuperAgentRoutes(
           ? { ...current.node_positions }
           : {};
 
+      const preservedCanvasName =
+        typeof current.graph?.name === 'string' && current.graph.name.trim()
+          ? current.graph.name.trim()
+          : 'Canvas 1';
+
       let nextGraph: TvCanvasGraphDocument = input.graph
         ? {
+            name: preservedCanvasName,
             ...(current.graph?.aspectRatio && !input.graph.aspectRatio ? { aspectRatio: current.graph.aspectRatio } : {}),
             ...input.graph,
-            nodes: input.graph.nodes.map((n, idx) => {
-              const labeled = ensureNodeLabel(n);
-              return labeled.position
-                ? labeled
-                : {
-                    ...labeled,
-                    position: {
-                      x: 120 + (idx % 4) * 420,
-                      y: 120 + Math.floor(idx / 4) * 320,
-                    },
-                  };
-            }),
+            nodes: assignDefaultDagPositions(
+              input.graph.nodes.map(n => ensureNodeLabel(n)),
+              input.graph.edges,
+            ),
             edges: [...input.graph.edges],
           }
         : {
@@ -986,23 +1106,20 @@ export function internalSuperAgentRoutes(
 
       for (const op of input.operations ?? []) {
         switch (op.op) {
-          case 'replace_graph':
+          case 'replace_graph': {
             if (!op.graph) return { status: 400 as const, body: { error: 'INVALID_GRAPH' } };
+            const prevName =
+              typeof nextGraph.name === 'string' && nextGraph.name.trim()
+                ? nextGraph.name.trim()
+                : preservedCanvasName;
             nextGraph = {
+              name: prevName,
               ...(nextGraph.aspectRatio && !op.graph.aspectRatio ? { aspectRatio: nextGraph.aspectRatio } : {}),
               ...op.graph,
-              nodes: op.graph.nodes.map((n, idx) => {
-                const labeled = ensureNodeLabel(n);
-                return labeled.position
-                  ? labeled
-                  : {
-                      ...labeled,
-                      position: {
-                        x: 120 + (idx % 4) * 420,
-                        y: 120 + Math.floor(idx / 4) * 320,
-                      },
-                    };
-              }),
+              nodes: assignDefaultDagPositions(
+                op.graph.nodes.map(n => ensureNodeLabel(n)),
+                op.graph.edges,
+              ),
               edges: [...op.graph.edges],
             };
             for (const k of Object.keys(nextPositions)) delete nextPositions[k];
@@ -1010,6 +1127,7 @@ export function internalSuperAgentRoutes(
               if (n.position) nextPositions[n.id] = { x: n.position.x, y: n.position.y };
             }
             break;
+          }
           case 'add_node': {
             if (!op.node) {
               return {
