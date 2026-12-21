@@ -436,42 +436,6 @@
   white-space: nowrap;
 }
 
-.om-app-sidebar-item[data-modality] .om-app-sidebar-item-label {
-  flex: none;
-}
-
-.om-app-sidebar-model-slot {
-  container: model-slot / inline-size;
-  flex: 1;
-  display: flex;
-  justify-content: flex-end;
-}
-
-.om-app-sidebar-item .om-badge.om-app-sidebar-model {
-  flex: none;
-  height: var(--motion-space-20);
-  padding-inline: var(--motion-space-6) var(--motion-space-8);
-  border: 0;
-  color: var(--motion-warning);
-  background: var(--motion-warning-soft);
-  font-weight: var(--motion-weight-medium);
-  line-height: 1;
-}
-
-/* Long translations take priority over the decorative mark. */
-@container model-slot (max-width: 112px) {
-  .om-app-sidebar-item .om-badge.om-app-sidebar-model {
-    padding-inline: var(--motion-space-4);
-    font-size: var(--motion-text-step-10);
-  }
-}
-
-@container model-slot (max-width: 100px) {
-  .om-app-sidebar-model svg {
-    display: none;
-  }
-}
-
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-external {
   text-decoration: none;
   border: 1px solid transparent;
@@ -552,6 +516,15 @@
 .om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-tasks {
   gap: var(--workspace-sidebar-item-gap);
   padding-top: calc(var(--motion-space-2) / 2);
+}
+
+/* Sidebar monetization safe-zone pinned above the account footer */
+.om-app-sidebar-upgrade {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--motion-space-8) var(--motion-space-8) var(--motion-space-4);
+  background: var(--design-shell);
 }
 
 /* Sidebar account and utility rows */

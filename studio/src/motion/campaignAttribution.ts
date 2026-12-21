@@ -4,6 +4,7 @@ import { appendLandingAttribution } from '../../../tracking/browser-attribution'
 import { useCallback, useEffect, useState } from 'react';
 import { attributedEntryId, buildPlacementId, currentProductId, type MonetizationModality } from '../../../shared/product-identity';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
+import { pricingLocalePrefix } from '../../../shared/pricing-locales';
 import { isDesktopApp } from '../utils/platformHost';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { getHostedSubscriptionAccount, type HostedSubscriptionAccount } from './accountOffer';
@@ -191,6 +192,8 @@ export type ExploreCampaign = ReturnType<typeof useExploreCampaign>;
 export const shouldShowBlackFridayBanner = () => blackFridayActive() && !bannerDismissedToday();
 
 /** Where the click happened: top banner, header Pricing, or a monetization gate/touchpoint. */
+export const studioFreeGateSource = 'opengame_studio_free_gate';
+
 export type CampaignEntrySource =
   | 'openmotion_onetap'
   | 'openmotion_bf_banner'
@@ -203,7 +206,7 @@ export type CampaignEntrySource =
   | 'opengame_balance_gate'
   | 'opengame_concurrency_gate'
   | 'opengame_resolution_gate'
-  | 'opengame_studio_free_gate'
+  | typeof studioFreeGateSource
   | 'opengame_agent_upgrade'
   | 'opengame_agent_tier_upgrade'
   | 'opengame_agent_billing_attention'
@@ -243,14 +246,16 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
 /** Every Pricing link source, for checks that must cover each campaign and upgrade entry. */
 export const CAMPAIGN_ENTRY_SOURCES = Object.keys(entrySourceHookId) as CampaignEntrySource[];
 
+export const CAMPAIGN_MODAL_STUDIO = 'super_agent';
+
 const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   openmotion_onetap: 'header',
   openmotion_bf_banner: 'header',
-  openmotion_yearend_modal: 'explore',
+  openmotion_yearend_modal: CAMPAIGN_MODAL_STUDIO,
   openmotion_header_pricing: 'header',
   opengame_onetap: 'header',
   opengame_bf_banner: 'header',
-  opengame_yearend_modal: 'explore',
+  opengame_yearend_modal: CAMPAIGN_MODAL_STUDIO,
   opengame_header_pricing: 'header',
   opengame_balance_gate: 'unknown',
   opengame_concurrency_gate: 'unknown',
@@ -284,7 +289,7 @@ export type CampaignPricingContext = {
 };
 
 function pricingTargetPath(locale: string | undefined) {
-  return (locale ?? '').startsWith('zh') ? '/zh/pricing' : '/pricing';
+  return `${pricingLocalePrefix(locale)}/pricing`;
 }
 
 /**

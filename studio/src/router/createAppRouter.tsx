@@ -4,6 +4,7 @@ import {
   useLocation,
   useNavigationType,
   RouterProvider,
+  replace,
   createBrowserRouter,
   createMemoryRouter,
   type RouteObject,
@@ -16,7 +17,7 @@ import { LOCALIZED_MODEL_HUB_SLUGS, MODEL_HUB_LOCALES, localizedModelHubPath } f
 import { LocalizedModelHubRoute } from './LocalizedModelHubRoute';
 import { LegacyQueryRedirect } from './LegacyQueryRedirect';
 import { getRouteDefinition, type WorkspaceRouteId } from './routeRegistry';
-import { isSpaRoutePath } from '../../../shared/spa-routes';
+import { isSpaRoutePath, openTemplateTarget } from '../../../shared/spa-routes';
 
 // Only the SPA routes move under the merged-site page prefix; public-site pages such as /pricing stay at the root.
 registerStudioRoutes(isSpaRoutePath);
@@ -56,6 +57,25 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
       element: gameShellEnabled() ? <GameShellBoundary>{shellElement}</GameShellBoundary> : shellElement,
       children: [
         { index: true, handle: handleFor('agent'), element: <LegacyQueryRedirect /> },
+        {
+          ...leaf('open', 'not-found'),
+          caseSensitive: true,
+          async loader({ request }) {
+            const target = openTemplateTarget(new URL(request.url).search);
+            if (!target) return replace('/404');
+            try {
+              const { motionApi } = await import('../motion/useWorkspace');
+              const detail = await motionApi<{ id: string }>(target.detail, {
+                signal: request.signal,
+                suppressAuthRecovery: true,
+              });
+              if (detail.id === target.slug) return replace(target.href);
+            } catch (error) {
+              if (request.signal.aborted) throw error;
+            }
+            return replace('/404');
+          },
+        },
         leaf('explore', 'explore'),
         leaf('explore/:community', 'explore'),
         leaf('agent', 'agent'),

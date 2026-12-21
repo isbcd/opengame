@@ -1,5 +1,5 @@
 import * as legacyDesktop from './legacyDesktopHost';
-import { SUPER_AGENT_API } from '../../../shared/super-agent';
+import { SUPER_AGENT_API } from '../../../shared/super-agent-shell';
 export { getDesktopBridge, inferNavigatorDesktopPlatform, resolveInitialDesktopChrome } from './legacyDesktopHost';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { setObservabilityContext } from '@openmotion/observability/browser';

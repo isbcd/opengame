@@ -398,7 +398,52 @@ describe('@openmotion/observability/browser', () => {
     expect(sdk.flush).toHaveBeenCalledWith(500);
   });
 
-  it('captures first-party HTTP 4xx/5xx and CDN/same-origin resource errors while skipping storage redirects and previewOrigin', async () => {
+  it('groups initial bundles by clean URL and limits failures to three per page before the Lens quota', () => {
+    const { sdk, getOptions } = createFakeSdk();
+    const shell = document.createElement('div');
+    shell.innerHTML = `
+      <script src="/editor-assets/boot.js"></script>
+      <link rel="modulepreload" href="/editor-assets/main.js">
+      <link rel="preload" as="style" href="/editor-assets/main.css">
+      <link rel="preload" as="style" href="/editor-assets/page.css">
+      <link rel="prefetch" href="/editor-assets/next.js">
+    `;
+    document.body.append(shell);
+    try {
+      initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 0 } });
+      const send = getOptions()!.beforeSend as (event: Record<string, unknown>) => Record<string, unknown> | null;
+      const resource = (tag: string, url: string, status?: string) => send({
+        exception: { values: [{ type: 'ResourceLoadError' }] },
+        tags: { error_source: 'resource_load', resource_tag: tag, http_status: status },
+        extra: { url },
+      });
+      shell.insertAdjacentHTML('beforeend', '<link rel="preload" as="style" href="/editor-assets/later.css">');
+      for (const path of ['next.js', 'later.css', 'genre-casual.webp', 'codex-mark.svg']) {
+        expect(resource('link', '/editor-assets/' + path)).toBeNull();
+      }
+      expect(resource('img', '/design-system/providers/logo.svg')).toBeNull();
+      expect(resource('img', '/editor-assets/boot.js')).toBeNull();
+      expect(resource('script', 'https://external.example/editor-assets/boot.js')).toBeNull();
+      expect(resource('script', '/editor-assets/main.css')).toBeNull();
+      const main = location.origin + '/editor-assets/main.js';
+      expect(resource('link', main + '?v=1#part', '503')).toMatchObject({
+        fingerprint: ['studio-bundle', main],
+        exception: { values: [{ type: 'StudioBundleLoadError' }] },
+        tags: { resource_url: main, http_status: '503' },
+        extra: { url: main },
+      });
+      for (let i = 0; i < 55; i++) expect(resource('script', main + '?v=' + i)).toBeNull();
+      expect(resource('script', '/editor-assets/boot.js')).not.toBeNull();
+      expect(resource('link', '/editor-assets/main.css')).not.toBeNull();
+      expect(resource('link', '/editor-assets/page.css')).toBeNull();
+      expect(send({ tags: { error_source: 'http_client', http_status: '502' } })).not.toBeNull();
+      expect(send({ message: 'ordinary exception' })).not.toBeNull();
+    } finally {
+      shell.remove();
+    }
+  });
+
+  it('captures first-party HTTP 4xx/5xx and Studio bundles while skipping storage redirects and previewOrigin', async () => {
     const happyDomCtrl = (globalThis as unknown as { happyDOM?: { setURL: (url: string) => void } }).happyDOM;
     const prevHref = window.location.href;
     happyDomCtrl?.setURL('https://app.open-design.ai/studio');
@@ -503,14 +548,14 @@ describe('@openmotion/observability/browser', () => {
       await window.fetch('https://preview.openmotion.example.com/api/render');
       await window.fetch('/t/events');
 
-      // 2. Resource error capture (first-party CDN + same-origin script captured; skips preview, storage redirect, 3rd-party)
+      // 2. Only Studio bundle URLs should reach the SDK.
       const cdnImg = document.createElement('img');
       cdnImg.setAttribute('src', 'https://r.open-design.ai/opengame/covers/demo.webp?token=secret123');
       dispatchResourceError(cdnImg);
 
       const appScript = document.createElement('script');
       appScript.type = 'application/json';
-      appScript.setAttribute('src', '/assets/index-abc123.js');
+      appScript.setAttribute('src', '/editor-assets/index-abc123.js');
       dispatchResourceError(appScript);
 
       const previewImg = document.createElement('img');
@@ -549,17 +594,8 @@ describe('@openmotion/observability/browser', () => {
       });
 
       const resourceCaptures = captured.filter((c) => c.tags.error_source === 'resource_load');
-      expect(resourceCaptures).toHaveLength(2);
+      expect(resourceCaptures).toHaveLength(1);
       expect(resourceCaptures[0]).toMatchObject({
-        level: 'warning',
-        tags: {
-          error_source: 'resource_load',
-          resource_tag: 'img',
-        },
-      });
-      expect(String(resourceCaptures[0]?.extras.url)).toContain('https://r.open-design.ai/opengame/covers/demo.webp');
-      expect(String(resourceCaptures[0]?.extras.url)).not.toContain('secret123');
-      expect(resourceCaptures[1]).toMatchObject({
         level: 'error',
         tags: {
           error_source: 'resource_load',

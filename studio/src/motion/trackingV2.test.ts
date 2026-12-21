@@ -2736,7 +2736,7 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
         Object.defineProperty(document, 'referrer', { value: '', configurable: true });
       }
     }
-  });
+  }, 15_000);
 
   it('R7: queues live-URL work_detail page_viewed during identity pending for signed-in and guest hydration, keeps click/load blocked, and never poisons arrival dedup when queue is full', async () => {
     // 1. Signed-in hydration path

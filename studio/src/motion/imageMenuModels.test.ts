@@ -117,3 +117,41 @@ describe('imageMenuModels server display_name precedence', () => {
     expect(openDesignImageModelTier(renamedSeedream55)).toBe('pro');
   });
 });
+
+it('resolves guest account shortcuts to the same preview without aliasing Seedream variants', async () => {
+  const { guestMediaCatalog } = await import('./guestMediaCatalog');
+  const { creationModels } = await import('./creationModels');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const scene = mediaEditorDestination('text-to-image');
+  const pick = (id: string) => creationModels(guestMediaCatalog, 'image', id, scene);
+  const flash = pick('account:seedream-5.0-flash');
+  expect(flash.preferred?.id).toBe('opendesign:seedream-5.0-flash');
+  expect(flash.selected).toBeUndefined();
+  expect(pick('account:seedream-5.0').preferred).toBeUndefined();
+  expect(pick('other:seedream-5.0-flash').preferred).toBeUndefined();
+});
+
+it('keeps an exact guest shortcut after hosted sign-in only for an available live model', async () => {
+  const { guestMediaCatalog } = await import('./guestMediaCatalog');
+  const { creationModels } = await import('./creationModels');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const scene = mediaEditorDestination('text-to-image');
+  const modelId = 'seedream-5.0-flash';
+  const preview = guestMediaCatalog.models.find(model => model.id === 'opendesign:' + modelId)!;
+  const live: Model = { ...preview, source: 'live' };
+  const provider: ProviderState = {
+    id: 'opendesign', label: 'OpenDesign', available: false, credentialSource: 'environment', mediaEntitlement: 'not-included',
+  };
+  const grant = {
+    enabled: true, status: 'active' as const, balanceUsd: '0.10', expiresAt: null, defaultImageModelId: 'flash',
+    models: [{ modelId, requestKind: 'image_generations' as const, publicModelId: 'flash' }],
+  };
+  const catalog = { ...guestMediaCatalog, models: [live], status: { ...guestMediaCatalog.status, providers: [provider] } };
+  const link = 'account:' + modelId;
+  const restored = creationModels(catalog, 'image', link, scene, 0, undefined, grant);
+  expect(restored.preferred).toBe(live);
+  expect(restored.selected).toBe(live);
+  expect(creationModels(catalog, 'image', link, scene).selected).toBeUndefined();
+  expect(creationModels(catalog, 'image', 'account:seedream-5.0', scene, 0, undefined, grant).selected).toBeUndefined();
+  expect(creationModels({ ...catalog, models: [preview] }, 'image', link, scene, 0, undefined, grant).selected).toBeUndefined();
+});
