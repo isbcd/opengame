@@ -15,7 +15,7 @@ import { parseConfig } from '../../src/infra/config.ts';
 import { renderPrometheusMetrics, resetMetricsForTests } from '../../src/observability/metrics.ts';
 
 const PUBLIC_ORIGIN = 'https://apps.example.test';
-const INTERNAL_AMR_URL = 'http://amr-api.nexu.svc.cluster.local:18080';
+const INTERNAL_AMR_URL = 'http://amr-api.internal.svc.cluster.local:18080';
 const EMBEDDED_AMR_ORIGIN = 'https://lane-amr-api.example.test';
 const CONSOLE_URL = 'https://lane-console.example.test';
 
