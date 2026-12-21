@@ -88,7 +88,8 @@ test('team readers, frozen members and private owners export without writes', as
     for (const format of CLOUD_EXPORT_FORMATS) {
       const res = await f.get('format=' + format);
       assert.equal(res.status, 200);
-      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal(res.headers.get('cache-control'), 'private, no-store, no-transform');
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
       assert.equal(res.headers.get('x-export-revision'), '1');
       assert.equal(res.headers.get('content-type'), format === 'zip' ? 'application/zip' : 'text/html; charset=utf-8');
       const disposition = res.headers.get('content-disposition')!;
@@ -318,4 +319,41 @@ test('HTML export inlines referenced project data.json for offline live dashboar
   assert.ok(!html.includes('</script>"}'));
   assert.ok(html.includes('\\u003c/script>'));
   assert.ok(!html.includes('unused.json'));
+});
+
+test('HTML export bundles local ES modules referenced via static/dynamic imports and author importmap', async t => {
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: '<!doctype html><html><head><script type="importmap">{"imports":{"three":"./assets/three.module.js"}}</script></head><body><script type="module" src="./assets/app.js"></script></body></html>',
+    },
+    {
+      path: 'assets/app.js',
+      data: 'import { scale } from "./math.js";\nasync function boot(){ const T = await import("./three.module.js"); return [scale, T]; }',
+    },
+    {
+      path: 'assets/math.js',
+      data: 'import { base } from "./sub/const.mjs";\nexport const scale = base * 2;',
+    },
+    {
+      path: 'assets/sub/const.mjs',
+      data: 'export const base = 21; // </script>',
+    },
+    {
+      path: 'assets/three.module.js',
+      data: 'export const REVISION = "160";',
+    },
+  ]);
+  const res = await f.get('format=html');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'private, no-store, no-transform');
+  const html = await res.text();
+  assert.ok(html.includes('data-od-inlined-module-map="1"'));
+  assert.ok(html.includes('@od-local/assets/math.js'));
+  assert.ok(html.includes('@od-local/assets/three.module.js'));
+  assert.ok(html.includes('@od-local/assets/sub/const.mjs'));
+  assert.ok(html.includes('"three":"@od-local/assets/three.module.js"'));
+  assert.ok(!html.includes('// </script>'));
+  assert.ok(html.includes('\\u003c/script>'));
+  assert.ok(html.indexOf('data-od-inlined-module-map="1"') < html.indexOf('data-inlined="./assets/app.js"'));
 });

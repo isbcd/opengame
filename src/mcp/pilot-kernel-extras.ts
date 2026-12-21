@@ -91,7 +91,7 @@ function resolveCoverPreviewUrl(gameId: string, cover: unknown): string | undefi
 
 function normalizeGameAssetPath(rawPath: unknown): string {
   if (typeof rawPath !== 'string' || !rawPath.trim()) {
-    throw new ToolInputError('Pass a game-relative asset path under assets/ (e.g. "assets/hero.png").', 'params', 'invalid_format');
+    throw new ToolInputError('Pass a project-relative asset path under assets/ (e.g. "assets/hero.png").', 'params', 'invalid_format');
   }
   const trimmed = rawPath.trim().replace(/\\/g, '/');
   const clean = trimmed.startsWith('./') ? trimmed.slice(2) : trimmed;
@@ -101,7 +101,7 @@ function normalizeGameAssetPath(rawPath: unknown): string {
     || !SAFE_GAME_ASSET_PATH_RE.test(clean)
   ) {
     throw new ToolInputError(
-      `Invalid game asset path "${rawPath}". Use a relative path under assets/ without "..".`,
+      `Invalid asset path "${rawPath}". Use a relative ASCII path under assets/ without "..".`,
       'params',
       'invalid_format',
     );

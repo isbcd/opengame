@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CloudProjectContext } from '../../collab/cloud-project';
 import type { DesignManifestFile } from '../../providers/design-cloud-client';
 import { collectPreviewAssetPaths, rewriteInlinedCssAssetRefs } from '../file-viewer-preview-assets';
+import { collectLocalModulePaths } from './preview-stylesheets';
 
 // Never use the original Content-Type for a same-origin blob. In particular, an
 // SVG opened in a separate tab must not execute as a document in the app origin.
@@ -113,6 +114,12 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
         // Keep local scripts as text for sandboxed srcdoc inlining — never create a same-origin executable blob URL.
         const text = await (await read(name)).text();
         if (!signal.aborted) jsByPath.set(name, text);
+        for (const dep of collectLocalModulePaths(text, name, paths)) {
+          if (paths.has(dep) && !seen.has(dep)) {
+            seen.add(dep);
+            queue.push(dep);
+          }
+        }
       } else if (Object.hasOwn(textDataTypes, ext)) {
         const declaredSize = sizes.get(name);
         if (typeof declaredSize === 'number' && declaredSize > MAX_INLINE_TEXT_DATA_BYTES) return;

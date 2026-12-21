@@ -13203,6 +13203,8 @@ export class SuperAgentConversations {
       this.storeTurnUsageDelta(active, resolvedTurnUsage);
     }
     active.chat.turnActivity = undefined;
+    let unsettledPilotWriteTool = false;
+    const isPilotRuntime = active.runtimeId === PILOT_RUNTIME_ID;
     for (const msg of active.chat.messages) {
       if (msg.status === 'streaming') {
         msg.status = 'completed';
@@ -13214,12 +13216,30 @@ export class SuperAgentConversations {
         msg.text = this.sanitizeAssistantTextForChat(active.chat, msg.text).slice(0, 100_000);
       }
       if (msg.role === 'tool' && msg.toolEvent?.status === 'running') {
+        // On Cloud Pilot, a tool card still `running` at turn end never received a settled `tool.finished`
+        // event (e.g. model output truncated mid-`write`); never report an unexecuted call as `completed`.
+        const nextStatus = error || isPilotRuntime ? 'failed' : 'completed';
+        if (isPilotRuntime && (msg.toolEvent.tool === 'write' || msg.toolEvent.tool === 'edit')) {
+          unsettledPilotWriteTool = true;
+        }
         msg.toolEvent = {
           ...msg.toolEvent,
-          status: error ? 'failed' : 'completed',
+          status: nextStatus,
           finishedAt,
           durationMs: Math.max(0, finishedAt - msg.toolEvent.startedAt),
         };
+      }
+    }
+    if (!active.deleted && !error && state === 'idle' && unsettledPilotWriteTool) {
+      const lastMsg = active.chat.messages.at(-1);
+      if (lastMsg?.role === 'tool' && lastMsg.toolEvent?.status === 'failed') {
+        active.chat.messages.push({
+          id: randomUUID(),
+          role: 'assistant',
+          text: 'The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.',
+          createdAt: finishedAt,
+          status: 'completed',
+        });
       }
     }
     if (!active.deleted) {

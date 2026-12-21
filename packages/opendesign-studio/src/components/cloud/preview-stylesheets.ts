@@ -4,6 +4,105 @@ import { resolveRelativeAssetPath, rootRelativeProjectAssetPath } from '../file-
 import type { PreviewDataFile } from './usePreviewAssets';
 
 export const STATIC_PREVIEW_STYLE_ATTR = 'data-od-preview-static';
+const LOCAL_MODULE_SPECIFIER_PREFIX = '@od-local/';
+const LOCAL_MODULE_IMPORT_RE =
+  /\/\/[^\n]*|\/\*[\s\S]*?\*\/|(\bfrom\s*)(['"])((?:\.\.?\/|\/)[^'"\r\n]+\.m?js(?:[?#][^'"\r\n]*)?)\2|(\bimport\s*\(\s*)(['"])((?:\.\.?\/|\/)[^'"\r\n]+\.m?js(?:[?#][^'"\r\n]*)?)\5|(\bimport\s*)(['"])((?:\.\.?\/|\/)[^'"\r\n]+\.m?js(?:[?#][^'"\r\n]*)?)\8/g;
+
+function resolveLocalModulePath(
+  owner: string,
+  specifier: string,
+  paths: ReadonlySet<string>,
+): string | undefined {
+  const clean = specifier.trim().split(/[?#]/, 1)[0] ?? '';
+  if (!clean || !/\.(?:m?js)$/i.test(clean)) return undefined;
+  const resolved = rootRelativeProjectAssetPath(clean, paths) ?? resolveRelativeAssetPath(owner, clean);
+  return resolved && paths.has(resolved) ? resolved : undefined;
+}
+
+/** Collect project-local `.js`/`.mjs` module paths referenced by relative static or dynamic imports. */
+export function collectLocalModulePaths(
+  code: string,
+  owner: string,
+  paths: ReadonlySet<string>,
+): string[] {
+  if (!paths.size || !/\b(?:import|from)\b/.test(code)) return [];
+  const deps = new Set<string>();
+  LOCAL_MODULE_IMPORT_RE.lastIndex = 0;
+  for (let m; (m = LOCAL_MODULE_IMPORT_RE.exec(code)); ) {
+    const spec = m[3] ?? m[6] ?? m[9];
+    if (!spec) continue;
+    const resolved = resolveLocalModulePath(owner, spec, paths);
+    if (resolved) deps.add(resolved);
+  }
+  return [...deps];
+}
+
+/** Rewrite relative project `.js`/`.mjs` module imports to canonical `@od-local/<path>` specifiers. */
+export function rewriteLocalModuleSpecifiers(
+  code: string,
+  owner: string,
+  paths: ReadonlySet<string>,
+): { code: string; deps: string[] } {
+  if (!paths.size || !/\b(?:import|from)\b/.test(code)) return { code, deps: [] };
+  const deps = new Set<string>();
+  LOCAL_MODULE_IMPORT_RE.lastIndex = 0;
+  const rewritten = code.replace(
+    LOCAL_MODULE_IMPORT_RE,
+    (full, fromPfx, fromQ, fromSpec, dynPfx, dynQ, dynSpec, barePfx, bareQ, bareSpec) => {
+      const pfx = fromPfx ?? dynPfx ?? barePfx;
+      const q = fromQ ?? dynQ ?? bareQ;
+      const spec = fromSpec ?? dynSpec ?? bareSpec;
+      if (!spec) return full;
+      const resolved = resolveLocalModulePath(owner, spec, paths);
+      if (!resolved) return full;
+      deps.add(resolved);
+      return `${pfx}${q}${LOCAL_MODULE_SPECIFIER_PREFIX}${resolved}${q}`;
+    },
+  );
+  return { code: rewritten, deps: [...deps] };
+}
+
+/** Collect local `.js`/`.mjs` files referenced from inline `<script type="module">` or `<script type="importmap">`. */
+export function collectInlineModulePaths(
+  markup: string,
+  owner: string,
+  paths: ReadonlySet<string>,
+): string[] {
+  if (!paths.size || !/<script\b/i.test(markup)) return [];
+  const found = new Set<string>();
+  const nodes: DefaultTreeAdapterMap['node'][] = [parse(markup, { sourceCodeLocationInfo: true })];
+  while (nodes.length) {
+    const node = nodes.pop()!;
+    if ('childNodes' in node) {
+      for (const child of node.childNodes) nodes.push(child);
+    }
+    if (!('tagName' in node) || node.tagName !== 'script') continue;
+    const attrs = new Map(node.attrs.map(attr => [attr.name.toLowerCase(), attr.value]));
+    if (attrs.has('src')) continue;
+    const type = attrs.get('type')?.trim().toLowerCase();
+    const text = node.childNodes
+      .map(child => ('value' in child ? child.value : ''))
+      .join('');
+    if (!text.trim()) continue;
+    if (type === 'module') {
+      for (const dep of collectLocalModulePaths(text, owner, paths)) found.add(dep);
+    } else if (type === 'importmap') {
+      try {
+        const parsed = JSON.parse(text) as { imports?: Record<string, unknown> };
+        if (parsed && typeof parsed.imports === 'object' && parsed.imports) {
+          for (const target of Object.values(parsed.imports)) {
+            if (typeof target !== 'string') continue;
+            const resolved = resolveLocalModulePath(owner, target, paths);
+            if (resolved) found.add(resolved);
+          }
+        }
+      } catch {
+        // Ignore malformed author importmap JSON.
+      }
+    }
+  }
+  return [...found];
+}
 
 // CloudPreview keeps the iframe scriptless (`sandbox="allow-same-origin"` without
 // `allow-scripts`) so the host can inspect the DOM without XSS risk. Templates
@@ -184,11 +283,153 @@ function buildInlinedDataFetchShimScript(
   return `<script data-od-preview-data-shim="1">(function(){var cfg=${safePayload};var map=Object.create(null);for(var k in cfg.entries){if(Object.prototype.hasOwnProperty.call(cfg.entries,k))map[k]=cfg.entries[k];}function norm(raw){if(typeof raw!=='string')return null;var s=raw.trim();if(!s)return null;if(/^(?:data:|blob:|javascript:|mailto:|#)/i.test(s))return null;if(/^[a-z][a-z0-9+.-]*:/i.test(s)){try{var u=new URL(s);if(u.protocol==='http:'||u.protocol==='https:')return null;s=u.pathname;}catch(e){return null;}}var p=s.split(/[?#]/,1)[0];try{p=decodeURIComponent(p);}catch(e){}p=p.replace(/\\\\/g,'/');var rooted=p.charAt(0)==='/';var parts=(rooted?p.slice(1):(cfg.baseDir+p)).split('/');var out=[];for(var i=0;i<parts.length;i++){var seg=parts[i];if(!seg||seg==='.')continue;if(seg==='..'){if(!out.length)return null;out.pop();}else out.push(seg);}var key=out.join('/');return map[key]?key:null;}var origFetch=typeof window.fetch==='function'?window.fetch.bind(window):null;if(origFetch){window.fetch=function(input,init){var url=typeof input==='string'?input:(input&&typeof input.url==='string'?input.url:(input&&typeof input.href==='string'?input.href:''));var hit=norm(url);if(hit){var rec=map[hit];return Promise.resolve(new Response(rec.t,{status:200,statusText:'OK',headers:{'Content-Type':rec.c}}));}return origFetch(input,init);};}if(typeof XMLHttpRequest==='function'){var X=XMLHttpRequest.prototype;var oOpen=X.open;var oSend=X.send;X.open=function(m,u){this.__odHit=norm(typeof u==='string'?u:String(u||''));return oOpen.apply(this,arguments);};X.send=function(){if(this.__odHit){var rec=map[this.__odHit];var self=this;var deliver=function(){try{Object.defineProperty(self,'readyState',{configurable:true,value:4});Object.defineProperty(self,'status',{configurable:true,value:200});Object.defineProperty(self,'statusText',{configurable:true,value:'OK'});Object.defineProperty(self,'responseText',{configurable:true,value:rec.t});Object.defineProperty(self,'response',{configurable:true,value:self.responseType==='json'?JSON.parse(rec.t):rec.t});}catch(e){}if(typeof self.onreadystatechange==='function')self.onreadystatechange();if(typeof self.onload==='function')self.onload();self.dispatchEvent(new Event('load'));self.dispatchEvent(new Event('loadend'));};Promise.resolve().then(deliver);return;}return oSend.apply(this,arguments);};}})();</script>`;
 }
 
+function buildInlinedModuleMap(
+  html: string,
+  jsByPath: ReadonlyMap<string, string>,
+  entryPath: string,
+  manifestPaths?: ReadonlySet<string>,
+): { html: string; bootstrapScript: string } {
+  if (!jsByPath.size || !/<script\b/i.test(html)) return { html, bootstrapScript: '' };
+  const paths = manifestPaths ?? new Set(jsByPath.keys());
+  const edits: Array<{ start: number; end: number; replacement: string }> = [];
+  const needed = new Set<string>();
+  const importAliases: Record<string, string> = {};
+  const externalImports: Record<string, string> = {};
+  let hasRewrittenImportMap = false;
+
+  const nodes: DefaultTreeAdapterMap['node'][] = [parse(html, { sourceCodeLocationInfo: true })];
+  while (nodes.length) {
+    const node = nodes.pop()!;
+    if ('childNodes' in node) {
+      for (const child of node.childNodes) nodes.push(child);
+    }
+    if (!('tagName' in node) || node.tagName !== 'script' || !node.sourceCodeLocation) continue;
+    const attrs = new Map(node.attrs.map(attr => [attr.name.toLowerCase(), attr.value]));
+    if (attrs.has('src')) continue;
+    const type = attrs.get('type')?.trim().toLowerCase();
+    const { startTag, endTag, startOffset, endOffset } = node.sourceCodeLocation;
+    if (!startTag || !endTag) continue;
+    const rawBody = html.slice(startTag.endOffset, endTag.startOffset);
+
+    if (type === 'importmap') {
+      try {
+        const parsed = JSON.parse(rawBody) as { imports?: Record<string, unknown> };
+        if (parsed && typeof parsed.imports === 'object' && parsed.imports) {
+          let matchedLocal = false;
+          for (const [spec, target] of Object.entries(parsed.imports)) {
+            if (typeof target !== 'string') continue;
+            const resolved = resolveLocalModulePath(entryPath, target, paths);
+            if (resolved && jsByPath.has(resolved)) {
+              matchedLocal = true;
+              needed.add(resolved);
+              importAliases[spec] = `${LOCAL_MODULE_SPECIFIER_PREFIX}${resolved}`;
+            } else {
+              externalImports[spec] = target;
+            }
+          }
+          if (matchedLocal) {
+            hasRewrittenImportMap = true;
+            edits.push({ start: startOffset, end: endOffset, replacement: '' });
+          }
+        }
+      } catch {
+        // Leave malformed author importmap untouched.
+      }
+      continue;
+    }
+
+    if (type !== 'module') continue;
+    // Inline module scripts authored in the entry HTML need relative imports rewritten against entryPath.
+    // Already-inlined external module scripts (`data-inlined`) were rewritten relative to their own path.
+    if (!attrs.has('data-inlined')) {
+      const { code, deps } = rewriteLocalModuleSpecifiers(rawBody, entryPath, paths);
+      for (const dep of deps) needed.add(dep);
+      if (code !== rawBody) {
+        edits.push({
+          start: startTag.endOffset,
+          end: endTag.startOffset,
+          replacement: code.replace(/<\/script/gi, s => '<\\/' + s.slice(2)),
+        });
+      }
+    } else {
+      for (const m of rawBody.matchAll(/@od-local\/([^'"\s`]+)/g)) {
+        if (m[1] && jsByPath.has(m[1])) needed.add(m[1]);
+      }
+    }
+  }
+
+  // BFS transitive local module dependencies.
+  const queue = [...needed];
+  const bundled: Record<string, string> = {};
+  const visited = new Set<string>();
+  while (queue.length) {
+    const modPath = queue.shift()!;
+    if (visited.has(modPath)) continue;
+    visited.add(modPath);
+    const raw = jsByPath.get(modPath);
+    if (raw === undefined) continue;
+    const { code, deps } = rewriteLocalModuleSpecifiers(raw, modPath, paths);
+    bundled[`${LOCAL_MODULE_SPECIFIER_PREFIX}${modPath}`] = code;
+    for (const dep of deps) {
+      if (!visited.has(dep) && jsByPath.has(dep)) queue.push(dep);
+    }
+  }
+
+  if (!Object.keys(bundled).length && !hasRewrittenImportMap) {
+    return { html, bootstrapScript: '' };
+  }
+
+  let patchedHtml = html;
+  if (edits.length) {
+    edits.sort((a, b) => a.start - b.start);
+    let out = '';
+    let cursor = 0;
+    for (const edit of edits) {
+      if (edit.start < cursor) continue;
+      out += html.slice(cursor, edit.start) + edit.replacement;
+      cursor = edit.end;
+    }
+    patchedHtml = out + html.slice(cursor);
+  }
+
+  const safePayload = JSON.stringify({
+    modules: bundled,
+    aliases: importAliases,
+    passthrough: externalImports,
+  })
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+  const bootstrapScript =
+    `<script data-od-preview-module-map="1">(function(){var cfg=${safePayload};var imp={};for(var p in cfg.passthrough){if(Object.prototype.hasOwnProperty.call(cfg.passthrough,p))imp[p]=cfg.passthrough[p];}for(var k in cfg.modules){if(Object.prototype.hasOwnProperty.call(cfg.modules,k)){imp[k]=URL.createObjectURL(new Blob([cfg.modules[k]],{type:'text/javascript'}));}}for(var a in cfg.aliases){if(Object.prototype.hasOwnProperty.call(cfg.aliases,a)&&imp[cfg.aliases[a]]){imp[a]=imp[cfg.aliases[a]];}}var s=document.createElement('script');s.type='importmap';s.textContent=JSON.stringify({imports:imp});(document.head||document.documentElement).appendChild(s);})();</script>`;
+
+  return { html: patchedHtml, bootstrapScript };
+}
+
+function injectIntoHeadStart(html: string, snippet: string): string {
+  if (!snippet) return html;
+  const headOpen = /<head\b[^>]*>/i.exec(html);
+  if (headOpen && headOpen.index !== undefined) {
+    const idx = headOpen.index + headOpen[0].length;
+    return html.slice(0, idx) + snippet + html.slice(idx);
+  }
+  const firstScript = /<script\b/i.exec(html);
+  if (firstScript && firstScript.index !== undefined) {
+    return html.slice(0, firstScript.index) + snippet + html.slice(firstScript.index);
+  }
+  return snippet + html;
+}
+
 function injectPreviewStyleAndSingleCsp(
   body: string,
   policy: string,
   includeFallbackCss: boolean,
-  options?: { dataFiles?: ReadonlyMap<string, PreviewDataFile>; entryPath?: string },
+  options?: {
+    dataFiles?: ReadonlyMap<string, PreviewDataFile>;
+    jsByPath?: ReadonlyMap<string, string>;
+    paths?: ReadonlySet<string>;
+    entryPath?: string;
+  },
 ): string {
   const sanitized = stripDocumentCspMetas(body);
   let patchedBody = sanitized;
@@ -200,8 +441,19 @@ function injectPreviewStyleAndSingleCsp(
     if (options?.dataFiles?.size) {
       headPrefix = buildInlinedDataFetchShimScript(options.dataFiles, options.entryPath);
     }
-    if (looksLikeFixedDimensionDeck(sanitized)) {
-      patchedBody = injectBeforeClose(sanitized, INTERACTIVE_FIXED_DECK_STAGE_FIT_SCRIPT);
+    if (options?.jsByPath?.size) {
+      const modResult = buildInlinedModuleMap(
+        patchedBody,
+        options.jsByPath,
+        options.entryPath ?? 'index.html',
+        options.paths,
+      );
+      patchedBody = modResult.bootstrapScript
+        ? injectIntoHeadStart(modResult.html, modResult.bootstrapScript)
+        : modResult.html;
+    }
+    if (looksLikeFixedDimensionDeck(patchedBody)) {
+      patchedBody = injectBeforeClose(patchedBody, INTERACTIVE_FIXED_DECK_STAGE_FIT_SCRIPT);
     }
   }
   return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">${headPrefix}${patchedBody}`;
@@ -219,7 +471,12 @@ export function buildStaticPreviewSrcDoc(body: string, policy: string): string {
 export function buildInteractivePreviewSrcDoc(
   body: string,
   policy: string,
-  options?: { dataFiles?: ReadonlyMap<string, PreviewDataFile>; entryPath?: string },
+  options?: {
+    dataFiles?: ReadonlyMap<string, PreviewDataFile>;
+    jsByPath?: ReadonlyMap<string, string>;
+    paths?: ReadonlySet<string>;
+    entryPath?: string;
+  },
 ): string {
   return injectPreviewStyleAndSingleCsp(body, policy, false, options);
 }
@@ -352,7 +609,8 @@ function expandImports(text: string, cssByUrl?: ReadonlyMap<string, string>) {
 export function renderPreviewMarkup(markup: string, sheets: Sheet[],
   assets: { urls: Map<string, string>; cssByUrl: Map<string, string>; jsByPath?: Map<string, string> } | undefined,
   rewrite: (html: string) => string,
-  scripts: readonly ProjectScriptRef[] = []) {
+  scripts: readonly ProjectScriptRef[] = [],
+  paths?: ReadonlySet<string>) {
   type Segment =
     | { kind: 'sheet'; start: number; end: number; sheet: Sheet }
     | { kind: 'script'; start: number; end: number; script: ProjectScriptRef };
@@ -378,8 +636,12 @@ export function renderPreviewMarkup(markup: string, sheets: Sheet[],
       result += sheet.path ? `<style${media}>${safe}</style>` : safe;
     } else {
       const { script } = segment;
-      const source = assets?.jsByPath?.get(script.path);
-      if (source === undefined) continue;
+      const rawSource = assets?.jsByPath?.get(script.path);
+      if (rawSource === undefined) continue;
+      const isModule = script.type?.trim().toLowerCase() === 'module';
+      const source = isModule && paths
+        ? rewriteLocalModuleSpecifiers(rawSource, script.path, paths).code
+        : rawSource;
       const typeAttr = script.type
         ? ` type="${script.type.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`
         : '';

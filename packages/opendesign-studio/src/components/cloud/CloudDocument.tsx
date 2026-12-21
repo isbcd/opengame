@@ -66,6 +66,7 @@ import { CloudVisualEditPanel, type CloudVisualApplyOptions } from './CloudVisua
 import {
   buildInteractivePreviewSrcDoc,
   buildStaticPreviewSrcDoc,
+  collectInlineModulePaths,
   fitFixedDeckStageInDoc,
   projectScripts,
   projectStylesheets,
@@ -1159,6 +1160,10 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     () => (interactivePreview ? projectScripts(markup, path, paths) : []),
     [interactivePreview, markup, path, paths],
   );
+  const inlineModuleAssets = useMemo(
+    () => (interactivePreview ? collectInlineModulePaths(markup, path, paths) : []),
+    [interactivePreview, markup, path, paths],
+  );
   const dataAssets = useMemo(() => {
     if (!interactivePreview) return [];
     const out: string[] = [];
@@ -1174,8 +1179,9 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     ...collectPreviewAssetPaths(markup, path, paths).filter(name => paths.has(name)),
     ...sheets.flatMap(sheet => sheet.path ? [sheet.path] : []),
     ...scripts.map(script => script.path),
+    ...inlineModuleAssets,
     ...dataAssets,
-  ])], [markup, path, paths, sheets, scripts, dataAssets]);
+  ])], [markup, path, paths, sheets, scripts, inlineModuleAssets, dataAssets]);
   const syncMarkupBeforeAssetsCommit = useCallback(() => {
     // Flush any 60fps live edits into previewMarkup in the same batch before srcDoc reloads.
     onSyncPreviewMarkupRef.current();
@@ -1463,8 +1469,8 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
   const body = useMemo(() => renderPreviewMarkup(markup, sheets, loaded, html =>
     rewriteProjectAssetRefsToRawUrls(html, path, effectivePaths,
       name => stagedAssets.get(name)?.dataUrl ?? assetUrl(loaded?.urls.get(name))),
-  scripts),
-  [markup, sheets, loaded, path, effectivePaths, stagedAssets, scripts]);
+  scripts, paths),
+  [markup, sheets, loaded, path, effectivePaths, stagedAssets, scripts, paths]);
   // Two mutually exclusive sandbox modes (never combining allow-scripts + allow-same-origin):
   // - interactivePreview: opaque `null` origin (`allow-scripts` only) with a single authoritative CSP
   //   allowing inline/inlined project scripts while blocking network egress and host access.
@@ -1474,9 +1480,14 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     : "default-src 'none'; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; base-uri 'none'";
   const srcDoc = useMemo(
     () => (interactivePreview
-      ? buildInteractivePreviewSrcDoc(body, policy, { dataFiles: loaded?.dataByPath, entryPath: path })
+      ? buildInteractivePreviewSrcDoc(body, policy, {
+          dataFiles: loaded?.dataByPath,
+          jsByPath: loaded?.jsByPath,
+          paths,
+          entryPath: path,
+        })
       : buildStaticPreviewSrcDoc(body, policy)),
-    [interactivePreview, body, policy, loaded?.dataByPath, path],
+    [interactivePreview, body, policy, loaded?.dataByPath, loaded?.jsByPath, paths, path],
   );
 
   return (

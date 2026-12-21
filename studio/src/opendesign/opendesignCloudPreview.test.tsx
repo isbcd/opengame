@@ -1199,4 +1199,29 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     await expect((fakeWindow.fetch as typeof fetch)('https://evil.example/data.json')).rejects.toThrow('blocked by CSP');
     expect(delegated).toEqual(['https://evil.example/data.json']);
   });
+
+  it('bundles local ES module imports (static, dynamic, transitive, and importmap) for opaque interactive srcdoc without relaxing CSP', () => {
+    const policy = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; base-uri 'none'; form-action 'none'; connect-src 'none'";
+    const markup = '<!doctype html><html><head><script type="importmap">{"imports":{"three":"./assets/three.module.js"}}</script></head><body><script type="module" src="./assets/app.js"></script></body></html>';
+    const paths = new Set(['index.html', 'assets/app.js', 'assets/math.js', 'assets/three.module.js']);
+    const jsByPath = new Map([
+      ['assets/app.js', 'import { factor } from "./math.js";\nasync function init(){ const T = await import("./three.module.js"); return [factor, T]; }'],
+      ['assets/math.js', 'export const factor = 2; // </script>'],
+      ['assets/three.module.js', 'export const REVISION = "160";'],
+    ]);
+    const scripts = projectScripts(markup, 'index.html', paths);
+    const body = renderPreviewMarkup(markup, [], { urls: new Map(), cssByUrl: new Map(), jsByPath }, html => html, scripts, paths);
+    const srcDoc = buildInteractivePreviewSrcDoc(body, policy, { jsByPath, paths, entryPath: 'index.html' });
+
+    expect(srcDoc).toContain("script-src 'unsafe-inline' blob:");
+    expect(srcDoc).toContain("connect-src 'none'");
+    expect(srcDoc).toContain('data-od-preview-module-map="1"');
+    expect(srcDoc).toContain('@od-local/assets/math.js');
+    expect(srcDoc).toContain('@od-local/assets/three.module.js');
+    expect(srcDoc).toContain('"three":"@od-local/assets/three.module.js"');
+    expect(srcDoc).not.toContain('// </script>');
+    expect(srcDoc).toContain('\\u003c/script>');
+    // Bootstrap importmap script must precede the inlined module script.
+    expect(srcDoc.indexOf('data-od-preview-module-map="1"')).toBeLessThan(srcDoc.indexOf('data-inlined="assets/app.js"'));
+  });
 });

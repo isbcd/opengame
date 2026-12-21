@@ -744,6 +744,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       const games = gameProjectsFor(store.directory);
       const outputs = call.outputPath !== undefined;
       let shelfProjectId: string;
+      let mountedStudio: 'game' | 'design' | undefined;
       if (outputs) {
         const chat = await superAgentConversations(store).get(claims.chatId);
         const id = chatOutputsShelfProject(chat);
@@ -754,14 +755,24 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       } else {
         if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
         const mountedList = await projects.forOwner(owner).list(claims.chatId);
-        const mounted = mountedList.find(project => project.studio === 'game' && project.projectId === call.gameId);
+        const mounted = mountedList.find(
+          project => (project.studio === 'game' || project.studio === 'design') && project.projectId === call.gameId,
+        );
         if (!mounted) throw await notMountedError(owner, claims.chatId, 'game', call.gameId, mountedList);
-        const id = await games.getShelfBinding(call.gameId);
-        if (mounted.shelfProjectId && mounted.shelfProjectId !== id) {
-          throw fail('The mounted game binding changed.', 403, 'project_not_mounted');
+        mountedStudio = mounted.studio === 'design' ? 'design' : 'game';
+        if (mountedStudio === 'design') {
+          const designs = designProjectsFor(store.directory);
+          const id = mounted.shelfProjectId ?? await designs.shelfProject(call.gameId);
+          if (!id) throw fail('This design project has no Shelf project, so its assets cannot be indexed.', 409, 'design_not_on_shelf');
+          shelfProjectId = id;
+        } else {
+          const id = await games.getShelfBinding(call.gameId);
+          if (mounted.shelfProjectId && mounted.shelfProjectId !== id) {
+            throw fail('The mounted game binding changed.', 403, 'project_not_mounted');
+          }
+          if (!id) throw fail('This game has no Shelf project, so its assets cannot be indexed.', 409, 'game_not_on_shelf');
+          shelfProjectId = id;
         }
-        if (!id) throw fail('This game has no Shelf project, so its assets cannot be indexed.', 409, 'game_not_on_shelf');
-        shelfProjectId = id;
       }
       const library = libraryAccessFor(store.directory);
       if (!library) throw fail('Workspace asset indexing is unavailable.', 503, 'library_unavailable');
@@ -794,13 +805,13 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         }
         selected = paths.map(p => byPath.get(p)!);
       }
-      const card = outputs ? null : await games.get(call.gameId).catch(() => null);
+      const card = outputs || mountedStudio === 'design' ? null : await games.get(call.gameId).catch(() => null);
       const indexed = await library.index({
         projectId: shelfProjectId,
         revision,
         files: selected,
         ...(call.checkJobId ? { checkJobId: call.checkJobId, checkPath } : {}),
-        ...(outputs
+        ...(outputs || mountedStudio === 'design'
           ? { source: 'generated' as const }
           : { source: 'game' as const, game: { id: call.gameId, title: card?.title || call.gameId } }),
       });
@@ -808,7 +819,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         throw fail('No library index acknowledgement.', 503, 'library_unavailable');
       }
       return {
-        ...(outputs ? { source: 'conversation_outputs' } : { studio: 'game', projectId: call.gameId }),
+        ...(outputs ? { source: 'conversation_outputs' } : { studio: mountedStudio ?? 'game', projectId: call.gameId }),
         revision,
         indexedPaths: checkPath ? [checkPath] : selected.map(file => file.path),
         queued: indexed.queued,
