@@ -38,7 +38,6 @@ export interface CloudVisualStyles {
 export type CloudVisualStyleProp = keyof CloudVisualStyles;
 
 export interface CloudVisualSelectedElement {
-  canDelete: boolean;
   selector: string;
   elementId?: string;
   tagName: string;
@@ -51,6 +50,8 @@ export interface CloudVisualSelectedElement {
   imageAlt?: string;
   isLinkOrButton: boolean;
   href?: string;
+  /** False when deleting this element would leave `<body>` with no remaining visible elements. */
+  canDelete?: boolean;
   ancestors: CloudVisualAncestor[];
   styles: CloudVisualStyles;
   rect: { x: number; y: number; width: number; height: number };
@@ -308,8 +309,86 @@ function hasUniqueElementId(el: Element, doc: Document): boolean {
 
 export function isVisualOutlineNode(el: Element | null): boolean {
   return Boolean(
-    el && (el.hasAttribute(VISUAL_OUTLINE_ATTR) || el.hasAttribute('data-om-visual-outline') || el.hasAttribute('data-om-hover')),
+    el && (
+      el.hasAttribute(VISUAL_OUTLINE_ATTR)
+      || el.hasAttribute('data-om-visual-outline')
+      || el.hasAttribute('data-om-hover')
+      || el.hasAttribute('data-od-preview-static')
+    ),
   );
+}
+
+const NON_VISIBLE_BODY_TAGS = new Set([
+  'script', 'style', 'link', 'meta', 'title', 'template', 'noscript', 'base', 'head',
+]);
+
+function isBodyElementVisible(el: Element): boolean {
+  if (isVisualOutlineNode(el)) return false;
+  if (NON_VISIBLE_BODY_TAGS.has(el.tagName.toLowerCase())) return false;
+  if (el.hasAttribute('hidden')) return false;
+  const inlineDisplay = (el as HTMLElement).style?.display?.trim().toLowerCase();
+  if (inlineDisplay === 'none') return false;
+  return true;
+}
+
+/**
+ * Guard against deleting the last visible element in `<body>` so visual editing
+ * never produces an empty blank document. Pure ancestor wrappers of `target`
+ * count as remaining visible content only if they carry non-whitespace text
+ * directly outside `target`.
+ */
+export function canDeleteVisualElement(target: Element, doc: Document = target.ownerDocument): boolean {
+  const body = doc?.body;
+  if (!body || target === doc.documentElement || target === body || !body.contains(target)) {
+    return false;
+  }
+
+  const ancestors = new Set<Element>();
+  let cur: Element | null = target.parentElement;
+  while (cur && cur !== body && cur !== doc.documentElement) {
+    ancestors.add(cur);
+    cur = cur.parentElement;
+  }
+
+  const walk = (parent: Element): boolean => {
+    for (const child of Array.from(parent.childNodes)) {
+      if (child === target) continue;
+      if (child.nodeType === 3) {
+        if ((child.nodeValue ?? '').trim().length > 0) return true;
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const el = child as Element;
+      if (!isBodyElementVisible(el)) continue;
+      if (!ancestors.has(el)) return true;
+      if (walk(el)) return true;
+    }
+    return false;
+  };
+
+  return walk(body);
+}
+
+/**
+ * Determine whether an HTML document still has at least one visible body element
+ * or non-whitespace body text node (ignoring script/style/meta/hidden/outline nodes).
+ * Used to prevent silently saving an empty body document in source or visual edits.
+ */
+export function hasVisibleBodyContent(sourceHtml: string): boolean {
+  if (!sourceHtml.trim()) return false;
+  const doc = new DOMParser().parseFromString(sourceHtml, 'text/html');
+  const body = doc?.body;
+  if (!body) return false;
+  for (const child of Array.from(body.childNodes)) {
+    if (child.nodeType === 3) {
+      if ((child.nodeValue ?? '').trim().length > 0) return true;
+      continue;
+    }
+    if (child.nodeType === 1 && isBodyElementVisible(child as Element)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Snap SVG child primitives (`<path>`, `<g>`, etc.) up to their enclosing `<svg>` container. */
@@ -437,7 +516,6 @@ export function describeVisualElement(
     : { x: 0, y: 0, width: 0, height: 0 };
 
   return {
-    canDelete: canDeleteVisualElement(el),
     selector: buildVisualCssPath(el, doc),
     elementId: hasUniqueElementId(el, doc) ? el.id : undefined,
     tagName,
@@ -451,6 +529,7 @@ export function describeVisualElement(
     ...(isLinkOrButton
       ? { href: closestLink ? (closestLink.getAttribute('href') ?? '') : (el.getAttribute('data-href') ?? '') }
       : {}),
+    canDelete: canDeleteVisualElement(el, doc),
     ancestors,
     styles: {
       color: htmlEl.style.color || cs?.color || '',
@@ -468,38 +547,6 @@ export function describeVisualElement(
   };
 }
 
-export function canDeleteVisualElement(target: Element): boolean {
-  const doc = target.ownerDocument;
-  if (!doc?.body || target === doc.documentElement || target === doc.body || !doc.body.contains(target)) return false;
-  const hasLayout = doc.documentElement.getBoundingClientRect().width > 0;
-
-  function remains(el: Element): boolean {
-    if (el === target || isVisualOutlineNode(el) || el.matches('script,style,link,meta,noscript,template,[hidden],defs,title,desc')) return false;
-    const inline = (el as HTMLElement).style;
-    const style = doc.defaultView?.getComputedStyle?.(el) ?? inline;
-    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
-    if (el.matches('audio')) return el.hasAttribute('controls');
-    if (el.matches('input')) return !el.matches('[type="hidden" i]');
-    if (el.matches('img,video,canvas,iframe,svg')) {
-      for (const axis of ['width', 'height'] as const) {
-        if ([el.getAttribute(axis), inline[axis], style[axis]].some(value => /^0(?:px)?$/.test(value?.trim() ?? ''))) return false;
-      }
-      const rect = el.getBoundingClientRect();
-      if (hasLayout && !rect.width && !rect.height) return false;
-      if (!el.matches('svg')) return true;
-    }
-    if (el.namespaceURI === 'http://www.w3.org/2000/svg') {
-      if (el.matches('path,circle,rect,line,polygon,polyline,ellipse,text,image,use')) return true;
-      return Array.from(el.children).some(remains);
-    }
-    if (el.matches('hr,select,textarea,button') || (style.backgroundImage && style.backgroundImage !== 'none')) return true;
-    return Array.from(el.childNodes).some(node => node.nodeType === 3
-      ? Boolean(node.textContent?.trim()) : node.nodeType === 1 && remains(node as Element));
-  }
-
-  return remains(doc.body);
-}
-
 /** Apply a visual patch directly to a DOM element (used on both parsed clean HTML and live iframe DOM). */
 export function applyVisualPatchToElement(
   target: Element,
@@ -510,7 +557,7 @@ export function applyVisualPatchToElement(
   if (!doc || target === doc.documentElement || target === doc.body) return false;
 
   if (patch.delete) {
-    if (!canDeleteVisualElement(target)) return false;
+    if (!canDeleteVisualElement(target, doc)) return false;
     target.remove();
     return true;
   }

@@ -6,8 +6,10 @@ import type { McpEndpoint } from './mcp/registry.js';
 import { dispatchPilot, type PilotHttpService } from './pilot/http.js';
 import { changeProjectTrash, listTrashedProjects } from './collab/trash.js';
 import { DesignAccessError, validId } from './auth/design-authorize.js';
-import { resolvePublicShareOrigin } from './share/origin.js';
+import { resolvePublicShareOrigin, resolveShareShellOrigin } from './share/origin.js';
 import { serveSnapshotFile } from './share/visitor.js';
+import { handleShareShellHostRequest } from './share/shell-host.js';
+import type { ShareAuthService } from './share-auth/service.js';
 import type { createDesignIntegration } from './auth/integration.js';
 import { bindSelection, selectedWorkspace } from './auth/selection.js';
 import { moveProject } from './collab/move.js';
@@ -53,6 +55,9 @@ export interface DesignRuntime extends CatalogDeps {
   archiveStorage?: ArchiveDependencies['storage'];
   archiveQuotas?: Partial<ArchiveQuotas>;
   appPublicOrigin?: string;
+  sharePublicOrigin?: string;
+  shareAuth?: ShareAuthService;
+  shareWebDistDir?: string;
 }
 
 export interface CreateAppOptions {
@@ -312,6 +317,14 @@ export function createApp(
     delete design.mcp;
   }
   const isPreview = previewGuard(origin);
+  const shareShellOrigin = design?.sharePublicOrigin
+    ? resolveShareShellOrigin({
+        sharePublicOrigin: design.sharePublicOrigin,
+        previewPublicOrigin: origin,
+        appPublicOrigin: design.appPublicOrigin,
+      })
+    : null;
+  const isShareShell = shareShellOrigin ? previewGuard(shareShellOrigin) : null;
   if (mounted && isPreview(new URL(mounted.origin).host)) {
     throw new Error('PREVIEW_PUBLIC_ORIGIN must use a separate host from the mounted application');
   }
@@ -399,11 +412,28 @@ export function createApp(
             db: design.db,
             shelf: design.shelf,
             previewPublicOrigin: origin,
+            sharePublicOrigin: shareShellOrigin ?? undefined,
             appPublicOrigin: design.appPublicOrigin,
           });
           return;
         }
         return send(403, { error: 'PREVIEW_ORIGIN_ISOLATED' });
+      }
+      // Dedicated interactive Share Shell origin terminates here before any main-site API handler.
+      if (isShareShell && design && shareShellOrigin && isShareShell(req.headers.host ?? '')) {
+        if (!design.shareAuth || !origin) return send(503, { error: 'SHARE_AUTH_UNAVAILABLE' });
+        const previewOrigin = resolvePublicShareOrigin({
+          previewPublicOrigin: origin,
+          appPublicOrigin: design.appPublicOrigin,
+        });
+        await handleShareShellHostRequest(req, res, {
+          db: design.db,
+          shareAuth: design.shareAuth,
+          shareShellOrigin,
+          previewPublicOrigin: previewOrigin,
+          ...(design.shareWebDistDir && { distDir: design.shareWebDistDir }),
+        });
+        return;
       }
       // Handle /metrics unconditionally so unauthorized probes never fall through to SPA index.html.
       if (path === '/metrics') {
@@ -497,6 +527,44 @@ export function createApp(
               workspaces: resolved.payload.workspaces,
               items: resolved.payload.workspaces,
             });
+          }
+          if (resolver && get && (path === '/api/design/workspace/members/console' || path === '/api/workspace/members/console')) {
+            const workspaceId = typeof req.headers['x-od-workspace-id'] === 'string'
+              ? req.headers['x-od-workspace-id'].trim()
+              : '';
+            const expectedMemberId = typeof req.headers['x-od-workspace-member-id'] === 'string'
+              ? req.headers['x-od-workspace-member-id'].trim()
+              : '';
+            const intent = req.headers['x-od-console-intent'];
+            if (!validId(workspaceId) || !validId(expectedMemberId)) {
+              throw new CloudError('INVALID_ARGUMENT', 'Workspace and member headers are required');
+            }
+            if (intent !== undefined && intent !== 'invite' && intent !== 'members') {
+              throw new CloudError('INVALID_ARGUMENT', 'Invalid console intent');
+            }
+            const resolved = await resolver.resolve(req, workspaceId);
+            if (!resolved) return send(401, { code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const ws = resolved.payload.workspaces.find(row => row.workspaceId === workspaceId);
+            if (!ws || ws.workspaceMemberId !== expectedMemberId || ws.lifecycleState === 'deleted') {
+              throw new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable');
+            }
+            const isAdminOrOwner = ws.role === 'owner' || ws.role === 'admin';
+            const canManage = ws.workspaceType === 'team' && isAdminOrOwner
+              && (ws.lifecycleState === 'active' || ws.lifecycleState === 'billing_past_due');
+            const canInvite = ws.lifecycleState === 'active' && isAdminOrOwner;
+            if ((!canManage && !canInvite) || (intent === 'members' && !canManage) || (intent === 'invite' && !canInvite)) {
+              throw new CloudError('WORKSPACE_FORBIDDEN', 'Workspace console action unavailable');
+            }
+            const rawConsoleBase = resolved.payload.amrConsoleUrl || process.env.OPENDESIGN_CONSOLE_URL || '';
+            if (!rawConsoleBase.trim()) {
+              throw new CloudError('SERVICE_UNAVAILABLE', 'AMR console unavailable');
+            }
+            const target = new URL(rawConsoleBase.trim());
+            target.pathname = target.pathname.replace(/\/settings\/?$/, '').replace(/\/?$/, '/team');
+            target.search = new URLSearchParams({ workspaceId }).toString();
+            target.hash = '';
+            if (intent === 'invite') target.searchParams.set('invite', 'auto');
+            return send(200, { url: target.href });
           }
           if (resolver && req.method === 'POST' && path === '/api/design/workspaces/select') {
             const body = await readJsonBody(req, 8192) as Record<string, unknown> | null;
@@ -598,6 +666,7 @@ export function createApp(
             shelf: design.shelf,
             authorizeDesign: authorize,
             previewPublicOrigin: origin,
+            sharePublicOrigin: shareShellOrigin ?? undefined,
             appPublicOrigin: design.appPublicOrigin,
           })) return;
 

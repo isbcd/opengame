@@ -1944,12 +1944,28 @@ describe('cloud game tools', () => {
         scenario: 'deck',
         requestId: 'req-design-get-test',
       });
-      const designShelfId = (await designProjectsFor(store.directory).shelfProject(design.id))!;
+      const createdDesignShelf = await shelf.client.createProject({
+        requestId: 'req-design-shelf-seed',
+        files: [
+          { path: 'index.html', body: '<!doctype html><html><body>Slide Deck</body></html>' },
+          { path: 'assets/poster.png', body: Buffer.from([137, 80, 78, 71]) },
+        ],
+      });
+      const designShelfId = createdDesignShelf.projectId;
       await projects.forOwner(OWNER).add(isolatedChatId, { studio: 'design', projectId: design.id, shelfProjectId: designShelfId, access: 'rw' });
       const readDesign = await tools.getDesign(isolatedClaims(), design.id);
       assert.equal(readDesign.studio, 'design');
       assert.equal(readDesign.projectId, design.id);
       assert.equal(readDesign.title, 'Slide Deck');
+      const indexedDesign = await tools.indexGameAssets(isolatedClaims(), {
+        gameId: design.id,
+        paths: ['assets/poster.png'],
+        revisions: { byProject: { [designShelfId]: createdDesignShelf.revision } },
+      });
+      assert.equal(indexedDesign.studio, 'design');
+      assert.equal(indexedDesign.projectId, design.id);
+      assert.deepEqual(indexedDesign.indexedPaths, ['assets/poster.png']);
+      assert.equal(indexedPayloads.at(-1)?.source, 'generated');
       const otherChat = claims({ chatId: randomUUID() });
       for (const [actor, id] of [
         [isolatedClaims(), 'unmounted-design'],

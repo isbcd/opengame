@@ -49,10 +49,13 @@ export interface OpenDesignStudioSurfaceProps {
   catalogOnly?: boolean;
   activeScenario?: string;
   externalRevision?: string;
+  externalReloadKey?: number;
   onNavigateDesign: (next: { scene: DesignCatalogScene; projectId: string | null }, replace?: boolean) => void;
   onOpenSuperAgentDesign?: (moduleId: SuperAgentDesignModuleId) => void;
   onAttachResource?: (attachment: SuperAgentResourceAttachment) => void;
-  onAttachAnnotations?: (attachments: SuperAgentResourceAttachment[]) => boolean | 'sent' | 'attached' | void;
+  onAttachAnnotations?: (
+    attachments: SuperAgentResourceAttachment[],
+  ) => boolean | 'sent' | 'attached' | void | Promise<boolean | 'sent' | 'attached' | void>;
   onToggleFullscreen?: (fullscreen: boolean) => void;
   onRequestSignIn?: () => void;
 }
@@ -105,6 +108,7 @@ export default function OpenDesignStudioSurface({
   catalogOnly = false,
   activeScenario,
   externalRevision,
+  externalReloadKey,
   onNavigateDesign,
   onOpenSuperAgentDesign,
   onAttachResource,
@@ -114,19 +118,21 @@ export default function OpenDesignStudioSurface({
 }: OpenDesignStudioSurfaceProps) {
   const theme = useShownStudioTheme();
   const { locale, t } = useHostI18n();
-  const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
   const unsavedRef = useRef(false);
-  unsavedRef.current = hasUnsavedDraft;
+  const setHasUnsavedDraft = useCallback((dirty: boolean) => {
+    unsavedRef.current = dirty;
+  }, []);
 
   const { runtime, failed, workspaceRevoked, refresh, select, logout } = useCloudWorkspaceSession({
     shouldHoldRevokedWorkspace: () => unsavedRef.current,
   });
 
   const handleAnnotationsHandoff = useCallback(
-    (attachments: ReturnType<typeof designAttachments>): 'sent' | 'attached' | false => {
+    async (attachments: ReturnType<typeof designAttachments>): Promise<'sent' | 'attached' | false> => {
       if (!attachments.length) return false;
+      const converted = toSuperAgentAttachments(attachments);
       if (onAttachAnnotations) {
-        const result = onAttachAnnotations(toSuperAgentAttachments(attachments));
+        const result = await onAttachAnnotations(converted);
         return result === true ? 'sent' : result || false;
       }
       const summaryLines = attachments.map(
@@ -134,6 +140,7 @@ export default function OpenDesignStudioSurface({
       );
       queueSuperAgentHandoff({
         prompt: `Please address these design review annotations:\n${summaryLines.join('\n')}`,
+        attachments: converted,
         mode: 'design',
         designModule: 'prototype',
         newChat: false,
@@ -162,7 +169,11 @@ export default function OpenDesignStudioSurface({
         onOpenSuperAgentDesign?.(moduleId);
         return true;
       }
-      return event.type === 'attachments' && handleAnnotationsHandoff(event.attachments) !== false;
+      if (event.type === 'attachments' && event.attachments.length > 0) {
+        void handleAnnotationsHandoff(event.attachments);
+        return true;
+      }
+      return false;
     },
     [embedded, handleAnnotationsHandoff, onOpenSuperAgentDesign],
   );
@@ -247,16 +258,28 @@ export default function OpenDesignStudioSurface({
   }, [hostBridge]);
 
   const search = useContext(UNSAFE_LocationContext)?.location.search ?? window.location.search;
+  const [embeddedFile, setEmbeddedFile] = useState<string | null>(null);
+  useEffect(() => {
+    setEmbeddedFile(null);
+  }, [projectId]);
   const route = useMemo<OpenDesignRoute>(() => {
     if (projectId) {
-      return { kind: 'project', projectId, fileName: new URLSearchParams(search).get('file') };
+      return {
+        kind: 'project',
+        projectId,
+        fileName: embedded ? embeddedFile : new URLSearchParams(search).get('file'),
+      };
     }
     return { kind: 'home', view: scene === 'projects' || scene === 'systems' ? scene : 'studio' };
-  }, [projectId, scene, search]);
+  }, [embedded, embeddedFile, projectId, scene, search]);
 
   const handleRouteNavigate = useCallback(
     (next: OpenDesignRoute, options?: { replace?: boolean }) => {
       if (next.kind === 'project' && next.projectId === projectId) {
+        if (embedded) {
+          setEmbeddedFile(next.fileName ?? null);
+          return;
+        }
         const url = new URL(window.location.href);
         if (next.fileName) url.searchParams.set('file', next.fileName);
         else url.searchParams.delete('file');
@@ -270,7 +293,7 @@ export default function OpenDesignStudioSurface({
         );
       }
     },
-    [projectId, scene, onNavigateDesign],
+    [embedded, projectId, scene, onNavigateDesign],
   );
 
   const handleAttachTemplate = useCallback(
@@ -293,7 +316,7 @@ export default function OpenDesignStudioSurface({
     (item: DesignSystemSummary) => {
       if (!onAttachResource) return;
       onAttachResource({
-        id: `design-system:${item.id}`,
+        id: `catalog:${item.id}`,
         kind: 'brand-kit',
         title: item.name,
         subtitle: item.category || item.description,
@@ -347,6 +370,7 @@ export default function OpenDesignStudioSurface({
               catalogOnly={catalogOnly}
               activeScenario={activeScenario ?? scene ?? undefined}
               externalRevision={externalRevision}
+              externalReloadKey={externalReloadKey}
               onAttachTemplate={onAttachResource ? handleAttachTemplate : undefined}
               onAttachSystem={onAttachResource ? handleAttachSystem : undefined}
               workspaceRevoked={workspaceRevoked}

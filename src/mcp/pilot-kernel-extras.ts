@@ -91,7 +91,7 @@ function resolveCoverPreviewUrl(gameId: string, cover: unknown): string | undefi
 
 function normalizeGameAssetPath(rawPath: unknown): string {
   if (typeof rawPath !== 'string' || !rawPath.trim()) {
-    throw new ToolInputError('Pass a game-relative asset path under assets/ (e.g. "assets/hero.png").', 'params', 'invalid_format');
+    throw new ToolInputError('Pass a project-relative asset path under assets/ (e.g. "assets/hero.png").', 'params', 'invalid_format');
   }
   const trimmed = rawPath.trim().replace(/\\/g, '/');
   const clean = trimmed.startsWith('./') ? trimmed.slice(2) : trimmed;
@@ -101,7 +101,7 @@ function normalizeGameAssetPath(rawPath: unknown): string {
     || !SAFE_GAME_ASSET_PATH_RE.test(clean)
   ) {
     throw new ToolInputError(
-      `Invalid game asset path "${rawPath}". Use a relative path under assets/ without "..".`,
+      `Invalid asset path "${rawPath}". Use a relative ASCII path under assets/ without "..".`,
       'params',
       'invalid_format',
     );
@@ -304,7 +304,7 @@ export async function handlePilotPresent(
     }
     let rawDesign: unknown;
     try {
-      rawDesign = await getDesign(claims, projectId);
+      rawDesign = await getDesign(claims, projectId, { syncAgentChange: true });
     } catch (error) {
       throw mapGameError(error);
     }
@@ -917,7 +917,23 @@ export async function handlePilotProjectReadExtra(
   requireScopes(ctx.auth, ['projects:read']);
 
   if (design) {
-    const id = String(input.projectId).trim();
+    const designAction = String(input.action || 'get');
+    if (designAction === 'list') {
+      const listDesigns = ports.pilotGames?.listDesigns;
+      if (!listDesigns) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'Design listing is unavailable.', { status: 503, applied: false });
+      }
+      try {
+        const result = await listDesigns(claims, {
+          ...(typeof input.limit === 'number' ? { limit: input.limit } : {}),
+          ...(typeof input.cursor === 'string' ? { cursor: input.cursor } : {}),
+        });
+        return { result };
+      } catch (error) {
+        throw mapGameError(error);
+      }
+    }
+    const id = typeof input.projectId === 'string' ? input.projectId.trim() : '';
     if (!id) throw new ToolInputError('A mounted design projectId is required.', 'projectId', 'missing');
     const getDesign = ports.pilotGames?.getDesign;
     if (!getDesign) {

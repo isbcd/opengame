@@ -47,6 +47,7 @@ export function CloudWorkspace({
   catalogOnly = false,
   activeScenario,
   externalRevision,
+  externalReloadKey,
   onAttachTemplate,
   onAttachSystem,
   onUnsavedDraftChange,
@@ -58,6 +59,7 @@ export function CloudWorkspace({
   catalogOnly?: boolean;
   activeScenario?: string;
   externalRevision?: string;
+  externalReloadKey?: number;
   onAttachTemplate?: (item: DesignTemplate) => void;
   onAttachSystem?: (item: DesignSystemSummary) => void;
   onUnsavedDraftChange?: (dirty: boolean) => void;
@@ -88,7 +90,7 @@ export function CloudWorkspace({
   const key = JSON.stringify([workspaceId, workspaceMemberId, route.projectId]);
   return <ProjectSession key={key} projectAuthorizationKey={key} client={client} context={actions.context}
     projectId={route.projectId} fileName={route.fileName} pilotEnabled={pilotEnabled && !companion}
-    workspaceRevoked={workspaceRevoked} externalRevision={externalRevision}
+    workspaceRevoked={workspaceRevoked} externalRevision={externalRevision} externalReloadKey={externalReloadKey}
     onUnsavedDraftChange={onUnsavedDraftChange}
     refreshSession={actions.refreshSession} />;
 }
@@ -318,6 +320,7 @@ interface SessionProps {
   pilotEnabled: boolean;
   workspaceRevoked: boolean;
   externalRevision?: string;
+  externalReloadKey?: number;
   onUnsavedDraftChange?: (dirty: boolean) => void;
   client: DesignCloudClient;
   projectId: string;
@@ -327,7 +330,7 @@ interface SessionProps {
 
 function CloudProjectSessionBody({
   controller, state, fileName, onSelectFile, source, onSourceChange,
-  projectAuthorizationKey, onLeaveRevoked, onReload, cloud,
+  projectAuthorizationKey, onLeaveRevoked, onReload, onUnsavedNotesChange, cloud,
 }: Omit<Parameters<typeof CloudProjectView>[0], 'viewer' | 'onSendBatchToAi'>) {
   const pilot = useCloudPilotActions();
   return <CloudProjectView viewer={CloudFileViewer} controller={controller} state={state} fileName={fileName}
@@ -335,6 +338,7 @@ function CloudProjectSessionBody({
     projectAuthorizationKey={projectAuthorizationKey}
     onLeaveRevoked={onLeaveRevoked}
     onReload={onReload}
+    onUnsavedNotesChange={onUnsavedNotesChange}
     onSendBatchToAi={pilot.enabled ? async payload => {
       const dispatched = await pilot.sendPrompt(payload.prompt);
       return dispatched ? { handled: true, markPendingReview: true } : { handled: false };
@@ -351,7 +355,7 @@ function classifySessionError(cause: unknown): SessionError {
 
 function ProjectSession({
   client, context, projectId, projectAuthorizationKey, fileName, pilotEnabled,
-  workspaceRevoked, externalRevision, onUnsavedDraftChange, refreshSession,
+  workspaceRevoked, externalRevision, externalReloadKey, onUnsavedDraftChange, refreshSession,
 }: SessionProps) {
   const { t, locale } = useI18n();
   const [controller, setController] = useState<DesignCloudProjectController>();
@@ -361,15 +365,26 @@ function ProjectSession({
   const discard = useRef(editorCopy[locale][3]);
   discard.current = editorCopy[locale][3];
   const denialRechecked = useRef(false);
+  const unsavedNotesRef = useRef(false);
   const lastExternalRevision = useRef(externalRevision);
+  const lastExternalReloadKey = useRef(externalReloadKey);
   const [visibility, setVisibility] = useState<DesignProjectSummary['visibility']>();
   const [showSource, setShowSource] = useState(false);
-  useEffect(() => () => { onUnsavedDraftChange?.(false); }, [onUnsavedDraftChange]);
+  useEffect(() => () => { unsavedNotesRef.current = false; onUnsavedDraftChange?.(false); }, [onUnsavedDraftChange]);
   useEffect(() => {
     if (!externalRevision || externalRevision === lastExternalRevision.current) return;
+    if (!controller || !state?.project) return;
     lastExternalRevision.current = externalRevision;
-    void controller?.pollNow();
-  }, [controller, externalRevision]);
+    void controller.pollNow();
+  }, [controller, state?.project, externalRevision]);
+  useEffect(() => {
+    if (externalReloadKey === undefined || externalReloadKey === lastExternalReloadKey.current) return;
+    lastExternalReloadKey.current = externalReloadKey;
+    const hasUnsaved = Boolean(controller?.hasUnsavedChanges) || unsavedNotesRef.current;
+    if (!hasUnsaved || window.confirm(discard.current)) {
+      retry(n => n + 1);
+    }
+  }, [controller, externalReloadKey]);
   useEffect(() => {
     if (!state?.accessDenied) denialRechecked.current = false;
   }, [state?.accessDenied]);
@@ -380,13 +395,13 @@ function ProjectSession({
     const session = createDesignCloudProjectController({
       client, projectId,
       onStateChange: next => {
-        onUnsavedDraftChange?.(next.hasUnsavedChanges);
+        onUnsavedDraftChange?.(next.hasUnsavedChanges || unsavedNotesRef.current);
         setState(next);
       },
       onAccessDenied: cause => {
         if (!live) return;
-        onUnsavedDraftChange?.(session.hasUnsavedChanges);
-        if (!session.hasUnsavedChanges) setError('denied');
+        onUnsavedDraftChange?.(session.hasUnsavedChanges || unsavedNotesRef.current);
+        if (!session.hasUnsavedChanges && !unsavedNotesRef.current) setError('denied');
         if (!denialRechecked.current || cause.status === 401) {
           denialRechecked.current = true;
           void refreshSession();
@@ -409,14 +424,17 @@ function ProjectSession({
       if (kind === 'denied') void refreshSession();
     });
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (session.hasUnsavedChanges) { event.preventDefault(); event.returnValue = true; }
+      if (session.hasUnsavedChanges || unsavedNotesRef.current) { event.preventDefault(); event.returnValue = true; }
     };
     window.addEventListener('beforeunload', beforeUnload);
     const unregister = registerNavigationGuard(leaving => {
       if (!window.confirm(discard.current)) return false;
-      if (leaving) session.setDirty(false);
+      if (leaving) {
+        session.setDirty(false);
+        unsavedNotesRef.current = false;
+      }
       return true;
-    }, () => session.hasUnsavedChanges);
+    }, () => session.hasUnsavedChanges || unsavedNotesRef.current);
     return () => {
       live = false;
       session.dispose();
@@ -468,7 +486,15 @@ function ProjectSession({
       }} source={showSource} onSourceChange={setShowSource}
       projectAuthorizationKey={projectAuthorizationKey}
       onLeaveRevoked={leaveToProjects}
-      onReload={() => { if (!controller.hasUnsavedChanges || window.confirm(discard.current)) retry(n => n + 1); }}
+      onReload={() => {
+        if (!(controller.hasUnsavedChanges || unsavedNotesRef.current) || window.confirm(discard.current)) {
+          retry(n => n + 1);
+        }
+      }}
+      onUnsavedNotesChange={dirtyNotes => {
+        unsavedNotesRef.current = dirtyNotes;
+        onUnsavedDraftChange?.(controller.hasUnsavedChanges || dirtyNotes);
+      }}
       cloud={{
         client, project: current, workspaceType: context.workspaceType, onForkSuccess: openProject,
         onVisibilityChange: updated => setVisibility(updated.visibility),

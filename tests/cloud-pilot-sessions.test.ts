@@ -1078,4 +1078,119 @@ describe('Pilot session outputs project (OPEND-6755)', () => {
     assert.equal(pilot.calls[0].config.projects, undefined);
     assert.ok(logs.some(entry => entry.message === 'Could not create the conversation outputs project'));
   });
+
+  it('mounts the active Design Studio project from chat.activeArtifactId even without message attachments (OPEND-7996)', async () => {
+    const { pilot, chat, sessions } = setup({
+      locateDesign: async id => (id === 'design-soft-1' ? 'shelf-design-soft-1' : undefined),
+      outputsProject: async () => 'shelf-outputs',
+    });
+    chat.artifacts.push({
+      id: 'design:design-soft-1',
+      kind: 'design-project',
+      projectId: 'design-soft-1',
+      title: 'Web Prototype Taste Soft',
+      entry: 'index.html',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    chat.activeArtifactId = 'design:design-soft-1';
+
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Update the heading text in index.html'));
+    assert.equal(session.outputs, undefined);
+    assert.deepEqual(pilot.calls[0].config.projects, [
+      { name: 'design-soft-1', shelfProjectId: 'shelf-design-soft-1', access: 'rw' },
+    ]);
+    assert.ok(session.projects.some(p => p.studio === 'design' && p.projectId === 'design-soft-1' && p.access === 'rw'));
+  });
+
+  it('restarts an outputs-only session to mount a newly opened Design project writable and downgrade _outputs to read-only (OPEND-7996)', async () => {
+    const { pilot, chat, sessions } = setup({
+      locateDesign: async id => (id === 'design-soft-2' ? 'shelf-design-soft-2' : undefined),
+      outputsProject: async () => 'shelf-outputs',
+    });
+
+    // Turn 1 starts before any Design project is opened -> only _outputs is mounted writable.
+    const first = await sessions.ensureSession(userTurn(chat, 'm1', 'Hi there'));
+    assert.equal(first.outputs, 'rw');
+    assert.deepEqual(pilot.calls[0].config.projects, [outputsMount]);
+
+    // User opens a Design project in the right pane and asks to edit it without re-attaching a chip.
+    chat.artifacts.push({
+      id: 'design:design-soft-2',
+      kind: 'design-project',
+      projectId: 'design-soft-2',
+      title: 'Web Prototype Taste Soft',
+      entry: 'index.html',
+      createdAt: 2,
+      updatedAt: 2,
+    });
+    chat.activeArtifactId = 'design:design-soft-2';
+
+    const second = await sessions.ensureSession(userTurn(chat, 'm2', 'Edit index.html and save'));
+    assert.notEqual(second.sessionId, first.sessionId);
+    assert.equal(second.outputs, 'ro');
+    assert.deepEqual(pilot.calls[1].config.projects, [
+      { name: 'design-soft-2', shelfProjectId: 'shelf-design-soft-2', access: 'rw' },
+      { name: '_outputs', shelfProjectId: 'shelf-outputs', access: 'ro' },
+    ]);
+  });
+
+  it('mounts non-owned shared team Design projects read-only when locateDesign reports writable=false', async () => {
+    const { pilot, chat, sessions } = setup({
+      locateDesign: async id => (id === 'team-shared-ro' ? { shelfProjectId: 'shelf-team-ro', writable: false } : undefined),
+    });
+    chat.artifacts.push({
+      id: 'design:team-shared-ro',
+      kind: 'design-project',
+      projectId: 'team-shared-ro',
+      title: 'Owner Team Project',
+      entry: 'index.html',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    chat.activeArtifactId = 'design:team-shared-ro';
+
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Try editing owner team project'));
+    assert.deepEqual(pilot.calls[0].config.projects, [
+      { name: 'team-shared-ro', shelfProjectId: 'shelf-team-ro', access: 'ro' },
+    ]);
+    assert.ok(session.projects.some(p => p.studio === 'design' && p.projectId === 'team-shared-ro' && p.access === 'ro'));
+  });
+
+  it('mounts the target Design project referenced by a design-comment browser-annotation attachment', async () => {
+    const { pilot, chat, sessions } = setup({
+      locateDesign: async id => (id === 'design-annotated-1' ? { shelfProjectId: 'shelf-design-ann-1', writable: true } : undefined),
+      outputsProject: async () => 'shelf-outputs',
+    });
+    chat.messages.push({
+      id: 'm-ann-1',
+      role: 'user',
+      text: 'Apply this design review comment',
+      createdAt: 1,
+      attachments: [
+        {
+          id: 'cmt-att-1',
+          kind: 'browser-annotation',
+          title: 'Design Review Comment',
+          annotation: {
+            mode: 'design-comment',
+            projectId: 'design-annotated-1',
+            commentId: 'cmt-1',
+            filePath: 'index.html',
+            artifactId: 'design-annotated-1',
+            artifactKind: 'design-project',
+            comment: 'Change the title',
+          },
+        },
+      ],
+    });
+    const turn: PilotTurn = { chat, turnUserMessageId: 'm-ann-1' };
+
+    const session = await sessions.ensureSession(turn);
+    assert.equal(session.outputs, undefined);
+    assert.deepEqual(pilot.calls[0].config.projects, [
+      { name: 'design-annotated-1', shelfProjectId: 'shelf-design-ann-1', access: 'rw' },
+    ]);
+    assert.ok(session.projects.some(p => p.studio === 'design' && p.projectId === 'design-annotated-1' && p.access === 'rw'));
+  });
 });

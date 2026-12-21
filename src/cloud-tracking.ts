@@ -363,7 +363,14 @@ export function resolveCloudTrackingAppCommit(
   env: NodeJS.ProcessEnv = process.env,
   fallbackCommit: string | null = BUILD_APP_COMMIT ?? null,
 ): string {
-  const explicit = [env.APP_COMMIT, env.GIT_COMMIT, env.VERCEL_GIT_COMMIT_SHA]
+  const explicit = [
+    env.APP_COMMIT,
+    env.GIT_COMMIT,
+    env.GIT_SHA,
+    env.SOURCE_SHA,
+    env.ORBIT_SOURCE_SHA,
+    env.VERCEL_GIT_COMMIT_SHA,
+  ]
     .map((value) => (typeof value === 'string' ? value.trim() : ''))
     .find((value) => value.length > 0);
   return sanitizeAppCommit(explicit ?? fallbackCommit ?? undefined);

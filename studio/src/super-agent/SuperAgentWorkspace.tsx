@@ -927,16 +927,10 @@ export function SuperAgentWorkspace({
   const [viewerWidth, setViewerWidth] = useState<number | null>(null);
   const [viewerHeight, setViewerHeight] = useState<number | null>(null);
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
-  const [activeTabId, commitActiveTabId] = useState<string>(NEW_VIEWER_TAB_ID);
+  const [activeTabId, setActiveTabId] = useState<string>(NEW_VIEWER_TAB_ID);
   const [automaticallyOpenedMotionId, setAutomaticallyOpenedMotionId] = useState<string | null>(null);
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
-  const setActiveTabId = useCallback((next: string | ((current: string) => string)) => {
-    const current = activeTabIdRef.current;
-    const id = typeof next === 'function' ? next(current) : next;
-    if (!allowViewerChange(current, id)) return;
-    commitActiveTabId(id);
-  }, []);
   const [previewArtifacts, setPreviewArtifacts] = useState<SuperAgentArtifact[]>([]);
   const previewArtifactsRef = useRef<SuperAgentArtifact[]>([]);
   previewArtifactsRef.current = previewArtifacts;
@@ -2356,7 +2350,7 @@ export function SuperAgentWorkspace({
     rememberViewerChoice(true);
     setAutomaticallyOpenedMotionId(null);
     setOpenTabIds(prev => (prev.includes(artifactId) ? prev : [...prev, artifactId]));
-    commitActiveTabId(artifactId);
+    setActiveTabId(artifactId);
     setViewerOpen(true);
     if (activeChat && activeChat.activeArtifactId !== artifactId && !previewArtifactIdsRef.current.has(artifactId)) {
       void updateSuperAgentChat(activeChat.id, { activeArtifactId: artifactId })
@@ -2882,11 +2876,11 @@ export function SuperAgentWorkspace({
     showToast(t('Attached "{title}" to prompt', { title: att.title }), 'info', 'feedback');
   };
 
-  const handleAttachBrowserAnnotation = (
+  const handleAttachBrowserAnnotation = async (
     attachment: SuperAgentResourceAttachment,
     sendImmediately = false,
     sourceChatId?: string | null,
-  ): 'sent' | 'attached' | 'ignored' => {
+  ): Promise<'sent' | 'attached' | 'ignored'> => {
     if (sourceChatId !== undefined && sourceChatId !== (routedChatIdRef.current ?? null)) {
       return 'ignored';
     }
@@ -2905,8 +2899,9 @@ export function SuperAgentWorkspace({
             ? t('Update the selected code in the editor.')
             : t('Update the page based on the attached browser preview annotation.');
       const promptText = attachment.annotation?.comment?.trim() || fallbackPrompt;
-      void handleSend(promptText, { overrideAttachments: nextAttachments });
-      return 'sent';
+      const queuedForNextTurn = activeChat?.state === 'running' && followUpBehavior === 'queue';
+      const dispatched = await handleSend(promptText, { overrideAttachments: nextAttachments });
+      return dispatched && !queuedForNextTurn ? 'sent' : 'attached';
     }
     showToast(t('Attached "{title}" to prompt', { title: attachment.title }), 'info', 'feedback');
     return 'attached';
@@ -3661,8 +3656,8 @@ export function SuperAgentWorkspace({
     },
   });
 
-  const closeViewer = useCallback(() => {
-    if (!allowViewerChange(activeTabIdRef.current)) return false;
+  const closeViewer = useCallback((force = false) => {
+    if (!force && !allowViewerChange(activeTabIdRef.current)) return false;
     pendingViewerRestore.current = null;
     setPendingDeployArtifactId(null);
     setViewerExpanded(false);
@@ -3674,7 +3669,7 @@ export function SuperAgentWorkspace({
   }, []);
 
   useEffect(() => {
-    if (active && (browseGameTemplates || browseGameNews) && !requestedGameId) closeViewer();
+    if (active && (browseGameTemplates || browseGameNews) && !requestedGameId) closeViewer(true);
   }, [active, browseGameTemplates, browseGameNews, closeViewer, requestedGameId]);
 
   const handleCloseTab = (tabId: string) => {
@@ -3697,7 +3692,7 @@ export function SuperAgentWorkspace({
     const shouldCloseViewer = nextTabs.length === 0 && closingActive && (target?.kind === 'game-project' || !activeChat);
     setOpenTabIds(prev => prev.filter(id => id !== tabId));
     if (closingActive) {
-      commitActiveTabId(nextTabs.at(-1) ?? NEW_VIEWER_TAB_ID);
+      setActiveTabId(nextTabs.at(-1) ?? NEW_VIEWER_TAB_ID);
     }
     if (shouldCloseViewer) {
       rememberViewerChoice(false);
@@ -4503,7 +4498,10 @@ export function SuperAgentWorkspace({
               workspaceItems={resourcesCatalog?.items ?? []}
               onSelectTab={id => void handleOpenArtifactId(id)}
               onCloseTab={handleCloseTab}
-              onNewTab={() => setActiveTabId(NEW_VIEWER_TAB_ID)}
+              onNewTab={() => {
+                if (!allowViewerChange(activeTabIdRef.current, NEW_VIEWER_TAB_ID)) return;
+                setActiveTabId(NEW_VIEWER_TAB_ID);
+              }}
               onOpenWebUrl={url => void handleOpenWebUrl(url)}
               onOpenFilePath={handleOpenFilePath}
               onOpenArtifact={id => void handleOpenArtifactId(id)}

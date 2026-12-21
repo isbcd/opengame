@@ -34,7 +34,7 @@ import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
 import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
-import type { AttachmentTarget, PilotHandover } from './attachments.ts';
+import { catalogBrandKitId, type AttachmentTarget, type PilotHandover } from './attachments.ts';
 import { clampPilotApprovalTimeoutMs, type PilotControlledInputOptions, type PilotSendInputOptions } from './client.ts';
 import {
   createPilotEventTranslator,
@@ -54,6 +54,7 @@ import {
   buildPilotInput,
   conversationEntryMode,
   formatTurnContext,
+  pilotDesignRuntimeGuidance,
   pilotPublishInstructions,
   publishTurnAttachment,
   resolveCloudTurnClarification,
@@ -1157,17 +1158,24 @@ export async function runPilotTurn(
       const activeId = current.game?.gameId;
       let activeRecord: ChatProjectRecord | undefined;
       const turnAttachments = chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId)?.attachments;
-      const explicitProjectAttachment = turnAttachments?.findLast(
-        item => item.kind === 'game-project' || item.kind === 'design-project' || item.kind === 'motion-project',
-      );
-      if (explicitProjectAttachment) {
-        const attachedStudio = explicitProjectAttachment.kind === 'game-project'
-          ? 'game'
-          : explicitProjectAttachment.kind === 'design-project'
-            ? 'design'
-            : 'motion';
+      const explicitProjectTarget = turnAttachments
+        ?.map((item): { studio: 'game' | 'design' | 'motion'; projectId: string } | null => {
+          if (item.kind === 'game-project' && item.id) return { studio: 'game', projectId: item.id };
+          if (item.kind === 'design-project' && item.id) return { studio: 'design', projectId: item.id };
+          if (item.kind === 'motion-project' && item.id) return { studio: 'motion', projectId: item.id };
+          if (item.kind === 'browser-annotation' && item.annotation?.projectId) {
+            if (item.annotation.artifactKind === 'game-project') return { studio: 'game', projectId: item.annotation.projectId };
+            if (item.annotation.artifactKind === 'design-project') return { studio: 'design', projectId: item.annotation.projectId };
+            if (item.annotation.artifactKind === 'motion-project') return { studio: 'motion', projectId: item.annotation.projectId };
+          }
+          return null;
+        })
+        .findLast((item): item is { studio: 'game' | 'design' | 'motion'; projectId: string } => item !== null);
+      if (explicitProjectTarget) {
+        // Match the explicitly attached or annotated project even when mounted read-only (`ro`), so a read-only
+        // target never silently falls back to editing an unrelated writable project in the same conversation.
         activeRecord = current.projects.find(
-          item => item.studio === attachedStudio && item.projectId === explicitProjectAttachment.id && item.access === 'rw',
+          item => item.studio === explicitProjectTarget.studio && item.projectId === explicitProjectTarget.projectId,
         );
       }
       if (!activeRecord && chat.activeArtifactId) {
@@ -1180,12 +1188,22 @@ export async function runPilotTurn(
               ? 'motion'
               : undefined;
         if (activeStudio && activeArtifact?.projectId) {
-          activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId && item.access === 'rw');
+          activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId);
         }
       }
       if (!activeRecord && activeId) {
         activeRecord = current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
           ?? { studio: 'game' as const, projectId: activeId, ...(current.game?.shelfProjectId ? { shelfProjectId: current.game.shelfProjectId } : {}), access: 'rw' as const, addedAt: 0 };
+      }
+      if (!activeRecord) {
+        const latestDesignArtifact = chat.artifacts.findLast(item => item.kind === 'design-project' && item.projectId);
+        if (latestDesignArtifact?.projectId) {
+          activeRecord = current.projects.find(
+            item => item.studio === 'design' && item.projectId === latestDesignArtifact.projectId && item.access === 'rw',
+          ) ?? current.projects.find(
+            item => item.studio === 'design' && item.projectId === latestDesignArtifact.projectId,
+          );
+        }
       }
       const others = current.projects
         .filter(item => !(activeRecord && item.studio === activeRecord.studio && item.projectId === activeRecord.projectId))
@@ -1215,7 +1233,7 @@ export async function runPilotTurn(
         clarification,
         current.outputs ? { path: projectMountPath(OUTPUTS_MOUNT, current.outputs), access: current.outputs } : undefined,
       );
-      return { text, workId: activeRecord?.projectId };
+      return { text, workId: activeRecord?.projectId, activeRecord, activeTitle: activeContext?.title };
     };
 
     // Step 2: the input. Attachments go into a project mounted into the session first, where Pilot reads them: the
@@ -1240,10 +1258,37 @@ export async function runPilotTurn(
       const handed = deps.attachments ? await handOver(deps.attachments, current) : undefined;
       const summary = summarySessionId === current.sessionId ? await sessions.sessionSummary(turn) : '';
       const context = await turnContext(current, Boolean(summary.trim()));
+      const entryMode = conversationEntryMode(chat);
+      const userTurnCount = chat.messages.filter(item => item.role === 'user').length;
+      const designMounts = current.projects.filter(item => item.studio === 'design');
+      const attachedTemplateIds = (turnUserMessage?.attachments ?? [])
+        .filter(item => item.kind === 'design-template' && typeof item.id === 'string' && item.id.trim())
+        .map(item => item.id.trim());
+      const attachedDesignSystemIds = (turnUserMessage?.attachments ?? [])
+        .flatMap(item => {
+          if (item.kind !== 'brand-kit') return [];
+          const id = catalogBrandKitId(item.id);
+          return id ? [id] : [];
+        });
+      const activeDesignArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId && item.kind === 'design-project');
+      const activeDesignRecord = context.activeRecord?.studio === 'design' ? context.activeRecord : undefined;
+      const designGuidance = pilotDesignRuntimeGuidance({
+        entryMode,
+        hasWritableDesignProject: designMounts.some(item => item.access === 'rw'),
+        hasReadOnlyDesignProject: designMounts.some(item => item.access === 'ro'),
+        activeDesignAccess: activeDesignRecord?.access,
+        activeDesignProjectId: activeDesignRecord?.projectId,
+        activeDesignTitle: activeDesignRecord ? context.activeTitle : undefined,
+        isFollowUpTurn: userTurnCount > 1,
+        isSlidesDeck: entryMode === 'slides' || activeDesignArtifact?.scenario === 'deck',
+        attachedTemplateIds,
+        attachedDesignSystemIds,
+      });
       const text = await buildPilotInput({
         text: input.text,
         attachments: handed?.text,
         publishInstructions,
+        designGuidance,
         turnContext: context.text,
         summary,
       });

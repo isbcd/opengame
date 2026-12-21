@@ -5,7 +5,7 @@ import type {
   DesignProjectRecord, DesignPublicationRecord, DesignVersionRecord, ManifestFileEntry, Queryable, TransactionalDb,
 } from '../db/types.js';
 import { mapShelfErrorToCloudError, type ShelfClient } from '../shelf/client.js';
-import { resolvePublicShareOrigin, type ShareOrigins } from './origin.js';
+import { resolveShareLinkOrigin, type ShareOrigins } from './origin.js';
 
 export interface PublicationDependencies extends ShareOrigins {
   db: TransactionalDb;
@@ -28,7 +28,7 @@ function token() {
 
 // A tombstone outside the visitor token namespace also prevents resume after a round-trip move.
 export async function stopPublicationOnProjectMove(tx: Queryable, projectId: string) {
-  await tx.query(`UPDATE design_publications SET status = 'stopped', stopped_at = NOW(),
+  await tx.query(`UPDATE design_publications SET status = 'stopped', stop_reason = 'moved_workspace', stopped_at = NOW(),
     updated_at = NOW(), public_token = $2 WHERE project_id = $1`, [projectId, 'revoked:' + token()]);
 }
 
@@ -67,7 +67,7 @@ function status(row: DesignPublicationRecord | undefined, origin: string, worksp
 }
 
 export async function getPublicationStatus(deps: PublicationDependencies, projectId: string, workspaceId?: string) {
-  const origin = resolvePublicShareOrigin(deps);
+  const origin = resolveShareLinkOrigin(deps);
   return deps.db.withTransaction(async tx => {
     const p = await authorizedProject(tx, deps.authorizeDesign, projectId, 'project.read', workspaceId);
     return status(await current(tx, projectId), origin, p.workspace_id);
@@ -99,7 +99,7 @@ async function source(tx: Queryable, shelf: PublicationDependencies['shelf'], p:
 export async function managePublication(deps: PublicationDependencies, command: PublicationCommand) {
   const { projectId, action, requestId } = command;
   if (!actions.includes(action)) throw new CloudError('INVALID_ARGUMENT', 'Invalid publication action');
-  const origin = resolvePublicShareOrigin(deps);
+  const origin = resolveShareLinkOrigin(deps);
   return deps.db.withTransaction(async tx => {
     // Serialize generation allocation with other publishers and project moves, even on first publish.
     const p = await authorizedProject(tx, deps.authorizeDesign, projectId,
@@ -113,6 +113,7 @@ export async function managePublication(deps: PublicationDependencies, command: 
       const next = action === 'stop' ? 'stopped' : 'active';
       if (existing?.status === next) return existing;
       await tx.query(`UPDATE design_publications SET status = $2,
+        stop_reason = CASE WHEN $2 = 'stopped' THEN 'stopped_by_owner' ELSE NULL END,
         stopped_at = CASE WHEN $2 = 'stopped' THEN NOW() ELSE NULL END, updated_at = NOW()
         WHERE project_id = $1`, [projectId, next]);
     } else {
@@ -132,12 +133,12 @@ export async function managePublication(deps: PublicationDependencies, command: 
         throw new CloudError('SHELF_UNAVAILABLE', 'Invalid publication snapshot');
       }
       await tx.query(`INSERT INTO design_publications
-        (publication_id, project_id, workspace_id, owner_member_id, public_token, status, generation,
+        (publication_id, project_id, workspace_id, owner_member_id, public_token, status, stop_reason, generation,
          title, entry_path, source_version_id, source_revision, snapshot_shelf_project_id, files_manifest)
-        VALUES ($1,$2,$3,$4,$5,'active',$6,$7,$8,$9,$10,$11,$12)
+        VALUES ($1,$2,$3,$4,$5,'active',NULL,$6,$7,$8,$9,$10,$11,$12)
         ON CONFLICT (project_id) DO UPDATE SET
           workspace_id = EXCLUDED.workspace_id, owner_member_id = EXCLUDED.owner_member_id,
-          public_token = EXCLUDED.public_token, status = 'active', generation = EXCLUDED.generation,
+          public_token = EXCLUDED.public_token, status = 'active', stop_reason = NULL, generation = EXCLUDED.generation,
           title = EXCLUDED.title, entry_path = EXCLUDED.entry_path, source_version_id = EXCLUDED.source_version_id,
           source_revision = EXCLUDED.source_revision, snapshot_shelf_project_id = EXCLUDED.snapshot_shelf_project_id,
           files_manifest = EXCLUDED.files_manifest, published_at = NOW(), stopped_at = NULL, updated_at = NOW()`,

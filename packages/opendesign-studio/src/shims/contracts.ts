@@ -33,6 +33,7 @@ export interface WorkspaceCollabPermissions {
 }
 
 export interface WorkspaceCollabContext {
+  authFlow?: 'browser_oidc' | string;
   workspaceId: string;
   workspaceName: string;
   workspaceType: WorkspaceType;

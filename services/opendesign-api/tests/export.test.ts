@@ -88,7 +88,8 @@ test('team readers, frozen members and private owners export without writes', as
     for (const format of CLOUD_EXPORT_FORMATS) {
       const res = await f.get('format=' + format);
       assert.equal(res.status, 200);
-      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal(res.headers.get('cache-control'), 'private, no-store, no-transform');
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
       assert.equal(res.headers.get('x-export-revision'), '1');
       assert.equal(res.headers.get('content-type'), format === 'zip' ? 'application/zip' : 'text/html; charset=utf-8');
       const disposition = res.headers.get('content-disposition')!;
@@ -302,4 +303,78 @@ test('nested stylesheet imports keep media conditions and resolve their own URLs
   const nested = Buffer.from(match[1]!, 'base64').toString();
   assert.ok(nested.includes('url("data:image/png;base64,aW1hZ2U=")'));
   assert.equal(f.read.mock.callCount(), 4);
+});
+
+test('HTML export inlines referenced project data.json for offline live dashboards', async t => {
+  const f = await fixture(t, [
+    { path: 'index.html', data: '<!doctype html><html><head><title>Dash</title></head><body><script>fetch("./data.json")</script></body></html>' },
+    { path: 'data.json', data: '{"gmv":653000000,"note":"</script>"}' },
+    { path: 'unused.json', data: '{"secret":true}' },
+  ]);
+  const res = await f.get('format=html');
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.ok(html.includes('data-od-inlined-data="1"'));
+  assert.ok(html.includes('653000000'));
+  assert.ok(!html.includes('</script>"}'));
+  assert.ok(html.includes('\\u003c/script>'));
+  assert.ok(!html.includes('unused.json'));
+});
+
+test('HTML export bundles local ES modules referenced via static/dynamic imports and author importmap', async t => {
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: '<!doctype html><html><head><script type="importmap">{"imports":{"three":"./assets/three.module.js"}}</script></head><body><script type="module" src="./assets/app.js"></script></body></html>',
+    },
+    {
+      path: 'assets/app.js',
+      data: 'import { scale } from "./math.js";\nasync function boot(){ const T = await import("./three.module.js"); return [scale, T]; }',
+    },
+    {
+      path: 'assets/math.js',
+      data: 'import { base } from "./sub/const.mjs";\nexport const scale = base * 2;',
+    },
+    {
+      path: 'assets/sub/const.mjs',
+      data: 'export const base = 21; // </script>',
+    },
+    {
+      path: 'assets/three.module.js',
+      data: 'export const REVISION = "160";',
+    },
+  ]);
+  const res = await f.get('format=html');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'private, no-store, no-transform');
+  const html = await res.text();
+  assert.ok(html.includes('data-od-inlined-module-map="1"'));
+  assert.ok(html.includes('@od-local/assets/math.js'));
+  assert.ok(html.includes('@od-local/assets/three.module.js'));
+  assert.ok(html.includes('@od-local/assets/sub/const.mjs'));
+  assert.ok(html.includes('"three":"@od-local/assets/three.module.js"'));
+  assert.ok(!html.includes('// </script>'));
+  assert.ok(html.includes('\\u003c/script>'));
+  assert.ok(html.indexOf('data-od-inlined-module-map="1"') < html.indexOf('data-inlined="./assets/app.js"'));
+});
+
+test('HTML export injects fixed-dimension 16:9 deck stage centering guard only for fixed-pixel decks', async t => {
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: '<!doctype html><html><head><style>#stage{width:1920px;height:1080px}</style></head><body><div id="stage"><section class="slide">1</section><section class="slide">2</section></div></body></html>',
+    },
+  ]);
+  const deckHtml = await (await f.get('format=html')).text();
+  assert.ok(deckHtml.includes('data-od-export-stage-fit="1"'));
+  assert.ok(deckHtml.indexOf('data-od-export-stage-fit="1"') < deckHtml.indexOf('</body>'));
+
+  const poster = await fixture(t, [
+    {
+      path: 'index.html',
+      data: '<!doctype html><html><head><style>body{overflow:hidden;display:grid;place-items:center}.stage{width:1080px;height:1440px}</style></head><body><div class="stage" id="stage"><h1>Poster</h1></div></body></html>',
+    },
+  ]);
+  const posterHtml = await (await poster.get('format=html')).text();
+  assert.ok(posterHtml.includes('data-od-export-stage-fit="1"'));
 });

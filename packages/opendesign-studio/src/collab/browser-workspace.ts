@@ -1,3 +1,4 @@
+import { workbenchHost } from '../platform/hosted-runtime';
 import type { WorkspaceCollabContext, WorkspaceDirectoryItem } from '../shims/contracts';
 import { isBrowserWorkspace, workspaceScopeHeaders } from './workspace-identity';
 import { currentWorkspaceContextRequestToken } from './useWorkspaceContext';
@@ -47,10 +48,16 @@ export async function openBrowserMembersConsole(context: WorkspaceCollabContext,
     expected.search = new URLSearchParams({ workspaceId: context.workspaceId }).toString();
     expected.hash = '';
     if (intent === 'invite') expected.searchParams.set('invite', 'auto');
-    const response = await fetch('/api/workspace/members/console', {
-      cache: 'no-store', redirect: 'error', ...(signal && { signal }),
+    const host = workbenchHost();
+    const consolePath = '/api/design/workspace/members/console';
+    const init: RequestInit = {
+      credentials: 'include',
+      cache: 'no-store',
+      redirect: 'error',
+      ...(signal && { signal }),
       headers: { ...workspaceScopeHeaders(context), ...(intent && { 'x-od-console-intent': intent }) },
-    });
+    };
+    const response = await (host ? host.fetch(host.apiPrefix + consolePath, init) : fetch(consolePath, init));
     if (!response.ok) throw new Error('Members console unavailable');
     const { url } = await response.json();
     if (url !== expected.href) throw new Error('Invalid members console destination');

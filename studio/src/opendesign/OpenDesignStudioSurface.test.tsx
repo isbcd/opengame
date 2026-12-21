@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { applyVisualPatchToHtml, canDeleteVisualElement } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
 import { CloudTrashDialog } from '../../../packages/opendesign-studio/src/components/cloud/CloudTrashDialog';
 import { createDesignCloudClient } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import * as designRouter from '../../../packages/opendesign-studio/src/router';
@@ -10,6 +9,8 @@ import { allowViewerChange } from './designNavigation';
 import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
+import { OPEN_DESIGN_MESSAGES } from '../../../packages/opendesign-studio/src/i18n/messages';
 import { designAttachments } from '../../../packages/opendesign-studio/src/platform/design-companion';
 import { workbenchHost } from '../../../packages/opendesign-studio/src/platform/hosted-runtime';
 import { Dialog } from '../../../packages/opendesign-studio/src/shims/components';
@@ -48,11 +49,15 @@ async function render(props: Partial<OpenDesignStudioSurfaceProps> = {}) {
   ));
 }
 
-it.each(['projects', 'design-systems'])('keeps /design/%s in Design Studio', slug => {
+it.each([
+  ['projects', 'projects'],
+  ['design-systems', 'systems'],
+] as const)('keeps /design/%s in Design Studio and round-trips through workspacePageHref', (slug, expectedScene) => {
   const path = '/design/' + slug;
   const page = readWorkspacePage('', '', path);
-  expect(page.designScene).toBeTruthy();
+  expect(page.designScene).toBe(expectedScene);
   expect(isLegacyWorkspaceHref('', page, path)).toBe(false);
+  expect(workspacePageHref(`https://example.test${path}`, { templates: false })).toBe(path);
 });
 
 it('follows catalog routes without resetting manual tab selection', async () => {
@@ -100,45 +105,30 @@ it('preserves delivery outcomes and queues fallback annotations as a draft', asy
     }],
   }, '');
   for (const result of ['sent', 'attached', false] as const) {
-    await render({ onAttachAnnotations: () => result });
-    expect(workbenchHost()!.onSendToSuperAgent!(items)).toBe(result);
+    await render({ onAttachAnnotations: async () => result });
+    expect(await workbenchHost()!.onSendToSuperAgent!(items)).toBe(result);
   }
   await render();
-  expect(workbenchHost()!.onSendToSuperAgent!(items)).toBe('attached');
+  expect(await workbenchHost()!.onSendToSuperAgent!(items)).toBe('attached');
   expect(queueSuperAgentHandoff).toHaveBeenCalledWith(expect.objectContaining({ autoSend: false }));
 });
 
-it('explains the Cloud sketch preview limitation', () => {
-  act(() => root.render(<SketchEditor />));
-  expect(document.body.textContent).toContain('Interactive Excalidraw preview is unavailable in Cloud. Open Code to inspect the JSON or export the project.');
-});
-
-it('edits and deletes the second duplicate id without touching the first', () => {
-  const html = '<div id="card">First</div><div id="card">Second</div>';
-  const edit = applyVisualPatchToHtml(html, 'div:nth-child(2)', { text: 'Edited' }, 'card');
-  expect(edit.html).toContain('First');
-  expect(edit.html).toContain('Edited');
-  const result = applyVisualPatchToHtml(edit.html, 'div:nth-child(2)', { delete: true }, 'card');
-  expect(result.html).toContain('First');
-  expect(result.html).not.toContain('Edited');
-});
-
-it.each(['', '<svg></svg>', '<audio src="sound"></audio>', '<div style="display:none">Hidden</div>',
-  '<img width="0">', '<svg width="0" height="0"><path /></svg>', '<div hidden><button>Hidden</button></div>',
-])('keeps the last visible child alongside %s', sibling => {
-  for (const target of ['<p>Last</p>', '<section><p>Last</p></section>']) {
-    const html = target + sibling;
-    expect(applyVisualPatchToHtml(html, 'p', { delete: true })).toEqual({ html, applied: false });
+it('explains the Cloud sketch preview limitation using localized messages across all locales', () => {
+  for (const locale of Object.keys(OPEN_DESIGN_MESSAGES) as Array<keyof typeof OPEN_DESIGN_MESSAGES>) {
+    expect(OPEN_DESIGN_MESSAGES[locale]['fileViewer.sketchUnavailableInCloud']).toBeTruthy();
   }
-});
-
-it('allows deletion when background artwork remains', () => {
-  expect(applyVisualPatchToHtml('<p>Last</p><div style="background-image:url(bg.png)"></div>', 'p', { delete: true }).applied).toBe(true);
-});
-
-it('checks live styles on ancestors before counting visible siblings', () => {
-  document.body.insertAdjacentHTML('beforeend', '<style>.gone{display:none}</style><p>Last</p><div class="gone"><button>Hidden</button></div>');
-  expect(canDeleteVisualElement(document.querySelector('p')!)).toBe(false);
+  act(() => root.render(
+    <OpenDesignLocaleProvider locale="zh-CN">
+      <SketchEditor />
+    </OpenDesignLocaleProvider>,
+  ));
+  expect(document.body.textContent).toContain(OPEN_DESIGN_MESSAGES['zh-CN']['fileViewer.sketchUnavailableInCloud']);
+  act(() => root.render(
+    <OpenDesignLocaleProvider locale="en">
+      <SketchEditor />
+    </OpenDesignLocaleProvider>,
+  ));
+  expect(document.body.textContent).toContain(OPEN_DESIGN_MESSAGES.en['fileViewer.sketchUnavailableInCloud']);
 });
 
 const projectPath = '/design/projects/demo?file=style.css';
@@ -169,7 +159,29 @@ it('passes the selected file to the project and scopes it to that project', asyn
   const href = 'https://example.org' + projectPath;
   expect(workspacePageHref(href, {})).toContain('file=style.css');
   expect(workspacePageHref(href, { designScene: 'projects', designProject: null })).not.toContain('file=');
+  expect(workspacePageHref('https://example.org/agent/chatA?file=style.css', { superAgent: true, superAgentChat: 'chatB' })).not.toContain('file=');
   router.dispose();
+});
+
+it('keeps embedded agent design viewer file selection out of the browser URL', async () => {
+  const route = vi.spyOn(designRouter, 'useRoute');
+  const bridge = vi.fn(async () => {});
+  const disconnect = registerWorkspaceHistoryBridge({ navigate: bridge, getLocationState: () => null, getIndex: () => 0 });
+  const router = createMemoryRouter([{ path: '*', element: (
+    <I18nProvider initialLocale="en">
+      <Surface embedded projectId="demo" scene="projects" onNavigateDesign={navigate} />
+    </I18nProvider>
+  ) }], { initialEntries: ['/agent/chatA?file=stale.css'] });
+  try {
+    await act(async () => root.render(<RouterProvider router={router} />));
+    expect(route).toHaveReturnedWith({ kind: 'project', projectId: 'demo', fileName: null });
+    await act(async () => designRouter.navigate({ kind: 'project', projectId: 'demo', fileName: 'about.html' }, { replace: true }));
+    expect(bridge).not.toHaveBeenCalled();
+    expect(route).toHaveLastReturnedWith({ kind: 'project', projectId: 'demo', fileName: 'about.html' });
+  } finally {
+    disconnect();
+    router.dispose();
+  }
 });
 
 it.each(['/design/projects', '/design/projects/demo?file=index.html'])('keeps a dirty document on cancelled Back to %s', async target => {

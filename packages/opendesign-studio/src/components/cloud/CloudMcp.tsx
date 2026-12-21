@@ -93,7 +93,7 @@ function Manager({ client, projectId, writable, close }: Props & { close(): void
   }
 
   const format = (date: string) => new Date(date).toLocaleString(locale);
-  return <dialog ref={dialog} data-theme={theme} className={`${actions.dialog} ${styles.manager} ph-no-capture`}
+  return <dialog ref={dialog} data-od-cloud-theme="true" data-theme={theme} className={`${actions.dialog} ${styles.manager} ph-no-capture`}
     aria-labelledby={heading} onCancel={close} onClose={close}>
     <div className={styles.row}>
       <h2 id={heading}>{title}</h2>
