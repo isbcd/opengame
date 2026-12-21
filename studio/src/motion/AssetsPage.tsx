@@ -1304,7 +1304,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     <div className="om-assets-library">
     {creating && studio && !isImageDockStudio && <ResizablePane className="om-creator-pane" storageKey="motion-studio-controls-width" initial={studio.setSceneTabsHost ? 312 : isVideoStudio ? 328 : 378} min={isVideoStudio ? 296 : 310} max={isVideoStudio ? 520 : 650} edge="right" label={t('Resize creator')}>
       {isVideoStudio && <span ref={videoPickerAnchor} className="om-video-picker-anchor" aria-hidden="true" />}
-      {videoPanels && <div className="om-video-panel-modes" ref={studio.setSceneTabsHost} />}
+      {videoPanels && !mediaHost && <div className="om-video-panel-modes" ref={studio.setSceneTabsHost} />}
       {composer}
     </ResizablePane>}
     <main ref={gallery} className="om-assets-main" hidden={!active} onDragOver={e => { if (!mediaGenerations && e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={e => { if (!mediaGenerations && e.dataTransfer.files.length) { e.preventDefault(); if (hostedGuest) { openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' }); return; } void importFiles(Array.from(e.dataTransfer.files), false, 'library_drop'); } }}>
@@ -1317,7 +1317,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         </div>
       ) : undefined;
       return <>
-      {active && mediaGenerations && !videoPanels && mediaHost && studioHeadingTabs ? createPortal(
+      {active && mediaGenerations && !(isVideoStudio && studio?.destination.landing) && mediaHost && studioHeadingTabs ? createPortal(
         <CategoryStrip label="Guide & assets" selection={guide ? 'guide' : communityView ? 'community' : 'library'} plainArrows>
           <div className="om-studio-bar-views">{studioHeadingTabs}</div>
         </CategoryStrip>, mediaHost,

@@ -2139,6 +2139,7 @@ it('keeps video view tabs in the right panel when the workspace offers a header 
   const tabs = container.querySelector('.om-assets-main > .om-studio-bar-views .om-choice-tabs');
   expect(tabs?.contains(button('Generations'))).toBe(true);
   expect(host.childElementCount).toBe(0);
+  expect(container.querySelector('.om-video-panel-modes')).toBeNull();
 });
 
 it('opens video reference assets next to the creator without a backdrop and dismisses the panel independently', async () => {

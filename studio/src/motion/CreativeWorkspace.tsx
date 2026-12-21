@@ -252,18 +252,21 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
       </nav>
     </CategoryStrip>
   ) : null;
-  const soundHost = active && soundTabs ? mediaHost : null;
+  const headerTabs = active && mediaHost && (showVideoBar ? sceneTabs : soundTabs);
+  const renderedTabs = headerTabs && mediaHost
+    ? createPortal(<div className="om-studio-bar">{headerTabs}</div>, mediaHost)
+    : panelTabsHost ? createPortal(sceneTabs, panelTabsHost) : sceneTabs ?? soundTabs;
   const showTopStudioBar = (!isImageStudio && !panelTabsHost) || Boolean(onBackToExplore || onOpenBrandKit);
   return <div className="om-assets-host om-creative-workspace">
     {!destination.home && <>
     {breadcrumb}
-    <header className="om-studio-bar" data-sound-bar={showSoundBar || undefined} data-image-bar={showImageBar || undefined} data-video-bar={showVideoBar || undefined} data-image-dock-bar={isImageStudio || undefined} data-empty={!showTopStudioBar || (!!soundHost && !onOpenBrandKit) || undefined}>
+    <header className="om-studio-bar" data-sound-bar={showSoundBar || undefined} data-image-bar={showImageBar || undefined} data-video-bar={showVideoBar || undefined} data-image-dock-bar={isImageStudio || undefined} data-empty={!showTopStudioBar || (!!headerTabs && !onOpenBrandKit && !(showVideoBar && onBackToExplore)) || undefined}>
       {!showSoundBar && !showVideoBar && onBackToExplore && <BackToExploreButton onClick={onBackToExplore} />}
       <h1 className={hideHeading ? 'sr-only' : 'om-subtitle'}>
         {!hideHeading && <span className="om-studio-heading-icon" data-tone={destination.landing ? scene.modality : studioIconTone(studio)}><RemixIcon name={destination.landing ? scene.icon : studio.icon} size={18} /></span>}
         {t(heading)}
       </h1>
-      {isImageStudio ? null : destination.landing ? (panelTabsHost ? createPortal(sceneTabs, panelTabsHost) : sceneTabs) : soundTabs ? (soundHost ? createPortal(<div className="om-studio-bar">{soundTabs}</div>, soundHost) : soundTabs) : <nav className="om-asset-tabs" aria-label={t('Scenes')}>{barScenes.map(item => <Button variant="plain" className="om-nav-item" key={item.id}
+      {isImageStudio ? null : destination.landing || soundTabs ? renderedTabs : <nav className="om-asset-tabs" aria-label={t('Scenes')}>{barScenes.map(item => <Button variant="plain" className="om-nav-item" key={item.id}
         aria-current={isBarSceneActive(item) ? 'page' : undefined} onClick={() => {
         if (isBarSceneActive(item)) return;
         const next = { studio, scene: item, model: pinned && supportsScene(pinned, item) ? pinned.id : null };
