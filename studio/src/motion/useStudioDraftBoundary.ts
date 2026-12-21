@@ -10,7 +10,7 @@ import { clearGuestStudioAutoSubmit, retireUnclaimedStudioIntent } from './authR
 import { subscribeStudioDraftReset } from './studioDraftSession';
 
 /** Retire uncontrolled editors and route-local drafts together on verified account departure. */
-export function usePrivateAccountLeaveEpoch() {
+function usePrivateAccountLeaveEpoch() {
   return useSyncExternalStore(subscribePrivateStorageInvalidation, getPrivateAccountLeaveEpoch, () => 0);
 }
 

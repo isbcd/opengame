@@ -1,5 +1,5 @@
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
-import { usePrivateAccountLeaveEpoch } from '../motion/useStudioDraftBoundary';
+import { getPrivateAccountLeaveEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { Dialog } from '@base-ui/react/dialog';
 import { gameFetch } from '../gameHostBoundary/api';
@@ -785,7 +785,7 @@ export function SuperAgentWorkspace({
   const studio: DraftStudio | null = !active || chatId ? null
     : requestedMode === 'game' || requestedMode === 'motion' || requestedMode === 'design' ? requestedMode
     : requestedMode ? null : 'create';
-  const leaveEpoch = usePrivateAccountLeaveEpoch();
+  const leaveEpoch = useSyncExternalStore(subscribePrivateStorageInvalidation, getPrivateAccountLeaveEpoch, () => 0);
   const draftOwner = chatOwner === 'local' ? 'local' : `cloud:${leaveEpoch}`;
   const composerScopeRef = useRef({ chatId, homeVisit, blankResetSeq, studio, active, draftOwner, key: 0 });
   const prev = composerScopeRef.current;
