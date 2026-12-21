@@ -10,7 +10,7 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Database, DbExecutor } from '../db/client.ts';
 import { CloudError } from '../contracts/errors.ts';
-import { libraryQuotaLedger, libraryQuotaReservations } from '../db/schema/index.ts';
+import { libraryQuotaLedger, libraryQuotaReservations, workspaces } from '../db/schema/index.ts';
 import type { LibraryQuotaLedgerState } from '../db/schema/index.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import {
@@ -475,6 +475,30 @@ export interface LibraryQuotaGuard {
   gateUpload(auth: AuthContext, uploadId: string, upload: LibraryUploadGate): Promise<void>;
 }
 
+export async function resolveWorkerLibraryQuotaLimit(
+  db: Database,
+  guard: LibraryQuotaGuard | undefined,
+  workspaceId: string,
+): Promise<number | null> {
+  if (!guard || !guard.settings.hardBlockEnabled) return null;
+  let externalWorkspaceId: string | undefined;
+  try {
+    const rows = await db.select({ externalWorkspaceId: workspaces.externalWorkspaceId }).from(workspaces).where(eq(workspaces.id, workspaceId)).limit(1);
+    externalWorkspaceId = rows[0]?.externalWorkspaceId ?? undefined;
+  } catch {
+    externalWorkspaceId = undefined;
+  }
+  const plan = await guard.resolvePlan({ workspaceId, externalWorkspaceId });
+  return plan === null ? null : quotaForPlan(plan, guard.settings, workspaceId);
+}
+
+export async function hasLibraryCopyReservation(db: DbExecutor, workspaceId: string, sourceId: string): Promise<boolean> {
+  if (typeof db.execute !== 'function') return false;
+  const result = await db.execute(sql`SELECT 1 FROM library_quota_reservations
+    WHERE workspace_id = ${workspaceId} AND request_id = ${`project-upload:${sourceId}`} LIMIT 1`);
+  return Boolean((result as unknown as { rows?: unknown[] }).rows?.length);
+}
+
 export interface LibraryUploadGate {
   purpose: string;
   mimeType: string;
@@ -609,7 +633,8 @@ export async function refreshLibraryCopyReservation(
   const row = (lookup as unknown as { rows?: Array<{ state: string; quota_limit_bytes: number | null }> }).rows?.[0];
   const effectiveLimit = quotaLimitBytes ?? row?.quota_limit_bytes ?? null;
   if (!row) {
-    if (!hardBlockEnabled || effectiveLimit === null) return failOpen;
+    if (!hardBlockEnabled) return true;
+    if (effectiveLimit === null) return failOpen;
     const capacity = await db.execute(sql`
       WITH usage AS (
         SELECT coalesce(sum(CASE WHEN state IN ('active', 'trash') THEN size_bytes ELSE 0 END), 0) AS used_bytes

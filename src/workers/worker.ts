@@ -63,6 +63,7 @@ import {
 } from './media-worker-logging.ts';
 import { gameShelf } from '../../gateway/cloud/shelf/client.ts';
 import { ShelfLibraryFileStore } from '../services/shelf-asset-store.ts';
+import { createLibraryQuotaGuard } from '../services/library-quota-ledger.ts';
 import {
   processRenderExportQueueJob,
   startRenderHealthHeartbeat,
@@ -77,7 +78,6 @@ export interface WorkerRuntimeHandle {
   readonly shutdown: ShutdownCoordinator;
   close(reason?: string): Promise<boolean>;
 }
-
 export interface StartWorkerRuntimeOptions {
   readonly config: AppConfig;
   readonly logger?: Logger;
@@ -91,13 +91,11 @@ export interface StartWorkerRuntimeOptions {
   readonly installSignals?: boolean;
   readonly onShutdownComplete?: (clean: boolean) => void;
 }
-
 export interface WorkerMetricsServerHandle {
   readonly server: http.Server;
   readonly port: number;
   close(): Promise<void>;
 }
-
 /**
  * Starts a lightweight HTTP server exposing Prometheus `/metrics` and `/healthz` for worker processes.
  * Pass `port: 0` (e.g. `WORKER_METRICS_PORT=0`) to disable binding in tests.
@@ -326,6 +324,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   const generateConcurrency = config.MEDIA_GENERATE_CONCURRENCY ?? Math.max(config.MEDIA_CONCURRENCY, 40);
   // Library files live in Shelf (OPEND-6234); the media process needs SHELF_BASE_URL and its service token.
   const library = new ShelfLibraryFileStore({ db, client: gameShelf });
+  const libraryQuota = createLibraryQuotaGuard({ db, gateway: modelGateway, config, logger });
 
   const ingestConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const prismPublicationIndex = new RedisPrismPublicationIndex(ingestConn);
@@ -350,6 +349,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
               eventBus,
               queues,
               library,
+              libraryQuota,
               ...(name === 'index_chat_outputs' || name === 'shelf_index' ? { shelf: gameShelf() } : {}),
               prismPublicationIndex,
               logger: logger.child({ queue: QUEUE_NAMES.mediaIngest, bullJobId: job.id, jobName: name }),

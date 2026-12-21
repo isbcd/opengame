@@ -10,6 +10,7 @@ import {
   reconcileWorkspaceLibraryLedger,
   settleLibraryCopyReservation,
   refreshLibraryCopyReservation,
+  refreshLibraryCopyReservationLocked,
 } from '../../src/services/library-quota-ledger.ts';
 
 const { env: testEnv } = await import('node:process');
@@ -213,6 +214,34 @@ test('with PostgreSQL, unknown missing-hold limits follow fail-open policy', { s
   const { handle, workspaceId } = await setup();
   try {
     assert.equal(await refreshLibraryCopyReservation(handle.db, workspaceId, randomUUID(), 100 * MIB, 1_800, undefined, true, true), true);
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
+
+test('with PostgreSQL, missing-hold policy distinguishes observe-only and fail-closed', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  try {
+    assert.equal(await refreshLibraryCopyReservation(handle.db, workspaceId, randomUUID(), MIB, 1_800, undefined, false, false), true);
+    assert.equal(await refreshLibraryCopyReservation(handle.db, workspaceId, randomUUID(), MIB, 1_800, undefined, true, false), false);
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
+
+test('with PostgreSQL, locked refresh serializes against a concurrent reservation', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  try {
+    const oldId = randomUUID();
+    await reserveLibraryCapacity(handle.db, { workspaceId, plan: 'free', requestId: `project-upload:${oldId}`, sizeBytes: 60 * MIB, settings: enforcing });
+    await handle.db.execute(sql`UPDATE library_quota_reservations SET state = 'expired' WHERE request_id = ${`project-upload:${oldId}`}`);
+    const [refresh, reserve] = await Promise.allSettled([
+      refreshLibraryCopyReservationLocked(handle.db, workspaceId, oldId, 60 * MIB, 1_800, 100 * MIB, true, false),
+      reserveLibraryCapacity(handle.db, { workspaceId, plan: 'free', requestId: `upload:${randomUUID()}`, sizeBytes: 50 * MIB, settings: enforcing }),
+    ]);
+    assert.equal([refresh, reserve].filter((result) => result.status === 'fulfilled').length, 1);
   } finally {
     await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
     await handle.pool.end();

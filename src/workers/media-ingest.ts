@@ -30,7 +30,7 @@ import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
 import { exportArchiveGeneration } from '../services/export-archive.ts';
 import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
-import { enforceLibraryQuotaAtCommit, lockWorkspaceLibraryQuota, refreshLibraryCopyReservation, refreshLibraryCopyReservationLocked, settleLibraryCopyReservation, settleLibraryCopyReservationLocked } from '../services/library-quota-ledger.ts';
+import { enforceLibraryQuotaAtCommit, hasLibraryCopyReservation, lockWorkspaceLibraryQuota, refreshLibraryCopyReservation, refreshLibraryCopyReservationLocked, resolveWorkerLibraryQuotaLimit, settleLibraryCopyReservation, settleLibraryCopyReservationLocked, type LibraryQuotaGuard } from '../services/library-quota-ledger.ts';
 import { syncPrismGameTemplatesToS3, type SyncPrismGameS3Deps } from '../services/prism-game-s3-sync.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
 import {
@@ -185,7 +185,6 @@ export function computeSpriteTileDimensions(
     frameHeight: Math.min(SPRITE_MAX_TILE_HEIGHT, rawH),
   };
 }
-
 export function computeSpriteSamplingPlan(durationSec: number): { targetFrames: number; intervalSec: number } {
   const safeDuration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 1;
   let targetFrames: number;
@@ -199,7 +198,6 @@ export function computeSpriteSamplingPlan(durationSec: number): { targetFrames: 
   const intervalSec = Math.max(0.25, safeDuration / targetFrames);
   return { targetFrames, intervalSec };
 }
-
 async function publishMediaDerivedReady(
   deps: Pick<MediaIngestDeps, 'db' | 'eventBus' | 'logger'>,
   params: {
@@ -214,7 +212,6 @@ async function publishMediaDerivedReady(
   if (params.projectId && isUuid(params.projectId)) {
     byProject.set(params.projectId, []);
   }
-
   try {
     const rows = await deps.db
       .select({
@@ -223,7 +220,6 @@ async function publishMediaDerivedReady(
       })
       .from(projectFiles)
       .where(and(eq(projectFiles.workspaceId, params.workspaceId), eq(projectFiles.sha256, params.sha256)));
-
     if (Array.isArray(rows)) {
       for (const row of rows) {
         if (!row || typeof row.projectId !== 'string' || !isUuid(row.projectId)) continue;
@@ -237,9 +233,7 @@ async function publishMediaDerivedReady(
   } catch {
     // Lightweight mock databases in unit tests may not model project_files lookups.
   }
-
   if (byProject.size === 0) return;
-
   const ts = Date.now();
   await Promise.allSettled(
     [...byProject.entries()].map(([projectId, paths]) => {
@@ -257,7 +251,6 @@ async function publishMediaDerivedReady(
     }),
   );
 }
-
 async function enqueueDerivedMediaJobs(
   deps: Pick<MediaIngestDeps, 'queues' | 'logger'>,
   params: {
@@ -305,7 +298,6 @@ async function enqueueDerivedMediaJobs(
         ),
     });
   }
-
   if (params.blobScope === 'workspace') {
     const proxyTarget = classifyPreviewProxyTarget({
       mimeType: params.mimeType,
@@ -334,9 +326,7 @@ async function enqueueDerivedMediaJobs(
       });
     }
   }
-
   if (tasks.length === 0) return;
-
   const results = await Promise.allSettled(tasks.map((t) => t.run()));
   results.forEach((res, idx) => {
     if (res.status === 'rejected') {
@@ -350,16 +340,13 @@ async function enqueueDerivedMediaJobs(
     }
   });
 }
-
 export type PreviewProxyTrackKind = 'video' | 'image' | 'audio';
-
 export interface PreviewProxyTarget {
   track: PreviewProxyTrackKind;
   derivedName: string;
   mimeType: string;
   codec: string;
 }
-
 const PROXY_ELIGIBLE_RASTER_IMAGE_MIMES = new Set([
   'image/png',
   'image/jpeg',
@@ -368,7 +355,6 @@ const PROXY_ELIGIBLE_RASTER_IMAGE_MIMES = new Set([
   'image/bmp',
   'image/avif',
 ]);
-
 const PROXY_ELIGIBLE_AUDIO_MIMES = new Set([
   'audio/wav',
   'audio/x-wav',
@@ -457,6 +443,7 @@ export interface MediaIngestDeps {
   /** False while BullMQ still has retries left for this job; transient failures keep the job queued instead of failed. */
   readonly isFinalAttempt?: boolean;
   readonly libraryQuotaReservationTtlSec?: number; readonly libraryQuotaHardBlockEnabled?: boolean; readonly libraryQuotaLimitBytes?: number; readonly libraryQuotaFailOpen?: boolean;
+  readonly libraryQuota?: LibraryQuotaGuard;
   readonly tmpBaseDir?: string;
   readonly probeMedia?: (filePath: string) => Promise<ProbedMediaInfo>;
   readonly fetchPublicUrlToFile?: (
@@ -1167,6 +1154,8 @@ async function promoteFileToLibraryOrProject(
     renderSource?: { projectId: string; projectVersionId: string };
     /** Seeds the library asset and version IDs instead of the job ID, for a job that saves more than once. */
     libraryIdSeed?: string;
+    enforceLibraryQuotaAtCommit?: boolean;
+    commitQuotaLimitBytes?: number | null;
   },
 ): Promise<{
   assetId?: string;
@@ -1651,7 +1640,7 @@ async function promoteFileToLibraryOrProject(
           });
         }
 
-        await enforceLibraryQuotaAtCommit(tx, params.workspaceId, params.jobId, sizeBytes, deps.libraryQuotaReservationTtlSec, deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaFailOpen);
+        if (params.enforceLibraryQuotaAtCommit === true) await enforceLibraryQuotaAtCommit(tx, params.workspaceId, params.jobId, sizeBytes, deps.libraryQuotaReservationTtlSec, params.commitQuotaLimitBytes ?? deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaFailOpen);
 
         let assetId = params.targetAssetId;
         if (assetId) {
@@ -2077,12 +2066,17 @@ export async function handleExportArchiveJob(
 
     const outputName = typeof result.outputName === 'string' ? result.outputName : 'export';
     const name = (path.parse(outputName).name || outputName).slice(0, 200);
+    const commitQuotaLimitBytes = deps.libraryQuotaLimitBytes ?? (deps.libraryQuotaHardBlockEnabled
+      ? await resolveWorkerLibraryQuotaLimit(deps.db, deps.libraryQuota, payload.workspaceId)
+      : null);
     return await promoteFileToLibraryOrProject(deps, {
       jobId: payload.jobId,
       workspaceId: payload.workspaceId,
       filePath,
       name,
       purpose: 'library_asset',
+      enforceLibraryQuotaAtCommit: true,
+      commitQuotaLimitBytes,
       sourceSha256: streamed.sha256,
       renderSource: { projectId: exportJob.projectId, projectVersionId: exportJob.versionId },
       // A save after the earlier saved version was deleted writes a new asset and version.
@@ -2096,6 +2090,7 @@ export async function handleExportArchiveJob(
     const isPermanent =
       errorCode === 'ASSET_TOO_LARGE' ||
       errorCode === 'LIBRARY_STORAGE_LIMIT' ||
+      errorCode === 'LIBRARY_QUOTA_EXCEEDED' ||
       errorCode === 'EXPORT_NOT_FOUND' ||
       errorCode === 'NOT_FOUND';
     const willRetry = !isPermanent && deps.isFinalAttempt === false;
@@ -3911,6 +3906,11 @@ export async function handleLibraryCopyJob(
   if (existing) { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'reused', ...existing }; }
 
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-libcopy-${randomUUID()}`);
+  let copyQuotaLimitBytes = deps.libraryQuotaLimitBytes;
+  if (deps.libraryQuotaHardBlockEnabled && copyQuotaLimitBytes === undefined && deps.libraryQuota) {
+    const hasHold = await hasLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId);
+    if (!hasHold) copyQuotaLimitBytes = await resolveWorkerLibraryQuotaLimit(deps.db, deps.libraryQuota, payload.workspaceId) ?? undefined;
+  }
   const runCmd = deps.runFfmpegCommand ?? defaultRunFfmpegCommand;
   const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
   try {
@@ -3955,7 +3955,7 @@ export async function handleLibraryCopyJob(
     // let Shelf replay the original write for the retry's identical request, recording a file no longer current.
     const outcome = await deps.db.transaction(async (tx) => {
       await lockWorkspaceLibraryQuota(tx, payload.workspaceId);
-      const refreshed = await refreshLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, streamed.bytes, deps.libraryQuotaReservationTtlSec, deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaFailOpen); if (!refreshed && deps.libraryQuotaHardBlockEnabled) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 });
+      const refreshed = await refreshLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, streamed.bytes, deps.libraryQuotaReservationTtlSec, copyQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaFailOpen); if (!refreshed && deps.libraryQuotaHardBlockEnabled) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 });
       const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256);
       if (same) { await settleLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'reused' as const, ...same }; }
       await insertLibraryVersion(tx, {
