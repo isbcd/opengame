@@ -3,6 +3,7 @@ import { accountPaths, modelPaths, phaseOneCallPath } from '../../gateway/accoun
 import {
   admitWorkspaceMediaGeneration,
   cancelWorkspaceMediaJob,
+  findWorkspaceMediaRequest,
   resumeWorkspaceMediaJob,
   retrySaveWorkspaceMediaJob,
 } from './media-job-lifecycle.ts';
@@ -1136,21 +1137,11 @@ function createCloudMediaJobsPort(deps: {
     }
     const hasRequestId = typeof input.requestId === 'string' && input.requestId.trim() !== '';
     const requestId = hasRequestId ? validateStableRequestId(input.requestId) : randomUUID();
-    const findExisting = () => deps.db
-      .select()
-      .from(jobs)
-      .where(
-        and(
-          eq(jobs.workspaceId, auth.workspaceId),
-          eq(jobs.kind, 'media_generate'),
-          eq(jobs.idempotencyKey, requestId),
-        ),
-      )
-      .limit(1);
+    const findExisting = () => findWorkspaceMediaRequest(deps.db, auth.workspaceId, requestId);
     // A cooldown blocks new submissions, not a lookup of an accepted request.
     // Keep payload validation below so a reused ID cannot mask a conflict.
     const blocked = await isMediaBalanceCircuitOpen(auth.workspaceId, { redis: deps.balanceCircuitRedis });
-    const [prior] = blocked && hasRequestId ? await findExisting() : [];
+    const prior = blocked && hasRequestId ? await findExisting() : undefined;
     const actorUserId = auth.appUserId ?? auth.userId;
     if (blocked && prior?.idempotencyKey !== requestId) {
       const guidance = buildCloudBalanceLowGuidance({
@@ -1303,7 +1294,7 @@ function createCloudMediaJobsPort(deps: {
       )
       .digest('hex');
 
-    const existing = prior ?? (await findExisting())[0];
+    const existing = prior ?? await findExisting();
     if (existing) {
       if (existing.requestHash && existing.requestHash !== requestHash) {
         throw new CloudError(

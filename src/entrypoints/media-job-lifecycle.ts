@@ -69,6 +69,20 @@ function buildRecoveredAttemptPayload(rawPayload: unknown): Record<string, unkno
   };
 }
 
+export async function findWorkspaceMediaRequest(
+  db: Pick<Database, 'select'>,
+  workspaceId: string,
+  requestId: string,
+): Promise<typeof jobs.$inferSelect | undefined> {
+  const query = db.select().from(jobs).where(and(
+    eq(jobs.workspaceId, workspaceId),
+    eq(jobs.kind, 'media_generate'),
+    eq(jobs.idempotencyKey, requestId),
+  ));
+  const rows = typeof query?.limit === 'function' ? await query.limit(1) : await query;
+  return Array.isArray(rows) ? rows[0] : undefined;
+}
+
 export async function admitWorkspaceMediaGeneration(params: {
   db: Database;
   workspaceId: string;
@@ -98,18 +112,7 @@ export async function admitWorkspaceMediaGeneration(params: {
     }
 
     if (hasRealTx) {
-      const racedQuery = tx
-        .select()
-        .from(jobs)
-        .where(
-          and(
-            eq(jobs.workspaceId, workspaceId),
-            eq(jobs.kind, 'media_generate'),
-            eq(jobs.idempotencyKey, requestId),
-          ),
-        );
-      const racedRows = typeof racedQuery?.limit === 'function' ? await racedQuery.limit(1) : await racedQuery;
-      const racedExisting = Array.isArray(racedRows) ? racedRows[0] : undefined;
+      const racedExisting = await findWorkspaceMediaRequest(tx, workspaceId, requestId);
       if (racedExisting) {
         if (racedExisting.requestHash && racedExisting.requestHash !== requestHash) {
           throw new CloudError(
