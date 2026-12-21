@@ -355,7 +355,7 @@ export class OpenDesignHttpClient {
 
   createStoresForOwner(owner: DesignOwner): RemoteDesignStores {
     const actorOf = () => this.resolveActor(owner);
-    const lastReadCommentIdsByProject = new Map<string, string[]>();
+    const observedCommentIdsByArray = new WeakMap<readonly DesignComment[], { projectId: string; ids: string[] }>();
     // In-process promise queue per owner ensures serial multi-step updates from one replica;
     // authoritative cross-replica locking happens inside opendesign-api transactions (`FOR UPDATE`).
     let queue: Promise<unknown> = Promise.resolve();
@@ -423,19 +423,22 @@ export class OpenDesignHttpClient {
           projectId: id,
         });
         const list = (res.comments ?? []).map(item => dtoToComment(id, item));
-        lastReadCommentIdsByProject.set(id, list.map(item => item.id));
+        observedCommentIdsByArray.set(list, { projectId: id, ids: list.map(item => item.id) });
         return list;
       },
 
       setComments: async (id, comments) => {
-        const observedCommentIds = lastReadCommentIdsByProject.get(id);
+        const observed = observedCommentIdsByArray.get(comments);
+        const observedCommentIds = observed?.projectId === id ? observed.ids : undefined;
         await this.post<InternalDesignSyncCommentsRequest, { ok: true }>('projects/comments/sync', {
           actor: await actorOf(),
           projectId: id,
           comments: comments.map(commentToDto),
           ...(observedCommentIds !== undefined ? { observedCommentIds } : {}),
         });
-        lastReadCommentIdsByProject.set(id, comments.map(item => item.id));
+        if (observed?.projectId === id) {
+          observedCommentIdsByArray.set(comments, { projectId: id, ids: comments.map(item => item.id) });
+        }
       },
 
       readReceipt: async (key): Promise<DesignReceipt | null> => {

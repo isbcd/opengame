@@ -440,7 +440,17 @@ test('Contract 2: projects/comments/sync preserves pending_review and concurrent
   };
 
   const rows = new Map<string, CommentRow>([
-    ['c_pending_keep', { comment_id: 'c_pending_keep', file_path: 'index.html', anchor: { __superagent: { author: 'user' } }, body: 'Keep pending', status: 'pending_review' }],
+    [
+      'c_pending_keep',
+      {
+        comment_id: 'c_pending_keep',
+        file_path: 'index.html',
+        // PostgreSQL jsonb returns keys in length-then-byte order rather than insertion order.
+        anchor: { x: 12, selector: '#hero', __superagent: { page: 1, author: 'user' } },
+        body: 'Keep pending',
+        status: 'pending_review',
+      },
+    ],
     ['c_pending_edit', { comment_id: 'c_pending_edit', file_path: 'index.html', anchor: { __superagent: { author: 'user' } }, body: 'Old body', status: 'pending_review' }],
     ['c_pending_resolve', { comment_id: 'c_pending_resolve', file_path: 'index.html', anchor: { __superagent: { author: 'user' } }, body: 'Resolve me', status: 'pending_review' }],
     ['c_deleted', { comment_id: 'c_deleted', file_path: 'index.html', anchor: { __superagent: { author: 'user' } }, body: 'Remove me', status: 'open' }],
@@ -516,7 +526,17 @@ test('Contract 2: projects/comments/sync preserves pending_review and concurrent
         projectId,
         observedCommentIds: ['c_pending_keep', 'c_pending_edit', 'c_pending_resolve', 'c_deleted'],
         comments: [
-          { id: 'c_pending_keep', file: 'index.html', target: {}, body: 'Keep pending', author: 'user', status: 'open', createdAt: 1, updatedAt: 1 },
+          {
+            id: 'c_pending_keep',
+            file: 'index.html',
+            target: { selector: '#hero', x: 12 },
+            page: 1,
+            body: 'Keep pending',
+            author: 'user',
+            status: 'open',
+            createdAt: 1,
+            updatedAt: 1,
+          },
           { id: 'c_pending_edit', file: 'index.html', target: {}, body: 'Edited body', author: 'user', status: 'open', createdAt: 1, updatedAt: 2 },
           { id: 'c_pending_resolve', file: 'index.html', target: {}, body: 'Resolve me', author: 'user', status: 'resolved', createdAt: 1, updatedAt: 2 },
         ],
