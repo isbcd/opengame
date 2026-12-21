@@ -1530,5 +1530,16 @@
   "Generate scenario media": "生成场景素材确认",
   "Submit transcription": "提交转写确认",
   "Run content batch (may generate paid media)": "运行内容批次确认（可能产生付费生成）",
-  "Run or enable automation (may generate paid media)": "运行或启用自动化确认（可能产生付费生成）"
+  "Run or enable automation (may generate paid media)": "运行或启用自动化确认（可能产生付费生成）",
+  "Full-kit deliverables": "全套产物交付卡",
+  "Full kit ready": "全套产物已就绪",
+  "Full-channel kit": "全渠道营销套组",
+  "{count} deliverables": "{count} 项产物",
+  "Kit visual previews": "套组视觉缩略预览",
+  "Previewing": "预览中",
+  "Download full kit (ZIP)": "一键下载全套 ZIP",
+  "Downloading…": "下载中…",
+  "Preview kit": "预览核心产物",
+  "Full kit · {count} items": "全套营销产物 · {count} 项",
+  "Download ZIP": "下载 ZIP"
 }
