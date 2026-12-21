@@ -2648,7 +2648,7 @@ it.each([
   ['/agent/review-chat', 'creative_studio', 1280, false],
   ['/studios/game', 'skills', 1280, false],
   ['/studios/game?game=community-omw-castle-valley', 'skills', 700, true],
-] as const)('keeps pricing and GitHub together in the header on %s with source %s at %d px', async (url, trackingPage, width, drawer) => {
+] as const)('keeps pricing in the active header on %s with source %s at %d px', async (url, trackingPage, width, drawer) => {
   vi.stubGlobal('innerWidth', width);
   const { trackMotion } = await import('./tracking');
   const baseFetcher = fetcher.getMockImplementation()!;
@@ -2660,11 +2660,13 @@ it.each([
   await mount();
 
   expect(sidebarPricing()).toBeNull();
-  const headerPricing = container.querySelector<HTMLAnchorElement>('[data-testid="stage-topbar-monetization"] a[data-layout="header"], .om-app-collapsed-bar a[data-layout="header"]');
+  const session = url.startsWith('/agent/');
+  const headerPricing = container.querySelector<HTMLAnchorElement>(session ? '.om-session-actions a[data-layout="header"]' : '[data-testid="stage-topbar-monetization"] a[data-layout="header"], .om-app-collapsed-bar a[data-layout="header"]');
   expect(headerPricing).not.toBeNull();
 
   if (drawer) await click('Open sidebar');
-  expect(headerPricing!.closest('[data-testid="stage-topbar-monetization"], .om-app-collapsed-bar')?.querySelector('.om-header-action.motion-github-link')).toBeTruthy();
+  if (session) expect(container.querySelector('.om-header-action.motion-github-link, [data-testid="topbar-router-link"]')).toBeNull();
+  else expect(headerPricing!.closest('[data-testid="stage-topbar-monetization"], .om-app-collapsed-bar')?.querySelector('.om-header-action.motion-github-link')).toBeTruthy();
   const sidebar = document.querySelector('.om-app-sidebar');
   expect(sidebar).not.toBeNull();
   expect(sidebar?.querySelector('[data-testid="sidebar-download-desktop"], .motion-community-link, .motion-github-link')).toBeNull();
@@ -2692,9 +2694,9 @@ it('keeps top-right pricing visible in both collapsed and expanded Agent convers
   localStorage.setItem('openmotion.app-sidebar.open', '0');
   await mount();
 
-  expect(container.querySelector('.om-app-collapsed-bar a[data-layout="header"]')).not.toBeNull();
+  expect(container.querySelector('.om-session-actions a[data-layout="header"]')).not.toBeNull();
   await click('Open sidebar');
-  expect(container.querySelector('[data-testid="stage-topbar-monetization"] a[data-layout="header"]')).not.toBeNull();
+  expect(container.querySelector('.om-session-actions a[data-layout="header"]')).not.toBeNull();
 });
 
 it('opens Game Studio workspace search beside the attachment actions with the keyboard', async () => {
@@ -2848,9 +2850,9 @@ it('returns home from the audio route and preserves browser Back', async () => {
   expect(container.querySelector('.om-sa-stream[data-mode="audio"]')).not.toBeNull();
 });
 
-it('keeps the collapsed workspace toggle in the Motion conversation header without a second title bar', async () => {
+it.each(['video', 'game', 'design'])('keeps %s session controls inline with the workspace header', async intent => {
   const chat = {
-    id: 'motion-chat', title: 'Launch film', intent: 'video', projectKind: 'motion', engine: 'codex',
+    id: 'motion-chat', title: 'Launch film', intent, projectKind: intent === 'video' ? 'motion' : intent, engine: 'codex',
     state: 'idle', createdAt: 1000, updatedAt: 2000, artifacts: [], approvals: [],
     messages: [{ id: 'u1', role: 'user', text: 'Make a film', createdAt: 1000 }],
   };
@@ -2866,8 +2868,12 @@ it('keeps the collapsed workspace toggle in the Motion conversation header witho
   await mount();
   const toggle = () => container.querySelector('.om-sa-stream-head-left button[aria-label="Open sidebar"]');
   await waitForMount(toggle, 'inline sidebar toggle');
+  expect(container.querySelectorAll('.om-session-actions')).toHaveLength(1);
+  expect(container.querySelector('.om-session-actions [data-layout="header"]')).not.toBeNull();
   expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
   await click('Open sidebar');
+  expect(container.querySelector('.om-stage-top-right-bar')).toBeNull();
+  expect(container.querySelectorAll('.om-session-actions')).toHaveLength(1);
   expect(toggle()).toBeNull();
   expect(container.querySelector('.om-app-sidebar-slot')?.hasAttribute('inert')).toBe(false);
   await click('Collapse sidebar');

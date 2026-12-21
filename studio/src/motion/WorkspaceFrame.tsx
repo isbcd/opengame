@@ -58,6 +58,8 @@ import { trackMotion } from './tracking';
 import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
 import { ApplicationAccountMenu, WorkspaceUtilityActions } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
+import { SessionActionsContext } from '../super-agent/SessionActions';
+import { PricingEntry } from './PricingEntry';
 import { FloatingHelpWidget, StageTopRightBar } from './AppsCornerEntries';
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
@@ -1267,6 +1269,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [dockWorkspaceRail, appSidebarOpen, updateAppSidebarOpen]);
   const showCollapsedWorkspaceBar = dockWorkspaceRail && !appSidebarOpen;
   const showTopHeader = (narrow && showTopHeaderBase) || showCollapsedWorkspaceBar;
+  const sessionHeader = !hostChrome && navSuperAgentActive && Boolean(navPage.superAgentChat);
   const bfBannerVisible = !hostChrome && bfBannerShown;
   const desktopApp = isDesktopApp();
   useEffect(() => {
@@ -1450,14 +1453,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             />}
             <div className="om-app-stage-body">
               {!hostChrome && !showTopHeader && !showHomeTopNav && <DesktopWindowControls floating />}
-              {!hostChrome && !showTopHeader && !showHomeTopNav && !editorRoute && <StageTopRightBar trackingPage={navTrackingPage}>
+              {!hostChrome && !showTopHeader && !showHomeTopNav && !editorRoute && !sessionHeader && <StageTopRightBar trackingPage={navTrackingPage}>
                 <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={navTrackingPage} />
               </StageTopRightBar>}
               {showTopHeader && (
                 <AppCollapsedTopBar
                   {...appNavProps}
                   underTopNav={showHomeTopNav}
-                  triggerHost={showCollapsedWorkspaceBar && navSuperAgentActive ? sidebarTriggerHost : null}
+                  triggerHost={(showCollapsedWorkspaceBar || sessionHeader) && navSuperAgentActive ? sidebarTriggerHost : null}
                   sidebarCollapsed={!appSidebarOpen || narrow}
                   onExpand={() => narrow ? setAppSidebarDrawerOpen(true) : updateAppSidebarOpen(true)}
                   pageTitle={collapsedPageTitle}
@@ -1498,6 +1501,12 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
           /></Suspense>
         </div>
       )}
+      <SessionActionsContext.Provider value={sessionHeader ? (
+        <div className="om-session-actions">
+          <PricingEntry trackingPage={navTrackingPage} layout="header" />
+          <ApplicationAccountMenu sessionLinks settings={settings} openSettings={openSettings} trackingPage={navTrackingPage} />
+        </div>
+      ) : null}>
       <RouteViewport
         page={page}
         projectId={projectId}
@@ -1544,6 +1553,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         returnToSuperAgent={returnToSuperAgent}
         selectAssetRoute={selectAssetRoute}
       />
+      </SessionActionsContext.Provider>
       <OverlayLayer {...overlaySharedProps} placement="in-workspace" />
       {!cloudWeb && !hostChrome && (
         <SourceUpdateNotice

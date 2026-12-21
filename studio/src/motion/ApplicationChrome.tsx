@@ -12,14 +12,15 @@ import { Menu, MenuItem, MenuSeparator, MenuSubmenu, MenuRadioGroup, MenuRadioIt
 import { Tooltip } from '../components/ui/Tooltip';
 import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
-import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp } from '../utils/platformHost';
+import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
 import { signOutHostedAccount, useAccountSummary } from './AccountSettings';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
 import { send } from './reporting';
-import { repositorySupportLinks } from './githubRepository';
-import { openDesignLocalizedUrl, siteOrigin } from './navigationUrls';
+import { GitHubMark } from '../../../packages/design-system/react/GitHubMark';
+import { OPENDESIGN_GITHUB_REPOSITORY, repositorySupportLinks } from './githubRepository';
+import { openDesignLocalizedUrl, routerUrl, siteOrigin } from './navigationUrls';
 import type { SettingsSection } from './workspacePageRouting';
 import { useEffect, useRef } from 'react';
 import { StartEntry } from './StartEntry';
@@ -56,14 +57,17 @@ export function ApplicationAccountMenu({
   settings,
   openSettings,
   trackingPage,
+  sessionLinks = false,
   variant = 'header',
 }: {
   settings: SettingsSection | null;
   openSettings: (section: SettingsSection) => void;
   trackingPage?: CreativePage;
+  sessionLinks?: boolean;
   variant?: 'header' | 'sidebar';
 }) {
   const { t, locale, setLocale } = useI18n();
+  const routerHref = sessionLinks ? routerUrl(locale) : null;
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const desktopApp = isDesktopApp();
   const silentSignInPending = useOdSilentSignInPending();
@@ -184,6 +188,20 @@ export function ApplicationAccountMenu({
         <MenuRadioGroup value={locale} onValueChange={value => setLocale(value as Locale)}>{languages.map(language => <MenuRadioItem key={language.locale} value={language.locale} closeOnClick>{language.label}</MenuRadioItem>)}</MenuRadioGroup>
       </MenuSubmenu>
       <MenuSeparator />
+      {routerHref && <MenuItem
+        render={<a href={routerHref} target="_blank" rel="noopener noreferrer" />}
+        onClick={event => {
+          trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'router' });
+          if (desktopApp) {
+            event.preventDefault();
+            void openExternalUrl(routerHref);
+          }
+        }}
+      ><span className="om-menu-label"><RemixIcon name="route-line" size={16} />{t('Router')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>}
+      {sessionLinks && <MenuItem
+        render={<a href={OPENDESIGN_GITHUB_REPOSITORY} target="_blank" rel="noopener noreferrer" />}
+        onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'github_link', nav_target: 'external' })}
+      ><span className="om-menu-label"><GitHubMark />GitHub<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>}
       {repositorySupportLinks.map(link => <MenuItem key={link.href} render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>)}
       <MenuItem
         render={<a href={openDesignLocalizedUrl(locale, '/help/')} target="_blank" rel="noopener noreferrer" />}

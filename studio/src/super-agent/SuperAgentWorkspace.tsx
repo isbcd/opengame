@@ -1,3 +1,4 @@
+import { SessionActionsInViewer } from './SessionActions';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { Dialog } from '@base-ui/react/dialog';
@@ -4168,7 +4169,10 @@ export function SuperAgentWorkspace({
     />
   );
 
+  // Stacked previews sit below the conversation. Keep account controls on the top row.
+  const actionsInViewer = viewerOpen && (viewerExpanded || !narrow);
   return (
+    <SessionActionsInViewer.Provider value={actionsInViewer}>
     <div
       ref={rootRef}
       className="om-super-agent"
@@ -4609,5 +4613,6 @@ export function SuperAgentWorkspace({
         </Dialog.Portal>
       </Dialog.Root>
     </div>
+    </SessionActionsInViewer.Provider>
   );
 }

@@ -1,3 +1,4 @@
+import { SessionActions } from './SessionActions';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -540,6 +541,7 @@ export function GameStudioTopbar({
               icon={<RemixIcon name="close-line" size={16} />}
             />
           </Tooltip>
+          <SessionActions viewer />
         </div>
       </div>
 
