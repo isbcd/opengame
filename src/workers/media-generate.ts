@@ -1,3 +1,4 @@
+import { generationFailureCode, persistedBalanceRejection } from './media-worker-logging.ts';
 import { parseLocation } from './media-location.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
@@ -1340,6 +1341,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     emitMediaResult('completed', committedResult.libraryAssets.length);
     return { jobId, state: 'completed', ...finalPayload };
   } catch (error) {
+    let persistedRejection: GatewayError | undefined;
     if (claimedJob && !terminalHandled) {
       const isCancelled = abortController.signal.aborted || isCommandCancelledError(error);
       const now = new Date();
@@ -1364,13 +1366,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         await publishProgress('cancelled', 'cancelled', 0);
         emitMediaResult('cancelled', 0);
       } else {
-        const rawCode =
-          !isCloudError(error) && error instanceof Error
-            ? (error as Error & { code?: unknown }).code
-            : undefined;
-        const gatewayCode =
-          typeof rawCode === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(rawCode) ? rawCode : null;
-        const errorCode = isCloudError(error) ? error.code : (gatewayCode ?? 'MEDIA_GENERATE_FAILED');
+        const errorCode = generationFailureCode(error);
         const errorMessage = error instanceof Error ? error.message : 'Media generation failed';
         let finalizedState: 'failed' | 'cancelled' | null = null;
         try {
@@ -1431,6 +1427,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           return { jobId, state: 'cancelled' };
         }
         if (finalizedState === 'failed') {
+          if (name === 'generate_media' && submitRefused) persistedRejection = persistedBalanceRejection(error);
           await publishProgress('failed', 'failed', 0, {
             errorCode,
             errorMessage,
@@ -1450,7 +1447,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         }
       }
     }
-    throw error;
+    throw persistedRejection ?? error;
   } finally {
     if (unsubscribeCancel) {
       await unsubscribeCancel().catch(() => {});

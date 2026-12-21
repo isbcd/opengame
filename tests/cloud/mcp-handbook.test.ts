@@ -9,6 +9,7 @@ import { agentGuide, buildCloudIntegrationInfo } from '../../shared/integration.
 import { providerSettingsPreview } from '../../shared/workspace-url.ts';
 import { assetLibraryTool } from '../../shared/cloud-asset-tools.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
+import { renderCloudInstallGuide } from '../../src/services/cloud-onboarding.ts';
 import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import { cloudMcpCapabilities, cloudMcpClientComparison, cloudMcpFaq } from '../../studio/src/motion/mcpCloudGuide.ts';
 import { NON_ENGLISH_LOCALES } from '../../studio/src/i18n/manifest.ts';
@@ -56,6 +57,21 @@ test('hosted OpenGame handbook matches discovery and demonstrates a guarded save
   const locales = JSON.parse(readFileSync(new URL('../../studio/src/i18n/mcp-migration-ui.json', import.meta.url), 'utf8'));
   for (const locale of NON_ENGLISH_LOCALES) {
     for (const tool of externalGameTools) assert.ok(locales[locale][tool.description]?.trim(), `${locale}: ${tool.name}`);
+  }
+});
+
+test('hosted media clients see the same batch stop rules during installation and discovery', async () => {
+  const publicOrigin = 'https://game.example.test';
+  const install = await renderCloudInstallGuide({ product: 'opengame', publicOrigin, runtimeRoot: '.' });
+  const discovery = buildCloudIntegrationInfo({ product: 'opengame', publicOrigin, version: '1', authMode: 'oidc', tools: [] });
+  const assets = discovery.tools.find(tool => tool.name === 'openmotion_assets_use')!;
+  for (const guide of [install, assets.description, agentGuide(discovery, 'claude')]) {
+    assert.match(guide, /stable requestId/);
+    assert.match(guide, /(?:action=)?status (?:with|using) the original jobId/);
+    assert.match(guide, /job\.state and job\.errorCode/);
+    assert.match(guide, /error\.stopBatch=true or insufficient_balance/);
+    assert.match(guide, /Do not retry with a new requestId/);
+    assert.match(guide, /check available credits and wait for their confirmation/);
   }
 });
 
