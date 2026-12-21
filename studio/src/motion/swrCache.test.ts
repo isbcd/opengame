@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { safeLocalStorage } from '../utils/safeStorage';
 import { readProducts, saveProduct } from '../scenario/productLibrary';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -137,7 +138,7 @@ describe('swrCache', () => {
     clearPrivateSwrCache();
     setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
     expect(localStorage.getItem('motion.home.draft.v1')).toBeNull();
-    expect(localStorage.getItem('motion.home.draft.v1:user-a%3Aworkspace-a')).toBe('guest request');
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1:user-a%3Aworkspace-a')).toBe('guest request');
     expect(localStorage.getItem('opengame.upgradeIntent.v1')).toBe('guest upgrade');
   });
 
