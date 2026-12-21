@@ -92,6 +92,8 @@ export function openTemplateTarget(search: string) {
   if (type !== 'motion' && type !== 'game') return null;
   const motion = type === 'motion';
   const params = new URLSearchParams({ [motion ? 'template' : 'game']: slug });
+  const hostChrome = query.get('hostChrome');
+  if (hostChrome !== null) params.set('hostChrome', hostChrome);
   copyPresentationParams(params, query);
   return {
     slug,

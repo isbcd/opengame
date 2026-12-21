@@ -7,12 +7,17 @@ import { createAppRouteObjects } from './createAppRouter';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+const tracking = '&tracking_context=11111111-1111-4111-8111-111111111111';
+const motionFlags = '&hostChrome=1&embed=1&sidebar=0&conversation=0' + tracking;
+const gameFlags = '&hostChrome=1&embed=0&sidebar=0&conversation=1' + tracking;
+
 for (const basename of ['', '/studio']) {
   it.each([
     ['motion', 'openmotion-welcome', '/motion?template=openmotion-welcome', '/templates/openmotion-welcome'],
     ['game', 'ace-archer-3d', '/studios/game?game=ace-archer-3d', '/games/ace-archer-3d/card'],
-    ['motion', 'welcome', '/motion?template=welcome&embed=1&sidebar=0&conversation=0', '/templates/welcome', '&embed=1&sidebar=0&conversation=0'],
-    ['game', 'demo', '/studios/game?game=demo&embed=0&sidebar=0&conversation=1', '/games/demo/card', '&embed=0&sidebar=0&conversation=1'],
+    ['motion', 'welcome', '/motion?template=welcome' + motionFlags, '/templates/welcome', motionFlags],
+    ['game', 'demo', '/studios/game?game=demo' + gameFlags, '/games/demo/card', gameFlags],
+    ['motion', 'example', '/motion?template=example&hostChrome=1', '/templates/example', '&tracking_context=invalid&hostChrome=1'],
     ['motion', 'missing', '/404', '/templates/missing'],
     ['other', 'demo', '/404', null],
     ['game', '', '/404', null],
@@ -20,7 +25,7 @@ for (const basename of ['', '/studio']) {
     ['motion', '../demo', '/404', null],
   ])(`${basename}/open resolves %s template "%s" once`, async (type, slug, href, endpoint, flags = '') => {
     const search = '?type=' + type + (slug ? '&slug=' + encodeURIComponent(slug) : '') + flags
-      + (flags ? '&template=other&game=other&session=private&tracking_context=11111111-1111-4111-8111-111111111111' : '');
+      + (flags ? '&template=other&game=other&session=private&unexpected=drop' : '');
     expect(isSpaRoutePath('/open')).toBe(true);
     expect(isNotFoundSpaPath('/open', search)).toBe(!endpoint);
     expect(isNotFoundSpaPath('/open/extra', search)).toBe(true);
