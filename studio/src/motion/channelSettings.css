@@ -1,0 +1,61 @@
+.om-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+.om-channel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.om-channel-card header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.om-channel-platform-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--motion-inset);
+  display: inline-block;
+}
+.om-channel-platform-icon-feishu {
+  background: color-mix(in srgb, #3370ff 18%, var(--motion-inset));
+}
+.om-channel-platform-icon-discord {
+  background: color-mix(in srgb, #5865f2 18%, var(--motion-inset));
+}
+.om-channel-platform-icon-slack {
+  background: color-mix(in srgb, #36c5f0 18%, var(--motion-inset));
+}
+.om-channel-field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--motion-text);
+}
+.om-channel-field input {
+  height: var(--motion-control);
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-inset);
+  padding: 0 10px;
+  color: inherit;
+}
+.om-channel-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.om-channel-help {
+  font-size: 12px;
+}
+.om-channel-notice {
+  color: var(--motion-success);
+  font-size: 13px;
+}
+.om-channel-policy {
+  margin-top: 16px;
+}
