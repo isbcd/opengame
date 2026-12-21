@@ -12,7 +12,7 @@ import type {
 import { MissingProviderCredentialsError } from '../providers/errors.ts';
 import { LinkError } from '../providers/link.ts';
 import { emitEvent } from '../events.ts';
-import { hasDirectedPath, resolveTargetDirectorNodeIds } from '../workflows/director-refs.ts';
+import { hasDirectedPath, matchesCharacterName, resolveTargetDirectorNodeIds } from '../workflows/director-refs.ts';
 import type { ProviderGatewayLike } from '../workflows/executor.ts';
 import { CanvasRevisionConflictError, type ProjectStore, readJsonFile, writeJsonAtomic } from './store.ts';
 
@@ -219,9 +219,19 @@ export async function extractProjectEntities(
       const targetDirectors = canvas
         ? resolveTargetDirectorNodeIds(canvas, opts.sourceNodeId, sourceText)
         : [];
+      const allDirectorIds = new Set(
+        canvas ? canvas.nodes.filter((n) => n.type === 'director').map((n) => n.id) : [],
+      );
       const allTurnaroundsWired = !canvas || targetDirectors.every((directorId) =>
         project.entities!
           .filter((e) => e.kind === 'character' && e.refNodeId && canvas!.nodes.some((n) => n.id === e.refNodeId))
+          .filter((char) => {
+            if (allDirectorIds.size <= 1) return true;
+            const wiredToAnotherDirector = canvas!.edges.some(
+              (edge) => edge.source === char.refNodeId && edge.target !== directorId && allDirectorIds.has(edge.target),
+            );
+            return !wiredToAnotherDirector || matchesCharacterName(sourceText, char.name, false);
+          })
           .every((char) =>
             char.refNodeId === directorId ||
             canvas!.edges.some((edge) => edge.source === char.refNodeId && edge.target === directorId) ||
@@ -291,7 +301,12 @@ ${sourceText}
   const createdNodes: CanvasNode[] = [];
   const createdEdges: CanvasEdge[] = [];
   if (opts.createCharacterNodes && canvas) {
-    const characters = merged.filter((e) => e.kind === 'character');
+    const extractedCharNames = new Set(
+      extracted.filter((e) => e.kind === 'character').map((e) => e.name.toLowerCase()),
+    );
+    const characters = merged.filter(
+      (e) => e.kind === 'character' && extractedCharNames.has(e.name.toLowerCase()),
+    );
     const charImgBinding = await providers
       .resolveNodeModelBinding?.({ nodeType: 'image', mode: 'text-to-image', aspectRatio: '16:9' })
       .catch(() => undefined);

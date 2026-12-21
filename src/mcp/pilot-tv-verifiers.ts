@@ -109,6 +109,7 @@ const NON_KEYFRAME_ROLE_VALUES = new Set([
 ]);
 const KEYFRAME_ROLE_VALUES = new Set(['keyframe', 'shot', 'panel', 'frame', 'storyboard']);
 const CASTING_NODE_ID_RE = /(?:^|[-_])(?:char|cast|turnaround|character[-_]?sheet)(?:[-_]|$)/i;
+const SHOT_KEYFRAME_ID_RE = /^(?:shot|kf|keyframe|panel|frame)[-_]/i;
 const CASTING_LABEL_RE =
   /(?:三视图|角色设定|角色参考|定妆|turnaround|character\s*(?:sheet|ref|reference|cast|anchor)|casting\s*sheet)/i;
 const CASTING_PROMPT_RE = /(?:character\s+turnaround|turnaround\s+(?:reference\s+)?sheet|角色三视图)/i;
@@ -171,6 +172,8 @@ function hasPromptOrText(data: Record<string, unknown>): boolean {
 function isCharacterTurnaroundNode(
   node: TvCanvasGraphNode,
   lockedCharNodeIds: ReadonlySet<string>,
+  directorShotImageIds: ReadonlySet<string>,
+  feedsVideoOrTimeline: boolean,
 ): boolean {
   if (nodeTypeOf(node) !== 'image') return false;
   const data = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
@@ -178,13 +181,26 @@ function isCharacterTurnaroundNode(
   if (NON_KEYFRAME_ROLE_VALUES.has(role) || KEYFRAME_ROLE_VALUES.has(role)) {
     return false;
   }
-  return (
+  const hasExplicitCastingMetadata =
     lockedCharNodeIds.has(node.id)
     || CASTING_ROLE_VALUES.has(role)
     || str(data.stage).toLowerCase() === 'casting'
-    || str(data.entityKind).toLowerCase() === 'character'
-    || /turnaround|character/i.test(str(data.imageScenarioId))
-    || CASTING_NODE_ID_RE.test(node.id)
+    || str(data.entityKind).toLowerCase() === 'character';
+  if (hasExplicitCastingMetadata) {
+    return true;
+  }
+  // Heuristic ID/label/prompt checks must never misclassify an actual shot keyframe
+  // (e.g. "shot-1-char-reveal" or "kf-char-1" feeding a video first_frame / editor).
+  if (
+    directorShotImageIds.has(node.id)
+    || str(data.stage).toLowerCase() === 'keyframes'
+    || feedsVideoOrTimeline
+  ) {
+    return false;
+  }
+  return (
+    /turnaround|character/i.test(str(data.imageScenarioId))
+    || (!SHOT_KEYFRAME_ID_RE.test(node.id) && CASTING_NODE_ID_RE.test(node.id))
     || CASTING_LABEL_RE.test(str(data.label))
     || CASTING_PROMPT_RE.test(str(data.prompt))
   );
@@ -335,15 +351,21 @@ export function runTvCanvasAudit(
     }
   }
 
-  // Classify character turnaround / casting nodes and director-bound shot keyframe IDs.
-  const castingNodes: TvCanvasGraphNode[] = [];
-  const castingNodeIds = new Set<string>();
+  const feedsTimelineOrVideoFrame = (nodeId: string): boolean =>
+    (outgoingBySource.get(nodeId) ?? []).some(({ edge, targetNode }) => {
+      const targetType = nodeTypeOf(targetNode);
+      if (targetType === 'editor' || targetType === 'stitch') return true;
+      if (targetType !== 'video') return false;
+      const targetMode = normalizedModeOf(targetNode);
+      if (targetMode === 'reference-to-video' || targetMode === 'ref2v' || targetMode === 'r2v') {
+        return false;
+      }
+      return !/ref|character|style/i.test(str(edge.targetHandle));
+    });
+
+  // Collect director-bound shot keyframe IDs first so heuristic casting detection never misclassifies them.
   const directorShotImageIds = new Set<string>();
   for (const node of nodeById.values()) {
-    if (isCharacterTurnaroundNode(node, lockedCharNodeIds)) {
-      castingNodes.push(node);
-      castingNodeIds.add(node.id);
-    }
     const data = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
     if (Array.isArray(data.scriptShots)) {
       for (const shot of data.scriptShots) {
@@ -356,17 +378,15 @@ export function runTvCanvasAudit(
     }
   }
 
-  const feedsTimelineOrVideoFrame = (nodeId: string): boolean =>
-    (outgoingBySource.get(nodeId) ?? []).some(({ edge, targetNode }) => {
-      const targetType = nodeTypeOf(targetNode);
-      if (targetType === 'editor' || targetType === 'stitch') return true;
-      if (targetType !== 'video') return false;
-      const targetMode = normalizedModeOf(targetNode);
-      if (targetMode === 'reference-to-video' || targetMode === 'ref2v' || targetMode === 'r2v') {
-        return false;
-      }
-      return !/ref|character|style/i.test(str(edge.targetHandle));
-    });
+  // Classify character turnaround / casting nodes.
+  const castingNodes: TvCanvasGraphNode[] = [];
+  const castingNodeIds = new Set<string>();
+  for (const node of nodeById.values()) {
+    if (isCharacterTurnaroundNode(node, lockedCharNodeIds, directorShotImageIds, feedsTimelineOrVideoFrame(node.id))) {
+      castingNodes.push(node);
+      castingNodeIds.add(node.id);
+    }
+  }
 
   const isPureTurnaroundSheet = (nodeId: string): boolean =>
     castingNodeIds.has(nodeId) && !feedsTimelineOrVideoFrame(nodeId);
@@ -517,14 +537,25 @@ export function runTvCanvasAudit(
               : `Connect an upstream image/stage3d node or attach a user-uploaded reference asset to "${node.id}".`,
           });
         }
-      } else if (!hasPrompt) {
-        issues.push({
-          code: 'missing_prompt_or_input',
-          severity: 'error',
-          nodeId: node.id,
-          message: `Image node "${node.id}" (${mode || 'text-to-image'}) is missing a prompt or upstream text/script input.`,
-          fixHint: `Provide data.prompt on "${node.id}" or connect an upstream script/text node.`,
-        });
+      } else {
+        if ((mode === 'text-to-image' || mode === 'text_to_image' || mode === 't2i') && hasRefImageInput) {
+          issues.push({
+            code: 'model_mode_incompatible',
+            severity: 'error',
+            nodeId: node.id,
+            message: `Image node "${node.id}" uses text-only mode "${mode}" while receiving reference image input.`,
+            fixHint: `Change "${node.id}" data.mode to canonical "image-to-image" with a reference-capable image model, or remove the reference image input.`,
+          });
+        }
+        if (!hasPrompt) {
+          issues.push({
+            code: 'missing_prompt_or_input',
+            severity: 'error',
+            nodeId: node.id,
+            message: `Image node "${node.id}" (${mode || 'text-to-image'}) is missing a prompt or upstream text/script input.`,
+            fixHint: `Provide data.prompt on "${node.id}" or connect an upstream script/text node.`,
+          });
+        }
       }
     } else if (type === 'video') {
       videoShotCount += 1;

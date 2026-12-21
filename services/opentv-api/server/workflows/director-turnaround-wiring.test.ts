@@ -476,6 +476,136 @@ describe('Director + character turnaround end-to-end auto-wiring and workflow ex
           assert.equal(kfCall.imagePaths?.length, 1, `${templateId} keyframe must receive turnaround image path`);
         }
       }
+
+      // Built-in short drama template Director breakdown annotates character name even when project.entities is empty
+      const shortTpl = BUILTIN_WORKFLOW_TEMPLATES.find(t => t.id === 'tpl-short-drama-9x16')!;
+      const tplDirProj = await store.createProject({ name: 'Template Director Prompt Test', aspectRatio: '9:16' });
+      await store.updateCanvas(tplDirProj.project.id, tplDirProj.canvas.id, {
+        nodes: structuredClone(shortTpl.nodes),
+        edges: structuredClone(shortTpl.edges),
+      });
+      const tplDirPrompts: string[] = [];
+      const tplDirExecutor = new WorkflowExecutor(store, {
+        ...providers,
+        async generateText(req) {
+          tplDirPrompts.push(req.prompt);
+          return {
+            text: JSON.stringify({
+              title: '霓虹雨夜',
+              shots: [{ index: 1, title: '开场', scene: '林夜立于天台', characters: ['林夜'], visualPrompt: 'Lin Ye on roof', durationSec: 5 }],
+            }),
+            model: 'mock-text',
+          };
+        },
+      });
+      await tplDirExecutor.runNode(tplDirProj.project.id, tplDirProj.canvas.id, 'n-director', { autoCreateWorkflow: false });
+      assert.match(tplDirPrompts[0] ?? '', /角色三视图 · 林夜（角色名：林夜）/);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('scopes turnaround wiring per Director on multi-director canvases without cross-polluting unrelated directors', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'opentv-multi-director-'));
+    try {
+      const store = new ProjectStore(tmpDir);
+      const created = await store.createProject({ name: 'Multi Director Test', aspectRatio: '9:16' });
+      const canvas = await store.getCanvas(created.project.id, created.canvas.id);
+      await store.updateCanvas(created.project.id, canvas.id, {
+        nodes: [
+          {
+            id: 'dir-a',
+            type: 'director',
+            position: { x: 400, y: 0 },
+            data: { label: 'Director A', nodeType: 'director', status: 'idle', prompt: '侦探林夜雨夜追凶' },
+          },
+          {
+            id: 'dir-b',
+            type: 'director',
+            position: { x: 400, y: 400 },
+            data: { label: 'Director B', nodeType: 'director', status: 'idle', prompt: '剑客陆沉御剑破云' },
+          },
+        ],
+        edges: [],
+      });
+
+      let llmCalls = 0;
+      const providers: ProviderGatewayLike = {
+        async generateText(req) {
+          llmCalls += 1;
+          if (req.prompt.includes('陆沉')) {
+            return {
+              text: JSON.stringify({
+                entities: [{ name: '陆沉', kind: 'character', description: '剑客', visualPrompt: 'swordsman Lu Chen', voiceId: 'Puck' }],
+              }),
+              model: 'mock-text',
+            };
+          }
+          return {
+            text: JSON.stringify({
+              entities: [{ name: '林夜', kind: 'character', description: '侦探', visualPrompt: 'detective Lin Ye', voiceId: 'Fenrir' }],
+            }),
+            model: 'mock-text',
+          };
+        },
+        async generateImage() {
+          return { outputs: [{ buffer: TINY_PNG, mimeType: 'image/png' }], model: 'mock-image' };
+        },
+        async generateVideo() {
+          return { outputs: [{ buffer: TINY_MP4, mimeType: 'video/mp4' }], model: 'mock-video' };
+        },
+        async generateAudio() {
+          return { outputs: [{ buffer: Buffer.from('ID3'), mimeType: 'audio/mpeg' }], model: 'mock-audio' };
+        },
+      };
+
+      const resA = await store.withUserDataScope(undefined, () =>
+        extractProjectEntities(store, providers, created.project.id, {
+          canvasId: canvas.id,
+          sourceNodeId: 'dir-a',
+          text: '侦探林夜雨夜追凶',
+          createCharacterNodes: true,
+          createMaterialPresets: false,
+        }),
+      );
+      const resB = await store.withUserDataScope(undefined, () =>
+        extractProjectEntities(store, providers, created.project.id, {
+          canvasId: canvas.id,
+          sourceNodeId: 'dir-b',
+          text: '剑客陆沉御剑破云',
+          createCharacterNodes: true,
+          createMaterialPresets: false,
+        }),
+      );
+
+      const linId = resA.entities.find(e => e.name === '林夜')?.refNodeId;
+      const luId = resB.entities.find(e => e.name === '陆沉')?.refNodeId;
+      assert.ok(linId);
+      assert.ok(luId);
+
+      const finalCanvas = await store.getCanvas(created.project.id, canvas.id);
+      assert.deepEqual(
+        finalCanvas.edges.filter(e => e.target === 'dir-a').map(e => e.source),
+        [linId],
+      );
+      assert.deepEqual(
+        finalCanvas.edges.filter(e => e.target === 'dir-b').map(e => e.source),
+        [luId],
+      );
+
+      // Idempotent retry on dir-b (project-only / hosted receipt path) must reuse receipt without calling LLM again or wiring Lin Ye into dir-b
+      const callsBeforeRetry = llmCalls;
+      const retryB = await store.withUserDataScope(undefined, () =>
+        extractProjectEntities(store, providers, created.project.id, {
+          canvasId: canvas.id,
+          sourceNodeId: 'dir-b',
+          text: '剑客陆沉御剑破云',
+          createCharacterNodes: true,
+          createMaterialPresets: false,
+        }),
+      );
+      assert.equal(llmCalls, callsBeforeRetry, 'idempotent retry on dir-b must hit receipt without re-invoking LLM');
+      assert.equal(retryB.createdEdges.length, 0);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }

@@ -254,6 +254,58 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
     assert.equal(establishingWarnReport.stats.errorCount, 0);
     assert.ok(establishingWarnReport.issues.some(i => i.code === 'keyframe_missing_character_ref' && i.severity === 'warning' && i.nodeId === 'kf-3'));
 
+    // 4b. Keyframe wired with ref_image but still left in explicit text-to-image mode (even with generic model) must fail
+    const t2iModeWithRefReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'char-linye', type: 'image', data: { label: '角色三视图 · 林夜', role: 'character', aspectRatio: '16:9', prompt: 'Turnaround', model: 'nano-banana-3' } },
+        { id: 'kf-1', type: 'image', data: { label: 'Shot 1', mode: 'text-to-image', aspectRatio: '9:16', prompt: 'Lin Ye on roof', model: 'nano-banana-3' } },
+        { id: 'vid-1', type: 'video', data: { label: 'Vid 1', mode: 'image-to-video', aspectRatio: '9:16', durationSec: 5, model: 'happywan-i2v' } },
+      ],
+      edges: [
+        { id: 'e-char-kf', source: 'char-linye', target: 'kf-1', targetHandle: 'ref_image' },
+        { id: 'e-kf-vid', source: 'kf-1', target: 'vid-1', targetHandle: 'first_frame' },
+      ],
+    });
+    assert.equal(t2iModeWithRefReport.passed, false);
+    const t2iModeIssue = t2iModeWithRefReport.issues.find(i => i.code === 'model_mode_incompatible' && i.nodeId === 'kf-1');
+    assert.ok(t2iModeIssue, `expected model_mode_incompatible on kf-1, got ${JSON.stringify(t2iModeWithRefReport.issues)}`);
+    assert.match(t2iModeIssue.fixHint, /image-to-image/);
+
+    // 4c. Shot keyframes whose ID contains "char" (e.g. shot-1-char-reveal, kf-char-1) must NOT be misclassified as turnaround sheets
+    const shotCharIdReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'shot-1-char-reveal', type: 'image', data: { label: 'Shot 1 Hero Reveal', mode: 'text-to-image', aspectRatio: '9:16', prompt: 'Hero steps into rain', model: 'nano-banana-3' } },
+        { id: 'shot-2-alley', type: 'image', data: { label: 'Shot 2 Alley', mode: 'text-to-image', aspectRatio: '9:16', prompt: 'Empty alley', model: 'nano-banana-3' } },
+        { id: 'vid-1', type: 'video', data: { mode: 'image-to-video', aspectRatio: '9:16', durationSec: 5, model: 'happywan-i2v' } },
+        { id: 'vid-2', type: 'video', data: { mode: 'image-to-video', aspectRatio: '9:16', durationSec: 5, model: 'happywan-i2v' } },
+      ],
+      edges: [
+        { id: 'e1', source: 'shot-1-char-reveal', target: 'vid-1', targetHandle: 'first_frame' },
+        { id: 'e2', source: 'shot-2-alley', target: 'vid-2', targetHandle: 'first_frame' },
+      ],
+    });
+    assert.equal(shotCharIdReport.passed, true, `shot-1-char-reveal must not trigger false unlinked_character_reference: ${JSON.stringify(shotCharIdReport.issues)}`);
+
+    // And when a real unlinked turnaround exists, kf-char-1 must still be flagged as an unlinked keyframe
+    const kfCharIdUnlinkedReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'char-linye', type: 'image', data: { label: '角色三视图 · 林夜', role: 'character', aspectRatio: '16:9', prompt: 'Turnaround', model: 'nano-banana-3' } },
+        { id: 'kf-char-1', type: 'image', data: { label: 'Shot 1 Close-up', mode: 'text-to-image', aspectRatio: '9:16', prompt: 'Lin Ye close-up', model: 'nano-banana-3' } },
+        { id: 'vid-1', type: 'video', data: { mode: 'image-to-video', aspectRatio: '9:16', durationSec: 5, model: 'happywan-i2v' } },
+      ],
+      edges: [
+        { id: 'e1', source: 'kf-char-1', target: 'vid-1', targetHandle: 'first_frame' },
+      ],
+    });
+    assert.equal(kfCharIdUnlinkedReport.passed, false);
+    assert.ok(
+      kfCharIdUnlinkedReport.issues.some(i => i.code === 'unlinked_character_reference' && i.nodeId === 'kf-char-1'),
+      `expected unlinked_character_reference on kf-char-1, got ${JSON.stringify(kfCharIdUnlinkedReport.issues)}`,
+    );
+
     // 5. Built-in short drama & motion comic templates wire lead turnaround -> keyframe cleanly and pass canvas_audit
     for (const rel of [
       'packages/opentv-studio/templates/workflows/tpl-short-drama-9x16/template.json',

@@ -33,8 +33,12 @@ const CHARACTER_PROMPT_RE =
   /(?:character\s+turnaround|turnaround\s+(?:reference\s+)?sheet|角色三视图)/i;
 const CJK_RE = /[\u3400-\u9fff]/;
 
-const LABEL_PREFIX_RE =
-  /^(?:角色三视图|角色设定|角色参考|人物三视图|三视图|定妆照|角色|人物|character\s+turnaround(?:\s+sheet)?|turnaround(?:\s+reference)?(?:\s+sheet)?|character\s+(?:sheet|ref|reference|cast|anchor)|casting\s+sheet|character|cast)\s*(?:[·•:：|—–-]\s*)*/i;
+const LABEL_ROLE_TOKEN_SRC =
+  '(?:角色三视图|角色设定图?|角色参考图?|人物三视图|人物设定图?|人物参考图?|三视图|定妆照?|角色|人物|character\\s+turnaround(?:\\s+(?:reference\\s+)?sheet)?|turnaround(?:\\s+(?:reference\\s+)?sheet)?|character\\s+(?:sheet|ref|reference|cast|anchor)|casting\\s+sheet|character|cast)';
+const LABEL_PREFIX_RE = new RegExp(`^${LABEL_ROLE_TOKEN_SRC}\\s*(?:[·•:：|—–-]\\s*)*`, 'i');
+const LABEL_SUFFIX_RE = new RegExp(`(?:\\s*[·•:：|—–-]?\\s*)${LABEL_ROLE_TOKEN_SRC}$`, 'i');
+const LABEL_ONLY_ROLE_RE = new RegExp(`^${LABEL_ROLE_TOKEN_SRC}$`, 'i');
+const LABEL_SEP_RE = /(?:\s*[·•:：|—–]\s*|\s+-\s+)/;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -62,15 +66,28 @@ function splitNameAliases(raw: string): string[] {
 
 function extractNameFromLabel(label: string): string | undefined {
   const trimmed = label.trim();
-  if (!trimmed) return undefined;
-  const cleaned = trimmed.replace(LABEL_PREFIX_RE, '').trim();
-  if (cleaned && cleaned !== trimmed) {
-    return cleaned;
+  if (!trimmed || LABEL_ONLY_ROLE_RE.test(trimmed)) return undefined;
+
+  const sepParts = trimmed.split(LABEL_SEP_RE).filter(Boolean);
+  if (sepParts.length >= 2) {
+    const nonRoleParts = sepParts.filter((part) => !LABEL_ONLY_ROLE_RE.test(part));
+    if (nonRoleParts.length > 0 && nonRoleParts.length < sepParts.length) {
+      return nonRoleParts.join(' · ').trim() || undefined;
+    }
   }
-  const sepParts = trimmed.split(/\s*[·•:：|—–-]\s*/).filter(Boolean);
+
+  const strippedPrefix = trimmed.replace(LABEL_PREFIX_RE, '').trim();
+  if (strippedPrefix && strippedPrefix !== trimmed && !LABEL_ONLY_ROLE_RE.test(strippedPrefix)) {
+    return strippedPrefix;
+  }
+  const strippedSuffix = trimmed.replace(LABEL_SUFFIX_RE, '').trim();
+  if (strippedSuffix && strippedSuffix !== trimmed && !LABEL_ONLY_ROLE_RE.test(strippedSuffix)) {
+    return strippedSuffix;
+  }
+
   if (sepParts.length >= 2) {
     const tail = sepParts[sepParts.length - 1]?.trim();
-    if (tail) return tail;
+    if (tail && !LABEL_ONLY_ROLE_RE.test(tail)) return tail;
   }
   return undefined;
 }
@@ -134,17 +151,30 @@ export function resolveTargetDirectorNodeIds(
       return [sourceNode.id];
     }
     if (sourceNode && (sourceNode.type === 'text' || sourceNode.type === 'script')) {
-      const downstreamDirectors = Array.from(
-        new Set(
-          canvas.edges
-            .filter((e) => e.source === sourceNode.id)
-            .map((e) => byId.get(e.target))
-            .filter((n): n is CanvasNode => n?.type === 'director')
-            .map((n) => n.id),
-        ),
-      );
-      if (downstreamDirectors.length > 0) {
-        return downstreamDirectors;
+      const outgoing = new Map<string, string[]>();
+      for (const edge of canvas.edges) {
+        const list = outgoing.get(edge.source) ?? [];
+        list.push(edge.target);
+        outgoing.set(edge.source, list);
+      }
+      const visited = new Set<string>([sourceNode.id]);
+      const queue: string[] = [sourceNode.id];
+      const downstreamDirectors = new Set<string>();
+      while (queue.length > 0) {
+        const currentId = queue.shift()!;
+        for (const nextId of outgoing.get(currentId) ?? []) {
+          const target = byId.get(nextId);
+          if (!target) continue;
+          if (target.type === 'director') {
+            downstreamDirectors.add(target.id);
+          } else if ((target.type === 'text' || target.type === 'script') && !visited.has(target.id)) {
+            visited.add(target.id);
+            queue.push(target.id);
+          }
+        }
+      }
+      if (downstreamDirectors.size > 0) {
+        return [...downstreamDirectors];
       }
     }
   }
@@ -281,22 +311,30 @@ export function matchShotReferenceNodeIds(
     : undefined;
   const explicitlyCharacterless = Array.isArray(shot.characters) && explicitChars!.length === 0;
 
-  const matchedCharIds: string[] = [];
+  const matchedCharIds = new Set<string>();
+  let hasUnmatchedExplicitEntry = false;
   if (explicitChars && explicitChars.length > 0) {
-    for (const ref of characterRefs) {
-      const matched = ref.names.some((alias) =>
-        explicitChars.some(
-          (entry) =>
+    for (const entry of explicitChars) {
+      let entryMatched = false;
+      for (const ref of characterRefs) {
+        const matched = ref.names.some(
+          (alias) =>
             entry.toLowerCase() === alias.toLowerCase() ||
             matchesCharacterName(entry, alias, true) ||
             matchesCharacterName(alias, entry, true),
-        ),
-      );
-      if (matched) matchedCharIds.push(ref.node.id);
+        );
+        if (matched) {
+          matchedCharIds.add(ref.node.id);
+          entryMatched = true;
+        }
+      }
+      if (!entryMatched) {
+        hasUnmatchedExplicitEntry = true;
+      }
     }
   }
 
-  if (matchedCharIds.length === 0) {
+  if (matchedCharIds.size === 0 || hasUnmatchedExplicitEntry) {
     const visualShotText = [
       shot.title,
       shot.scene,
@@ -308,20 +346,20 @@ export function matchShotReferenceNodeIds(
     if (visualShotText) {
       for (const ref of characterRefs) {
         if (ref.names.some((alias) => matchesCharacterName(visualShotText, alias, false))) {
-          matchedCharIds.push(ref.node.id);
+          matchedCharIds.add(ref.node.id);
         }
       }
     }
-    if (matchedCharIds.length === 0 && typeof shot.dialogue === 'string' && shot.dialogue.trim()) {
+    if (matchedCharIds.size === 0 && typeof shot.dialogue === 'string' && shot.dialogue.trim()) {
       for (const ref of characterRefs) {
         if (ref.names.some((alias) => matchesCharacterName(shot.dialogue!, alias, false))) {
-          matchedCharIds.push(ref.node.id);
+          matchedCharIds.add(ref.node.id);
         }
       }
     }
   }
 
-  if (matchedCharIds.length > 0) {
+  if (matchedCharIds.size > 0) {
     return Array.from(new Set([...matchedCharIds, ...sharedIds]));
   }
 

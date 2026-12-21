@@ -63,6 +63,28 @@ describe('director-refs character turnaround wiring and shot matching', () => {
       ['dir-a'],
     );
 
+    // Multi-hop text -> script -> director chain resolves only the downstream director on multi-director canvas
+    const textA: CanvasNode = {
+      id: 'text-a',
+      type: 'text',
+      position: { x: -200, y: 0 },
+      data: { label: 'Brief A', nodeType: 'text', status: 'idle', prompt: 'Brief A' },
+    };
+    assert.deepEqual(
+      resolveTargetDirectorNodeIds(
+        {
+          nodes: [textA, scriptA, dirA, dirB],
+          edges: [
+            { id: 'e0', source: 'text-a', target: 'script-a' },
+            { id: 'e1', source: 'script-a', target: 'dir-a' },
+          ],
+        },
+        'text-a',
+        'Brief A',
+      ),
+      ['dir-a'],
+    );
+
     // Multi-director without sourceNodeId disambiguates via matching prompt text
     assert.deepEqual(
       resolveTargetDirectorNodeIds({ nodes: [dirA, dirB], edges: [] }, undefined, '仙侠剑客陆沉御剑破云'),
@@ -231,5 +253,51 @@ describe('director-refs character turnaround wiring and shot matching', () => {
     assert.equal(bilingual.characterRefs.length, 1);
     assert.ok(bilingual.characterRefs[0].names.includes('林夜'));
     assert.ok(bilingual.characterRefs[0].names.includes('Lin Ye'));
+
+    // Suffix-style and hyphenated turnaround labels extract the character name rather than boilerplate role text
+    const suffixClassified = classifyUpstreamRefNodes([
+      makeImageNode('c-zh-sep', '林夜 · 角色三视图', { role: 'character' }),
+      makeImageNode('c-en-sep', 'Jean-Luc - Character Turnaround', { role: 'character' }),
+      makeImageNode('c-zh-compact', '苏晚三视图', { role: 'character' }),
+      makeImageNode('c-boilerplate', '角色三视图', { role: 'character' }),
+    ]);
+    assert.deepEqual(suffixClassified.characterRefs.map((r) => [r.node.id, r.names]), [
+      ['c-zh-sep', ['林夜']],
+      ['c-en-sep', ['Jean-Luc']],
+      ['c-zh-compact', ['苏晚']],
+      ['c-boilerplate', []],
+    ]);
+
+    // Partial explicit characters[] match (e.g. mixed Chinese + untranslated English alias) recovers the second
+    // character from visual shot fields without polluting solo shots where all explicit entries matched
+    const partialMatchNodes = [
+      makeImageNode('char-lin', '林夜 · 角色三视图', { role: 'character' }),
+      makeImageNode('char-su', '苏晚 · 角色三视图', { role: 'character' }),
+    ];
+    assert.deepEqual(
+      matchShotReferenceNodeIds(
+        {
+          title: '林夜与苏晚对峙',
+          scene: '林夜和苏晚在雨夜码头面对面站立',
+          visualPrompt: 'Lin Ye and Su Wan confronting each other',
+          characters: ['林夜', 'Su Wan'],
+        },
+        partialMatchNodes,
+      ),
+      ['char-lin', 'char-su'],
+    );
+    assert.deepEqual(
+      matchShotReferenceNodeIds(
+        {
+          title: '林夜突破防线',
+          scene: '林夜独自甩开路人警卫',
+          visualPrompt: 'Lin Ye evading security guard alone',
+          dialogue: '苏晚，我马上到！',
+          characters: ['林夜', '警卫'],
+        },
+        partialMatchNodes,
+      ),
+      ['char-lin'],
+    );
   });
 });

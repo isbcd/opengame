@@ -12,7 +12,7 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { type ExpectedVideoSpecs, type VideoSpec, parseWorkflowScope } from '../../../../packages/opentv-shared/workflow-scope.ts';
 import { editorRenderSettings } from './editor-render.ts';
-import { matchShotReferenceNodeIds } from './director-refs.ts';
+import { classifyUpstreamRefNodes, matchShotReferenceNodeIds } from './director-refs.ts';
 import { repairOnce } from '../remake/retake.ts';
 import { captureEnding, filmSequence, noteEnding, priorState, productionSequence, reviewFilm, shootingSchedule } from '../remake/production-review.ts';
 import type { TakeReviewer } from '../remake/take-observer.ts';
@@ -2557,10 +2557,11 @@ export class WorkflowExecutor {
           ).values(),
         );
         const entities = project.entities ?? [];
+        const { characterRefs } = classifyUpstreamRefNodes(upstreamRefNodes, entities);
         const characterNameByRefNodeId = new Map(
-          entities
-            .filter((e) => e.kind === 'character' && e.refNodeId)
-            .map((e) => [e.refNodeId!, e.name]),
+          characterRefs
+            .filter((ref) => ref.names.length > 0)
+            .map((ref) => [ref.node.id, ref.names[0]]),
         );
         const refDescriptions = upstreamRefNodes.map((n) => {
           const charName = characterNameByRefNodeId.get(n.id);

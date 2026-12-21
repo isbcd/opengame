@@ -48,17 +48,15 @@ export const DirectorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
         if (txt) textParts.push(txt);
       }
       if ((up.type === 'image' || up.type === 'stage3d') && !seenImgs.has(up.id)) {
+        seenImgs.add(up.id);
         const asset: AssetRef | undefined =
           up.data.outputAssets?.find((a) => a.kind === 'image') ??
           up.data.inputAssets?.find((a) => a.kind === 'image');
-        if (asset) {
-          seenImgs.add(up.id);
-          refImages.push({
-            nodeId: up.id,
-            label: up.data.label || asset.name,
-            url: api.getAssetFileUrl(activeProjectId, asset),
-          });
-        }
+        refImages.push({
+          nodeId: up.id,
+          label: up.data.label || asset?.name || up.id,
+          url: asset ? api.getAssetFileUrl(activeProjectId, asset) : '',
+        });
       }
     }
 
