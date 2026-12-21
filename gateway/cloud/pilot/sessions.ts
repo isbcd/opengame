@@ -63,7 +63,7 @@ export {
   type PilotSkills,
 };
 import { conversationDigest } from '../../conversation-digest.ts';
-import { observePilotRequest } from '../../../src/observability/metrics.ts';
+import { observePilotRequest } from '../../../src/observability/gateway-metrics.ts';
 import { projectMountPath, type ProjectAccess } from '../../../shared/agent-projects.ts';
 import type { ChatProjectRecord, ChatProjectStore } from '../../../src/contracts/agent-chat-projects.ts';
 import { chatProjectStoreFor, pilotWriteAccessFor } from '../../chat-project-bindings.ts';

@@ -31,7 +31,7 @@ export function gameMedia(): Plugin {
     },
     load(id) {
       const [file, query] = id.split("?");
-      if (!/\.(?:webp|svg|avif|m4a)$/.test(file) || (query && !["url", "url&no-inline"].includes(query))) return;
+      if (!/\.(?:webp|svg|avif|m4a|webm|mp4)$/.test(file) || (query && !["url", "url&no-inline"].includes(query))) return;
       if (inlineArtwork.has(normalizePath(relative(root, file)))) return;
       // The community glob also sees retired covers with no corresponding card.
       if (file.startsWith(community) && !credited.has(file)) return "export default null;";

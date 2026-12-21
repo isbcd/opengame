@@ -1,7 +1,8 @@
 import { selectedGameRevision } from '../../../../shared/taptap-publish';
 import type { GameCard } from '../../../../shared/game-contract';
 import type { SuperAgentArtifact } from '../../../../shared/super-agent';
-import { bundledGames, communityGames, coverUrl, gameTrialPublication } from '../../motion/game/gameCatalog';
+import { isBundledGameId } from '../../motion/game/bundledGameIds';
+import { communityGames, coverUrl, gameTrialPublication } from '../../motion/game/gameCatalogRuntime';
 import type { GamePublishLinkTarget } from './gamePublishAdapter';
 import type { GamePublishOpenInput } from './gamePublishStore';
 
@@ -19,7 +20,7 @@ export function isTrialGameArtifact(
   if (!projectId) return true;
   if (gameTrialPublication(artifact.url)) return true;
   if (catalogSource === 'template' || catalogSource === 'community') return true;
-  return bundledGames.some(game => game.id === projectId)
+  return isBundledGameId(projectId)
     || communityGames.some(game => game.id === projectId);
 }
 

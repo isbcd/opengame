@@ -3,7 +3,7 @@ import type { GalleryTemplate, TemplatePage } from '../../../shared/catalog';
 import { designRoutes, type DesignSkillSummary, type DesignTemplateSummary } from '../../../shared/design-project';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { designClient } from '../design/designClient';
-import { readCachedCoveredTemplates } from '../motion/useCoveredTemplates';
+import { readCachedCoveredTemplates, validTemplatePage } from '../motion/useCoveredTemplates';
 import { motionApi } from '../motion/useWorkspace';
 
 export function assetAttachments(assets: LibraryAsset[]): SuperAgentResourceAttachment[] {
@@ -40,7 +40,7 @@ export async function loadCloudMotionTemplatesForMention(locale: string, searchQ
   const query = new URLSearchParams({ category: 'all', covered: 'true', limit: '60', offset: '0', locale });
   if (searchQuery) query.set('query', searchQuery);
   const page = await motionApi<TemplatePage>(`/template-catalog?${query}`);
-  return Array.isArray(page?.items) ? page.items : [];
+  return validTemplatePage(page) ? page.items : [];
 }
 
 export function designTemplateToAttachment(tpl: DesignTemplateSummary): SuperAgentResourceAttachment {

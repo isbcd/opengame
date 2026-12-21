@@ -130,6 +130,11 @@ test('the release serves every active and rollback package digest alongside the 
       source: '951eac53713952f706deb477875e30549df3c2ae',
       fingerprint: 'dd119b85b4dc3796c6d51658ffcb0b69972b1223a193c4e789756356d18c5705',
     },
+    {
+      version: '4b84827f1ec347e2f82610a2c977eddbeccd3e2de6a147ec92ab4a53f95bc934',
+      source: '715e6b264c0cf1cbd20a185672118777d19fb7ba',
+      fingerprint: 'f76e3b31a0ba37f67eb896c6254581245c016cdf27f85a71c761fb716b504709',
+    },
   ]);
   const { versions, assets } = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'));
   const router = createGameExternalRoutes(root);
@@ -149,15 +154,19 @@ test('the release serves every active and rollback package digest alongside the 
   }
 
   const old = '547ec6bfa9e3e0d4a79bbc258dfb66a85fad524d99aa90950a6944c0fecaaba0';
-  const active = 'bd59c7e741238f1c6e3dd44dbc4ba61345ca2621c6b4b5dadd4734f7084e1667';
+  const previous = 'bd59c7e741238f1c6e3dd44dbc4ba61345ca2621c6b4b5dadd4734f7084e1667';
+  const active = '471de9729d395cb4a541f2d42ec4fdfc21dc45c5727faed5985e2943700790d2';
   assert.ok(released.has(versions['zh-CN']));
   assert.equal(released.get(versions['zh-CN']), undefined);
-  for (const digest of [old, active]) {
+  for (const digest of [old, previous, active]) {
     assert.notEqual(versions['zh-CN'], digest);
     assert.equal(released.get(digest), true);
     const bytes = await readFile(join(archive, digest + '.json'));
     assert.deepEqual(Buffer.from(await (await get(digest)).arrayBuffer()), bytes);
   }
+  const { packs } = await (await get(active)).json();
+  assert.ok(packs.some((pack: { name: string }) => pack.name === 'game'));
+  for (const pack of packs) assert.ok(sources.at(-1).digests.includes(pack.version), pack.name);
   const bytes = await readFile(join(directory, old + '.json'));
   bytes[0] ^= 1;
   await writeFile(join(directory, old + '.json'), bytes);

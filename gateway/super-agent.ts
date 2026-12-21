@@ -49,15 +49,12 @@ import {
 import type {
   V2AttachmentKind,
   V2CanonicalToolName,
-  V2FailureCategory,
   V2FeedbackReasonTag,
   V2Studio,
-  V2TurnFailureCode,
-  V2TurnFailureStage,
   V2WorkType,
 } from '../tracking/v2/enums.ts';
 import { recordSuperAgentTurnTrace } from '../shared/super-agent-session-tracking.ts';
-import { recordSuperAgentTurn } from '../src/observability/metrics.ts';
+import { recordSuperAgentTurn } from '../src/observability/gateway-metrics.ts';
 import { modelId, slug, uuid } from '../tracking/core.ts';
 import { mcpRawToolNames, mcpToolNames } from '../tracking/events.ts';
 import { superAgentHostContext } from '../tracking/host.ts';
@@ -211,6 +208,7 @@ import {
 } from '../shared/super-agent.ts';
 import { resolveProviderSetupEntry, type ProviderSetupEntry } from '../shared/workspace-url.ts';
 import { getWorkflow, readWorkflowResource, workflowNames, workflowResources, workflowSections } from '../shared/workflow.ts';
+import { stripWorkflowSummaryFence, stripWorkflowSummaryForDisplay } from '../shared/workflow-summary.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { accountMediaState } from './account-media.ts';
 import { adoptAgentProcess, agentInvocation, claudeCliInvocation, normalizeAgentModels, withCallerSurfaceEnv } from './agent-discovery.ts';
@@ -256,13 +254,14 @@ import type {
   SuperAgentStreamPacket,
 } from '../src/contracts/super-agent-cluster.ts';
 import { executeRemoteServiceRun } from './agent-service-adapter.ts';
+import { pilotFailureReason } from './cloud/pilot/failure-reason.ts';
 import {
   cancelPilotInput,
   PILOT_MESSAGES,
   PILOT_STOP_CONFIRM_MS,
   pilotInputRequestId,
   pilotTurnLimitMs,
-  pilotTurnTokenAccess,
+  pilotTurnIdentity,
   resumePilotTurn,
   runPilotTurn,
   type PilotInputClient,
@@ -270,6 +269,7 @@ import {
   type PilotTurnDeps,
   type PilotTurnOutcome,
 } from './cloud/pilot/run.ts';
+import { pilotFailureWithCode, resolveSuperAgentTurnFailureTelemetry } from './super-agent-failure-attribution.ts';
 import {
   APPROVAL_CONNECTION_MESSAGE,
   createPilotApprovalSdk,
@@ -295,12 +295,13 @@ import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { motionProjectLookupFor } from './cloud/motion-projects.ts';
+import { cloudScenarioDesignStudioEnabled, createCloudWorkflowRunLookup, indexAndWriteBackPilotTurnOutputs, snapshotWorkflowOutputsBeforeTurn, validateWorkflowAttachments } from './cloud/scenario-runs.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
 import { preparePilotAttachments, withMotionTitles, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
 import { designCatalog } from '../shared/design-catalog.ts';
 import { pilotCatalog } from './cloud/pilot/catalog.ts';
 import { ATTACHMENT_MESSAGES, shelfAttachmentStore, type ShelfAttachmentStore } from './cloud/shelf/attachments.ts';
-import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject, indexChatOutputs, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
+import { chatOutputsFileUrl, chatOutputsShelfProject, createChatOutputsProject } from './cloud/shelf/outputs.ts';
 import { isClientRequestId, uuidForRequest } from './request-uuid.ts';
 import {
   configuredPilotSkills,
@@ -348,7 +349,8 @@ import {
 import { resolveLocalAgent } from './local-agents.ts';
 import { buildMediaSettingsHandoff, compactModelForDiscovery, MCP_DEFAULT_MODEL_PAGE_LIMIT, resolveMediaSetupEntry } from './media-use.ts';
 import { gatewayFor } from './service.ts';
-import { paidGenerationForbiddenError } from './settings-storage.ts';
+import { paidGenerationForbiddenError, readWorkspacePaidGenerationPolicy } from './settings-storage.ts';
+import { allowsAutomationPaidGeneration, paidMediaAction } from './paid-media-action.ts';
 import {
   AcpBootstrapError,
   agentExitError,
@@ -409,6 +411,7 @@ type StopOptions = {
   /** Pilot's answer for the turn's input is already known, or Pilot could not give one: end the turn here. */
   pilotAnswered?: boolean;
   pilotFailure?: SuperAgentPilotFailure;
+  pilotReason?: string;
   pilotTerminalCode?: Extract<PilotTurnOutcome, { state: 'failed' }>['terminalCode'];
 };
 type ApprovalDecision =
@@ -456,6 +459,8 @@ interface ActiveSuperAgentChat {
   /** Optional per-turn tightening (e.g. a queued on-request item) that does not overwrite chat.permissionMode. */
   permissionMode?: SuperAgentPermissionMode;
   failFastOnApproval?: boolean;
+  /** Server-owned authorization for a single headless automation execution. */
+  automationPaidRunApproved?: boolean;
   turnApprovalCount?: number;
   threadLockRecovered?: boolean;
   done: Promise<void>;
@@ -614,9 +619,8 @@ function settledPilotResult(outcome: SettledPilotTurn): string {
   if (outcome.state === 'idle') return 'COMPLETED';
   if (outcome.state === 'cancelled') return 'CANCELLED';
   if (outcome.terminalCode) return outcome.terminalCode;
-  return turnFailureMetric(superAgentErrorAttribution(outcome.pilotFailure
-    ? Object.assign(new Error(outcome.error), { code: outcome.pilotFailure.code })
-    : outcome.error));
+  const failureCode = outcome.pilotFailure?.code ?? pilotFailureReason(outcome);
+  return turnFailureMetric(superAgentErrorAttribution(pilotFailureWithCode(outcome.error, failureCode)));
 }
 
 /** Count on the replica that saved the transition, independently of the tracking bridge. */
@@ -1591,6 +1595,7 @@ function validateTurnInput(
   if (input.attachments !== undefined && (!Array.isArray(input.attachments) || input.attachments.length > 30)) {
     throw new Error('Too many resource attachments (max 30)');
   }
+  validateWorkflowAttachments(input.attachments);
   if (input.followUpBehavior !== undefined && input.followUpBehavior !== 'steer' && input.followUpBehavior !== 'queue') {
     throw new Error('Invalid follow-up behavior');
   }
@@ -3786,25 +3791,21 @@ export class SuperAgentConversations {
   }
 
   private prepareLiveDisplaySnapshot(snapshot: SuperAgentChat, isLiveTurn: boolean): SuperAgentChat {
-    if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) {
-      return snapshot;
-    }
+    if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) return snapshot;
     let mutated = false;
     const messages = snapshot.messages.map(msg => {
       if (msg.role !== 'assistant' || !msg.text) return msg;
       let sanitized = this.sanitizeAssistantTextForChat(snapshot, msg.text);
       let streamingCard = false;
-      if (isLiveTurn || msg.status === 'streaming') {
+      const streaming = isLiveTurn || msg.status === 'streaming';
+      if (streaming) {
         streamingCard = !msg.choiceCard && hasStreamingChoiceCardFence(sanitized);
         sanitized = stripStreamingChoiceCardFence(sanitized);
       }
+      sanitized = stripWorkflowSummaryForDisplay(sanitized, streaming);
       if (sanitized === msg.text && !streamingCard) return msg;
       mutated = true;
-      return {
-        ...msg,
-        text: sanitized,
-        ...(streamingCard ? { choiceCardStreaming: true } : {}),
-      };
+      return { ...msg, text: sanitized, ...(streamingCard ? { choiceCardStreaming: true } : {}) };
     });
     return mutated ? { ...snapshot, messages } : snapshot;
   }
@@ -5846,7 +5847,7 @@ export class SuperAgentConversations {
     id: string,
     input: SuperAgentTurnInput,
     runtime: SuperAgentRuntimeContext,
-    internalOptions?: { consumeQueuedId?: string },
+    internalOptions?: { consumeQueuedId?: string; automationPaidRunApproved?: boolean },
   ): Promise<SuperAgentChat> {
     const sanitizedContextTags = validateTurnInput(input);
     if (!isSuperAgentId(id)) throw new Error('CONVERSATION_NOT_FOUND');
@@ -6004,7 +6005,7 @@ export class SuperAgentConversations {
       let motionTitles: ReadonlyMap<string, string> | undefined;
       if (deploymentMode() === 'cloud') {
         // Check the attachments before anything runs: one the cloud Agent cannot get fails the send (OPEND-6095).
-        const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources(id));
+        const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources(id), { contextTags: sanitizedContextTags });
         // The cloud runs every turn on Pilot with a model from the cloud model list (OPEND-5964).
         startingPilot?.abort.signal.throwIfAborted();
         pilotGrant = await pilotAccess?.open();
@@ -6274,6 +6275,9 @@ export class SuperAgentConversations {
         supportsChoiceCard: resolvedTrack.supportsChoiceCard,
         ...(turnClarification ? { clarification: turnClarification } : {}),
       });
+      if (internalOptions?.automationPaidRunApproved !== undefined) {
+        active.automationPaidRunApproved = internalOptions.automationPaidRunApproved;
+      }
       if (chat.remote?.activeInput && this.hasPendingPilotTurn(chat)) {
         active.replacingPilotInput = { requestId: chat.remote.activeInput.requestId };
       }
@@ -6770,9 +6774,25 @@ export class SuperAgentConversations {
     const failFast = this.resolveFailFastOnApproval(active, prefs);
     const timeoutMs = this.resolveApprovalTimeoutMs(active, prefs);
 
+    // Read the persisted hard policy too: automation may run in a different
+    // manager from the one that last changed preferences.
+    const workspacePolicy = kind === 'generation' ? await readWorkspacePaidGenerationPolicy(this.store.directory) : undefined;
+    if (active.stopped) return { accepted: false, reason: 'stopped' };
+    if (signal?.aborted) return { accepted: false, reason: 'aborted' };
+
     // Hard zero-spend policy: paid generation is immediately forbidden regardless of chat auto-approval flags.
-    if (kind === 'generation' && paidPolicy === 'forbid') {
+    if (kind === 'generation' && (paidPolicy === 'forbid' || workspacePolicy === 'forbid')) {
       return { accepted: false, reason: 'forbidden' };
+    }
+
+    // Headless automation has no approval UI. Its explicit launch authorizes this
+    // run only; an unattended run must satisfy the current workspace policy.
+    if (kind === 'generation' && active.automationPaidRunApproved !== undefined) {
+      if (meta?.forcePrompt) return { accepted: false, reason: 'budget_cap_fail_fast' };
+      return allowsAutomationPaidGeneration(paidPolicy, active.automationPaidRunApproved)
+        && allowsAutomationPaidGeneration(workspacePolicy ?? 'ask', active.automationPaidRunApproved)
+        ? { accepted: true }
+        : { accepted: false, reason: 'forbidden' };
     }
 
     // Multimodal generation runs automatically by default when workspace preference is enabled and the chat is in auto mode;
@@ -8294,6 +8314,7 @@ export class SuperAgentConversations {
    */
   private async runPilot(active: ActiveSuperAgentChat, input: SuperAgentTurnInput, runtime: SuperAgentRuntimeContext) {
     active.pilotRequestId = pilotInputRequestId(active.chat.id, input.requestId);
+    await snapshotWorkflowOutputsBeforeTurn(this.store.directory, active.chat, active.turnUserMessageId, active.pilotRequestId);
     const prefs = await this.getPreferences();
     const failFast = input.failFastOnApproval === true || this.resolveFailFastOnApproval(active, prefs);
     const approvalTimeoutMs = this.resolveApprovalTimeoutMs(active, prefs);
@@ -8380,6 +8401,10 @@ export class SuperAgentConversations {
         ? { libraryVersion: (assetId: string, versionId: string) => libraryAccessFor(this.store.directory)!.versionFile(assetId, versionId) }
         : {}),
       ...(motionProjectLookupFor(this.store.directory) ? { motionProject: motionProjectLookupFor(this.store.directory)! } : {}),
+      ...(createCloudWorkflowRunLookup(this.store.directory) ? { workflowRun: createCloudWorkflowRunLookup(this.store.directory)! } : {}),
+      ...(cloudScenarioDesignStudioEnabled(this.store.directory) !== undefined
+        ? { designStudioEnabled: cloudScenarioDesignStudioEnabled(this.store.directory) }
+        : {}),
       copyToGame: async (projectId, files) => {
         const shelf = this.shelfAttachmentStore();
         if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);
@@ -8493,7 +8518,6 @@ export class SuperAgentConversations {
   }
 
   private pilotTurnDeps(active: ActiveSuperAgentChat, runtime: SuperAgentRuntimeContext): PilotTurnDeps {
-    const turnToken = pilotTurnTokenAccess(this.store.directory, runtimeEnv.get('dataDir'));
     return {
       appOrigin: resolvePublicOrigin(runtime.origin),
       readPublishRevision: async projectId => (await gameShelf()?.getRevision({ projectId }))?.revision,
@@ -8507,12 +8531,12 @@ export class SuperAgentConversations {
         ? { watchApprovals: (record: SuperAgentPilotInput, client: PilotInputClient) => this.watchPilotApprovals(active, record, client) }
         : {}),
       onMediaJobs: (jobs, source) => this.syncPilotMediaJobs(active, jobs, source),
-      onCancelled: () => this.indexPilotOutputs(active, { state: 'cancelled' }),
+      onCancelled: () => this.indexPilotOutputs(active, { state: 'cancelled' }, true),
       getGameId: () => this.resolveActivePilotGameId(active),
       outputsFileUrl: filePath => chatOutputsFileUrl(active.chat.id, filePath),
       onGameBound: (gameId, game) => this.ensurePilotBuildStage(active, gameId, game),
       ...(active.pilotAttachments ? { attachments: active.pilotAttachments } : {}),
-      ...(turnToken ? { turnToken } : {}),
+      ...pilotTurnIdentity(this.store.directory, runtimeEnv.get('dataDir'), active.pilotGrant?.grant),
       stopConfirmMs: this.options.pilotStopConfirmMs,
       log: (message, detail) => console.warn(`[super-agent] ${message}`, detail ?? {}),
     };
@@ -8534,6 +8558,7 @@ export class SuperAgentConversations {
     // Cancellation can already have queued the project before clearing the input. The worker
     // waits for the save independently of Stop, including when the local deadline wins.
     if (outcome.state === 'stopped' || active.stopped) return this.indexPilotOutputs(active, outcome);
+    let outputsIndexed = false;
     if (outcome.state === 'idle') {
       if (active.pilotDelivery) active.pilotDelivery.committed = outcome.revisions;
       const selection = publishTurnAttachment(active);
@@ -8547,13 +8572,21 @@ export class SuperAgentConversations {
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
     await this.refreshPilotMediaArtifacts(active, outcome);
     if (active.stopped) return this.indexPilotOutputs(active, outcome);
+    if (outcome.state === 'idle') {
+      outputsIndexed = true;
+      await this.indexPilotOutputs(active, outcome);
+    }
     const stop = active.pilotStop;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
+    const pilotReason = outcome.state === 'failed' ? pilotFailureReason(outcome) : undefined;
     const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
-    const failure = typeof error === 'string' && pilotFailure ? Object.assign(new Error(error), { code: pilotFailure.code }) : error;
+    const failureCode = pilotFailure?.code ?? pilotReason;
+    const failure = error !== undefined ? pilotFailureWithCode(error, failureCode) : undefined;
     const pilotTerminalCode = outcome.state === 'failed' ? outcome.terminalCode : undefined;
-    await this.stop(active.chat.id, failure, outcome.state, { ...stop?.options, pilotAnswered: true, pilotFailure, pilotTerminalCode });
-    await this.indexPilotOutputs(active, outcome);
+    await this.stop(active.chat.id, failure, outcome.state, {
+      ...stop?.options, pilotAnswered: true, pilotFailure, pilotReason, pilotTerminalCode,
+    });
+    if (!outputsIndexed) await this.indexPilotOutputs(active, outcome);
   }
 
   private turnPilotMediaArtifacts(active: ActiveSuperAgentChat): SuperAgentArtifact[] {
@@ -8634,37 +8667,25 @@ export class SuperAgentConversations {
 
   /**
    * Lists the media the Agent saved into the conversation's outputs project in the workspace's library (OPEND-6755),
-   * however the turn ended: a turn stopped or failed after generating media still made it. A completed turn reports
-   * the revision Pilot committed, and lists nothing when it did not commit the project; otherwise the latest revision
-   * is listed. The library points at the files where they are; files whose content was already listed are skipped.
-   * A failure only leaves them out of the library.
+   * however the turn ended: a completed turn indexes its committed revision; stopped/failed turns list the latest revision.
    */
-  private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome) {
-    const projectId = chatOutputsShelfProject(active.chat);
-    const library = libraryAccessFor(this.store.directory);
-    const shelf = gameShelf();
-    if (!projectId || !library || !shelf) return;
-    const committed = outcome.state === 'idle' ? outcome.revisions?.[projectId] : undefined;
-    if (outcome.state === 'idle' && !committed) return;
-    // A turn that did not complete lists the project only when the Agent could write it.
-    const writable = active.chat.remote?.session?.mounts?.some(mount =>
-      mount.projectId === OUTPUTS_MOUNT && mount.shelfProjectId === projectId && mount.access === 'rw');
-    if (outcome.state !== 'idle' && !writable) return;
-    // A local Stop can time out before Pilot confirms cancellation. Detaching a running turn also
-    // yields "stopped", but has no pending cancel and must not start watching the project.
-    const cancelled = outcome.state === 'cancelled' || (outcome.state === 'stopped' && !!active.pilotStop);
-    try {
-      if (cancelled) {
-        if (active.deleted) return;
-        active.cancelledOutputs ??= library.queueCancelledOutputs(projectId);
-        await active.cancelledOutputs;
-      } else {
-        await indexChatOutputs(shelf, projectId, library.index, committed);
-      }
-    } catch (error) {
-      if (cancelled) active.cancelledOutputs = undefined;
-      console.warn('[super-agent] Could not add the conversation outputs to the library', { chatId: active.chat.id, error: (error as Error)?.message });
-    }
+  private async indexPilotOutputs(active: ActiveSuperAgentChat, outcome: PilotTurnOutcome, skipWriteback = false): Promise<void> {
+    await indexAndWriteBackPilotTurnOutputs({
+      directory: this.store.directory,
+      chat: active.chat,
+      deleted: active.deleted,
+      hasPilotStop: Boolean(active.pilotStop),
+      cancelledOutputs: active.cancelledOutputs,
+      setCancelledOutputs: next => { active.cancelledOutputs = next; },
+      turnStartedAt: active.turnStartedAt,
+      turnUserMessageId: active.turnUserMessageId,
+      turnArtifactIds: active.turnArtifactIds,
+      pilotRequestId: active.pilotRequestId,
+      pilotDelivery: active.pilotDelivery,
+      outcome,
+      designProjects: designProjectsFor(this.store.directory),
+      skipWriteback,
+    });
   }
 
   /** Whether Pilot holds, or may hold, the input of the turn that is running here. */
@@ -10984,9 +11005,10 @@ export class SuperAgentConversations {
       : exposedPhase1Tools.find(tool => tool.name === normalizedTool);
     if (!toolDef) throw new Error(`Unknown tool: ${toolName}`);
     const forgedArgs = isKernelTool ? normalizeGameKernelArgs(normalizedTool, rawArgs) : rawArgs;
-    const args: Record<string, unknown> = forgedArgs && typeof forgedArgs === 'object' && !Array.isArray(forgedArgs)
-      ? { ...(forgedArgs as Record<string, unknown>) }
-      : { ...rawArgs };
+    const args: Record<string, unknown> = normalizeToolInput(toolDef.inputSchema,
+      forgedArgs && typeof forgedArgs === 'object' && !Array.isArray(forgedArgs)
+        ? { ...(forgedArgs as Record<string, unknown>) }
+        : { ...rawArgs });
     const host = superAgentHostContext(active.chat.engine);
     if (normalizedTool === 'opendesign_present') {
       const normalizedPresentArgs = normalizeToolInput(toolDef.inputSchema, args) ?? args;
@@ -11129,11 +11151,12 @@ export class SuperAgentConversations {
       normalizedTool === 'opendesign_capability_run'
       || (normalizedTool === 'openmotion_capability_run' && (args.action === undefined || args.action === 'run'))
     ) && !isCapabilityDryRun;
+    const paidAction = paidMediaAction(normalizedTool, args);
     let reserved3dBudget:
       | { workspaceDir: string; scopeId: string; requestId: string; owned: boolean; capUnits: number }
       | undefined;
-    if (isLegacyGenerate || isCapabilityRun) {
-      if (normalizedTool === 'openmotion_assets_use' || isCapabilityTool) {
+    if (paidAction) {
+      if ((isLegacyGenerate || isCapabilityRun) && (normalizedTool === 'openmotion_assets_use' || isCapabilityTool)) {
         args.conversationId = active.chat.id;
         if (typeof args.requestId !== 'string' || !args.requestId.trim()) {
           args.requestId = `sa-${assetHash({ conversation: active.chat.id, callId }).slice(0, 48)}`;
@@ -11193,7 +11216,11 @@ export class SuperAgentConversations {
         ? `3D budget cap (${budget3dCapExceeded.usedUnits}/${budget3dCapExceeded.capUnits} units used) — approve extra ${budget3dCapExceeded.capabilityId}`
         : isCapabilityRun && typeof args.capabilityId === 'string' && args.capabilityId.trim()
           ? `Run capability (${args.capabilityId.trim()})`
-          : 'Generate media asset';
+          : paidAction === 'scenario' ? 'Generate scenario media'
+            : paidAction === 'transcript' ? 'Submit transcription'
+              : paidAction === 'batch' ? 'Run content batch (may generate paid media)'
+                : paidAction === 'trigger' ? 'Run or enable automation (may generate paid media)'
+                  : 'Generate media asset';
       const approvalMeta = budget3dCapExceeded
         ? {
             ...(signal ? { signal } : {}),
@@ -11564,6 +11591,7 @@ export class SuperAgentConversations {
               {
                 channel: 'gui',
                 requireGameSelfTests: true,
+                ...(active.automationPaidRunApproved !== undefined ? { automationPaidRunApproved: active.automationPaidRunApproved } : {}),
                 ...(combinedWaitSignal ? { signal: combinedWaitSignal } : {}),
                 ...(reserved3dBudget
                   ? {
@@ -11581,6 +11609,7 @@ export class SuperAgentConversations {
               host,
               {
                 requireGameSelfTests: true,
+                ...(active.automationPaidRunApproved !== undefined ? { automationPaidRunApproved: active.automationPaidRunApproved } : {}),
                 ...(combinedWaitSignal ? { signal: combinedWaitSignal } : {}),
                 ...(reserved3dBudget
                   ? {
@@ -13197,7 +13226,7 @@ export class SuperAgentConversations {
           allowConceptArt: false,
           fallbackId: `choice:${msg.id}`,
         });
-        msg.text = extracted.text;
+        msg.text = stripWorkflowSummaryFence(extracted.text);
         if (extracted.choiceCard && !attachedChoiceCard) {
           msg.choiceCard = extracted.choiceCard;
           attachedChoiceCard = true;
@@ -13219,6 +13248,7 @@ export class SuperAgentConversations {
     active.chat.intent = inferSuperAgentIntent(active.chat);
     this.syncProjectDir(active.chat);
     let turnToolCallCount = 0;
+    let turnToolFailureCount = 0;
     let turnChangedFileCount = 0;
     let capturedTurnMessages: SuperAgentMessage[] = [];
     if (!active.deleted && active.turnUserMessageId) {
@@ -13235,7 +13265,9 @@ export class SuperAgentConversations {
         ? active.chat.messages.slice(turnStartIdx + 1)
         : active.chat.messages;
       capturedTurnMessages = turnMessages;
-      turnToolCallCount = turnMessages.filter(m => m.role === 'tool').length;
+      const toolMessagesInTurn = turnMessages.filter(m => m.role === 'tool');
+      turnToolCallCount = toolMessagesInTurn.length;
+      turnToolFailureCount = toolMessagesInTurn.filter(m => m.toolEvent?.status === 'failed').length;
       const toolFiles = collectToolChangedFiles(turnMessages);
       const merged = mergeTurnChangedFiles(snapshotFiles, toolFiles);
       turnChangedFileCount = merged.length;
@@ -13275,13 +13307,17 @@ export class SuperAgentConversations {
     const reasoningOutputTokens = sanitizeSuperAgentTokenCount(turnUsage?.reasoningOutputTokens ?? turnUsage?.thoughtTokens);
     const contextCompactedCount = Math.min(86_400_000, Math.max(0, Math.round(active.contextCompactedCount ?? 0)));
     const runtimeKind = superAgentRuntimeKind(active.runtimeId ?? active.chat.runtimeId);
-    const failedStage: SuperAgentFailedStage | undefined = turnOutcome === 'failed'
-      ? (errorAttribution?.error_code === 'RUNTIME_UNAVAILABLE'
-        ? (active.stage === 'resolve' || active.stage === 'spawn' ? 'resolve' : active.stage)
-        : errorAttribution?.error_code === 'SPAWN_FAILED'
-          ? (active.stage === 'resolve' || active.stage === 'spawn' || active.stage === 'initialize' ? 'spawn' : active.stage)
-          : active.stage)
-      : undefined;
+    const { failedStage, v2Outcome, v2FailureStage, v2FailureCode, v2FailureCategory } =
+      resolveSuperAgentTurnFailureTelemetry({
+        turnOutcome, activeStage: active.stage, turnToolCallCount, turnToolFailureCount, turnChangedFileCount,
+        capturedTurnMessages, errorAttribution, isTimeout,
+        pilotFailure: options?.pilotFailure, pilotReason: options?.pilotReason,
+        pilotTerminalCode: options?.pilotTerminalCode,
+        chatId: active.chat.id, turnId: active.v2TurnId ?? active.turnUserMessageId ?? null,
+        engine: safeEngine, runtimeId: active.runtimeId ?? active.chat.runtimeId ?? LOCAL_DIRECT_RUNTIME_ID,
+        modelId: safeModelId ?? (typeof rawTurnModel === 'string' ? rawTurnModel : null),
+        pilotRequestId: active.pilotRequestId, error, rawError,
+      });
     const turnArtifactCount = active.turnArtifactIds?.size ?? 0;
     const turnIndex = Math.max(1, active.turnIndex);
     const turnHost = superAgentHostContext(active.chat.engine);
@@ -13355,50 +13391,6 @@ export class SuperAgentConversations {
         (active.deliveredDesignIds?.size ?? 0) > 0 ||
         isWorkUsableBeforeTurn,
       );
-
-      const v2Outcome =
-        turnOutcome === 'completed' ? 'success' : turnOutcome === 'cancelled' ? 'cancelled' : 'failure';
-      let v2FailureStage: V2TurnFailureStage | undefined;
-      let v2FailureCode: V2TurnFailureCode | undefined;
-      let v2FailureCategory: V2FailureCategory | undefined;
-      if (v2Outcome === 'failure') {
-        const rawErrCode = (errorAttribution?.error_code ?? '').toUpperCase();
-        const rawErrDetail = (errorAttribution?.error_detail ?? '').toLowerCase();
-        if (errorAttribution?.error_detail === 'quota_exhausted' || errorAttribution?.error_code === 'RATE_LIMITED') {
-          v2FailureStage = 'model';
-          v2FailureCode = errorAttribution.error_detail === 'quota_exhausted' ? 'insufficient_balance' : 'rate_limited';
-          v2FailureCategory = 'user';
-        } else if (options?.pilotFailure?.code === 'model_not_entitled') {
-          // Pilot can reject the plan before the first progress event advances the stage.
-          v2FailureStage = 'model';
-          v2FailureCode = 'entitlement_required';
-          v2FailureCategory = 'user';
-        } else if (failedStage === 'resolve' || failedStage === 'spawn' || failedStage === 'initialize' || rawErrCode === 'RUNTIME_UNAVAILABLE' || rawErrCode === 'SPAWN_FAILED') {
-          v2FailureStage = 'runtime_start';
-          v2FailureCode = rawErrCode === 'RUNTIME_UNAVAILABLE' ? 'runtime_unavailable' : 'sandbox_start_failed';
-          v2FailureCategory = 'infra';
-        } else if (isTimeout || rawErrCode === 'TIMEOUT') {
-          v2FailureStage = 'timeout';
-          v2FailureCode = 'timeout';
-          v2FailureCategory = 'infra';
-        } else if (rawErrCode.includes('ENTITLEMENT') || rawErrCode.includes('PLAN')) {
-          v2FailureStage = 'model';
-          v2FailureCode = 'entitlement_required';
-          v2FailureCategory = 'user';
-        } else if (rawErrCode.includes('POLICY') || rawErrDetail.includes('safety')) {
-          v2FailureStage = 'model';
-          v2FailureCode = 'policy_blocked';
-          v2FailureCategory = 'policy';
-        } else if (toolFailureCount > 0 && failedStage !== 'turn') {
-          v2FailureStage = 'tool';
-          v2FailureCode = 'tool_execution_failed';
-          v2FailureCategory = 'product';
-        } else {
-          v2FailureStage = 'model';
-          v2FailureCode = 'model_error';
-          v2FailureCategory = 'upstream';
-        }
-      }
 
       const userTurnMsg = active.chat.messages.find(m => m.id === active.turnUserMessageId);
       const assistantReplyText = capturedTurnMessages
