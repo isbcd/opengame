@@ -710,10 +710,10 @@ for (const basePath of [productBasePath(manifest.name), "/custom/game", "/"]) {
   });
 }
 
-for (const [route, status] of [["editor", 200], ["play", 503]]) {
+for (const [route, status] of [["?game=", 200], ["play/", 503]]) {
   test(`unmount ignores a late ${status === 200 ? "empty" : "failed"} lookup on the ${route} route`, async t => {
     const id = "catch-goose-3d";
-    const { document } = browser(t, productBasePath(manifest.name) + "/" + route + "/" + id);
+    const { document } = browser(t, productBasePath(manifest.name) + "/" + route + id);
     const element = document.body.appendChild(document.createElement("div"));
     const host = createFakeHost({ product: manifest.name, state: { account: { state: "signed-out" } } });
     // Hold the body after the transport's abort check so lookup can settle after host release.
@@ -735,8 +735,16 @@ for (const [route, status] of [["editor", 200], ["play", 503]]) {
   });
 }
 
-for (const path of ["explore", "editor/trial", "play/trial", "play/%E6%B8%B8%E6%88%8F", "editor/a%20b"]) {
-  test(`the mounted ${path} route keeps the shell basename and the original publication`, async (t) => {
+// Production Studio replaces these bookmarks: play stays in Game, editor and explore leave it.
+for (const [path, target] of [
+  ["play/trial", { route: "?templatePublicationId=release&via=share&game=trial#stage" }],
+  ["play/%E6%B8%B8%E6%88%8F", { route: "?templatePublicationId=release&via=share&game=%E6%B8%B8%E6%88%8F#stage" }],
+  ["editor/trial", { shell: "/editor/trial?templatePublicationId=release&via=share#stage" }],
+  ["editor/a%20b", { shell: "/editor/a%20b?templatePublicationId=release&via=share#stage" }],
+  ["explore", { shell: "/explore?templatePublicationId=release&via=share#stage" }],
+  ["explore/", { shell: "/explore?templatePublicationId=release&via=share#stage" }],
+]) {
+  test(`the legacy ${path} bookmark lands where production Studio sends it`, async (t) => {
     const basePath = "/custom/game";
     const query = "?templatePublicationId=release&via=share#stage";
     const window = browser(t, basePath + "/" + path + query);
@@ -747,21 +755,23 @@ for (const path of ["explore", "editor/trial", "play/trial", "play/%E6%B8%B8%E6%
     let handle;
     await act(async () => { handle = await mount(element, host.context()); });
     try {
-      assert.ok(element.querySelector(".om-super-agent"));
       await act(async () => { await delay(100); });
       const cards = release.requests.slice(start).filter((url) => url.pathname.endsWith("/card"));
-      if (path === "explore") {
-        assert.deepEqual(cards, []);
-      } else {
+      const navigations = host.state.chrome.filter(call => call.method === "navigate");
+      if (target.route) {
+        assert.equal(window.location.pathname + window.location.search + window.location.hash, basePath + target.route);
+        assert.deepEqual(navigations, []);
+        assert.ok(element.querySelector(".om-super-agent"));
         assert.ok(cards.length);
         for (const url of cards) {
           assert.equal(url.pathname, productApiPrefix(manifest.name) + "/games/" + path.split("/")[1] + "/card");
           assert.equal(url.searchParams.get("templatePublicationId"), "release");
-          assert.equal(url.searchParams.get("details"), "play");
         }
-        assert.match(element.querySelector("[data-game-toasts]")?.textContent, /Could not load games/);
+      } else {
+        assert.deepEqual(navigations.map(call => call.params), [{ to: target.shell, replace: true }]);
+        assert.deepEqual(cards, []);
+        assert.equal(element.querySelector(".om-super-agent"), null);
       }
-      assert.equal(window.location.pathname + window.location.search + window.location.hash, basePath + "/" + path + query);
     } finally {
       await act(async () => handle.unmount());
     }
@@ -773,7 +783,7 @@ for (const path of ["explore", "editor/trial", "play/trial", "play/%E6%B8%B8%E6%
 test("without a host API prefix the packaged mount keeps every gateway request on the product default", async (t) => {
   // src/host/api/prefix-mount.test.mjs covers a host prefix in its own process.
   const prefix = productApiPrefix(manifest.name);
-  const window = browser(t, productBasePath(manifest.name) + "/editor/trial?templatePublicationId=release");
+  const window = browser(t, productBasePath(manifest.name) + "/?templatePublicationId=release&game=trial");
   const element = window.document.body.appendChild(window.document.createElement("div"));
   const host = createFakeHost({ product: manifest.name, state: { account: { state: "signed-out" } } });
   const context = host.context();
@@ -956,6 +966,14 @@ test("the Game build rejects editor and legacy shell imports", async (t) => {
   }
 });
 
+test("the guest redirect ships scoped loading styles without Studio shell resets", () => {
+  const css = builtStyle("GuestSignInModal.css");
+  assert.match(css, /:where\(\[data-od-product=game\]\) \.motion-loading\{[^}]*display:grid/);
+  assert.match(css, /\.motion-loading\[data-full-page\]\{background:var\(--motion-shell\)/);
+  assert.match(css, /\.motion-loading-label\{[^}]*color:var\(--motion-muted\)/);
+  assert.doesNotMatch(css, /#root/);
+});
+
 test("the cold composer defers workspace controls and no bundle resets the shell", () => {
   const mount = builtStyle("App.css");
   const home = builtStyle("GameHome.css");
@@ -1112,4 +1130,24 @@ test("the Game graph rejects legacy assets inlined from import.meta.url", async 
   writeFileSync(join(directory, asset), '<svg xmlns="http://www.w3.org/2000/svg"/>');
   writeFileSync(probe, `export const url = new URL("./${asset}", import.meta.url);`);
   await assert.rejects(buildFixture(probe), /Legacy Studio, editor, auth, or campaign input.*legacy-shell\/forbidden\.svg/s);
+});
+
+test("a refused legacy shell navigation renders the existing Game home instead of a blank mount", async t => {
+  const basePath = "/custom/game";
+  const window = browser(t, basePath + "/explore");
+  const element = window.document.body.appendChild(window.document.createElement("div"));
+  const host = createFakeHost({
+    product: manifest.name, basePath, state: { account: { state: "signed-out" } },
+    handlers: { "chrome@1": { navigate: () => hostErr("POLICY_DENIED", "Unavailable") } },
+  });
+  const { mount } = await import(entry);
+  let handle;
+  await act(async () => { handle = await mount(element, host.context()); });
+  try {
+    await act(async () => { await delay(100); });
+    assert.ok(element.querySelector(".om-super-agent"));
+    assert.equal(window.location.pathname, basePath + "/explore");
+  } finally {
+    await act(async () => handle.unmount());
+  }
 });

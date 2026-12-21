@@ -22,6 +22,11 @@ export type LibraryIndexInput = {
   game?: { id: string; title: string };
 };
 
+export type ShelfIndexReceipt =
+  | { path: string; status: 'confirmed'; assetId: string; versionId: string }
+  | { path: string; status: 'pending'; jobId: string }
+  | { path: string; status: 'failed'; reason: 'invalid_media' | 'version_unavailable' | 'worker_failed' | 'not_media' | 'deleted' };
+
 export type LibraryIndexer = (input: LibraryIndexInput) => Promise<unknown>;
 
 /**

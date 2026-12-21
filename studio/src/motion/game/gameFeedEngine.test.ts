@@ -3,6 +3,8 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { gameApi } from './gameCatalog';
+import * as gameCatalogRuntime from './gameCatalogRuntime';
+import { initialLocalFeedTemplates } from './starterBundledGames';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { CURATED_TOP_EARNING_ORDER, type GameCard, type GameGenre } from '../../../../shared/game-contract';
 import {
@@ -369,6 +371,43 @@ describe('gameFeedEngine', () => {
       container.remove();
       vi.useRealTimers();
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('preserves initial starter templates when loadBundledGames rejects in non-cloud mode', async () => {
+    setCachedCloudDisklessMode(false);
+    const catalog = vi.spyOn(gameApi, 'catalog').mockRejectedValue(new Error('offline'));
+    const loadBundled = vi.spyOn(gameCatalogRuntime, 'loadBundledGames').mockRejectedValue(new Error('chunk failed'));
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    let controller: GameFeedController | null = null;
+
+    function Probe() {
+      controller = useGameFeedController({ enabled: true, currentGameId: null });
+      return null;
+    }
+
+    try {
+      await act(async () => {
+        root.render(createElement(Probe));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        await controller!.preparePool();
+      });
+      const poolIds = new Set(controller!.poolIndex.items.map(item => item.game.id));
+      for (const starter of initialLocalFeedTemplates) {
+        expect(poolIds.has(starter.id)).toBe(true);
+      }
+      expect(controller!.totalPoolCount).toBeGreaterThanOrEqual(initialLocalFeedTemplates.length);
+    } finally {
+      await act(async () => { root.unmount(); });
+      container.remove();
+      catalog.mockRestore();
+      loadBundled.mockRestore();
+      setCachedCloudDisklessMode(null);
     }
   });
 });
