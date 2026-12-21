@@ -12,7 +12,7 @@ export function createLibraryUsageRoutes(deps: { db: Database; gateway?: Platfor
     if (workspaceId !== auth.workspaceId) return c.json({ code: 'FORBIDDEN' }, 403);
     let plan = 'Free';
     if (deps.gateway?.getBillingSummary) {
-      try { plan = (await deps.gateway.getBillingSummary(gatewayCallContextFromAuth(auth)))?.plan ?? plan; } catch { /* usage remains readable during billing outage */ }
+      try { plan = (await deps.gateway.getBillingSummary(gatewayCallContextFromAuth(auth)))?.plan ?? plan; } catch { /* fail-open: usage remains readable during billing outage */ }
     }
     return c.json(await getLibraryUsage(deps.db, workspaceId, plan));
   });
