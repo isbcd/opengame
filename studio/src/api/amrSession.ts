@@ -59,3 +59,15 @@ export async function postAmrSessionAction(
     body: JSON.stringify({ expectedAppUserId: owner.appUserId, expectedSessionId: owner.sessionId }),
   }, AMR_SIGNOUT_TIMEOUT_MS);
 }
+
+export async function postMergedStudioLogout(fetcher: typeof fetch, url: string, owner: StudioSignoutOwner): Promise<void> {
+  try {
+    const response = await fetchWithTimeout(fetcher, url, {
+      method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error', keepalive: true,
+      headers: { 'x-expected-app-user-id': encodeURIComponent(owner.appUserId) },
+    }, AMR_SIGNOUT_TIMEOUT_MS);
+    if (!response.ok && response.status !== 409) console.warn(`[auth] Studio logout rejected (${response.status})`);
+  } catch {
+    console.warn('[auth] Studio logout unavailable');
+  }
+}

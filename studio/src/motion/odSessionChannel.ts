@@ -1,7 +1,7 @@
 import { readPublicBase } from '../../../shared/public-base';
 import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch, setPrivateSwrIdentity } from './swrCache';
 import { safeLocalStorage } from '../utils/safeStorage';
-import { postAmrSessionAction, resolveAmrSession, type StudioSignoutOwner } from '../api/amrSession';
+import { postMergedStudioLogout, postAmrSessionAction, resolveAmrSession, type StudioSignoutOwner } from '../api/amrSession';
 
 interface MetaDocument {
   querySelector(selectors: string): { getAttribute(name: string): string | null } | null;
@@ -98,10 +98,10 @@ export function subscribeOdSessionChanges(onChange: (message: OdSessionChangedMe
   return () => target.removeEventListener('message', listener);
 }
 
-function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
+function readAmrSignoutConfig(doc?: MetaDocument): { origin: string; logout?: string } | null {
   const documentRef = doc ?? globalThis.document as MetaDocument | undefined;
   const base = readPublicBase(documentRef);
-  if (!base || !documentRef) return null;
+  if (!documentRef) return null;
   const meta = documentRef.querySelector('meta[data-amr-signout-enabled="1"]');
   if (!meta) return null;
   const raw = meta.getAttribute('data-amr-signout-origin')?.trim();
@@ -109,7 +109,11 @@ function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
   try {
     const origin = new URL(raw);
     if (!['https:', 'http:'].includes(origin.protocol) || origin.origin !== raw) return null;
-    return { origin: origin.origin };
+    if (base) return { origin: origin.origin };
+    if (meta.getAttribute('data-legacy-studio-origin') !== globalThis.location?.origin) return null;
+    const logout = new URL(meta.getAttribute('data-merged-studio-logout') ?? '');
+    if (!['https:', 'http:'].includes(logout.protocol) || !logout.pathname.endsWith('/auth/logout')) return null;
+    return { origin: origin.origin, logout: logout.href };
   } catch {
     // fail-open: malformed runtime metadata must not interrupt local logout.
     return null;
@@ -123,7 +127,7 @@ export type AmrAuthSessionMessage =
 
 function openAmrAuthSessionChannel(): BroadcastChannel | null {
   if (amrChannel) return amrChannel;
-  if (!readAmrSignoutConfig() || typeof BroadcastChannel !== 'function') return null;
+  if (!readPublicBase() || !readAmrSignoutConfig() || typeof BroadcastChannel !== 'function') return null;
   try {
     amrChannel = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
   } catch {
@@ -254,17 +258,14 @@ export async function signOutMergedSiteAmrSession(owner: StudioSignoutOwner | nu
   await signOutMergedSiteAmrSessionInternal(owner, fetcher);
 }
 
-function isMergedSiteAmrSignoutEnabled(): boolean {
-  return readAmrSignoutConfig() !== null;
-}
-
 /** Wait for the AMR sign-out briefly so page navigation does not abort the browser request. */
 export async function signOutMergedSiteAmrSessionBeforeNavigation(
   owner: StudioSignoutOwner | null,
   fetcher: typeof fetch = fetch,
   timeoutMs = AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS,
 ): Promise<void> {
-  if (!owner || !isMergedSiteAmrSignoutEnabled()) return;
+  const config = readAmrSignoutConfig();
+  if (!owner?.appUserId || !config) return;
   const state: AmrSignoutNotificationState = { notified: false, timedOut: false };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>(resolve => {
@@ -276,7 +277,10 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
     }, timeoutMs);
   });
   try {
-    await Promise.race([signOutMergedSiteAmrSessionInternal(owner, fetcher, state), timeout]);
+    await Promise.race([Promise.all([
+      signOutMergedSiteAmrSessionInternal(owner, fetcher, state),
+      config.logout && postMergedStudioLogout(fetcher, config.logout, owner),
+    ]), timeout]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
@@ -321,7 +325,7 @@ export function subscribeMergedSessionChanges(
   const onVisible = () => {
     if (!amrChannel && document.visibilityState === 'visible') revalidate();
   };
-  const enabled = typeof window !== 'undefined' && readAmrSignoutConfig() !== null;
+  const enabled = typeof window !== 'undefined' && !!readPublicBase() && readAmrSignoutConfig() !== null;
   if (enabled) {
     window.addEventListener('focus', onFocus);
     window.addEventListener('pageshow', onRestore);

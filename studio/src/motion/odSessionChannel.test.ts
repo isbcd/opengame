@@ -674,3 +674,23 @@ it('does not use the console as the source of a missing Studio account', async (
   await signOutMergedSiteAmrSessionBeforeNavigation(studioSignoutOwner(null), fetcher);
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it.each(['app-1', 'app-2'])('uses the legacy owner for both logout targets when the console is %s', async appUserId => {
+  const meta = document.createElement('meta');
+  meta.name = 'openmotion-auth';
+  const logout = 'https://site.example.test/studio/auth/logout';
+  Object.assign(meta.dataset, {
+    legacyStudioOrigin: location.origin, mergedStudioLogout: logout,
+    amrSignoutEnabled: '1', amrSignoutOrigin: 'https://vela-api.example.test',
+  });
+  document.head.appendChild(meta);
+  const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === 'GET' ? Response.json({ appUserId, sessionId: 'sess-1' }) : Response.json({ ok: true }));
+  await signOutMergedSiteAmrSessionBeforeNavigation(studioOwner, fetcher);
+  expect(fetcher).toHaveBeenCalledWith(logout, expect.objectContaining({
+    method: 'POST', credentials: 'include', redirect: 'error', headers: { 'x-expected-app-user-id': 'app-1' },
+  }));
+  const posts = fetcher.mock.calls.filter(([url, init]) => url !== logout && init?.method === 'POST');
+  expect(posts.map(([, init]) => JSON.parse(String(init?.body)))).toEqual(appUserId === 'app-1'
+    ? [{ expectedAppUserId: 'app-1', expectedSessionId: 'sess-1' }] : []);
+});
