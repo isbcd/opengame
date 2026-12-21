@@ -1,6 +1,15 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useState } from 'react';
+import { CloudDesignSystemsModal } from '../../../packages/opendesign-studio/src/components/cloud/CloudCatalogGallery';
+import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
+import type {
+  DesignCloudClient,
+  DesignSystemDetail as CloudDesignSystemDetail,
+  DesignSystemPreviewPage,
+  DesignSystemSummary as CloudDesignSystemSummary,
+} from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import { Popover } from '../components/ui/Popover';
+import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import styles from './DesignSystemPalettePopover.module.css';
@@ -11,24 +20,88 @@ export interface PaletteDesignSystemItem {
   category: string;
   description: string;
   swatches: readonly string[];
+  previewPages?: readonly DesignSystemPreviewPage[];
+}
+
+type RawCatalogSystem = {
+  id?: unknown;
+  name?: unknown;
+  title?: unknown;
+  category?: unknown;
+  description?: unknown;
+  swatches?: unknown;
+  previewPages?: unknown;
+};
+
+function normalizePaletteSystem(raw: RawCatalogSystem): PaletteDesignSystemItem | null {
+  if (!raw || typeof raw.id !== 'string' || !raw.id.trim()) return null;
+  const label = typeof raw.name === 'string' && raw.name.trim()
+    ? raw.name.trim()
+    : (typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : raw.id);
+  const previewPages = Array.isArray(raw.previewPages)
+    ? (raw.previewPages.filter(
+        (page): page is DesignSystemPreviewPage =>
+          Boolean(page && typeof page === 'object' && typeof (page as DesignSystemPreviewPage).path === 'string'),
+      ))
+    : [];
+  return {
+    id: raw.id,
+    name: label,
+    category: typeof raw.category === 'string' ? raw.category : '',
+    description: typeof raw.description === 'string' ? raw.description : '',
+    swatches: Array.isArray(raw.swatches) ? raw.swatches.filter((c): c is string => typeof c === 'string') : [],
+    previewPages,
+  };
 }
 
 let cachedDesignSystems: PaletteDesignSystemItem[] | null = null;
 let inflightDesignSystems: Promise<PaletteDesignSystemItem[]> | null = null;
 
+export function resetDesignSystemsPaletteCache(): void {
+  cachedDesignSystems = null;
+  inflightDesignSystems = null;
+}
+
+async function loadCloudFallbackDesignSystems(): Promise<PaletteDesignSystemItem[]> {
+  try {
+    const res = await fetch('/api/design/design-systems', { credentials: 'same-origin' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const rawRows: unknown[] = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.designSystems)
+        ? data.designSystems
+        : Array.isArray(data?.systems)
+          ? data.systems
+          : [];
+    return rawRows
+      .map(item => normalizePaletteSystem(item as RawCatalogSystem))
+      .filter((item): item is PaletteDesignSystemItem => item !== null);
+  } catch {
+    return [];
+  }
+}
+
 async function loadPublicDesignSystems(): Promise<PaletteDesignSystemItem[]> {
   if (cachedDesignSystems) return cachedDesignSystems;
   if (!inflightDesignSystems) {
-    inflightDesignSystems = fetch('/api/design/design-systems', { credentials: 'same-origin' })
-      .then(async res => {
-        if (!res.ok) return [];
-        const data = await res.json();
-        const rows = Array.isArray(data) ? data : Array.isArray(data?.designSystems) ? data.designSystems : [];
-        cachedDesignSystems = rows;
-        return rows as PaletteDesignSystemItem[];
-      })
-      .catch(() => [])
-      .finally(() => { inflightDesignSystems = null; });
+    inflightDesignSystems = (async () => {
+      try {
+        const res = await designClient.listSystems();
+        const normalized = (res?.systems ?? [])
+          .map(item => normalizePaletteSystem(item as unknown as RawCatalogSystem))
+          .filter((item): item is PaletteDesignSystemItem => item !== null);
+        if (normalized.length > 0) {
+          cachedDesignSystems = normalized;
+          return normalized;
+        }
+      } catch {
+        // Fall through to standalone cloud endpoint when Studio catalog route is unavailable.
+      }
+      const fallback = await loadCloudFallbackDesignSystems();
+      if (fallback.length > 0) cachedDesignSystems = fallback;
+      return fallback;
+    })().finally(() => { inflightDesignSystems = null; });
   }
   return inflightDesignSystems;
 }
@@ -40,6 +113,7 @@ export function DesignSystemPalettePopover({
   open,
   onOpenChange,
   onSelect,
+  onPreviewAll,
 }: {
   selectedId?: string | null;
   selectedName?: string | null;
@@ -47,6 +121,7 @@ export function DesignSystemPalettePopover({
   open: boolean;
   onOpenChange: (next: boolean) => void;
   onSelect: (system: { id: string; name: string } | null) => void;
+  onPreviewAll?: (initialId?: string) => void;
 }) {
   const { locale } = useI18n();
   const isZh = (locale ?? '').toLowerCase().startsWith('zh');
@@ -54,6 +129,8 @@ export function DesignSystemPalettePopover({
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [galleryInitialId, setGalleryInitialId] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     if (!open || systems.length > 0) return;
@@ -91,7 +168,62 @@ export function DesignSystemPalettePopover({
 
   const triggerLabel = selectedName || selectedSystem?.name || (isZh ? '设计体系' : 'Design system');
 
+  const cloudSystems = useMemo<CloudDesignSystemSummary[]>(
+    () => systems.map(item => ({
+      id: item.id,
+      name: item.name,
+      category: item.category,
+      description: item.description,
+      swatches: item.swatches,
+      previewPages: item.previewPages ?? [],
+      readOnly: true,
+    })),
+    [systems],
+  );
+
+  const paletteModalClient = useMemo(() => ({
+    getDesignSystem: async (id: string, signal?: AbortSignal): Promise<CloudDesignSystemDetail> => {
+      const match = systems.find(item => item.id === id);
+      try {
+        const res = await designClient.getSystem(id, signal);
+        const sys = res?.system;
+        if (sys && typeof sys.designMd === 'string') {
+          return {
+            id: sys.id,
+            name: sys.title || match?.name || sys.id,
+            category: sys.category || match?.category || '',
+            description: sys.description || match?.description || '',
+            swatches: Array.isArray(sys.swatches) ? sys.swatches : (match?.swatches ?? []),
+            previewPages: match?.previewPages ?? [],
+            readOnly: true,
+            designMd: sys.designMd,
+            tokensCss: typeof sys.tokensCss === 'string' ? sys.tokensCss : null,
+          };
+        }
+      } catch {
+        // Fall back to cloud endpoint if Studio catalog detail route is unavailable.
+      }
+      const cloudRes = await fetch(`/api/design/design-systems/${encodeURIComponent(id)}`, { credentials: 'same-origin', signal });
+      if (!cloudRes.ok) throw new Error(`HTTP ${cloudRes.status}`);
+      return cloudRes.json() as Promise<CloudDesignSystemDetail>;
+    },
+    buildDesignSystemPreviewUrl: (id: string, page: string) =>
+      `/api/design/design-systems/${encodeURIComponent(id)}/preview/${encodeURIComponent(page)}`,
+  }) as unknown as DesignCloudClient, [systems]);
+
+  const handlePreviewAll = () => {
+    const initialId = previewSystem?.id;
+    onOpenChange(false);
+    if (onPreviewAll) {
+      onPreviewAll(initialId);
+      return;
+    }
+    setGalleryInitialId(initialId);
+    setGalleryOpen(true);
+  };
+
   return (
+    <>
     <Popover
       open={open}
       onOpenChange={next => { onOpenChange(next); if (!next) setHoveredId(null); }}
@@ -160,6 +292,15 @@ export function DesignSystemPalettePopover({
               {isZh ? '清除' : 'Clear'}
             </Button>
           )}
+          <Button
+            variant="ghost"
+            size="sm"
+            type="button"
+            disabled={loading && systems.length === 0}
+            onClick={handlePreviewAll}
+          >
+            {isZh ? '预览全部' : 'Preview all'}
+          </Button>
         </div>
 
         <div className={styles.body}>
@@ -249,5 +390,24 @@ export function DesignSystemPalettePopover({
         </div>
       </div>
     </Popover>
+    {galleryOpen && (
+      <OpenDesignLocaleProvider locale={locale}>
+        <CloudDesignSystemsModal
+          client={paletteModalClient}
+          systems={cloudSystems}
+          initialSystemId={galleryInitialId}
+          onAttachSystem={sys => {
+            onSelect({ id: sys.id, name: sys.name });
+            setGalleryOpen(false);
+          }}
+          onCreateWithSystem={sys => {
+            onSelect({ id: sys.id, name: sys.name });
+            setGalleryOpen(false);
+          }}
+          onClose={() => setGalleryOpen(false)}
+        />
+      </OpenDesignLocaleProvider>
+    )}
+    </>
   );
 }

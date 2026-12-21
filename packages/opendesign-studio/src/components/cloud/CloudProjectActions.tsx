@@ -57,11 +57,11 @@ export function CloudProjectActions({
             row.workspaceId !== workspaceId
             && row.workspaceType !== workspaceType
             && row.lifecycleState === 'active'
-            && row.effectiveWriteAccess !== 'read_only',
+            && row.effectiveWriteAccess === 'writable',
           )
         : rows.filter(row =>
             row.lifecycleState === 'active'
-            && row.effectiveWriteAccess !== 'read_only',
+            && row.effectiveWriteAccess === 'writable',
           );
       setTargets(eligible);
       setTargetId(
@@ -137,7 +137,7 @@ export function CloudProjectActions({
     }
     try {
       const rows = await cloudDirectory();
-      const writable = rows.filter(row => row.lifecycleState === 'active' && row.effectiveWriteAccess !== 'read_only');
+      const writable = rows.filter(row => row.lifecycleState === 'active' && row.effectiveWriteAccess === 'writable');
       if (writable.length >= 2) {
         setAction('fork');
         return;

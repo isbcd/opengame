@@ -237,7 +237,7 @@ function ProjectHistoryPanel({ onRestored = reloadProject, compact = false, allo
       <ul>{selected.files.map(file => <li key={file.path}><Tooltip label={file.path} wrap><code>{file.path}</code></Tooltip>
         <span>{file.status === 'added' || file.before === null ? t('Created') : file.status === 'deleted' || file.after === null ? t("Deleted") : t("Modified")}</span></li>)}</ul></>}
       <div className="motion-history-detail-actions">
-        {!compact && <Button
+        <Button
           variant="plain"
           type="button"
           className="motion-button"
@@ -254,7 +254,7 @@ function ProjectHistoryPanel({ onRestored = reloadProject, compact = false, allo
           {peekData?.entryId === selected.id
             ? (isZh ? '关闭预览' : 'Close preview')
             : (isZh ? '仅预览' : 'Preview')}
-        </Button>}
+        </Button>
         {allowPinning && <Button variant="plain" type="button" className="motion-button" disabled={disabled} onClick={() => { trackStudioClick('version_history', 'pin_version', projectId, undefined, selected.pinned ? 'off' : 'on'); void pin(selected); }}>{selected.pinned ? t("Unpin version") : t("Keep this version")}</Button>}
         <Button variant="plain" type="button" className="motion-button motion-button-primary" disabled={disabled || (currentSeq == null ? selected.id === entries.at(-1)?.id : selected.seq === currentSeq)}
           onClick={() => { trackStudioClick('version_history', 'restore_version', projectId); void restore(selected); }}>{t("Restore this version")}</Button>

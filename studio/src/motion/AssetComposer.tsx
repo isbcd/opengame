@@ -263,7 +263,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     selected?.provider === 'account'
       && (accountNotIncluded || (accountPlan && !['pro', 'max', 'ultra', 'team', 'enterprise'].includes(accountPlan))),
   );
-  const isLockedHighRes = (value: string) => isResolutionLockedForComposer(value, draft.modality, account, selected?.id, highResLockedForPlan);
+  const isLockedHighRes = (value: string) => isResolutionLockedForComposer(value, draft.modality, account, selected?.modelId ?? selected?.id, accountPlan, accountNotIncluded, highResLockedForPlan);
   const capabilityMaxReferences = scene?.id === 'text-to-video' ? undefined : activeCapability?.input.maxReferences;
   const maximumReferences = selected
     ? Math.min(modelReferenceLimit(selected), featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity)
