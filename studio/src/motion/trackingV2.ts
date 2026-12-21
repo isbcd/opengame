@@ -923,9 +923,18 @@ function enqueueV2Event(
 }
 
 function isGuestHomeArrival(packet: V2ClientPacket): boolean {
-  return queuedSessionIdentity?.known === true && !queuedSessionIdentity.signedIn &&
-    packet.event_name === 'page_viewed' && packet.properties.page === 'explore' &&
-    packet.properties.scene === 'gallery' && !hasIdentitySensitiveEntityProps(packet.properties);
+  if (
+    queuedSessionIdentity?.known !== true ||
+    queuedSessionIdentity.signedIn ||
+    packet.event_name !== 'page_viewed' ||
+    hasIdentitySensitiveEntityProps(packet.properties)
+  ) {
+    return false;
+  }
+  return (
+    (packet.properties.page === 'home' && packet.properties.scene === 'composer') ||
+    (packet.properties.page === 'explore' && packet.properties.scene === 'gallery')
+  );
 }
 
 function scheduleFlush(immediate: boolean): void {
