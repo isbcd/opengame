@@ -1,3 +1,4 @@
+import { withRootPathsRelative } from './preview-root-paths.ts';
 import { formatFileVersion } from '../etag.ts';
 import { standaloneHtmlSources } from './standalone-html-sources.ts';
 import { isPassivePreviewTag, isPreviewDataScript, staticPreviewHtmlSources } from './preview-html-sources.ts';
@@ -50,7 +51,6 @@ import {
 } from '@hyperframes/core/compiler/html-document';
 import {
   injectDeterministicFontFaces,
-  type InjectDeterministicFontFacesOptions,
 } from '@hyperframes/core/fonts/embed';
 import { trackFontCacheWrites } from '../../infra/font-cache-activity.ts';
 import {
@@ -112,6 +112,7 @@ export interface BundlePreviewOptions {
   /** Serve large project scripts through the authorized, versioned asset base. */
   readonly cacheProjectScripts?: boolean;
   readonly runtimeUrl?: string;
+  readonly apiPrefix?: string;
   readonly baseHref?: string;
   readonly gsapBaseUrl?: string;
   readonly capture?: boolean;
@@ -423,14 +424,6 @@ function joinJsChunks(chunks: readonly string[]): string {
     .join('\n');
 }
 
-function withRootPathsRelative(html: string, baseHref: string): string {
-  const normalizedBase = baseHref.endsWith('/') ? baseHref : `${baseHref}/`;
-  return html.replace(
-    /\b(src|href|poster|data-composition-src)\s*=\s*(["'])\/(?!\/|api\/|__hyperframes|motion-api\/|design-api\/)([^"']*)\2/gi,
-    (_full, attr: string, quote: string, rest: string) => `${attr}=${quote}${normalizedBase}${rest}${quote}`,
-  );
-}
-
 function withRootImportMap(html: string, base: string): string {
   const ours: Record<string, string> = { '/': base, [base]: base };
   let own: { start: number; end: number; json: string } | null = null;
@@ -472,8 +465,8 @@ function withRootImportMap(html: string, base: string): string {
   }
 }
 
-function withPreviewBase(html: string, baseHref: string): string {
-  const mapped = withRootImportMap(withRootPathsRelative(html, baseHref), baseHref);
+function withPreviewBase(html: string, baseHref: string, apiPrefix = ''): string {
+  const mapped = withRootImportMap(withRootPathsRelative(html, baseHref, apiPrefix), baseHref);
   const doc = parseHTMLContent(mapped);
   const base = doc.querySelector('base[href]');
   if (!base) return injectTagsAtHeadStart(mapped, `<base href="${baseHref}">`);
@@ -653,14 +646,9 @@ export function createCachedFontFetch(
 async function applyDeterministicFonts(html: string, options: BundlePreviewOptions): Promise<string> {
   if (options.skipDeterministicFonts) return html;
   const fetchImpl = createCachedFontFetch(options.fontCssCache, options.fetchImpl);
-  const embedOptions: InjectDeterministicFontFacesOptions = {
-    allowSystemFontCapture: false,
-    failClosedFontFetch: false,
-    fetchImpl,
-  };
   try {
     return await trackFontCacheWrites(({ logger, wrapFetch }) => injectDeterministicFontFaces(html, {
-      ...embedOptions,
+      allowSystemFontCapture: false, failClosedFontFetch: false,
       fetchImpl: wrapFetch(fetchImpl),
       logger,
     }));
@@ -1061,7 +1049,7 @@ export async function bundlePreviewInMemory(
   ensurePreviewMediaCrossOrigin(document, Boolean(options.capture));
 
   let html = document.toString();
-  html = withPreviewBase(html, baseHref);
+  html = withPreviewBase(html, baseHref, options.apiPrefix);
   html = await applyDeterministicFonts(html, options);
   html = ensureHfIds(html);
   html = await applyStudioPreviewAugmentations(html, project, entryFile, {
@@ -1185,7 +1173,7 @@ export async function buildSubCompositionHtmlInMemory(
 
   let html = `<!DOCTYPE html>\n${htmlOpen}\n<head>\n${headContent}\n</head>\n${bodyOpen}\n<script>window.__timelines=window.__timelines||{};</script>\n${rewrittenContent}\n</body>\n</html>`;
 
-  html = withPreviewBase(html, baseHref);
+  html = withPreviewBase(html, baseHref, options.apiPrefix);
   html = await applyDeterministicFonts(html, options);
   html = ensureHfIds(html);
   html = await applyStudioPreviewAugmentations(html, project, compPath, {
