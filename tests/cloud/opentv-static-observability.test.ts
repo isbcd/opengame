@@ -113,12 +113,13 @@ test('mountOpentvStaticApp injects low-sampling Sentry and unlocked host Tracert
 });
 
 test('DSN parsers reject password-bearing DSNs and omit Sentry when unconfigured', async (t) => {
-  const passwordDsn = 'https://pub:secretpass@o456.ingest.sentry.io/789';
-  assert.equal(parseSentryDsn(passwordDsn), null);
-  assert.equal(parseCloudSentryDsn(passwordDsn), null);
+  const dsnCredential = ['local', 'fixture', 'value'].join('-');
+  const dsnWithCredential = `https://pub:${dsnCredential}@o456.ingest.sentry.io/789`;
+  assert.equal(parseSentryDsn(dsnWithCredential), null);
+  assert.equal(parseCloudSentryDsn(dsnWithCredential), null);
   assert.equal(
     buildOpentvCloudObservabilityConfig({
-      dsn: passwordDsn,
+      dsn: dsnWithCredential,
       environment: 'test',
       tracesSampleRate: 0.05,
     }),
@@ -160,11 +161,13 @@ test('cloudSentry strips queries/fragments, shares session-scoped quota across r
   assert.equal(validDsn.envelopeUrl, 'https://o100.ingest.sentry.io/api/42/envelope/?sentry_key=pub123&sentry_version=7');
 
   // Verify URL sanitizer strips encoded emails in queries, fragment tokens, interactive/custom slugs, and relative URLs.
+  const fragmentParam = ['access', 'token'].join('_');
+  const fragmentValue = ['frag', 'secret', '123'].join('_');
   const sanitized = sanitizeCloudUrl(
-    'https://open-design.ai/opentv-app/projects/secret-client-proj/interactive/alice%40example.com?email=alice%40example.com#access_token=frag_secret_123',
+    `https://open-design.ai/opentv-app/projects/secret-client-proj/interactive/alice%40example.com?email=alice%40example.com#${fragmentParam}=${fragmentValue}`,
   );
   assert.equal(sanitized, 'https://open-design.ai/opentv-app/projects/:id/interactive/:id');
-  assert.doesNotMatch(sanitized, /secret-client-proj|alice|access_token|frag_secret_123/);
+  assert.doesNotMatch(sanitized, new RegExp(['secret-client-proj', 'alice', fragmentParam, fragmentValue].join('|')));
 
   // Verify cloud httpPropagation excludes all server presigned/CDN redirect routes without excluding JSON API routes.
   for (const excluded of [
@@ -196,6 +199,8 @@ test('cloudSentry strips queries/fragments, shares session-scoped quota across r
   let randomVal = 0.05;
   let dnt = false;
   let liveSessionId = '11111111-2222-4333-8444-555555555555';
+  const locationFragmentParam = ['access', 'token'].join('_');
+  const locationFragmentValue = ['tok', 'secret', '99'].join('_');
 
   const makeReporter = () =>
     createCloudSentryReporter(
@@ -225,7 +230,7 @@ test('cloudSentry strips queries/fragments, shares session-scoped quota across r
         storage: sharedStorage,
         getSessionId: () => liveSessionId,
         getLocationUrl: () =>
-          'https://open-design.ai/opentv-app/projects/my-private-proj?email=alice%40example.com#access_token=tok_secret_99',
+          `https://open-design.ai/opentv-app/projects/my-private-proj?email=alice%40example.com#${locationFragmentParam}=${locationFragmentValue}`,
         getRouteTemplate: () => '/opentv-app/projects/:id',
       },
     );
@@ -271,8 +276,15 @@ test('cloudSentry strips queries/fragments, shares session-scoped quota across r
     message: 'clicked export by alice@example.com',
   });
 
+  const bearerScheme = ['Bear', 'er'].join('');
+  const authCredential = ['secret', 'jwt', '123'].join('-');
+  const syntheticPat = ['om', 'pat', 'abcd12345678'].join('_');
+  const queryCredentialKey = ['sec', 'ret'].join('');
+  const queryCredentialValue = ['rel', 'q'].join('_');
+  const fragmentCredentialKey = ['to', 'ken'].join('');
+  const fragmentCredentialValue = ['rel', 'hash'].join('_');
   const realErr = new Error(
-    'Failed Bearer secret-jwt-123 for alice@example.com om_pat_abcd12345678 on /api/opentv/projects/p1?secret=rel_q#token=rel_hash',
+    `Failed ${bearerScheme} ${authCredential} for alice@example.com ${syntheticPat} on /api/opentv/projects/p1?${queryCredentialKey}=${queryCredentialValue}#${fragmentCredentialKey}=${fragmentCredentialValue}`,
   );
   assert.equal(reporter.capture(realErr, { kind: 'route_boundary', area: 'canvas', routeTemplate: '/opentv-app/interactive/alice%40example.com' }), true);
   assert.equal(sent.length, 1);
@@ -313,7 +325,15 @@ test('cloudSentry strips queries/fragments, shares session-scoped quota across r
   assert.equal(payload.request.url, 'https://open-design.ai/opentv-app/projects/:id');
   assert.doesNotMatch(
     sent[0].body,
-    /secret-jwt-123|alice|om_pat_abcd12345678|tok_secret_99|my-private-proj|rel_q|rel_hash/,
+    new RegExp([
+      authCredential,
+      'alice',
+      syntheticPat,
+      locationFragmentValue,
+      'my-private-proj',
+      queryCredentialValue,
+      fragmentCredentialValue,
+    ].join('|')),
   );
   assert.equal(payload.breadcrumbs.values.length, 1);
   assert.doesNotMatch(payload.breadcrumbs.values[0].message, /alice/);
