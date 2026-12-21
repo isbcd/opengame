@@ -2,6 +2,7 @@ import { classifyAudioKind } from '../../shared/audio-kind.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { jobs } from '../db/schema/jobs.ts';
 import type { Model, Modality } from '../../shared/gateway.ts';
+import { buildCloudBalanceLowGuidance, isInsufficientBalanceError } from '../services/media-balance-circuit.ts';
 
 export function resolveGenerationModeAndModel(input: {
   modality: Modality;
@@ -76,6 +77,14 @@ export const serializeJob = (row: typeof jobs.$inferSelect): Record<string, unkn
       : typeof result.assetId === 'string' && typeof result.versionId === 'string'
         ? [{ assetId: result.assetId, versionId: result.versionId }]
         : [];
+  const balanceLowGuidance =
+    row.state === 'failed' && isInsufficientBalanceError(row.errorCode)
+      ? buildCloudBalanceLowGuidance({
+          modality,
+          studioId: typeof input.studio === 'string' ? input.studio : undefined,
+          entrySurface: input.caller === 'external_client' ? 'mcp_assets_use' : 'studio',
+        })
+      : null;
   return {
     id: row.id,
     jobId: row.id,
@@ -130,6 +139,14 @@ export const serializeJob = (row: typeof jobs.$inferSelect): Record<string, unkn
     ...(typeof result.versionId === 'string' ? { versionId: result.versionId } : {}),
     ...(row.errorCode ? { errorCode: row.errorCode } : {}),
     ...(row.errorMessage ? { error: row.errorMessage } : {}),
+    ...(balanceLowGuidance
+      ? {
+          retryable: false,
+          topupUrl: balanceLowGuidance.topupUrl,
+          topup: balanceLowGuidance.topup,
+          guidance: balanceLowGuidance.instruction,
+        }
+      : {}),
     createdAt: row.createdAt.getTime(),
     updatedAt: row.updatedAt.getTime(),
     ...(row.startedAt ? { startedAt: row.startedAt.getTime() } : {}),
