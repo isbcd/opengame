@@ -299,6 +299,7 @@
     "Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.": "你的 OpenDesign 套餐不包含这个模型。请换一个模型或升级套餐。",
     "Your OpenDesign balance is too low for this request. Top up, then try again.": "OpenDesign 余额不足，充值后再试。",
     "OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.": "已达到 OpenDesign 媒体生成的频率或并发上限。请等进行中的任务结束后再试。",
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "模型服务商当前通道已满。请稍候片刻后再试。",
     "The model provider could not complete this request. Try again later or choose another model.": "模型服务商未能完成这次请求。请稍后重试或换一个模型。",
     "OpenDesign could not confirm whether this request ran, so it was not resubmitted. Check your OpenDesign history before retrying.": "OpenDesign 无法确认这次请求是否已执行，因此没有重新提交。重试前请先查看 OpenDesign 中的历史记录。",
     "OpenDesign does not accept this reference image format.": "OpenDesign 不支持这个参考图格式。",
@@ -1015,6 +1016,7 @@
     "Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.": "ご利用の OpenDesign プランにはこのモデルが含まれていません。別のモデルを選択するか、プランをアップグレードしてください。",
     "Your OpenDesign balance is too low for this request. Top up, then try again.": "このリクエストを実行するには OpenDesign の残高が不足しています。チャージしてからもう一度お試しください。",
     "OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.": "OpenDesign のメディア生成レートまたは同時実行数の上限に達しました。実行中のタスクが完了してからもう一度お試しください。",
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "モデルプロバイダーが一時的に混雑しています。しばらく待ってからもう一度お試しください。",
     "The model provider could not complete this request. Try again later or choose another model.": "モデルプロバイダーがこのリクエストを完了できませんでした。しばらくしてから再試行するか、別のモデルを選択してください。",
     "OpenDesign could not confirm whether this request ran, so it was not resubmitted. Check your OpenDesign history before retrying.": "このリクエストが実行されたかどうか OpenDesign で確認できなかったため、再送信を中止しました。再試行する前に OpenDesign の履歴を確認してください。",
     "OpenDesign could not complete this request. Try again later, and contact us if this keeps happening.": "OpenDesign でこのリクエストを完了できませんでした。しばらくしてから再度お試しいただき、問題が続く場合はお問い合わせください。",
@@ -1244,7 +1246,8 @@
     "Shoot an AI blockbuster in 3 steps": "세 단계로 만드는 AI 블록버스터",
     "Turn reference materials into moving images and bring your ideas to life.": "참고 자료를 움직이는 장면으로 바꾸고 아이디어에 생동감을 더하세요.",
     "Scene reference": "장면 참조",
-    "Character reference": "인물 참조"
+    "Character reference": "인물 참조",
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "모델 제공업체의 처리 용량이 일시적으로 가득 찼습니다. 잠시 후 다시 시도하세요."
   },
   "de": {
     "Your creative tasks will appear here.": "Deine kreativen Aufgaben erscheinen hier.",
@@ -1437,7 +1440,8 @@
     "Shoot an AI blockbuster in 3 steps": "Dreh deinen KI-Blockbuster in 3 Schritten",
     "Turn reference materials into moving images and bring your ideas to life.": "Verwandle deine Vorlagen in bewegte Bilder und erwecke deine Ideen zum Leben.",
     "Scene reference": "Szenenreferenz",
-    "Character reference": "Figurenreferenz"
+    "Character reference": "Figurenreferenz",
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Der Modellanbieter ist vorübergehend ausgelastet. Bitte warte einen Moment und versuche es erneut."
   },
   "fr": {
     "Your creative tasks will appear here.": "Vos tâches de création apparaîtront ici.",
@@ -1630,7 +1634,8 @@
     "Shoot an AI blockbuster in 3 steps": "Créez votre blockbuster IA en 3 étapes",
     "Turn reference materials into moving images and bring your ideas to life.": "Transformez vos références en images animées et donnez vie à vos idées.",
     "Scene reference": "Réf. de décor",
-    "Character reference": "Réf. de personnage"
+    "Character reference": "Réf. de personnage",
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Le fournisseur du modèle est temporairement saturé. Patientez un instant, puis réessayez."
   },
   "ru": {
     "Your creative tasks will appear here.": "Здесь появятся ваши творческие задачи.",
@@ -1823,7 +1828,8 @@
     "Shoot an AI blockbuster in 3 steps": "Снимите ИИ-блокбастер за 3 шага",
     "Turn reference materials into moving images and bring your ideas to life.": "Превратите референсы в движущиеся кадры и оживите свои идеи.",
     "Scene reference": "Референс сцены",
-    "Character reference": "Референс героя"
+    "Character reference": "Референс героя",
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Провайдер модели временно перегружен. Подождите немного и попробуйте снова."
   },
   "es": {
     "Your creative tasks will appear here.": "Aquí aparecerán tus tareas creativas.",
@@ -2016,7 +2022,8 @@
     "Shoot an AI blockbuster in 3 steps": "Crea tu superproducción con IA en 3 pasos",
     "Turn reference materials into moving images and bring your ideas to life.": "Convierte tus referencias en imágenes en movimiento y da vida a tus ideas.",
     "Scene reference": "Ref. de escena",
-    "Character reference": "Ref. de personaje"
+    "Character reference": "Ref. de personaje",
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "El proveedor del modelo está temporalmente al límite de su capacidad. Espera un momento e inténtalo de nuevo."
   },
   "pt-BR": {
     "Your creative tasks will appear here.": "Suas tarefas criativas aparecerão aqui.",
@@ -2221,7 +2228,8 @@
     "Shoot an AI blockbuster in 3 steps": "Crie seu superfilme com IA em 3 passos",
     "Turn reference materials into moving images and bring your ideas to life.": "Transforme suas referências em imagens em movimento e dê vida às suas ideias.",
     "Scene reference": "Ref. de cenário",
-    "Character reference": "Ref. de personagem"
+    "Character reference": "Ref. de personagem",
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "O provedor do modelo está temporariamente na capacidade máxima. Aguarde um instante e tente novamente."
   },
   "it": {
     "Your creative tasks will appear here.": "Qui vedrai le tue attività creative.",
@@ -2414,7 +2422,8 @@
     "Shoot an AI blockbuster in 3 steps": "Gira il tuo kolossal con l’IA in 3 passi",
     "Turn reference materials into moving images and bring your ideas to life.": "Dai vita alle tue idee trasformando i riferimenti in immagini in movimento.",
     "Scene reference": "Rif. scena",
-    "Character reference": "Rif. personaggio"
+    "Character reference": "Rif. personaggio",
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Il provider del modello è temporaneamente al massimo della capacità. Attendi un momento e riprova."
   },
   "tr": {
     "Your creative tasks will appear here.": "Yaratıcı görevleriniz burada görünecek.",
@@ -2607,6 +2616,7 @@
     "Shoot an AI blockbuster in 3 steps": "3 adımda yapay zekâyla gişe filmi çekin",
     "Turn reference materials into moving images and bring your ideas to life.": "Referanslarınızı hareketli görüntülere dönüştürün, fikirlerinize hayat verin.",
     "Scene reference": "Sahne referansı",
-    "Character reference": "Karakter referansı"
+    "Character reference": "Karakter referansı",
+    "The model provider is temporarily at capacity. Wait a moment, then try again.": "Model sağlayıcısı geçici olarak kapasite sınırında. Biraz bekleyip tekrar deneyin."
   }
 }
