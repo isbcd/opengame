@@ -9,6 +9,7 @@ import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 import { hashMessageKey } from '../../../shared/message-key';
 import { apiPath, readPublicBase } from '../../../shared/public-base';
 import { safeSessionStorage } from '../utils/safeStorage';
+import { hasMergedAmrSession, subscribeMergedSessionChanges } from './odSessionChannel';
 import { expectDraftCarry } from '../utils/draftCarry';
 
 /**
@@ -27,7 +28,7 @@ import { expectDraftCarry } from '../utils/draftCarry';
  * until the user signs in again.
  */
 
-/** Set after a confirmed Studio sign-out; cleared by the next signed-in account summary. */
+/** Set after a confirmed Studio sign-out; cleared by a confirmed sign-in. */
 export const OD_SILENT_SIGNIN_OPT_OUT_KEY = 'om_od_silent_signin_opt_out' as const;
 /** Lightweight same-origin landing page for the hidden frame (served by the auth routes). */
 export const OD_SILENT_SIGNIN_COMPLETE_PATH = '/auth/silent-complete' as const;
@@ -153,7 +154,6 @@ function finishHandoff(signedIn: boolean): boolean {
     const lease = storage?.getItem(handoffLeaseKey);
     if (lease && lease === readStorage(handoffLeaseKey)) writeStorage(handoffLeaseKey, null);
     storage?.removeItem(handoffLeaseKey);
-    if (signedIn) storage?.removeItem(targetsKey);
     if (!storage || !lease || signedIn) return false;
     const [, attempt, target] = lease.split(':');
     if (!attempt || !target) return false;
@@ -248,14 +248,18 @@ function navigateToHandoff(passthrough: boolean): void {
  * account again. Returns null when Studio should publish the signed-out state right away.
  */
 export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
-  if (inflight) return inflight;
+  if (inflight) {
+    if (initialResolutionHandled) return inflight;
+    // A login arrived during an older guest probe. Share one fresh attempt across waiting readers.
+    return inflight.then(ok => ok || (startOdSilentSignInIfEligible() ?? false));
+  }
   if (initialResolutionHandled) return null;
   initialResolutionHandled = true;
   if (!isEligibleEnvironment() || isOdSilentSignInOptedOut() || (isEmbeddedAuthEnabled() && isEntitlementModalOpen())) return null;
   const returning = finishHandoff(false);
   inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).then(async authenticated => {
     // Recheck: another tab may have signed out while the frame ran.
-    if (!authenticated && !returning && !isOdSilentSignInOptedOut()) await startSilentSignInPageFallback();
+    if (initialResolutionHandled && !authenticated && !returning && !isOdSilentSignInOptedOut()) await startSilentSignInPageFallback();
     return authenticated;
   }).finally(() => {
     inflight = null;
@@ -276,6 +280,40 @@ export function resetOdSilentSignInAfterSignIn(pending?: ReturnType<typeof pendi
   if (pending?.userId && userId && pending.userId !== userId) finishLaneLogout(pending.raw);
   if (motionLaneEnabled() && readStorage(LOGOUT_PENDING) !== null) return;
   finishHandoff(true);
+  clearHandoffCooldown();
+  writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, null);
+}
+
+function clearHandoffCooldown(): void {
+  try {
+    const storage = safeSessionStorage();
+    storage?.removeItem(targetsKey);
+    storage?.removeItem(OD_SILENT_SIGNIN_PAGE_FALLBACK_KEY);
+  } catch {
+    // fail-open: Keep the existing cooldown if storage is inaccessible.
+  }
+}
+
+let loginNoticeRevision = 0;
+
+/** Re-arm before the account refresh. Even a redundant sign-out cancels a pending AMR check. */
+export function subscribeSilentSignInChanges(onChange: Parameters<typeof subscribeMergedSessionChanges>[0]): () => void {
+  return subscribeMergedSessionChanges(async (state, source) => {
+    const revision = ++loginNoticeRevision;
+    if (state !== 'signed_out') {
+      const login = source === 'od-session' || !isOdSilentSignInOptedOut() || await hasMergedAmrSession();
+      if (revision !== loginNoticeRevision) return;
+      if (login) retryOdSilentSignInAfterLogin();
+    }
+    onChange(state, source);
+  });
+}
+
+/** Let the next guest summary retry once without releasing a navigation owned by another tab. */
+export function retryOdSilentSignInAfterLogin(): void {
+  if (motionLaneEnabled() && readStorage(LOGOUT_PENDING) !== null) return;
+  initialResolutionHandled = false;
+  clearHandoffCooldown();
   writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, null);
 }
 
@@ -311,6 +349,7 @@ export function finishLaneLogout(pending: string | null): void {
 
 /** Sign-out must not immediately sign the user back in. */
 export function optOutOfOdSilentSignIn(): void {
+  loginNoticeRevision++;
   if (typeof window === 'undefined') return;
   writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, '1');
 }

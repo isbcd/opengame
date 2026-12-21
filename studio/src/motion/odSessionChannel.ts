@@ -115,6 +115,12 @@ function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
   }
 }
 
+/** A bare changed notice can also follow a failed logout. Check before lifting an explicit opt-out. */
+export async function hasMergedAmrSession(): Promise<boolean> {
+  const config = readAmrSignoutConfig();
+  return !!config && !!(await resolveAmrSession(fetch, config.origin)).target;
+}
+
 export type AmrAuthSessionMessage =
   | { readonly type: 'signed_out'; readonly confirmedAtMs: number }
   | { readonly type: 'signing_out' }
