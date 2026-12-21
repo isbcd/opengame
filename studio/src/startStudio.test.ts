@@ -7,14 +7,17 @@ const { loadExplorePage, loadSuperAgentPage, importLocaleChunk } = vi.hoisted(()
 }));
 vi.mock('./main', () => ({})); // The shell never mounts in this test.
 vi.mock('./router/pageImports', () => ({ loadExplorePage, loadSuperAgentPage }));
-vi.mock('./i18n/localePreference', () => ({ readLocale: () => 'zh-CN' }));
 vi.mock('./i18n/importLocaleChunk', () => ({ importLocaleChunk }));
 
-async function start(url: string, saveData = false) {
+async function start(url: string, saveData = false, cloud = false) {
   vi.resetModules();
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('location', new URL(url, 'https://studio.test'));
-  vi.stubGlobal('navigator', { connection: { saveData } });
+  vi.stubGlobal('navigator', { languages: ['ar'], connection: { saveData } });
+  if (cloud) vi.stubGlobal('document', {
+    head: { querySelector: (selector: string) => selector === 'meta[content="cloud-diskless"]' ? {} : null },
+    querySelector: () => null,
+  });
   await import('./startStudio');
 }
 
@@ -80,3 +83,8 @@ it.each(['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr']
     expect(loadSuperAgentPage).not.toHaveBeenCalled();
   },
 );
+
+it('skips the dictionary warmup for an unsupported cloud language', async () => {
+  await start('/', false, true);
+  expect(importLocaleChunk).not.toHaveBeenCalled();
+});
