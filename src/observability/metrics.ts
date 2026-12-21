@@ -2,6 +2,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
 import { isIP } from 'node:net';
 import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from 'prom-client';
+import { installGatewayMetrics } from './gateway-metrics.ts';
+export { observePilotRequest } from './gateway-metrics.ts';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
 import { externalMediaTools } from '../../shared/external-media-mcp.ts';
@@ -457,17 +459,6 @@ export function recordPilotRequest(op: PilotRequestOp | string, outcome: BinaryO
   pilotRequestsTotal.inc({ op: normalizePilotRequestOp(op), outcome });
 }
 
-export async function observePilotRequest<T>(op: PilotRequestOp, fn: () => Promise<T>): Promise<T> {
-  try {
-    const result = await fn();
-    recordPilotRequest(op, 'ok');
-    return result;
-  } catch (error) {
-    recordPilotRequest(op, 'error');
-    throw error;
-  }
-}
-
 export function recordPilotGrantToken(op: PilotGrantTokenOp, outcome: BinaryOutcome): void {
   pilotGrantTokensTotal.inc({ op: normalizePilotGrantOp(op), outcome });
 }
@@ -478,6 +469,8 @@ export function recordSuperAgentTurn(studio: string, result: string | undefined)
     : TURN_RESULTS.OTHER;
   superAgentTurnsTotal.inc({ studio: TURN_STUDIOS.has(studio) ? studio : 'none', outcome, reason });
 }
+
+installGatewayMetrics({ recordPilotRequest, recordSuperAgentTurn, trackPilotSseStream });
 
 export function recordMcpToolCall(params: {
   tool: string;

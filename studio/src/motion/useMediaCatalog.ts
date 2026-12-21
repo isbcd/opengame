@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { gatewayRequest, invalidateGatewayCache, loadGateway } from './gatewayClient';
 import { getFreshCachedGateway, peekCachedMediaGateway } from './gatewayCache';
 
@@ -74,7 +75,8 @@ export function useMediaCatalog(active: boolean, resolveAccountPlan = false) {
         const resolvePlan = resolveAccountPlan || accountChanged.current;
         accountChanged.current = false;
         refreshRequested.current = false;
-        const needsPlan = resolvePlan && value.status.providers.some(provider =>
+        // Cloud models/status already carries billing. Only the local gateway has settings/account.
+        const needsPlan = resolvePlan && !getCachedCloudDisklessMode() && value.status.providers.some(provider =>
           provider.id === 'account' && provider.available
           && provider.mediaEntitlement !== 'included' && provider.mediaEntitlement !== 'not-included');
         // If billing is unreachable, the original catalog still offers the available providers.

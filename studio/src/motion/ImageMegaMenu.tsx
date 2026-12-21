@@ -1,3 +1,10 @@
+import { activeSignupGrant, defaultSignupGrantImageModel, signupGrantImageModel, type SignupGrantOffer } from '../../../shared/signup-grant';
+import { useAccountSummary } from './AccountSettings';
+import { useSignupGrantOffer } from './useSignupGrantOffer';
+import { useCloudWebMode } from './entitlementModalBus';
+import { startSignupGrantLogin } from './accountLogin';
+import { signupImageFamilies } from './signupImageFamilies';
+import { guestMediaCatalog, withGuestSignupGrantModels } from './guestMediaCatalog';
 import { useId, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { defaultCapabilities, findCapability, listCapabilitiesForChannel, type CapabilityDefinition } from '../../../shared/capability-registry';
@@ -6,7 +13,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { capabilityScene, sceneDestination, studioScenes, supportsScene, type StudioDestination, type StudioScene } from './creativeStudios';
 import { MEGA_MENU_DEMO_POSTERS } from './skillCoverMedia';
-import { editImageScene, generationMenuModels, imageModelBadge, imageScene, type ModelFamily } from './imageMenuModels';
+import { editImageScene, generationMenuModels, hasIncludedMediaAccess, imageModelBadge, imageScene, type ModelFamily } from './imageMenuModels';
 import { ModelAvatar } from './settingsPrimitives';
 import type { useMediaCatalog } from './useMediaCatalog';
 import lunarStill from './scene-art/lunar-shot-still.webp';
@@ -41,14 +48,15 @@ function MenuBadge({ label }: { label: string }) {
 }
 
 /** Model entries list every model once; ones without a configured provider still open and ask for setup on the page. */
-export function ModelMenuColumn({ families, onOpen }: { families: ModelFamily[]; onOpen: (model: Model) => void }) {
+export function ModelMenuColumn({ families, onOpen, signupOffer, guest }: { guest?: boolean; families: ModelFamily[]; onOpen: (model: Model) => void; signupOffer?: SignupGrantOffer }) {
   const { t } = useI18n();
   const items = families.length > 0 ? families.map(family => {
     const badge = imageModelBadge(family.representative);
-    return <Button key={family.key} variant="plain" className="om-nav-item om-media-mega-row" data-ready={family.ready || undefined} onClick={() => onOpen(family.representative)}>
+    const grantVariant = family.variants.find(model => model.provider === 'opendesign' && signupGrantImageModel(signupOffer, model.modelId));
+    return <Button key={family.key} variant="plain" className="om-nav-item om-media-mega-row" data-ready={family.ready || undefined} onClick={() => onOpen(grantVariant ?? family.representative)}>
       <ModelAvatar name={family.label} modelId={family.representative.modelId} provider={{ id: family.representative.provider, custom: family.representative.source === 'custom' }} />
       <span className="om-media-mega-label">{family.label}</span>
-      {badge && <MenuBadge label={badge} />}
+      {grantVariant ? <span className="om-image-menu-badge" data-tone="free">{guest ? t('Free after sign-in') : t('Free', undefined, 'signup grant')}</span> : badge && !(signupOffer?.enabled && badge === 'New') && <MenuBadge label={badge} />}
     </Button>;
   }) : [<p key="empty" className="om-muted om-media-mega-empty">{t('No models yet. Add a provider to see its models.')}</p>];
   return <MegaMenuColumn title={t('Models')} items={items} />;
@@ -86,8 +94,18 @@ export function ImageMegaMenu({ catalog, destination, onNavigate }: {
   onNavigate: (destination: StudioDestination) => void;
 }) {
   const { t } = useI18n();
-  const capabilities = catalog?.capabilities ?? defaultCapabilities;
-  const rows = generationMenuModels(catalog?.models ?? [], catalog?.status.providers ?? [], imageScene);
+  const cloud = useCloudWebMode();
+  const { account } = useAccountSummary({ enabled: cloud, eager: false });
+  const guest = cloud && account?.state === 'signed-out';
+  const publicOffer = useSignupGrantOffer(guest);
+  const ordinaryMediaAccess = hasIncludedMediaAccess(catalog?.status.providers);
+  const offer = guest ? publicOffer : cloud && !ordinaryMediaAccess ? activeSignupGrant(account?.signupGrantUsage) : undefined;
+  const defaultModel = defaultSignupGrantImageModel(offer);
+  const families = signupImageFamilies(publicOffer);
+  const visibleCatalog = catalog ?? (guest ? guestMediaCatalog : undefined);
+  const capabilities = visibleCatalog?.capabilities ?? defaultCapabilities;
+  const models = visibleCatalog?.models ?? [];
+  const rows = generationMenuModels(guest ? withGuestSignupGrantModels(models, publicOffer) : models, visibleCatalog?.status.providers ?? [], imageScene);
   const pinned = catalog?.models.find(model => model.id === destination?.model);
   // Non-feature image scenes keep a compatible pinned model; feature scenes open without a pin so OpenDesign defaults apply.
   const openScene = (scene: StudioScene) => onNavigate(sceneDestination(scene, destination, pinned && supportsScene(pinned, scene) ? pinned.id : null));
@@ -146,7 +164,21 @@ export function ImageMegaMenu({ catalog, destination, onNavigate }: {
           <MenuBadge label="Soon" />
         </Button>),
       ]} />
-      <ModelMenuColumn families={rows} onOpen={model => onNavigate(sceneDestination(imageScene, destination, model.id))} />
+      <ModelMenuColumn guest={guest} families={rows} signupOffer={offer} onOpen={model => {
+        const preview = guest && model.provider === 'account'
+          ? models.find(item => item.provider === 'opendesign' && item.modelId === model.modelId) : undefined;
+        onNavigate(sceneDestination(imageScene, destination, preview?.id ?? model.id));
+      }} />
     </div>
+    {guest && defaultModel && <div className="om-image-mega-bonus">
+      <div className="om-image-mega-bonus-text">
+        <span className="om-image-mega-bonus-title">{t('Sign in for ~5 free images')}</span>
+        {families && <span className="om-image-mega-bonus-copy">{t('Supports {models}', { models: families })}</span>}
+      </div>
+      <Button variant="plain" type="button" className="om-image-mega-bonus-cta" data-testid="image-menu-login-bonus"
+        onClick={() => void startSignupGrantLogin('header_signin', 'explore')}>
+        <span>{t('Go to sign in')}</span><RemixIcon name="arrow-right-line" size={13} className="om-image-mega-bonus-arrow" />
+      </Button>
+    </div>}
   </div>;
 }

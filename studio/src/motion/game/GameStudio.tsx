@@ -1,3 +1,4 @@
+import { SectionErrorBoundary } from '../../components/SectionErrorBoundary';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -56,6 +57,7 @@ import { Tooltip } from '../../components/ui/Tooltip';
 import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
 import { isExternalEmbedRemixBlocked, useExternalPlayableGames, warmExternalGameOrigins } from './externalPlayableGames';
 import { GameMasonry, interleavePortrait } from './GameMasonry';
+import { gamesByDate } from './gameCatalogValidation';
 import { GameFeedStage, type GameReactionOrder } from './GameFeedStage';
 import {
   canPromptGameInteractionSignIn,
@@ -63,7 +65,7 @@ import {
   openGameInteractionSignIn,
 } from './gameAuthPrompt';
 import { useGameFeedController, type FeedTransitionDirection } from './gameFeedEngine';
-import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, firstSendRequestId, formatPlays, gameApi, gameRemixIntent, gameSource, isIsolatedGameFrame, isPlayableRemixDraft, isTopEarningGame, mergeGameInteraction, applyScopedInteractionPatch, pickFavoritePatch, pickPlayPatch, pickReactionPatch, mergeCardFields, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, recordsGamePlay, applyCloudInteractionPatches, rememberInstruction, settingLabels, styleLabels, TOP_EARNING_TAG, type GameInteractionPatch, type GameInteractionSummary } from './gameCatalog';
+import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, firstSendRequestId, formatPlays, gameApi, gameRemixIntent, gameSource, isIsolatedGameFrame, isPlayableRemixDraft, isTopEarningGame, mergeGameInteraction, applyScopedInteractionPatch, pickFavoritePatch, pickPlayPatch, pickReactionPatch, mergeCardFields, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, studioFrameUrl, recordsGamePlay, applyCloudInteractionPatches, rememberInstruction, settingLabels, styleLabels, TOP_EARNING_TAG, type GameInteractionPatch, type GameInteractionSummary } from './gameCatalog';
 import { buildGameSearchCreatePrompt, popularGameSearchTopics, searchGamesWithFallback } from './gameSearch';
 import { GameSearchRecovery } from './GameSearchRecovery';
 import { gameStatusBadge } from './gameStatusBadge';
@@ -899,7 +901,7 @@ export function GameStudio({
     const orderedMatches = sort === 'plays'
       ? [...result.matches].sort((a, b) => b.plays - a.plays)
       : sort === 'newest'
-        ? [...result.matches].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        ? gamesByDate(result.matches, 'createdAt')
         : needle ? [...result.matches] : interleavePortrait(result.matches);
     return {
       matches: orderedMatches,
@@ -910,7 +912,7 @@ export function GameStudio({
   const visible = searchOutcome.matches;
   const popularSearchTopics = useMemo(() => popularGameSearchTopics(locale), [locale]);
   // The user's own games, newest first, live in the side list like projects in the Motion editor.
-  const mine = useMemo(() => games.filter(game => game.source === 'mine').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [games]);
+  const mine = useMemo(() => gamesByDate(games.filter(game => game.source === 'mine'), 'updatedAt'), [games]);
   const lastSearchKey = useRef('');
   const searchTimerRef = useRef<number | null>(null);
   const clearSearchTimer = () => {
@@ -974,9 +976,7 @@ export function GameStudio({
 
   const openGameRef = useRef(open);
   openGameRef.current = open;
-  const handleOpenGameTile = useCallback((game: GameCard) => {
-    openGameRef.current(game);
-  }, []);
+  const handleOpenGameTile = useCallback((game: GameCard) => openGameRef.current(game), []);
   const renderGameTile = useCallback(
     (game: GameCard, coverAspectRatio: number, preview: ReactNode) => (
       <GameTile
@@ -991,6 +991,7 @@ export function GameStudio({
     ),
     [handleOpenGameTile, locale, sharePlayStatsEnabled],
   );
+
 
   // The same composer renders inline at the top of the page and, once that scrolls away, docked at the bottom.
   const renderComposer = (mode: 'hero' | 'dock') =>
@@ -1041,7 +1042,7 @@ export function GameStudio({
       </div>;
 
   return <div className="om-game-studio">
-    <GameSidebar games={mine} openId={openId} onOpen={game => open(game, 'game_sidebar')} />
+    <SectionErrorBoundary resetKey={openId}><GameSidebar games={mine} openId={openId} onOpen={game => open(game, 'game_sidebar')} /></SectionErrorBoundary>
     <div className="om-game-main">
     <div ref={root} className="om-game-scroll">
     <div className="om-game-page">
@@ -1118,32 +1119,15 @@ export function GameStudio({
         {offline && <p className="om-muted om-game-note">{t('Showing the built-in games. Your games appear once the local game service is running.')}</p>}
         {rows.filter(row => row.games.length || row.id === 'all').map(row => <section key={row.id} className="om-game-row" aria-label={row.title}>
           {row.id !== 'featured' && <header><h2 className="om-subtitle"><RemixIcon name={row.icon} size={16} />{row.title}</h2></header>}
-          {row.games.length ? <GameMasonry games={row.games} active={!opened} minColumn={280} render={renderGameTile} />
-            : searchQuery.trim() ? (
-              <div className="om-game-search-recovery" data-fallback-kind={searchOutcome.fallbackKind}>
-                <GameSearchRecovery
-                  fallbackKind={searchOutcome.fallbackKind}
-                  query={searchQuery}
-                  topics={popularSearchTopics}
-                  showAllCategories={category !== 'all'}
-                  onCreateWithAi={() => createFromSearchQuery(searchQuery.trim())}
-                  onShowAllCategories={() => setCategory('all')}
-                  onClear={() => commitSearchQuery('')}
-                  onPickTopic={topic => {
-                    setCategory('all');
-                    commitSearchQuery(topic);
-                  }}
-                />
-                {searchOutcome.fallbackGames.length > 0 && (
-                  <GameMasonry
-                    games={searchOutcome.fallbackGames}
-                    active={!opened}
-                    minColumn={280}
-                    render={renderGameTile}
-                  />
-                )}
-              </div>
-            ) : <div className="om-discovery-empty"><span>{t('No games match these filters.')}</span></div>}
+          <SectionErrorBoundary resetKey={category}>
+            {row.games.length ? <GameMasonry trialPlayer="studio" games={row.games} active={!opened} minColumn={280} render={renderGameTile} />
+              : searchQuery.trim() ? (
+                <div className="om-game-search-recovery" data-fallback-kind={searchOutcome.fallbackKind}>
+                  <GameSearchRecovery fallbackKind={searchOutcome.fallbackKind} query={searchQuery} topics={popularSearchTopics} showAllCategories={category !== 'all'} onCreateWithAi={() => createFromSearchQuery(searchQuery.trim())} onShowAllCategories={() => setCategory('all')} onClear={() => commitSearchQuery('')} onPickTopic={topic => { setCategory('all'); commitSearchQuery(topic); }} />
+                  {searchOutcome.fallbackGames.length > 0 && <GameMasonry trialPlayer="studio" games={searchOutcome.fallbackGames} active={!opened} minColumn={280} render={renderGameTile} />}
+                </div>
+              ) : <div className="om-discovery-empty"><span>{t('No games match these filters.')}</span></div>}
+          </SectionErrorBoundary>
         </section>)}
       </section>
     </div>
@@ -1722,7 +1706,7 @@ function GameProject({
   const gameFrameActive = Boolean(playable && view === 'preview' && url && !(game.external && !game.external.embeddable));
   const gameSourceReady = useDeferredIframeSource(frame, gameFrameKey, gameFrameActive);
   const iframeUrl = url && !game.external && !url.startsWith('blob:')
-    ? `${url}${url.includes('?') ? '&' : '?'}omViewportGuard=1&audioBridge=1`
+    ? studioFrameUrl(url)
     : url;
   return <div className="om-game-project" role="dialog" aria-modal="true" aria-label={game.title}>
     <header className="om-game-project-top">
@@ -1907,28 +1891,30 @@ function GameProject({
             </div>
           : url ? (
             !mine && onFeedNext && onFeedPrevious ? (
-              <GameFeedStage
-                game={game}
-                previousGame={feedPreviousGame}
-                canGoPrevious={Boolean(feedCanGoPrevious)}
-                libraryCount={libraryCount}
-                transitionDirection={feedDirection ?? null}
-                cycledNotice={feedCycled}
-                iframeRef={frame}
-                canRemix={!game.multiplayer && !isExternalEmbedRemixBlocked(game.id)}
-                onPrevious={onFeedPrevious}
-                onNext={onFeedNext}
-                onReplay={() => { setSource(null); setReload(value => value + 1); }}
-                onRemix={!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) ? onRemix : undefined}
-                onShare={!cloud || game.external ? () => void openCloudShare() : undefined}
-                trustCardViewerState
-                reactionOrder={reactionOrder}
-                onGameUpdated={onFeedGameUpdated}
-              >
-                <div className="om-game-feed-frame-wrap">
-                  <iframe key={gameFrameKey} ref={frame} {...(gameSourceReady && iframeUrl ? { src: iframeUrl } : {})} title={game.title} onLoad={() => { if (!gameSourceReady) return; settleV2Load('success'); if (!playReported.current) { playReported.current = true; reportGameAction('play', 'success', game); } }} onError={() => { if (!gameSourceReady) return; settleV2Load('failure', { code: 'runtime_error', category: 'product' }); }} sandbox={game.external ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups' : `allow-scripts allow-forms allow-pointer-lock${isIsolatedGameFrame(url) ? ' allow-same-origin' : ''}`} allow="fullscreen; gamepad; autoplay; clipboard-write" />
-                </div>
-              </GameFeedStage>
+              <SectionErrorBoundary resetKey={gameFrameKey}>
+                <GameFeedStage
+                  game={game}
+                  previousGame={feedPreviousGame}
+                  canGoPrevious={Boolean(feedCanGoPrevious)}
+                  libraryCount={libraryCount}
+                  transitionDirection={feedDirection ?? null}
+                  cycledNotice={feedCycled}
+                  iframeRef={frame}
+                  canRemix={!game.multiplayer && !isExternalEmbedRemixBlocked(game.id)}
+                  onPrevious={onFeedPrevious}
+                  onNext={onFeedNext}
+                  onReplay={() => { setSource(null); setReload(value => value + 1); }}
+                  onRemix={!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) ? onRemix : undefined}
+                  onShare={!cloud || game.external ? () => void openCloudShare() : undefined}
+                  trustCardViewerState
+                  reactionOrder={reactionOrder}
+                  onGameUpdated={onFeedGameUpdated}
+                >
+                  <div className="om-game-feed-frame-wrap">
+                    <iframe key={gameFrameKey} ref={frame} {...(gameSourceReady && iframeUrl ? { src: iframeUrl } : {})} title={game.title} onLoad={() => { if (!gameSourceReady) return; settleV2Load('success'); if (!playReported.current) { playReported.current = true; reportGameAction('play', 'success', game); } }} onError={() => { if (!gameSourceReady) return; settleV2Load('failure', { code: 'runtime_error', category: 'product' }); }} sandbox={game.external ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups' : `allow-scripts allow-forms allow-pointer-lock${isIsolatedGameFrame(url) ? ' allow-same-origin' : ''}`} allow="fullscreen; gamepad; autoplay; clipboard-write" />
+                  </div>
+                </GameFeedStage>
+              </SectionErrorBoundary>
             ) : (
               <iframe key={gameFrameKey} ref={frame} {...(gameSourceReady && iframeUrl ? { src: iframeUrl } : {})} title={game.title} onLoad={() => { if (!gameSourceReady) return; settleV2Load('success'); if (!playReported.current) { playReported.current = true; reportGameAction('play', 'success', game); } }} onError={() => { if (!gameSourceReady) return; settleV2Load('failure', { code: 'runtime_error', category: 'product' }); }} sandbox={game.external ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups' : `allow-scripts allow-forms allow-pointer-lock${isIsolatedGameFrame(url) ? ' allow-same-origin' : ''}`} allow="fullscreen; gamepad; autoplay; clipboard-write" />
             )

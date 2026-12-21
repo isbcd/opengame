@@ -43,6 +43,9 @@ export function buildAmrUpstreamHeaders(
   if (ctx.amrWorkspaceLifecycleState) {
     headers['x-workspace-lifecycle-state'] = ctx.amrWorkspaceLifecycleState;
   }
+  if (ctx.appUserId && ctx.amrWorkspaceMemberId && ctx.externalWorkspaceId) {
+    headers['x-vela-product-app-user-id'] = ctx.appUserId;
+  }
   if (ctx.externalUserId) {
     headers[identity.userHeaderName] = ctx.externalUserId;
   }

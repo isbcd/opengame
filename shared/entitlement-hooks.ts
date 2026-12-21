@@ -1,5 +1,6 @@
 export const ENTITLEMENT_HOOK_IDS = [
   'header_signin',
+  'explore_grant_float_card',
   'other_hook',
   'settings_signin',
   'model_hub_signin',
@@ -16,6 +17,8 @@ export const ENTITLEMENT_HOOK_IDS = [
   'model_hub_bf_pill',
   'settings_subscription',
   'studio_free_gate',
+  'signup_grant_low_warning',
+  'signup_grant_exhausted',
   'model_picker_upgrade',
   'studio_res_gate',
   'failure_card_topup',
