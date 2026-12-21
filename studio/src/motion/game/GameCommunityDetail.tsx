@@ -5,7 +5,7 @@ import { gamePortalRoot, getGameRoot } from '../../gameHostBoundary/chrome';
 import type { GameCard } from '../../../../shared/game-contract';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
-import { coverUrl, genreLabels } from './gameCatalog';
+import { coverUrl, genreLabels } from './gameCatalogRuntime';
 import {
   communityGamePlatformLabels,
   formatCommunityCount,

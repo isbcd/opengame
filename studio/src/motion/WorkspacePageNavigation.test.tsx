@@ -1,3 +1,4 @@
+import { mockDraftUpload, uploadDraftAttachment } from './workspaceDraftTestHelpers';
 import { loadWorkspaceSearchResults, workspaceMenuImports } from './workspaceFeatureImports';
 // @vitest-environment happy-dom
 import { skillCategories } from './skillCategories';
@@ -1223,9 +1224,9 @@ it('opens the design workflow directly while preserving the OpenAds game context
     await waitForMount(() => container.querySelector('[data-studio-view="design-full-chain"]'), 'design workflow');
 
     expect(page()).toMatchObject({ scenario: 'design-full-chain', scenarioEntry: 'design', scenarioRun: null });
-    // Design Studio stays highlighted when entering a workflow from Design Studio, without double-highlighting OpenAds.
+    // Design Studio stays highlighted while Marketing Studio does not double-highlight.
     expect(button('Design Studio').getAttribute('aria-current')).toBe('page');
-    expect(button('Marketing Studio')?.getAttribute('aria-current')).toBeNull();
+    expect(button('Marketing Studio').getAttribute('aria-current')).toBeNull();
     expect(container.querySelector('.om-scenario-host')?.classList.contains('om-route-surface')).toBe(false);
     expect(container.querySelector('.om-ads-cat-bar')).toBeNull();
     const setupCard = container.querySelector('.om-ads-workspace[data-layout="focus"] .om-ads-inspector--clean');
@@ -1671,12 +1672,7 @@ const clickFromSidebar = async (label: string) => {
   await click(label);
 };
 
-const visitOpenAds = async () => {
-  await act(async () => {
-    history.pushState(null, '', '/studios/ads');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  });
-};
+const visitOpenAds = () => act(async () => { history.pushState(null, '', '/studios/ads'); window.dispatchEvent(new PopStateEvent('popstate')); });
 
 it('lists primary destinations in the browse top bar and switches to the Super Agent studio sidebar in studios', async () => {
   history.replaceState(null, '', '/explore');
@@ -1684,7 +1680,7 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
   expect(topNav.querySelector('[data-studio="game"]')?.getAttribute('data-badge')).toBe('HOT');
-  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
+  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
   const externalDestinations = [...topNav.querySelectorAll('a[data-external-product]')].map(node => node.getAttribute('aria-label'));
   expect(externalDestinations).toEqual(['Nano Banana 3', 'HappyWan']);
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
@@ -1698,17 +1694,18 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   expect(railDestinations).toEqual(['Explore inspiration', 'Library', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video']);
   expect([...railNav.querySelectorAll('[data-badge]')].map(node => [node.getAttribute('data-studio'), node.getAttribute('data-badge')]))
     .toEqual([['game', 'HOT']]);
-  expect(railNav.querySelector('[data-studio="ads"]')).not.toBeNull();
+  expect(railNav.querySelector('[data-studio="ads"] [data-variant="line"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-line');
   const createAction = container.querySelector('.om-app-sidebar .om-app-sidebar-new-task')!;
   expect(createAction.querySelector('.om-app-sidebar-item-label')?.textContent?.trim()).toBe('Create');
   expect(createAction.querySelector('[data-variant="line"]')?.getAttribute('data-remix-icon')).toBe('sparkling-square-line');
   expect(createAction.querySelector('[data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('sparkling-square-fill');
 
-  // Direct links still open OpenAds with the workspace sidebar docked.
-  await visitOpenAds();
+  // Switching to Marketing Studio from the workspace sidebar opens /studios/ads while keeping the sidebar docked.
+  await click('Marketing Studio');
   expect(location.pathname).toBe('/studios/ads');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(button('Marketing Studio').getAttribute('aria-current')).toBe('page');
+  expect(button('Marketing Studio').querySelector('[data-filled="true"] [data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-fill');
   expect(button('Game Studio').getAttribute('aria-current')).toBeNull();
   expect(button('Game Studio').querySelector('[data-filled="true"]')).toBeNull();
 
@@ -1819,7 +1816,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><MotionApp /></I18nProvider>));
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
-  expect(topDestinations).toEqual(['探索', '游戏工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
+  expect(topDestinations).toEqual(['探索', '游戏工作室', '营销工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
   const externalDestinations = [...topNav.querySelectorAll('a[data-external-product]')].map(node => [node.getAttribute('aria-label'), node.getAttribute('href')]);
   expect(externalDestinations).toEqual([['Nano Banana 3', 'https://banana3.live/'], ['HappyWan', 'https://happywan4.live/zh']]);
   await click('游戏工作室');
@@ -2075,8 +2072,8 @@ it.each([
   expect(page()).toMatchObject({ studio: { landing: true, scene: { id: scene } }, specialty: null, skill: null });
   expect(location.pathname).toBe(`/create/${scene}`);
   expect(button(tab).getAttribute('aria-current')).toBe('page');
-  // The editor shows the top bar, which lists only the primary studios: nothing to double-highlight.
-  expect(button(title)).toBeUndefined();
+  // The editor top bar lists only primary studios, so the specialty studio is never double-highlighted.
+  expect([container.querySelector(`.om-home-topnav-links button[data-studio="${id}"]`), button(title)?.getAttribute('aria-current') ?? null]).toEqual([null, null]);
   await returnThroughBreadcrumb(title);
   expect(page()).toMatchObject({ specialty: { id }, studio: null, skill: null });
 });
@@ -2525,9 +2522,8 @@ it.each([
     expect(banner()!.previousElementSibling).toBeNull();
     expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
     expect(hero()).toBe(heroVisible);
-    // Explore home shows the Year-End launch modal during the campaign window (#989).
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).not.toBeNull();
-
+    // Only Create home may show the campaign modal. Explore keeps its hero and banner.
+    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
     // Workspaces with an expanded desktop sidebar hide HomeTopNav and keep the banner at the very top of the app shell.
     await click('Motion Studio');
     expect(container.querySelector('.om-home-topnav')).toBeNull();
@@ -2536,7 +2532,8 @@ it.each([
     expect(banner()!.previousElementSibling).toBeNull();
     expect(banner()!.nextElementSibling?.classList.contains('om-app-shell-body')).toBe(true);
 
-    // Entering an active Super Agent conversation keeps the banner at the very top of the app shell.
+    await openNewTaskFromSidebar();
+    await waitForMount(() => document.querySelector('[data-testid="magi2-launch-modal"]'), 'Create campaign modal');
     await act(async () => {
       history.pushState(null, '', '/agent/review-chat');
       window.dispatchEvent(new PopStateEvent('popstate'));
@@ -2921,10 +2918,14 @@ it.each([
   await openNewTaskFromSidebar();
 });
 
-it('returns home from Image design selected inside Create and reflects module changes', async () => {
+async function openCreationStarter(starter: string) {
   history.replaceState(null, '', '/agent');
   await mount();
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="design"]')!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>(`.om-sa-home [data-starter="${starter}"]`)!.click());
+}
+
+it('returns home from Image design selected inside Create and reflects module changes', async () => {
+  await openCreationStarter('design');
   expect(selectedDesignModule()).toBe('Image design');
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
     .find(card => card.textContent?.trim() === 'Slide deck')!.click());
@@ -2937,13 +2938,14 @@ it('returns home from Image design selected inside Create and reflects module ch
   expect(selectedDesignModule()).toBe('Image design');
 });
 
-it('keeps Video selected in the workspace sidebar when opening HappyWan from Create', async () => {
+it.each(['happywan', 'seedance-2-6'])('keeps Video selected in the workspace sidebar when opening %s from Create', async hub => {
   history.replaceState(null, '', '/agent');
   await mount();
   const rail = container.querySelector('.om-app-sidebar');
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="happywan"]')!.click());
+  await act(async () => container.querySelector<HTMLButtonElement>(`.om-sa-home [data-hub="${hub}"]`)!.click());
   expect(location.pathname).toBe('/create/text-to-video');
-  expect(page()).toMatchObject({ studio: { workspaceRail: true }, studioTab: 'community', communityHub: 'happywan' });
+  expect(page()).toMatchObject({ studio: { workspaceRail: true }, studioTab: 'community', communityHub: hub });
+  expect(Boolean(container.querySelector('.om-workspace-breadcrumb'))).toBe(hub !== 'seedance-2-6');
   expect(container.querySelector('.om-app-sidebar')).toBe(rail);
   expect(rail?.querySelector('[data-modality="video"]')?.getAttribute('aria-current')).toBe('page');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
@@ -3112,32 +3114,26 @@ it('keeps the sidebar when opening a community from Create search and using its 
 });
 
 it('opens the prototype editor directly from the creation home', async () => {
-  history.replaceState(null, '', '/agent');
-  await mount();
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="prototype"]')!.click());
+  await openCreationStarter('prototype');
   expect(location.pathname + location.search).toBe('/agent?mode=design&scene=prototype');
   expect(selectedDesignModule()).toBe('Prototype');
 });
 
-it.each([
-  ['motion', ''],
-  ['product_launch', 'Create a launch film from my product photo.'],
-  ['video_reproduction', 'Recreate the pacing and transitions'],
-])('opens the %s starter as an editable Motion draft', async (starter, prompt) => {
-  history.replaceState(null, '', '/agent');
-  await mount();
-  await act(async () => container.querySelector<HTMLButtonElement>(`.om-sa-home [data-starter="${starter}"]`)!.click());
+it('fills the video reproduction prompt on the creation home without switching modes', async () => {
+  await openCreationStarter('video_reproduction');
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-home .om-sa-composer-editor')?.textContent).toBe('Recreate the pacing and transitions of my reference video as an editable Motion project.');
+});
+
+it('opens the Motion Studio starter with an empty draft', async () => {
+  await openCreationStarter('motion');
   expect(location.pathname + location.search).toBe('/agent?mode=motion');
   expect(container.querySelector('.om-sa-stream[data-mode="motion"]')).not.toBeNull();
-  const draft = container.querySelector<HTMLElement>('.om-sa-composer-editor')!;
-  if (prompt) expect(draft.textContent).toContain(prompt);
-  else expect(draft.textContent).toBe('');
+  expect(container.querySelector('.om-sa-composer-editor')?.textContent).toBe('');
 });
 
 it('switches to AI Video inside Motion Studio without adding a history entry for the switch', async () => {
-  history.replaceState(null, '', '/agent');
-  await mount();
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="motion"]')!.click());
+  await openCreationStarter('motion');
   const index = workspaceHistoryIndex()!;
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-composer-top-bar .om-sa-composer-top-pill')!.click());
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Generation method"] button')]
@@ -3151,44 +3147,44 @@ it('switches to AI Video inside Motion Studio without adding a history entry for
   expect(workspaceHistoryIndex()).toBe(index + 1);
 });
 
+it('keeps an attachment-only draft focused without a campaign modal after Clear mode', async () => {
+  history.replaceState(null, '', '/agent?mode=audio');
+  await mount();
+  const { queueSuperAgentHandoff } = await import('./superAgentHandoff');
+  await act(async () => queueSuperAgentHandoff({ prompt: '', mode: 'audio', attachments: [{ id: 'notes', kind: 'file', title: 'notes.txt' }] }));
+  const tray = () => container.querySelector('.om-sa-composer-chips');
+  await waitForMount(tray, 'attachment tray');
+  await click('Clear mode');
+  const input = container.querySelector('.om-sa-home [data-has-draft] .om-sa-composer-editor');
+  expect(input?.textContent).toBe('');
+  expect(tray()?.textContent).toContain('notes.txt');
+  await waitForMount(() => document.activeElement === input, 'composer focus');
+  expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
+});
+
 it.each(['Create', 'Clear mode'])('handles the unsent draft and attachment when leaving a mode via %s', async action => {
   history.replaceState(null, '', '/agent?mode=audio');
-  const baseFetcher = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation(async (input: string, init?: RequestInit) => {
-    if (new URL(input, location.origin).pathname.endsWith('/super-agent/uploads') && init?.method === 'POST') {
-      return Response.json({ attachment: {
-        id: 'draft-upload', kind: 'file', title: 'notes.txt', subtitle: 'Uploaded file',
-        rootKey: 'upload', filePath: 'notes.txt', sizeBytes: 5, mimeType: 'text/plain',
-      } });
-    }
-    return baseFetcher(input, init);
-  });
+  mockDraftUpload(fetcher);
   await mount();
   await click('Product launch soundtrack');
   const editor = () => container.querySelector<HTMLElement>('.om-sa-composer-editor')!;
-  const draft = editor().textContent;
-  expect(draft).toContain('Compose an upbeat');
-  const fileInput = container.querySelector<HTMLInputElement>('.om-sa-stream input[type="file"]')!;
-  await act(async () => {
-    Object.defineProperty(fileInput, 'files', { value: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] });
-    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  expect(editor().textContent).toContain('Compose an upbeat');
+  await uploadDraftAttachment(container);
   await waitForMount(() => editor().querySelector('.om-sa-inline-mention'), 'uploaded attachment');
-  expect(editor().textContent).toContain('notes.txt');
   const attachedDraft = editor().textContent;
+  expect(attachedDraft).toContain('notes.txt');
   const index = workspaceHistoryIndex();
   if (action === 'Create') {
     await openNewTaskFromSidebar();
     expect(editor().textContent).toBe('');
     expect(editor().querySelector('.om-sa-inline-mention')).toBeNull();
     return;
-  } else {
-    await click('Clear mode');
-    expect(location.pathname + location.search).toBe('/agent');
-    expect(container.querySelector('.om-sa-home')).not.toBeNull();
-    expect(workspaceHistoryIndex()).toBe(index);
-    await waitForMount(() => document.activeElement === editor(), 'composer focus');
   }
+  await click('Clear mode');
+  expect(location.pathname + location.search).toBe('/agent');
+  expect(container.querySelector('.om-sa-home')).not.toBeNull();
+  expect(workspaceHistoryIndex()).toBe(index);
+  await waitForMount(() => document.activeElement === editor(), 'composer focus');
   expect(editor().textContent).toBe(attachedDraft);
   expect(editor().querySelector('.om-sa-inline-mention')?.textContent).toContain('notes.txt');
 });

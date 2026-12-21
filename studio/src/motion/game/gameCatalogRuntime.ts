@@ -1,3 +1,4 @@
+import { normalizeGameCatalog } from './gameCatalogValidation';
 import type { GameTrialRequest } from '../../../../shared/game-trial-request';
 import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
 import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
@@ -6,7 +7,7 @@ import { getPrivateCacheEpoch, readSwrCache, subscribePrivateCacheInvalidation, 
 import { apiRelativePath } from '../../../../shared/api-paths';
 import { gameFetch, gameResourceUrl } from '../../gameHostBoundary/api';
 import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
-import { gameGenreLabels, gameGenres, gameSettings, gameStyles, isListedGameTemplate, type CancelledGameTrailer, type GameBrief, type GameCard, type GameCatalog, type GameCreated, type GameCustomization, type GameGenre, type GameRemixOptions, type GameSetting, type GameStyle, type GameTrailer, type GameHandoff } from '../../../../shared/game-contract';
+import { gameGenreLabels, gameGenres, gameSettings, gameStyles, type CancelledGameTrailer, type GameBrief, type GameCard, type GameCatalog, type GameCreated, type GameCustomization, type GameGenre, type GameRemixOptions, type GameSetting, type GameStyle, type GameTrailer, type GameHandoff } from '../../../../shared/game-contract';
 import { buildCommunityGameCard, COMMUNITY_GAME_BRIEFS, COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE, formatCommunityRemixPrompt, type CommunityShowcaseEntry } from '../../../../shared/community-games';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../requestTimeout';
 import { motionApi } from '../useWorkspace';
@@ -46,11 +47,9 @@ export function composeBrief({ prompt, genre, style, setting, multiplayer }: Gam
   return [parts.join(', '), prompt.trim()].filter(Boolean).join('. ');
 }
 
-// Bundled templates live in `./gameBundledCatalog` and are re-exported from `./gameCatalog`
-// so callers that only use `gameApi` / `coverUrl` / labels can import `./gameCatalogRuntime`
-// without pulling all ~375 bundled `game.json` manifests.
-
-
+// Bundled templates live in `./gameBundledCatalog` and are loaded on demand by offline fallbacks.
+export const loadBundledGames = (): Promise<GameCard[]> =>
+  import('./gameBundledCatalog').then(module => module.bundledGames);
 // Original browser games shared publicly by their creators. They open on the creator's page and are not
 // copied into OpenMotion; covers are frames from the creators' own posts, credited on each card.
 const communityCovers = import.meta.glob('./community/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -855,16 +854,13 @@ export const gameApi = {
       if (existing) return existing;
     }
     const path = localeKey ? `/games?locale=${encodeURIComponent(localeKey)}` : '/games';
-    const run = (async () => {
-      const catalog = await retryOnTimeout(
-        () => runWithRequestTimeout(
-          signal => motionApi<GameCatalog>(path, { signal }),
-          DEFAULT_READ_TIMEOUT_MS,
-        ),
-        { retries: 1 },
-      );
-      return { ...catalog, games: catalog.games.filter(game => game.source !== 'template' || isListedGameTemplate(game.id)) };
-    })();
+    const run = retryOnTimeout(
+      () => runWithRequestTimeout(
+        signal => motionApi<GameCatalog>(path, { signal }),
+        DEFAULT_READ_TIMEOUT_MS,
+      ),
+      { retries: 1 },
+    ).then(normalizeGameCatalog);
     if (cloud) return run;
     inflightGameCatalog.set(localeKey, run);
     return run.finally(() => {

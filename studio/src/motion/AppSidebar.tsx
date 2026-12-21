@@ -1,3 +1,4 @@
+import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
@@ -153,15 +154,8 @@ const WORKSPACE_STUDIO_ICONS: Partial<Record<string, string>> = {
   ads: 'ads-studio-line', motion: 'film-ai-line', design: 'pencil-ruler-2-line',
 };
 
-/** Same studios, same order as the cloud sidebar. Design Studio and OpenAds stay routable but are not listed yet. */
-const SIDEBAR_STUDIO_ORDER: readonly string[] = [
-  'game',
-  'motion',
-  'cinema',
-  'shorts',
-  'marketing',
-  'explainer',
-];
+/** Same studios, same order as the cloud sidebar. Design Studio stays routable but is not listed yet. */
+const SIDEBAR_STUDIO_ORDER: readonly string[] = ['game', 'ads', 'motion', 'cinema', 'shorts', 'marketing', 'explainer'];
 
 function readStudiosExpanded(): boolean {
   try {
@@ -1017,7 +1011,7 @@ export function AppSidebar({
     if (studio.surface === 'editor') return motionActive;
     if (studio.id === 'design' && designActive) return true;
     if (studio.id === 'cinema' && cinemaActive) return true;
-    if (studio.id === 'ads' && Boolean(scenarioActive)) return true;
+    if (studio.id === 'ads' && Boolean(scenarioActive) && !designActive && !motionActive) return true;
     if (studio.id === 'game' && activeExternalMirrorId) return false;
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
@@ -1063,15 +1057,11 @@ export function AppSidebar({
     actions.onOpenGame?.(gameId);
     actions.onAfterNavigate?.();
   }, []);
-  const handleNewTaskFromList = useCallback(() => {
-    taskActionsRef.current.openContextNewTask();
-  }, []);
+  const handleNewTaskFromList = useCallback(() => taskActionsRef.current.openContextNewTask(), []);
   const handleNotifyFromList = useCallback((message: string, tone?: 'info' | 'error') => {
     taskActionsRef.current.onNotify?.(message, tone);
   }, []);
-  const handleTasksPointerEnter = useCallback(() => {
-    scheduleCloseFlyout(70);
-  }, [scheduleCloseFlyout]);
+  const handleTasksPointerEnter = useCallback(() => scheduleCloseFlyout(70), [scheduleCloseFlyout]);
 
   const modalityIcons: Record<Modality, string> = {
     image: 'image-line',
@@ -1876,24 +1866,26 @@ export function AppSidebar({
           )}
         </nav>
 
-        <SidebarTasksSection
-          conversations={conversations}
-          externalTasks={externalTasks}
-          loading={tasksLoading}
-          activeTaskId={currentPage === 'agent' ? activeChatId : null}
-          activeGameId={activeExternalMirrorId}
-          onSelectChat={handleSelectTask}
-          onSelectExternalGame={handleSelectExternalGame}
-          onNewTask={handleNewTaskFromList}
-          onNotify={handleNotifyFromList}
-          onPointerEnter={handleTasksPointerEnter}
-          renameTask={agentTasks?.rename}
-          togglePinTask={agentTasks?.togglePin}
-          removeTask={agentTasks?.remove}
-          dismissExternalTask={agentTasks?.dismissExternalTask}
-          prefetchTask={agentTasks?.prefetch}
-          taskResultRead={agentTasks?.taskResultRead}
-        />
+        <SectionErrorBoundary resetKey={currentPage}>
+          <SidebarTasksSection
+            conversations={conversations}
+            externalTasks={externalTasks}
+            loading={tasksLoading}
+            activeTaskId={currentPage === 'agent' ? activeChatId : null}
+            activeGameId={activeExternalMirrorId}
+            onSelectChat={handleSelectTask}
+            onSelectExternalGame={handleSelectExternalGame}
+            onNewTask={handleNewTaskFromList}
+            onNotify={handleNotifyFromList}
+            onPointerEnter={handleTasksPointerEnter}
+            renameTask={agentTasks?.rename}
+            togglePinTask={agentTasks?.togglePin}
+            removeTask={agentTasks?.remove}
+            dismissExternalTask={agentTasks?.dismissExternalTask}
+            prefetchTask={agentTasks?.prefetch}
+            taskResultRead={agentTasks?.taskResultRead}
+          />
+        </SectionErrorBoundary>
       </div>
 
       <div

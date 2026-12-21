@@ -1,6 +1,6 @@
 import type { StudioScene } from './studio-catalog.ts';
 import type { DesignScenarioId } from './design-project.ts';
-import { commerceExtraBriefFields, commonSourceBriefFields, durationOptions } from './scenario-brief-extras.ts';
+import { aspectOptions, commerceExtraBriefFields, commonSourceBriefFields, durationOptions } from './scenario-brief-extras.ts';
 
 export const scenarioCategories = [
   { id: 'topic', label: 'Topics', icon: 'sparkling-line' },
@@ -123,12 +123,6 @@ const toneOptions = [
 const languageOptions = [
   { id: 'en', label: 'English' },
   { id: 'zh-CN', label: 'Simplified Chinese' },
-] as const;
-
-const aspectOptions = [
-  { id: '16:9', label: '16:9 Landscape' },
-  { id: '9:16', label: '9:16 Vertical' },
-  { id: '1:1', label: '1:1 Square' },
 ] as const;
 
 const codeStyleOptions = [
@@ -459,6 +453,7 @@ export const scenarioDefinitions = [
       { id: 'productName', label: 'Product name', kind: 'text', required: true, placeholder: 'Name of the product or project', maxLength: 120 },
       { id: 'valueProps', label: 'Key value props', kind: 'list', placeholder: 'Add up to 5 concrete benefits', maxLength: 240 },
       { id: 'cta', label: 'Primary call to action', kind: 'text', placeholder: 'Start free trial', maxLength: 80 },
+      { id: 'aspect', label: 'Aspect ratio', kind: 'select', options: aspectOptions },
       { id: 'visualStyle', label: 'Visual style', kind: 'text', placeholder: 'Warm daylight photography, crisp editorial grid', maxLength: 300 },
     ],
     steps: [
