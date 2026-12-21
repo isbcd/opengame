@@ -1,4 +1,5 @@
-import { SUPER_AGENT_API, type SuperAgentChat } from '../../../shared/super-agent';
+import { SUPER_AGENT_API } from '../../../shared/super-agent-shell';
+import type { SuperAgentChat } from '../../../shared/super-agent';
 import { gameFetch } from '../gameHostBoundary/api';
 
 function negotiated(response: Response) {
