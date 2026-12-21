@@ -18,7 +18,7 @@ import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
 import {
-  SIGNUP_RESTRICTED, signupRestrictionMessage, signupGrantImageModel,
+  signupRestrictionMessage, signupGrantImageModel,
   parseSignupGrantOffer,
   parseSignupGrantUsage,
   type SignupGrantOffer,
@@ -31,7 +31,7 @@ import {
 import { buildAudioSubmitRequest } from './opendesign-audio-routing.ts';
 import { featureDeferredP2 } from '../contracts/errors.ts';
 import {
-  GatewayError,
+  GatewayError, MissingSignupOptionsError, signupRestrictionError,
   classifyGatewayError,
   type GatewayBillingSummary,
   type GatewayCallContext,
@@ -199,25 +199,6 @@ function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: nu
     retryable: typeof error?.retryable === 'boolean' ? error.retryable : undefined,
     ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
   };
-}
-
-class MissingSignupOptionsError extends GatewayError {}
-
-// AMR sends issues on generation requests, but estimates only include details.
-export function signupRestrictionError(status: number, body: Record<string, unknown>): GatewayError | undefined {
-  if (status !== 403) return;
-  const legacy = body.error === 'invalid_request' && Array.isArray(body.issues)
-    && body.issues.some(issue => typeof issue?.message === 'string'
-      && issue.message.includes('not available for signup credit'));
-  if (body.error !== SIGNUP_RESTRICTED && !legacy) return;
-
-  const { field, allowed, defaultValue } = (body.details ?? {}) as Record<string, unknown>;
-  const valid = (field === 'quality' || field === 'size') && Array.isArray(allowed)
-    && allowed.length <= 32 && allowed.every(value => typeof value === 'string' && /^[a-z0-9_.-]{1,32}$/i.test(value))
-    && typeof defaultValue === 'string' && allowed.includes(defaultValue);
-  if (!valid) return new MissingSignupOptionsError(SIGNUP_RESTRICTED, signupRestrictionMessage(), { status, upstreamCode: SIGNUP_RESTRICTED });
-  const message = signupRestrictionMessage({ [field]: { allowedValues: allowed, defaultValue } });
-  return new GatewayError(SIGNUP_RESTRICTED, message, { status, retryable: false, upstreamCode: SIGNUP_RESTRICTED });
 }
 
 function httpGatewayError(status: number, body: Record<string, unknown> = {}, headerRetryAfterMs?: number): GatewayError {
