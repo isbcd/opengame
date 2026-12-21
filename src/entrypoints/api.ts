@@ -1453,16 +1453,23 @@ function createCloudMediaJobsPort(deps: {
         : {}),
     };
 
-    const admission = await admitWorkspaceMediaGeneration({
-      db: deps.db,
-      workspaceId: auth.workspaceId,
-      jobId,
-      projectId,
-      requestId,
-      requestHash,
-      inputPayload,
-      maxActiveGenerations: queuedCap,
-    });
+    let admission: Awaited<ReturnType<typeof admitWorkspaceMediaGeneration>>;
+    try {
+      admission = await admitWorkspaceMediaGeneration({
+        db: deps.db,
+        workspaceId: auth.workspaceId,
+        jobId,
+        projectId,
+        requestId,
+        requestHash,
+        inputPayload,
+        maxActiveGenerations: queuedCap,
+      });
+    } catch (error) {
+      // fail-open: preserve the admission error if reservation cleanup fails.
+      await releaseGeneration().catch(() => {});
+      throw error;
+    }
 
     if (admission.replayedRow) {
       await releaseGeneration();

@@ -4758,7 +4758,7 @@
       "count": 2
     },
     "od/no-swallowed-catch": {
-      "count": 5
+      "count": 6
     }
   },
   "src/services/project-archive-service.ts": {
@@ -11018,6 +11018,9 @@
     }
   },
   "studio/src/super-agent/ExecutionTimeline.tsx": {
+    "no-unused-vars": {
+      "count": 1
+    },
     "od/no-product-token": {
       "count": 61
     },

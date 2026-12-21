@@ -19,6 +19,7 @@ import type { JobProgressEvent } from '../contracts/events.ts';
 import { readRetrySaveRequestId, type MediaGenerateJobName, type MediaGeneratePayloadMap } from '../contracts/jobs.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { Database } from '../db/client.ts';
+import { DEFAULT_LIBRARY_QUOTA_SETTINGS } from '../services/library-quota-config.ts';
 import { hasLibraryCopyReservation, lockWorkspaceLibraryQuota, refreshLibraryCopyReservation, refreshWorkerQuotaReservation, resolveWorkerLibraryQuotaLimit, settleLibraryQuotaReservation, type LibraryQuotaGuard } from '../services/library-quota-ledger.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { workspaces } from '../db/schema/auth.ts';
@@ -446,6 +447,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     if (claimOutcome.kind === 'crashed_pre_submit') {
       const crashedRow = claimOutcome.row;
       claimedJob = crashedRow;
+      // fail-open: cleanup must not hide the crashed-job error.
+      await settleLibraryQuotaReservation(deps.db, workspaceId, `generation:${jobId}`, 'released').catch(() => {});
       try {
         const crashedSpec = parseMediaGenerationInput((crashedRow.inputPayload ?? {}) as Record<string, unknown>);
         parsedSpec = crashedSpec;
@@ -499,7 +502,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         // fail-open: best-effort workspace lookup for telemetry enrichment.
       }
     }
-
     let activeSubmitIdempotencyKey = spec.submitIdempotencyKey ?? jobId;
     const callCtx: GatewayCallContext = {
       workspaceId,
@@ -514,7 +516,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         return activeSubmitIdempotencyKey;
       },
     };
-
     const balanceActorId = spec.accountId ?? spec.appUserId ?? spec.externalUserId ?? 'anon';
     if (claimedFromRunning && claimedJob.state === 'cancelling') {
       const cancelNow = new Date();
@@ -534,10 +535,11 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.claimToken, claimToken)));
       await publishProgress('cancelled', 'cancelled', 0);
       emitMediaResult('cancelled', 0);
+      // fail-open: cleanup must not hide the cancellation result.
+      await settleLibraryQuotaReservation(deps.db, workspaceId, `generation:${jobId}`, 'released').catch(() => {});
       terminalHandled = true;
       return { jobId, state: 'cancelled', ...(claimedJob.remoteId ? { remoteId: claimedJob.remoteId } : {}) };
     }
-
     const recordBalanceCircuitIfApplicable = async (err: unknown) => {
       if (spec.billingRoute !== 'platform' || spec.requireSignupGrant || !deps.coordination) return;
       const trigger = classifyBalanceCircuitTrigger(err);
@@ -552,7 +554,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       });
       await deps.coordination.clearConcurrencyCooldown(workspaceId, spec.modality);
     };
-
     const rawInputRecord: Record<string, unknown> =
       claimedJob.inputPayload && typeof claimedJob.inputPayload === 'object' && !Array.isArray(claimedJob.inputPayload)
         ? { ...(claimedJob.inputPayload as Record<string, unknown>) }
@@ -595,8 +596,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         onSettledYield: () => {
           terminalHandled = true;
         },
-      });
-
+    });
     if (claimOutcome.kind === 'cap_exceeded') {
       const requeued = await tryCooperativeBusyRequeue(
         { canRequeue: true, kind: 'pre_submit_busy', queueReason: 'server_busy' },
@@ -614,7 +614,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       claimedJob.remoteId
       ?? (name === 'resume_generation' ? (payload as MediaGeneratePayloadMap['resume_generation']).remoteId : null);
     if (name === 'generate_media' && !savePending && !remoteId) {
-      const estimate = deps.libraryQuota?.settings.generationEstimateBytes[spec.modality] ?? 0;
+      const estimate = deps.libraryQuota?.settings.generationEstimateBytes[spec.modality] ?? DEFAULT_LIBRARY_QUOTA_SETTINGS.generationEstimateBytes[spec.modality];
       const allowed = await refreshWorkerQuotaReservation(deps.db, deps.libraryQuota, workspaceId, `generation:${jobId}`, estimate, deps.libraryQuotaReservationTtlSec, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaLimitBytes, deps.libraryQuotaFailOpen);
       if (!allowed) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Generation library quota is full', { status: 413 });
     }
