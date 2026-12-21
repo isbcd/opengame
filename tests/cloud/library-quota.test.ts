@@ -5,14 +5,14 @@ import {
   libraryQuotaSettingsFromConfig,
   quotaForPlan,
   type LibraryQuotaConfigInput,
-} from '../src/services/library-quota-config.ts';
+} from '../../src/services/library-quota-config.ts';
 import {
   createLibraryQuotaGuard,
   libraryQuotaExceededError,
   quotaDecision,
   warningLevelFor,
-} from '../src/services/library-quota-ledger.ts';
-import { parseConfig } from '../src/infra/config.ts';
+} from '../../src/services/library-quota-ledger.ts';
+import { parseConfig } from '../../src/infra/config.ts';
 
 const GIB = 1024 ** 3;
 

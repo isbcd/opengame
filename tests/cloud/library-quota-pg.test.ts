@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { DEFAULT_LIBRARY_QUOTA_SETTINGS, type LibraryQuotaSettings } from '../src/services/library-quota-config.ts';
+import { DEFAULT_LIBRARY_QUOTA_SETTINGS, type LibraryQuotaSettings } from '../../src/services/library-quota-config.ts';
 import {
   getLibraryUsage,
   releaseExpiredLibraryReservations,
   reserveLibraryCapacity,
   reconcileWorkspaceLibraryLedger,
-} from '../src/services/library-quota-ledger.ts';
+} from '../../src/services/library-quota-ledger.ts';
 
 const { env: testEnv } = await import('node:process');
 const connectionString = testEnv.OPENMOTION_TEST_DATABASE_URL;
@@ -20,8 +20,8 @@ const enforcing: LibraryQuotaSettings = {
 };
 
 async function setup() {
-  const { createDbHandle } = await import('../src/db/client.ts');
-  const { runMigrations } = await import('../src/db/migrate.ts');
+  const { createDbHandle } = await import('../../src/db/client.ts');
+  const { runMigrations } = await import('../../src/db/migrate.ts');
   await runMigrations({ connectionString: connectionString! });
   const handle = createDbHandle({ connectionString: connectionString! });
   const userId = randomUUID();
