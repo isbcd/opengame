@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { V2BillingRoute, V2Caller } from '../../tracking/v2/enums.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
 import type { MediaGenerateJobName } from '../contracts/jobs.ts';
-import type { Database } from '../db/client.ts';
+import type { Database, DbExecutor } from '../db/client.ts';
 import { asUpdate } from '../db/helpers.ts';
 import type { AssetModality } from '../db/schema/blobs-assets.ts';
 import { jobs } from '../db/schema/jobs.ts';
@@ -16,6 +16,7 @@ import {
   claimMediaJobWithRunningCap,
   computeBusyRequeueDelayMs,
   computeConcurrencyRequeueDelayMs,
+  countWorkspaceRunningMediaJobs,
   defaultMaxBusyQueueWindowMs,
   defaultMaxBusyRequeues,
   defaultMaxServerBusyBudgetMs,
@@ -110,6 +111,12 @@ export function parseMediaGenerationInput(raw: Record<string, unknown>): ParsedG
       : typeof raw.title === 'string' && raw.title.trim()
         ? raw.title.trim().slice(0, 200)
         : `Generated ${modalityRaw}`;
+  const nonNegInt = (v: unknown, fallback = 0): number =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : fallback;
+  const posNum = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined;
+  const trimmedStr = (v: unknown): string | undefined =>
+    typeof v === 'string' && v.trim() ? v.trim() : undefined;
   const rawRefs = Array.isArray(raw.references) ? raw.references : [];
   const references = rawRefs
     .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
@@ -158,21 +165,11 @@ export function parseMediaGenerationInput(raw: Record<string, unknown>): ParsedG
       raw.workspaceType === 'personal' || raw.workspaceType === 'team' || raw.workspaceType === 'none'
         ? raw.workspaceType
         : undefined,
-    attemptNo:
-      typeof raw.attemptNo === 'number' && Number.isInteger(raw.attemptNo) && raw.attemptNo >= 1
-        ? raw.attemptNo
-        : 1,
-    modelProvider:
-      typeof raw.modelProvider === 'string' && raw.modelProvider.trim()
-        ? raw.modelProvider.trim()
-        : 'opendesign_gateway',
-    capabilityId:
-      typeof raw.capabilityId === 'string' && raw.capabilityId.trim() ? raw.capabilityId.trim() : undefined,
+    attemptNo: typeof raw.attemptNo === 'number' && Number.isInteger(raw.attemptNo) && raw.attemptNo >= 1 ? raw.attemptNo : 1,
+    modelProvider: trimmedStr(raw.modelProvider) ?? 'opendesign_gateway',
+    capabilityId: trimmedStr(raw.capabilityId),
     billingRoute: raw.billingRoute === 'byok' ? 'byok' : 'platform',
-    caller:
-      raw.caller === 'user' || raw.caller === 'own_agent' || raw.caller === 'external_client'
-        ? raw.caller
-        : 'user',
+    caller: raw.caller === 'user' || raw.caller === 'own_agent' || raw.caller === 'external_client' ? raw.caller : 'user',
     clientApp: typeof raw.clientApp === 'string' ? raw.clientApp : undefined,
     studio: typeof raw.studio === 'string' ? raw.studio : undefined,
     workType: typeof raw.workType === 'string' ? raw.workType : undefined,
@@ -180,52 +177,19 @@ export function parseMediaGenerationInput(raw: Record<string, unknown>): ParsedG
     chatId: typeof raw.chatId === 'string' ? raw.chatId : undefined,
     turnId: typeof raw.turnId === 'string' ? raw.turnId : undefined,
     traceId: typeof raw.traceId === 'string' ? raw.traceId : undefined,
-    submitIdempotencyKey:
-      typeof raw.__submitIdempotencyKey === 'string' && raw.__submitIdempotencyKey.trim()
-        ? raw.__submitIdempotencyKey.trim()
-        : undefined,
+    submitIdempotencyKey: trimmedStr(raw.__submitIdempotencyKey),
     busyQueueReason:
       raw.__busyQueueReason === 'concurrency_limit' || raw.__busyQueueReason === 'server_busy'
         ? raw.__busyQueueReason
         : undefined,
-    busyRequeueCount:
-      typeof raw.__busyRequeueCount === 'number' && Number.isInteger(raw.__busyRequeueCount) && raw.__busyRequeueCount >= 0
-        ? raw.__busyRequeueCount
-        : 0,
-    serverBusyBudgetMs:
-      typeof raw.__serverBusyBudgetMs === 'number' && Number.isFinite(raw.__serverBusyBudgetMs) && raw.__serverBusyBudgetMs >= 0
-        ? raw.__serverBusyBudgetMs
-        : 0,
-    concurrencyRequeueCount:
-      typeof raw.__concurrencyRequeueCount === 'number'
-      && Number.isInteger(raw.__concurrencyRequeueCount)
-      && raw.__concurrencyRequeueCount >= 0
-        ? raw.__concurrencyRequeueCount
-        : 0,
-    busyWindowStartedAt:
-      typeof raw.__busyWindowStartedAt === 'number'
-      && Number.isFinite(raw.__busyWindowStartedAt)
-      && raw.__busyWindowStartedAt > 0
-        ? raw.__busyWindowStartedAt
-        : undefined,
-    pollAttempts:
-      typeof raw.__pollAttempts === 'number' && Number.isInteger(raw.__pollAttempts) && raw.__pollAttempts >= 0
-        ? raw.__pollAttempts
-        : 0,
-    transientPollErrors:
-      typeof raw.__transientPollErrors === 'number'
-      && Number.isInteger(raw.__transientPollErrors)
-      && raw.__transientPollErrors >= 0
-        ? raw.__transientPollErrors
-        : 0,
-    uploadGeneration:
-      typeof raw.__uploadGeneration === 'number' && Number.isInteger(raw.__uploadGeneration) && raw.__uploadGeneration >= 0
-        ? raw.__uploadGeneration
-        : 0,
-    attemptQueuedAtMs:
-      typeof raw.__attemptQueuedAtMs === 'number' && Number.isFinite(raw.__attemptQueuedAtMs) && raw.__attemptQueuedAtMs > 0
-        ? raw.__attemptQueuedAtMs
-        : undefined,
+    busyRequeueCount: nonNegInt(raw.__busyRequeueCount),
+    serverBusyBudgetMs: typeof raw.__serverBusyBudgetMs === 'number' && Number.isFinite(raw.__serverBusyBudgetMs) && raw.__serverBusyBudgetMs >= 0 ? raw.__serverBusyBudgetMs : 0,
+    concurrencyRequeueCount: nonNegInt(raw.__concurrencyRequeueCount),
+    busyWindowStartedAt: posNum(raw.__busyWindowStartedAt),
+    pollAttempts: nonNegInt(raw.__pollAttempts),
+    transientPollErrors: nonNegInt(raw.__transientPollErrors),
+    uploadGeneration: nonNegInt(raw.__uploadGeneration),
+    attemptQueuedAtMs: posNum(raw.__attemptQueuedAtMs),
     cachedUploadedInputs: Array.isArray(raw.__cachedUploadedInputs)
       ? raw.__cachedUploadedInputs
           .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
@@ -243,6 +207,7 @@ export function parseMediaGenerationInput(raw: Record<string, unknown>): ParsedG
 export type ClaimMediaJobOutcome =
   | { kind: 'claimed'; row: typeof jobs.$inferSelect }
   | { kind: 'cap_exceeded'; row: typeof jobs.$inferSelect }
+  | { kind: 'poll_cap_exceeded'; row: typeof jobs.$inferSelect }
   | { kind: 'skipped' }
   | { kind: 'crashed_pre_submit'; row: typeof jobs.$inferSelect; message: string };
 
@@ -255,6 +220,7 @@ export async function claimOrTakeOverMediaJob(params: {
   claimToken: string;
   runningCap: number;
   staleClaimTimeoutMs: number;
+  canDeferPollWakeup?: boolean;
   now?: Date;
 }): Promise<ClaimMediaJobOutcome> {
   const { db, jobId, workspaceId, name, workerId, claimToken, runningCap, staleClaimTimeoutMs } = params;
@@ -342,24 +308,69 @@ export async function claimOrTakeOverMediaJob(params: {
   }
 
   if ((isUnlockedPollWakeup || isStaleCrashTakeover) && candidate.remoteId) {
+    const nextStage = candidate.stage && candidate.stage !== 'claiming' ? candidate.stage : retrySave ? 'saving' : 'polling';
+    const buildClaimPatch = (state: 'running' | 'cancelling') =>
+      asUpdate(jobs, {
+        state,
+        stage: nextStage,
+        progress: Math.max(Number(candidate.progress ?? 0), 25),
+        workerId,
+        claimToken,
+        startedAt: candidate.startedAt ?? now,
+        updatedAt: now,
+      });
+    const enforcePollCap = isUnlockedPollWakeup && candidate.state === 'running' && Boolean(params.canDeferPollWakeup) && runningCap > 0;
+    if (enforcePollCap) {
+      const resolveCappedFallback = async (tx: DbExecutor): Promise<ClaimMediaJobOutcome> => {
+        if (typeof tx.select !== 'function') return { kind: 'skipped' };
+        const q = tx.select().from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId)));
+        const rows = typeof q?.limit === 'function' ? await q.limit(1) : await q;
+        const latest = Array.isArray(rows) ? (rows[0] as typeof jobs.$inferSelect | undefined) : undefined;
+        if (latest?.state === 'cancelling' && latest.claimToken === null) {
+          const cancelledClaim = await tx
+            .update(jobs)
+            .set(buildClaimPatch('cancelling'))
+            .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.state, 'cancelling'), isNull(jobs.claimToken)))
+            .returning();
+          return cancelledClaim.length > 0 ? { kind: 'claimed', row: cancelledClaim[0]! } : { kind: 'skipped' };
+        }
+        return latest?.state === 'running' && latest.claimToken === null
+          ? { kind: 'poll_cap_exceeded', row: latest }
+          : { kind: 'skipped' };
+      };
+      const claimUnlockedWithCap = async (tx: DbExecutor): Promise<ClaimMediaJobOutcome> => {
+        if (typeof (tx as { execute?: unknown }).execute === 'function') {
+          await (tx as { execute: (q: unknown) => Promise<unknown> }).execute(
+            sql`SELECT pg_advisory_xact_lock(hashtextextended(${workspaceId}, 7848))`,
+          );
+        }
+        const activeClaims = await countWorkspaceRunningMediaJobs(tx, workspaceId, jobId);
+        if (activeClaims >= runningCap) {
+          return resolveCappedFallback(tx);
+        }
+        const claimed = await tx
+          .update(jobs)
+          .set(buildClaimPatch('running'))
+          .where(
+            and(
+              eq(jobs.id, jobId),
+              eq(jobs.workspaceId, workspaceId),
+              eq(jobs.state, 'running'),
+              isNull(jobs.claimToken),
+              sql`(SELECT count(*) FROM ${jobs} AS og_running WHERE og_running.workspace_id = ${workspaceId} AND og_running.kind = 'media_generate' AND og_running.state = 'running' AND og_running.claim_token IS NOT NULL AND og_running.id <> ${jobId}) < ${runningCap}`,
+            ),
+          )
+          .returning();
+        return claimed.length > 0 ? { kind: 'claimed', row: claimed[0]! } : resolveCappedFallback(tx);
+      };
+      return typeof (db as { transaction?: unknown }).transaction === 'function'
+        ? db.transaction(claimUnlockedWithCap)
+        : claimUnlockedWithCap(db);
+    }
+
     const claimedRows = await db
       .update(jobs)
-      .set(
-        asUpdate(jobs, {
-          state: candidate.state,
-          stage:
-            candidate.stage && candidate.stage !== 'claiming'
-              ? candidate.stage
-              : retrySave
-                ? 'saving'
-                : 'polling',
-          progress: Math.max(Number(candidate.progress ?? 0), 25),
-          workerId,
-          claimToken,
-          startedAt: candidate.startedAt ?? now,
-          updatedAt: now,
-        }),
-      )
+      .set(buildClaimPatch(candidate.state))
       .where(
         and(
           eq(jobs.id, jobId),

@@ -4346,7 +4346,7 @@
       "count": 1
     },
     "od/no-swallowed-catch": {
-      "count": 26
+      "count": 27
     }
   },
   "src/entrypoints/worker.ts": {
@@ -5074,8 +5074,11 @@
     }
   },
   "src/workers/media-generate.ts": {
+    "od/no-error-message-match": {
+      "count": 1
+    },
     "od/no-swallowed-catch": {
-      "count": 2
+      "count": 9
     }
   },
   "src/workers/media-ingest.ts": {

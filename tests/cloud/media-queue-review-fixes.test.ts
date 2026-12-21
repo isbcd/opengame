@@ -637,4 +637,210 @@ describe('PR #1307 review regression fixes', () => {
     assert.equal(candidate.state, 'running');
     assert.equal(candidate.claimToken, 'claim-31');
   });
+
+  it('enforces the 12-per-workspace running cap when 20 sleeping cooperative-polling jobs wake concurrently while letting user cancellations bypass immediately', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-poll-wakeup-cap-'));
+    try {
+      const pngBytes = await sharp({
+        create: { width: 8, height: 8, channels: 4, background: { r: 30, g: 140, b: 200, alpha: 1 } },
+      }).png().toBuffer();
+
+      const wakeRows = new Map<string, StubJobRow>();
+      const jobIds: string[] = [];
+      for (let i = 0; i < 20; i += 1) {
+        const id = `20000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`;
+        jobIds.push(id);
+        wakeRows.set(
+          id,
+          makeRow({
+            id,
+            state: 'running',
+            stage: 'generating',
+            progress: 40,
+            claimToken: null,
+            workerId: null,
+            remoteId: `amr_wake_${i + 1}`,
+            startedAt: new Date(Date.now() - 15_000),
+            deadlineAt: new Date(Date.now() + 10 * 60_000),
+          }),
+        );
+      }
+
+      const cancellingId = '20000000-0000-4000-8000-000000000099';
+      wakeRows.set(
+        cancellingId,
+        makeRow({
+          id: cancellingId,
+          state: 'cancelling',
+          stage: 'cancelling',
+          progress: 50,
+          claimToken: null,
+          workerId: null,
+          remoteId: 'amr_wake_cancelling',
+          startedAt: new Date(Date.now() - 15_000),
+          deadlineAt: new Date(Date.now() + 10 * 60_000),
+        }),
+      );
+
+      let peakActiveClaims = 0;
+      let lockQueue: Promise<void> = Promise.resolve();
+      const withTxLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+        const prev = lockQueue;
+        let release!: () => void;
+        lockQueue = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await prev;
+        try {
+          return await fn();
+        } finally {
+          release();
+        }
+      };
+
+      const makePollWakeDb = (targetId: string): Database => {
+        const countActiveExcludingSelf = () =>
+          [...wakeRows.values()].filter(
+            (r) => r.workspaceId === WID && r.state === 'running' && r.claimToken !== null && r.id !== targetId,
+          ).length;
+
+        const exec: Record<string, unknown> = {
+          execute: async () => [],
+          select: () => {
+            const row = wakeRows.get(targetId)!;
+            const chain = Object.assign(Promise.resolve([{ count: countActiveExcludingSelf() }]), {
+              from: (): unknown => chain,
+              where: (): unknown => chain,
+              limit: async () => [{ ...row }],
+              for: (): unknown => chain,
+            });
+            return chain;
+          },
+          insert: () => ({
+            values(values: unknown) {
+              const res = Promise.resolve([values]);
+              return Object.assign(res, { onConflictDoUpdate: () => res, returning: () => res });
+            },
+          }),
+          update: (table: unknown) => ({
+            set: (values: unknown) => ({
+              where: () => {
+                const apply = () => {
+                  if (table !== jobs) return [{ id: targetId }];
+                  const row = wakeRows.get(targetId)!;
+                  const patch = values as Record<string, unknown>;
+                  if (typeof patch.claimToken === 'string' && row.claimToken === null) {
+                    if (row.state === 'running' && countActiveExcludingSelf() >= 12) {
+                      return [];
+                    }
+                    Object.assign(row, patch);
+                    const liveClaims = [...wakeRows.values()].filter(
+                      (r) => r.state === 'running' && r.claimToken !== null,
+                    ).length;
+                    peakActiveClaims = Math.max(peakActiveClaims, liveClaims);
+                    return [{ ...row }];
+                  }
+                  Object.assign(row, patch);
+                  return [{ ...row }];
+                };
+                const res = Promise.resolve().then(apply);
+                return Object.assign(res, { returning: () => res });
+              },
+            }),
+          }),
+          transaction: async <T>(fn: (tx: Database) => Promise<T>): Promise<T> =>
+            withTxLock(() => fn(exec as unknown as Database)),
+        };
+        return exec as unknown as Database;
+      };
+
+      let pollCalls = 0;
+      const deferredDelays: Array<{ id: string; ms: number }> = [];
+      let releaseActivePolls!: () => void;
+      const holdActivePolls = new Promise<void>((resolve) => {
+        releaseActivePolls = resolve;
+      });
+      let markTwelveClaimed!: () => void;
+      const twelveClaimed = new Promise<void>((resolve) => {
+        markTwelveClaimed = resolve;
+      });
+
+      const runWakeJob = (id: string) =>
+        processMediaGenerateJob(
+          {
+            db: makePollWakeDb(id),
+            storage: { putObject: async () => {} } as never,
+            library: new FakeLibraryFileStore(),
+            eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+            logger: SILENT_LOGGER,
+            workerId: `w-poll-${id.slice(-2)}`,
+            tmpBaseDir: tmpRoot,
+            pollIntervalMs: 4_000,
+            maxRunningPerWorkspace: 12,
+            jitterUnit: () => 0.5,
+            delayJob: async (ms) => {
+              deferredDelays.push({ id, ms });
+            },
+            probeMedia: async () => ({
+              modality: 'image',
+              mimeType: 'image/png',
+              extension: 'png',
+              sizeBytes: pngBytes.byteLength,
+              width: 8,
+              height: 8,
+            }),
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { throw new Error('unused'); },
+              async submitTask() { throw new Error('must never resubmit'); },
+              async pollTask(_ctx, { remoteTaskId }) {
+                pollCalls += 1;
+                if (pollCalls === 12) markTwelveClaimed();
+                await holdActivePolls;
+                return {
+                  remoteTaskId,
+                  status: 'succeeded',
+                  outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png', sizeBytes: pngBytes.byteLength }],
+                };
+              },
+              async downloadOutput() { throw new Error('inlineBytes used'); },
+            },
+          },
+          'generate_media',
+          { jobId: id, workspaceId: WID },
+        );
+
+      const wavePromises = jobIds.map((id) => runWakeJob(id));
+      await twelveClaimed;
+
+      // While 12 active poll/download threads hold the workspace cap, a user-cancelled sleeping job still finalizes immediately!
+      const cancelRes = await runWakeJob(cancellingId);
+      assert.equal(cancelRes.state, 'cancelled');
+      assert.equal(wakeRows.get(cancellingId)?.state, 'cancelled');
+
+      releaseActivePolls();
+      const waveResults = await Promise.all(wavePromises);
+
+      const completed = waveResults.filter((r) => r.state === 'completed');
+      const deferred = waveResults.filter((r) => r.deferredByRunningCap === true);
+      assert.equal(completed.length, 12, 'At most 12 waking poll jobs may claim worker threads simultaneously');
+      assert.equal(deferred.length, 8, 'Remaining 8 waking poll jobs must defer cleanly with sleeping running state');
+      assert.equal(peakActiveClaims, 12, 'Peak active worker claims across 20 waking poll jobs must never exceed 12');
+      assert.equal(pollCalls, 12);
+      assert.equal(deferredDelays.length, 8);
+
+      for (const d of deferred) {
+        const row = wakeRows.get(String(d.jobId))!;
+        assert.equal(row.state, 'running', 'Deferred poll wakeup must stay running (zero UI flicker to queued)');
+        assert.equal(row.claimToken, null, 'Deferred poll wakeup must hold no active claimToken');
+      }
+
+      // Once the 12 active claims finish, deferred sleeping jobs claim and complete on their next wakeup.
+      const drained = await Promise.all(deferred.map((d) => runWakeJob(String(d.jobId))));
+      assert.equal(drained.every((r) => r.state === 'completed'), true);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });

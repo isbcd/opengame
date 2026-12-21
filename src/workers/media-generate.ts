@@ -447,11 +447,19 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       claimToken,
       runningCap,
       staleClaimTimeoutMs,
+      canDeferPollWakeup: Boolean(deps.delayJob) && !retrySave,
     });
-
     if (claimOutcome.kind === 'skipped') {
       deps.logger.info('Skipping ineligible media-generate job', { jobId, workspaceId, name });
       return { skipped: true, jobId };
+    }
+    if (claimOutcome.kind === 'poll_cap_exceeded') {
+      const unitRaw = deps.jitterUnit ? deps.jitterUnit() : Math.random();
+      const unit = Number.isFinite(unitRaw) ? Math.min(1, Math.max(0, unitRaw)) : 0.5;
+      const deferMs = Math.max(10, Math.round(Math.min(pollIntervalMs, 1_000) * (0.8 + unit * 0.4)));
+      await deps.delayJob!(deferMs);
+      terminalHandled = true;
+      return { jobId, state: 'polling', stage: claimOutcome.row.stage ?? 'generating', remoteId: claimOutcome.row.remoteId, deferredByRunningCap: true, delayMs: deferMs };
     }
 
     if (claimOutcome.kind === 'crashed_pre_submit') {
@@ -1443,9 +1451,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     }
     throw error;
   } finally {
-    if (unsubscribeCancel) {
-      await unsubscribeCancel().catch(() => {});
-    }
+    if (unsubscribeCancel) await unsubscribeCancel().catch(() => {});
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 }
