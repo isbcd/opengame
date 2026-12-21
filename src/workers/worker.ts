@@ -45,6 +45,8 @@ import {
   validateRenderExportPayload,
 } from '../infra/queues.ts';
 import { RedisPrismPublicationIndex } from '../services/prism-publication-index.ts';
+import { setMediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
+import { mcpRecoveryReporterFromConfig } from '../services/mcp-recovery-reporter.ts';
 import { RedisEventBus, gameTrailerRecordChannel, createRedisClient } from '../infra/redis.ts';
 import { ShutdownCoordinator } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
@@ -329,6 +331,9 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
 
   const ingestConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const prismPublicationIndex = new RedisPrismPublicationIndex(ingestConn);
+  const balanceCircuitConn = createRedisClient(config.REDIS_URL, 'command');
+  setMediaBalanceCircuitRedis(balanceCircuitConn);
+  const mcpRecovery = mcpRecoveryReporterFromConfig(config, { redis: balanceCircuitConn, logger });
   const generateConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const gcConn = createRedisClient(config.REDIS_URL, 'bullmq');
 
@@ -401,6 +406,8 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
               gateway: modelGateway,
               library,
               cloudTracking,
+              balanceCircuitRedis: balanceCircuitConn,
+              mcpRecovery,
               ...(token
                 ? {
                     delayJob: async (delayMs: number) => {
@@ -478,8 +485,11 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
 
   // Register LIFO drain hooks: close BullMQ workers cleanly before quitting Redis connections.
   shutdown.register('bullmq-media-connections', async () => {
-    await Promise.allSettled([ingestConn.quit(), generateConn.quit(), gcConn.quit()]);
+    await Promise.allSettled([ingestConn.quit(), generateConn.quit(), gcConn.quit(), balanceCircuitConn.quit()]);
   });
+  if (mcpRecovery) {
+    shutdown.register('mcp-recovery-reporter', () => mcpRecovery.drain(3000));
+  }
   shutdown.register('bullmq-media-workers', async () => {
     await Promise.allSettled(allWorkers.map((worker) => worker.close()));
   });
