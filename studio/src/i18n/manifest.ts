@@ -127,6 +127,8 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
  * `studio/src/i18n/lazyLocaleLoading.test.tsx`.
  */
 export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
+  // The chat viewer and the editor both offer recovery of unsaved changes.
+  'Unsaved changes', 'Discard changes',
   // The top-bar feedback dialog shares these labels with lazy feature modules.
   'Bilibili', 'Sending…',
   // Shared by the Design Studio and image creation pickers.

@@ -491,6 +491,7 @@ function ProjectSession({
         onUnsavedDraftChange?.(controller.hasUnsavedChanges || dirtyNotes);
       }}
       cloud={{
+        draftOwner: context.appUserId ? { appUserId: context.appUserId, workspaceId: context.workspaceId } : undefined,
         client, project: current, workspaceType: context.workspaceType, onForkSuccess: openProject,
         onVisibilityChange: updated => setVisibility(updated.visibility),
         workspaceReadOnly: readOnlyState.readOnly,

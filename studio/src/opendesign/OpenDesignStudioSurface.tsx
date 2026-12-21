@@ -238,6 +238,7 @@ export default function OpenDesignStudioSurface({
       onSendToSuperAgent: attachments => handleCompanionEvent({ type: 'attachments', attachments }),
       onToggleFullscreen,
       storage: {
+        migrationDaemonOrigin: () => readStorage('local', 'open-design:migration-daemon-origin'),
         read: async area => {
           try {
             return readStorage(area, 'od.cloud.state');
