@@ -3343,6 +3343,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     presignGetTtlSec: config.S3_PRESIGN_GET_TTL_SEC,
     cloudTracking,
+    libraryQuota: assets.libraryQuota,
   });
   cloudTrailerServices = {
     scopedRecording: config.TRAILER_RECORDING_MODE === 'scoped' ? deps.trailerRuntime?.scoped : undefined,

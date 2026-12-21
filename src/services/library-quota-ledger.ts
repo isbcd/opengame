@@ -581,14 +581,32 @@ export async function refreshLibraryCopyReservation(
   sizeBytes: number,
   reservationTtlSec = DEFAULT_LIBRARY_QUOTA_SETTINGS.reservationTtlSec,
   quotaLimitBytes?: number,
+  hardBlockEnabled = false,
 ): Promise<boolean> {
   if (typeof db.execute !== 'function') return true;
   const fallbackQuotaLimitBytes = quotaLimitBytes ?? quotaForPlan('free', DEFAULT_LIBRARY_QUOTA_SETTINGS, workspaceId);
   const lookup = await db.execute(sql`SELECT state, quota_limit_bytes FROM library_quota_reservations
     WHERE workspace_id = ${workspaceId} AND request_id = ${`project-upload:${sourceId}`} LIMIT 1`);
   const row = (lookup as unknown as { rows?: Array<{ state: string; quota_limit_bytes: number | null }> }).rows?.[0];
-  if (!row) return true;
-  const effectiveLimit = quotaLimitBytes ?? row.quota_limit_bytes ?? fallbackQuotaLimitBytes;
+  const effectiveLimit = quotaLimitBytes ?? row?.quota_limit_bytes ?? fallbackQuotaLimitBytes;
+  if (!row) {
+    if (!hardBlockEnabled) return true;
+    const capacity = await db.execute(sql`
+      WITH usage AS (
+        SELECT coalesce(sum(CASE WHEN state IN ('active', 'trash') THEN size_bytes ELSE 0 END), 0) AS used_bytes
+        FROM library_quota_ledger WHERE workspace_id = ${workspaceId}
+      ), held AS (
+        SELECT coalesce(sum(reserved_bytes), 0) AS held_bytes
+        FROM library_quota_reservations
+        WHERE workspace_id = ${workspaceId} AND state = 'active'
+      )
+      SELECT (SELECT used_bytes FROM usage) + (SELECT held_bytes FROM held) + ${sizeBytes} <= ${effectiveLimit} AS available
+    `);
+    const available = Array.isArray(capacity)
+      ? (capacity[0] as { available?: boolean | string | number } | undefined)?.available
+      : (capacity as { rows?: Array<{ available?: boolean | string | number }> }).rows?.[0]?.available;
+    return available === true || available === 't' || available === 1;
+  }
   const result = await db.execute(sql`
     WITH usage AS (
       SELECT coalesce(sum(CASE WHEN state IN ('active', 'trash') THEN size_bytes ELSE 0 END), 0) AS used_bytes

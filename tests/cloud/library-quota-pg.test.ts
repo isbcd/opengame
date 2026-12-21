@@ -193,6 +193,22 @@ test('with PostgreSQL, observe-only library copies tolerate a missing reservatio
   }
 });
 
+test('with PostgreSQL, hard-block library copies reject a missing hold when capacity is full', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  const { db } = handle;
+  try {
+    const assetId = randomUUID();
+    await db.execute(sql`INSERT INTO assets(id, workspace_id, name, modality) VALUES (${assetId}, ${workspaceId}, 'full', 'image')`);
+    await db.execute(sql`INSERT INTO asset_versions(id, workspace_id, asset_id, source, filename, sha256, size_bytes, mime_type, display_name, shelf_project_id, shelf_path)
+      VALUES (${randomUUID()}, ${workspaceId}, ${assetId}, 'upload', 'full.png', ${'b'.repeat(64)}, ${100 * MIB}, 'image/png', 'full', 'lib', 'full.png')`);
+    assert.equal(await refreshLibraryCopyReservation(db, workspaceId, randomUUID(), 1, 1_800, 100 * MIB, true), false);
+    assert.equal((await getLibraryUsage(db, workspaceId, 'free', enforcing)).usedBytes, 100 * MIB);
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
+
 test('with PostgreSQL, expired holds are rejected after another hold fills the persisted limit', { skip: !connectionString }, async () => {
   const { handle, workspaceId } = await setup();
   const { db } = handle;

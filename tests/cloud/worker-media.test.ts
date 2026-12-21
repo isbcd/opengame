@@ -120,7 +120,6 @@ import {
   safePublicHttpsFetchToFile,
 } from '../../src/workers/media-ingest.ts';
 import { createFakeDb, InMemoryStorage, JID_A, PID_A, UID_A, WID_A } from './worker-media-fixtures.ts';
-
 const execFileAsync = promisify(execFile);
 
 const JID_B = '55555555-5555-4555-8555-555555555555';
@@ -3431,7 +3430,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
       assert.equal(enqueued.length, 3);
       assert.equal(enqueued[0].name, 'upload_commit');
       assert.equal(enqueued[1].name, 'upload_commit');
-      assert.equal(enqueued[2].name, 'url_fetch');
+      assert.equal(enqueued[2].name, 'url_fetch'); assert.equal(quotaGates.length, 3, 'MCP URL project imports reserve through the quota gate'); assert.equal(quotaGates[2], (enqueued[2].payload as { jobId: string }).jobId);
 
       const workerDeps = {
         db: statefulDb,

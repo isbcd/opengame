@@ -1249,7 +1249,7 @@ async function promoteFileToLibraryOrProject(
     blobMetadata = toBlobMetadata(probed, normalized.normalized ? { sdrNormalized: true } : {});
   }
 
-  if (params.purpose === 'project_asset' && params.uploadId) { if (modality === 'font') await settleLibraryCopyReservation(deps.db, params.workspaceId, params.uploadId, 'released'); else await refreshLibraryCopyReservation(deps.db, params.workspaceId, params.uploadId, sizeBytes, deps.libraryQuotaReservationTtlSec); }
+  if (params.purpose === 'project_asset' && params.uploadId) { if (modality === 'font') await settleLibraryCopyReservation(deps.db, params.workspaceId, params.uploadId, 'released'); else if (!await refreshLibraryCopyReservation(deps.db, params.workspaceId, params.uploadId, sizeBytes, deps.libraryQuotaReservationTtlSec, deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled) && deps.libraryQuotaHardBlockEnabled) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 }); }
   const blobKey = workspaceBlobKey(params.workspaceId, sha256);
   // Optional companion font license blob (e.g. uploaded alongside font/project asset).
   let licenseSha256: string | null = null;
@@ -3955,7 +3955,7 @@ export async function handleLibraryCopyJob(
     // let Shelf replay the original write for the retry's identical request, recording a file no longer current.
     const outcome = await deps.db.transaction(async (tx) => {
       await lockWorkspaceLibraryQuota(tx, payload.workspaceId);
-      const refreshed = await refreshLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, streamed.bytes, deps.libraryQuotaReservationTtlSec, deps.libraryQuotaLimitBytes); if (!refreshed && deps.libraryQuotaHardBlockEnabled) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 });
+      const refreshed = await refreshLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, streamed.bytes, deps.libraryQuotaReservationTtlSec, deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled); if (!refreshed && deps.libraryQuotaHardBlockEnabled) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 });
       const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256);
       if (same) { await settleLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'reused' as const, ...same }; }
       await insertLibraryVersion(tx, {
