@@ -119,6 +119,19 @@ describe('Studio media and route bundle performance budgets (Wave 2)', () => {
     }
   });
 
+  it('keeps only statically imported starter manifests in the services image Studio build', () => {
+    const starter = 'studio/src/motion/game/starterBundledGames.ts';
+    const source = readRepoFile(starter);
+    const imports = eagerImportPaths(source).filter(file => file.endsWith('/game.json'));
+    const retained = readdirSync(path.join(repoRoot, 'templates/games'))
+      .map(id => `templates/games/${id}/game.json`)
+      .filter(file => source.includes(`/${file}`));
+    expect(imports.length).toBeGreaterThan(0);
+    expect(retained.sort()).toEqual(imports.map(file => resolveLocalModule(starter, file)).sort());
+    expect(readRepoFile('.dockerignore')).toContain('!templates/games/*/game.json');
+    expect(readRepoFile('deploy/Dockerfile.services')).toContain(`grep -Fq "/$card" ${starter} || rm "$card"`);
+  });
+
   it('keeps the commerce workbench eager graph free of bundled game templates without requiring an unused game adapter', () => {
     const graph = eagerImportGraph('studio/src/scenario/ScenarioStudioView.tsx', readRepoFile, resolveLocalModule);
     const forbidden = [...graph].filter(([file]) => /(?:^|\/)game(?:Bundled)?Catalog\.[cm]?[jt]sx?$/.test(file));
