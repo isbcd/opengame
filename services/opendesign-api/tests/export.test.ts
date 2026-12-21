@@ -378,3 +378,29 @@ test('HTML export injects fixed-dimension 16:9 deck stage centering guard only f
   const posterHtml = await (await poster.get('format=html')).text();
   assert.ok(posterHtml.includes('data-od-export-stage-fit="1"'));
 });
+
+test('HTML export injects runtime asset map for project SVG/image paths assigned dynamically in JS (OPEND-8105)', async t => {
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: '<!doctype html><html><head></head><body><img id="av" src="./assets/portrait-a.svg"><script src="./assets/app.js"></script></body></html>',
+    },
+    {
+      path: 'assets/app.js',
+      data: 'const list = ["./assets/portrait-a.svg", "./assets/portrait-b.svg"]; document.getElementById("av").src = list[1];',
+    },
+    {
+      path: 'assets/portrait-a.svg',
+      data: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>',
+    },
+    {
+      path: 'assets/portrait-b.svg',
+      data: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+    },
+  ]);
+  const html = await (await f.get('format=html')).text();
+  assert.ok(html.includes('data-od-inlined-asset-map="1"'));
+  assert.ok(html.includes('"assets/portrait-a.svg":"data:image/svg+xml;base64,'));
+  assert.ok(html.includes('"assets/portrait-b.svg":"data:image/svg+xml;base64,'));
+  assert.ok(html.indexOf('data-od-inlined-asset-map="1"') < html.indexOf('data-inlined="./assets/app.js"'));
+});

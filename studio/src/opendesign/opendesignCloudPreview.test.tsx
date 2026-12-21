@@ -1148,6 +1148,21 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(buildInteractivePreviewSrcDoc(fixedPosterHtml, "default-src 'none'; script-src 'unsafe-inline'")).toContain('data-od-preview-stage-fit="1"');
   });
 
+  it('injects runtime asset map for JS-assigned local SVG/image paths in interactive srcdoc without relaxing CSP (OPEND-8105)', () => {
+    const html = '<!doctype html><html><head></head><body><img id="av"><script>document.getElementById("av").src="./assets/portrait-a.svg";</script></body></html>';
+    const assetUrls = new Map([
+      ['assets/portrait-a.svg', 'data:image/svg+xml,%3Csvg%3E%3C/svg%3E'],
+      ['assets/unused.png', 'data:image/png;base64,AAAA'],
+    ]);
+    const srcDoc = buildInteractivePreviewSrcDoc(html, "default-src 'none'; script-src 'unsafe-inline'; img-src data: blob:", {
+      assetUrls,
+      entryPath: 'index.html',
+    });
+    expect(srcDoc).toContain('data-od-preview-asset-map="1"');
+    expect(srcDoc).toContain('"assets/portrait-a.svg":"data:image/svg+xml,%3Csvg%3E%3C/svg%3E"');
+    expect(srcDoc).not.toContain('assets/unused.png');
+  });
+
   it('inlines raster preview assets as data URLs for opaque-origin interactive srcdoc without corrupting query suffixes', async () => {
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).buffer;
     const dataUrl = await bytesToPreviewAssetUrl(pngBytes, 'image/png');

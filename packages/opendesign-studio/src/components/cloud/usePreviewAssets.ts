@@ -175,6 +175,19 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
             queue.push(dep);
           }
         }
+        // Also queue local image/SVG/media assets referenced dynamically from JS (e.g. img.src or innerHTML).
+        for (const candidate of paths) {
+          if (seen.has(candidate)) continue;
+          const candExt = candidate.split('.').pop()?.toLowerCase() ?? '';
+          if (candExt !== 'svg' && !Object.hasOwn(types, candExt)) continue;
+          const declaredSize = sizes.get(candidate);
+          if (typeof declaredSize === 'number' && declaredSize > MAX_INLINE_DATA_URL_BYTES) continue;
+          const baseName = candidate.slice(candidate.lastIndexOf('/') + 1);
+          if (baseName && (text.includes(baseName) || text.includes(candidate))) {
+            seen.add(candidate);
+            queue.push(candidate);
+          }
+        }
       } else if (Object.hasOwn(textDataTypes, ext)) {
         const declaredSize = sizes.get(name);
         if (typeof declaredSize === 'number' && declaredSize > MAX_INLINE_TEXT_DATA_BYTES) return;
