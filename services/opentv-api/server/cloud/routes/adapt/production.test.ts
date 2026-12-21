@@ -73,11 +73,12 @@ it('binds quotes to a session, time, price and ordered missing shots before any 
   const models = [{ model: 'm', kind: 'video', capabilities: {
     durations: { values: [5] }, ratios: { values: ['9:16'] }, resolutions: { values: ['720p'] },
   } }];
+  let priceFlags: Record<string, unknown> = { exact: false, is_estimate: true };
   let pricingError = '';
   t.mock.method(globalThis, 'fetch', async (url: URL) => {
     if (url.pathname.endsWith('/models')) return Response.json({ models });
     if (pricingError) return Response.json({ error: { code: pricingError } }, { status: 402 });
-    return Response.json({ credits, exact: false, is_estimate: true });
+    return Response.json({ credits, ...priceFlags });
   });
   const app = router();
   app.use('*', async (c, next) => { c.set('actor', actor); c.set('sessionSecret', secret); await next(); });
@@ -97,7 +98,19 @@ it('binds quotes to a session, time, price and ordered missing shots before any 
   assert.equal((await quote({}, 409)).error, 'EXACT_PRICE_REQUIRED');
   env.OPENTV_ADAPT_ALLOW_ESTIMATES = '1';
   assert.equal((await quote({ preview: true }, 200)).count, 1);
-  const { count, credits: total, quoteId, expiresAt } = await quote({}, 200);
+  Reflect.deleteProperty(env, 'OPENTV_ADAPT_ALLOW_ESTIMATES');
+  for (const flags of [{}, { exact: false }, { is_estimate: true }, { exact: false, is_estimate: false }]) {
+    priceFlags = flags;
+    assert.equal((await quote({}, 409)).error, 'EXACT_PRICE_REQUIRED');
+  }
+  priceFlags = { exact: false, is_estimate: true, range: { min: 10, max: 50 } };
+  assert.equal((await quote({}, 409)).error, 'PRICE_UNAVAILABLE');
+  priceFlags = { exact: true };
+  assert.equal((await quote({}, 200)).estimated, false);
+  priceFlags = { exact: false, is_estimate: true };
+  const { count, credits: total, quoteId, expiresAt, estimated } = await quote({}, 200);
+  assert.equal(estimated, true);
+  assert.equal((await quote({ quoteId, expiresAt }, 409)).error, 'QUOTE_CHANGED');
   assert.equal(count, 2);
   assert.equal(total, '100');
   const card = { quoteId, expiresAt, acceptEstimate: true };

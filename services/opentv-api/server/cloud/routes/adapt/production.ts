@@ -141,7 +141,10 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
         if (price.range || !Number.isSafeInteger(price.credits) || price.credits <= 0 ||
             (price.model && price.model !== model)) throw new Denied(409, 'PRICE_UNAVAILABLE');
         if (price.exact !== true) {
-          if (env.OPENTV_ADAPT_ALLOW_ESTIMATES !== '1' || price.exact !== false || price.is_estimate !== true) {
+          // Adapt has a separate confirmation screen for estimates. Other
+          // generation endpoints still require an exact price.
+          const enabled = env.OPENTV_ADAPT_ALLOW_ESTIMATES ?? '1';
+          if (enabled !== '1' || price.exact !== false || price.is_estimate !== true) {
             throw new Denied(409, 'EXACT_PRICE_REQUIRED');
           }
           estimated = true;
