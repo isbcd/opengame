@@ -357,3 +357,15 @@ test('HTML export bundles local ES modules referenced via static/dynamic imports
   assert.ok(html.includes('\\u003c/script>'));
   assert.ok(html.indexOf('data-od-inlined-module-map="1"') < html.indexOf('data-inlined="./assets/app.js"'));
 });
+
+test('HTML export injects fixed-dimension 16:9 deck stage centering guard only for fixed-pixel decks', async t => {
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: '<!doctype html><html><head><style>#stage{width:1920px;height:1080px}</style></head><body><div id="stage"><section class="slide">1</section><section class="slide">2</section></div></body></html>',
+    },
+  ]);
+  const deckHtml = await (await f.get('format=html')).text();
+  assert.ok(deckHtml.includes('data-od-export-stage-fit="1"'));
+  assert.ok(deckHtml.indexOf('data-od-export-stage-fit="1"') < deckHtml.indexOf('</body>'));
+});

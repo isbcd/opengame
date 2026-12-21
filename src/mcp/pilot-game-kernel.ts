@@ -359,7 +359,7 @@ export type PilotDesignCreation = {
   designSystemId?: string;
 };
 
-const DESIGN_CREATE_FIELDS = new Set(['studio', 'action', 'requestId', 'title', 'scenario', 'templateId', 'designSystemId']);
+const DESIGN_CREATE_FIELDS = new Set(['studio', 'action', 'requestId', 'title', 'prompt', 'scenario', 'templateId', 'designSystemId']);
 
 /**
  * The create request of a `studio="design"` `opendesign_project_write` call, or undefined for any other call. A cloud
@@ -375,11 +375,16 @@ export function pilotDesignCreation(name: string, raw: Args): PilotDesignCreatio
   const normalizedScenario = normalizeDesignScenario(raw.scenario);
   const input = normalizedScenario !== undefined ? { ...raw, scenario: normalizedScenario } : raw;
   validateInput(pilotTurnToolsByName.get(name)!.inputSchema, input);
-  const { requestId, title, scenario, templateId, designSystemId } = input;
+  const { requestId, title, prompt, scenario, templateId, designSystemId } = input;
   if (typeof requestId !== 'string') throw new ToolInputError('requestId is required to create a design project.', 'requestId', 'missing');
+  const trimmedTitle = typeof title === 'string' && title.trim() ? title.trim() : undefined;
+  const fallbackTitle = !trimmedTitle && typeof prompt === 'string' && prompt.trim()
+    ? prompt.trim().replace(/\s+/g, ' ').slice(0, 80)
+    : undefined;
+  const resolvedTitle = trimmedTitle ?? fallbackTitle;
   return {
     requestId,
-    ...(typeof title === 'string' ? { title } : {}),
+    ...(resolvedTitle ? { title: resolvedTitle } : {}),
     ...(typeof scenario === 'string' ? { scenario: scenario as DesignScenarioId } : {}),
     ...(typeof templateId === 'string' ? { templateId } : {}),
     ...(typeof designSystemId === 'string' ? { designSystemId } : {}),

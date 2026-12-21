@@ -32,6 +32,7 @@ import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
+import { pilotDesignCreation } from '../src/mcp/pilot-game-kernel.ts';
 import {
   inferSuperAgentIntent,
   resolveSuperAgentTurnTrack,
@@ -1842,4 +1843,33 @@ test('pilot turn: keeps explicitly attached read-only Design project as active_p
   );
   assert.match(send.text, /Read-only Design project \(HARD GUARDRAIL\)/);
   assert.match(send.text, /NEVER fall back to editing a different writable project/);
+});
+
+test('pilotDesignCreation accepts optional prompt alongside title or as title fallback without rejecting 400', () => {
+  const withTitleAndPrompt = pilotDesignCreation('opendesign_project_write', {
+    studio: 'design',
+    action: 'create',
+    requestId: 'req-d1',
+    title: 'Nebula Deck',
+    prompt: 'Build a 6-slide pitch deck for Nebula Workspace',
+    scenario: 'deck',
+  });
+  assert.deepEqual(withTitleAndPrompt, {
+    requestId: 'req-d1',
+    title: 'Nebula Deck',
+    scenario: 'deck',
+  });
+
+  const promptOnly = pilotDesignCreation('opendesign_project_write', {
+    studio: 'design',
+    action: 'create',
+    requestId: 'req-d2',
+    prompt: '  Product launch landing page  ',
+    scenario: 'prototype',
+  });
+  assert.deepEqual(promptOnly, {
+    requestId: 'req-d2',
+    title: 'Product launch landing page',
+    scenario: 'prototype',
+  });
 });
