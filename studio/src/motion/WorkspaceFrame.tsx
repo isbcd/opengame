@@ -1443,7 +1443,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             />}
             <div className="om-app-stage-body">
               {!hostChrome && !showTopHeader && !showHomeTopNav && <DesktopWindowControls floating />}
-              {!hostChrome && !showTopHeader && !showHomeTopNav && !editorRoute && <StageTopRightBar trackingPage={navTrackingPage} openSubscription={() => openSettings('subscription')}>
+              {!hostChrome && !showTopHeader && !showHomeTopNav && !editorRoute && <StageTopRightBar trackingPage={navTrackingPage}>
                 <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={navTrackingPage} />
               </StageTopRightBar>}
               {showTopHeader && (

@@ -306,17 +306,21 @@ it('localizes the banner and the Pricing label in every supported language', () 
     // Signed out (the account request fails here): the entry is the localized Pricing label.
     const pricing = [...container.querySelectorAll('a[href*="pricing"]')].at(-1)!;
     expect(pricing.textContent).toContain(messages.Pricing);
+    expect(pricing.textContent).toContain(messages['60% off']);
     expect(pricing.getAttribute('aria-label')).toBe(messages['{label} · Year-End up to 60% off'].replace('{label}', messages.Pricing));
   }
+  act(() => root.render(<I18nProvider key="en" initialLocale="en"><PricingEntry trackingPage="studio" /></I18nProvider>));
+  expect(container.textContent).toContain('Pricing');
+  expect(container.textContent).toContain('60% off');
 });
 
 it('drops the Pricing badge and campaign fields when the campaign ends while the page stays open', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(BLACK_FRIDAY_ENDS_AT - 30_000);
   render(<PricingEntry trackingPage="studio" />);
-  expect(container.textContent).toContain('-60%');
+  expect(container.textContent).toContain('4 折');
   await act(async () => { vi.advanceTimersByTime(60_000); });
-  expect(container.textContent).not.toContain('-60%');
+  expect(container.textContent).not.toContain('4 折');
   const link = container.querySelector<HTMLAnchorElement>('a')!;
   link.addEventListener('click', event => event.preventDefault());
   await act(async () => { link.click(); });
@@ -336,7 +340,8 @@ it('keeps the Pricing entry plain without promo or Free credits badge before the
   vi.setSystemTime(BLACK_FRIDAY_STARTS_AT - 60_000);
   render(<PricingEntry trackingPage="studio" />);
   expect(container.textContent).not.toContain('50% OFF');
-  expect(container.textContent).not.toContain('-60%');
+  expect(container.textContent).not.toContain('4 折');
+  expect(container.textContent).not.toContain('60% off');
   expect(container.textContent).not.toContain(campaignUi['zh-CN']['Free credits']);
   expect(params(container.querySelector<HTMLAnchorElement>('a')!.href).has('od_campaign_id')).toBe(false);
   expect(params(container.querySelector<HTMLAnchorElement>('a')!.href).has('utm_campaign')).toBe(false);
@@ -510,7 +515,11 @@ it('reads Upgrade once the visitor is signed in below Ultra, and hides the Year-
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     const link = container.querySelector('a')!;
     expect(link.textContent).toContain('升级');
+    expect(link.textContent).toContain('4 折');
     expect(link.getAttribute('aria-label')).toBe('升级 · 年终特惠低至 4 折');
+    await act(async () => { root.render(<I18nProvider key={`${plan}-en`} initialLocale="en"><PricingEntry trackingPage="explore" /></I18nProvider>); });
+    expect(container.querySelector('a')!.textContent).toContain('Upgrade');
+    expect(container.querySelector('a')!.textContent).toContain('60% off');
     vi.unstubAllGlobals();
   }
   accountSummaryHook.account = { state: 'signed-in', plan: 'ultra', consoleUrl: 'https://open-design.ai' };
@@ -521,7 +530,7 @@ it('reads Upgrade once the visitor is signed in below Ultra, and hides the Year-
   expect(ultraLink.getAttribute('data-campaign')).toBe('standard');
   expect(ultraLink.getAttribute('aria-label')).toBe('Pricing');
   expect(ultraLink.textContent).toBe('Pricing');
-  expect(ultraLink.textContent).not.toContain('-60%');
+  expect(ultraLink.textContent).not.toContain('60% off');
   vi.unstubAllGlobals();
 });
 
