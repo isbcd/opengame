@@ -1238,9 +1238,12 @@ export function AdaptStudio() {
   );
 
   const selectedSug = useCustomOnly ? undefined : analysis?.suggestions.find(s => s.id === selectedSugId);
-  const defaultId = recommendScriptVideo(catalog.videoModel, liveAction, liveAction ? undefined : selectedSug?.recommendedVideoModel)?.id ?? '';
+  // The cloud director resolves its own profile from the account and aspect ratio.
+  const cloudAuto = !!scope && !scriptModelId;
+  const defaultId = scope ? '' : recommendScriptVideo(catalog.videoModel, liveAction, liveAction ? undefined : selectedSug?.recommendedVideoModel)?.id ?? '';
   const liveCast = hasLiveCast(draft);
   const scriptVideo = catalog.videoModel.find(m => m.id === (scriptModelId ?? defaultId));
+  const canDraftVideo = cloudAuto || !!scriptVideo;
 
   const sceneDurations = draft?.shots.some(s => s.lines !== undefined)
     ? draft.shots.map(s => s.durationSec) : undefined;
@@ -1255,7 +1258,7 @@ export function AdaptStudio() {
     draft?.shots ?? [], catalog.videoModel.find(v => v.id === chosen.videoModel), !!chosen.imageModel,
   ));
   const effectiveAudioSyncMode = sceneDurations ? 'native' : chosen.audioSyncMode;
-  const resolvedAutoVideo = chosen.videoModelMode === 'auto'
+  const resolvedAutoVideo = !scope && chosen.videoModelMode === 'auto'
     ? recommendProductionVideo(catalog.videoModel, {
         durations: sceneDurations,
         direct: effectiveDirect,
@@ -1398,7 +1401,7 @@ export function AdaptStudio() {
   };
 
   const handleDraftScript = async () => {
-    if (!analysis || drafting || !scriptVideo) return;
+    if (!analysis || drafting || !canDraftVideo) return;
     if (useCustomOnly && !customDirection.trim()) {
       setDraftError('你选择了「自己写改编方向」，请先写下你的改编故事或题材方向。');
       return;
@@ -1412,7 +1415,7 @@ export function AdaptStudio() {
       await flushPendingSave();
       const result = await remakeApi.draftAdaptScript({
         analysisId: analysis.id,
-        videoModel: scriptVideo.id,
+        videoModel: scriptVideo?.id,
         videoModelMode: scriptModelId ? 'fixed' : 'auto',
         suggestionId: selectedSug?.id,
         useCustomOnly,
@@ -2453,14 +2456,20 @@ export function AdaptStudio() {
             </div>
             <div className="adp-row adp-script-model">
               <span className="adp-option-label">视频模型</span>
-              <ScriptVideoModel models={catalog.videoModel} value={scriptModelId}
-                defaultId={defaultId} busy={drafting} onChange={setScriptModelId} />
-              <span className="adp-note">
+              {scope ? <SelectDropdown size="sm" placement="top-start" ariaLabel={cloud.film.model}
+                testId="adapt-source-video-model" value={scriptModelId ?? 'auto'} disabled={drafting}
+                searchableModel={{ defaultId: 'auto', historyKey: 'adapt-videoModel' }}
+                options={[{ value: 'auto', label: home.defaultModel },
+                  ...catalog.videoModel.map(m => ({ value: m.id, label: m.name || m.displayName }))]}
+                onValueChange={id => setScriptModelId(id === 'auto' ? undefined : id)} />
+                : <ScriptVideoModel models={catalog.videoModel} value={scriptModelId}
+                    defaultId={defaultId} busy={drafting} onChange={setScriptModelId} />}
+              {!cloudAuto && <span className="adp-note">
                 {!scriptVideo ? (catalog.videoModel.length ? '所选模型不可用，请重新选择' : '请先登录或在设置中启用视频模型') :
                   editedPortraitRisk(scriptVideo, liveAction, requiresDirect(scriptVideo)) ? t.editedPortraitFixed :
                   scriptModelId ? '全剧使用所选模型，按其支持的时长分镜' :
                     '推荐 ' + scriptVideo.displayName + '，全剧使用同一视频模型'}
-              </span>
+              </span>}
             </div>
             {showDirector && <div className="adp-row">
               <Button type="button" variant={directorPass ? 'primary' : 'ghost'} size="sm" disabled={drafting}
@@ -2540,7 +2549,7 @@ export function AdaptStudio() {
                 variant="primary"
                 size="md"
                 loading={drafting}
-                disabled={drafting || !scriptVideo || (useCustomOnly && !customDirection.trim())}
+                disabled={drafting || !canDraftVideo || (useCustomOnly && !customDirection.trim())}
                 onClick={() => void handleDraftScript()}
                 data-testid="adapt-draft-btn"
               >
