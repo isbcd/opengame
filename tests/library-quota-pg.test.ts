@@ -1,20 +1,17 @@
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { DEFAULT_LIBRARY_QUOTA_SETTINGS, type LibraryQuotaSettings } from '../src/services/library-quota-config.ts';
 import {
-  commitLibraryReservation,
   getLibraryUsage,
-  recordLibraryVersion,
   releaseExpiredLibraryReservations,
-  releaseLibraryLedger,
-  releaseLibraryReservation,
   reserveLibraryCapacity,
   reconcileWorkspaceLibraryLedger,
-  setAssetLedgerTrashed,
 } from '../src/services/library-quota-ledger.ts';
 
-const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL;
+const { env: testEnv } = await import('node:process');
+const connectionString = testEnv.OPENMOTION_TEST_DATABASE_URL;
 const MIB = 1024 ** 2;
 const enforcing: LibraryQuotaSettings = {
   ...DEFAULT_LIBRARY_QUOTA_SETTINGS,
@@ -34,58 +31,94 @@ async function setup() {
   return { handle, workspaceId };
 }
 
-test('with PostgreSQL, ledger lifecycle, reservations and reconcile keep usage consistent', { skip: !connectionString }, async () => {
+test('with PostgreSQL, triggers keep the ledger in sync with the asset lifecycle', { skip: !connectionString }, async () => {
   const { handle, workspaceId } = await setup();
   const { db } = handle;
+  const usageOf = () => getLibraryUsage(db, workspaceId, 'free', enforcing);
+  const addVersion = async (assetId: string, versionId: string, bytes: number, path: string | null) =>
+    db.execute(sql`INSERT INTO asset_versions(id, workspace_id, asset_id, source, filename, sha256, size_bytes, mime_type, display_name, shelf_project_id, shelf_path)
+      VALUES (${versionId}, ${workspaceId}, ${assetId}, 'upload', 'media.png', ${'a'.repeat(64)}, ${bytes}, 'image/png', 'a', ${path ? 'lib' : null}, ${path})`);
   try {
     const assetId = randomUUID();
-    const versionId = randomUUID();
+    const v1 = randomUUID();
+    const v2 = randomUUID();
     await db.execute(sql`INSERT INTO assets(id, workspace_id, name, modality) VALUES (${assetId}, ${workspaceId}, 'a', 'image')`);
-    await db.execute(sql`INSERT INTO asset_versions(id, workspace_id, asset_id, source, filename, sha256, size_bytes, mime_type, display_name)
-      VALUES (${versionId}, ${workspaceId}, ${assetId}, 'upload', 'media.png', ${'a'.repeat(64)}, ${40 * MIB}, 'image/png', 'a')`);
 
-    // Reconcile detects the missing ledger row, then repairs it.
+    // put/putFile: a new version is counted once.
+    await addVersion(assetId, v1, 40 * MIB, 'a/1.png');
+    assert.equal((await usageOf()).activeBytes, 40 * MIB);
+
+    // The same Shelf object is never charged twice: a newer version at the same path supersedes the older one.
+    await addVersion(assetId, v2, 10 * MIB, 'a/1.png');
+    let usage = await usageOf();
+    assert.deepEqual([usage.activeBytes, usage.activeFileCount], [10 * MIB, 1]);
+
+    // Soft delete keeps the bytes in the quota as trash; restore moves them back.
+    await db.execute(sql`UPDATE assets SET trashed = true, trashed_at = now() WHERE id = ${assetId}`);
+    usage = await usageOf();
+    assert.deepEqual([usage.activeBytes, usage.trashBytes, usage.usedBytes], [0, 10 * MIB, 10 * MIB]);
+    await db.execute(sql`UPDATE assets SET trashed = false, trashed_at = NULL WHERE id = ${assetId}`);
+    assert.equal((await usageOf()).activeBytes, 10 * MIB);
+
+    // Reconcile: no drift, then drift is detected and repaired.
+    assert.equal((await reconcileWorkspaceLibraryLedger(db, workspaceId)).driftBytes, 0);
+    await db.execute(sql`DELETE FROM library_quota_ledger WHERE workspace_id = ${workspaceId}`);
     const dry = await reconcileWorkspaceLibraryLedger(db, workspaceId);
-    assert.equal(dry.missingRows, 1);
-    assert.equal(dry.driftBytes, -40 * MIB);
-    assert.equal((await getLibraryUsage(db, workspaceId, 'free', enforcing)).usedBytes, 0, 'dry run changes nothing');
+    assert.deepEqual([dry.missingRows, dry.driftBytes], [1, -10 * MIB]);
+    assert.equal((await usageOf()).usedBytes, 0, 'a dry run changes nothing');
     await reconcileWorkspaceLibraryLedger(db, workspaceId, { repair: true });
     assert.equal((await reconcileWorkspaceLibraryLedger(db, workspaceId)).driftBytes, 0);
-    assert.equal((await getLibraryUsage(db, workspaceId, 'free', enforcing)).activeBytes, 40 * MIB);
+    assert.equal((await usageOf()).activeBytes, 10 * MIB);
 
-    // Soft delete keeps the bytes in the quota as trash; restore moves them back; delete frees them.
-    await setAssetLedgerTrashed(db, workspaceId, assetId, true);
-    let usage = await getLibraryUsage(db, workspaceId, 'free', enforcing);
-    assert.deepEqual([usage.activeBytes, usage.trashBytes, usage.usedBytes], [0, 40 * MIB, 40 * MIB]);
-    await setAssetLedgerTrashed(db, workspaceId, assetId, false);
-    await recordLibraryVersion(db, { workspaceId, assetId, assetVersionId: versionId, sizeBytes: 40 * MIB });
-    usage = await getLibraryUsage(db, workspaceId, 'free', enforcing);
-    assert.equal(usage.activeBytes, 40 * MIB, 'recording the same version twice does not double count');
+    // Deleting a version or the whole asset releases its bytes.
+    await db.execute(sql`DELETE FROM asset_versions WHERE id = ${v2}`);
+    assert.equal((await usageOf()).usedBytes, 0);
+    await addVersion(assetId, randomUUID(), 5 * MIB, null);
+    assert.equal((await usageOf()).usedBytes, 5 * MIB);
+    await db.execute(sql`DELETE FROM assets WHERE id = ${assetId}`);
+    assert.equal((await usageOf()).usedBytes, 0);
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
 
-    // Reservations: capacity is checked and held atomically per workspace.
-    await reserveLibraryCapacity(db, { workspaceId, plan: 'free', requestId: 'upload:1', sizeBytes: 40 * MIB, settings: enforcing });
+test('with PostgreSQL, reservations are held, released by their ticket and expire on their own', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  const { db } = handle;
+  const usageOf = () => getLibraryUsage(db, workspaceId, 'free', enforcing);
+  const reserve = (requestId: string, sizeBytes: number, settings = enforcing) =>
+    reserveLibraryCapacity(db, { workspaceId, plan: 'free', requestId, sizeBytes, settings });
+  const ticket = async (id: string) =>
+    db.execute(sql`INSERT INTO upload_tickets(id, workspace_id, purpose, filename, max_bytes, s3_staging_key, expires_at)
+      VALUES (${id}, ${workspaceId}, 'library_asset', 'a.png', ${40 * MIB}, ${`k/${id}`}, now() + interval '1 hour')`);
+  try {
+    const one = randomUUID();
+    const two = randomUUID();
+    await ticket(one);
+    await ticket(two);
+    await reserve(`upload:${one}`, 60 * MIB);
     await assert.rejects(
-      reserveLibraryCapacity(db, { workspaceId, plan: 'free', requestId: 'upload:2', sizeBytes: 40 * MIB, settings: enforcing }),
+      reserve(`upload:${two}`, 60 * MIB),
       (error: { code?: string; status?: number; details?: { availableBytes?: number } }) =>
-        error.code === 'LIBRARY_QUOTA_EXCEEDED' && error.status === 413 && error.details?.availableBytes === 20 * MIB,
+        error.code === 'LIBRARY_QUOTA_EXCEEDED' && error.status === 413 && error.details?.availableBytes === 40 * MIB,
     );
-    await releaseLibraryReservation(db, workspaceId, 'upload:1');
-    await reserveLibraryCapacity(db, { workspaceId, plan: 'free', requestId: 'upload:2', sizeBytes: 40 * MIB, settings: enforcing });
-    await commitLibraryReservation(db, workspaceId, 'upload:2');
-    assert.equal((await getLibraryUsage(db, workspaceId, 'free', enforcing)).reservedBytes, 0);
 
-    // Timeout release: an expired hold stops counting and the sweeper marks it released.
-    await reserveLibraryCapacity(db, {
-      workspaceId, plan: 'free', requestId: 'upload:3', sizeBytes: 50 * MIB,
-      settings: { ...enforcing, reservationTtlSec: 1 },
-    });
-    assert.equal((await getLibraryUsage(db, workspaceId, 'free', enforcing)).reservedBytes, 50 * MIB);
+    // An expired / aborted ticket releases its hold; a committed ticket consumes it.
+    await db.execute(sql`UPDATE upload_tickets SET state = 'expired' WHERE id = ${one}`);
+    assert.equal((await usageOf()).reservedBytes, 0);
+    await reserve(`upload:${two}`, 60 * MIB);
+    await db.execute(sql`UPDATE upload_tickets SET state = 'committed' WHERE id = ${two}`);
+    assert.equal((await usageOf()).reservedBytes, 0);
+    const states = await db.execute(sql`SELECT state FROM library_quota_reservations WHERE workspace_id = ${workspaceId} ORDER BY request_id`);
+    assert.deepEqual(new Set(states.rows.map((row) => row.state)), new Set(['released', 'committed']));
+
+    // Timeout release: an elapsed hold stops counting immediately and is marked expired.
+    await reserve('generation:timeout', 50 * MIB, { ...enforcing, reservationTtlSec: 1 });
+    assert.equal((await usageOf()).reservedBytes, 50 * MIB);
     await new Promise((resolve) => setTimeout(resolve, 1200));
-    assert.equal((await getLibraryUsage(db, workspaceId, 'free', enforcing)).reservedBytes, 0);
-    assert.equal(await releaseExpiredLibraryReservations(db), 1);
-
-    await releaseLibraryLedger(db, workspaceId, { assetId });
-    assert.equal((await getLibraryUsage(db, workspaceId, 'free', enforcing)).usedBytes, 0);
+    assert.equal((await usageOf()).reservedBytes, 0);
+    assert.equal(await releaseExpiredLibraryReservations(db, workspaceId), 1);
   } finally {
     await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
     await handle.pool.end();

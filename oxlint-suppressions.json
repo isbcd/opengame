@@ -4291,7 +4291,7 @@
       "count": 5
     },
     "od/no-swallowed-catch": {
-      "count": 24
+      "count": 25
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 1
@@ -11238,6 +11238,9 @@
     "od/no-product-token": {
       "count": 7
     },
+    "od/no-swallowed-catch": {
+      "count": 1
+    },
     "react-hooks/exhaustive-deps": {
       "count": 3
     }
@@ -11339,7 +11342,7 @@
   },
   "studio/src/super-agent/SuperAgentWorkspace.tsx": {
     "no-unused-vars": {
-      "count": 3
+      "count": 4
     },
     "od/no-api-path-literal": {
       "count": 4
@@ -14133,11 +14136,6 @@
   },
   "tests/library-install.test.mjs": {
     "od/no-swallowed-catch": {
-      "count": 1
-    }
-  },
-  "tests/library-quota-pg.test.ts": {
-    "od/no-process-env": {
       "count": 1
     }
   },

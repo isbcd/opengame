@@ -183,6 +183,7 @@ const rawConfigSchema = z.object({
   LIBRARY_QUOTA_HARD_BLOCK_ENABLED: booleanEnv.default(false),
   // JSON object of plan name -> GiB, merged over the defaults (Free=1, Plus=5, Pro=20, Max=100, Enterprise=500).
   LIBRARY_QUOTA_TIERS_GIB_JSON: optionalNonEmptyString,
+  LIBRARY_QUOTA_WORKSPACE_OVERRIDES_GIB_JSON: optionalNonEmptyString,
   LIBRARY_QUOTA_WARNING_RATIO: z.coerce.number().min(0).max(1).default(0.8),
   LIBRARY_QUOTA_CRITICAL_RATIO: z.coerce.number().min(0).max(1).default(0.95),
   // What to do when the plan cannot be resolved because billing is unavailable.

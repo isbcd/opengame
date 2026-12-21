@@ -8,7 +8,6 @@ import { classifyAudioKind, isAudioKind } from '../../shared/audio-kind.ts';
 import {
   computeProjectRevision,
   isSha256Hex,
-  isUuid,
   projectPath,
   validateStableRequestId,
   type SourceFile,
@@ -19,13 +18,8 @@ import type { ProjectEvent } from '../contracts/events.ts';
 import type { BlobMetadata, MultipartPartInfo, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
 import type { Database, DbTransaction } from '../db/client.ts';
-import {
-  releaseLibraryLedger,
-  releaseLibraryReservation,
-  setAssetLedgerTrashed,
-  type LibraryQuotaGuard,
-} from './library-quota-ledger.ts';
-import { gatewayCallContextFromAuth } from './model-gateway.ts';
+import { createLibraryQuotaGuard, type LibraryQuotaGuard } from './library-quota-ledger.ts';
+import { requireUuid, validateMimeType, validateSafeFilename } from './asset-library-validation.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import {
   assets,
@@ -104,7 +98,7 @@ export interface AssetLibraryServiceDeps {
   readonly presignPutTtlSec?: number;
   /** Shelf store of library files; versions without a Shelf location are read from S3. */
   readonly library?: LibraryFileStore | null;
-  /** Library storage quota gate (OPEND-8106); absent in tools/tests that do not enforce quota. */
+  /** Library storage quota gate (OPEND-8106); defaults to an observe-only guard. */
   readonly libraryQuota?: LibraryQuotaGuard;
 }
 
@@ -393,37 +387,6 @@ function validateAssetName(value: unknown): string {
   return value.trim();
 }
 
-function validateSafeFilename(value: unknown, label = 'filename'): string {
-  if (
-    typeof value !== 'string' ||
-    !value.trim() ||
-    value.length > 256 ||
-    /[\x00-\x1f/\\]/.test(value) ||
-    value === '.' ||
-    value === '..'
-  ) {
-    throw new CloudError('INVALID_ARGUMENT', `Invalid ${label}`, { status: 400, applied: false });
-  }
-  return value.trim();
-}
-
-function validateMimeType(value: unknown): string {
-  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+_-]{0,100}$/i.test(value.trim())) {
-    throw new CloudError('INVALID_ARGUMENT', 'Invalid MIME type', { status: 400, applied: false });
-  }
-  return value.trim().toLowerCase();
-}
-
-function requireUuid(value: unknown, label: string, code: 'INVALID_ARGUMENT' | 'ASSET_NOT_FOUND' = 'INVALID_ARGUMENT'): string {
-  if (!isUuid(value)) {
-    throw new CloudError(code, `${label} must be a valid UUID`, {
-      status: code === 'ASSET_NOT_FOUND' ? 404 : 400,
-      applied: false,
-    });
-  }
-  return value;
-}
-
 /**
  * Hardened public IPv4/IPv6 check layered atop `gateway/brand-network.ts` (`publicBrandAddress`),
  * additionally rejecting RFC 5737 TEST-NET-2/3, 6to4 relay (192.88.99.0/24), and IPv4-mapped IPv6.
@@ -586,11 +549,6 @@ function toLibraryAssetDto(
 
 /** Serialize generated-file commits with the scan that skips already indexed content.
  * Otherwise a scan can skip a reverted file while an older job is about to replace it. */
-/** Request id of the quota hold taken for an upload ticket; the ingest worker consumes it on commit. */
-export function uploadQuotaRequestId(uploadId: string): string {
-  return `upload:${uploadId}`;
-}
-
 export async function lockChatOutputs(tx: DbTransaction, workspaceId: string, projectId: string): Promise<void> {
   const key = `chat-outputs:${workspaceId}:${projectId}`;
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
@@ -603,7 +561,7 @@ export class AssetLibraryService {
   private readonly eventBus?: Pick<RedisEventBus, 'publish'>;
   private readonly presignPutTtlSec: number;
   private readonly library: LibraryFileStore | null;
-  private readonly libraryQuota: LibraryQuotaGuard | null;
+  readonly libraryQuota: LibraryQuotaGuard;
   private readonly inflightThumbnails = new Map<
     string,
     Promise<{ rendered: Buffer | null; sourceBytes?: Buffer } | null>
@@ -618,7 +576,7 @@ export class AssetLibraryService {
     this.eventBus = deps.eventBus;
     this.presignPutTtlSec = deps.presignPutTtlSec ?? DEFAULT_UPLOAD_TICKET_TTL_SEC;
     this.library = deps.library ?? null;
-    this.libraryQuota = deps.libraryQuota ?? null;
+    this.libraryQuota = deps.libraryQuota ?? createLibraryQuotaGuard({ db: deps.db });
   }
 
   /**
@@ -709,11 +667,7 @@ export class AssetLibraryService {
     }
 
     const uploadId = randomUUID();
-    // Pre-ticket capacity hold (OPEND-8106): the bytes are reserved atomically per workspace and are released on
-    // abort, consumed when the upload commits, or dropped by their own expiry.
-    if (purpose === 'library_asset') {
-      await this.libraryQuota?.reserve(gatewayCallContextFromAuth(ctx), uploadQuotaRequestId(uploadId), input.sizeBytes);
-    }
+    if (purpose === 'library_asset') await this.libraryQuota.reserveUpload(ctx, uploadId, input.sizeBytes);
     const s3StagingKey = uploadStagingKey(ctx.workspaceId, uploadId);
     const licenseS3StagingKey = hasLicense ? uploadLicenseStagingKey(ctx.workspaceId, uploadId) : null;
     const expiresAt = new Date(Date.now() + this.presignPutTtlSec * 1000);
@@ -1373,7 +1327,6 @@ export class AssetLibraryService {
       .update(uploadTickets)
       .set(asUpdate(uploadTickets, { state: 'expired', updatedAt: new Date() }))
       .where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, ctx.workspaceId)));
-    await releaseLibraryReservation(this.db, ctx.workspaceId, uploadQuotaRequestId(ticket.id));
 
     return { uploadId: ticket.id, aborted: true };
   }
@@ -1642,8 +1595,7 @@ export class AssetLibraryService {
     const normalizedUrl = validatePublicImportUrl(input.url);
     const name = validateAssetName(input.name);
     const requestId = validateStableRequestId(input.requestId);
-    // The size is unknown until the fetch ends; a workspace without any free capacity cannot import (OPEND-8106).
-    await this.libraryQuota?.assertCapacity(gatewayCallContextFromAuth(ctx), 1);
+    await this.libraryQuota.assertImport(ctx);
     if (input.expectedModality !== undefined && !ASSET_MODALITY_SET.has(input.expectedModality)) {
       throw new CloudError('INVALID_ARGUMENT', `Invalid expectedModality: ${String(input.expectedModality)}`, {
         status: 400,
@@ -2023,8 +1975,6 @@ export class AssetLibraryService {
         .update(assets)
         .set(asUpdate(assets, updates))
         .where(and(eq(assets.id, assetId), eq(assets.workspaceId, ctx.workspaceId)));
-      // Soft delete / restore moves the asset's bytes between `active` and `trash`; both count toward the quota.
-      if (patch.trashed !== undefined) await setAssetLedgerTrashed(tx, ctx.workspaceId, assetId, patch.trashed);
     });
 
     const { asset } = await this.getAsset(ctx, assetId);
@@ -2078,7 +2028,6 @@ export class AssetLibraryService {
         .delete(assets)
         .where(and(eq(assets.id, assetId), eq(assets.workspaceId, ctx.workspaceId)));
 
-      await releaseLibraryLedger(tx, ctx.workspaceId, { assetId });
       await recordShelfTombstones(tx, ctx.workspaceId, versionRows);
       const legacy = versionRows.filter((row) => !versionLocation(row));
       if (legacy.length > 0) {
@@ -2149,7 +2098,6 @@ export class AssetLibraryService {
       }
 
       const remaining = versions.filter((row) => row.id !== versionId);
-      await releaseLibraryLedger(tx, ctx.workspaceId, { assetVersionId: versionId });
       if (remaining.length === 0) {
         // Delete the parent asset cleanly when removing its sole version.
         await tx

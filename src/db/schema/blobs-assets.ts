@@ -27,7 +27,7 @@ export type AssetVersionSource = 'upload' | 'generated' | 'game' | 'render';
 export type UploadTicketPurpose = 'library_asset' | 'project_asset' | 'project_archive';
 export type UploadTicketState = 'issued' | 'uploaded' | 'processing' | 'committed' | 'failed' | 'expired';
 export type LibraryQuotaLedgerState = 'active' | 'trash' | 'pending_delete' | 'released';
-export type LibraryQuotaReservationState = 'held' | 'committed' | 'released';
+export type LibraryQuotaReservationState = 'active' | 'committed' | 'released' | 'expired';
 
 /**
  * Per-version storage ledger for the workspace asset library (OPEND-8106).
@@ -60,16 +60,17 @@ export const libraryQuotaReservations = pgTable('library_quota_reservations', {
   id: uuid('id').defaultRandom().primaryKey(),
   workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
   requestId: varchar('request_id', { length: 160 }).notNull(),
-  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
-  state: varchar('state', { length: 16 }).$type<LibraryQuotaReservationState>().notNull().default('held'),
+  reservedBytes: bigint('reserved_bytes', { mode: 'number' }).notNull(),
+  jobId: uuid('job_id'),
+  state: varchar('state', { length: 16 }).$type<LibraryQuotaReservationState>().notNull().default('active'),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   uniqueIndex('uq_library_quota_reservations_request').on(t.workspaceId, t.requestId),
   index('idx_library_quota_reservations_held').on(t.workspaceId, t.state, t.expiresAt),
-  check('chk_library_quota_reservations_state', sql`${t.state} IN ('held', 'committed', 'released')`),
-  check('chk_library_quota_reservations_size_nonneg', sql`${t.sizeBytes} >= 0`),
+  check('chk_library_quota_reservations_state', sql`${t.state} IN ('active', 'committed', 'released', 'expired')`),
+  check('chk_library_quota_reservations_size_nonneg', sql`${t.reservedBytes} >= 0`),
 ]);
 
 export const workspaceBlobs = pgTable(

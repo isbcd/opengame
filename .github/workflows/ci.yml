@@ -598,7 +598,7 @@ jobs:
         if: matrix.suite == 'runtime-core' || (github.event_name != 'pull_request' && matrix.suite == 'runtime')
         run: |
           node --test --test-concurrency=4 \
-            tests/provider-settings.test.ts tests/game-skill-fusion-e2e.test.ts tests/game-playtest-reliability.test.ts tests/sec-game-runtime-sandbox.test.ts tests/asset-library.test.ts tests/byok.test.ts \
+            tests/provider-settings.test.ts tests/game-skill-fusion-e2e.test.ts tests/game-playtest-reliability.test.ts tests/sec-game-runtime-sandbox.test.ts tests/asset-library.test.ts tests/library-quota.test.ts tests/library-quota-pg.test.ts tests/byok.test.ts \
             tests/onboarding-selection.test.ts tests/mcp-template-recommendations.test.ts tests/template-cards-ui.test.ts \
             tests/install.test.ts tests/native-runtime.test.ts tests/source-install.test.ts tests/source-update.test.ts \
             tests/bootstrap.test.ts tests/inline-onboarding.test.ts tests/inline-storyboard.test.ts \

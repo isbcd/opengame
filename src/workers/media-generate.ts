@@ -50,7 +50,8 @@ import {
   type LibraryFileStore,
 } from '../services/shelf-asset-store.ts';
 import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
-import { recordLibraryVersion, type LibraryQuotaGuard } from '../services/library-quota-ledger.ts';
+import { delayWithSignal } from './media-generate-delay.ts';
+import type { LibraryQuotaGuard } from '../services/library-quota-ledger.ts';
 import {
   CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS,
   claimMediaJobWithRunningCap,
@@ -168,7 +169,7 @@ export interface MediaGenerateDeps {
   ) => Promise<Buffer | null>;
   /** Library files in Shelf (OPEND-6234): generated results are committed here and references read from here. */
   readonly library?: LibraryFileStore | null;
-  /** Library storage quota gate (OPEND-8106); absent when enforcement is not wired. */
+  /** Library quota gate (OPEND-8106); absent when enforcement is not wired. */
   readonly libraryQuota?: LibraryQuotaGuard;
   /**
    * Cooperative BullMQ delayed reschedule hook (`job.moveToDelayed`). When omitted, busy errors fail
@@ -375,22 +376,6 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
           }))
       : [],
   };
-}
-
-async function delayWithSignal(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) throw new Error('COMMAND_CANCELLED');
-  await new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new Error('COMMAND_CANCELLED'));
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    timer.unref();
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
 }
 
 async function writeGatewayOutputToFile(
@@ -823,11 +808,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         ? (payload as MediaGeneratePayloadMap['resume_generation']).remoteId
         : null);
 
-    // Second capacity check at claim time (OPEND-8106), before any upstream submission or billing. `retry_save` and
-    // `resume` carry a remote task that is already paid for, so they are never blocked here.
-    if (!remoteId && name === 'generate_media' && deps.libraryQuota) {
-      await deps.libraryQuota.assertCapacity(callCtx, deps.libraryQuota.settings.generationEstimateBytes[spec.modality]);
-    }
+    // Claim-time capacity re-check before any upstream submission; retry_save/resume carry paid remote work.
+    if (!remoteId && name === 'generate_media') await deps.libraryQuota?.assertGeneration(callCtx, spec.modality);
 
     if (!remoteId) {
       try {
@@ -1244,7 +1226,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       for (const [index, item] of preparedOutputs.entries()) {
         let assetId: string | undefined = placements[index].assetId;
         const found = await tx
-          .select({ id: assets.id, trashed: assets.trashed })
+          .select({ id: assets.id })
           .from(assets)
           .where(and(eq(assets.id, assetId), eq(assets.workspaceId, workspaceId)))
           .for('update')
@@ -1297,16 +1279,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           .update(assets)
           .set(asUpdate(assets, { currentVersionId: versionId, updatedAt: commitNow }))
           .where(and(eq(assets.id, assetId), eq(assets.workspaceId, workspaceId)));
-        // A generated result is always saved (it is already paid for); the ledger records it even past the quota.
-        await recordLibraryVersion(tx, {
-          workspaceId,
-          assetId,
-          assetVersionId: versionId,
-          sizeBytes: item.sizeBytes,
-          trashed: found[0]?.trashed === true,
-          shelfProjectId: locations[index]?.projectId ?? null,
-          shelfPath: locations[index]?.path ?? null,
-        });
 
         libraryAssets.push({ assetId, versionId, sha256: item.sha256 });
       }

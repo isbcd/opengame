@@ -19,6 +19,7 @@ export type LibraryQuotaConfigInput = Pick<
   AppConfig,
   | 'LIBRARY_QUOTA_HARD_BLOCK_ENABLED'
   | 'LIBRARY_QUOTA_TIERS_GIB_JSON'
+  | 'LIBRARY_QUOTA_WORKSPACE_OVERRIDES_GIB_JSON'
   | 'LIBRARY_QUOTA_WARNING_RATIO'
   | 'LIBRARY_QUOTA_CRITICAL_RATIO'
   | 'LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY'
@@ -31,6 +32,8 @@ export type LibraryQuotaConfigInput = Pick<
 export interface LibraryQuotaSettings {
   /** Lower-cased plan name -> quota in bytes. `free` is always present. */
   tiers: Readonly<Record<string, number>>;
+  /** Workspace id -> quota in bytes; wins over the plan tier. */
+  workspaceOverrides: Readonly<Record<string, number>>;
   warningRatio: number;
   criticalRatio: number;
   hardBlockEnabled: boolean;
@@ -42,6 +45,7 @@ export interface LibraryQuotaSettings {
 /** Safe observe-only defaults used when no configuration is supplied (tests, tooling). */
 export const DEFAULT_LIBRARY_QUOTA_SETTINGS: LibraryQuotaSettings = {
   tiers: tiersFromGib(DEFAULT_LIBRARY_QUOTA_TIERS_GIB),
+  workspaceOverrides: {},
   warningRatio: 0.8,
   criticalRatio: 0.95,
   hardBlockEnabled: false,
@@ -58,25 +62,33 @@ function tiersFromGib(gib: Readonly<Record<string, number>>): Record<string, num
   return tiers;
 }
 
+/** Parses a JSON object of numbers; a malformed value yields no entries. */
+function parseGibMap(raw: string | undefined): Record<string, number> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed as Record<string, unknown>).filter(
+        (entry): entry is [string, number] => typeof entry[1] === 'number',
+      ),
+    );
+  } catch {
+    // fail-open: a malformed override falls back to the decided defaults instead of disabling quota reporting.
+    return {};
+  }
+}
+
 /** Builds the runtime settings from the validated application config. */
 export function libraryQuotaSettingsFromConfig(config: LibraryQuotaConfigInput): LibraryQuotaSettings {
-  let overrides: Record<string, number> = {};
-  if (config.LIBRARY_QUOTA_TIERS_GIB_JSON) {
-    try {
-      const parsed: unknown = JSON.parse(config.LIBRARY_QUOTA_TIERS_GIB_JSON);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        overrides = Object.fromEntries(
-          Object.entries(parsed as Record<string, unknown>).filter(
-            (entry): entry is [string, number] => typeof entry[1] === 'number',
-          ),
-        );
-      }
-    } catch {
-      // fail-open: a malformed override falls back to the decided defaults instead of disabling quota reporting.
-    }
+  const workspaceGib = parseGibMap(config.LIBRARY_QUOTA_WORKSPACE_OVERRIDES_GIB_JSON);
+  const workspaceOverrides: Record<string, number> = {};
+  for (const [workspaceId, gib] of Object.entries(workspaceGib)) {
+    if (Number.isFinite(gib) && gib >= 0) workspaceOverrides[workspaceId.trim().toLowerCase()] = Math.floor(gib * GIB);
   }
   return {
-    tiers: tiersFromGib({ ...DEFAULT_LIBRARY_QUOTA_TIERS_GIB, ...overrides }),
+    tiers: tiersFromGib({ ...DEFAULT_LIBRARY_QUOTA_TIERS_GIB, ...parseGibMap(config.LIBRARY_QUOTA_TIERS_GIB_JSON) }),
+    workspaceOverrides,
     warningRatio: config.LIBRARY_QUOTA_WARNING_RATIO,
     criticalRatio: Math.max(config.LIBRARY_QUOTA_WARNING_RATIO, config.LIBRARY_QUOTA_CRITICAL_RATIO),
     hardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED,
@@ -90,8 +102,14 @@ export function libraryQuotaSettingsFromConfig(config: LibraryQuotaConfigInput):
   };
 }
 
-/** Quota in bytes for a billing plan; unknown plans fall back to the Free tier. */
-export function quotaForPlan(plan: string | null | undefined, settings: LibraryQuotaSettings): number {
+/** Quota in bytes: a workspace override wins, otherwise the billing plan's tier (unknown plans fall back to Free). */
+export function quotaForPlan(
+  plan: string | null | undefined,
+  settings: LibraryQuotaSettings,
+  workspaceId?: string,
+): number {
+  const override = workspaceId ? settings.workspaceOverrides[workspaceId.toLowerCase()] : undefined;
+  if (override !== undefined) return override;
   const key = (plan ?? 'free').trim().toLowerCase();
   const normalized = key === 'go' ? 'free' : key;
   return settings.tiers[normalized] ?? settings.tiers.free ?? DEFAULT_LIBRARY_QUOTA_SETTINGS.tiers.free;

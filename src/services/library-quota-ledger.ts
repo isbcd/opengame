@@ -12,8 +12,16 @@ import type { Database, DbExecutor, DbTransaction } from '../db/client.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { libraryQuotaLedger, libraryQuotaReservations } from '../db/schema/index.ts';
 import type { LibraryQuotaLedgerState } from '../db/schema/index.ts';
-import { quotaForPlan, type LibraryQuotaSettings } from './library-quota-config.ts';
-import type { GatewayCallContext, GatewayBillingSummary } from './model-gateway.ts';
+import type { AuthContext } from '../contracts/auth.ts';
+import {
+  DEFAULT_LIBRARY_QUOTA_SETTINGS,
+  libraryQuotaSettingsFromConfig,
+  quotaForPlan,
+  type LibraryQuotaConfigInput,
+  type LibraryQuotaModality,
+  type LibraryQuotaSettings,
+} from './library-quota-config.ts';
+import { gatewayCallContextFromAuth, type GatewayCallContext, type GatewayBillingSummary } from './model-gateway.ts';
 
 /** Anything that may expose the platform gateway's billing summary (the worker's gateway port is narrower). */
 type BillingSummarySource = {
@@ -25,8 +33,9 @@ export type LibraryWarningLevel = 'normal' | 'warning' | 'critical' | 'exceeded'
 export interface LibraryUsageDto {
   workspaceId: string;
   plan: string;
-  quotaBytes: number;
-  limitBytes: number;
+  /** `null` while billing is unavailable: the quota is then unknown, never assumed Free or unlimited. */
+  quotaBytes: number | null;
+  limitBytes: number | null;
   usedBytes: number;
   activeBytes: number;
   trashBytes: number;
@@ -38,6 +47,8 @@ export interface LibraryUsageDto {
   warningLevel: LibraryWarningLevel;
   hardBlockEnabled: boolean;
   hardBlocked: boolean;
+  billingStatus: 'ok' | 'unavailable';
+  source: 'ledger';
   asOf: string;
 }
 
@@ -53,10 +64,9 @@ export interface LibraryQuotaExceededDetails extends Record<string, unknown> {
   suggestedAction: 'empty_trash' | 'upgrade';
 }
 
-type UsageInput = Pick<
-  LibraryUsageDto,
-  'quotaBytes' | 'usedBytes' | 'activeBytes' | 'trashBytes' | 'reservedBytes' | 'warningLevel'
->;
+type UsageInput = Pick<LibraryUsageDto, 'usedBytes' | 'activeBytes' | 'trashBytes' | 'reservedBytes' | 'warningLevel'> & {
+  quotaBytes: number;
+};
 
 export function warningLevelFor(ratio: number, settings: LibraryQuotaSettings): LibraryWarningLevel {
   if (ratio >= 1) return 'exceeded';
@@ -127,16 +137,19 @@ async function ledgerTotals(db: DbExecutor, workspaceId: string) {
 async function heldReservationBytes(db: DbExecutor, workspaceId: string, excludeRequestId?: string): Promise<number> {
   const conditions = [
     eq(libraryQuotaReservations.workspaceId, workspaceId),
-    eq(libraryQuotaReservations.state, 'held'),
+    eq(libraryQuotaReservations.state, 'active'),
     sql`${libraryQuotaReservations.expiresAt} > now()`,
   ];
   if (excludeRequestId) conditions.push(sql`${libraryQuotaReservations.requestId} <> ${excludeRequestId}`);
   const [row] = await db
-    .select({ bytes: sql<string>`coalesce(sum(${libraryQuotaReservations.sizeBytes}), 0)` })
+    .select({ bytes: sql<string>`coalesce(sum(${libraryQuotaReservations.reservedBytes}), 0)` })
     .from(libraryQuotaReservations)
     .where(and(...conditions));
   return toNumber(row?.bytes);
 }
+
+/** Usage of a workspace whose plan (and therefore quota) is known. */
+export type KnownQuotaUsage = LibraryUsageDto & { quotaBytes: number; limitBytes: number };
 
 export async function getLibraryUsage(
   db: DbExecutor,
@@ -144,10 +157,10 @@ export async function getLibraryUsage(
   plan: string,
   settings: LibraryQuotaSettings,
   options: { excludeReservationRequestId?: string } = {},
-): Promise<LibraryUsageDto> {
+): Promise<KnownQuotaUsage> {
   const totals = await ledgerTotals(db, workspaceId);
   const reservedBytes = await heldReservationBytes(db, workspaceId, options.excludeReservationRequestId);
-  const quotaBytes = quotaForPlan(plan, settings);
+  const quotaBytes = quotaForPlan(plan, settings, workspaceId);
   const usedBytes = totals.activeBytes + totals.trashBytes;
   const usageRatio = quotaBytes > 0 ? usedBytes / quotaBytes : 1;
   const warningLevel = warningLevelFor(usageRatio, settings);
@@ -167,6 +180,43 @@ export async function getLibraryUsage(
     warningLevel,
     hardBlockEnabled: settings.hardBlockEnabled,
     hardBlocked: settings.hardBlockEnabled && warningLevel === 'exceeded',
+    billingStatus: 'ok',
+    source: 'ledger',
+    asOf: new Date().toISOString(),
+  };
+}
+
+/**
+ * Usage for display. While billing is unavailable the plan is `unknown` and the quota is `null`: the workspace is
+ * neither treated as Free nor as unlimited, and nothing is hard-blocked.
+ */
+export async function getLibraryUsageForDisplay(
+  db: DbExecutor,
+  workspaceId: string,
+  plan: string | null,
+  settings: LibraryQuotaSettings,
+): Promise<LibraryUsageDto> {
+  if (plan !== null) return getLibraryUsage(db, workspaceId, plan, settings);
+  const totals = await ledgerTotals(db, workspaceId);
+  const reservedBytes = await heldReservationBytes(db, workspaceId);
+  return {
+    workspaceId,
+    plan: 'unknown',
+    quotaBytes: null,
+    limitBytes: null,
+    usedBytes: totals.activeBytes + totals.trashBytes,
+    activeBytes: totals.activeBytes,
+    trashBytes: totals.trashBytes,
+    reservedBytes,
+    fileCount: totals.activeFileCount + totals.trashFileCount,
+    activeFileCount: totals.activeFileCount,
+    trashFileCount: totals.trashFileCount,
+    usageRatio: 0,
+    warningLevel: 'normal',
+    hardBlockEnabled: settings.hardBlockEnabled,
+    hardBlocked: false,
+    billingStatus: 'unavailable',
+    source: 'ledger',
     asOf: new Date().toISOString(),
   };
 }
@@ -177,6 +227,7 @@ export interface ReserveLibraryCapacityInput {
   requestId: string;
   sizeBytes: number;
   settings: LibraryQuotaSettings;
+  jobId?: string | null;
 }
 
 /**
@@ -189,6 +240,7 @@ export async function reserveLibraryCapacity(db: Database, input: ReserveLibrary
   }
   return db.transaction(async (tx) => {
     await lockWorkspaceLibraryQuota(tx, input.workspaceId);
+    await releaseExpiredLibraryReservations(tx, input.workspaceId);
     const usage = await getLibraryUsage(tx, input.workspaceId, input.plan, input.settings, {
       excludeReservationRequestId: input.requestId,
     });
@@ -200,13 +252,14 @@ export async function reserveLibraryCapacity(db: Database, input: ReserveLibrary
       .values({
         workspaceId: input.workspaceId,
         requestId: input.requestId,
-        sizeBytes: input.sizeBytes,
-        state: 'held',
+        reservedBytes: input.sizeBytes,
+        jobId: input.jobId ?? null,
+        state: 'active',
         expiresAt,
       })
       .onConflictDoUpdate({
         target: [libraryQuotaReservations.workspaceId, libraryQuotaReservations.requestId],
-        set: { sizeBytes: input.sizeBytes, state: 'held', expiresAt, updatedAt: new Date() },
+        set: { reservedBytes: input.sizeBytes, jobId: input.jobId ?? null, state: 'active', expiresAt, updatedAt: new Date() },
       })
       .returning({ id: libraryQuotaReservations.id });
     return row?.id ?? null;
@@ -227,40 +280,16 @@ export async function assertLibraryCapacity(
   });
 }
 
-/** Marks a hold as consumed (its bytes are now represented by a ledger row). No-op when it never existed. */
-export async function commitLibraryReservation(db: DbExecutor, workspaceId: string, requestId: string): Promise<void> {
-  await db
-    .update(libraryQuotaReservations)
-    .set({ state: 'committed', updatedAt: new Date() })
-    .where(
-      and(
-        eq(libraryQuotaReservations.workspaceId, workspaceId),
-        eq(libraryQuotaReservations.requestId, requestId),
-        eq(libraryQuotaReservations.state, 'held'),
-      ),
-    );
-}
-
-/** Releases a hold that will not be used (aborted or failed upload). */
-export async function releaseLibraryReservation(db: DbExecutor, workspaceId: string, requestId: string): Promise<void> {
-  await db
-    .update(libraryQuotaReservations)
-    .set({ state: 'released', updatedAt: new Date() })
-    .where(
-      and(
-        eq(libraryQuotaReservations.workspaceId, workspaceId),
-        eq(libraryQuotaReservations.requestId, requestId),
-        eq(libraryQuotaReservations.state, 'held'),
-      ),
-    );
-}
-
-/** Housekeeping: flips elapsed holds to `released`. Expired holds already stop counting without this. */
-export async function releaseExpiredLibraryReservations(db: DbExecutor, now = new Date()): Promise<number> {
+/** Housekeeping: flips elapsed holds to `expired`. Expired holds already stop counting without this. */
+export async function releaseExpiredLibraryReservations(
+  db: DbExecutor,
+  workspaceId: string,
+  now = new Date(),
+): Promise<number> {
   const rows = await db
     .update(libraryQuotaReservations)
-    .set({ state: 'released', updatedAt: now })
-    .where(and(eq(libraryQuotaReservations.state, 'held'), lt(libraryQuotaReservations.expiresAt, now)))
+    .set({ state: 'expired', updatedAt: now })
+    .where(and(eq(libraryQuotaReservations.workspaceId, workspaceId), eq(libraryQuotaReservations.state, 'active'), lt(libraryQuotaReservations.expiresAt, now)))
     .returning({ id: libraryQuotaReservations.id });
   return rows.length;
 }
@@ -301,41 +330,6 @@ export async function recordLibraryVersion(db: DbExecutor, input: RecordLibraryV
     });
 }
 
-/** Soft delete (`trash`) or restore (`active`) every live ledger row of an asset. */
-export async function setAssetLedgerTrashed(
-  db: DbExecutor,
-  workspaceId: string,
-  assetId: string,
-  trashed: boolean,
-): Promise<void> {
-  await db
-    .update(libraryQuotaLedger)
-    .set({ state: trashed ? 'trash' : 'active', updatedAt: new Date() })
-    .where(
-      and(
-        eq(libraryQuotaLedger.workspaceId, workspaceId),
-        eq(libraryQuotaLedger.assetId, assetId),
-        inArray(libraryQuotaLedger.state, ['active', 'trash']),
-      ),
-    );
-}
-
-/** Frees the quota of a permanently deleted asset (all versions) or of a single deleted version. */
-export async function releaseLibraryLedger(
-  db: DbExecutor,
-  workspaceId: string,
-  target: { assetId: string } | { assetVersionId: string },
-): Promise<void> {
-  const scope =
-    'assetId' in target
-      ? eq(libraryQuotaLedger.assetId, target.assetId)
-      : eq(libraryQuotaLedger.assetVersionId, target.assetVersionId);
-  await db
-    .update(libraryQuotaLedger)
-    .set({ state: 'released', updatedAt: new Date() })
-    .where(and(eq(libraryQuotaLedger.workspaceId, workspaceId), scope, inArray(libraryQuotaLedger.state, ['active', 'trash'])));
-}
-
 export interface LibraryLedgerReconcileResult {
   workspaceId: string;
   repaired: boolean;
@@ -360,11 +354,19 @@ export async function reconcileWorkspaceLibraryLedger(
   return db.transaction(async (tx) => {
     await lockWorkspaceLibraryQuota(tx, workspaceId);
     const truthRows = (await tx.execute(sql`
-      SELECT av.id AS version_id, av.asset_id, av.size_bytes, av.shelf_project_id, av.shelf_path,
-             CASE WHEN a.trashed THEN 'trash' ELSE 'active' END AS state
-      FROM asset_versions av
-      JOIN assets a ON a.id = av.asset_id
-      WHERE av.workspace_id = ${workspaceId}
+      SELECT v.version_id, v.asset_id, v.size_bytes, v.shelf_project_id, v.shelf_path, v.state
+      FROM (
+        SELECT av.id AS version_id, av.asset_id, av.size_bytes, av.shelf_project_id, av.shelf_path,
+               CASE WHEN a.trashed THEN 'trash' ELSE 'active' END AS state,
+               ROW_NUMBER() OVER (
+                 PARTITION BY av.shelf_project_id, av.shelf_path
+                 ORDER BY av.created_at DESC, av.id DESC
+               ) AS rn
+        FROM asset_versions av
+        JOIN assets a ON a.id = av.asset_id
+        WHERE av.workspace_id = ${workspaceId}
+      ) v
+      WHERE v.shelf_path IS NULL OR v.shelf_project_id IS NULL OR v.rn = 1
     `)).rows as Array<{
       version_id: string;
       asset_id: string;
@@ -436,38 +438,54 @@ export async function reconcileWorkspaceLibraryLedger(
   });
 }
 
-/** Result of resolving a workspace's plan; `null` means the plan is unknown and the caller must fail open. */
 export interface LibraryQuotaGuard {
   readonly settings: LibraryQuotaSettings;
-  /** Plan name used for quota lookup, or `null` when billing is unavailable and the policy is `fail_open`. */
+  /** Plan name used for quota lookup, or `null` when billing is unavailable (never mapped to Free or unlimited). */
   resolvePlan(ctx: GatewayCallContext): Promise<string | null>;
-  /** Pre-billing capacity interception for work whose result size is only estimated (generation, import). */
+  /** Pre-billing capacity interception for work whose result size is only estimated (import, generation). */
   assertCapacity(ctx: GatewayCallContext, requiredBytes: number): Promise<void>;
-  /** Capacity check plus an expiring hold keyed by `requestId` (upload tickets). Returns whether a hold was taken. */
+  /** `assertCapacity` with the configured size estimate of one generated file of `modality`. */
+  assertGeneration(ctx: GatewayCallContext, modality: LibraryQuotaModality): Promise<void>;
+  /** Capacity check for a URL import of unknown size. */
+  assertImport(auth: AuthContext): Promise<void>;
+  /** Capacity check plus an expiring hold keyed by `requestId`. Returns whether a hold was taken. */
   reserve(ctx: GatewayCallContext, requestId: string, requiredBytes: number): Promise<boolean>;
+  /** Hold for an upload ticket; the ticket's state change releases or consumes it (database trigger). */
+  reserveUpload(auth: AuthContext, uploadId: string, requiredBytes: number): Promise<boolean>;
 }
 
 export function createLibraryQuotaGuard(deps: {
   db: Database;
   gateway?: object;
-  settings: LibraryQuotaSettings;
+  config?: LibraryQuotaConfigInput;
+  logger?: { warn(message: string, meta?: Record<string, unknown>): void };
 }): LibraryQuotaGuard {
-  const { db, settings } = deps;
+  const { db } = deps;
+  const settings = deps.config ? libraryQuotaSettingsFromConfig(deps.config) : DEFAULT_LIBRARY_QUOTA_SETTINGS;
   const gateway = deps.gateway as BillingSummarySource | undefined;
 
+  const billingUnavailable = (ctx: GatewayCallContext, reason: string): string | null => {
+    // Billing outages are surfaced loudly: fail_open lets the work through, fail_closed treats the workspace as Free.
+    deps.logger?.warn('library quota: billing unavailable, plan unknown', {
+      workspaceId: ctx.workspaceId,
+      reason,
+      policy: settings.billingUnavailablePolicy,
+    });
+    return settings.billingUnavailablePolicy === 'fail_closed' ? 'free' : null;
+  };
+
   const resolvePlan = async (ctx: GatewayCallContext): Promise<string | null> => {
-    const failure = settings.billingUnavailablePolicy === 'fail_closed' ? 'free' : null;
-    if (!gateway?.getBillingSummary) return failure;
+    if (!gateway?.getBillingSummary) return billingUnavailable(ctx, 'no_billing_source');
     try {
       const billing = await gateway.getBillingSummary(ctx);
-      if (!billing || billing.unavailable || billing.plan === 'unknown') return failure;
+      if (!billing || billing.unavailable || billing.plan === 'unknown') return billingUnavailable(ctx, 'unavailable');
       return billing.plan;
     } catch {
-      return failure;
+      return billingUnavailable(ctx, 'error');
     }
   };
 
-  return {
+  const guard: LibraryQuotaGuard = {
     settings,
     resolvePlan,
     async assertCapacity(ctx, requiredBytes) {
@@ -476,6 +494,8 @@ export function createLibraryQuotaGuard(deps: {
       if (plan === null) return;
       await assertLibraryCapacity(db, { workspaceId: ctx.workspaceId, plan, sizeBytes: requiredBytes, settings });
     },
+    assertGeneration: (ctx, modality) => guard.assertCapacity(ctx, settings.generationEstimateBytes[modality]),
+    assertImport: (auth) => guard.assertCapacity(gatewayCallContextFromAuth(auth), 1),
     async reserve(ctx, requestId, requiredBytes) {
       if (!settings.hardBlockEnabled) return false;
       const plan = await resolvePlan(ctx);
@@ -483,5 +503,8 @@ export function createLibraryQuotaGuard(deps: {
       await reserveLibraryCapacity(db, { workspaceId: ctx.workspaceId, plan, requestId, sizeBytes: requiredBytes, settings });
       return true;
     },
+    reserveUpload: (auth, uploadId, requiredBytes) =>
+      guard.reserve(gatewayCallContextFromAuth(auth), `upload:${uploadId}`, requiredBytes),
   };
+  return guard;
 }
