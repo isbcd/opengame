@@ -26,6 +26,9 @@ export function hasEntitlementImproved(
     gateKind === 'balance' && options?.reason === 'plan_not_included' ? 'plan' : gateKind;
   switch (effectiveKind) {
     case 'plan':
+      if (options?.requiredPlan === 'go') {
+        return planChanged && Boolean(nextPlan && nextPlan !== 'free');
+      }
       if (options?.requiredPlan === 'max') {
         return planChanged && !['free', 'go', 'plus', 'pro'].includes(nextPlan ?? '');
       }

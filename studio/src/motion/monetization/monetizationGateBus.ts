@@ -39,7 +39,7 @@ export interface MonetizationGateRequest {
   /** Requested high resolution label such as "2K" or "4K" when `kind === 'resolution'`. */
   resolutionLabel?: string;
   /** Minimum plan tier required when `kind === 'plan'`, `kind === 'resolution'`, or `reason === 'plan_not_included'`. Defaults to `'plus'`. */
-  requiredPlan?: 'plus' | 'pro' | 'max';
+  requiredPlan?: 'go' | 'plus' | 'pro' | 'max';
   /** Optional callback invoked once after polling detects an upgraded plan or increased balance. */
   onRecovered?: () => void | Promise<unknown>;
 }

@@ -20,6 +20,14 @@ import { ScenarioError, ScenarioRuns, type ScenarioHost } from '../../scenario-r
 import type { CloudScenarioAccess } from '../scenario-runs.ts';
 import type { LibraryAccess, ShelfIndexReceipt } from '../shelf/library-index.ts';
 import { extractBoundWorkflowAttachment, parseWorkflowSummaryBlock } from './workflow-context.ts';
+import {
+  assignBlackFridayDetailPosterStep,
+  inferModalityFromPath,
+  isReferenceOnlyAssetToolEvent,
+  labelFromPath,
+  turnMessagesSinceUser,
+  type WorkflowWritebackPoolEntry,
+} from './workflow-writeback-helpers.ts';
 
 const DEFAULT_FOREGROUND_DELAYS_MS = [250, 500, 750, 1000, 1500] as const;
 const DEFAULT_BACKGROUND_DELAYS_MS = [2000, 4000, 6000, 8000, 10000, 15000, 15000] as const;
@@ -83,38 +91,6 @@ type DiscoveredAssetRef = {
 
 type PendingReceiptItem = { path: string; jobId: string };
 
-const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif)$/i;
-const VIDEO_EXT_RE = /\.(?:mp4|mov|m4v|webm|mkv)$/i;
-const AUDIO_EXT_RE = /\.(?:mp3|wav|m4a|aac|ogg|opus|flac)$/i;
-
-function inferModalityFromPath(filePath: string | undefined): 'image' | 'video' | 'audio' | undefined {
-  if (!filePath) return undefined;
-  if (IMAGE_EXT_RE.test(filePath)) return 'image';
-  if (VIDEO_EXT_RE.test(filePath)) return 'video';
-  if (AUDIO_EXT_RE.test(filePath)) return 'audio';
-  return undefined;
-}
-
-function labelFromPath(filePath: string): string {
-  const base = filePath.split('/').pop()?.trim() || filePath;
-  return base.slice(0, 120);
-}
-
-function turnMessagesSinceUser(
-  messages: readonly SuperAgentMessage[],
-  turnUserMessageId?: string,
-  turnStartedAt?: number,
-): SuperAgentMessage[] {
-  if (turnUserMessageId) {
-    const idx = messages.findIndex(item => item.role === 'user' && item.id === turnUserMessageId);
-    if (idx >= 0) return messages.slice(idx + 1);
-  }
-  if (typeof turnStartedAt === 'number' && turnStartedAt > 0) {
-    return messages.filter(item => item.createdAt >= turnStartedAt);
-  }
-  return [];
-}
-
 function collectTurnAssetRefsFromMessagesAndArtifacts(
   turnMessages: readonly SuperAgentMessage[],
   artifacts: readonly SuperAgentArtifact[],
@@ -157,6 +133,7 @@ function collectTurnAssetRefsFromMessagesAndArtifacts(
 
   for (const msg of turnMessages) {
     if (msg.role !== 'tool' || !msg.toolEvent || msg.toolEvent.status !== 'completed') continue;
+    if (isReferenceOnlyAssetToolEvent(msg.toolEvent)) continue;
     const rawOutput = msg.toolEvent.outputPreview;
     if (typeof rawOutput !== 'string' || (!rawOutput.includes('assetId') && !rawOutput.includes('currentVersionId'))) continue;
     try {
@@ -382,6 +359,7 @@ type PoolSyncContext = {
   turnKeyHash: string;
   turnStartedAt: number;
   hasTurnChangedOutputPaths: boolean;
+  hasTurnDesignProject: boolean;
   log: (message: string, detail?: Record<string, unknown>) => void;
 };
 
@@ -414,7 +392,8 @@ async function syncAssetsToScenarioRun(
   const uniqueCandidates = [...byKey.values()];
   if (!uniqueCandidates.length) return { run: currentRun, addedCount: 0 };
 
-  const poolEntries: Array<{ ref: Extract<PoolRef, { type: 'asset' }>; label?: string; stepId: string | null; source: PoolItem['source'] }> = [];
+  const poolEntries: WorkflowWritebackPoolEntry[] = [];
+  const imageEntries = new Set<WorkflowWritebackPoolEntry>();
   for (const candidate of uniqueCandidates.slice(0, 30)) {
     let modality = candidate.modalityHint;
     let label = candidate.label;
@@ -441,15 +420,19 @@ async function syncAssetsToScenarioRun(
     }
     if (!modality) continue;
     const targetStep = findActiveStepForType(scenario, currentRun, modality);
-    poolEntries.push({
+    const entry: WorkflowWritebackPoolEntry = {
       ref: { type: 'asset', assetId: candidate.assetId, versionId: candidate.versionId },
       ...(label ? { label } : {}),
       stepId: targetStep?.id ?? null,
       source: 'agent',
-    });
+    };
+    if (modality === 'image') imageEntries.add(entry);
+    poolEntries.push(entry);
   }
 
   if (!poolEntries.length) return { run: currentRun, addedCount: 0 };
+
+  assignBlackFridayDetailPosterStep(scenario, currentRun, poolEntries, ctx.hasTurnDesignProject, imageEntries);
 
   try {
     const added = await withRevisionRetry(readRun, async latestRun => {
@@ -547,6 +530,15 @@ export async function writeBackPilotWorkflowTurn(
     input.turnStartedAt,
   );
 
+  const hasTurnDesignProject = input.outcomeState === 'idle'
+    && Boolean(input.designProjects && input.scenarioAccess.designStudioEnabled)
+    && input.chat.artifacts.some(artifact =>
+      artifact.kind === 'design-project'
+      && typeof artifact.projectId === 'string'
+      && artifact.projectId.trim().length > 0
+      && ((input.turnArtifactIds && input.turnArtifactIds.has(artifact.id)) || artifact.updatedAt >= input.turnStartedAt),
+    );
+
   const host = buildCloudScenarioHost(input.scenarioAccess, input.designProjects, input.motionLookup);
   const syncCtx: PoolSyncContext = {
     scenario,
@@ -560,6 +552,7 @@ export async function writeBackPilotWorkflowTurn(
     turnKeyHash,
     turnStartedAt: input.turnStartedAt,
     hasTurnChangedOutputPaths: Boolean(input.turnChangedOutputPaths),
+    hasTurnDesignProject,
     log,
   };
   const synced = await syncAssetsToScenarioRun(

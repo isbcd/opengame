@@ -245,14 +245,16 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
 /** Every Pricing link source, for checks that must cover each campaign and upgrade entry. */
 export const CAMPAIGN_ENTRY_SOURCES = Object.keys(entrySourceHookId) as CampaignEntrySource[];
 
+export const CAMPAIGN_MODAL_STUDIO = 'super_agent';
+
 const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   openmotion_onetap: 'header',
   openmotion_bf_banner: 'header',
-  openmotion_yearend_modal: 'explore',
+  openmotion_yearend_modal: CAMPAIGN_MODAL_STUDIO,
   openmotion_header_pricing: 'header',
   opengame_onetap: 'header',
   opengame_bf_banner: 'header',
-  opengame_yearend_modal: 'explore',
+  opengame_yearend_modal: CAMPAIGN_MODAL_STUDIO,
   opengame_header_pricing: 'header',
   opengame_balance_gate: 'unknown',
   opengame_concurrency_gate: 'unknown',

@@ -289,13 +289,15 @@ export function MonetizationGateModal() {
   if (!gate) return null;
 
   const isPlanNotIncluded = gate.kind === 'plan' || (gate.kind === 'balance' && gate.reason === 'plan_not_included');
+  const chatModel = gate.hookId === 'model_picker_upgrade' && gate.modality === 'all' && isPlanNotIncluded;
+  const requiresGoPlan = chatModel && gate.requiredPlan === 'go';
   const requiresProPlan = isPlanNotIncluded && gate.requiredPlan === 'pro';
   const requiresMaxPlan = (isPlanNotIncluded || gate.kind === 'resolution') && gate.requiredPlan === 'max';
   const recommendedTier: 'plus' | 'pro' | 'max' | undefined = requiresMaxPlan
     ? 'max'
     : (requiresProPlan || gate.kind === 'resolution')
       ? 'pro'
-      : isPlanNotIncluded
+      : isPlanNotIncluded && !requiresGoPlan
         ? 'plus'
         : undefined;
   const isBalance = gate.kind === 'balance';
@@ -359,8 +361,8 @@ export function MonetizationGateModal() {
   const quotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
   const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue && !isMediaQuota;
   const presentation = describeGatePresentation(isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate, t, t('OpenGame Credits'));
-  const title = isMediaQuota ? t('Plan quota') : presentation.title;
-  let description: string | undefined = presentation.description;
+  const title = chatModel ? t('Upgrade plan for this model') : isMediaQuota ? t('Plan quota') : presentation.title;
+  let description: string | undefined = chatModel ? undefined : presentation.description;
   if (isMediaQuota) {
     description = isUltraMediaQuota ? undefined : t('Higher weekly quota and parallel builds with zero API key setup');
   } else if (isMediaTopUp) {
@@ -493,7 +495,7 @@ export function MonetizationGateModal() {
     void checkEntitlementNow(false);
   }
 
-  const showPerks = !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota;
+  const showPerks = !chatModel && !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota;
   const showCampaignPromo = campaign && !isPastDue && !isUltra && !isMediaTopUp;
 
   const { perks: gatePerks, perksTitle } = buildGatePerks(
@@ -511,7 +513,7 @@ export function MonetizationGateModal() {
           ? 'image-line'
           : 'stack-line';
 
-  const headerTag = isPastDue
+  const headerTag = requiresGoPlan ? { label: 'Go', tone: 'neutral' as const } : isPastDue
     ? { label: t('Payment due'), tone: 'danger' as const }
     : isMediaQuota
       ? { label: t('Weekly quota'), tone: 'warn' as const }
@@ -530,14 +532,8 @@ export function MonetizationGateModal() {
   ];
   if (isPastDue) {
     kvRows.push({ label: t('Billing status'), value: t('Payment method required'), tone: 'danger' });
-  } else if (requiresMaxPlan) {
-    kvRows.push({ label: t('Required plan'), value: t('Max or above') });
-  } else if (requiresProPlan) {
-    kvRows.push({ label: t('Required plan'), value: t('Pro or above') });
-  } else if (isPlanNotIncluded) {
-    kvRows.push({ label: t('Required plan'), value: t('Plus or above') });
-  } else if (isResolution) {
-    kvRows.push({ label: t('Required plan'), value: t('Pro or above') });
+  } else if (isPlanNotIncluded || isResolution) {
+    kvRows.push({ label: t('Required plan'), value: headerTag.label });
   } else if (!isBalance && gate.activeCount != null && gate.limitCount != null) {
     kvRows.push({ label: t('Active tasks'), value: `${gate.activeCount} / ${gate.limitCount}`, tone: 'warn' });
   } else if (isBalance) {

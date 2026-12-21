@@ -12,10 +12,11 @@ import {
   type ScenarioDefinition,
   type SocialPlatformId,
 } from '../../../shared/scenarios.ts';
-import type { SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
+import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
+import { extractLastWorkflowSummaryBody, WORKFLOW_SUMMARY_FENCE } from '../../../shared/workflow-summary.ts';
 
 export const WORKFLOW_CONTEXT_TAG = 'opendesign_workflow_context';
-export const WORKFLOW_SUMMARY_FENCE = 'opendesign-workflow-summary';
+export { WORKFLOW_SUMMARY_FENCE };
 export const WORKFLOW_CONTEXT_MAX_BYTES = 4096;
 export const WORKFLOW_POOL_MOUNT_LIMIT = 6;
 
@@ -148,7 +149,7 @@ function shrinkBrief(
   return out;
 }
 
-const PRIORITY_BRIEF_KEYS = new Set(['pageUrl', 'productName', 'brandName', 'idea', 'salePrice', 'originalPrice']);
+const PRIORITY_BRIEF_KEYS = new Set(['pageUrl', 'productName', 'brandName', 'idea', 'salePrice', 'originalPrice', 'visualStyle', 'aspect']);
 
 export type PilotWorkflowContextInput = {
   scenario: ScenarioDefinition;
@@ -157,7 +158,225 @@ export type PilotWorkflowContextInput = {
   locale?: string;
   /** Maps `${assetId}:${versionId}` to the mounted read-only path inside the Pilot sandbox. */
   poolAssetPaths?: ReadonlyMap<string, string>;
+  /** Optional explicit composer tags (e.g. Marketing Studio channel pack and style presets). */
+  contextTags?: readonly SuperAgentContextTag[];
 };
+
+function extractWorkflowOptionHints(tags: readonly SuperAgentContextTag[] | undefined): string[] {
+  if (!tags?.length) return [];
+  const seen = new Set<string>();
+  const hints: string[] = [];
+  for (const tag of tags) {
+    if (tag.kind !== 'mode' && tag.kind !== 'param') continue;
+    const label = typeof tag.label === 'string' ? clipText(tag.label, 120) : '';
+    if (!label || seen.has(label.toLowerCase())) continue;
+    seen.add(label.toLowerCase());
+    hints.push(label);
+    if (hints.length >= 4) break;
+  }
+  return hints;
+}
+
+type WorkflowDeliverableDescriptor = { id: string; title: string; type: string; format?: string };
+
+function mapScenarioDeliverables(
+  scenario: ScenarioDefinition,
+  designStudioEnabled: boolean,
+  run?: ScenarioRun,
+): {
+  selectedDeliverables: WorkflowDeliverableDescriptor[];
+  skippedSteps: string[];
+  unavailableSteps: string[];
+} {
+  const isEcommerceMediaKit = scenario.id === 'black-friday';
+  const deliverableSteps = scenario.steps.filter(step => step.type !== 'brief');
+  const skippedSteps: string[] = [];
+  const unavailableSteps: string[] = [];
+  const selectedDeliverables: WorkflowDeliverableDescriptor[] = [];
+
+  for (const step of deliverableSteps) {
+    const state = run?.steps[step.id];
+    if (state?.status === 'skipped') {
+      skippedSteps.push(step.id);
+      continue;
+    }
+    if (isEcommerceMediaKit) {
+      if (step.id === 'product-images') {
+        selectedDeliverables.push({
+          id: step.id,
+          title: 'E-commerce campaign posters & product visuals',
+          type: 'image',
+          format: 'aigc-image-set',
+        });
+        continue;
+      }
+      if (step.id === 'detail-page') {
+        selectedDeliverables.push({
+          id: step.id,
+          title: 'Storefront hero banner & selling-point poster',
+          type: 'image',
+          format: 'aigc-poster-banner',
+        });
+        continue;
+      }
+      if (step.id === 'sales-film') {
+        selectedDeliverables.push({
+          id: step.id,
+          title: 'AIGC promotional short video',
+          type: 'video',
+          format: 'aigc-video',
+        });
+        continue;
+      }
+      if (step.type === 'social-pack') {
+        selectedDeliverables.push({
+          id: step.id,
+          title: step.title,
+          type: step.type,
+          format: 'social-copy',
+        });
+        continue;
+      }
+    }
+    if (step.type === 'web-page' && !designStudioEnabled) {
+      unavailableSteps.push(step.id);
+      continue;
+    }
+    selectedDeliverables.push({ id: step.id, title: step.title, type: step.type });
+  }
+  return { selectedDeliverables, skippedSteps, unavailableSteps };
+}
+
+function buildEcommerceKitGuidance(options: {
+  hasActiveProductImages: boolean;
+  hasActiveDetailPoster: boolean;
+  hasActiveVideoStep: boolean;
+  hasActiveSocialStep: boolean;
+  aspect?: string;
+  boundRun: boolean;
+}): string {
+  const hasMediaDeliverable = options.hasActiveProductImages || options.hasActiveDetailPoster || options.hasActiveVideoStep;
+  const parts: string[] = hasMediaDeliverable
+    ? [
+        options.boundRun
+          ? 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and output_role="deliverable" (auto-presented in chat and auto-synced to Assets & board after turn—do not wait on manual library registration).'
+          : 'Save standalone deliverables under /workspace/projects/_outputs/assets/ with ASCII filenames and output_role="deliverable" (auto-presented in chat and auto-synced to Assets after turn—do not wait on manual library registration).',
+      ]
+    : [];
+  const aspectHint = options.aspect ? ` (${options.aspect})` : '';
+  if (options.hasActiveProductImages) {
+    if (options.hasActiveDetailPoster) {
+      parts.push(
+        `Posters/visuals: cohesive raster PNG/JPG set${aspectHint} (hero poster/main shot, selling-point callout poster, lifestyle visual, plus wide storefront PDP banner e.g. assets/pdp-banner.png) with legible fact-grounded copy.`,
+      );
+    } else if (options.hasActiveVideoStep && !options.hasActiveSocialStep) {
+      parts.push(
+        `Cover/anchor frame: 1 high-impact raster PNG/JPG key cover${aspectHint} anchored on the real product to pair with the promo video.`,
+      );
+    } else if (options.hasActiveSocialStep && !options.hasActiveVideoStep) {
+      parts.push(
+        `Social visual set: cohesive raster PNG/JPG carousel/poster set${aspectHint} with legible fact-grounded copy tailored for social feeds.`,
+      );
+    } else {
+      parts.push(
+        `Posters/visuals: cohesive raster PNG/JPG set${aspectHint} (hero poster/main shot, selling-point callout poster, lifestyle visual) with legible fact-grounded copy.`,
+      );
+    }
+  } else if (options.hasActiveDetailPoster) {
+    parts.push(
+      `Storefront PDP banner: raster PNG/JPG hero banner & selling-point poster${aspectHint} (e.g. assets/pdp-banner.png) with legible fact-grounded copy.`,
+    );
+  }
+  if (options.hasActiveVideoStep) {
+    parts.push(
+      `Promo video: standalone AIGC MP4 clip(s)${aspectHint} via multimodal video generation (image-to-video / text-to-video / native-audio) anchored on the real product photo or hero frame.`,
+    );
+  }
+  parts.push(
+    'Build an interactive HTML page (studio="design") or editable Motion project (studio="motion") only if the user explicitly asks for an interactive webpage or editable Motion timeline.',
+  );
+  return `E-commerce AIGC kit: ${parts.join(' ')}`;
+}
+
+function buildCompactEcommerceRule(options: {
+  hasActiveProductImages: boolean;
+  hasActiveDetailPoster: boolean;
+  hasActiveVideoStep: boolean;
+  hasActiveSocialStep: boolean;
+  aspect?: string;
+}): string | null {
+  const deliverables: string[] = [];
+  if (options.hasActiveProductImages && options.hasActiveDetailPoster) {
+    deliverables.push('standalone raster PNG/JPG promo posters/visuals + storefront PDP banner');
+  } else if (options.hasActiveProductImages) {
+    deliverables.push(
+      options.hasActiveVideoStep && !options.hasActiveSocialStep
+        ? '1 raster PNG/JPG cover/anchor frame'
+        : 'standalone raster PNG/JPG promo posters/visuals',
+    );
+  } else if (options.hasActiveDetailPoster) {
+    deliverables.push('a raster PNG/JPG storefront PDP banner');
+  }
+  if (options.hasActiveVideoStep) {
+    deliverables.push('AIGC MP4 promo video(s)');
+  }
+  if (!deliverables.length) return null;
+  const aspectHint = options.aspect ? ` (${options.aspect})` : '';
+  return `E-commerce AIGC kit: Deliver only ${deliverables.join(' and ')}${aspectHint} under /workspace/projects/_outputs/assets/ (output_role="deliverable"); only create HTML/Motion projects if explicitly asked.`;
+}
+
+/**
+ * Builds a compact L4 `<opendesign_workflow_context>` block for an unbound (template-only) workflow
+ * attachment when no saved ScenarioRun `runId` exists (e.g. cloud guest or fail-open quick launch).
+ */
+export function buildPilotWorkflowTemplateContext(input: {
+  scenario: ScenarioDefinition;
+  designStudioEnabled: boolean;
+  contextTags?: readonly SuperAgentContextTag[];
+}): string {
+  const { scenario, designStudioEnabled, contextTags } = input;
+  const isEcommerceMediaKit = scenario.id === 'black-friday';
+  const { selectedDeliverables, unavailableSteps } = mapScenarioDeliverables(scenario, designStudioEnabled);
+  const selectedOptions = extractWorkflowOptionHints(contextTags);
+  const hasActiveProductImages = isEcommerceMediaKit && selectedDeliverables.some(item => item.id === 'product-images');
+  const hasActiveDetailPoster = isEcommerceMediaKit && selectedDeliverables.some(item => item.id === 'detail-page');
+  const hasActiveVideoStep = selectedDeliverables.some(item => item.type === 'video');
+  const hasActiveSocialStep = selectedDeliverables.some(item => item.type === 'social-pack');
+
+  const guidance: string[] = [
+    "Match the user's language across all replies, ad copy, poster text, scripts, and captions.",
+    'Fact & URL redline: If the user supplies a product URL, inspect it with available web/browser tools; if it hits a login wall, CAPTCHA, or anti-bot block, stop concisely and ask for product photos or key info without fabricating prices, specs, sales, or reviews.',
+    ...(isEcommerceMediaKit
+      ? [
+          'Product refs: Save useful product photos from any product URL under hidden /workspace/projects/_outputs/.refs/ (excluded from deliverables) and pass their exact paths as reference_images.',
+          buildEcommerceKitGuidance({
+            hasActiveProductImages,
+            hasActiveDetailPoster,
+            hasActiveVideoStep,
+            hasActiveSocialStep,
+            boundRun: false,
+          }),
+        ]
+      : []),
+    ...(unavailableSteps.length > 0
+      ? ['Deliverable scope: Note honestly that steps in unavailableDeliverables are unavailable in this environment.']
+      : []),
+  ];
+
+  const payload: Record<string, unknown> = {
+    workflow: scenario.id,
+    title: scenario.title,
+    designStudioAvailable: designStudioEnabled,
+    ...(selectedOptions.length ? { selectedOptions } : {}),
+    deliverables: selectedDeliverables,
+    ...(unavailableSteps.length ? { unavailableDeliverables: unavailableSteps } : {}),
+    guidance,
+  };
+  let wrapped = wrapContext(payload, true);
+  if (fitsBudget(wrapped)) return wrapped;
+  wrapped = wrapContext(payload, false);
+  return wrapped;
+}
 
 /**
  * Builds a strictly bounded (<= WORKFLOW_CONTEXT_MAX_BYTES UTF-8) L4 `<opendesign_workflow_context>` block
@@ -165,8 +384,9 @@ export type PilotWorkflowContextInput = {
  * mounted pool photo paths, and flexible product-URL inspection guidance.
  */
 export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): string {
-  const { scenario, run, designStudioEnabled, poolAssetPaths } = input;
+  const { scenario, run, designStudioEnabled, poolAssetPaths, contextTags } = input;
   const effectiveLocale = (input.locale || run.locale || 'en').trim();
+  const isEcommerceMediaKit = scenario.id === 'black-friday';
 
   const brief: Record<string, string | string[]> = {};
   for (const [key, value] of Object.entries(run.brief ?? {})) {
@@ -178,23 +398,13 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
     }
   }
 
-  const deliverableSteps = scenario.steps.filter(step => step.type !== 'brief');
-  const skippedSteps: string[] = [];
-  const unavailableSteps: string[] = [];
-  const selectedDeliverables: Array<{ id: string; title: string; type: string }> = [];
+  const { selectedDeliverables, skippedSteps, unavailableSteps } = mapScenarioDeliverables(
+    scenario,
+    designStudioEnabled,
+    run,
+  );
 
-  for (const step of deliverableSteps) {
-    const state = run.steps[step.id];
-    if (state?.status === 'skipped') {
-      skippedSteps.push(step.id);
-      continue;
-    }
-    if (step.type === 'web-page' && !designStudioEnabled) {
-      unavailableSteps.push(step.id);
-      continue;
-    }
-    selectedDeliverables.push({ id: step.id, title: step.title, type: step.type });
-  }
+  let selectedOptions = extractWorkflowOptionHints(contextTags);
 
   type ExistingAssetEntry = { label?: string; kind: string; assetId: string; versionId: string; path?: string };
   let existingAssets: ExistingAssetEntry[] = prioritizeWorkflowPoolAssets(run.pool, 10)
@@ -211,21 +421,53 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
     });
 
   const hasUrl = typeof brief.pageUrl === 'string' && brief.pageUrl.trim().length > 0;
-  const localeRule = `Author all user-facing replies, ad copy, scripts, and page copy in ${effectiveLocale}, matching the user's language.`;
+  const hasActiveProductImages = isEcommerceMediaKit && selectedDeliverables.some(item => item.id === 'product-images');
+  const hasActiveDetailPoster = isEcommerceMediaKit && selectedDeliverables.some(item => item.id === 'detail-page');
+  const hasActiveVideoStep = selectedDeliverables.some(item => item.type === 'video');
+  const hasActiveSocialStep = selectedDeliverables.some(item => item.type === 'social-pack');
+  const missingCoreBrief = !brief.productName || !brief.brandName || !brief.productDescription;
+  const needsSummarySync = hasActiveSocialStep || missingCoreBrief;
+
+  const localeRule = `Author all user-facing replies, ad copy, poster text, scripts, and captions in ${effectiveLocale}, matching the user's language.`;
   const redlineRule = hasUrl
     ? 'Anti-bot & honesty redline: If brief.pageUrl hits a login wall, CAPTCHA, anti-bot block, or yields no verifiable product details, stop immediately without bypassing controls or fabricating prices, sales numbers, specs, or reviews, and concisely ask the user to upload product photos or paste key product info.'
     : 'Fact redline: Ground all deliverables strictly in supplied product facts and reference images; never fabricate prices, promotions, sales figures, specs, or buyer reviews.';
+
+  const urlRefRule = isEcommerceMediaKit
+    ? 'Product refs: Save useful product photos from brief.pageUrl under hidden /workspace/projects/_outputs/.refs/ (excluded from deliverables) and pass their exact paths as reference_images so generated posters and videos match the real product; skip any host-blocked image honestly.'
+    : 'Product photo reference: Import useful product photos into the workspace asset library via public-URL asset import so downstream stills and video preserve the real product appearance; skip any host-blocked image and note it honestly.';
+
+  const ecommerceDeliverableRules: string[] = isEcommerceMediaKit
+    ? [
+        buildEcommerceKitGuidance({
+          hasActiveProductImages,
+          hasActiveDetailPoster,
+          hasActiveVideoStep,
+          hasActiveSocialStep,
+          aspect: typeof brief.aspect === 'string' ? brief.aspect : undefined,
+          boundRun: true,
+        }),
+      ]
+    : [];
+
+  const summaryRule = `Silent board sync (auto-hidden from chat): Append one fenced \`\`\`${WORKFLOW_SUMMARY_FENCE} JSON block at the very end with no heading or intro line: {"brief":{"productName":...,"brandName":...,"productDescription":...,"idea":...,"salePrice":...,"originalPrice":...}${hasActiveSocialStep ? ',"socialPosts":[{"platform":"x"|"instagram"|"tiktok"|"douyin"|"xiaohongshu"|"linkedin","title":...,"text":...,"hashtags":[...]}]' : ''}}.`;
+
+  const scopeRule = unavailableSteps.length > 0
+    ? 'Deliverable scope: Produce only the steps listed in deliverables and skip everything in skipped. Note honestly that steps in unavailableDeliverables are unavailable in this environment.'
+    : 'Deliverable scope: Produce only the steps listed in deliverables and skip everything in skipped.';
+
   const guidanceLines: string[] = [
     localeRule,
     ...(hasUrl
       ? [
-          'Product URL guidance: Use your available web/browser capabilities to inspect brief.pageUrl before generating deliverables, exercising judgment on which product facts matter most for the requested campaign (flexible guidance, not a rigid checklist). Helpful facts for promo videos and full ad kits typically include 3-5 multi-angle/detail/usage product photos, product title/brand/key specs, overview and core selling points, target audience and usage scenarios, actual listed price/offers if present, and sales volume or 2-3 real buyer review highlights. Ignore unrelated recommended items.',
-          'Product photo reference: Import useful product photos into the workspace asset library via public-URL asset import so downstream stills and video preserve the real product appearance; skip any host-blocked image and note it honestly.',
+          'Product URL guidance: Use your available web/browser capabilities to inspect brief.pageUrl before generating deliverables, exercising judgment on which product facts matter most for the requested campaign (flexible guidance, not a rigid checklist). Helpful facts for promo videos and e-commerce visual kits typically include 3-5 multi-angle/detail/usage product photos, product title/brand/key specs, overview and core selling points, target audience and usage scenarios, actual listed price/offers if present, and sales volume or 2-3 real buyer review highlights. Ignore unrelated recommended items.',
+          urlRefRule,
           redlineRule,
         ]
       : [redlineRule]),
-    'Deliverable scope: Produce only the steps listed in deliverables and skip everything in skipped. If unavailableDeliverables is non-empty, note honestly that those deliverables are unavailable in this environment.',
-    `Optional sync summary: End your final reply with one fenced \`\`\`${WORKFLOW_SUMMARY_FENCE} JSON block containing verified brief fields (productName, brandName, productDescription, idea, salePrice, originalPrice) and optional socialPosts ({ platform: "x"|"instagram"|"tiktok"|"douyin"|"xiaohongshu"|"linkedin", title?, text, hashtags? }) so they sync automatically to the board.`,
+    ...ecommerceDeliverableRules,
+    scopeRule,
+    ...(needsSummarySync ? [summaryRule] : []),
   ];
 
   const payload: Record<string, unknown> = {
@@ -234,6 +476,7 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
     runId: run.id,
     locale: effectiveLocale,
     designStudioAvailable: designStudioEnabled,
+    ...(selectedOptions.length ? { selectedOptions } : {}),
     brief,
     deliverables: selectedDeliverables,
     ...(skippedSteps.length ? { skipped: skippedSteps } : {}),
@@ -259,7 +502,7 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
   wrapped = wrapContext(payload, false);
   if (fitsBudget(wrapped)) return wrapped;
 
-  // Stage 3: tighten brief values further, strip asset labels, keep at most 3 assets, tighten guidance.
+  // Stage 3: tighten brief values further, strip asset labels, keep at most 3 assets (never clip sandbox paths), tighten guidance.
   compactBrief = shrinkBrief(compactBrief, 240, 64, 3, 40);
   payload.brief = compactBrief;
   if (existingAssets.length) {
@@ -267,22 +510,45 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
       kind,
       assetId,
       versionId,
-      ...(path ? { path: clipText(path, 120) } : {}),
+      ...(path ? { path } : {}),
     }));
     payload.existingAssets = existingAssets;
   }
-  payload.guidance = hasUrl
-    ? [
-        localeRule,
-        'Inspect brief.pageUrl with your web/browser tools as needed (photos, title/specs, selling points, audience/scenarios, listed price/offers, sales/reviews); import useful photos via public-URL import.',
-        redlineRule,
-        `Optional \`\`\`${WORKFLOW_SUMMARY_FENCE} JSON block with verified brief and socialPosts.`,
-      ]
-    : [localeRule, redlineRule, `Optional \`\`\`${WORKFLOW_SUMMARY_FENCE} JSON block with verified brief and socialPosts.`];
+  const compactEcommerceRule = isEcommerceMediaKit
+    ? buildCompactEcommerceRule({
+        hasActiveProductImages,
+        hasActiveDetailPoster,
+        hasActiveVideoStep,
+        hasActiveSocialStep,
+        aspect: typeof brief.aspect === 'string' ? brief.aspect : undefined,
+      })
+    : null;
+  const compactSummaryRule = needsSummarySync
+    ? `Silent \`\`\`${WORKFLOW_SUMMARY_FENCE} JSON at end (no intro, auto-hidden) with brief${hasActiveSocialStep ? ' and socialPosts' : ''}.`
+    : null;
+  payload.guidance = [
+    localeRule,
+    ...(hasUrl
+      ? [
+          isEcommerceMediaKit
+            ? 'Inspect brief.pageUrl with web/browser tools as needed (photos, title/specs, selling points, audience/scenarios, listed price/offers, sales/reviews); save ref photos under /workspace/projects/_outputs/.refs/ for reference_images.'
+            : 'Inspect brief.pageUrl with your web/browser tools as needed (photos, title/specs, selling points, audience/scenarios, listed price/offers, sales/reviews); import useful photos via public-URL import.',
+        ]
+      : []),
+    redlineRule,
+    ...(compactEcommerceRule ? [compactEcommerceRule] : []),
+    ...(compactSummaryRule ? [compactSummaryRule] : []),
+  ];
   wrapped = wrapContext(payload, false);
   if (fitsBudget(wrapped)) return wrapped;
 
-  // Stage 4: iteratively drop non-priority brief keys, then remaining brief keys / assets / optional guidance.
+  // Stage 4: iteratively drop non-priority brief keys, selectedOptions, then remaining brief keys / assets.
+  if (selectedOptions.length) {
+    selectedOptions = [];
+    delete payload.selectedOptions;
+    wrapped = wrapContext(payload, false);
+    if (fitsBudget(wrapped)) return wrapped;
+  }
   const dropOrder = [
     ...Object.keys(compactBrief).filter(key => !PRIORITY_BRIEF_KEYS.has(key)),
     ...Object.keys(compactBrief).filter(key => PRIORITY_BRIEF_KEYS.has(key) && key !== 'pageUrl' && key !== 'productName'),
@@ -309,14 +575,14 @@ export function buildPilotWorkflowContext(input: PilotWorkflowContextInput): str
     locale: effectiveLocale,
     designStudioAvailable: designStudioEnabled,
     ...(Object.keys(minimalBrief).length ? { brief: minimalBrief } : {}),
-    deliverables: selectedDeliverables.map(({ id, type }) => ({ id, type })),
-    guidance: [localeRule, redlineRule],
+    deliverables: selectedDeliverables.map(({ id, type, format }) => ({ id, type, ...(format ? { format } : {}) })),
+    guidance: [localeRule, ...(compactEcommerceRule ? [compactEcommerceRule] : []), redlineRule],
   };
   wrapped = wrapContext(minimalPayload, false);
   if (fitsBudget(wrapped)) return wrapped;
 
   delete minimalPayload.brief;
-  minimalPayload.guidance = [localeRule];
+  minimalPayload.guidance = compactEcommerceRule ? [localeRule, compactEcommerceRule] : [localeRule];
   return wrapContext(minimalPayload, false);
 }
 
@@ -332,9 +598,10 @@ function normalizeSocialPlatform(raw: unknown): SocialPlatformId {
   if (typeof raw !== 'string') return 'instagram';
   const lowered = raw.trim().toLowerCase().replace(/[\s_]+/g, '');
   if (VALID_PLATFORM_IDS.has(lowered as SocialPlatformId)) return lowered as SocialPlatformId;
-  if (lowered === 'twitter' || lowered === 'x/twitter') return 'x';
-  if (lowered === 'ig' || lowered === 'reels' || lowered === 'instagramreels') return 'instagram';
-  if (lowered === 'red' || lowered === 'rednote' || lowered === 'xhs') return 'xiaohongshu';
+  if (lowered === 'twitter' || lowered === 'x/twitter' || lowered === 'weibo') return 'x';
+  if (lowered === 'ig' || lowered === 'reels' || lowered === 'instagramreels' || lowered === 'facebook' || lowered === 'fb' || lowered === 'meta') return 'instagram';
+  if (lowered === 'red' || lowered === 'rednote' || lowered === 'xhs' || lowered === 'wechat' || lowered === 'weixin') return 'xiaohongshu';
+  if (lowered === 'kuaishou' || lowered === 'bilibili') return 'douyin';
   if (lowered === 'shorts' || lowered === 'youtube' || lowered === 'youtubeshorts') return 'tiktok';
   return 'instagram';
 }
@@ -347,13 +614,7 @@ export function parseWorkflowSummaryBlock(
   assistantText: string,
   scenario: ScenarioDefinition,
 ): ParsedWorkflowSummary | null {
-  if (!assistantText || !assistantText.includes(WORKFLOW_SUMMARY_FENCE)) return null;
-  const fenceRe = /```opendesign-workflow-summary\s*([\s\S]*?)```/gi;
-  let match: RegExpExecArray | null;
-  let lastBody: string | null = null;
-  while ((match = fenceRe.exec(assistantText)) !== null) {
-    if (match[1]?.trim()) lastBody = match[1].trim();
-  }
+  const lastBody = extractLastWorkflowSummaryBody(assistantText);
   if (!lastBody) return null;
 
   let parsed: unknown;
@@ -372,9 +633,19 @@ export function parseWorkflowSummaryBlock(
   const obj = parsed as Record<string, unknown>;
 
   const fieldsById = new Map(scenario.briefFields.map(field => [field.id, field]));
-  const rawBrief = obj.brief && typeof obj.brief === 'object' && !Array.isArray(obj.brief)
+  const nestedBrief = obj.brief && typeof obj.brief === 'object' && !Array.isArray(obj.brief)
     ? (obj.brief as Record<string, unknown>)
     : undefined;
+  // Tolerate both nested `{ brief: { productName, ... } }` and flat top-level `{ productName, ... }`.
+  const mergedBriefCandidates: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === 'brief' || key === 'socialPosts' || key === 'posts') continue;
+    if (fieldsById.has(key)) mergedBriefCandidates[key] = value;
+  }
+  if (nestedBrief) {
+    Object.assign(mergedBriefCandidates, nestedBrief);
+  }
+  const rawBrief = Object.keys(mergedBriefCandidates).length > 0 ? mergedBriefCandidates : undefined;
   let brief: Record<string, string | string[]> | undefined;
 
   if (rawBrief) {

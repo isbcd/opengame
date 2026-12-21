@@ -9,7 +9,6 @@ import { subscribeAccountChanged } from '../../gameHostBoundary/account';
 import { gameResourceUrl } from '../../gameHostBoundary/api';
 import { readStorage, storageLifetime, subscribeStorage, writeStorage, type Area } from '../../gameHostBoundary/storage';
 import type { GameCard, GameCustomization, GameRemixSpec, HeroAiSubject, HeroAiView } from '../../../../shared/game-contract';
-import { bundledGames } from './gameCatalog';
 import { hasUnsavedRemixChanges, reconcileRemixReopen, remixEditRevision, remixScope, resetRemixSaveQueues } from './remixSaveQueue';
 export { remixSaveAttempt, getCopySyncedVersion, useCopySyncedVersion, persistAgentHero, persistGameCopy, flushPendingRemixSaves, hasPendingRemixSaves, remixEditRevision, resolveRemixOutputRevision } from './remixSaveQueue';
 
@@ -117,14 +116,6 @@ export function readRemixSpec(card: Pick<GameCard, 'id' | 'orientation' | 'remix
     } } : {}),
     ...(themeParts.length ? { themeAi: { enabled: true, parts: themeParts } } : {}),
   };
-}
-
-const templates = new Map<string, GameSkinTemplate | null>();
-/** The looks and numbers a built-in template declares, or null when it declares none. */
-export function remixTemplateFor(gameId: string | null | undefined): GameSkinTemplate | null {
-  if (!gameId) return null;
-  if (!templates.has(gameId)) templates.set(gameId, readRemixSpec(bundledGames.find(game => game.id === gameId)));
-  return templates.get(gameId) ?? null;
 }
 
 export function defaultSelection(template: GameSkinTemplate): GameSkinSelection {

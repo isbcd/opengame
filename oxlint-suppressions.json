@@ -1410,7 +1410,7 @@
   },
   "gateway/super-agent-codex.ts": {
     "no-useless-escape": {
-      "count": 10
+      "count": 1
     },
     "od/no-process-env": {
       "count": 2
@@ -1419,7 +1419,7 @@
       "count": 4
     },
     "od/no-swallowed-catch": {
-      "count": 9
+      "count": 8
     }
   },
   "gateway/super-agent-resources.ts": {
@@ -4291,7 +4291,7 @@
       "count": 5
     },
     "od/no-swallowed-catch": {
-      "count": 25
+      "count": 24
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 1
@@ -4799,9 +4799,6 @@
     }
   },
   "src/services/shelf-asset-store.ts": {
-    "od/no-product-token": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
       "count": 2
     }
