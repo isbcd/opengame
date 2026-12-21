@@ -37,6 +37,7 @@ const AUTOMATED_AGENT_RE = /bot|crawler|spider|crawling|headless|lighthouse/i;
 
 let initialResolutionHandled = false;
 let inflight: Promise<boolean> | null = null;
+let interrupted = false;
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -194,7 +195,7 @@ async function startSilentSignInPageFallback(): Promise<void> {
   }
   if (navigator.onLine === false) return;
   const start = () => {
-    if (isOdSilentSignInOptedOut()) return;
+    if (interrupted || isOdSilentSignInOptedOut()) return;
     const lease = readStorage(handoffLeaseKey);
     const remaining = Number(lease?.split(':')[0]) - Date.now();
     if (lease && remaining > 0 && remaining <= handoffLeaseMs) return watchHandoff(lease, remaining);
@@ -242,26 +243,36 @@ function navigateToHandoff(passthrough: boolean): void {
   odSilentSignInPage.navigate(apiPath(`${OD_LEGACY_HANDOFF_START_PATH}?${params}`, base));
 }
 
-/**
- * Called when the account summary reports a signed-out visitor. On the first resolution of an eligible page
- * load it starts the background sync and returns a promise that settles when the caller should read the
- * account again. Returns null when Studio should publish the signed-out state right away.
- */
-export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
-  if (inflight) {
-    if (initialResolutionHandled) return inflight;
-    // A login arrived during an older guest probe. Share one fresh attempt across waiting readers.
-    return inflight.then(ok => ok || (startOdSilentSignInIfEligible() ?? false));
+function canProbe(): boolean {
+  return isEligibleEnvironment() && !isOdSilentSignInOptedOut()
+    && !(isEmbeddedAuthEnabled() && isEntitlementModalOpen());
+}
+
+/** Keep the original promise identity through the retry so every account reader invalidates the same cache entry. */
+async function probeWithLoginRetry(): Promise<boolean> {
+  let returning = finishHandoff(false);
+  let authenticated = await odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS);
+  if (!initialResolutionHandled && !authenticated && !interrupted) {
+    // A confirmed login re-armed the page while the guest frame was loading. Consume it once.
+    initialResolutionHandled = true;
+    if (!canProbe()) return false;
+    returning = false;
+    authenticated = await odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS);
   }
+  if (interrupted || isOdSilentSignInOptedOut()) return false;
+  if (!authenticated && !returning) await startSilentSignInPageFallback();
+  return authenticated;
+}
+
+/** Start one sync on the initial guest resolution or after a confirmed login. */
+export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
+  if (inflight) return inflight;
   if (initialResolutionHandled) return null;
   initialResolutionHandled = true;
-  if (!isEligibleEnvironment() || isOdSilentSignInOptedOut() || (isEmbeddedAuthEnabled() && isEntitlementModalOpen())) return null;
-  const returning = finishHandoff(false);
-  inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).then(async authenticated => {
-    // Recheck: another tab may have signed out while the frame ran.
-    if (initialResolutionHandled && !authenticated && !returning && !isOdSilentSignInOptedOut()) await startSilentSignInPageFallback();
-    return authenticated;
-  }).finally(() => {
+  if (!canProbe()) return null;
+  interrupted = false;
+  inflight = probeWithLoginRetry().finally(() => {
+    initialResolutionHandled = true;
     inflight = null;
     notify();
   });
@@ -300,7 +311,10 @@ let loginNoticeRevision = 0;
 export function subscribeSilentSignInChanges(onChange: Parameters<typeof subscribeMergedSessionChanges>[0]): () => void {
   return subscribeMergedSessionChanges(async (state, source) => {
     const revision = ++loginNoticeRevision;
-    if (state !== 'signed_out') {
+    if (state === 'signed_out') {
+      initialResolutionHandled = true;
+      interrupted = true;
+    } else {
       const login = source === 'od-session' || await hasMergedAmrSession();
       if (revision !== loginNoticeRevision) return;
       if (login) retryOdSilentSignInAfterLogin();
@@ -312,6 +326,7 @@ export function subscribeSilentSignInChanges(onChange: Parameters<typeof subscri
 /** Let the next guest summary retry once without releasing a navigation owned by another tab. */
 export function retryOdSilentSignInAfterLogin(): void {
   if (motionLaneEnabled() && readStorage(LOGOUT_PENDING) !== null) return;
+  interrupted = false;
   initialResolutionHandled = false;
   clearHandoffCooldown();
   writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, null);
@@ -350,6 +365,7 @@ export function finishLaneLogout(pending: string | null): void {
 /** Sign-out must not immediately sign the user back in. */
 export function optOutOfOdSilentSignIn(): void {
   loginNoticeRevision++;
+  interrupted = true;
   if (typeof window === 'undefined') return;
   writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, '1');
 }
@@ -372,6 +388,7 @@ export function useOdSilentSignInPending(): boolean {
 /** Test hook: restore module state between isolated tests. */
 export function resetOdSilentSignInForTest(): void {
   initialResolutionHandled = false;
+  interrupted = false;
   inflight = null;
   listeners.clear();
 }

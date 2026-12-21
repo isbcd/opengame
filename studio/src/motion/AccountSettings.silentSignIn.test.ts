@@ -13,7 +13,7 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
 
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
-import { isOdSilentSignInPending, odSilentSignInFrame, optOutOfOdSilentSignIn, resetOdSilentSignInForTest } from './odSilentSignIn';
+import { isOdSilentSignInPending, odSilentSignInFrame, optOutOfOdSilentSignIn, resetOdSilentSignInForTest, retryOdSilentSignInAfterLogin, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { setPrivateSwrIdentity } from './swrCache';
 import { resetAgentRuntimesCacheForTest, useAgentRuntimes } from './useAgentRuntimes';
 
@@ -139,6 +139,55 @@ it('publishes silent sign-in across multiple mounted useAccountSummary hooks wit
     container.remove();
     resetAccountSummaryCacheForTest();
     resetAgentRuntimesCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it.each([false, true])('coalesces login readers when the old guest probe resolves to %s', async oldSuccess => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  setCachedCloudDisklessMode(true);
+  setPrivateSwrIdentity(null);
+  let finishGuest!: (value: boolean) => void;
+  const guest = new Promise<boolean>(resolve => { finishGuest = resolve; });
+  let finishRetry!: (value: boolean) => void;
+  const retry = new Promise<boolean>(resolve => { finishRetry = resolve; });
+  odSilentSignInFrame.run = vi.fn().mockReturnValueOnce(guest).mockReturnValueOnce(retry);
+  startOdSilentSignInIfEligible();
+  retryOdSilentSignInAfterLogin();
+  let authenticated = false;
+  let freshReads = 0;
+  hooks.request.mockImplementation(async () => {
+    if (!authenticated) throw unauthorized();
+    freshReads++;
+    return signedInSummary;
+  });
+  const states: Array<string | undefined> = [];
+  const Consumer = ({ index }: { index: number }) => {
+    states[index] = useAccountSummary().account?.state;
+    return null;
+  };
+  const root = createRoot(document.createElement('div'));
+  const render = (count: number) => act(async () => {
+    root.render(createElement(Fragment, null, ...Array.from({ length: count }, (_, index) =>
+      createElement(Consumer, { index, key: index }))));
+  });
+  try {
+    await render(3);
+    expect(hooks.request).toHaveBeenCalledTimes(1);
+    authenticated = oldSuccess;
+    await act(async () => { finishGuest(oldSuccess); });
+    if (!oldSuccess) {
+      await render(4);
+      authenticated = true;
+      await act(async () => { finishRetry(true); });
+    }
+    expect(freshReads).toBe(1);
+    expect(states).toEqual(Array(oldSuccess ? 3 : 4).fill('signed-in'));
+    expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(oldSuccess ? 1 : 2);
+    expect(isOdSilentSignInPending()).toBe(false);
+  } finally {
+    act(() => root.unmount());
     setPrivateSwrIdentity(null);
     setCachedCloudDisklessMode(null);
   }

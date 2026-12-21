@@ -106,6 +106,11 @@ it('keeps a guest cooldown on an unconfirmed change and retries handoff only aft
     await visit();
     await visit();
     expect(navigate).toHaveBeenCalledTimes(1);
+    auth.postMessage({ type: 'signed_out', confirmedAtMs: 124 });
+    await settle();
+    expect(resolve).not.toHaveBeenCalled();
+    await visit();
+    expect(navigate).toHaveBeenCalledTimes(1);
     auth.postMessage('changed');
     await settle();
     expect(startOdSilentSignInIfEligible()).toBeNull();

@@ -234,11 +234,44 @@ describe('merged host page fallback', () => {
       const first = startOdSilentSignInIfEligible();
       retryOdSilentSignInAfterLogin();
       const readers = [startOdSilentSignInIfEligible(), startOdSilentSignInIfEligible()];
+      for (const reader of readers) expect(reader).toBe(first);
       finish(false);
       await Promise.all([first, ...readers]);
       expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(2);
       expect(navigations).toHaveLength(1);
       expect(startOdSilentSignInIfEligible()).toBeNull();
+    });
+
+    it('discards a late retry result on logout and releases the shared promise', async () => {
+      let finish!: (value: boolean) => void;
+      const retry = new Promise<boolean>(resolve => { finish = resolve; });
+      odSilentSignInFrame.run = vi.fn().mockResolvedValueOnce(false).mockReturnValueOnce(retry);
+      const first = startOdSilentSignInIfEligible();
+      retryOdSilentSignInAfterLogin();
+      await Promise.resolve();
+      expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(2);
+      expect(startOdSilentSignInIfEligible()).toBe(first);
+      optOutOfOdSilentSignIn();
+      finish(true);
+      expect(await first).toBe(false);
+      expect(isOdSilentSignInOptedOut()).toBe(true);
+      expect(isOdSilentSignInPending()).toBe(false);
+      expect(startOdSilentSignInIfEligible()).toBeNull();
+      expect(navigations).toHaveLength(0);
+    });
+
+    it('releases a rejected retry and accepts a later confirmed login', async () => {
+      odSilentSignInFrame.run = vi.fn().mockResolvedValueOnce(false)
+        .mockRejectedValueOnce(new Error('frame unavailable')).mockResolvedValueOnce(true);
+      const first = startOdSilentSignInIfEligible();
+      retryOdSilentSignInAfterLogin();
+      expect(startOdSilentSignInIfEligible()).toBe(first);
+      await expect(first).rejects.toThrow('frame unavailable');
+      expect(isOdSilentSignInPending()).toBe(false);
+      expect(startOdSilentSignInIfEligible()).toBeNull();
+      retryOdSilentSignInAfterLogin();
+      expect(await startOdSilentSignInIfEligible()).toBe(true);
+      expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(3);
     });
 
     it('retries a cooled destination once after login and cools it again on login_required', async () => {
