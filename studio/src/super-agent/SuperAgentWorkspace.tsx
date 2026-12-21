@@ -55,7 +55,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { RouteSurfaceFallback } from '../motion/RouteSurfaceFallback';
 import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
-import { bundledGames, communityGames, gameApi, gameRemixIntent, gameTrialPath, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalog';
+import { communityGames, gameApi, gameRemixIntent, gameTrialPath, loadBundledGames, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalogRuntime';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
 import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -79,11 +79,8 @@ import { notifyAgentsChanged, useLocalAgents } from '../motion/useLocalAgents';
 import { resolveFableAgentSelection, type FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { loadLastCloudModel, saveLastCloudModel, savedPermissionMode, savePermissionMode, useFollowUpBehavior } from '../utils/superAgentPreferences';
-import {
-  upsertChatSummary,
-  useBackgroundTasksPolling,
-  useOptionalAgentTasks,
-} from './AgentTasksContext';
+import { useBackgroundTasksPolling, useOptionalAgentTasks } from './AgentTasksContext';
+import { upsertChatSummary } from './chatSummaryHelpers';
 import { ConversationSidebar } from './ConversationSidebar';
 import {
   bindGamePublishChatIfUnbound,
@@ -1401,7 +1398,7 @@ export function SuperAgentWorkspace({
     seedCachedSuperAgentChat(next);
     setActiveChat(next);
     if (upsertGlobalConversation) {
-      upsertGlobalConversation(next);
+      upsertGlobalConversation(next, summarizeSuperAgentChat(next));
     } else {
       setConversations(prev => upsertChatSummary(prev, next));
     }
@@ -1804,7 +1801,7 @@ export function SuperAgentWorkspace({
       ...(init?.turn ? { turn: init.turn } : {}),
     });
     if (routedChatIdRef.current !== routeAtRequest || composerScopeRef.current.key !== scopeKeyAtRequest) {
-      if (upsertGlobalConversation) upsertGlobalConversation(conversation);
+      if (upsertGlobalConversation) upsertGlobalConversation(conversation, summarizeSuperAgentChat(conversation));
       else setConversations(prev => upsertChatSummary(prev, conversation));
       return conversation;
     }
@@ -2059,7 +2056,7 @@ export function SuperAgentWorkspace({
           const confirmedModel = result.conversation.model || next.model;
           setSelection(previous => (previous.model === confirmedModel ? previous : { ...previous, model: confirmedModel }));
         } else if (upsertGlobalConversation) {
-          upsertGlobalConversation(result.conversation);
+          upsertGlobalConversation(result.conversation, summarizeSuperAgentChat(result.conversation));
         } else {
           setConversations(prev => upsertChatSummary(prev, result.conversation));
         }
@@ -3337,12 +3334,12 @@ export function SuperAgentWorkspace({
     if (isMultiplayerGameArtifact(artifact) || remixingTrial.current) return;
     const gameId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length).split('@')[0] : '');
     if (gameId && isExternalEmbedRemixBlocked(gameId)) return;
-    let game: GameCard | null =
-      previewGame
-      ?? (gameId ? playedGamesRef.current.get(gameId) ?? null : null)
-      ?? (gameId ? getExternalPlayableGameById(gameId) : null)
-      ?? communityGames.find(item => item.id === gameId)
-      ?? (!publicationId && !getCachedCloudDisklessMode() ? bundledGames.find(item => item.id === gameId) : null) ?? null;
+    let game: GameCard | null = previewGame
+      ?? (gameId ? playedGamesRef.current.get(gameId) ?? getExternalPlayableGameById(gameId) ?? null : null)
+      ?? communityGames.find(item => item.id === gameId) ?? null;
+    if (!publicationId && !game && gameId && !getCachedCloudDisklessMode()) {
+      game = (await loadBundledGames().catch(() => { /* fail-open: fall through to API lookup */ return [] as GameCard[]; })).find(item => item.id === gameId) ?? null;
+    }
 
     if (!publicationId && !game && gameId) {
       try {

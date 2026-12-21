@@ -47,7 +47,7 @@ import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/cont
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import type { DesignTabId } from '../design/scenes/DesignSceneTabs';
 import type { ScenarioId } from '../../../shared/scenarios';
-import { communityGames, coverUrl, genreLabels } from './game/gameCatalog';
+import { communityGames, coverUrl, genreLabels } from './game/gameCatalogRuntime';
 import { localizedGameTitle } from './game/gameSuperAgent';
 import { SiteFooter } from './SiteFooter';
 import '../../../packages/design-system/studio/discovery.css';

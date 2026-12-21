@@ -47,11 +47,9 @@ export function composeBrief({ prompt, genre, style, setting, multiplayer }: Gam
   return [parts.join(', '), prompt.trim()].filter(Boolean).join('. ');
 }
 
-// Bundled templates live in `./gameBundledCatalog` and are re-exported from `./gameCatalog`
-// so callers that only use `gameApi` / `coverUrl` / labels can import `./gameCatalogRuntime`
-// without pulling all ~375 bundled `game.json` manifests.
-
-
+// Bundled templates live in `./gameBundledCatalog` and are loaded on demand by offline fallbacks.
+export const loadBundledGames = (): Promise<GameCard[]> =>
+  import('./gameBundledCatalog').then(module => module.bundledGames);
 // Original browser games shared publicly by their creators. They open on the creator's page and are not
 // copied into OpenMotion; covers are frames from the creators' own posts, credited on each card.
 const communityCovers = import.meta.glob('./community/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;

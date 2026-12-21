@@ -8,8 +8,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildRemixCustomization, hydrateGameCopyFromServer, persistAgentHero, persistGameCopy, remixSaveAttempt, resolveRemixOutputRevision,
   aiThemesFor, allParams, baseSkinId, changedParams, defaultSelection, gamePlayFileUrl, getRemixState, heroPreviewUrl, isOriginalSelection, lookFor, playQuery, readRemixSpec,
-  finishAgentEdit, recordGameCopy, remixTemplateFor, resetGameSkinsForTest, saveAiTheme, setAiThemeThumb, setPendingMakeMine, setSkinSelection, startAgentEdit, updateGameCopy, type AiTheme,
+  finishAgentEdit, recordGameCopy, resetGameSkinsForTest, saveAiTheme, setAiThemeThumb, setPendingMakeMine, setSkinSelection, startAgentEdit, updateGameCopy, type AiTheme,
 } from './gameSkins';
+import { remixTemplateFor } from './gameSkinTemplates';
 
 const card = {
   id: 'demo', orientation: 'landscape' as const,

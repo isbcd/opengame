@@ -16,7 +16,7 @@ import {
   useExternalCoverOriginHealth,
   warmExternalGameOrigins,
 } from './externalPlayableGames';
-import { coverUrl, formatPlays, genreCovers, genreLabels, settingCovers } from './gameCatalog';
+import { coverUrl, formatPlays, genreCovers, genreLabels, settingCovers } from './gameCatalogRuntime';
 import { gameTimestamp } from './gameCatalogValidation';
 import {
   buildGameLeaderboards,

@@ -1410,7 +1410,7 @@
   },
   "gateway/super-agent-codex.ts": {
     "no-useless-escape": {
-      "count": 10
+      "count": 1
     },
     "od/no-process-env": {
       "count": 2
@@ -1419,7 +1419,7 @@
       "count": 4
     },
     "od/no-swallowed-catch": {
-      "count": 9
+      "count": 8
     }
   },
   "gateway/super-agent-resources.ts": {
