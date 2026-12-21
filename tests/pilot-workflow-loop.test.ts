@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { preparePilotAttachments } from '../gateway/cloud/pilot/attachments.ts';
-import { buildPilotInstructions, PILOT_INSTRUCTIONS_MAX_BYTES } from '../gateway/cloud/pilot/instructions.ts';
+import { buildPilotInstructions, PILOT_INSTRUCTIONS_MAX_BYTES, PILOT_INSTRUCTIONS_VERSION } from '../gateway/cloud/pilot/instructions.ts';
 import {
   buildPilotWorkflowContext,
   extractBoundWorkflowAttachment,
@@ -10,6 +10,11 @@ import {
   WORKFLOW_CONTEXT_TAG,
   WORKFLOW_SUMMARY_FENCE,
 } from '../gateway/cloud/pilot/workflow-context.ts';
+import {
+  stripStreamingWorkflowSummaryFence,
+  stripWorkflowSummaryFence,
+} from '../shared/workflow-summary.ts';
+import { buildScenarioRunProgress, scenarioDeliveryIssues } from '../shared/scenario-delivery.ts';
 import {
   indexAndWriteBackPilotTurnOutputs,
   setScenarioAccess,
@@ -171,9 +176,27 @@ test('preparePilotAttachments resolves bound workflow, stages pool photos to san
   assert.match(handed.text, new RegExp(`<${WORKFLOW_CONTEXT_TAG}>`));
   assert.match(handed.text, /Author all user-facing replies.*in zh-CN/);
   assert.match(handed.text, /https:\/\/shop\.example\.com\/p\/serum/);
-  assert.match(handed.text, /unavailableDeliverables.*detail-page/s);
+  // On black-friday e-commerce kits, `detail-page` delivers an AIGC poster/banner visual and does not require Design Studio.
+  assert.match(handed.text, /"id":\s*"detail-page"[\s\S]*"format":\s*"aigc-poster-banner"/);
+  assert.doesNotMatch(handed.text, /unavailableDeliverables/);
   assert.match(handed.text, /skipped.*sales-film/s);
   assert.ok(Buffer.byteLength(handed.text, 'utf8') <= WORKFLOW_CONTEXT_MAX_BYTES);
+
+  // Non-ecommerce workflows (such as design-full-chain / Launch X) still report HTML web-page steps as unavailable when Design Studio is off.
+  const launchScenario = findScenario('design-full-chain')!;
+  const { run: launchRun } = await runs.create({
+    scenarioId: 'design-full-chain',
+    requestId: 'create-launch-run',
+    locale: 'en',
+    brief: { productName: 'Pulse', idea: 'Launch website' },
+  });
+  const launchCtx = buildPilotWorkflowContext({
+    scenario: launchScenario,
+    run: launchRun,
+    designStudioEnabled: false,
+    locale: 'en',
+  });
+  assert.match(launchCtx, /unavailableDeliverables.*landing-page/s);
 
   // Missing run rejects cleanly with 404 workflow_not_found.
   await assert.rejects(
@@ -606,6 +629,7 @@ test('writeBackPilotWorkflowTurn never marks deliverables complete on failed or 
 
 test('Cloud Pilot keeps 0 added L1/L2 bytes and 100% static Kernel v2 tool schemas across workflow runs', () => {
   const instructions = buildPilotInstructions();
+  assert.equal(PILOT_INSTRUCTIONS_VERSION, 39);
   assert.ok(Buffer.byteLength(instructions, 'utf8') <= PILOT_INSTRUCTIONS_MAX_BYTES);
   assert.equal(pilotTurnKernelTools.length, 11);
   assert.ok(!pilotTurnKernelTools.some(tool => tool.name.startsWith('openmotion_')));
@@ -1078,4 +1102,322 @@ test('writeBackPilotWorkflowTurn ignores unchanged pending receipts from earlier
     assert.equal((saved.pool[0].ref as { assetId: string }).assetId, NEW_TURN_IMG_ID);
     assert.equal(saved.steps['sales-film'].iterations.length, 0);
     assert.equal(saved.steps['product-images'].iterations.length, 1);
+  }));
+
+test('buildPilotWorkflowContext shapes Marketing Studio (black-friday) for AIGC posters & promo video, forwards PR 1347 contextTags, and omits sync block when unnecessary', async () => {
+  const scenario = findScenario('black-friday')!;
+  const records = memoryScenarioStore();
+  const runs = new ScenarioRuns('/tmp/pilot-workflow-ecom-strategy', undefined, undefined, records);
+  const { run } = await runs.create({
+    scenarioId: 'black-friday',
+    requestId: 'create-ecom-kit',
+    locale: 'zh-CN',
+    brief: {
+      pageUrl: 'https://item.example.com/down-duvet',
+      aspect: '9:16',
+      visualStyle: 'Quiet Luxury — Editorial lighting & clean grid',
+    },
+  });
+
+  const prepared = await preparePilotAttachments(
+    [{ kind: 'workflow', id: 'black-friday', runId: run.id, title: 'E-commerce Promo Kit' }],
+    {
+      upload: async () => null,
+      screenshot: async () => null,
+      hasGame: async () => false,
+      workflowRun: async () => ({ scenario, run, designStudioEnabled: true, locale: 'zh-CN' }),
+      copyToGame: async () => {},
+    },
+    {
+      contextTags: [
+        { kind: 'mode', label: 'Marketing Studio · All-channel kit', source: 'explicit' },
+        { kind: 'param', label: 'Style · Quiet Luxury', source: 'explicit' },
+      ],
+    },
+  );
+  assert.ok(prepared);
+  const handed = await prepared.handOver({ showImages: false });
+  assert.ok(Buffer.byteLength(handed.text, 'utf8') <= WORKFLOW_CONTEXT_MAX_BYTES);
+
+  const match = handed.text.match(new RegExp(`<${WORKFLOW_CONTEXT_TAG}>\\n([\\s\\S]*?)\\n</${WORKFLOW_CONTEXT_TAG}>`));
+  assert.ok(match);
+  const parsed = JSON.parse(match[1]) as {
+    selectedOptions?: string[];
+    deliverables: Array<{ id: string; type: string; format?: string }>;
+    guidance: string[];
+  };
+  assert.deepEqual(parsed.selectedOptions, ['Marketing Studio · All-channel kit', 'Style · Quiet Luxury']);
+  assert.deepEqual(
+    parsed.deliverables.map(item => ({ id: item.id, type: item.type, format: item.format })),
+    [
+      { id: 'product-images', type: 'image', format: 'aigc-image-set' },
+      { id: 'detail-page', type: 'image', format: 'aigc-poster-banner' },
+      { id: 'sales-film', type: 'video', format: 'aigc-video' },
+      { id: 'social', type: 'social-pack', format: 'social-copy' },
+    ],
+  );
+  const guidanceText = parsed.guidance.join('\n');
+  assert.match(guidanceText, /\/workspace\/projects\/_outputs\/assets\//);
+  assert.match(guidanceText, /output_role="deliverable"/);
+  assert.match(guidanceText, /\/workspace\/projects\/_outputs\/\.refs\//);
+  assert.match(guidanceText, /cohesive raster PNG\/JPG set \(9:16\).*pdp-banner\.png/);
+  assert.match(guidanceText, /only if the user explicitly asks for an interactive webpage or editable Motion timeline/i);
+  assert.match(guidanceText, /auto-hidden from chat/i);
+
+  // Storefront pack (`product-images` + `detail-page` active, `sales-film` & `social` skipped) preserves `aspect` hint.
+  run.brief.aspect = '1:1';
+  run.steps['sales-film'].status = 'skipped';
+  run.steps.social.status = 'skipped';
+  const storefrontCtx = buildPilotWorkflowContext({ scenario, run, designStudioEnabled: true, locale: 'zh-CN' });
+  assert.match(storefrontCtx, /cohesive raster PNG\/JPG set \(1:1\).*pdp-banner\.png/);
+  assert.doesNotMatch(storefrontCtx, /Promo video: standalone AIGC MP4/);
+
+  // When `product-images` is skipped and only `detail-page` is active, request only the storefront PDP banner/poster with aspect hint.
+  run.steps['product-images'].status = 'skipped';
+  const detailOnlyCtx = buildPilotWorkflowContext({ scenario, run, designStudioEnabled: true, locale: 'zh-CN' });
+  assert.match(detailOnlyCtx, /Storefront PDP banner: raster PNG\/JPG hero banner & selling-point poster \(1:1\)/);
+  assert.doesNotMatch(detailOnlyCtx, /hero poster\/main shot, selling-point callout poster, lifestyle visual/);
+
+  // Short-video pack (`detail-page` & `social` skipped) requests a single cover/anchor frame + promo video with aspect hint.
+  run.brief.aspect = '9:16';
+  run.steps['product-images'].status = 'todo';
+  run.steps['detail-page'].status = 'skipped';
+  run.steps['sales-film'].status = 'todo';
+  const shortVideoCtx = buildPilotWorkflowContext({ scenario, run, designStudioEnabled: true, locale: 'zh-CN' });
+  assert.match(shortVideoCtx, /Cover\/anchor frame: 1 high-impact raster PNG\/JPG key cover \(9:16\)/);
+  assert.match(shortVideoCtx, /Promo video: standalone AIGC MP4 clip\(s\) \(9:16\)/);
+
+  // Social-seeding pack (`detail-page` & `sales-film` skipped) requests social carousel/poster set with `3:4` aspect hint.
+  run.brief.aspect = '3:4';
+  run.steps['sales-film'].status = 'skipped';
+  run.steps.social.status = 'todo';
+  const socialSeedCtx = buildPilotWorkflowContext({ scenario, run, designStudioEnabled: true, locale: 'zh-CN' });
+  assert.match(socialSeedCtx, /Social visual set: cohesive raster PNG\/JPG carousel\/poster set \(3:4\)/);
+  assert.doesNotMatch(socialSeedCtx, /Promo video: standalone AIGC MP4/);
+
+  // When social is skipped and core brief fields are already supplied, omit the silent sync summary directive.
+  run.steps.social.status = 'skipped';
+  run.brief.productName = 'Snowman Goose Down Duvet';
+  run.brief.brandName = 'SNOWMAN';
+  run.brief.productDescription = '95% white goose down, 650g fill weight';
+  const noSummaryCtx = buildPilotWorkflowContext({ scenario, run, designStudioEnabled: true, locale: 'zh-CN' });
+  assert.doesNotMatch(noSummaryCtx, new RegExp(WORKFLOW_SUMMARY_FENCE));
+});
+
+test('parseWorkflowSummaryBlock accepts flat top-level brief keys and stripWorkflowSummaryFence hides protocol JSON without touching code blocks', () => {
+  const scenario = findScenario('black-friday')!;
+  const replyWithFlatJson = [
+    '已为你生成全套电商宣传视频与海报套图。',
+    '',
+    '```json',
+    '{"keep":"visible example"}',
+    '```',
+    '',
+    `\`\`\`${WORKFLOW_SUMMARY_FENCE}`,
+    JSON.stringify({
+      brandName: '斯诺曼 SNOWMAN',
+      productName: '俄罗斯进口 95% 白鹅绒冬被',
+      productDescription: '充绒 650g，150x210cm',
+      idea: '不是更厚的被子，是更会留住体温的被子',
+      originalPrice: 1698,
+      salePrice: 1288.2,
+      socialPosts: [
+        { platform: 'xiaohongshu', title: '一条被子过冬', body: '轻而不压身', hashtags: ['#冬日好物', '白鹅绒'] },
+        { platform: 'weibo', title: '留住体温', body: '95% 白鹅绒冬被', hashtags: ['黑五冬日礼遇'] },
+      ],
+    }, null, 2),
+    '```',
+  ].join('\n');
+
+  const parsed = parseWorkflowSummaryBlock(replyWithFlatJson, scenario);
+  assert.ok(parsed);
+  assert.equal(parsed.brief?.brandName, '斯诺曼 SNOWMAN');
+  assert.equal(parsed.brief?.productName, '俄罗斯进口 95% 白鹅绒冬被');
+  assert.equal(parsed.brief?.originalPrice, '1698');
+  assert.equal(parsed.brief?.salePrice, '1288.2');
+  assert.equal(parsed.socialPosts?.length, 2);
+  assert.equal(parsed.socialPosts?.[0].platform, 'xiaohongshu');
+  assert.equal(parsed.socialPosts?.[1].platform, 'x');
+
+  const strippedFinal = stripWorkflowSummaryFence(replyWithFlatJson);
+  assert.doesNotMatch(strippedFinal, /opendesign-workflow-summary/);
+  assert.doesNotMatch(strippedFinal, /斯诺曼 SNOWMAN/);
+  assert.match(strippedFinal, /已为你生成全套电商宣传视频与海报套图/);
+  assert.match(strippedFinal, /```json\n\{"keep":"visible example"\}\n```/);
+
+  // Streaming partial opening fences, spaced/4-tick fences, unclosed valid JSON, and bare backticks work safely without touching normal code blocks.
+  const spacedFence = 'Done!\n\n``` opendesign-workflow-summary\n{"brandName":"SpacedBrand"}\n```';
+  assert.equal(parseWorkflowSummaryBlock(spacedFence, scenario)?.brief?.brandName, 'SpacedBrand');
+  assert.equal(stripWorkflowSummaryFence(spacedFence), 'Done!');
+
+  const fourTickFence = 'Done!\n\n````opendesign-workflow-summary\n{"brandName":"FourTickBrand"}\n````';
+  assert.equal(parseWorkflowSummaryBlock(fourTickFence, scenario)?.brief?.brandName, 'FourTickBrand');
+  assert.equal(stripWorkflowSummaryFence(fourTickFence), 'Done!');
+
+  const unclosedValidJson = 'Done!\n\n```opendesign-workflow-summary\n{"brandName":"RecoveredBrand","productName":"Down Duvet"}';
+  assert.equal(parseWorkflowSummaryBlock(unclosedValidJson, scenario)?.brief?.brandName, 'RecoveredBrand');
+  assert.equal(stripWorkflowSummaryFence(unclosedValidJson), 'Done!');
+
+  // Finalized/interrupted replies also strip truncated workflow-summary opening tags without disturbing normal fences.
+  assert.equal(stripWorkflowSummaryFence('Done!\n\n```opendesign-work'), 'Done!');
+  assert.equal(stripWorkflowSummaryFence('```txt\n```opendesign-work'), '```txt\n```opendesign-work');
+
+  assert.equal(
+    stripStreamingWorkflowSummaryFence('已完成全部素材。\n\n```'),
+    '已完成全部素材。',
+  );
+  assert.equal(
+    stripStreamingWorkflowSummaryFence('已完成全部素材。\n\n```opendesign-work'),
+    '已完成全部素材。',
+  );
+  assert.equal(
+    stripStreamingWorkflowSummaryFence('已完成全部素材。\n\n```opendesign-workflow-summary\n{"brandName":"Test"'),
+    '已完成全部素材。',
+  );
+  assert.equal(
+    stripStreamingWorkflowSummaryFence('```ts\nconst x = 1;\n```'),
+    '```ts\nconst x = 1;\n```',
+  );
+  assert.equal(
+    stripStreamingWorkflowSummaryFence('Inline ```code``` stays intact'),
+    'Inline ```code``` stays intact',
+  );
+});
+
+test('writeBackPilotWorkflowTurn completes black-friday AIGC poster + video kit without HTML/Motion projects and ignores URL-imported ref photos', () =>
+  fixture(async store => {
+    const scenario = findScenario('black-friday')!;
+    const records = memoryScenarioStore();
+    const runs = new ScenarioRuns(store.directory, undefined, undefined, records);
+    const { run } = await runs.create({
+      scenarioId: 'black-friday',
+      requestId: 'wb-aigc-kit-create',
+      locale: 'zh-CN',
+      brief: { pageUrl: 'https://shop.example.com/p/duvet' },
+    });
+
+    const HERO_ID = 'aaaaaaaa-1111-4111-8111-111111111101';
+    const HERO_VER = 'bbbbbbbb-1111-4111-8111-111111111101';
+    const CALLOUT_ID = 'aaaaaaaa-1111-4111-8111-111111111102';
+    const CALLOUT_VER = 'bbbbbbbb-1111-4111-8111-111111111102';
+    const BANNER_ID = 'aaaaaaaa-1111-4111-8111-111111111103';
+    const BANNER_VER = 'bbbbbbbb-1111-4111-8111-111111111103';
+    const PROMO_VID_ID = 'aaaaaaaa-1111-4111-8111-111111111104';
+    const PROMO_VID_VER = 'bbbbbbbb-1111-4111-8111-111111111104';
+    const SCRAPED_REF_ID = 'aaaaaaaa-1111-4111-8111-111111111199';
+    const SCRAPED_REF_VER = 'bbbbbbbb-1111-4111-8111-111111111199';
+
+    const assetMeta = new Map([
+      [HERO_ID, { versionId: HERO_VER, name: 'hero-poster.png', modality: 'image' as const }],
+      [CALLOUT_ID, { versionId: CALLOUT_VER, name: 'selling-points-poster.png', modality: 'image' as const }],
+      [BANNER_ID, { versionId: BANNER_VER, name: 'pdp-banner.png', modality: 'image' as const }],
+      [PROMO_VID_ID, { versionId: PROMO_VID_VER, name: 'promo-video.mp4', modality: 'video' as const }],
+      [SCRAPED_REF_ID, { versionId: SCRAPED_REF_VER, name: 'scraped-source.jpg', modality: 'image' as const }],
+    ]);
+
+    const result = await writeBackPilotWorkflowTurn({
+      chat: {
+        id: 'chat-aigc-kit',
+        messages: [
+          {
+            id: 'u-aigc',
+            role: 'user',
+            text: 'https://shop.example.com/p/duvet',
+            createdAt: 100,
+            attachments: [{ kind: 'workflow', id: 'black-friday', runId: run.id, title: 'E-commerce Promo Kit' }],
+          },
+          {
+            id: 'tool-import-ref',
+            role: 'tool',
+            text: '',
+            createdAt: 120,
+            toolEvent: {
+              callId: 'c-ref',
+              tool: 'opendesign_asset_write',
+              label: 'Import source product photo',
+              status: 'completed',
+              startedAt: 115,
+              inputPreview: JSON.stringify({ action: 'import', params: { url: 'https://cdn.shop.example.com/raw.jpg' } }),
+              outputPreview: JSON.stringify({ asset: { id: SCRAPED_REF_ID, currentVersionId: SCRAPED_REF_VER, name: 'scraped-source.jpg', modality: 'image' } }),
+            },
+          },
+          {
+            id: 'a-aigc',
+            role: 'assistant',
+            createdAt: 200,
+            text: [
+              '已为你生成电商海报套图与 AIGC 宣传短视频。',
+              `\`\`\`${WORKFLOW_SUMMARY_FENCE}`,
+              JSON.stringify({
+                brandName: 'SNOWMAN',
+                productName: '白鹅绒冬被',
+                salePrice: '¥1288',
+                socialPosts: [
+                  { platform: 'xiaohongshu', title: '保暖轻盈冬被', body: '95% 白鹅绒，蓬松保暖', hashtags: ['冬日好物'] },
+                ],
+              }),
+              '```',
+            ].join('\n'),
+          },
+        ],
+        artifacts: [],
+      },
+      directory: store.directory,
+      turnStartedAt: 100,
+      turnUserMessageId: 'u-aigc',
+      pilotRequestId: 'req-aigc-kit-1',
+      outcomeState: 'idle',
+      turnChangedOutputPaths: new Set([
+        'assets/hero-poster.png',
+        'assets/selling-points-poster.png',
+        'assets/pdp-banner.png',
+        'assets/promo-video.mp4',
+      ]),
+      indexedReceipts: [
+        { path: 'assets/hero-poster.png', status: 'confirmed', assetId: HERO_ID, versionId: HERO_VER },
+        { path: 'assets/selling-points-poster.png', status: 'confirmed', assetId: CALLOUT_ID, versionId: CALLOUT_VER },
+        { path: 'assets/pdp-banner.png', status: 'confirmed', assetId: BANNER_ID, versionId: BANNER_VER },
+        { path: 'assets/promo-video.mp4', status: 'confirmed', assetId: PROMO_VID_ID, versionId: PROMO_VID_VER },
+      ],
+      scenarioAccess: {
+        records,
+        designStudioEnabled: true,
+        publicOrigin: 'https://app.example.com',
+        resolveAsset: async ({ assetId }) => {
+          const item = assetMeta.get(assetId);
+          if (!item) return null;
+          return {
+            asset: { id: assetId, name: item.name, modality: item.modality, currentVersionId: item.versionId, versions: [], tags: [], createdAt: 150, updatedAt: 150, trashed: false } as any,
+            version: { id: item.versionId, number: 1, filename: item.name, mimeType: item.modality === 'video' ? 'video/mp4' : 'image/png', sizeBytes: 4096, createdAt: 150 } as any,
+          };
+        },
+      },
+    });
+
+    assert.equal(result.written, true);
+    assert.equal(result.addedPoolCount, 4);
+    assert.equal(result.linkedDesignProjectId, undefined);
+    assert.equal(result.linkedMotionProjectId, undefined);
+    assert.equal(result.briefUpdated, true);
+    assert.equal(result.socialPostsCount, 1);
+
+    const saved = (await runs.get(run.id)).run;
+    // Raw URL-imported reference photo was NOT counted as a generated deliverable.
+    assert.ok(!saved.pool.some(item => item.ref.type === 'asset' && item.ref.assetId === SCRAPED_REF_ID));
+    // Generated posters split cleanly across `product-images` and `detail-page` (no missing-step warning!).
+    const detailPool = saved.pool.filter(item => item.stepId === 'detail-page');
+    const imagePool = saved.pool.filter(item => item.stepId === 'product-images');
+    const videoPool = saved.pool.filter(item => item.stepId === 'sales-film');
+    assert.equal(detailPool.length, 1);
+    assert.equal(detailPool[0].label, 'pdp-banner.png');
+    assert.equal(imagePool.length, 2);
+    assert.equal(videoPool.length, 1);
+    assert.equal(saved.brief.brandName, 'SNOWMAN');
+    assert.equal(saved.brief.productName, '白鹅绒冬被');
+
+    // Run progress and delivery truth both confirm `completed` with zero issues.
+    assert.deepEqual(scenarioDeliveryIssues(saved, scenario), []);
+    const progress = buildScenarioRunProgress(saved, scenario, { agentState: 'idle', agentSync: 'verified' });
+    assert.equal(progress.lifecycle, 'completed');
+    assert.equal(progress.counts.missingSteps, 0);
   }));

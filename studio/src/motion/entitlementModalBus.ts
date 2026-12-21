@@ -127,7 +127,7 @@ export function entitlementAttributionFields(context?: EntitlementAttributionCon
   if (!context) return {};
   const modelId = cleanCode(context.modelId);
   const modelProvider = cleanSlug(context.modelProvider);
-  const studioId = cleanSlug(context.studioId);
+  const studioId = context.studioId === 'super_agent' ? context.studioId : cleanSlug(context.studioId);
   const sceneId = cleanSlug(context.sceneId);
   const gameId = cleanCode(context.gameId);
   const templateId = cleanSlug(context.templateId);

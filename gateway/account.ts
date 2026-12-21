@@ -427,7 +427,6 @@ function failureCode(attempt: AccountAttempt, cancelled: boolean): AccountErrorC
 
 /** The account media catalogue does not list these audio models yet, though `/api/v1/media/audio/speech` and `/audio/music` accept them. */
 const builtinAccountAudioModels: readonly DirectoryModel[] = [
-  { id: 'account:elevenlabs-v3', provider: 'account', modelId: 'elevenlabs-v3', label: 'ElevenLabs Voice', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-speech', audioKind: 'speech' },
   { id: 'account:byteplus-tts-2', provider: 'account', modelId: 'byteplus-tts-2', label: 'BytePlus Voice', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-speech', audioKind: 'speech' },
   { id: 'account:elevenlabs-music-v2', provider: 'account', modelId: 'elevenlabs-music-v2', label: 'ElevenLabs Music', kind: 'audio', enabled: true, source: 'builtin', mode: 'text-to-audio', audioKind: 'music' },
 ];
@@ -677,13 +676,12 @@ export class OpenDesignAccount {
     const [failedStage, , errorKind] = failedEntry ?? [];
     const browser = attempt.stages.find(entry => entry.startsWith('browser_open_result:'))?.split(':')[1];
     const product = currentProductId();
-    const telemetryStudioId = this.clock.studioId?.replaceAll('_', '-');
     const record = { attempt_id: attempt.id, outcome, error_code: errorCode, diagnostics_version: 1, ...(attempt.createRetries ? { create_retry_count: attempt.createRetries } : {}), ...(attempt.pollRetries ? { poll_retry_count: attempt.pollRetries } : {}), cancel_source: cancelSource, interruption: attempt.interruption, failed_stage: failedStage, connector_cause: connector?.causeCode, http_status: attempt.httpStatus, network_reason: attempt.networkReason, connector_problem: connector?.problem, connector_version: connectorVersion, resumed: Boolean(attempt.resumed),
       source_product: product, source_detail: this.clock.hookId ?? `${product}_editor_login`,
       ...(this.clock.hookId ? { hook_id: this.clock.hookId } : {}),
       entry_id: this.clock.entryId, entry_occurred_at: this.clock.occurredAt,
       ...(this.clock.entryFrom ? { entry_from: this.clock.entryFrom } : {}),
-      ...(telemetryStudioId && validField('slug', telemetryStudioId) ? { studio_id: telemetryStudioId } : {}),
+      ...(this.clock.studioId && validField('studio_slug', this.clock.studioId) ? { studio_id: this.clock.studioId } : {}),
       ...(this.clock.modality ? { modality: this.clock.modality } : {}),
       ...(outcome === 'success' && validField('code', amrUserId) ? { amr_user_id: amrUserId } : {}),
       last_stage: lastStage, last_result: lastResult, browser_opened: browser === undefined ? undefined : browser === 'success', receipt: attempt.receipt,
@@ -1965,7 +1963,7 @@ export class OpenDesignAccount {
     const invalidLocalParam = (error: unknown) => withErrorMeta(error instanceof Error ? error : new Error(String(error)), { upstreamCode: 'invalid_request', errorSource: 'local' });
     let params: Record<string, unknown>;
     try {
-      params = resolveGenerationParameters(job.model, job.parameters, !!reference || references.length > 0);
+      params = resolveGenerationParameters(job.model, job.parameters, references.length ? references : reference ? [{}] : []);
     } catch (error) {
       throw invalidLocalParam(error);
     }
