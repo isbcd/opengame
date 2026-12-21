@@ -15,7 +15,7 @@ import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import { renderRoutePreloadHints, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
-import { mergedSiteAmrSignoutMeta, mergedSiteVary, renderMergedSiteDocument, resolveMergedSiteBase } from '../infra/merged-site.ts';
+import { configuredMergedSiteBase, mergedSiteAmrSignoutMeta, mergedSiteVary, renderMergedSiteDocument, resolveMergedSiteBase } from '../infra/merged-site.ts';
 import { installMergedSite, mergedSiteBridgeRequest } from './merged-site-middleware.ts';
 import { mountLegacyHostHandoff } from '../auth/legacy-host-handoff.ts';
 import { stopPilotSessionsOnLogout } from '../auth/session-lineage.ts';
@@ -4476,7 +4476,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const workspaceId = isAssetLease(pathCredential)
         ? await resolveAssetWorkspace(authCache, projectId, pathCredential)
         : signed?.wid;
-      if (!workspaceId || !credential) {
+      const parent = signed?.studioOrigin ? configuredMergedSiteBase(config, signed.studioOrigin) : null;
+      if (!workspaceId || !credential || (signed?.studioOrigin && !parent)) {
         return applyIsolatedPreviewHeaders(
           c.json(
             {
@@ -4492,6 +4493,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         );
       }
 
+      if (parent) c.set('previewStudioOrigin', parent.origin);
       c.set('previewAssetBase', previewAssetBase(previewOriginUrl.origin, projectId, signed?.assetLease ?? credential));
       c.set('auth', buildPreviewAuthContext({ wid: workspaceId, pid: projectId }, config.AUTH_MODE));
       previewHostRequests.add(c.req.raw);
@@ -6137,6 +6139,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
   //    `/api/runtime.js`, `/api/vendor/*`, `/__hyperframes_config` remain readable.
   // -------------------------------------------------------------------------
 
+  // Bind both issuance paths to the gateway-validated parent, never a caller-supplied origin.
+  const signStudioPreview = (request: Request, workspaceId: string, projectId: string, assetLease?: string) =>
+    signPreviewToken({
+      workspaceId, projectId, assetLease, ttlSec: config.PREVIEW_TOKEN_TTL_SEC,
+      studioOrigin: resolveMergedSiteBase(config, request)?.origin,
+    }, previewTokenSecret);
   app.use('/api/projects/*', authWithWelcome);
   if (previewHostIsolationEnabled && previewOriginUrl) {
     app.use('/api/projects/:id/*', async (c, next) => {
@@ -6162,9 +6170,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       if (!hasScope(auth, 'projects:read')) return c.json({ error: 'Project read access required.' }, 403);
       const projectId = c.req.param('id');
       await workspace.getProject(auth, projectId, { allowTrashed: true });
-      const signed = signPreviewToken({
-        workspaceId: auth.workspaceId, projectId, ttlSec: config.PREVIEW_TOKEN_TTL_SEC,
-      }, previewTokenSecret);
+      const signed = signStudioPreview(c.req.raw, auth.workspaceId, projectId);
       const target = new URL(source.pathname + source.search, previewOriginUrl.origin);
       target.searchParams.set(PREVIEW_TOKEN_QUERY_PARAM, signed.token);
       c.header('Cache-Control', 'no-store');
@@ -6211,15 +6217,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     } else if (requested !== undefined) {
       return c.json({ error: 'Invalid preview asset lease.' }, 400);
     }
-    const signed = signPreviewToken(
-      {
-        workspaceId: auth.workspaceId,
-        assetLease,
-        projectId,
-        ttlSec: config.PREVIEW_TOKEN_TTL_SEC,
-      },
-      previewTokenSecret,
-    );
+    const signed = signStudioPreview(c.req.raw, auth.workspaceId, projectId, assetLease);
     const previewOrigin = previewOriginUrl ? previewOriginUrl.origin : null;
     const targetOrigin = previewOrigin ?? appOriginUrl.origin;
     const previewUrl = `${targetOrigin}/api/projects/${encodeURIComponent(projectId)}/preview?${PREVIEW_TOKEN_QUERY_PARAM}=${encodeURIComponent(signed.token)}`;

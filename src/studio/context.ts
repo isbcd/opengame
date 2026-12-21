@@ -55,6 +55,7 @@ export interface StudioQueuesPort {
 
 export interface StudioVariables {
   auth: AuthContext;
+  previewStudioOrigin?: string;
   previewAssetBase?: string;
   mergedSiteBase?: PublicBase;
 }

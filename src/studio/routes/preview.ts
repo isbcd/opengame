@@ -241,13 +241,14 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
     const variables = parseVariablesQuery(c.req.query('variables'));
     const assetBase = c.get('previewAssetBase');
     const origin = assetBase && new URL(assetBase).origin;
+    const studioOrigin = c.get('previewStudioOrigin') ?? deps.studioOrigin;
     // The iframe has its own document and cannot use Studio's DOM URL routing.
     const base = origin ? null : c.get('mergedSiteBase') ?? null;
     const apiPrefix = base?.apiPrefix ?? '';
     const gsapBaseUrl = apiPath('/api/vendor/gsap/', base);
     const localBase = apiPath(`/api/projects/${encodeURIComponent(projectId)}/preview/`, base);
     const variant = createHash('sha256').update(JSON.stringify([
-      auth.workspaceId, projectId, compPath, origin, capture, variables, origin ? PREVIEW_BRIDGE_VERSION : null, apiPrefix,
+      auth.workspaceId, projectId, compPath, origin, capture, variables, origin ? [PREVIEW_BRIDGE_VERSION, studioOrigin] : null, apiPrefix,
     ])).digest('hex');
     const tag = (revision: string) => previewEtag(documentSignature(revision, assetBase), {
       gsapBaseUrl, rawVariables: sceneFile ? JSON.stringify([variant, sceneFile]) : variant, capture, compPath,
@@ -273,7 +274,7 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
         const options = {
           runtimeUrl: apiPath('/api/runtime.js', base), apiPrefix, baseHref: templateBase,
           gsapBaseUrl, capture, variables,
-          bridgeOrigin: origin || undefined, studioOrigin: deps.studioOrigin,
+          bridgeOrigin: origin || undefined, studioOrigin,
           // Standalone clips already reference external project scripts, including thumbnail captures.
           cacheProjectScripts: !capture || compPath !== undefined,
           fontCssCache: deps.hotTextCache?.getFontCss && deps.hotTextCache.setFontCss ? {
@@ -313,7 +314,7 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
         c.header('Cache-Control', 'no-store');
         c.header('CDN-Cache-Control', 'no-store');
         c.header('Retry-After', String(retryAfterSeconds));
-        if (assetBase) return c.html(createPreviewBuildBusyHtml(projectId, retryAfterSeconds, deps.studioOrigin), 503);
+        if (assetBase) return c.html(createPreviewBuildBusyHtml(projectId, retryAfterSeconds, studioOrigin), 503);
         return c.json({ error: 'Preview builders are busy.' }, 503);
       }
       if (compPath !== undefined) throw error;
