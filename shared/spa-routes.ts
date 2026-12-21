@@ -37,6 +37,7 @@ export const SPA_ROUTE_PREFIXES = [
   '/explore',
   '/create',
   '/motion',
+  '/open',
   '/cinema',
   '/design',
   '/sound',
@@ -82,6 +83,16 @@ function decodeSegment(segment: string): string {
 }
 
 const gameHome = '/studios/game';
+
+export function openTemplateTarget(search: string) {
+  const query = new URLSearchParams(search);
+  const type = query.get('type');
+  const slug = query.get('slug')?.trim();
+  if (!slug || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(slug)) return null;
+  if (type === 'motion') return { slug, href: `/motion?template=${slug}`, detail: `/motion-api/templates/${slug}` };
+  if (type === 'game') return { slug, href: `${gameHome}?game=${slug}`, detail: `/motion-api/games/${slug}/card` };
+  return null;
+}
 
 // Preview, share and asset URLs belong to their services.
 function gameBookmark(pathname: string): { path: string; slug?: string } | null {
@@ -204,6 +215,7 @@ export function isStandaloneSpaPath(
     return Boolean(scene && findTechniqueStudio('game')?.scenes.some(id => id === scene));
   }
   if (!STANDALONE_SPA_PREFIXES.some(prefix => matchesPrefix(normalized, prefix))) return false;
+  if (matchesPrefix(normalized, '/open')) return normalized === '/open' && Boolean(openTemplateTarget(search));
   if (normalized === '/templates') return true;
   if (normalized.startsWith('/templates/')) return false;
   if (normalized === '/404') return true;
