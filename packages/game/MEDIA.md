@@ -1,7 +1,10 @@
 # Mounted Game media
 
 The npm and hosted builds use content-addressed WebP and SVG URLs under
-`https://releases.open-design.ai/open-game/media/sha256/`. The development
+`https://releases.open-design.ai/open-game/media/sha256/`. The guest sign-in
+dialog also plays WebM and MP4 clips from the same prefix, so the shell's
+`media-src` must allow it. Sharp cannot measure video, so these lock entries
+omit dimensions; each clip's poster WebP records the size. The development
 shell uses the original files. The [media lock](media.lock.json) records each
 source path, content hash, size, type, dimensions, rights reference and URL.
 Both releases retain the lock and the design-system notices under `notices/`.

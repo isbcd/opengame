@@ -4,7 +4,7 @@ import { setTrackingV2IdentityPending, trackV2ElementClicked } from './trackingV
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
-import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { usesHostedStudioAccount, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -72,6 +72,8 @@ export function ApplicationAccountMenu({
   const desktopApp = isDesktopApp();
   const silentSignInPending = useOdSilentSignInPending();
   const { account, refresh } = useAccountSummary();
+  const cloudWeb = useCloudWebMode();
+  const showGuestAvatar = usesHostedStudioAccount(cloudWeb) && account?.state === 'signed-out';
   useEffect(() => {
     if (!account?.authMode) {
       setTrackingV2IdentityPending(true);
@@ -125,7 +127,6 @@ export function ApplicationAccountMenu({
   const quota = signedIn ? account.quota : undefined, share = quotaShare(quota);
   const planText = signedIn && account.plan && !account.billingUnavailable ? planLabel(account.plan, t) : null;
   const campaignActive = useBlackFridayActive();
-  const cloudWeb = useCloudWebMode();
   const billingAvailable = signedIn && !account.billingUnavailable;
   const showYearEndMenuItem = campaignActive && billingAvailable && !isUltraPlanTier(account.plan);
   // Touchpoint 06 outcome: the menu row is gone by the time the visitor returns from checkout, so the chrome listens.
@@ -202,6 +203,9 @@ export function ApplicationAccountMenu({
         render={<a href={OPENDESIGN_GITHUB_REPOSITORY} target="_blank" rel="noopener noreferrer" />}
         onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'github_link', nav_target: 'external' })}
       ><span className="om-menu-label"><GitHubMark />GitHub<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>}
+      <MenuItem
+        render={<a href={openDesignLocalizedUrl(locale, '/updates/')} target="_blank" rel="noopener noreferrer" />}
+      ><span className="om-menu-label"><RemixIcon name="history-line" size={16} />{t("What's new")}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
       {repositorySupportLinks.map(link => <MenuItem key={link.href} render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>)}
       <MenuItem
         render={<a href={openDesignLocalizedUrl(locale, '/help/')} target="_blank" rel="noopener noreferrer" />}
@@ -238,7 +242,7 @@ export function ApplicationAccountMenu({
   );
 
   if (variant === 'sidebar') {
-    if (trackingPage && account && account.state !== 'signed-in' && !silentSignInPending) {
+    if (trackingPage && account && account.state !== 'signed-in' && !silentSignInPending && !showGuestAvatar) {
       return (
         <div className="om-app-sidebar-auth-row">
           <div className="om-app-sidebar-start-wrap">
@@ -280,7 +284,7 @@ export function ApplicationAccountMenu({
           <Button
             variant="plain"
             type="button"
-            className="om-nav-item om-account-trigger om-app-sidebar-account-btn"
+            className={showGuestAvatar ? "om-nav-item om-account-trigger om-app-sidebar-guest-btn" : "om-nav-item om-account-trigger om-app-sidebar-account-btn"}
             aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined}
             aria-label={t('Account menu')}
             onPointerEnter={() => preloadWorkspacePage('settings')}
@@ -289,11 +293,11 @@ export function ApplicationAccountMenu({
             <span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>
               {avatarGlyph}
             </span>
-            <span className="om-app-sidebar-account-copy">
+            {!showGuestAvatar && <span className="om-app-sidebar-account-copy">
               <strong>{userName}</strong>
               {planText && <small>{planText}</small>}
-            </span>
-            <RemixIcon name="more-2-line" size={14} className="om-app-sidebar-account-chevron" />
+            </span>}
+            {!showGuestAvatar && <RemixIcon name="more-2-line" size={14} className="om-app-sidebar-account-chevron" />}
           </Button>
         }
       >

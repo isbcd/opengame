@@ -21,7 +21,7 @@ import type { SkillParameters } from '../motion/skillCatalog';
 import type { SoundTabId } from '../motion/soundTabs';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
-import { WorkspaceBreadcrumb } from '../motion/WorkspaceBreadcrumb';
+import { WorkspaceBreadcrumb, isSeedanceFromCreate } from '../motion/WorkspaceBreadcrumb';
 import type { WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import type { ExploreFilters, SettingsSection, WorkspacePage, WorkspacePagePatch } from '../motion/workspacePageRouting';
 import type { ProviderSetupEntry } from '../../../shared/workspace-url';
@@ -433,10 +433,10 @@ export function RouteViewport({
                       page.scenario
                         ? (() => {
                             const meta = findScenarioRouting(page.scenario);
-                            if (!meta) return 'OpenAds';
+                            if (!meta) return t('Marketing Studio');
                             return designWorkflowEntry ? t(meta.title) : (isZh ? meta.studioZhTitle : meta.studioTitle);
                           })()
-                        : 'OpenAds'
+                        : t('Marketing Studio')
                     }
                   />
                 ) : undefined
@@ -590,7 +590,7 @@ export function RouteViewport({
                   : undefined
               }
               breadcrumb={
-                source && !showStudioBackToExplore ? (
+                source && !showStudioBackToExplore && !isSeedanceFromCreate(page, source) ? (
                   <WorkspaceBreadcrumb
                     source={source}
                     destination={t(page.studio.landing ? page.studio.scene.label : page.studio.studio.title)}
@@ -826,11 +826,11 @@ export function RouteViewport({
       ) : (
         visibleSettings && visibleSettings !== 'brand-kit' && (
           <SettingsSurfaceBoundary key="settings">
-            <LazySettingsCenter
-              hasProject={Boolean(projectId)}
+            <LazySettingsCenter hasProject={Boolean(projectId)}
               section={visibleSettings}
               onBack={closeSettings}
               onHome={openHome}
+              openFreeImages={modelId => openStudioFromPage(mediaEditorDestination('text-to-image', `opendesign:${modelId}`))}
               onSection={openSettings}
               openConnections={entry => openSettings('mcp', entry)}
               mcp={mcpPage}

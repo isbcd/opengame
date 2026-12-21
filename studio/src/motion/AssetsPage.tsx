@@ -1,3 +1,5 @@
+import { hasUnseenJobOutput } from './unseenJobOutput';
+import { communityDraftSource } from './seedanceTracking';
 import { CategoryStrip } from './CategoryStrip';
 import { MediaTabsHost } from './MediaTabsHost';
 import { createPortal } from 'react-dom';
@@ -43,9 +45,11 @@ import { SoundStudioWorkspace } from './SoundStudioWorkspace';
 import { resolveAudioModelLabel, resolveSavedVoiceName } from './soundPresets';
 import { classifyAudioTrackTab } from './soundTabs';
 import { formatDuration } from '../components/sidebar/assetHelpers';
+import { useCreationModels } from './useCreationModels';
 import { attachableReferenceLimit, creationModels } from './creationModels';
 import { isFeatureScene, supportsScene, usesCreateVideoLayout } from './creativeStudios';
 import { resolveStudioModelForHub, type MediaShowcaseHubId } from './mediaHubTargets';
+import { resolveCommunityRemixModelSelection, useUnavailableHubModelFallback } from './hubModelFallback';
 import type { ShowcaseCaseEntry, ShowcaseRemixMeta } from './ModelShowcaseGallery';
 import type { StudioRouteTab } from './workspacePageRouting';
 import { isSupportedReferenceMime, OPEN_DESIGN_MAX_REFERENCE_BYTES, prepareReferenceImage, ReferenceImageError } from './compressReferenceImage';
@@ -72,40 +76,6 @@ const LazyStudioCommunityShowcase = lazy(() => Promise.all([
   ensureActiveLocaleNamespaces(['model-hub']),
 ]).then(([mod]) => ({ default: mod.StudioCommunityShowcase })));
 export type LibraryAssetTab = AssetKind | 'games';
-
-function hasUnseenJobOutput(
-  nextJobs: readonly GenerationJob[],
-  kind: AssetKind,
-  browserData: { assets: LibraryAsset[]; nextOffset: number | null } | undefined,
-  options: { onlyNewerThanLoaded?: boolean } = {},
-): boolean {
-  if (!browserData || kind === 'trash') return false;
-  const knownVersions = new Set<string>();
-  let oldestLoadedAt = Number.POSITIVE_INFINITY;
-  let newestLoadedAt = 0;
-  for (const asset of browserData.assets) {
-    for (const version of asset.versions) {
-      knownVersions.add(`${asset.id}/${version.id}`);
-    }
-    const ts = asset.updatedAt || asset.createdAt;
-    if (ts < oldestLoadedAt) oldestLoadedAt = ts;
-    if (ts > newestLoadedAt) newestLoadedAt = ts;
-  }
-  if (options.onlyNewerThanLoaded && newestLoadedAt === 0) return false;
-  for (const job of nextJobs) {
-    if (kind !== 'all' && job.modality !== kind) continue;
-    for (const output of job.libraryAssets ?? []) {
-      if (knownVersions.has(`${output.assetId}/${output.versionId}`)) continue;
-      if (options.onlyNewerThanLoaded) {
-        if (job.updatedAt > newestLoadedAt) return true;
-        continue;
-      }
-      if (browserData.nextOffset !== null && job.updatedAt < oldestLoadedAt) continue;
-      return true;
-    }
-  }
-  return false;
-}
 
 export function AssetsPage({ active, hasProject = false, studio, routeId, routeVersion, onAssetRoute, backLabel, onBackToSource, requestedTab, onOpenBrandKit }: { routeId?: string | null; routeVersion?: string | null; onAssetRoute?: (id: string | null, version: string | null) => void; backLabel?: string; onBackToSource?: () => void; active: boolean; hasProject?: boolean; studio?: StudioCreation; requestedTab?: { kind: LibraryAssetTab; epoch: number } | null; onOpenBrandKit?: (kitId?: string | null) => void }) {
   const { t } = useI18n(), toast = useToast();
@@ -300,6 +270,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     return resolveStudioModelForHub(hubId, compatible, gateway.status.providers, fallbackPool)?.id;
   }, [studio, draft.references.length]);
   const lastObservedModelRef = useRef<string | null | undefined>(studio?.destination.model);
+  const bannerArrivalHandledRef = useRef(false);
   useEffect(() => {
     const pendingHub = pendingBannerHubRef.current;
     const observedModel = studio?.destination.model;
@@ -313,6 +284,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (!hasCommunity || !communityView || !pendingHub || !studio) return;
     if (cloudWeb && pendingHub === 'nano-banana-3') {
       pendingBannerHubRef.current = null;
+      bannerArrivalHandledRef.current = true;
       const hubPreferred = `hub:${pendingHub}`;
       if (studio.destination.model || draft.model || draft.preferredModel !== hubPreferred) {
         setDraft(current => ({ ...current, preferredModel: hubPreferred, model: undefined, parameters: undefined }));
@@ -325,12 +297,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     const matchedModelId = matchHubModelId(pendingHub);
     if (!matchedModelId) return;
     pendingBannerHubRef.current = null;
+    bannerArrivalHandledRef.current = true;
     const currentModelId = studio.destination.model ?? draft.model;
     if (currentModelId !== matchedModelId) {
       setDraft(current => ({ ...current, model: matchedModelId, parameters: undefined }));
       studio.chooseModel(matchedModelId, true);
     }
   }, [hasCommunity, communityView, communityHub, studio, cloudWeb, draft.model, draft.preferredModel, matchHubModelId]);
+  useUnavailableHubModelFallback({ active, studio, draft, setDraft, pendingBannerHubRef, bannerArrivalHandledRef });
   useLayoutEffect(() => {
     if (selected || !gallery.current || !browser.data || !galleryScroll.current) return;
     if (galleryScroll.current.key === browser.data.key) gallery.current.scrollTop = galleryScroll.current.top;
@@ -733,7 +707,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const soundCapability = soundWorkbench && soundTabId !== 'sfx'
     ? findCapability(soundTabId, studio?.catalog.catalog?.capabilities)
     : undefined;
-  const studioModels = studioForm ? creationModels(studioForm.catalog.catalog, draft.modality, studioForm.destination.model ?? draft.model, studioForm.destination, draft.references.length, draft.preferredModel) : undefined;
+  const { resolvedModels, guestGrantSignup } = useCreationModels(
+    studioForm?.catalog.catalog, draft, studioForm?.destination, account, cloudWeb, hostedGuest,
+  );
+  const studioModels = studioForm ? resolvedModels : undefined;
   const studioAttachableReferences = soundWorkbench
     ? (soundCapability?.input.maxReferences ?? 0)
     : studioForm && studioModels
@@ -1037,9 +1014,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     for (const node of targets) node.addEventListener('scroll', onScroll, { passive: true });
     return () => { for (const node of targets) node.removeEventListener('scroll', onScroll); };
   }, [canCollapseDock]);
+  const guideModel = guestGrantSignup ? studioModels?.preferred : studioModels?.selected;
   const studioGuide = studio && <StudioIdeas destination={studio.destination} active={active} onPrompt={applyPrompt}
     featuredExample={isImageDockStudio || isVideoStudio ? undefined : draft.guideExample}
-    modelName={(isImageDockStudio || !guide) && studioModels?.selected ? modelFamilyLabel(studioModels.selected) : undefined} />;
+    modelName={(isImageDockStudio || !guide) && guideModel ? modelFamilyLabel(guideModel) : undefined} />;
   const studioEmpty = layout === 'canvas' && !isImageDockStudio ? studioGuide : studio && <p className="om-muted">{t('No assets yet')}</p>;
   const history = { tasks: hostedGuest ? [] : tasks, selectedKey, loading: !hostedGuest && historyLoading, error: hostedGuest ? undefined : historyError, onRetry: () => { setHistoryLoading(true); setHistoryRetry(value => value + 1); }, onSelect: (task: AssetTask) => { tracking.reportAssetsClick('asset_tasks', 'select_task', { task_mode: task.mode }); void selectTask(task); } };
   const taskMenu = <AssetTaskMenu {...history} disabled={selectingTask} />;
@@ -1131,36 +1109,29 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     const nextModality = targetScene.modality;
     const isCloudNb3Hub = cloudWeb && sourceHubId === 'nano-banana-3';
     const matchedModelId = sourceHubId ? matchHubModelId(sourceHubId, targetDestination, 0) : undefined;
-    const defaultPrompt = t(item.prompt).trim();
     const trimmedPrompt = promptText.trim();
-    const promptEdited = meta?.promptEdited ?? (trimmedPrompt !== defaultPrompt);
+    const source = communityDraftSource(sourceHubId, item.id, trimmedPrompt, t(item.prompt).trim(), meta);
     if (sourceHubId) {
       const area = meta?.area === 'detail' ? 'hub_video_detail' : 'hub_videos';
       reportHubClick(sourceHubId, area, 'start_use', {
         signedIn: account?.state === 'signed-in',
         template: item.id,
+        remixSource: source.remixSource,
         ...(meta && meta.position > 0 ? { position: meta.position } : {}),
         model: matchedModelId ?? sourceHubId,
-        promptEdited,
+        promptEdited: source.promptEdited,
       });
     }
     const sameScene = targetScene.id === studio.destination.scene.id;
-    const currentPinned = studio.destination.model
-      ? studio.catalog.catalog?.models.find(model => model.id === studio.destination.model)
-      : undefined;
-    const concreteDraftModel = draft.model && !draft.model.startsWith('hub:') ? draft.model : undefined;
-    const nextModelId = isCloudNb3Hub
-      ? undefined
-      : matchedModelId ?? (
-        sameScene
-          ? concreteDraftModel
-          : currentPinned && supportsScene(currentPinned, targetScene)
-            ? currentPinned.id
-            : undefined
-      );
-    const nextPreferredModel = isCloudNb3Hub
-      ? `hub:${sourceHubId}`
-      : nextModelId ?? (sameScene ? draft.preferredModel : undefined);
+    const { nextModelId, nextPreferredModel, clearUnavailablePinnedModel } = resolveCommunityRemixModelSelection({
+      isCloudNb3Hub,
+      sourceHubId,
+      matchedModelId,
+      sameScene,
+      targetScene,
+      studio,
+      draft,
+    });
     const duration = nextModality === 'video' ? Math.round(item.durationSec ?? 5) : undefined;
     const nextDraft: AssetDraft = {
       modality: nextModality,
@@ -1169,19 +1140,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       model: nextModelId,
       shotPreferences: { aspect: aspectLabel, duration },
       references: [],
-      source: {
-        hubId: sourceHubId ?? undefined,
-        templateId: item.id,
-        initialPrompt: trimmedPrompt,
-        promptEdited,
-      },
+      source,
     };
     if (!sameScene && studio.reuseInScene) {
       studio.reuseInScene(targetScene.id, nextDraft, nextModelId ?? null);
       setMobileView('create');
     } else {
       startDraft(nextDraft);
-      if (isCloudNb3Hub) {
+      if (isCloudNb3Hub || (!matchedModelId && clearUnavailablePinnedModel)) {
         if (studio.destination.model) studio.chooseModel(null, true);
       } else if (matchedModelId && (studio.destination.model ?? draft.model) !== matchedModelId) {
         studio.chooseModel(matchedModelId, true);

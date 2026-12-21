@@ -123,8 +123,8 @@
   background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
-[data-motion-studio] .om-app-header .om-nav-item.om-account-trigger { min-height: 30px; border-radius: var(--motion-radius-step-9) !important; }
-[data-motion-studio] .om-app-header .om-account-trigger .om-avatar {
+[data-motion-studio] :is(.om-app-header, .om-home-topnav) .om-nav-item.om-account-trigger { min-height: 30px; border-radius: var(--motion-radius-step-9) !important; }
+[data-motion-studio] :is(.om-app-header, .om-home-topnav) .om-account-trigger .om-avatar {
   position: relative;
   width: 30px;
   height: 30px;
@@ -132,7 +132,7 @@
   box-sizing: border-box;
   transition: background var(--motion-duration-fast) var(--motion-ease-out), border-color var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out);
 }
-[data-motion-studio] .om-app-header .om-account-trigger .om-default-avatar-icon { color: currentColor; }
+[data-motion-studio] :is(.om-app-header, .om-home-topnav) .om-account-trigger .om-default-avatar-icon { color: currentColor; }
 /* Silent OpenDesign sign-in in progress: the shared skeleton fills the avatar slot until the page navigates. */
 [data-motion-studio] .om-app-header .om-account-trigger .om-avatar-skeleton { width: 100%; height: 100%; }
 [data-motion-studio] .om-app-header .om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) .om-avatar {
@@ -313,6 +313,16 @@
 .om-account-callout-action:empty { display: none; }
 .om-account-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: var(--motion-space-16); }
 .om-account-metrics > .om-card { display: grid; gap: var(--motion-space-8); }
+.om-account-metrics[data-stacked='true'] { grid-template-columns: minmax(0, 1fr); }
+.om-account-metric-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-12);
+}
+.om-account-metric-summary > div { min-width: 0; }
+.om-account-metric-summary .om-button { white-space: normal; }
 .om-account-metrics p { margin-bottom: 0; }
 .om-plan-usage { display: grid; gap: 0; overflow: hidden; }
 .om-plan-usage-identity { min-width: 0; }
@@ -951,6 +961,9 @@
 .om-runtime-row-main { display: grid; gap: var(--motion-space-2); min-width: 0; flex: 1 1 0; }
 .om-runtime-row-main small { overflow-wrap: anywhere; }
 .om-runtime-row-title { display: flex; align-items: center; gap: var(--motion-space-8); flex-wrap: wrap; min-width: 0; }
+.om-runtime-row-failure { display: flex; align-items: flex-start; gap: var(--motion-space-6); margin: 0; color: var(--motion-muted); font-size: var(--motion-text-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.om-runtime-row-failure > svg { flex-shrink: 0; margin-top: 0.15em; color: var(--motion-warning); }
+.om-runtime-row-failure strong { color: var(--motion-text); font-weight: var(--motion-weight-medium); }
 .om-runtime-row-actions { display: flex; align-items: center; gap: var(--motion-space-8); flex-wrap: wrap; flex-shrink: 0; }
 .om-runtime-dot { width: 8px; height: 8px; border-radius: var(--motion-radius-full); background: var(--motion-border); flex-shrink: 0; transition: background var(--motion-duration-fast) var(--motion-ease-out); }
 .om-runtime-dot[data-online="true"] { background: var(--motion-status-on); }
@@ -1444,4 +1457,13 @@
 .om-app-stage-body [data-media-tabs]:empty,
 .om-app-collapsed-bar:has([data-media-tabs]:not(:empty)) .om-app-collapsed-bar-left > :is(.om-app-brand, .om-app-collapsed-title, .om-app-collapsed-divider) {
   display: none;
+}
+
+.om-image-menu-badge[data-tone='free'] {
+  padding-inline: var(--motion-space-8);
+  border: 0;
+  border-radius: var(--motion-radius-full);
+  background: color-mix(in srgb, var(--motion-brand) 14%, var(--motion-panel));
+  color: var(--motion-accent);
+  font-weight: var(--motion-weight-medium);
 }

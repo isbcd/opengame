@@ -712,6 +712,7 @@ describe('gamePublishStore', () => {
 
   it('in the cloud, yellow compliance auto-fix attaches structured compliance reasons and matches prompt copy to actual failures', async () => {
     setCachedCloudDisklessMode(true);
+    vi.stubGlobal('navigator', { languages: ['ar'] });
     try {
       gamePublishActions.open(input);
       await gamePublishActions.requestComplianceUpgrade(input.artifactId, 'needs-compliance', {
