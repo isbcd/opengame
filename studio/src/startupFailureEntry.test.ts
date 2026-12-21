@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-vi.mock('./i18n/localePreference', () => ({ readLocale: () => 'en' }));
+vi.mock('./i18n/initialLocale', () => ({ readInitialLocaleChoice: () => ({ locale: 'en' }) }));
 vi.mock('./router/initialExplore', () => ({ initialLandingPage: () => 'explore' }));
 vi.mock('./router/pageImports', () => ({
   loadExplorePage: () => new Promise(() => {}),
