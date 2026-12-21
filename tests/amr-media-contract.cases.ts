@@ -11,7 +11,6 @@ import {
   getAmrSpatialParameters,
   getAmrVerifiedSpeechVoices,
   getAmrVideoAudioFallback,
-  isAmrFirstFrameRatioModel,
 } from '../shared/amr-media-contract.ts';
 import {
   assertOpenDesignMediaRequestParameters,
@@ -66,8 +65,8 @@ test('consolidated AMR registry is deeply frozen and retires expand=schema', () 
   assert.equal(getAmrVideoAudioFallback('wan-2.7'), 'always_on');
   assert.equal(getAmrVideoAudioFallback('magi-2'), 'always_on');
   assert.equal(getAmrVideoAudioFallback('doubao-seedance-2-5-260628'), 'toggle_on');
-  assert.equal(isAmrFirstFrameRatioModel('wan-2.7'), true);
-  assert.equal(isAmrFirstFrameRatioModel('happywan'), false);
+  assert.equal(usesInputImageRatio({ provider: 'opendesign', modality: 'video', modelId: 'wan-2.7' }, true), true);
+  assert.equal(usesInputImageRatio({ provider: 'opendesign', modality: 'video', modelId: 'happywan' }, true), false);
   assert.equal(openDesignVideoModels.find(m => m.modelId === 'magi-2')?.durations.default, 5);
   assert.deepEqual(getAmrSpatialMeshFaceParam('hy-3d-3.6'), {
     key: 'face_count',

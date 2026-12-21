@@ -1,6 +1,7 @@
 /**
  * Upstream completion timing attribution helpers for Pilot media generation telemetry (OPEND-7941).
  */
+import { readPilotRecordString as readStringField } from './media-tracking-errors.ts';
 
 export interface PilotObservedRemoteCompletion {
   readonly completedAtMs: number;
@@ -9,12 +10,6 @@ export interface PilotObservedRemoteCompletion {
 }
 
 const MAX_NEGATIVE_CLOCK_SKEW_MS = 5_000;
-
-export function readStringField(obj: Record<string, unknown> | null, key: string): string | undefined {
-  if (!obj) return undefined;
-  const val = obj[key];
-  return typeof val === 'string' && val.trim() ? val.trim() : undefined;
-}
 
 function readPilotTimestampMs(obj: Record<string, unknown> | null, key: string): number | null {
   if (!obj) return null;

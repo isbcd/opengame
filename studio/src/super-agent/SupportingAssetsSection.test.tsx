@@ -14,7 +14,7 @@ import {
   formatLiveMediaStageLabel,
   formatSupportingAudioClock,
 } from './SupportingAssetsSection';
-import { resolveLiveMediaStudioId } from './ExecutionTimeline';
+import { resolveLiveMediaStudioId } from './chatStudioId';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 
 const mockUseModelThumbnail = vi.fn((_src?: string, _enabled?: boolean) => ({
