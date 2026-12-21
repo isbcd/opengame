@@ -295,13 +295,12 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
   }
 }
 
-type MergedSessionState = 'signed_out' | 'signed_in' | 'changed';
+export type MergedSessionState = 'signed_out' | 'signed_in' | 'changed';
 export type MergedSessionSource = 'od-session' | 'od-auth-session';
 
 interface MergedSessionSubscriptionOptions {
   /** Returns whether this tab's hosted-account store is already signed out. */
   isSignedOut?: () => boolean;
-  hadSession?: () => boolean;
 }
 
 /** Calls `onChange` for merged-host transitions, deduping only paired sign-out notices. */
@@ -319,37 +318,36 @@ export function subscribeMergedSessionChanges(
   const unsubscribeAmrSession = subscribeAmrAuthSessionChanges(message => {
     apply(message === 'changed' ? 'changed' : 'signed_out', 'od-auth-session');
   });
-  const merged = !!readPublicBase();
-  const revalidate = () => apply('changed', 'od-session');
-  const onFocus = () => {
-    if (getPrivateSwrIdentity() || options.hadSession?.()) revalidate();
-  };
-  const onRestore = (event: PageTransitionEvent) => {
-    if (event.persisted) {
-      if (merged) revalidate();
-      else onFocus();
-    }
-  };
-  const onVisible = () => {
-    if (document.visibilityState === 'visible') {
-      if (amrChannel || !merged) onFocus();
-      else revalidate();
-    }
-  };
-  const enabled = typeof window !== 'undefined' && readAmrSignoutConfig() !== null;
-  if (enabled) {
-    window.addEventListener('focus', onFocus);
-    window.addEventListener('pageshow', onRestore);
-    document.addEventListener('visibilitychange', onVisible);
-  }
   return () => {
-    if (enabled) {
-      window.removeEventListener('focus', onFocus);
-      window.removeEventListener('pageshow', onRestore);
-      document.removeEventListener('visibilitychange', onVisible);
-    }
     unsubscribeOdSession();
     unsubscribeAmrSession();
+  };
+}
+
+// A tab return requests verification only. Login subscribers must never re-arm a silent probe for it.
+export function subscribeMergedSessionReturn(revalidate: () => void, hadSession: () => boolean): () => void {
+  const merged = !!readPublicBase();
+  if (typeof window === 'undefined' || (!merged && !readAmrSignoutConfig())) return () => {};
+  const onFocus = () => {
+    if (getPrivateSwrIdentity() || hadSession()) revalidate();
+  };
+  const onRestore = (event: PageTransitionEvent) => {
+    if (!event.persisted) return;
+    if (merged) revalidate();
+    else onFocus();
+  };
+  const onVisible = () => {
+    if (document.visibilityState !== 'visible') return;
+    if (merged && !amrChannel) revalidate();
+    else onFocus();
+  };
+  window.addEventListener('focus', onFocus);
+  window.addEventListener('pageshow', onRestore);
+  document.addEventListener('visibilitychange', onVisible);
+  return () => {
+    window.removeEventListener('focus', onFocus);
+    window.removeEventListener('pageshow', onRestore);
+    document.removeEventListener('visibilitychange', onVisible);
   };
 }
 

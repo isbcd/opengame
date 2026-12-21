@@ -16,6 +16,7 @@ import {
   signOutMergedSiteAmrSessionBeforeNavigation,
   subscribeAmrAuthSessionChanges,
   subscribeMergedSessionChanges,
+  subscribeMergedSessionReturn,
   subscribeOdSessionChanges,
   type OdSessionChangedMessage,
 } from './odSessionChannel';
@@ -616,7 +617,7 @@ it('revalidates restored pages and visible tabs without a working channel', () =
   const revalidate = vi.fn();
   const page = vi.spyOn(window, 'addEventListener');
   const visibility = vi.spyOn(document, 'addEventListener');
-  const unsubscribe = subscribeMergedSessionChanges(revalidate);
+  const unsubscribe = subscribeMergedSessionReturn(revalidate, () => false);
   try {
     const restore = page.mock.calls.find(([name]) => name === 'pageshow')?.[1] as EventListener;
     const visible = visibility.mock.calls.find(([name]) => name === 'visibilitychange')?.[1] as EventListener;
@@ -715,14 +716,51 @@ it('rechecks a signed-in legacy tab on return after a merged-host logout without
   });
   document.head.appendChild(meta);
   const recheck = vi.fn();
-  const unsubscribe = subscribeMergedSessionChanges(recheck, { hadSession: () => true });
+  const unsubscribe = subscribeMergedSessionReturn(recheck, () => true);
   const target: EventTarget = window;
   try {
     target.dispatchEvent(new Event('focus'));
-    expect(recheck).toHaveBeenCalledExactlyOnceWith('changed', 'od-session');
+    expect(recheck).toHaveBeenCalledExactlyOnceWith();
     expect(fakeChannels.size).toBe(0);
   } finally {
     unsubscribe();
     meta.remove();
   }
+});
+
+it.each(['passthrough', 'split'])('verifies %s returns without AMR metadata or login notices', mount => {
+  useAmrMergedSite(false);
+  const meta = document.head.querySelector<HTMLMetaElement>('meta[name="od-public-base"]')!;
+  if (mount === 'passthrough') meta.dataset.auth = meta.dataset.api = meta.dataset.assets = meta.content;
+  const notice = vi.fn();
+  const recheck = vi.fn();
+  const unsubscribe = subscribeMergedSessionChanges(notice);
+  const stop = subscribeMergedSessionReturn(recheck, () => true);
+  const page: EventTarget = window, visibility: EventTarget = document;
+  try {
+    page.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false }));
+    expect(recheck).not.toHaveBeenCalled();
+    page.dispatchEvent(new Event('focus'));
+    visibility.dispatchEvent(new Event('visibilitychange'));
+    page.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    expect(recheck).toHaveBeenCalledTimes(3);
+    expect(notice).not.toHaveBeenCalled();
+    expect(fakeChannels.has(OD_AUTH_SESSION_CHANNEL_NAME)).toBe(false);
+    stop();
+    page.dispatchEvent(new Event('focus'));
+    expect(recheck).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+    unsubscribe();
+  }
+});
+
+it('leaves a standalone application tab without legacy logout metadata alone', () => {
+  const recheck = vi.fn();
+  const stop = subscribeMergedSessionReturn(recheck, () => true);
+  const page: EventTarget = window;
+  try {
+    page.dispatchEvent(new Event('focus'));
+    expect(recheck).not.toHaveBeenCalled();
+  } finally { stop(); }
 });
