@@ -1,7 +1,9 @@
 import os from 'node:os';
-import type { Job } from 'bullmq';
+import { DelayedError, type Job } from 'bullmq';
+import { QUEUE_NAMES } from '../contracts/jobs.ts';
+import { runWithBullMqJobDuration } from '../observability/metrics.ts';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, statfs } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Logger } from '../infra/logger.ts';
@@ -67,4 +69,28 @@ export async function runWithRenderScratch<T>(
   }
   logger.info('Starting render with scratch space', context);
   return withRenderScratch(base, logger, runJob);
+}
+
+// The render deployment mounts a single-container, pod-local emptyDir named tmp.
+// A Kubernetes service address alone says nothing about the filesystem backing TMPDIR.
+export async function dedicatedRenderTmp(
+  role: string, base: string, logger: Logger, mountInfo = () => readFile('/proc/self/mountinfo', 'utf8'),
+): Promise<boolean> {
+  if (role !== 'render' || base !== '/tmp') return false;
+  const info = await mountInfo().catch(error => {
+    logger.warn('Cannot verify render scratch mount, retaining recent directories', { error });
+    return '';
+  });
+  const mounts = info.split('\n').map(line => line.split(' '))
+    .filter(fields => fields[4] === base);
+  return mounts.length === 1 && /\/pods\/[\da-f-]+\/volumes\/kubernetes\.io~empty-dir\/tmp$/.test(mounts[0][3]);
+}
+
+// Translate the cooperative yield outside the tracing span but inside the duration timer.
+export function measureRenderDelivery<T>(execute: () => Promise<T>) {
+  return runWithBullMqJobDuration(QUEUE_NAMES.renderExport, async () => {
+    const result = await execute();
+    if (result === RENDER_DELAYED) throw new DelayedError();
+    return result;
+  });
 }

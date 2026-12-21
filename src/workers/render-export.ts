@@ -580,7 +580,7 @@ const TRAILER_TEMP_PREFIXES = ['opengame-revision-', 'openmotion-game-chrome-'];
 const TRAILER_TEMP_MAX_AGE_MS = 60 * 60_000;
 
 /** Sweep before starting the consumer. Shared local directories may still belong to other processes. */
-export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?: Logger, inPod = false): Promise<number> {
+export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?: Logger, exclusive = false): Promise<number> {
   let removed = 0;
   try {
     const entries = await readdir(tmpBaseDir, { withFileTypes: true });
@@ -591,7 +591,7 @@ export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?
       const workerOwned = [scratchPrefix, 'om-render-', 'om-thumb-', 'om-filmstrip-'].some(prefix => entry.name.startsWith(prefix));
       if (!sharedTrailer && !workerOwned) continue;
       // These names are also used by the api and the desktop; on a shared machine only long-abandoned ones go.
-      if ((entry.name.startsWith(scratchPrefix) && !inPod) || sharedTrailer) {
+      if (!exclusive && (entry.name.startsWith(scratchPrefix) || sharedTrailer)) {
         const modified = await stat(path.join(tmpBaseDir, entry.name)).then((info) => info.mtimeMs).catch(() => Date.now());
         if (Date.now() - modified < TRAILER_TEMP_MAX_AGE_MS) continue;
       }

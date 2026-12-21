@@ -3,9 +3,11 @@ import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { DelayedError } from 'bullmq';
+import { bullMqJobDurationSeconds } from '../../src/observability/metrics.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { sweepStaleRenderTempDirs } from '../../src/workers/render-export.ts';
-import { checkRenderSpace, scratchPrefix, RENDER_DELAYED, runWithRenderScratch, withRenderScratch } from '../../src/workers/render-scratch.ts';
+import { checkRenderSpace, dedicatedRenderTmp, measureRenderDelivery, scratchPrefix, RENDER_DELAYED, runWithRenderScratch, withRenderScratch } from '../../src/workers/render-scratch.ts';
 
 const SILENT_LOGGER = createLogger({ level: 'error', sink: () => {} });
 
@@ -33,9 +35,9 @@ describe('Render worker scratch isolation', () => {
     }
   });
 
-  it('delays a low-space delivery before the application claims it', async () => {
+  it('excludes low-space and catalog yields from duration while counting success and failure once', async () => {
     let delayed = false;
-    const result = await runWithRenderScratch({
+    await assert.rejects(measureRenderDelivery(() => runWithRenderScratch({
       name: 'export_render',
       async moveToDelayed(time, token) {
         assert.ok(time > Date.now());
@@ -43,9 +45,16 @@ describe('Render worker scratch isolation', () => {
         delayed = true;
       },
     }, 'lease', 1, SILENT_LOGGER, async () => assert.fail('unexpected claim'), true,
-    async () => ({ available: 0, used: 123, free: 999, low: true }));
+    async () => ({ available: 0, used: 123, free: 999, low: true }))), DelayedError);
     assert.equal(delayed, true);
-    assert.equal(result, RENDER_DELAYED);
+    await assert.rejects(measureRenderDelivery(async () => RENDER_DELAYED), DelayedError);
+    const samples = async () => (await bullMqJobDurationSeconds.get()).values
+      .filter(v => v.labels.queue === 'render-export' && v.metricName?.endsWith('_count'))
+      .map(v => [v.labels.outcome, v.value]);
+    assert.deepEqual(await samples(), []);
+    assert.equal(await measureRenderDelivery(async () => 'done'), 'done');
+    await assert.rejects(measureRenderDelivery(async () => { throw new Error('failed'); }), /failed/);
+    assert.deepEqual(await samples(), [['completed', 1], ['failed', 1]]);
   });
 
   it('accounts for emptyDir usage even on a larger host filesystem', { skip: process.platform !== 'linux' }, async () => {
@@ -62,11 +71,21 @@ describe('Render worker scratch isolation', () => {
 
 it('reclaims recent crash residue on a dedicated pod volume but protects shared local work', async () => {
   await withRenderScratch(os.tmpdir(), SILENT_LOGGER, async base => {
-    const residue = await mkdtemp(path.join(base, scratchPrefix));
+    const residue = await Promise.all([scratchPrefix, 'trailer-cover-', 'openmotion-trailer-frames-',
+      'opengame-revision-', 'openmotion-game-chrome-'].map(prefix => mkdtemp(path.join(base, prefix))));
     const unrelated = await mkdtemp(path.join(base, 'other-'));
     assert.equal(await sweepStaleRenderTempDirs(base, SILENT_LOGGER), 0);
-    assert.equal(await sweepStaleRenderTempDirs(base, SILENT_LOGGER, true), 1);
-    await assert.rejects(access(residue), { code: 'ENOENT' });
+    assert.equal(await sweepStaleRenderTempDirs(base, SILENT_LOGGER, true), residue.length);
+    for (const dir of residue) await assert.rejects(access(dir), { code: 'ENOENT' });
     await access(unrelated);
   });
+});
+
+it('requires the render deployment tmp emptyDir mount before bypassing the age guard', async () => {
+  const mount = '55 33 8:1 /var/lib/kubelet/pods/ab-12/volumes/kubernetes.io~empty-dir/tmp /tmp rw - ext4 /dev/test rw';
+  assert.equal(await dedicatedRenderTmp('render', '/tmp', SILENT_LOGGER, async () => mount), true);
+  assert.equal(await dedicatedRenderTmp('api', '/tmp', SILENT_LOGGER, async () => mount), false);
+  assert.equal(await dedicatedRenderTmp('render', '/shared', SILENT_LOGGER, async () => mount), false);
+  assert.equal(await dedicatedRenderTmp('render', '/tmp', SILENT_LOGGER, async () => mount.replace('empty-dir', 'host-path')), false);
+  assert.equal(await dedicatedRenderTmp('render', '/tmp', SILENT_LOGGER, async () => { throw new Error('unavailable'); }), false);
 });

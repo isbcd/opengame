@@ -49,7 +49,7 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server } 
 import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
 import { GameError, markSafeClientHttpError } from './shared/game-error.ts';
-import { gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport } from './gateway/game-browser.ts';import { reportTrailerPhase, trailerClipTiming, trailerPhaseClock, type TrailerRecordingPhaseListener } from './gateway/trailer-recording-timing.ts';import { encodeTrailerClip, screencastVideoFilter, startJpegFrameCapture, type TrailerClipCapture } from './gateway/trailer-clip-recorder.ts';
+import { gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, launchTrailerCover, type GameViewport } from './gateway/game-browser.ts';import { reportTrailerPhase, trailerClipTiming, trailerPhaseClock, type TrailerRecordingPhaseListener } from './gateway/trailer-recording-timing.ts';import { encodeTrailerClip, screencastVideoFilter, startJpegFrameCapture, type TrailerClipCapture } from './gateway/trailer-clip-recorder.ts';
 export { GameError, markSafeClientHttpError, gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport };
 export { GAME_BROWSER_BASE_ARGS, PORTRAIT_GAME_VIEWPORT } from './gateway/game-browser.ts';
 import { browserExecutable, browserAutomation } from './browser.ts';
@@ -1303,19 +1303,19 @@ export function assertGameCoverSize(
 }
 
 /** Render the cover as an image only, in a fresh offline browser, like the isolated brand logo capture. */
-export async function rasterizeTrailerSvg(bytes: Buffer, orientation: 'portrait' | 'landscape', runtimeRoot = pluginRoot) {
+export async function rasterizeTrailerSvg(bytes: Buffer, orientation: 'portrait' | 'landscape', runtimeRoot = pluginRoot, tmpDir?: string, launch = launchTrailerCover) {
   if (!bytes.length || bytes.length > 500_000) throw new GameError('Invalid trailer SVG size');
   const { width, height } = gameCoverDimensions(bytes, '.svg');
   assertGameCoverSize({ width, height }, orientation);
   if (!Number.isInteger(width) || !Number.isInteger(height) || width * height > 4096 * 4096) {
     throw new GameError('Invalid trailer SVG dimensions');
   }
-  const profile = await mkdtemp(path.join(tmpdir(), 'trailer-cover-'));
+  const profile = await mkdtemp(path.join(tmpDir ?? tmpdir(), 'trailer-cover-'));
   let browser: Browser | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    browser = await launchGameBrowser(await browserAutomation(runtimeRoot), {
-      executablePath: await browserExecutable(), userDataDir: profile, timeout: 5000,
+    browser = await launch(runtimeRoot, {
+      userDataDir: profile, tmpDir: tmpDir ? profile : undefined, timeout: 5000,
       defaultViewport: { width, height, deviceScaleFactor: 1 },
     });
     // Bound decode and screenshot as well as loading. This process serves only this cover.

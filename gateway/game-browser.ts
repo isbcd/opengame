@@ -1,6 +1,6 @@
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import type { Browser } from 'puppeteer-core';
-import { requireLinuxChromiumSandbox } from '../browser.ts';
+import { browserAutomation, browserExecutable, requireLinuxChromiumSandbox } from '../browser.ts';
 import type { GameCard } from '../shared/game-contract.ts';
 import { GameError } from '../shared/game-error.ts';
 
@@ -71,4 +71,8 @@ export async function launchGameBrowser(
       : '';
     throw new GameError(`Headless game browser failed to launch: ${rawMessage}${hint}`, 500, 'GAME_BROWSER_LAUNCH_FAILED', false);
   }
+}
+
+export async function launchTrailerCover(runtimeRoot: string, options: Omit<Parameters<typeof launchGameBrowser>[1], 'executablePath'>) {
+  return launchGameBrowser(await browserAutomation(runtimeRoot), { ...options, executablePath: await browserExecutable() });
 }
