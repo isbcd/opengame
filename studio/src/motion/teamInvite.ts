@@ -27,7 +27,7 @@ export function shouldShowSoloTeamInvitePrompt(account: CloudAccountSummary | nu
   return true;
 }
 
-export type TeamConsoleIntent = 'members' | 'invite';
+export type TeamConsoleIntent = 'members' | 'invite' | 'create';
 
 export function buildTeamConsoleUrl(
   account: CloudAccountSummary | null | undefined,
@@ -40,7 +40,7 @@ export function buildTeamConsoleUrl(
     const url = new URL(rawBase);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
     url.pathname = url.pathname.replace(/\/(?:settings|team)\/?$/, '').replace(/\/?$/, '/team');
-    if (externalWsId) {
+    if (intent !== 'create' && externalWsId) {
       const params = new URLSearchParams({ workspaceId: externalWsId });
       if (intent === 'invite') {
         params.set('invite', 'auto');

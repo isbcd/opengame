@@ -35,9 +35,12 @@ describe('teamInvite helpers', () => {
     vi.restoreAllMocks();
   });
 
-  it('builds the AMR /team URLs for both members management and invite intents', () => {
+  it('builds the AMR /team URLs for members management, invite, and create workspace intents', () => {
     expect(buildTeamConsoleUrl(makeAccount(), 'members')).toBe(
       'https://account.opendesign.ai/team?workspaceId=ext-ws-1',
+    );
+    expect(buildTeamConsoleUrl(makeAccount(), 'create')).toBe(
+      'https://account.opendesign.ai/team',
     );
     expect(buildTeamInviteUrl(makeAccount())).toBe(
       'https://account.opendesign.ai/team?workspaceId=ext-ws-1&invite=auto&workspaceScope=invite',

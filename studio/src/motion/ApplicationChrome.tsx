@@ -149,13 +149,18 @@ export function ApplicationAccountMenu({
       // Keep menu resilient on transient network errors.
     }
   };
-  const openTeamConsole = (intent: 'members' | 'invite') => {
+  const openTeamConsole = (intent: 'members' | 'invite' | 'create') => {
     trackV2ElementClicked({
       ...v2RouteFields,
       area: 'user_menu',
       element: 'open_external',
       nav_target: 'external',
-      option_value: intent === 'members' ? 'manage_members' : 'invite_teammates',
+      option_value:
+        intent === 'create'
+          ? 'create_workspace'
+          : intent === 'members'
+            ? 'manage_members'
+            : 'invite_teammates',
     });
     const href = buildTeamConsoleUrl(account, intent);
     if (href) {
@@ -225,25 +230,24 @@ export function ApplicationAccountMenu({
                   </MenuRadioItem>
                 ))}
               </MenuRadioGroup>
+              <MenuSeparator />
+              <MenuItem onClick={() => openTeamConsole('create')}>
+                <span className="om-menu-label">
+                  <RemixIcon name="add-line" size={16} />
+                  {isZh ? '创建工作空间' : 'Create workspace'}
+                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+                </span>
+              </MenuItem>
             </MenuSubmenu>
           )}
           {canInviteMembers && (
-            <>
-              <MenuItem onClick={() => openTeamConsole('members')}>
-                <span className="om-menu-label">
-                  <RemixIcon name="group-line" size={16} />
-                  {isZh ? '成员管理' : 'Members'}
-                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
-                </span>
-              </MenuItem>
-              <MenuItem onClick={() => openTeamConsole('invite')}>
-                <span className="om-menu-label">
-                  <RemixIcon name="user-add-line" size={16} />
-                  {isZh ? '添加成员' : 'Invite members'}
-                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
-                </span>
-              </MenuItem>
-            </>
+            <MenuItem onClick={() => openTeamConsole('members')}>
+              <span className="om-menu-label">
+                <RemixIcon name="group-line" size={16} />
+                {isZh ? '团队成员' : 'Team members'}
+                <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+              </span>
+            </MenuItem>
           )}
         </>
       )}
