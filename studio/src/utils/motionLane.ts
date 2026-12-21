@@ -71,7 +71,21 @@ export function guardLaneDraft() {
   return remove;
 }
 
+// A local logout owns navigation until its bounded upstream requests settle.
+// Mounted editors still unmount immediately when their account disappears.
+let pendingNavigation = 0;
+
+export async function deferLogoutNavigation<T>(logout: () => Promise<T>): Promise<T> {
+  pendingNavigation++;
+  try {
+    return await logout();
+  } finally {
+    pendingNavigation--;
+  }
+}
+
 export function redirectAfterLogout(): void {
+  if (pendingNavigation) return;
   for (const remove of draftGuards) remove();
   window.location.replace(publicUrl('/'));
 }

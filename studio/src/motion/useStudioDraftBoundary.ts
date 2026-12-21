@@ -20,12 +20,13 @@ export function useWorkspaceOwner(projectId?: string): number | null {
   const epoch = usePrivateAccountLeaveEpoch();
   const guest = useIsKnownCloudGuest();
   const editor = Boolean(projectId && readPublicBase() && isEditorSpaPath(studioPathname(), location.search, location.hash));
-  const previous = useRef({ epoch, editor, guest });
+  const previous = useRef({ epoch, editor, guest, retired: false });
   const retired = previous.current.editor && editor &&
-    (previous.current.epoch !== epoch || (guest && !previous.current.guest));
+    (previous.current.retired || previous.current.epoch !== epoch || (guest && !previous.current.guest));
   useLayoutEffect(() => {
-    if (retired) redirectAfterLogout();
-    else previous.current = { epoch, editor, guest };
+    const navigate = retired && !previous.current.retired;
+    previous.current = { epoch, editor, guest, retired };
+    if (navigate) redirectAfterLogout();
   }, [retired, epoch, editor, guest]);
   return retired ? null : epoch;
 }

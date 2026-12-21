@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { guardLaneDraft } from '../utils/motionLane';
+import { guardLaneDraft, redirectAfterLogout } from '../utils/motionLane';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { syncHostedAccountAfterSignIn, probeHostedAccountAfterSignIn, signOutHostedAccount, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { beginLaneLogout, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
@@ -111,6 +111,9 @@ it('waits for the AMR sign-out before navigating away', async () => {
       const signoutCall = fetcher.mock.calls.find(([input]) => input === signoutUrl);
       expect(signoutCall?.[1]).toMatchObject({ method: 'POST', keepalive: true });
     });
+    // The editor observes account invalidation while AMR is still pending.
+    redirectAfterLogout();
+    expect(replace).not.toHaveBeenCalled();
     resolveSignout(new Response(null, { status: 204 }));
     await logout;
     expect(replace).toHaveBeenCalledOnce();

@@ -1,6 +1,6 @@
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { takeBillingAccountRefresh } from './billingReturn';
-import { motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
+import { deferLogoutNavigation, motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
 import type { CloudAccountSummary, CloudSummaryApiResponse } from './cloudAccountTypes';
 import { parseSignupGrant } from '../../../shared/signup-grant';
 import {
@@ -668,10 +668,6 @@ subscribeRemoteAccountChange(change => {
   }
 });
 
-/**
- * Sign out of the hosted cloud session and clear all client-side
- * session, One Tap / silent sign-in, SWR cache, and tracking identity state.
- */
 export async function signOutHostedAccount(options?: { skipProviderRefresh?: boolean }): Promise<CloudAccountSummary> {
   const owner = studioSignoutOwner(hostedAccountSummary?.appUserId);
   const pending = beginLaneLogout(hostedAccountSummary?.userId);
@@ -683,14 +679,16 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
     });
     if (result?.ok !== true) throw new Error('Could not sign out');
   }
-  finishLaneLogout(pending);
-  suppressOneTapAfterConfirmedLogout();
-  markAuthenticatedSession(false);
-  markHostedAccountSignedOut();
-  resetMotionTrackingIdentity();
-  if (!options?.skipProviderRefresh) notifyProvidersChanged();
-  dispatchCloudSignOutAccountChanged();
-  await signOutMergedSiteAmrSessionBeforeNavigation(owner).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
+  await deferLogoutNavigation(async () => {
+    finishLaneLogout(pending);
+    suppressOneTapAfterConfirmedLogout();
+    markAuthenticatedSession(false);
+    markHostedAccountSignedOut();
+    resetMotionTrackingIdentity();
+    if (!options?.skipProviderRefresh) notifyProvidersChanged();
+    dispatchCloudSignOutAccountChanged();
+    await signOutMergedSiteAmrSessionBeforeNavigation(owner).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
+  });
   announceOdSessionChange('logout');
   // Replace the private page only after retiring local account state.
   if (!isDesktopApp()) redirectAfterLogout();
