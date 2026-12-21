@@ -81,6 +81,7 @@ export const ENV = {
   // Hand-off between the product's own processes
   mcpUrl: 'APP_MCP_URL',
   mcpToken: 'APP_MCP_TOKEN',
+  mcpRelayTimeoutMs: 'APP_MCP_RELAY_TIMEOUT_MS',
   bridgeServer: 'APP_BRIDGE_SERVER',
   bridgeToken: 'APP_BRIDGE_TOKEN',
   bridgeRunId: 'APP_BRIDGE_RUN_ID',
