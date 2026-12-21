@@ -124,7 +124,7 @@ describe('Studio media and route bundle performance budgets (Wave 2)', () => {
     const forbidden = [...graph].filter(([file]) => /(?:^|\/)game(?:Bundled)?Catalog\.[cm]?[jt]sx?$/.test(file));
     expect(forbidden.map(([, chain]) => chain.join(' -> '))).toEqual([]);
     for (const [file] of graph) {
-      expect(readRepoFile(file), file).not.toMatch(/import\.meta\.glob[^;]*templates\/games\//s);
+      expect(readRepoFile(file), file).not.toMatch(/import\.meta\.glob[^;]*templates\/games\/[^'"]*\*/s);
     }
   });
 
@@ -136,7 +136,7 @@ describe('Studio media and route bundle performance budgets (Wave 2)', () => {
     expect(forbidden.map(([, chain]) => chain.join(' -> '))).toEqual([]);
     for (const [file] of graph) {
       if (file.endsWith('.json')) continue;
-      expect(readRepoFile(file), file).not.toMatch(/import\.meta\.glob[^;]*templates\/games\//s);
+      expect(readRepoFile(file), file).not.toMatch(/import\.meta\.glob[^;]*templates\/games\/[^'"]*\*/s);
     }
   });
 
@@ -148,8 +148,15 @@ describe('Studio media and route bundle performance budgets (Wave 2)', () => {
     expect(forbidden.map(([, chain]) => chain.join(' -> '))).toEqual([]);
     for (const [file] of graph) {
       if (file.endsWith('.json')) continue;
-      expect(readRepoFile(file), file).not.toMatch(/import\.meta\.glob[^;]*templates\/games\//s);
+      expect(readRepoFile(file), file).not.toMatch(/import\.meta\.glob[^;]*templates\/games\/[^'"]*\*/s);
     }
+  });
+
+  it('keeps starterBundledGames free of bare static template game.json imports so cloud Docker builds succeed after moving card defaults', () => {
+    const source = readRepoFile('studio/src/motion/game/starterBundledGames.ts');
+    expect(source).not.toMatch(/from\s+['"][^'"]*templates\/games\/[^'"]*game\.json['"]/);
+    expect(source).not.toMatch(/import\.meta\.glob[^;]*templates\/games\/[^'"]*\*/s);
+    expect(source).toMatch(/import\.meta\.glob/);
   });
 
   it('keeps main boot shell eager graph free of heavy Agent tool schemas and repository-media.json', () => {
