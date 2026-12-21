@@ -245,9 +245,9 @@ export function useProjectArchives(
         <div className="om-project-manager-toolbar">
           <TabsList aria-label={t('All projects')}><Tab value="projects">{t('Projects')}</Tab><Tab value="trash">{t('Trash')}</Tab></TabsList>
           {tab === 'projects' && <div className="om-settings-actions">
-            <Button variant="ghost" className="om-button h-auto" data-primary disabled={locked} onClick={() => { tracking.reportProjectsClick('import_projects'); chooseImport(); }}><RemixIcon name="upload-2-line" size={16} />{t(busy === 'import' ? 'Importing…' : 'Import projects')}</Button>
+            <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={locked} onClick={() => { tracking.reportProjectsClick('import_projects'); chooseImport(); }}><RemixIcon name="upload-2-line" size={16} />{t(busy === 'import' ? 'Importing…' : 'Import projects')}</Button>
             <Popover modal={false} align="end" aria-label={t('Import help')} className="om-project-import-help"
-              trigger={<IconButton variant="ghost" type="button" className="motion-icon-button" aria-label={t('Import help')} icon={<RemixIcon name="question-line" size={18} />} />}>
+              trigger={<IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" aria-label={t('Import help')} icon={<RemixIcon name="question-line" size={18} />} />}>
               <h3 className="om-subtitle">{t('Start with a HyperFrames project')}</h3>
               <p className="om-muted">{t('Zip your HyperFrames project folder with its source and local assets, then choose Import projects to continue editing in OpenMotion.')}</p>
               <p className="om-muted">{t('OpenMotion or HyperFrames ZIP · Up to 500 MB. Local assets are included; linked online resources still need the internet.')}</p>
@@ -260,21 +260,21 @@ export function useProjectArchives(
             <div className="om-settings-actions">
               <Checkbox aria-label={t('Select visible projects')} checked={allVisibleSelected} mixed={visibleSelected > 0 && !allVisibleSelected} disabled={locked || !visible.length} onCheckedChange={checked => toggleSelection(visible.map(project => project.id), checked)} />
               <span className="om-muted" aria-live="polite">{t('{count} selected', { count: selected.length })}</span>
-              {selected.length > 0 && <Button variant="ghost" size="sm" disabled={locked} onClick={() => setSelection(new Set())}>{t('Clear project selection')}</Button>}
+              {selected.length > 0 && <Button variant="ghost" size="xs" disabled={locked} onClick={() => setSelection(new Set())}>{t('Clear project selection')}</Button>}
             </div>
             <div className="om-settings-actions">
               {tab === 'projects' ? <>
-                <Button variant="ghost" className="om-button h-auto" disabled={locked || !catalog.length} onClick={() => { tracking.reportProjectsClick('export_projects', { selection_count: selected.length }); void exportProjects(selected.length ? selected.map(project => project.projectId) : undefined); }}>{t(busy === 'export' ? 'Exporting…' : selected.length ? 'Export selected' : 'Export all projects')}</Button>
-                <Button variant="ghost" className="om-button h-auto" disabled={locked || !selected.length} onClick={() => void runLifecycle('trash', selected)}>{t('Move to trash')}</Button>
+                <Button size="sm" variant="ghost" className="om-button h-auto" disabled={locked || !catalog.length} onClick={() => { tracking.reportProjectsClick('export_projects', { selection_count: selected.length }); void exportProjects(selected.length ? selected.map(project => project.projectId) : undefined); }}>{t(busy === 'export' ? 'Exporting…' : selected.length ? 'Export selected' : 'Export all projects')}</Button>
+                <Button size="sm" variant="ghost" className="om-button h-auto" disabled={locked || !selected.length} onClick={() => void runLifecycle('trash', selected)}>{t('Move to trash')}</Button>
               </> : <>
-                <Button variant="ghost" className="om-button h-auto" disabled={locked || !selected.length} onClick={() => void runLifecycle('restore', selected)}>{t('Restore')}</Button>
-                <Button variant="danger" disabled={locked || !selected.length} onClick={event => setDeleteDraft({ projects: selected, returnFocus: event.currentTarget })}>{t('Delete permanently')}</Button>
+                <Button size="sm" variant="ghost" className="om-button h-auto" disabled={locked || !selected.length} onClick={() => void runLifecycle('restore', selected)}>{t('Restore')}</Button>
+                <Button size="sm" variant="danger" disabled={locked || !selected.length} onClick={event => setDeleteDraft({ projects: selected, returnFocus: event.currentTarget })}>{t('Delete permanently')}</Button>
               </>}
             </div>
           </div>
           <div className="om-project-manager-list" aria-label={t(tab === 'trash' ? 'Trash' : 'Project list')} aria-busy={loading || Boolean(busy)}>
             {loading && [0, 1, 2].map(id => <Skeleton key={id} style={{ height: 'var(--motion-control)' }} />)}
-            {workspace.error && !catalog.length && !workspace.status ? <div className="om-empty"><p className="om-muted">{t('Check your connection and try again.')}</p><Button variant="ghost" className="om-button h-auto" onClick={workspace.retryConnection}>{t('Retry')}</Button></div>
+            {workspace.error && !catalog.length && !workspace.status ? <div className="om-empty"><p className="om-muted">{t('Check your connection and try again.')}</p><Button size="sm" variant="ghost" className="om-button h-auto" onClick={workspace.retryConnection}>{t('Retry')}</Button></div>
               : !loading && !visible.length && <p className="om-muted">{t(filter ? 'No matching projects' : tab === 'trash' ? 'Trash is empty' : 'Create a project with your Agent to start editing.')}</p>}
             {visible.map(project => <div className="om-project-manager-row om-nav-row" key={project.id} data-active={tab === 'projects' && workspace.status?.projectId === project.id}>
               <Checkbox aria-label={t('Select {title}', { title: project.title })} checked={selection.has(project.id)} disabled={locked} onCheckedChange={checked => toggleSelection([project.id], checked)} />
@@ -291,15 +291,15 @@ export function useProjectArchives(
           <p className="om-muted">{deleteDraft.projects.length === 1
             ? t('This permanently deletes “{title}” and its local files.', { title: deleteDraft.projects[0].title })
             : t('This permanently deletes {count} selected projects and their local files.', { count: deleteDraft.projects.length })}</p>
-          <div className="om-settings-actions"><Button variant="ghost" type="button" className="om-button h-auto" onClick={() => setDeleteDraft(null)}>{t('Cancel')}</Button>
-            <Button type="button" variant="danger" disabled={locked} onClick={() => { const { projects } = deleteDraft; setDeleteDraft(null); void runLifecycle('delete', projects); }}>{t('Delete permanently')}</Button></div>
+          <div className="om-settings-actions"><Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={() => setDeleteDraft(null)}>{t('Cancel')}</Button>
+            <Button size="sm" type="button" variant="danger" disabled={locked} onClick={() => { const { projects } = deleteDraft; setDeleteDraft(null); void runLifecycle('delete', projects); }}>{t('Delete permanently')}</Button></div>
         </div>
       </SettingsDialog>}
     </SettingsDialog>}
     {renameDraft && <SettingsDialog title={t('Rename project')} onClose={() => setRenameDraft(null)} returnFocus={renameDraft.returnFocus}>
       <form className="om-project-edit-form" onSubmit={event => { event.preventDefault(); void renameProject(renameDraft, name); }}>
         <label className="om-label">{t('Project name')}<span className="om-field"><input autoFocus maxLength={100} value={name} disabled={locked} onFocus={event => event.target.select()} onChange={event => setName(event.target.value)} /></span></label>
-        <div className="om-settings-actions"><Button variant="ghost" type="button" className="om-button h-auto" onClick={() => setRenameDraft(null)}>{t('Cancel')}</Button><Button variant="ghost" className="om-button h-auto" data-primary disabled={locked || !name.trim()}>{t(busy === 'rename' ? 'Saving…' : 'Save')}</Button></div>
+        <div className="om-settings-actions"><Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={() => setRenameDraft(null)}>{t('Cancel')}</Button><Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={locked || !name.trim()}>{t(busy === 'rename' ? 'Saving…' : 'Save')}</Button></div>
       </form>
     </SettingsDialog>}
   </>;

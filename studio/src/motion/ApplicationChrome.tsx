@@ -41,7 +41,7 @@ export function WorkspaceUtilityActions({ openSettings }: { openSettings: (secti
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const item = (label: string, icon: string, action: () => void) => (
     <Tooltip label={t(label)} side="top">
-      <IconButton variant="ghost" className="motion-icon-button" aria-label={t(label)} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')} onClick={action} icon={<RemixIcon name={icon} size={18} />} />
+      <IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t(label)} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')} onClick={action} icon={<RemixIcon name={icon} size={18} />} />
     </Tooltip>
   );
   return <nav className="motion-sidebar-utilities" aria-label={t('Application navigation')}>
@@ -219,7 +219,7 @@ export function ApplicationAccountMenu({
             aria-label={t('Account menu')}
             className="om-account-menu om-selection-panel om-menu-panel"
             trigger={
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 type="button"
                 className="om-app-sidebar-account-more"

@@ -834,7 +834,7 @@ export function ScenarioHub({
                 />
                 <Button
                   type="button"
-                  size="md"
+                  size="sm"
                   variant="primary"
                   className="om-fr-hero-command-cta"
                   icon={<RemixIcon name="sparkling-line" size={14} />}
@@ -907,7 +907,7 @@ export function ScenarioHub({
             <IconButton
               type="button"
               variant="secondary"
-              size="md"
+              size="xs"
               className="om-fr-carousel-nav om-fr-carousel-nav--prev"
               aria-label={isZh ? '上一组作品' : 'Previous showcase'}
               icon={<RemixIcon name="arrow-left-s-line" size={18} />}
@@ -919,7 +919,7 @@ export function ScenarioHub({
             <IconButton
               type="button"
               variant="secondary"
-              size="md"
+              size="xs"
               className="om-fr-carousel-nav om-fr-carousel-nav--next"
               aria-label={isZh ? '下一组作品' : 'Next showcase'}
               icon={<RemixIcon name="arrow-right-s-line" size={18} />}
@@ -1168,7 +1168,7 @@ export function ScenarioHub({
               </div>
               <Button
                 type="button"
-                size="sm"
+                size="xs"
                 variant="secondary"
                 className="om-fr-kits-motion-cta"
                 icon={<RemixIcon name="film-ai-line" size={14} />}
@@ -1351,7 +1351,7 @@ export function ScenarioHub({
               />
               <Button
                 type="button"
-                size="md"
+                size="sm"
                 variant="primary"
                 className="om-fr-hero-command-cta"
                 onClick={() => handleHeroStart()}

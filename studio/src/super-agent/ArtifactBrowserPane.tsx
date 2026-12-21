@@ -770,7 +770,7 @@ function ProjectPreviewCodeView({
           <div className="om-sa-code-header">
             <div className="om-sa-code-header-left">
               <Tooltip label={t('Project files')}>
-                <IconButton
+                <IconButton size="xs"
                   variant="ghost"
                   className="motion-icon-button om-sa-code-sidebar-toggle"
                   data-active={sidebarOpen || undefined}
@@ -804,7 +804,7 @@ function ProjectPreviewCodeView({
                 <span className="om-sa-code-meta">{t('{count} lines', { count: lineCount })}</span>
               )}
               <Tooltip label={t('Copy')}>
-                <IconButton
+                <IconButton size="xs"
                   variant="ghost"
                   className="motion-icon-button om-sa-code-copy-btn"
                   data-copied={copiedCode || undefined}
@@ -893,7 +893,7 @@ function ProjectPreviewCodeView({
             {startupState === 'failed' ? (
               <>
                 <span>{t('This game could not be loaded.')}</span>
-                <Button variant="secondary" onClick={() => {
+                <Button size="sm" variant="secondary" onClick={() => {
                   reportedFrameOutcomeRef.current = null;
                   setStartup(null);
                   setLoadedFrameIdentity(null);
@@ -2133,7 +2133,7 @@ function GameProjectArtifactView({
         {cover && <img src={cover} alt="" />}
         <div className="om-sa-game-external-card">
           <strong>{t('This game only runs on the creator’s site.')}</strong>
-          <Button
+          <Button size="sm"
             variant="ghost"
             className="om-button h-auto"
             data-primary
@@ -2195,7 +2195,7 @@ function GameProjectArtifactView({
         <strong>{stopped ? t('The Agent stopped before finishing this game.') : t('Waiting for your Agent')}</strong>
         <p className="om-muted">{t('Send a prompt in Super Agent or copy the MCP instruction into Codex or Claude Code.')}</p>
         <div className="om-sa-game-draft-actions">
-          <Button
+          <Button size="sm"
             variant="ghost"
             className="om-button h-auto"
             disabled={!handoffText}
@@ -2215,7 +2215,7 @@ function GameProjectArtifactView({
         <div className="om-sa-iframe-frame">
           <div className="om-sa-frame-skeleton" data-game-loading="true" data-game-failed="true" role="alert">
             <span className="om-gp-error">{t('Could not load game files')} · {isolatedPreview.error}</span>
-            <Button variant="secondary" onClick={onReloadPreview}>{t('Retry')}</Button>
+            <Button size="sm" variant="secondary" onClick={onReloadPreview}>{t('Retry')}</Button>
           </div>
         </div>
       </div>
@@ -2414,7 +2414,7 @@ function BrandKitArtifactView({
       <div className="om-empty om-sa-viewer-empty" role="alert">
         <RemixIcon name="error-warning-line" size={24} />
         <p>{error}</p>
-        <Button variant="ghost" className="om-button h-auto" onClick={() => setRetryCount(v => v + 1)}>
+        <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRetryCount(v => v + 1)}>
           {t('Retry')}
         </Button>
       </div>
@@ -2682,7 +2682,7 @@ function WorkspaceFileArtifactView({
           )}
           {data?.content !== undefined && !loading && !error && (
             <Tooltip label={t('Copy')}>
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 className="motion-icon-button om-sa-code-copy-btn"
                 data-copied={copied || undefined}
@@ -2718,7 +2718,7 @@ function WorkspaceFileArtifactView({
             <RemixIcon name="error-warning-line" size={24} />
             <p>{error}</p>
             <div className="om-sa-viewer-error-actions">
-              <Button variant="ghost" className="om-button h-auto" onClick={() => setRetryCount(v => v + 1)}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRetryCount(v => v + 1)}>
                 {t('Retry')}
               </Button>
               <Button
@@ -2797,7 +2797,7 @@ function ImageArtifactView({ url, title }: { url: string; title: string }) {
   return (
     <div className="om-sa-media-stage" data-kind="image">
       <div className="om-sa-zoom-bar">
-        <IconButton
+        <IconButton size="xs"
           variant="ghost"
           className="motion-icon-button"
           aria-label={t('Zoom out')}
@@ -2814,7 +2814,7 @@ function ImageArtifactView({ url, title }: { url: string; title: string }) {
         >
           {Math.round(zoom * 100)}%
         </Button>
-        <IconButton
+        <IconButton size="xs"
           variant="ghost"
           className="motion-icon-button"
           aria-label={t('Zoom in')}
@@ -2829,7 +2829,7 @@ function ImageArtifactView({ url, title }: { url: string; title: string }) {
           <div className="om-empty om-sa-viewer-empty" role="alert">
             <RemixIcon name="error-warning-line" size={24} />
             <p>{t('Could not load image preview')}</p>
-            <Button variant="ghost" className="om-button h-auto" onClick={() => setFailed(false)}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setFailed(false)}>
               {t('Retry')}
             </Button>
           </div>
@@ -4043,7 +4043,7 @@ export function ArtifactBrowserPane({
   };
   const annotateButtonNode = supportsAnnotate ? (
     <Tooltip label={annotateLabel}>
-      <IconButton
+      <IconButton size="xs"
         variant="ghost"
         className="motion-icon-button om-sa-annotate-btn"
         data-active={annotateActive || undefined}
@@ -4171,7 +4171,7 @@ export function ArtifactBrowserPane({
 
   const screenshotButtonNode = canCaptureScreenshot ? (
     <Tooltip label={t('Capture screenshot to chat')}>
-      <Button
+      <Button size="sm"
         type="button"
         variant={useGameAnnotationTools ? 'plain' : 'ghost'}
         className={useGameAnnotationTools ? 'om-sa-annot-tool-btn' : 'motion-icon-button'}
@@ -4188,7 +4188,7 @@ export function ArtifactBrowserPane({
   const useGameRuntimeErrors = isGameStudio && Boolean(publishGameId);
   const consoleButtonNode = !useGameRuntimeErrors && supportsAnnotate && (previewErrorCount > 0 || consoleOpen) ? (
     <Tooltip label={t('Console & errors')}>
-      <Button
+      <Button size="sm"
         variant="ghost"
         type="button"
         className="motion-icon-button om-sa-console-toggle-btn"
@@ -4456,7 +4456,7 @@ export function ArtifactBrowserPane({
       renderPanel={<MenuPanel data-menu-layout="custom" />}
       className="motion-positioned-menu om-sa-browser-menu-popover"
       trigger={
-        <IconButton
+        <IconButton size="xs"
           variant="ghost"
           className="motion-icon-button"
           data-active={browserMenuOpen || undefined}
@@ -4882,7 +4882,7 @@ export function ArtifactBrowserPane({
     <div className="om-sa-nav-btns">
       {returnCatalog && (
         <Tooltip label={t('Back to asset catalog')}>
-          <IconButton
+          <IconButton size="xs"
             variant="ghost"
             className="motion-icon-button"
             aria-label={t('Back to asset catalog')}
@@ -4894,7 +4894,7 @@ export function ArtifactBrowserPane({
       {(activeArtifact?.kind === 'web' || showNewTab) && (
         <>
           <Tooltip label={t('Back')}>
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               className="motion-icon-button"
               aria-label={t('Back')}
@@ -4904,7 +4904,7 @@ export function ArtifactBrowserPane({
             />
           </Tooltip>
           <Tooltip label={t('Forward')}>
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               className="motion-icon-button"
               aria-label={t('Forward')}
@@ -4916,7 +4916,7 @@ export function ArtifactBrowserPane({
         </>
       )}
       {!compactMotionTools && <Tooltip label={t('Reload')}>
-        <IconButton
+        <IconButton size="xs"
           variant="ghost"
           className="motion-icon-button"
           aria-label={t('Reload')}
@@ -4931,7 +4931,7 @@ export function ArtifactBrowserPane({
   const motionToolsNode = !linkOnly && !showNewTab && activeArtifact?.kind === 'motion-project' && activeArtifact.projectId ? (
     <div className="om-sa-tool-group">
       {!compactMotionTools && <Tooltip label={t('Capture frame')}>
-        <IconButton
+        <IconButton size="xs"
           variant="ghost"
           className="motion-icon-button"
           aria-label={t('Capture frame')}
@@ -4950,7 +4950,7 @@ export function ArtifactBrowserPane({
       </Tooltip>}
       {(motionSnapshot?.consoleErrors.length ?? 0) > 0 && (
         <Tooltip label={t('Console & errors')}>
-          <Button
+          <Button size="sm"
             variant="ghost"
             type="button"
             className="motion-icon-button om-sa-console-toggle-btn"
@@ -5142,7 +5142,7 @@ export function ArtifactBrowserPane({
 
             <div className="om-sa-viewer-win-actions">
               <Tooltip label={t(expanded ? 'Restore viewer' : 'Expand viewer')}>
-                <IconButton
+                <IconButton size="xs"
                   variant="ghost"
                   className="motion-icon-button"
                   aria-label={t(expanded ? 'Restore viewer' : 'Expand viewer')}
@@ -5151,7 +5151,7 @@ export function ArtifactBrowserPane({
                 />
               </Tooltip>
               <Tooltip label={t('Close viewer')}>
-                <IconButton
+                <IconButton size="xs"
                   variant="ghost"
                   className="motion-icon-button om-sa-close-viewer"
                   aria-label={t('Close viewer')}
@@ -5549,7 +5549,7 @@ export function ArtifactBrowserPane({
 
             {currentCloudGameSearch?.failed && (
               <section className="om-sa-newtab-section">
-                <Button
+                <Button size="sm"
                   type="button"
                   variant="ghost"
                   className="om-button"

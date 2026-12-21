@@ -4551,7 +4551,7 @@ export function SuperAgentWorkspace({
                 >
                   {t('Cancel')}
                 </Button>
-                <Button
+                <Button size="sm"
                   variant="primary"
                   type="button"
                   disabled={!feedbackNote.trim() || feedbackSubmitting}

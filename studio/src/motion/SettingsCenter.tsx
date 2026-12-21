@@ -105,7 +105,7 @@ function CloudDefaultModels({ openProviders, openAccount, openSignIn }: { openPr
                 {t('Your OpenDesign workspace currently has no available image, video or audio models. Upgrade to Plus to unlock multimodal generation, then sync models.')}
               </p>
               <div className="om-settings-actions">
-                <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => {
+                <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => {
                   trackV2ElementClicked(
                     {
                       page: 'settings',
@@ -121,7 +121,7 @@ function CloudDefaultModels({ openProviders, openAccount, openSignIn }: { openPr
                   {t('Check account & plan')}
                 </Button>
                 {openProviders && (
-                  <Button variant="ghost" className="om-button h-auto" onClick={() => {
+                  <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => {
                     trackV2ElementClicked(
                       {
                         page: 'settings',
@@ -211,7 +211,7 @@ function GeneralSettings({ openConnections }: { openConnections?: () => void }) 
       );
     }
     setLocale(value as Locale);
-  }} options={languages.map(item => ({ value: item.locale, label: item.label }))} /></div></div>{openConnections && <div className="om-preference-row"><div><h2 className="om-subtitle">{t('Connect Agent')}</h2><p className="om-muted">{t('Connect your preferred Agent to this workspace.')}</p></div><Button variant="ghost" className="om-button h-auto" onClick={openConnections}>{t('Set up connection')}</Button></div>}</div><section className="om-card om-card-stack"><h2 className="om-subtitle">{t('Follow-ups')}</h2><div className="om-preference-row"><div><h3 className="om-subtitle">{t('Follow-up behavior')}</h3><p className="om-muted">{t('Queue follow-ups while the agent runs or steer the current run. Press ⌘ / Ctrl + Enter to do the opposite for one message.')}</p></div><div className="om-preference-control"><Select label={t('Follow-up behavior')} value={followUpBehavior} onCommit={value => {
+  }} options={languages.map(item => ({ value: item.locale, label: item.label }))} /></div></div>{openConnections && <div className="om-preference-row"><div><h2 className="om-subtitle">{t('Connect Agent')}</h2><p className="om-muted">{t('Connect your preferred Agent to this workspace.')}</p></div><Button size="sm" variant="ghost" className="om-button h-auto" onClick={openConnections}>{t('Set up connection')}</Button></div>}</div><section className="om-card om-card-stack"><h2 className="om-subtitle">{t('Follow-ups')}</h2><div className="om-preference-row"><div><h3 className="om-subtitle">{t('Follow-up behavior')}</h3><p className="om-muted">{t('Queue follow-ups while the agent runs or steer the current run. Press ⌘ / Ctrl + Enter to do the opposite for one message.')}</p></div><div className="om-preference-control"><Select label={t('Follow-up behavior')} value={followUpBehavior} onCommit={value => {
     if (value !== followUpBehavior) {
       trackV2ElementClicked(
         {
@@ -314,16 +314,16 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
           <h2 className="om-subtitle">{t('Desktop updates')}</h2>
           <div className="om-runtime-row-actions">
             {updater.state?.status === 'available' && (
-              <Button variant="ghost" className="om-button h-auto" data-primary disabled={updater.busy} onClick={() => void updater.downloadUpdate()}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={updater.busy} onClick={() => void updater.downloadUpdate()}>
                 <RemixIcon name="download-2-line" size={14} />{t('Download update')}
               </Button>
             )}
             {updater.state?.status === 'downloaded' && (
-              <Button variant="ghost" className="om-button h-auto" data-primary disabled={updater.busy} onClick={() => void updater.installUpdateNow()}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={updater.busy} onClick={() => void updater.installUpdateNow()}>
                 <RemixIcon name="refresh-line" size={14} />{t('Restart to update')}
               </Button>
             )}
-            <Button variant="ghost" className="om-button h-auto" disabled={updater.busy} onClick={() => void updater.checkForUpdates()}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" disabled={updater.busy} onClick={() => void updater.checkForUpdates()}>
               <RemixIcon name="refresh-line" size={14} />{t('Check for updates')}
             </Button>
           </div>
@@ -343,7 +343,7 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
         <div className="om-runtime-card-head">
           <h2 className="om-subtitle">{t('Diagnostics & logs')}</h2>
           {desktopApp && (
-            <Button variant="ghost" className="om-button h-auto" onClick={() => void getDesktopBridge()?.openLogsFolder()}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => void getDesktopBridge()?.openLogsFolder()}>
               <RemixIcon name="folder-open-line" size={15} />
               {t('Open logs folder')}
             </Button>

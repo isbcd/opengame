@@ -26,7 +26,7 @@ function ProjectLink({ kind, projectId, onNotify }: Project & { kind: "motion" |
     });
   };
   return (
-    <Button type="button" onClick={open}>
+    <Button size="sm" type="button" onClick={open}>
       {kind === "motion" ? t("Open in Motion Studio") : t("Open in Design Studio")}
     </Button>
   );

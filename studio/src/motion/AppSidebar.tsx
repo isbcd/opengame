@@ -1295,7 +1295,7 @@ export function AppSidebar({
               {...searchNavigation}
             />
             <Tooltip label={t('Collapse sidebar')} side="bottom">
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 type="button"
                 className="motion-icon-button"
@@ -1361,7 +1361,7 @@ export function AppSidebar({
               {...searchNavigation}
             />
             <Tooltip label={t('Collapse sidebar')} side="bottom">
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 type="button"
                 className="motion-icon-button"
@@ -2018,7 +2018,7 @@ export function AppCollapsedTopBar({
 
   const expandButton = (
     <Tooltip label={t('Open sidebar')} side="bottom">
-      <IconButton
+      <IconButton size="xs"
         variant="ghost"
         type="button"
         className="motion-icon-button"

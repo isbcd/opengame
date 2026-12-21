@@ -103,7 +103,7 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
     <div className="om-design-explore-block" data-design-explore-section="">
       <div className="om-design-section-head">
         <span className="om-design-muted">{t('HTML design scenarios · built with your MCP Agent')}</span>
-        <Button type="button" size="sm" variant="ghost" icon={<RemixIcon name="folder-open-line" size={14} />} onClick={() => {
+        <Button type="button" size="xs" variant="ghost" icon={<RemixIcon name="folder-open-line" size={14} />} onClick={() => {
           trackV2ElementClicked(
             { page: 'explore', area: 'explore_design', element: 'view_all', nav_target: 'studio' },
             { studio: 'design', workType: 'design' },
@@ -116,7 +116,7 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
 
       <div className="om-design-scenario-grid">
         {designScenarios.map((scenario, idx) => (
-          <Button
+          <Button size="sm"
             key={scenario.id}
             type="button"
             variant="ghost"
@@ -174,7 +174,7 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
                     />
                     <Button
                       type="button"
-                      size="md"
+                      size="sm"
                       variant="ghost"
                       className="om-button om-design-gallery-action om-design-explore-use"
                       data-primary="media"

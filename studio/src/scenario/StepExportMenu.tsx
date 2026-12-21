@@ -58,7 +58,7 @@ export function StepExportMenu({
       trigger={
         <Button
           variant="ghost"
-          size="sm"
+          size="xs"
           type="button"
           loading={busy}
           data-step-export-menu={step.id}

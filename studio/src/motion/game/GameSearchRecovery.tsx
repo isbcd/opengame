@@ -38,7 +38,7 @@ export function GameSearchRecovery({
       <div className="om-game-search-fallback-actions">
         <Button
           variant="primary"
-          size="sm"
+          size="xs"
           type="button"
           onClick={onCreateWithAi}
         >
@@ -57,7 +57,7 @@ export function GameSearchRecovery({
         )}
         <Button
           variant="ghost"
-          size="sm"
+          size="xs"
           type="button"
           onClick={onClear}
         >

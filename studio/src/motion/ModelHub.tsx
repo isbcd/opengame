@@ -1006,7 +1006,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
         <h1>{hub.latestModel}</h1>
         <p>{summaryText}</p>
         <div className="om-model-hub-actions">
-          <Button
+          <Button size="sm"
             variant="ghost"
             className="om-button h-auto"
             data-primary="media"
@@ -1044,7 +1044,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
               {t('Connected to {provider}', { provider: gateway?.label ?? 'OpenDesign' })} · MCP
             </Button>
           ) : (
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
               onClick={() => {
@@ -1058,7 +1058,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
             </Button>
           ))}
           {onStartScenario && (
-            <Button variant="ghost" type="button" className="om-button h-auto" onClick={() => { track('hub_hero', 'open_in_studio'); onStartScenario(); }}>
+            <Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={() => { track('hub_hero', 'open_in_studio'); onStartScenario(); }}>
               <RemixIcon name="route-line" size={16} />{t('Start Gemini 4 Neon workflow')}
             </Button>
           )}
@@ -1070,7 +1070,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
 
     <section aria-live="polite">
       <h2 className="om-subtitle">{t('Availability in OpenMotion')}</h2>
-      {failed ? <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
+      {failed ? <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
         : !catalog ? <Skeleton className="om-featured-template-skeleton" />
         : served.length ? <div className="om-model-hub-models">{served.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: index + 1 }); onModel(model.id); }}>
             <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
@@ -1083,12 +1083,12 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
               {/* Signed-in people are never asked to sign in again; they see what their plan needs instead. */}
               <strong><RemixIcon name="account-circle-line" size={16} />{t(signedIn ? 'Use it with your OpenDesign plan' : 'Sign in and subscribe')}</strong>
               <p>{t(signedIn ? '{model} appears here as soon as OpenDesign serves it on your plan. No API key needed.' : 'Sign in to OpenDesign with a paid plan and use {model} right away. No API key needed.', { model: hub.modelName })}</p>
-              <Button variant="ghost" className="om-button h-auto" data-primary onClick={viewPlans}>{t(signedIn ? 'View plans' : 'Sign in')}<RemixIcon name="arrow-right-line" size={16} /></Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={viewPlans}>{t(signedIn ? 'View plans' : 'Sign in')}<RemixIcon name="arrow-right-line" size={16} /></Button>
             </div>
             {providersEnabled && <div className="om-model-hub-path">
               <strong><RemixIcon name="plug-line" size={16} />{t('Connect your own API key')}</strong>
               <p>{t(provider?.available ? 'Your Gemini API key is connected. {model} appears here once your key has access.' : 'Add a Gemini API key with paid access. Usage is billed by Google.', { model: hub.modelName })}</p>
-              <Button variant="ghost" className="om-button h-auto" onClick={() => { track('hub_availability', provider?.available ? 'manage_connection' : 'connect_key'); onProvider(hub.provider); }}><RemixIcon name="plug-line" size={16} />{t(provider?.available ? 'Model providers' : 'Connect {provider}', { provider: provider?.label ?? 'Gemini' })}</Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { track('hub_availability', provider?.available ? 'manage_connection' : 'connect_key'); onProvider(hub.provider); }}><RemixIcon name="plug-line" size={16} />{t(provider?.available ? 'Model providers' : 'Connect {provider}', { provider: provider?.label ?? 'Gemini' })}</Button>
             </div>}
           </div>}
     </section>

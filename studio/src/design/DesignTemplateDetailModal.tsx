@@ -97,7 +97,7 @@ export function DesignTemplateDetailModal({
                     <Button
                       key={item.id}
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant={viewportId === item.id ? 'secondary' : 'ghost'}
                       icon={<RemixIcon name={item.icon} size={13} />}
                       onClick={() => {
@@ -109,7 +109,7 @@ export function DesignTemplateDetailModal({
                     </Button>
                   ))}
                 </div>
-                <IconButton
+                <IconButton size="xs"
                   aria-label={t('Open preview in new tab')}
                   icon={<RemixIcon name="external-link-line" size={14} />}
                   onClick={() => {
@@ -138,10 +138,10 @@ export function DesignTemplateDetailModal({
             {/* Right metadata & actions sidebar */}
             <aside className="om-media-detail-info">
               <div className="om-media-detail-nav">
-                <IconButton aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={() => { trackClick('dismiss'); onClose(); }} />
+                <IconButton size="xs" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={() => { trackClick('dismiss'); onClose(); }} />
                 <span className="om-design-muted" style={{ marginLeft: 'auto' }}>{index + 1} / {total}</span>
-                <IconButton aria-label={t('Previous template')} disabled={total < 2} icon={<RemixIcon name="arrow-left-line" size={16} />} onClick={() => { trackClick('nav_item', 'prev'); onNavigate((index - 1 + total) % total); }} />
-                <IconButton aria-label={t('Next template')} disabled={total < 2} icon={<RemixIcon name="arrow-right-line" size={16} />} onClick={() => { trackClick('nav_item', 'next'); onNavigate((index + 1) % total); }} />
+                <IconButton size="xs" aria-label={t('Previous template')} disabled={total < 2} icon={<RemixIcon name="arrow-left-line" size={16} />} onClick={() => { trackClick('nav_item', 'prev'); onNavigate((index - 1 + total) % total); }} />
+                <IconButton size="xs" aria-label={t('Next template')} disabled={total < 2} icon={<RemixIcon name="arrow-right-line" size={16} />} onClick={() => { trackClick('nav_item', 'next'); onNavigate((index + 1) % total); }} />
               </div>
 
               <div className="om-media-detail-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -183,10 +183,10 @@ export function DesignTemplateDetailModal({
                 )}
 
                 {!studioActions && <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 12, borderTop: '1px solid var(--motion-border-subtle)' }}>
-                  <Button type="button" variant="primary" loading={remixing} icon={<RemixIcon name="arrow-right-up-line" size={15} />} onClick={() => { trackClick('remix'); onRemix(template); }}>
+                  <Button size="sm" type="button" variant="primary" loading={remixing} icon={<RemixIcon name="arrow-right-up-line" size={15} />} onClick={() => { trackClick('remix'); onRemix(template); }}>
                     {t('Remix')}
                   </Button>
-                  <Button type="button" variant="secondary" icon={<RemixIcon name="plug-line" size={15} />} onClick={() => { trackClick('copy_instruction', 'use_with_agent'); void onUseWithAgent(template); }}>
+                  <Button size="sm" type="button" variant="secondary" icon={<RemixIcon name="plug-line" size={15} />} onClick={() => { trackClick('copy_instruction', 'use_with_agent'); void onUseWithAgent(template); }}>
                     {t('Use with Agent')}
                   </Button>
                 </div>}
@@ -241,7 +241,7 @@ function DesignTemplateActions({ popupRef, remixing, onRecreate, onRemix }: {
       onFocus={event => event.currentTarget.select()}
     />}
     <div className="om-media-detail-action-row">
-      <Button type="button" variant="ghost" className="om-button h-auto" data-primary disabled={copying} onClick={() => void recreate()}>
+      <Button size="sm" type="button" variant="ghost" className="om-button h-auto" data-primary disabled={copying} onClick={() => void recreate()}>
         {t('Recreate this template')}<MotionIcon name="sparkles" size={16} />
       </Button>
       <Tooltip label={t('Remix')} wrap portalContainer={popupRef}>

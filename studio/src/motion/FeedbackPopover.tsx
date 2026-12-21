@@ -153,7 +153,7 @@ export function FeedbackPopover({
               <>
                 <div className={styles.header}>
                   <h2 id={titleId} className={styles.title}>{copy.title}</h2>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     type="button"
                     className="motion-icon-button"
@@ -252,7 +252,7 @@ export function FeedbackPopover({
                 </form>
 
                 <div className={styles.footer}>
-                  <Button variant="ghost" type="button" className={styles.cancelBtn} onClick={closeDialog}>
+                  <Button size="sm" variant="ghost" type="button" className={styles.cancelBtn} onClick={closeDialog}>
                     {copy.cancelLabel}
                   </Button>
                   <Button
@@ -274,7 +274,7 @@ export function FeedbackPopover({
                 <h2 id={titleId} className={styles.successTitle}>{copy.successTitle}</h2>
                 <p className={styles.successText}>{copy.successBody}</p>
                 <div className={styles.successActions}>
-                  <Button variant="ghost" type="button" className={styles.cancelBtn} onClick={resetForm}>
+                  <Button size="sm" variant="ghost" type="button" className={styles.cancelBtn} onClick={resetForm}>
                     {copy.anotherLabel}
                   </Button>
                   <Button variant="plain" type="button" className={styles.primaryBtn} onClick={closeDialog}>
@@ -306,7 +306,7 @@ export function FeedbackPopover({
             <span className={styles.pillLabel}>{copy.pillLabel}</span>
           </Button>
         ) : (
-          <IconButton
+          <IconButton size="xs"
             variant="ghost"
             type="button"
             className={`motion-icon-button ${styles.trigger}`}

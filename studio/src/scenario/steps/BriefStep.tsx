@@ -451,7 +451,7 @@ export function BriefStep({
                 />
                 {arrayVal.length > 1 && (
                   <IconButton
-                    size="sm"
+                    size="xs" className="size-ctl-sm"
                     variant="ghost"
                     aria-label={t('Remove item')}
                     icon={<RemixIcon name="close-line" size={14} />}
@@ -466,7 +466,7 @@ export function BriefStep({
             {arrayVal.length < 5 && (
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 icon={<RemixIcon name="add-line" size={14} />}
                 onClick={() => updateField(field.id, [...(arrayVal.length ? arrayVal : ['']), ''])}
               >
@@ -508,7 +508,7 @@ export function BriefStep({
             <div className="om-step-toolbar-group">
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 icon={<RemixIcon name="save-line" size={14} />}
                 loading={savingRevision}
                 onClick={() => void handleSaveRevision()}
@@ -528,7 +528,7 @@ export function BriefStep({
               <div className="om-step-segmented" role="group" aria-label={t('Brief editor mode')}>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   aria-pressed={false}
                   icon={<RemixIcon name="sparkling-line" size={13} />}
                   onClick={() => setEditorMode('guided')}
@@ -537,7 +537,7 @@ export function BriefStep({
                 </Button>
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   aria-pressed={true}
                   icon={<RemixIcon name="equalizer-line" size={13} />}
                   onClick={() => {}}
@@ -558,7 +558,7 @@ export function BriefStep({
           <div className="om-step-disclosure-row">
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               className="om-step-disclosure-trigger"
               aria-expanded={scriptExpanded}
               icon={<RemixIcon name={scriptExpanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />}
@@ -571,7 +571,7 @@ export function BriefStep({
             {!scriptExpanded && (
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 icon={<RemixIcon name="sparkling-line" size={14} />}
                 loading={generatingScript}
                 onClick={() => void handleGenerateScriptOutline()}
@@ -595,7 +595,7 @@ export function BriefStep({
                 <div className="om-step-toolbar-group">
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="xs"
                     icon={<RemixIcon name="sparkling-line" size={14} />}
                     loading={generatingScript}
                     onClick={() => void handleGenerateScriptOutline()}
@@ -604,7 +604,7 @@ export function BriefStep({
                   </Button>
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     icon={<RemixIcon name="plug-line" size={14} />}
                     onClick={() => void handleCopyScriptHandoff()}
                   >
@@ -626,7 +626,7 @@ export function BriefStep({
               <div className="om-step-actions-end">
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   icon={<RemixIcon name="save-line" size={14} />}
                   loading={savingScript}
                   disabled={!scriptText.trim()}
@@ -665,7 +665,7 @@ export function BriefStep({
           <div className="om-step-disclosure-row">
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               className="om-step-disclosure-trigger"
               aria-expanded={geminiExpanded}
               icon={<RemixIcon name={geminiExpanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />}
@@ -708,7 +708,7 @@ export function BriefStep({
                   </div>
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="xs"
                     icon={<RemixIcon name="plug-line" size={14} />}
                     onClick={() => nav.openProviders('gemini')}
                   >
@@ -718,7 +718,7 @@ export function BriefStep({
                 {geminiCatalogFailed ? (
                   <div className="om-step-inline-error">
                     <span>{t('Could not check model availability.')}</span>
-                    <Button variant="ghost" size="sm" onClick={retryGeminiCatalog}>{t('Retry')}</Button>
+                    <Button variant="ghost" size="xs" onClick={retryGeminiCatalog}>{t('Retry')}</Button>
                   </div>
                 ) : !geminiCatalog ? (
                   <Skeleton className="om-step-availability-skeleton" />
@@ -749,7 +749,7 @@ export function BriefStep({
                   </div>
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     icon={<RemixIcon name="external-link-line" size={14} />}
                     onClick={() => nav.openModelHub('gemini-4')}
                   >
@@ -785,7 +785,7 @@ export function BriefStep({
         <section className="om-step-disclosure" aria-label={t('Step prompts')}>
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             className="om-step-disclosure-trigger"
             aria-expanded={promptsExpanded}
             icon={<RemixIcon name={promptsExpanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />}
@@ -814,7 +814,7 @@ export function BriefStep({
               <div className="om-step-disclosure-actions">
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   icon={<RemixIcon name="check-line" size={14} />}
                   loading={applyingPrompts}
                   onClick={() => void handleApplyAllPrompts()}
@@ -846,7 +846,7 @@ export function BriefStep({
                 <p>{entries.join(' · ') || t('Empty brief snapshot')}</p>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   onClick={() => void handleRestoreBrief(savedBrief)}
                 >
                   {t('Restore')}
@@ -860,7 +860,7 @@ export function BriefStep({
                 <p>{scriptOut.text.slice(0, 180)}{scriptOut.text.length > 180 ? '…' : ''}</p>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   onClick={() => {
                     setScriptText(scriptOut.text);
                     scriptDirtyRef.current = false;

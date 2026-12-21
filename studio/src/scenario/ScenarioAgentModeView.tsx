@@ -419,7 +419,7 @@ export function ScenarioAgentModeView({
                 />
                 {arrayVal.length > 1 && (
                   <IconButton
-                    size="sm"
+                    size="xs" className="size-ctl-sm"
                     variant="ghost"
                     type="button"
                     aria-label={t('Remove item')}
@@ -435,7 +435,7 @@ export function ScenarioAgentModeView({
             {arrayVal.length < 5 && (
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 type="button"
                 icon={<RemixIcon name="add-line" size={14} />}
                 onClick={() => updateField(field.id, [...(arrayVal.length ? arrayVal : ['']), ''])}
@@ -495,7 +495,7 @@ export function ScenarioAgentModeView({
               {selectedSlide ? (
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   type="button"
                   icon={<RemixIcon name="close-line" size={14} />}
                   onClick={() => setSelectedSlideId(null)}
@@ -555,7 +555,7 @@ export function ScenarioAgentModeView({
                 </div>
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   type="button"
                   icon={<RemixIcon name="arrow-right-line" size={13} />}
                   onClick={() => onOpenStep(selectedSlide.stepId)}
@@ -676,7 +676,7 @@ export function ScenarioAgentModeView({
                   <Button
                     key={preset.id}
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     type="button"
                     className="om-brief-preset-chip"
                     onClick={() => handleApplyPreset(preset)}
@@ -685,7 +685,7 @@ export function ScenarioAgentModeView({
                   </Button>
                 ))}
                 {hasAnyText && (
-                  <Button variant="ghost" size="sm" type="button" onClick={handleClearAll}>
+                  <Button variant="ghost" size="xs" type="button" onClick={handleClearAll}>
                     {t('Clear')}
                   </Button>
                 )}
@@ -714,7 +714,7 @@ export function ScenarioAgentModeView({
             <div className="om-agent-more-params">
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 type="button"
                 aria-expanded={moreExpanded}
                 icon={<RemixIcon name="equalizer-line" size={14} />}
@@ -738,7 +738,7 @@ export function ScenarioAgentModeView({
             </span>
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               type="button"
               icon={<RemixIcon name="route-line" size={14} />}
               onClick={onSwitchToManual}
@@ -757,7 +757,7 @@ export function ScenarioAgentModeView({
         >
           <Button
             variant="primary"
-            size="md"
+            size="sm"
             type="button"
             className="om-agent-copy-primary"
             loading={copying}
@@ -773,7 +773,7 @@ export function ScenarioAgentModeView({
           <div className="om-agent-copy-actions">
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               type="button"
               loading={syncing}
               icon={<RemixIcon name="refresh-line" size={14} />}
@@ -783,7 +783,7 @@ export function ScenarioAgentModeView({
             </Button>
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               type="button"
               icon={<RemixIcon name="plug-line" size={14} />}
               onClick={() => onOpenMcp()}
@@ -792,7 +792,7 @@ export function ScenarioAgentModeView({
             </Button>
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               type="button"
               aria-expanded={promptPreviewOpen}
               icon={<RemixIcon name="code-s-slash-line" size={14} />}
@@ -855,7 +855,7 @@ export function ScenarioAgentModeView({
                       </div>
                       <IconButton
                         variant="ghost"
-                        size="sm"
+                        size="xs" className="size-ctl-sm"
                         type="button"
                         aria-label={t('Open {step} in step-by-step mode', {
                           step: t(step.title),

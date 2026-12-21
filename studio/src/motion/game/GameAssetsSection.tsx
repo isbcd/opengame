@@ -162,11 +162,11 @@ export function GameAssetsGrid({ data, query }: { data: MyGames; query: string }
       })).map(r => r.item),
     [data.games, query, title, t],
   );
-  if (data.error && !data.games) return <div className="om-empty"><RemixIcon name="error-warning-line" size={32} /><p>{t('Could not load games')}</p><Button variant="ghost" className="om-button h-auto" onClick={data.retry}>{t('Retry')}</Button></div>;
+  if (data.error && !data.games) return <div className="om-empty"><RemixIcon name="error-warning-line" size={32} /><p>{t('Could not load games')}</p><Button size="sm" variant="ghost" className="om-button h-auto" onClick={data.retry}>{t('Retry')}</Button></div>;
   if (!data.games) return <div className="om-asset-grid">{Array.from({ length: estimateGameRowColumns() }, (_, i) => <GameAssetTileSkeleton key={i} />)}</div>;
   if (!data.games.length) return <div className="om-empty om-asset-empty"><RemixIcon name="gamepad-line" size={40} /><h2 className="om-subtitle">{t('No games yet')}</h2>
     <p className="om-muted">{t('Games you make in Game Studio appear here, including drafts your Agent is still building.')}</p>
-    <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => { reportGameAssetClick('open_game_studio'); openGameStudio(); }}><RemixIcon name="gamepad-line" size={16} />{t('Go to Game Studio')}</Button></div>;
+    <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => { reportGameAssetClick('open_game_studio'); openGameStudio(); }}><RemixIcon name="gamepad-line" size={16} />{t('Go to Game Studio')}</Button></div>;
   if (!shown.length) return <div className="om-empty om-asset-empty"><RemixIcon name="search-line" size={40} /><h2 className="om-subtitle">{t('No matching games')}</h2></div>;
   return <div className="om-asset-grid">{shown.map(game => <GameAssetTile key={game.id} game={game} />)}</div>;
 }

@@ -69,7 +69,7 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
         }}
         maxLength={200}
       /></label>
-      <Tooltip label={t('Trash')}><IconButton size="lg" variant={kind === 'trash' && !games && !brandKits ? 'secondary' : 'ghost'} aria-label={t('Trash')} aria-pressed={kind === 'trash' && !games && !brandKits} icon={<RemixIcon name="delete-bin-line" size={16} />} onClick={() => onKindChange('trash')} /></Tooltip>
+      <Tooltip label={t('Trash')}><IconButton size="sm" variant={kind === 'trash' && !games && !brandKits ? 'secondary' : 'ghost'} aria-label={t('Trash')} aria-pressed={kind === 'trash' && !games && !brandKits} icon={<RemixIcon name="delete-bin-line" size={16} />} onClick={() => onKindChange('trash')} /></Tooltip>
     </div>
     {(query || (source !== 'all' && !games && !brandKits)) && <div className="om-asset-gallery-clear"><Button variant="plain" className="om-nav-item" onClick={() => { setQuery(''); setSource('all'); }}>{t('Clear filters')}</Button></div>}
   </div>;

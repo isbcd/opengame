@@ -269,9 +269,9 @@ function HubVideoDetail({ videos, id, onChange, onClose, returnFocus, title, tra
                 : <video key={video.id} className="om-hub-video-stage" src={video.source} poster={video.poster} controls autoPlay muted playsInline loop preload="metadata" />}
             </div>
             <nav className={styles.stageNavigation} aria-label={t('Browse videos')}>
-              <Button variant="ghost" className="om-button h-auto" disabled={videos.length < 2} onClick={() => step(-1)}><MotionIcon name="arrow-left" size={16} />{t('Previous template')}</Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" disabled={videos.length < 2} onClick={() => step(-1)}><MotionIcon name="arrow-left" size={16} />{t('Previous template')}</Button>
               <span>{index + 1} / {videos.length}</span>
-              <Button variant="ghost" className="om-button h-auto" disabled={videos.length < 2} onClick={() => step(1)}>{t('Next template')}<MotionIcon name="arrow-right" size={16} /></Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" disabled={videos.length < 2} onClick={() => step(1)}>{t('Next template')}<MotionIcon name="arrow-right" size={16} /></Button>
             </nav>
           </div>
           <div className={styles.detailInfo}>
@@ -329,7 +329,7 @@ function HubVideoDetail({ videos, id, onChange, onClose, returnFocus, title, tra
               {copiedHandoff && <TemplateCopiedHandoffCard onDismiss={() => setCopiedHandoff(false)} />}
               <div className={styles.handoffActions}>
                 <div className={styles.recreateActions}>
-                  <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => void copy()}>{t(cloudWeb ? 'Copy for local Agent' : 'Recreate this template')}<MotionIcon name="sparkles" size={16} /></Button>
+                  <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => void copy()}>{t(cloudWeb ? 'Copy for local Agent' : 'Recreate this template')}<MotionIcon name="sparkles" size={16} /></Button>
                   <Tooltip withinDialog wrap label={t('Contribute a template')} description={t('Copy contribution instructions for source, a preview and credits.')}>
                     <IconButton variant="plain" className={`om-button ${styles.submitTemplate}`} aria-label={t('Copy contribution brief')} onClick={() => void copy(true)} icon={<MotionIcon name="git-branch" size={17} />} />
                   </Tooltip>

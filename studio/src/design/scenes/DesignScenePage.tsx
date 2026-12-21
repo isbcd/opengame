@@ -465,7 +465,7 @@ export function DesignScenePage({
                   <h2 className="om-design-hero-title" style={{ fontSize: 28 }}>{t('Design projects')}</h2>
                   <p className="om-design-hero-sub" style={{ marginTop: 4 }}>{t('Preview responsive HTML designs, annotate elements, inspect versions and hand off edits to your MCP Agent.')}</p>
                 </div>
-                <Button type="button" size="sm" variant="secondary" icon={<RemixIcon name="plug-line" size={14} />} onClick={onOpenMcp}>
+                <Button type="button" size="xs" variant="secondary" icon={<RemixIcon name="plug-line" size={14} />} onClick={onOpenMcp}>
                   {t('Connect an Agent')}
                 </Button>
               </div>
@@ -483,7 +483,7 @@ export function DesignScenePage({
                 <p>{t('Start with a template to create editable web prototypes, presentations, and documents.')}</p>
                 {onStartScenario && (
                   <div className="om-hero-actions">
-                    <Button
+                    <Button size="sm"
                       variant="ghost"
                       type="button"
                       className="om-button h-auto"
@@ -545,7 +545,7 @@ export function DesignScenePage({
               ) : templatesFailed ? (
                 <div className="om-discovery-empty">
                   <span>{t('Templates could not be loaded.')}</span>
-                  <Button type="button" variant="ghost" onClick={() => setTemplateRetry(value => value + 1)}>{t('Retry')}</Button>
+                  <Button size="sm" type="button" variant="ghost" onClick={() => setTemplateRetry(value => value + 1)}>{t('Retry')}</Button>
                 </div>
               ) : templates.length === 0 ? (
                 <div className="om-design-muted">{t('No matching templates.')}</div>
@@ -570,7 +570,7 @@ export function DesignScenePage({
                             </Button>
                             <p className="om-design-card-desc">{tpl.description}</p>
                           </div>
-                          <Button type="button" size="sm" variant="primary" className="om-design-gallery-action rounded-full" onClick={() => {
+                          <Button type="button" size="xs" variant="primary" className="om-design-gallery-action rounded-full" onClick={() => {
                             const templateId = sanitizeV2EntityId(tpl.id);
                             trackV2ElementClicked(
                               {
@@ -600,7 +600,7 @@ export function DesignScenePage({
             <section className="om-design-template-section" aria-label={t('Design brief')}>
               <div className="om-design-section-head">
                 <h2 className="om-design-section-title">{t('Design brief')}</h2>
-                <Button type="button" size="md" variant="secondary" loading={creating} icon={<RemixIcon name="add-line" size={15} />} onClick={() => void handleCreateBlank()}>
+                <Button type="button" size="sm" variant="secondary" loading={creating} icon={<RemixIcon name="add-line" size={15} />} onClick={() => void handleCreateBlank()}>
                   {t('Create blank project')}
                 </Button>
               </div>
@@ -611,7 +611,7 @@ export function DesignScenePage({
                     <Button
                       key={example}
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="secondary"
                       className="om-design-example-chip"
                       title={localizedExample}
@@ -631,7 +631,7 @@ export function DesignScenePage({
                         <Button
                           key={opt.id}
                           type="button"
-                          size="sm"
+                          size="xs"
                           variant={idx === mentionIndex ? 'secondary' : 'ghost'}
                           className="om-design-mention-item"
                           data-kind={opt.kind}
@@ -652,14 +652,14 @@ export function DesignScenePage({
                         <span key={tpl.id} className="om-design-badge">
                           <RemixIcon name="layout-line" size={12} />
                           <span>@template:{tpl.id}</span>
-                          <IconButton aria-label={t('Clear template')} icon={<RemixIcon name="close-line" size={12} />} onClick={() => setSelectedTemplates(prev => prev.filter(x => x.id !== tpl.id))} />
+                          <IconButton size="xs" aria-label={t('Clear template')} icon={<RemixIcon name="close-line" size={12} />} onClick={() => setSelectedTemplates(prev => prev.filter(x => x.id !== tpl.id))} />
                         </span>
                       ))}
                       {selectedSkills.map(sk => (
                         <span key={sk.id} className="om-design-badge">
                           <RemixIcon name="book-open-line" size={12} />
                           <span>@skill:{sk.id}</span>
-                          <IconButton aria-label={t('Clear design skill')} icon={<RemixIcon name="close-line" size={12} />} onClick={() => setSelectedSkills(prev => prev.filter(x => x.id !== sk.id))} />
+                          <IconButton size="xs" aria-label={t('Clear design skill')} icon={<RemixIcon name="close-line" size={12} />} onClick={() => setSelectedSkills(prev => prev.filter(x => x.id !== sk.id))} />
                         </span>
                       ))}
                     </div>
@@ -686,7 +686,7 @@ export function DesignScenePage({
 
                   <div className="om-design-composer-dock">
                     <div className="om-design-header-group">
-                      <Button type="button" size="sm" variant="ghost" onClick={triggerAtMention} title={t('Type @ to mention templates or skills')}>
+                      <Button type="button" size="xs" variant="ghost" onClick={triggerAtMention} title={t('Type @ to mention templates or skills')}>
                         @
                       </Button>
 
@@ -701,7 +701,7 @@ export function DesignScenePage({
                       {/* Multi-select Design Skill picker */}
                       <Popover.Root modal={false} open={skillOpen} onOpenChange={setSkillOpen}>
                         <Popover.Trigger render={
-                          <Button type="button" size="sm" variant={selectedSkills.length > 0 ? 'secondary' : 'ghost'} icon={<RemixIcon name="book-open-line" size={14} />}>
+                          <Button type="button" size="xs" variant={selectedSkills.length > 0 ? 'secondary' : 'ghost'} icon={<RemixIcon name="book-open-line" size={14} />}>
                             {selectedSkills.length > 0 ? `${t('Design skill')} (${selectedSkills.length})` : t('Design skill')}
                           </Button>
                         } />
@@ -717,7 +717,7 @@ export function DesignScenePage({
                               />
                               <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 {selectedSkills.length > 0 && (
-                                  <Button type="button" size="sm" variant="ghost" onClick={() => setSelectedSkills([])}>
+                                  <Button type="button" size="xs" variant="ghost" onClick={() => setSelectedSkills([])}>
                                     {t('Clear design skill')}
                                   </Button>
                                 )}
@@ -727,7 +727,7 @@ export function DesignScenePage({
                                     <Button
                                       key={sk.id}
                                       type="button"
-                                      size="sm"
+                                      size="xs"
                                       variant={active ? 'secondary' : 'ghost'}
                                       style={{ justifyContent: 'space-between' }}
                                       onClick={() => toggleSkill(sk)}
@@ -745,7 +745,7 @@ export function DesignScenePage({
                     </div>
 
                     <div className="om-design-header-group">
-                      <Button type="button" size="sm" variant="primary" icon={<RemixIcon name="file-copy-line" size={14} />} onClick={handleCopyBrief}>
+                      <Button type="button" size="xs" variant="primary" icon={<RemixIcon name="file-copy-line" size={14} />} onClick={handleCopyBrief}>
                         {t('Copy to Agent')}
                       </Button>
                     </div>

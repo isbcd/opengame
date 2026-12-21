@@ -56,7 +56,7 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: b
 
   return (
     <section className={styles.card} aria-label={t('Sign in for ~5 free images')} data-testid="sidebar-login-bonus-card">
-      <IconButton type="button" className={styles.dismiss} aria-label={t('Dismiss')} onClick={dismiss}
+      <IconButton size="xs" type="button" className={styles.dismiss} aria-label={t('Dismiss')} onClick={dismiss}
         icon={<RemixIcon name="close-line" size={16} />} />
       <div className={styles.body}>
         <h3 className={styles.title}>{t('Sign in for ~5 free images')}</h3>

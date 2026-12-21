@@ -661,7 +661,7 @@ export function AdsTemplateCollection({
       {visibleItems.length === 0 ? (
         <div className="om-discovery-empty om-ads-collection-empty">
           <span>{t('No matching templates.')}</span>
-          <Button type="button" size="sm" variant="secondary" onClick={() => setQuery('')}>
+          <Button type="button" size="xs" variant="secondary" onClick={() => setQuery('')}>
             {t('Clear search')}
           </Button>
         </div>

@@ -563,7 +563,7 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
             <span className="om-canvas-card-scrim" aria-hidden="true" />
             <span className="om-canvas-card-meta"><strong>{t(item.title)}</strong></span>
           </Button>
-          <Button variant="primary" size="sm" className="om-canvas-card-remix"
+          <Button variant="primary" size="xs" className="om-canvas-card-remix"
             aria-label={`${t('Remix')} · ${t(item.title)}`}
             onClick={() => { setSelected(index); trackIdeaClick('use_preset', index + 1); onPrompt(t(item.prompt)); }}>
             {t('Remix')}

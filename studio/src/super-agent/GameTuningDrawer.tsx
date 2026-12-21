@@ -71,7 +71,7 @@ export function GameTuningDrawer({
           <span>{t('Tuning')}</span>
           <span className="om-sa-tune-count-pill">{state.values.length}</span>
         </div>
-        <IconButton
+        <IconButton size="xs"
           variant="ghost"
           className="motion-icon-button"
           aria-label={t('Close tuning drawer')}

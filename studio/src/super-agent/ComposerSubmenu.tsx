@@ -162,7 +162,7 @@ export function ComposerSubmenu({
       {result?.failed && (
         <div className="flex items-center justify-between gap-2 px-3 py-1 text-xs" role="status">
           {isProject ? t('Some projects could not be loaded.') : t('Could not load workspace resources')}
-          <Button type="button" variant="ghost" onClick={retry}>{t('Retry')}</Button>
+          <Button size="sm" type="button" variant="ghost" onClick={retry}>{t('Retry')}</Button>
         </div>
       )}
       <div className="om-sa-mention-list" id={listId} role="listbox" data-menu-panel aria-label={label}
@@ -213,8 +213,8 @@ export function ComposerSubmenu({
       </div>
       {isProject && (
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-3 py-2">
-          <Button type="button" variant="ghost" onClick={dismiss}>{t('Cancel')}</Button>
-          <Button type="button" variant="primary" disabled={!pending} onClick={() => {
+          <Button size="sm" type="button" variant="ghost" onClick={dismiss}>{t('Cancel')}</Button>
+          <Button size="sm" type="button" variant="primary" disabled={!pending} onClick={() => {
             if (!pending) return;
             onOpenChange(false);
             onSelect(pending);

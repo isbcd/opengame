@@ -115,7 +115,7 @@ export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
   if (failed) {
     return <div className="om-game-assets-empty" role="alert">
       <span>{t('Free assets could not be loaded.')}</span>
-      <Button type="button" variant="secondary" className="om-button" onClick={() => setAttempt(n => n + 1)}>{t('Retry')}</Button>
+      <Button size="sm" type="button" variant="secondary" className="om-button" onClick={() => setAttempt(n => n + 1)}>{t('Retry')}</Button>
     </div>;
   }
   return (

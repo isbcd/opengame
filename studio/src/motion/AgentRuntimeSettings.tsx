@@ -284,7 +284,7 @@ export function AgentRuntimeSettings({
           <span className="om-badge" data-active={onlineCount > 0 || undefined}>
             {t(modeBadgeLabel)}
           </span>
-          <Button variant="ghost" className="om-button" onClick={onRefresh}>
+          <Button size="sm" variant="ghost" className="om-button" onClick={onRefresh}>
             <RemixIcon name="refresh-line" size={14} />
             {t('Refresh')}
           </Button>
@@ -296,7 +296,7 @@ export function AgentRuntimeSettings({
         <div className="om-runtime-card-head">
           <h2 className="om-subtitle">{t('Devices')}</h2>
           {directory.defaultRuntimeId && (
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button"
               disabled={busyId === 'clear-default'}
@@ -351,7 +351,7 @@ export function AgentRuntimeSettings({
                   </div>
                   <div className="om-runtime-row-actions">
                     {isOnline && !isDefault && runtime.enabled !== false && (
-                      <Button
+                      <Button size="sm"
                         variant="ghost"
                         className="om-button"
                         disabled={busyId === runtime.id}
@@ -361,7 +361,7 @@ export function AgentRuntimeSettings({
                       </Button>
                     )}
                     {runtime.kind === 'local-bridge' && isOnline && (
-                      <Button
+                      <Button size="sm"
                         variant="ghost"
                         className="om-button"
                         disabled={busyId === runtime.id}
@@ -372,7 +372,7 @@ export function AgentRuntimeSettings({
                       </Button>
                     )}
                     {runtime.kind === 'local-bridge' && runtime.tokenId && (
-                      <Button
+                      <Button size="sm"
                         variant="ghost"
                         className="om-button"
                         disabled={busyId === runtime.tokenId}
@@ -384,7 +384,7 @@ export function AgentRuntimeSettings({
                     )}
                     {runtime.kind === 'remote-service' && (
                       <>
-                        <Button
+                        <Button size="sm"
                           variant="ghost"
                           className="om-button"
                           disabled={busyId === runtime.id}
@@ -393,7 +393,7 @@ export function AgentRuntimeSettings({
                           <RemixIcon name="refresh-line" size={14} />
                           {t('Test')}
                         </Button>
-                        <Button
+                        <Button size="sm"
                           variant="ghost"
                           className="om-button"
                           disabled={busyId === runtime.id}
@@ -401,7 +401,7 @@ export function AgentRuntimeSettings({
                         >
                           {t(runtime.enabled === false ? 'Enable' : 'Pause')}
                         </Button>
-                        <Button
+                        <Button size="sm"
                           variant="ghost"
                           className="om-button"
                           disabled={busyId === runtime.id}
@@ -438,7 +438,7 @@ export function AgentRuntimeSettings({
               aria-label={t('Computer name')}
             />
           </label>
-          <Button
+          <Button size="sm"
             variant="ghost"
             className="om-button"
             data-primary
@@ -474,7 +474,7 @@ export function AgentRuntimeSettings({
                 ))}
               </div>
               <div className="om-runtime-row-actions">
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button"
                   data-primary
@@ -515,7 +515,7 @@ export function AgentRuntimeSettings({
                   </div>
                 </div>
                 <div className="om-runtime-row-actions">
-                  <Button
+                  <Button size="sm"
                     variant="ghost"
                     className="om-button"
                     disabled={busyId === token.id}
@@ -547,7 +547,7 @@ export function AgentRuntimeSettings({
             <h2 className="om-subtitle">{t('Custom Agent Server')}</h2>
             <span className="om-badge">{t('Optional')}</span>
           </div>
-          <Button
+          <Button size="sm"
             variant="ghost"
             className="om-button"
             onClick={() => {
@@ -653,7 +653,7 @@ export function AgentRuntimeSettings({
             )}
 
             <div className="om-runtime-form-footer">
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 type="button"
                 className="om-button"
@@ -663,7 +663,7 @@ export function AgentRuntimeSettings({
                 <RemixIcon name="refresh-line" size={14} />
                 {t(testingDraft ? 'Testing…' : 'Test connection')}
               </Button>
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 type="submit"
                 className="om-button"

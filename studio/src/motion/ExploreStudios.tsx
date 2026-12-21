@@ -267,7 +267,7 @@ function CommunitySpotlight({ community, skill, onChooseStudio }: {
   return <section className="om-discovery-hero" aria-label={t(community.label)}>
     <div className="om-community-hero-art"><ExploreCoverImage src={skill?.cover?.poster} eager /></div>
     <div className="om-discovery-hero-copy"><span>{t('Communities')}</span><h2>{t(community.label)}</h2>
-      <p>{t(community.description)}</p><Button variant="ghost" className="om-button h-auto" data-primary="media" onClick={() => { track('explore_spotlight', 'open_studio', { studio: lead.id, community: community.id }); onChooseStudio(lead); }}>{t(lead.title)}<RemixIcon name="arrow-right-line" size={16} /></Button>
+      <p>{t(community.description)}</p><Button size="sm" variant="ghost" className="om-button h-auto" data-primary="media" onClick={() => { track('explore_spotlight', 'open_studio', { studio: lead.id, community: community.id }); onChooseStudio(lead); }}>{t(lead.title)}<RemixIcon name="arrow-right-line" size={16} /></Button>
     </div>
   </section>;
 }
@@ -327,7 +327,7 @@ const StudioCollection = memo(function StudioCollection({ active, studio, medium
   };
   const collection = <section className="om-studio-collection" aria-label={t(title)} data-studio={imageEditor ? 'image' : studio.id}>
     <header className="om-discovery-heading"><div><h2>{t(title)}</h2><p className="om-muted">{t(description)}</p></div>
-      {!homePreview && <Button variant="ghost" className="om-button h-auto" onClick={openCollection}>{t(imageEditor ? mediaLabels.image : studio.title)}<RemixIcon name="arrow-right-line" size={16} /></Button>}
+      {!homePreview && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openCollection}>{t(imageEditor ? mediaLabels.image : studio.title)}<RemixIcon name="arrow-right-line" size={16} /></Button>}
     </header>
     {homePreview ? <ExploreGridPreview cards={cards} sectionLabel={title} onViewAll={openCollection} />
       : <HorizontalRail label={title} viewportClassName={imageEditor ? 'om-image-creation-cards' : 'om-studio-collection-cards'}>{cards}</HorizontalRail>}
@@ -336,7 +336,7 @@ const StudioCollection = memo(function StudioCollection({ active, studio, medium
   return <>{collection}
     <section className="om-studio-collection" aria-label={t(studio.title)} data-studio={studio.id}>
       <header className="om-discovery-heading"><div><h2>{t(studio.title)}</h2></div>
-        <Button variant="ghost" className="om-button h-auto" onClick={() => { track('explore_collection', 'open_studio', { studio: studio.id, collection: studio.id }); onChooseStudio(studio); }}>{t(studio.title)}<RemixIcon name="arrow-right-line" size={16} /></Button>
+        <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { track('explore_collection', 'open_studio', { studio: studio.id, collection: studio.id }); onChooseStudio(studio); }}>{t(studio.title)}<RemixIcon name="arrow-right-line" size={16} /></Button>
       </header>
       <Suspense fallback={null}>
         <ExploreDesignSection active={active} onSelectDesignScene={onSelectDesignScene} onOpenProject={onOpenDesignProject} />
@@ -525,7 +525,7 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
   const feedLoading = templates.loading && (medium || firstTemplatePage);
   const feedError = templates.error && (!showTemplateSpotlight || !initialTemplateError);
   const feedEmpty = !templates.error && !templates.loading && !firstPage.length;
-  const templateError = <div className="om-discovery-empty"><span>{t('Templates could not be loaded.')}</span><Button variant="ghost" className="om-button h-auto" onClick={templates.retry}>{t('Retry')}</Button></div>;
+  const templateError = <div className="om-discovery-empty"><span>{t('Templates could not be loaded.')}</span><Button size="sm" variant="ghost" className="om-button h-auto" onClick={templates.retry}>{t('Retry')}</Button></div>;
   const showFeatureSplit = showTemplateSpotlight && Boolean(featuredTemplate || initialTemplateError || initialLoading);
   return <>
     {!medium && <div className="om-explore-features" data-split={showFeatureSplit}>
@@ -556,8 +556,8 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
           {specialty && <p className="om-muted">{t(specialty.briefHint)}</p>}
         </div>
         {!home && showTemplates && <div className="om-control-row">
-          <Button type="button" variant="secondary" className="om-button" onClick={event => viewCommunityTemplates(event.currentTarget)}>{t('View all templates')}<RemixIcon name="arrow-right-line" size={16} /></Button>
-          <Button type="button" variant="secondary" className="om-button" onClick={event => { track('explore_feed', 'creators', { community: communityId }); props.onCreators(event.currentTarget); }}>{t('Creators')}<RemixIcon name="arrow-right-line" size={16} /></Button>
+          <Button size="sm" type="button" variant="secondary" className="om-button" onClick={event => viewCommunityTemplates(event.currentTarget)}>{t('View all templates')}<RemixIcon name="arrow-right-line" size={16} /></Button>
+          <Button size="sm" type="button" variant="secondary" className="om-button" onClick={event => { track('explore_feed', 'creators', { community: communityId }); props.onCreators(event.currentTarget); }}>{t('Creators')}<RemixIcon name="arrow-right-line" size={16} /></Button>
         </div>}
       </header>
       {home ? <ExploreGridPreview cards={firstGroup} sectionLabel="Communities" fullRows={2} onViewAll={viewCommunityTemplates} />
@@ -601,7 +601,7 @@ function ExploreCollection({ community, firstPages, blackFridayHero, ...props }:
         }}
         extraAction={!home && <a className="om-button" data-primary data-borderless href={templateContributionUrl} target="_blank" rel="noopener noreferrer"
           onClick={() => track('explore_feed', 'submit_video')}>{t('Submit template')}<MotionIcon name="arrow-up-right" size={15} /></a>}>
-        {shelf.error && <div className="om-discovery-empty" role="alert"><span>{t('Templates could not be loaded.')}</span><Button type="button" variant="secondary" className="om-button" onClick={shelf.retry}>{t('Retry')}</Button></div>}
+        {shelf.error && <div className="om-discovery-empty" role="alert"><span>{t('Templates could not be loaded.')}</span><Button size="sm" type="button" variant="secondary" className="om-button" onClick={shelf.retry}>{t('Retry')}</Button></div>}
         {!shelf.error && !shelf.loading && !shelfItems.length && <p className="om-muted">{t('No templates available. Open the library or try again later.')}</p>}
         <div aria-busy={shelf.loading} aria-label={shelf.loading ? t('Loading templates…') : undefined}>
           <ExploreGridPreview sectionLabel="Templates" fullRows={home ? 2 : 1} onViewAll={trigger => {
@@ -786,11 +786,11 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
       <header className={showBlackFridayHero || isExploreHome ? 'om-discovery-heading om-discovery-heading-compact' : 'om-discovery-heading'}>
         {!showBlackFridayHero && !isExploreHome && <h1 className="om-explore-title">{t(!community && props.filters.medium ? mediaLabels[props.filters.medium] : 'Explore')}</h1>}
         {isExploreHome && <nav className="om-explore-nav om-choice-tabs" aria-label={t('Explore')}>
-          <Button type="button" variant="ghost" className="om-nav-item" icon={<RemixIcon className="om-explore-nav-icon" name="apps-2-line" size={16} />} onClick={event => {
+          <Button size="sm" type="button" variant="ghost" className="om-nav-item" icon={<RemixIcon className="om-explore-nav-icon" name="apps-2-line" size={16} />} onClick={event => {
             track('explore_tabs', 'template_library');
             openLibrary(event.currentTarget);
           }}>{t('Templates')}</Button>
-          <Button type="button" variant="ghost" className="om-nav-item" icon={<RemixIcon className="om-explore-nav-icon" name="puzzle-line" size={16} />} onClick={event => {
+          <Button size="sm" type="button" variant="ghost" className="om-nav-item" icon={<RemixIcon className="om-explore-nav-icon" name="puzzle-line" size={16} />} onClick={event => {
             track('explore_tabs', 'open_skills');
             openSkills(null, event.currentTarget);
           }}>{t('Skills')}</Button>

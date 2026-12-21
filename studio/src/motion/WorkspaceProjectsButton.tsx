@@ -33,7 +33,7 @@ export function WorkspaceProjectsButton({ expanded, previewEnabled, onToggle, ch
     setPreviewOpen(previewEnabled && next);
   }}>
     <Tooltip label={t(expanded ? 'Close project list' : 'Open project list')} wrap side="bottom"><Popover.Trigger ref={trigger} openOnHover={previewEnabled} delay={180} closeDelay={160}
-      render={<IconButton variant="ghost" className="motion-icon-button" aria-label={t(expanded ? 'Close project list' : 'Open project list')} icon={<MotionIcon name="sidebar" size={16} />} />}
+      render={<IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t(expanded ? 'Close project list' : 'Open project list')} icon={<MotionIcon name="sidebar" size={16} />} />}
       aria-expanded={expanded || open} aria-controls="om-project-navigation"
       onClick={() => { setPreviewOpen(false); onToggle(); }}>
     </Popover.Trigger></Tooltip>

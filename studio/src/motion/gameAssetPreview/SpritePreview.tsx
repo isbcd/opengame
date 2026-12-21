@@ -60,7 +60,7 @@ export function SpritePreview({ path, url, resolveFileUrl, atlas }: GameAssetPre
     drawFrame(canvas.current, asset.image, frame);
   }, [asset, frames, position, sheet, rows, cols]);
 
-  if (failed) return <div className="om-empty" role="status"><p>{t(atlas ? 'Check the atlas frames and companion image path.' : 'Preview unavailable')}</p><Button variant="ghost" onClick={() => setAttempt(n => n + 1)}>{t('Retry')}</Button></div>;
+  if (failed) return <div className="om-empty" role="status"><p>{t(atlas ? 'Check the atlas frames and companion image path.' : 'Preview unavailable')}</p><Button size="sm" variant="ghost" onClick={() => setAttempt(n => n + 1)}>{t('Retry')}</Button></div>;
   if (!asset) return <Skeleton className="w-full h-full" />;
   function seek(next: number) { setPlaying(false); setIndex(next); }
   const field = (label: string, value: number, maximum: number, update: (value: number) => void) => <div className="om-inspector-field">
@@ -75,10 +75,10 @@ export function SpritePreview({ path, url, resolveFileUrl, atlas }: GameAssetPre
     </div>
     <div className="om-inspector-footer">
       <div className="om-inspector-options">
-        {!atlas && <Button type="button" variant="ghost" aria-pressed={sheet} icon={<RemixIcon name="grid-line" size={16} />} onClick={() => { setSheet(!sheet); setPlaying(false); }}>{t('Sprite sheet')}</Button>}
+        {!atlas && <Button size="sm" type="button" variant="ghost" aria-pressed={sheet} icon={<RemixIcon name="grid-line" size={16} />} onClick={() => { setSheet(!sheet); setPlaying(false); }}>{t('Sprite sheet')}</Button>}
         {actions && actions.length > 1 && <Select className="om-inspector-select" label={t('Animation')} value={String(actionIndex)} modal={false} options={actions.map(({ name }, i) => ({ label: name, value: String(i) }))} onCommit={value => { seek(0); setActionIndex(Number(value)); }} />}
         {sheet && <Popover side="top" align="start" modal={false} aria-label={t('Settings')} className="om-inspector-settings" trigger={
-          <Button type="button" variant="ghost" aria-label={t('Settings')} title={t('Settings')} icon={<RemixIcon name="equalizer-line" size={15} />}>{fps} fps</Button>
+          <Button size="sm" type="button" variant="ghost" aria-label={t('Settings')} title={t('Settings')} icon={<RemixIcon name="equalizer-line" size={15} />}>{fps} fps</Button>
         }>
           {field('Frame rate', fps, 60, setFps)}
           {!atlas && <>{field('Sprite rows', rows, Math.min(asset.image.naturalHeight, 256), setRows)}{field('Sprite columns', cols, Math.min(asset.image.naturalWidth, 256), setCols)}</>}

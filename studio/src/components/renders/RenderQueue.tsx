@@ -383,7 +383,7 @@ function FormatExportButton({
       </details>
       <Button
         variant="primary"
-        size="md"
+        size="sm"
         data-testid="renders-export"
         loading={isRendering}
         disabled={exportBlocked}
@@ -518,7 +518,7 @@ export const RenderQueue = memo(function RenderQueue({
                 {/* "Hide", not "Clear": files stay on disk (delete is per-row
                     and confirmed); hidden rows don't resurrect on reload. */}
                 {!mvp && <Tooltip label={t("Hide finished renders from this list (files stay on disk)")}>
-                  <Button size="sm" variant="ghost" onClick={onClearCompleted}>
+                  <Button size="xs" variant="ghost" onClick={onClearCompleted}>
                     {t("Hide finished")}</Button>
                 </Tooltip>}
               </div>

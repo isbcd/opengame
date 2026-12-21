@@ -116,7 +116,7 @@ export function AdsTemplateRecreateDialog({
                   {isZh ? template.titleZh : template.titleEn}
                 </h2>
               </div>
-              <IconButton
+              <IconButton size="xs"
                 aria-label={t('Close')}
                 icon={<RemixIcon name="close-line" size={18} />}
                 onClick={onClose}
@@ -161,7 +161,7 @@ export function AdsTemplateRecreateDialog({
             <div className="om-ads-recreate-actions">
               <Button
                 type="button"
-                size="lg"
+                size="md"
                 variant="primary"
                 className="om-ads-recreate-primary"
                 onClick={() => {

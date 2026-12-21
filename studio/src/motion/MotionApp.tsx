@@ -224,7 +224,7 @@ function MotionAppContent() {
           <>
             <div className="motion-home-navigation"><WorkspaceMenuButton /></div>
             <RecoveryScreen title={t('Could not open project')} message={routeError.message}>
-              <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => retry(value => value + 1)}>{t('Retry')}</Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => retry(value => value + 1)}>{t('Retry')}</Button>
               <a className="om-button" href="/editor">{t('Open active project')}</a>
             </RecoveryScreen>
           </>
@@ -269,7 +269,7 @@ function ProjectAuthRequiredScreen({ sessionExpired }: { sessionExpired: boolean
               )}
             </p>
             <div className="om-recovery-actions">
-              <Button variant="ghost" className="om-button h-auto" data-primary onClick={handleSignIn}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={handleSignIn}>
                 <RemixIcon name="login-box-line" size={16} />
                 {t(sessionExpired ? 'Sign in again' : 'Sign in with OpenDesign')}
               </Button>
@@ -295,7 +295,7 @@ function ProjectAuthUnavailableScreen({ onRetry }: { onRetry: () => void }) {
               {t('Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.')}
             </p>
             <div className="om-recovery-actions">
-              <Button variant="ghost" className="om-button h-auto" data-primary onClick={onRetry}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={onRetry}>
                 {t('Retry')}
               </Button>
             </div>
@@ -322,11 +322,11 @@ function ProjectWorkspaceNotFoundScreen({ onRetry }: { onRetry: () => void }) {
             </p>
             <div className="om-recovery-actions">
               {openAccountSettings && (
-                <Button variant="ghost" className="om-button h-auto" data-primary onClick={openAccountSettings}>
+                <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={openAccountSettings}>
                   {t('Account settings')}
                 </Button>
               )}
-              <Button variant="ghost" className="om-button h-auto" onClick={onRetry}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onRetry}>
                 {t('Retry')}
               </Button>
               <a className="om-button" href="/explore">{t('Explore')}</a>

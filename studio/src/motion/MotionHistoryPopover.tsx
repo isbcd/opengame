@@ -16,7 +16,7 @@ export function MotionHistoryPopover({ actions }: { actions?: ReactNode }) {
 
   return <Popover.Root modal open={open} onOpenChange={next => { if (next && !open) trackStudioClick('version_history', 'open_history', projectId); setOpen(next); }}>
     <Tooltip label={t('Version history')}>
-      <Popover.Trigger render={<IconButton ref={triggerRef} className="text-text-0" aria-label={t('Version history')}
+      <Popover.Trigger render={<IconButton size="xs" ref={triggerRef} className="text-text-0" aria-label={t('Version history')}
         icon={<RemixIcon name="history-line" size={16} />} />} />
     </Tooltip>
     <Popover.Portal>
@@ -28,7 +28,7 @@ export function MotionHistoryPopover({ actions }: { actions?: ReactNode }) {
           <div className="flex shrink-0 items-center justify-between px-3 py-2">
             <Popover.Title className="text-step-14 font-semibold">{t('Version history')}</Popover.Title>
             {actions}
-            <Popover.Close render={<IconButton aria-label={t('Close')} icon={<RemixIcon name="close-line" size={16} />} />} />
+            <Popover.Close render={<IconButton size="xs" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={16} />} />} />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             <MotionHistoryPanel compact allowPinning={false} />

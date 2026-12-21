@@ -324,13 +324,13 @@ function GenerationLightbox({
           </div>
           <div className="om-asset-actions">
             {promptText && (
-              <Button variant="ghost" className="om-button h-auto" onClick={() => { onReusePrompt(promptText); onClose(); }}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { onReusePrompt(promptText); onClose(); }}>
                 <RemixIcon name="refresh-line" size={15} />
                 {t('Reuse prompt')}
               </Button>
             )}
             {asset.modality === 'image' && onUseReference && (
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 onClick={() => { onUseReference({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name }); onClose(); }}
@@ -340,7 +340,7 @@ function GenerationLightbox({
               </Button>
             )}
             {asset.modality === 'image' && onUseFirstFrame && (
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 data-primary
@@ -351,7 +351,7 @@ function GenerationLightbox({
               </Button>
             )}
             {asset.modality === 'video' && onContinueFromLastFrame && (
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 data-primary
@@ -1026,7 +1026,7 @@ export function MediaGenerationHistory({
               <Tooltip label={t('Search assets')} wrap>
                 <IconButton
                   variant="ghost"
-                  size="lg"
+                  size="sm"
                   aria-label={t('Search assets')}
                   icon={<RemixIcon name="search-line" size={15} />}
                   onClick={() => setSearchOpen(true)}
@@ -1150,7 +1150,7 @@ export function MediaGenerationHistory({
             <RemixIcon name="lock-line" size={32} />
             <h2 className="om-subtitle">{t('Sign in to view your assets')}</h2>
             <p className="om-muted">{t('Sign in with OpenDesign to view, upload, and manage your personal asset library.')}</p>
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
               data-primary
@@ -1171,7 +1171,7 @@ export function MediaGenerationHistory({
           <div className="om-empty">
             <RemixIcon name="error-warning-line" size={32} />
             <p>{t('Could not load assets')}</p>
-            <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button>
+            <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button>
           </div>
         ) : !data && !hasJobs ? (
           <div className="om-gen-flow">
@@ -1189,7 +1189,7 @@ export function MediaGenerationHistory({
             <h2 className="om-subtitle">{t(hasFilters ? 'No matching assets' : 'Your next idea starts here')}</h2>
             <p className="om-muted">{t('Upload your own media or create an image, video or audio asset.')}</p>
             {hasFilters && (
-              <Button variant="ghost" className="om-button h-auto" onClick={() => { setQuery(''); resetLocalFilters(); }}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { setQuery(''); resetLocalFilters(); }}>
                 {t('Clear filters')}
               </Button>
             )}
@@ -1258,9 +1258,9 @@ export function MediaGenerationHistory({
 
             {data && (page > 0 || data.nextOffset !== null) && (
               <div className="om-asset-pagination">
-                <Button variant="ghost" className="om-button h-auto" disabled={!page || loading} onClick={() => setPage(v => v - 1)}>{t('Previous')}</Button>
+                <Button size="sm" variant="ghost" className="om-button h-auto" disabled={!page || loading} onClick={() => setPage(v => v - 1)}>{t('Previous')}</Button>
                 <span className="om-muted">{page + 1}</span>
-                <Button variant="ghost" className="om-button h-auto" disabled={data.nextOffset === null || loading} onClick={() => setPage(v => v + 1)}>{t('Next')}</Button>
+                <Button size="sm" variant="ghost" className="om-button h-auto" disabled={data.nextOffset === null || loading} onClick={() => setPage(v => v + 1)}>{t('Next')}</Button>
               </div>
             )}
           </div>

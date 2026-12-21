@@ -411,7 +411,7 @@ export function ConversationSidebar({
         </Tooltip>
         <div className="om-sa-sidebar-head-actions">
           <Tooltip label={t('Search conversations')}>
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               className="motion-icon-button"
               aria-label={t('Search conversations')}
@@ -423,7 +423,7 @@ export function ConversationSidebar({
             />
           </Tooltip>
           <Tooltip label={t('Collapse sidebar')}>
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               className="motion-icon-button"
               aria-label={t('Collapse sidebar')}
@@ -504,7 +504,7 @@ export function ConversationSidebar({
                 aria-label={t('Search conversations')}
               />
               {query && (
-                <IconButton
+                <IconButton size="xs"
                   variant="ghost"
                   className="motion-icon-button"
                   aria-label={t('Clear')}
@@ -512,7 +512,7 @@ export function ConversationSidebar({
                   icon={<RemixIcon name="close-line" size={14} />}
                 />
               )}
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 className="motion-icon-button"
                 aria-label={t('Close')}

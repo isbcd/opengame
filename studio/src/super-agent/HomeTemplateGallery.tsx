@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui-tabs/tabs';
+import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui/tabs';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import type { DesignTemplateSummary } from '../../../shared/design-project';
 import type { GameCard } from '../../../shared/game-contract';

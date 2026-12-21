@@ -107,10 +107,10 @@ export function GameRemixChatNote({ gameId, chatId, busy, failed, wasSent, wasQu
         <dd>{clock((edit.finishedAt ?? now) - edit.startedAt)}</dd>
       </dl>
       <div className="om-remix-row">
-        <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => { reportGameRemixClick('play_new_version', gameId); onReplay?.(); }}>
+        <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => { reportGameRemixClick('play_new_version', gameId); onReplay?.(); }}>
           <RemixIcon name="play-fill" size={14} /><span>{t('Play the new version')}</span>
         </Button>
-        <Button variant="ghost" className="om-button h-auto" onClick={() => { reportGameRemixClick('share_copy', gameId, 'result'); onShare?.(); }}>
+        <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { reportGameRemixClick('share_copy', gameId, 'result'); onShare?.(); }}>
           <RemixIcon name="share-forward-line" size={14} /><span>{t('Send to a friend')}</span>
         </Button>
       </div>

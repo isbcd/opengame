@@ -116,7 +116,7 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
     </div>
     {templates && !items.length && <p className="om-muted">{t('No matching templates.')}</p>}
     {failed && <p className="om-muted" role="alert">{t('Templates could not be loaded.')}</p>}
-    {templates && items.length >= HOME_LIMIT && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={openAll}>
+    {templates && items.length >= HOME_LIMIT && <Button size="sm" variant="ghost" className="om-button h-auto om-home-more" onClick={openAll}>
       {t('View all')}<RemixIcon name="arrow-right-line" size={16} /></Button>}
   </ExploreShelf>;
 }

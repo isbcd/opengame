@@ -3260,7 +3260,7 @@ export function ConversationStream({
           {onBack && <WorkspaceBack inline fallback={onBack} />}
           {!sidebarOpen && (
             <Tooltip label={t('Open sidebar')}>
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 className="motion-icon-button"
                 aria-label={t('Open sidebar')}
@@ -3393,7 +3393,7 @@ export function ConversationStream({
           <div className="om-empty om-sa-empty-state" role="alert">
             <RemixIcon name="error-warning-line" size={28} />
             <h2>{t('Could not load conversation')}</h2>
-            <Button variant="ghost" className="om-button h-auto" onClick={onRetryLoad}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onRetryLoad}>
               <RemixIcon name="refresh-line" size={15} />
               <span>{t('Retry')}</span>
             </Button>
@@ -3475,7 +3475,7 @@ export function ConversationStream({
                   {!viewerOpen && (
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       type="button"
                       onClick={() => onOpenArtifactId(activeMotionArtifact.id)}
                     >
@@ -3846,7 +3846,7 @@ export function ConversationStream({
                   : 'Install and sign in to Codex or Claude Code to run Super Agent.',
               )}
             </span>
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
               onClick={

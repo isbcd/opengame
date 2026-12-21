@@ -69,7 +69,7 @@ export function HorizontalRail({ label, className = '', viewportClassName, selec
     const list = viewport.current!;
     list.scrollBy({ left: direction * list.clientWidth * 0.8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }
-  const arrow = (edge: 'left' | 'right') => <Button type="button" variant={plainArrows ? 'plain' : 'secondary'}
+  const arrow = (edge: 'left' | 'right') => <Button size="sm" type="button" variant={plainArrows ? 'plain' : 'secondary'}
     className={`${plainArrows ? 'om-nav-item' : 'om-button'} om-icon-button om-rail-arrow`} data-edge={edge}
     aria-controls={id} aria-label={t(edge === 'left' ? 'Previous' : 'Next') + ' · ' + t(label)} onClick={() => scroll(edge === 'left' ? -1 : 1)}>
     <RemixIcon name="arrow-right-s-line" mirrored={edge === 'left'} size={22} />

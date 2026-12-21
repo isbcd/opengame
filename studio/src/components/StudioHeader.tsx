@@ -133,7 +133,7 @@ export const StudioHeader = memo(function StudioHeader({
             </a>
           </Tooltip>
           <Tooltip label={t("Inspector")} side="bottom">
-            <Button
+            <Button size="sm"
               variant="ghost"
               aria-label={t("Inspector")}
               aria-pressed={inspectorButtonActive}
@@ -183,7 +183,7 @@ export const StudioHeader = memo(function StudioHeader({
           }
           side="bottom"
         >
-          <Button
+          <Button size="sm"
             variant="primary"
             data-testid="header-export"
             className={host?.mvpEditor ? "motion-header-export" : undefined}

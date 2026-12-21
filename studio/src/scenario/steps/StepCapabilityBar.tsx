@@ -338,7 +338,7 @@ export function StepCapabilityBar({
           {allowQuickMedia && (
             <Button
               variant={quickOpen ? 'secondary' : 'ghost'}
-              size="sm"
+              size="xs"
               type="button"
               aria-expanded={quickOpen}
               icon={<RemixIcon name="sparkling-line" size={14} />}
@@ -349,7 +349,7 @@ export function StepCapabilityBar({
           )}
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             type="button"
             loading={copyingMcp}
             icon={<RemixIcon name="robot-line" size={14} />}
@@ -359,7 +359,7 @@ export function StepCapabilityBar({
           </Button>
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             type="button"
             icon={<RemixIcon name="plug-line" size={14} />}
             onClick={() => nav.openMcp()}
@@ -368,7 +368,7 @@ export function StepCapabilityBar({
           </Button>
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             type="button"
             loading={syncing}
             disabled={!run}
@@ -459,7 +459,7 @@ export function StepCapabilityBar({
                   )}
                   <span className="om-step-bound-chip-label">{item.label}</span>
                   <IconButton
-                    size="sm"
+                    size="xs" className="size-ctl-sm"
                     variant="ghost"
                     type="button"
                     aria-label={t('Remove {label}', { label: item.label })}
@@ -470,7 +470,7 @@ export function StepCapabilityBar({
               ))}
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 type="button"
                 icon={<RemixIcon name="image-line" size={14} />}
                 onClick={() => void handlePickReference()}
@@ -483,7 +483,7 @@ export function StepCapabilityBar({
           {catalogFailed ? (
             <div className="om-step-inline-error">
               <span>{t('Could not load available models.')}</span>
-              <Button variant="ghost" size="sm" type="button" onClick={retryCatalog}>
+              <Button variant="ghost" size="xs" type="button" onClick={retryCatalog}>
                 {t('Retry')}
               </Button>
             </div>
@@ -511,7 +511,7 @@ export function StepCapabilityBar({
               <div className="om-step-provider-actions">
                 <Button
                   variant="primary"
-                  size="sm"
+                  size="xs"
                   type="button"
                   icon={<RemixIcon name="plug-line" size={14} />}
                   onClick={() => nav.openProviders()}
@@ -520,7 +520,7 @@ export function StepCapabilityBar({
                 </Button>
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   type="button"
                   icon={<RemixIcon name="robot-line" size={14} />}
                   onClick={() => void handleCopyMcp()}
@@ -548,7 +548,7 @@ export function StepCapabilityBar({
               </div>
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 type="button"
                 icon={<RemixIcon name="plug-line" size={14} />}
                 onClick={() => nav.openProviders()}
@@ -557,7 +557,7 @@ export function StepCapabilityBar({
               </Button>
               <Button
                 variant="primary"
-                size="sm"
+                size="xs"
                 type="button"
                 icon={<RemixIcon name="sparkling-line" size={14} />}
                 loading={generating}

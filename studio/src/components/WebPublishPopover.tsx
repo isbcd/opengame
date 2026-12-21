@@ -604,7 +604,7 @@ export function WebPublishPopover({
           icon={<RemixIcon name={triggerIcon ?? 'share-forward-line'} size={17} />}
         />
       ) : (
-        <Button
+        <Button size="sm"
           variant={compact ? 'plain' : 'ghost'}
           type="button"
           disabled={disabled}
@@ -755,7 +755,7 @@ export function WebPublishPopover({
           <div className="om-web-publish-actions">
             {isPublished && pub?.url ? (
               <>
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   type="button"
                   className="om-button om-web-publish-full"
@@ -800,7 +800,7 @@ export function WebPublishPopover({
                   <span>{t('Share on X')}</span>
                 </a>
                 {status?.freshness === 'outdated' && (
-                  <Button
+                  <Button size="sm"
                     variant="ghost"
                     type="button"
                     className="om-button om-web-publish-full"
@@ -818,7 +818,7 @@ export function WebPublishPopover({
               </>
             ) : isStopped ? (
               <>
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   type="button"
                   className="om-button om-web-publish-full"
@@ -833,7 +833,7 @@ export function WebPublishPopover({
                   />
                   <span>{t(activeOp === 'resume' ? 'Reopening link…' : 'Reopen share link')}</span>
                 </Button>
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   type="button"
                   className="om-button om-web-publish-full"
@@ -860,7 +860,7 @@ export function WebPublishPopover({
                 </Button>
               </>
             ) : (
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 type="button"
                 className="om-button om-web-publish-full"
@@ -906,7 +906,7 @@ export function WebPublishPopover({
                   <RemixIcon name="external-link-line" size={13} />
                 </a>
               </div>
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 type="button"
                 className="om-button om-web-publish-full"
@@ -959,7 +959,7 @@ export function WebPublishPopover({
 
           <div className="om-web-publish-actions">
             {authorizing ? (
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 type="button"
                 className="om-button om-web-publish-full"
@@ -970,7 +970,7 @@ export function WebPublishPopover({
               </Button>
             ) : (
               <>
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   type="button"
                   className="om-button om-web-publish-full"
