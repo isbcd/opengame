@@ -20,13 +20,10 @@ export function PricingEntry({
   trackingPage,
   layout = 'header',
   onCheckout,
-  hideCampaignBadge = false,
 }: {
   trackingPage: CreativePage;
   layout?: 'header' | 'sidebar';
   onCheckout?: (entryId: string) => void;
-  /** Suppress the purple campaign badge when an adjacent gift pill already owns the year-end promo. */
-  hideCampaignBadge?: boolean;
 }) {
   const { locale, t } = useI18n();
   // Each click is its own Pricing entry: its id is on the link and on the click event, then replaced.
@@ -43,7 +40,7 @@ export function PricingEntry({
   const activePlan = signedIn && !account.billingUnavailable ? account.plan : undefined;
   const isUltra = isUltraPlanTier(activePlan);
   const isMax = isMaxPlanTier(activePlan);
-  const showCampaignOffer = campaign && !isUltra && !hideCampaignBadge;
+  const showCampaignOffer = campaign && !isUltra;
   const label = t(showCampaignOffer && signedIn ? 'Upgrade' : 'Pricing');
   const aria = showCampaignOffer
     ? (isMax
@@ -111,8 +108,8 @@ export function PricingEntry({
       </span>
       <span className={styles.label}>{label}</span>
       {showCampaignOffer ? (
-        <span className={styles.badge} aria-hidden="true" lang="en">
-          <span className={styles.badgeText}>-60%</span>
+        <span className={styles.badge} aria-hidden="true">
+          <span className={styles.badgeText}>{t('60% off')}</span>
         </span>
       ) : null}
     </a>

@@ -8,7 +8,8 @@ import { useI18n } from '../i18n/I18n';
 import { DesktopWindowControls, useEffectiveStudioContext, type AppNavigationProps } from './AppSidebar';
 import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { ApplicationAccountMenu } from './ApplicationChrome';
-import { TopBarBalanceUpgradePill, TopBarRouterLink, TopBarYearEndGiftButton } from './AppsCornerEntries';
+import { TopBarRouterLink } from './AppsCornerEntries';
+import { PricingEntry } from './PricingEntry';
 import { BetaBadge } from './BetaBadge';
 import { mediaNavDestination, primaryStudioBadge } from './studioDestinations';
 import { send, slugField } from './reporting';
@@ -295,8 +296,7 @@ export function HomeTopNav({
           onNotify={onNotify}
         />
         <TopBarRouterLink trackingPage={trackingPage} />
-        <TopBarYearEndGiftButton trackingPage={trackingPage} />
-        <TopBarBalanceUpgradePill trackingPage={trackingPage} openSubscription={() => openSettings('subscription')} />
+        <PricingEntry trackingPage={trackingPage} layout="header" />
         <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={trackingPage} />
         <DesktopWindowControls />
       </div>

@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { serve } from '@hono/node-server';
 import { it } from 'node:test';
 import { Hono } from 'hono';
+import { LEGACY_API_PREFIX } from '../../shared/api-paths.ts';
 import { apiPath, assetPath, fromPublic, toPublic } from '../../shared/public-base.ts';
 import { publicBillingReturn } from '../../src/auth/merged-site-auth.ts';
 import { legacyHandoffReturnTo } from '../../src/auth/legacy-host-handoff.ts';
@@ -13,7 +14,7 @@ import { parseConfig } from '../../src/infra/config.ts';
 import { configuredMergedSiteBase } from '../../src/infra/merged-site.ts';
 import {
   MERGED_ORIGIN, MERGED_SITE_BASE_ENV, SNAPSHOT_REQUESTS, captureResponse,
-  createMergedSiteTestApp, createMergedSiteTestRuntime,
+  createMergedSiteTestApp, createMergedSiteTestRuntime, studioHttpRequest,
 } from './merged-site-harness.ts';
 
 const gateway = 'gateway.example.test';
@@ -27,7 +28,8 @@ it('shares one prefix without treating API and asset paths as handoff destinatio
     assert.equal(fromPublic(toPublic(path, base), base), path);
     assert.equal(legacyHandoffReturnTo('/studio' + path, base), '/studio' + path);
   }
-  for (const path of ['/api/x', '/cloud-api/x', '/motion-api/x', '/auth/login', '/editor-assets/a.js']) {
+  const apiExample = '/studio/api/x'.slice(base.pagePrefix.length);
+  for (const path of [apiExample, '/cloud-api/x', LEGACY_API_PREFIX + '/x', '/auth/login', '/editor-assets/a.js']) {
     assert.equal(apiPath(path, base), '/studio' + path);
     assert.equal(legacyHandoffReturnTo('/studio' + path, base), null);
   }
@@ -37,9 +39,10 @@ it('shares one prefix without treating API and asset paths as handoff destinatio
 it('dispatches only trusted requests and preserves query and body', async () => {
   const app = new Hono();
   installMergedSite(app, config);
-  app.post('/api/echo', async c => c.text(c.req.path + '?' + c.req.query('id') + ':' + await c.req.text()));
+  const echo = '/studio/api/echo'.slice(configuredMergedSiteBase(config)!.pagePrefix.length);
+  app.post(echo, async c => c.text(c.req.path + '?' + c.req.query('id') + ':' + await c.req.text()));
   const post = { method: 'POST', headers, body: 'data' };
-  assert.equal(await (await app.request('/studio/api/echo?id=42', post)).text(), '/api/echo?42:data');
+  assert.equal(await (await app.request('/studio/api/echo?id=42', post)).text(), echo + '?42:data');
   assert.equal((await app.request('/studio/api/echo', { ...post, headers: {} })).status, 404);
   assert.equal((await app.request('/studioX/api/echo', post)).status, 404);
   assert.equal((await app.request('/studio//api/echo', post)).status, 400);
@@ -107,11 +110,9 @@ it('accepts lazy requests from the Node HTTP adapter', async t => {
   await once(server, 'listening');
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
-  const response = await fetch(`http://127.0.0.1:${address.port}/studio/api/echo`, {
-    headers, method: 'POST', body: 'payload',
-  });
+  const response = await studioHttpRequest(address.port, '/studio/api/echo', 'POST', headers, 'payload');
   assert.equal(response.status, 200);
-  assert.equal(await response.text(), 'payload');
+  assert.equal(response.body, 'payload');
 });
 
 it('requires a distinct gateway and a single exact public origin before translating paths', async () => {

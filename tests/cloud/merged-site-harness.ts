@@ -2,12 +2,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
+import { text } from 'node:stream/consumers';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
-import type { OidcService } from '../../src/auth/index.ts';
+import type { AuthStore, OidcService } from '../../src/auth/index.ts';
 import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { SERVER_PRODUCT_LIBRARY_META } from '../../shared/studio-products.ts';
@@ -54,7 +56,7 @@ export async function createMergedSiteTestRuntime(): Promise<string> {
   return runtimeRoot;
 }
 
-export function createMergedSiteTestApp(runtimeRoot: string, env: Record<string, string | undefined> = {}) {
+export function createMergedSiteTestApp(runtimeRoot: string, env: Record<string, string | undefined> = {}, authStore?: AuthStore) {
   const eventBus = { publish: async () => {}, subscribe: () => () => {}, checkHealth: async () => true };
   return createApiApp({
     config: parseConfig({ ...MERGED_SITE_BASE_ENV, ...env }),
@@ -63,6 +65,7 @@ export function createMergedSiteTestApp(runtimeRoot: string, env: Record<string,
     queues: {} as unknown as ApiQueuesPort,
     eventBus: eventBus as unknown as ApiEventBusPort,
     oidc: fixedOidc,
+    authStore,
     // Pin the build identity the tracking config embeds, so the document does not depend on the checkout's commit.
     trackingEnv: { NODE_ENV: 'test', APP_COMMIT: '0000000' },
     runtimeRoot,
@@ -156,4 +159,15 @@ export function withoutServerProductLibraryMeta(actual: CapturedResponse, base: 
     headers.etag = base.headers.etag;
   }
   return { ...actual, headers, body };
+}
+
+// Exercise the Node adapter and its IncomingMessage, which app.request() does not provide.
+export function studioHttpRequest(port: number, path: string, method: string, headers: Record<string, string>, body?: string) {
+  return new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+    const req = request({ hostname: '127.0.0.1', port, path, method, headers }, res => {
+      text(res).then(body => resolve({ status: res.statusCode, body }), reject);
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
 }
