@@ -125,7 +125,7 @@ export async function captureResponse(app: ReturnType<typeof createMergedSiteTes
   };
 }
 
-/** The Studio document handler's Vary ends with the country headers; only its responses carry document elements. */
+/** The Studio document handler's Vary includes the country headers; only its responses carry document elements. */
 export const isStudioDocumentResponse = (response: CapturedResponse): boolean => Boolean(response.headers.vary?.includes('X-Country-Code'));
 
 type CapturedResponse = Awaited<ReturnType<typeof captureResponse>>;
