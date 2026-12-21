@@ -1410,7 +1410,7 @@
   },
   "gateway/super-agent-codex.ts": {
     "no-useless-escape": {
-      "count": 10
+      "count": 1
     },
     "od/no-process-env": {
       "count": 2
@@ -1419,7 +1419,7 @@
       "count": 4
     },
     "od/no-swallowed-catch": {
-      "count": 9
+      "count": 8
     }
   },
   "gateway/super-agent-resources.ts": {
@@ -4476,9 +4476,6 @@
     }
   },
   "src/mcp/tool-dispatcher.ts": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-api-path-literal": {
       "count": 2
     },
@@ -6900,7 +6897,7 @@
       "count": 1
     },
     "react-hooks/exhaustive-deps": {
-      "count": 2
+      "count": 1
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 2
@@ -7181,9 +7178,6 @@
     }
   },
   "studio/src/motion/EntitlementPromoModal.tsx": {
-    "od/no-constant-flag": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
       "count": 2
     },
@@ -8147,9 +8141,6 @@
     }
   },
   "studio/src/motion/WorkspaceFrame.tsx": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-product-token": {
       "count": 18
     },
@@ -8802,7 +8793,7 @@
       "count": 5
     },
     "od/no-swallowed-catch": {
-      "count": 8
+      "count": 6
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 1
@@ -11325,7 +11316,7 @@
   },
   "studio/src/super-agent/SuperAgentWorkspace.test.tsx": {
     "od/no-api-path-literal": {
-      "count": 139
+      "count": 137
     },
     "od/no-locale-branch": {
       "count": 5
