@@ -24,6 +24,7 @@ RUN set -eu; mkdir -p /app/card-defaults; \
       grep -Fq "/$card" studio/src/motion/game/starterBundledGames.ts || rm "$card"; \
     done
 ARG APP_PRODUCT
+ARG VITE_ROUTER_ORIGIN
 ARG STUDIO_SOURCEMAP=false
 ARG SENTRY_DEBUG_IDS=
 RUN STUDIO_SOURCEMAP="${STUDIO_SOURCEMAP}" \
