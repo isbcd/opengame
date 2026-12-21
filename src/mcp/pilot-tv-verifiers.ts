@@ -88,7 +88,30 @@ const IMAGE_MODEL_RE = /(?:nano[-_ ]?banana|gpt[-_ ]?image|seedream|imagen|ideog
 const VIDEO_MODEL_RE = /(?:happywan|wan[-_ ]?2|kling|runway|gen[-_ ]?[34]|sora|veo|hailuo|magi[-_ ]?2|seedance|vidu|luma|pika|minimax[-_ ]?(?:video|h3)|flux[-_ ]?3[-_ ]?(?:flf|first|video)|pixverse)/i;
 const AUDIO_MODEL_RE = /(?:suno|udio|elevenlabs|minimax[-_ ]?(?:speech|audio|music)|tts|whisper|fish[-_ ]?audio|cosyvoice|f5[-_ ]?tts)/i;
 const LIPSYNC_MODEL_RE = /(?:lipsync|lip[-_ ]?sync|sync[-_ ]?labs|latentsync|musetalk|hedra|heygen|omnihuman|kling[-_ ]?lip|wav2lip)/i;
-const TEXT_ONLY_IMAGE_MODEL_RE = /(?:text[-_ ]?only|t2i[-_ ]?only|imagen[-_ ]?3[-_ ]?fast)/i;
+const TEXT_ONLY_IMAGE_MODEL_RE = /(?:text[-_ ]?only|t2i[-_ ]?only|imagen[-_ ]?3[-_ ]?fast|\/text[-_ ]?to[-_ ]?image$)/i;
+
+const CASTING_ROLE_VALUES = new Set([
+  'character',
+  'cast',
+  'casting',
+  'turnaround',
+  'character_sheet',
+  'character-sheet',
+]);
+const NON_KEYFRAME_ROLE_VALUES = new Set([
+  'scene',
+  'prop',
+  'style',
+  'background',
+  'location',
+  'product',
+  'environment',
+]);
+const KEYFRAME_ROLE_VALUES = new Set(['keyframe', 'shot', 'panel', 'frame', 'storyboard']);
+const CASTING_NODE_ID_RE = /(?:^|[-_])(?:char|cast|turnaround|character[-_]?sheet)(?:[-_]|$)/i;
+const CASTING_LABEL_RE =
+  /(?:三视图|角色设定|角色参考|定妆|turnaround|character\s*(?:sheet|ref|reference|cast|anchor)|casting\s*sheet)/i;
+const CASTING_PROMPT_RE = /(?:character\s+turnaround|turnaround\s+(?:reference\s+)?sheet|角色三视图)/i;
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -145,10 +168,33 @@ function hasPromptOrText(data: Record<string, unknown>): boolean {
   );
 }
 
+function isCharacterTurnaroundNode(
+  node: TvCanvasGraphNode,
+  lockedCharNodeIds: ReadonlySet<string>,
+): boolean {
+  if (nodeTypeOf(node) !== 'image') return false;
+  const data = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
+  const role = str(data.role).toLowerCase();
+  if (NON_KEYFRAME_ROLE_VALUES.has(role) || KEYFRAME_ROLE_VALUES.has(role)) {
+    return false;
+  }
+  return (
+    lockedCharNodeIds.has(node.id)
+    || CASTING_ROLE_VALUES.has(role)
+    || str(data.stage).toLowerCase() === 'casting'
+    || str(data.entityKind).toLowerCase() === 'character'
+    || /turnaround|character/i.test(str(data.imageScenarioId))
+    || CASTING_NODE_ID_RE.test(node.id)
+    || CASTING_LABEL_RE.test(str(data.label))
+    || CASTING_PROMPT_RE.test(str(data.prompt))
+  );
+}
+
 /**
  * Deterministic read-only TV canvas wiring audit (`canvas_audit`).
  * Inspects dangling edges, broken node references, missing reference media inputs,
- * model/mode compatibility, aspect ratio drift, and duration budgets.
+ * unlinked character turnaround sheets, model/mode compatibility, aspect ratio drift,
+ * and duration budgets.
  */
 export function runTvCanvasAudit(
   canvas: TvCanvasGraphDocument,
@@ -188,8 +234,9 @@ export function runTvCanvasAudit(
     nodeById.set(node.id, node);
   }
 
-  // 2. Validate edges (dangling endpoints, self-loops, duplicates) and build incoming adjacency.
+  // 2. Validate edges (dangling endpoints, self-loops, duplicates) and build incoming/outgoing adjacency.
   const incomingByTarget = new Map<string, Array<{ edge: TvCanvasGraphEdge; sourceNode: TvCanvasGraphNode }>>();
+  const outgoingBySource = new Map<string, Array<{ edge: TvCanvasGraphEdge; targetNode: TvCanvasGraphNode }>>();
   const seenEdges = new Set<string>();
 
   edges.forEach((edge, idx) => {
@@ -247,9 +294,14 @@ export function runTvCanvasAudit(
     const list = incomingByTarget.get(targetId) ?? [];
     list.push({ edge, sourceNode });
     incomingByTarget.set(targetId, list);
+
+    const outList = outgoingBySource.get(sourceId) ?? [];
+    outList.push({ edge, targetNode });
+    outgoingBySource.set(sourceId, outList);
   });
 
-  // 3. Validate canvas-level consistencyLock node references.
+  // 3. Validate canvas-level consistencyLock node references and collect locked casting node IDs.
+  const lockedCharNodeIds = new Set<string>();
   if (canvas?.consistencyLock && typeof canvas.consistencyLock === 'object') {
     const lock = canvas.consistencyLock as Record<string, unknown>;
     const singleRefKeys = ['characterSheetNodeId', 'turnaroundNodeId', 'styleRefNodeId'];
@@ -262,6 +314,8 @@ export function runTvCanvasAudit(
           message: `consistencyLock.${key} references missing node "${refId}".`,
           fixHint: `Update consistencyLock.${key} to an existing character or reference node id.`,
         });
+      } else if (refId && (key === 'characterSheetNodeId' || key === 'turnaroundNodeId')) {
+        lockedCharNodeIds.add(refId);
       }
     }
     for (const arrKey of ['entityNodeIds', 'refNodeIds', 'characterNodeIds']) {
@@ -274,10 +328,48 @@ export function runTvCanvasAudit(
             message: `consistencyLock.${arrKey} references missing node "${refId}".`,
             fixHint: `Remove missing node "${refId}" from consistencyLock.${arrKey}.`,
           });
+        } else if (refId && arrKey === 'characterNodeIds') {
+          lockedCharNodeIds.add(refId);
         }
       }
     }
   }
+
+  // Classify character turnaround / casting nodes and director-bound shot keyframe IDs.
+  const castingNodes: TvCanvasGraphNode[] = [];
+  const castingNodeIds = new Set<string>();
+  const directorShotImageIds = new Set<string>();
+  for (const node of nodeById.values()) {
+    if (isCharacterTurnaroundNode(node, lockedCharNodeIds)) {
+      castingNodes.push(node);
+      castingNodeIds.add(node.id);
+    }
+    const data = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
+    if (Array.isArray(data.scriptShots)) {
+      for (const shot of data.scriptShots) {
+        if (!shot || typeof shot !== 'object') continue;
+        const imgRef = str((shot as Record<string, unknown>).imageNodeId);
+        if (imgRef && nodeById.has(imgRef)) {
+          directorShotImageIds.add(imgRef);
+        }
+      }
+    }
+  }
+
+  const feedsTimelineOrVideoFrame = (nodeId: string): boolean =>
+    (outgoingBySource.get(nodeId) ?? []).some(({ edge, targetNode }) => {
+      const targetType = nodeTypeOf(targetNode);
+      if (targetType === 'editor' || targetType === 'stitch') return true;
+      if (targetType !== 'video') return false;
+      const targetMode = normalizedModeOf(targetNode);
+      if (targetMode === 'reference-to-video' || targetMode === 'ref2v' || targetMode === 'r2v') {
+        return false;
+      }
+      return !/ref|character|style/i.test(str(edge.targetHandle));
+    });
+
+  const isPureTurnaroundSheet = (nodeId: string): boolean =>
+    castingNodeIds.has(nodeId) && !feedsTimelineOrVideoFrame(nodeId);
 
   // 4. Determine canonical target aspect ratio for drift checking.
   const visualNodes = [...nodeById.values()].filter(n =>
@@ -288,6 +380,7 @@ export function runTvCanvasAudit(
   if (!targetAspectRatio) {
     const counts = new Map<string, number>();
     for (const n of visualNodes) {
+      if (isPureTurnaroundSheet(n.id)) continue;
       const ar = str(n.data?.aspectRatio);
       if (ar && ar.toLowerCase() !== 'auto') {
         counts.set(ar, (counts.get(ar) ?? 0) + 1);
@@ -561,7 +654,14 @@ export function runTvCanvasAudit(
           fixHint: `Switch "${node.id}" to a supported mode (${hint.supportedModes.join(', ')}) or pick a compatible model.`,
         });
       }
-      if (type === 'image' && hasRefImageInput && (hint?.supportsImageReference === false || TEXT_ONLY_IMAGE_MODEL_RE.test(modelId))) {
+      if (
+        type === 'image'
+        && hasRefImageInput
+        && (
+          hint?.supportsImageReference === false
+          || (hint?.supportsImageReference !== true && TEXT_ONLY_IMAGE_MODEL_RE.test(modelId))
+        )
+      ) {
         issues.push({
           code: 'model_mode_incompatible',
           severity: 'error',
@@ -588,25 +688,27 @@ export function runTvCanvasAudit(
           fixHint: `Switch to a first-last-frame capable video model or use image-to-video mode.`,
         });
       }
-      if (
-        type === 'video'
-        && (mode === 'image-to-video' || mode === 'i2v' || mode === 'first-last-frame' || mode === 'flf')
-        && (hasFirstFrameEdge || hasLastFrameEdge || legacyEndFrameEdges.length > 0)
-        && hasExtraRefEdge
-        && hint?.supportsMultiRefWithFrames !== true
-      ) {
-        issues.push({
-          code: 'frame_reference_conflict',
-          severity: 'error',
-          nodeId: node.id,
-          message: `Video node "${node.id}" mixes first/last frame handles with extra reference image handles in "${mode}" mode.`,
-          fixHint: `Use reference-to-video mode for multi-reference inputs, or keep only first/last frame edges on "${node.id}".`,
-        });
-      }
     }
 
-    // 5d. Aspect ratio drift check.
-    if (['image', 'video', 'editor', 'stage3d'].includes(type)) {
+    const modelHintForVideo = modelId ? modelHints.get(modelId.toLowerCase()) : undefined;
+    if (
+      type === 'video'
+      && (mode === 'image-to-video' || mode === 'i2v' || mode === 'first-last-frame' || mode === 'flf')
+      && (hasFirstFrameEdge || hasLastFrameEdge || legacyEndFrameEdges.length > 0 || legacyFallbackVisuals.length > 0)
+      && hasExtraRefEdge
+      && modelHintForVideo?.supportsMultiRefWithFrames !== true
+    ) {
+      issues.push({
+        code: 'frame_reference_conflict',
+        severity: 'error',
+        nodeId: node.id,
+        message: `Video node "${node.id}" mixes first/last frame handles with extra reference image handles in "${mode}" mode.`,
+        fixHint: `Use reference-to-video mode for multi-reference inputs, or keep only first/last frame edges on "${node.id}".`,
+      });
+    }
+
+    // 5d. Aspect ratio drift check (landscape turnaround sheets are reference sheets, not delivery frames).
+    if (['image', 'video', 'editor', 'stage3d'].includes(type) && !isPureTurnaroundSheet(node.id)) {
       const nodeAspect = str(data.aspectRatio);
       if (targetAspectRatio && nodeAspect && nodeAspect.toLowerCase() !== 'auto' && nodeAspect !== targetAspectRatio) {
         issues.push({
@@ -655,6 +757,132 @@ export function runTvCanvasAudit(
       message: `Total video shot duration (${Number(totalVideoDurationSec.toFixed(2))}s) exceeds canvas duration budget (${maxDurationSec}s).`,
       fixHint: `Trim shot durations or remove redundant clips so total runtime stays <= ${maxDurationSec}s.`,
     });
+  }
+
+  // 7. Character turnaround -> downstream shot keyframe explicit reference wiring audit.
+  if (castingNodes.length > 0) {
+    const keyframeNodes = [...nodeById.values()].filter(node => {
+      if (nodeTypeOf(node) !== 'image') return false;
+      if (castingNodeIds.has(node.id)) return false;
+      if (normalizedModeOf(node) === 'upscale') return false;
+      const data = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
+      const role = str(data.role).toLowerCase();
+      if (NON_KEYFRAME_ROLE_VALUES.has(role)) return false;
+      if (
+        directorShotImageIds.has(node.id)
+        || KEYFRAME_ROLE_VALUES.has(role)
+        || str(data.stage).toLowerCase() === 'keyframes'
+      ) {
+        return true;
+      }
+      const outgoing = outgoingBySource.get(node.id) ?? [];
+      if (outgoing.some(({ targetNode }) => {
+        const targetType = nodeTypeOf(targetNode);
+        return (
+          targetType === 'video'
+          || targetType === 'editor'
+          || targetType === 'stitch'
+          || (targetType === 'image' && normalizedModeOf(targetNode) === 'upscale')
+        );
+      })) {
+        return true;
+      }
+      const incoming = incomingByTarget.get(node.id) ?? [];
+      return incoming.some(({ sourceNode }) => ['director', 'script'].includes(nodeTypeOf(sourceNode)));
+    });
+
+    if (keyframeNodes.length > 0) {
+      const keyframeNodeIds = new Set(keyframeNodes.map(n => n.id));
+
+      const hasUpstreamCastingVisual = (startNodeId: string): boolean => {
+        const visited = new Set<string>([startNodeId]);
+        const queue: string[] = [startNodeId];
+        while (queue.length > 0) {
+          const curId = queue.shift()!;
+          for (const { sourceNode } of incomingByTarget.get(curId) ?? []) {
+            if (castingNodeIds.has(sourceNode.id)) return true;
+            if (!visited.has(sourceNode.id) && ['image', 'stage3d'].includes(nodeTypeOf(sourceNode))) {
+              visited.add(sourceNode.id);
+              queue.push(sourceNode.id);
+            }
+          }
+        }
+        return false;
+      };
+
+      const castingFeedsDownstreamVisual = (castNodeId: string): boolean => {
+        const visited = new Set<string>([castNodeId]);
+        const queue: string[] = [castNodeId];
+        while (queue.length > 0) {
+          const curId = queue.shift()!;
+          for (const { targetNode } of outgoingBySource.get(curId) ?? []) {
+            if (keyframeNodeIds.has(targetNode.id)) return true;
+            const targetType = nodeTypeOf(targetNode);
+            if (targetType === 'video') {
+              const vMode = normalizedModeOf(targetNode);
+              if (vMode === 'reference-to-video' || vMode === 'ref2v' || vMode === 'r2v') return true;
+            }
+            if (!visited.has(targetNode.id) && targetType === 'image') {
+              visited.add(targetNode.id);
+              queue.push(targetNode.id);
+            }
+          }
+        }
+        return false;
+      };
+
+      const hasUploadedImageRef = (node: TvCanvasGraphNode): boolean => {
+        const data = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
+        return hasNonEmptyAssetRef(data, [
+          'referenceAssets',
+          'uploadedAssetIds',
+          'sourceAssetId',
+          'firstFrameAssetId',
+          'imageAssetId',
+          'inputAssetIds',
+        ]);
+      };
+
+      const unlinkedKeyframes = keyframeNodes.filter(
+        kf => !hasUpstreamCastingVisual(kf.id) && !hasUploadedImageRef(kf),
+      );
+      const linkedKeyframeCount = keyframeNodes.length - unlinkedKeyframes.length;
+      const orphanCastingNodes = castingNodes.filter(c => !castingFeedsDownstreamVisual(c.id));
+      const castingIdList = castingNodes.map(c => `"${c.id}"`).join(', ');
+
+      if (linkedKeyframeCount === 0 && unlinkedKeyframes.length > 0) {
+        for (const kf of unlinkedKeyframes) {
+          issues.push({
+            code: 'unlinked_character_reference',
+            severity: 'error',
+            nodeId: kf.id,
+            message: `Shot keyframe "${kf.id}" lacks an explicit incoming reference edge from canvas character turnaround node(s) (${castingIdList}).`,
+            fixHint: `Wire the participating character turnaround node(s) (${castingIdList}) to "${kf.id}" via a "ref_image" edge and set "${kf.id}" to mode "image-to-image" with a reference-capable image model before quoting.`,
+          });
+        }
+      } else if (orphanCastingNodes.length > 0 && unlinkedKeyframes.length > 0) {
+        const unlinkedKfList = unlinkedKeyframes.map(kf => `"${kf.id}"`).join(', ');
+        for (const castNode of orphanCastingNodes) {
+          issues.push({
+            code: 'unlinked_character_reference',
+            severity: 'error',
+            nodeId: castNode.id,
+            message: `Character turnaround node "${castNode.id}" is not wired to any downstream shot keyframe while unlinked keyframe(s) exist (${unlinkedKfList}).`,
+            fixHint: `Connect "${castNode.id}" to its participating shot keyframe node(s) via "ref_image" edges (mode "image-to-image") before quoting.`,
+          });
+        }
+      } else {
+        for (const kf of unlinkedKeyframes) {
+          issues.push({
+            code: 'keyframe_missing_character_ref',
+            severity: 'warning',
+            nodeId: kf.id,
+            message: `Shot keyframe "${kf.id}" has no incoming character turnaround reference edge; verify whether this shot is intentionally characterless.`,
+            fixHint: `If a recurring character appears in "${kf.id}", connect their turnaround node via "ref_image" and set mode "image-to-image".`,
+          });
+        }
+      }
+    }
   }
 
   const errorCount = issues.filter(i => i.severity === 'error').length;

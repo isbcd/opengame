@@ -630,7 +630,7 @@ export const api = {
 
   async extractEntities(
     projectId: string,
-    input: { text: string; canvasId?: string; createCharacterNodes?: boolean },
+    input: { text: string; canvasId?: string; nodeId?: string; createCharacterNodes?: boolean },
   ): Promise<{ entities: StoryEntity[]; project?: ProjectMetadata; canvas?: CanvasDocument }> {
     return requestJob(`/projects/${encodeURIComponent(projectId)}/extract-entities`, {
       method: 'POST',

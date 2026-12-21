@@ -70,7 +70,7 @@ export const DirectorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
     if (!sourceText || extracting) return;
     setExtracting(true);
     try {
-      await extractEntities({ text: sourceText, createCharacterNodes: true });
+      await extractEntities({ text: sourceText, nodeId: id, createCharacterNodes: true });
     } finally {
       setExtracting(false);
     }
