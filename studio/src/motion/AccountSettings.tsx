@@ -11,12 +11,12 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
-import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
+import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
-import { announceOdSessionChange, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, watchHostedSession } from './odSessionChannel';
+import { announceOdSessionChange, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -309,8 +309,12 @@ const DEFAULT_CLOUD_GUEST_ACCOUNT: CloudAccountSummary = Object.freeze({
 
 let hostedAccountSummary: CloudAccountSummary | null = null;
 let hostedAccountChange = 0;
+let pendingMergedSessionSignOut: { generation: number; source: MergedSessionSource; consumed: boolean } | null = null;
+let mergedSessionSignOutGeneration = 0;
+let settledMergedSessionSignOutGeneration = 0;
 const hostedAccountListeners = new Set<() => void>();
 function publishHostedAccount(value: CloudAccountSummary | null) {
+  if (value !== null) pendingMergedSessionSignOut = null;
   if (value?.state === 'signed-in') {
     markOdSilentSignInResolved();
     // A cached summary or focus refresh cannot undo a lane logout.
@@ -622,8 +626,25 @@ function rereadHostedAccount(): void {
   invalidateCloudBillingSummary();
   publishHostedAccount(null);
 }
-// Merged host only: the OpenDesign site on the same origin announced a sign-out, sign-in or switch; re-read the session.
-watchHostedSession(markHostedAccountSignedOut, rereadHostedAccount);
+// Merged host only: the OpenDesign site on the same origin announced a transition.
+subscribeMergedSessionChanges((state, source) => {
+  if (state === 'signed_out') {
+    const pending = pendingMergedSessionSignOut;
+    if (getHostedAccountState() === 'signed-out') return;
+    if (pending && pending.generation === mergedSessionSignOutGeneration && pending.source !== source && !pending.consumed) {
+      pending.consumed = true;
+      return;
+    }
+    pendingMergedSessionSignOut = { generation: ++mergedSessionSignOutGeneration, source, consumed: false };
+  } else {
+    pendingMergedSessionSignOut = null;
+    mergedSessionSignOutGeneration++;
+  }
+  rereadHostedAccount();
+  dispatchPrivateAccountChanged(false, true);
+}, {
+  isSignedOut: () => getHostedAccountState() === 'signed-out',
+});
 
 subscribeRemoteAccountChange(change => {
   if (change === 'signed-out') {
@@ -770,6 +791,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const setAccount = useCallback((value: AccountSummary) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); setError(false); }, [updateAccount]);
   const refresh = useCallback(async (billing = false, coalesce = false, knownGuest = false) => {
     const current = ++request.current;
+    const mergedSignOutGeneration = mergedSessionSignOutGeneration;
     const pending = cloud ? pendingGameLogout() : null;
     const change = hostedAccountChange;
     const stamp: CloudSummaryEpochStamp = {
@@ -845,6 +867,12 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         return DEFAULT_CLOUD_GUEST_ACCOUNT;
       }
       setError(true);
+    } finally {
+      if (mergedSignOutGeneration > settledMergedSessionSignOutGeneration
+        && mergedSignOutGeneration === mergedSessionSignOutGeneration) {
+        settledMergedSessionSignOutGeneration = mergedSignOutGeneration;
+        pendingMergedSessionSignOut = null;
+      }
     }
   }, [cloud, setAccount, updateAccount]);
   useEffect(() => {

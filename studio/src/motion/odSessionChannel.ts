@@ -1,5 +1,5 @@
 import { readPublicBase } from '../../../shared/public-base';
-import { dispatchPrivateAccountChanged, getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch } from './swrCache';
+import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch, setPrivateSwrIdentity } from './swrCache';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { postAmrSessionAction, resolveAmrSession } from '../api/amrSession';
 
@@ -14,7 +14,7 @@ interface MetaDocument {
  * sessions itself. Nothing is sent or received without the merged host's public base element.
  */
 export const OD_SESSION_CHANNEL_NAME = 'od:session' as const;
-const OD_AUTH_SESSION_CHANNEL_NAME = 'od-auth-session' as const;
+export const OD_AUTH_SESSION_CHANNEL_NAME = 'od-auth-session' as const;
 const AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS = 3_000;
 const OD_SESSION_CHANGED_TYPE = 'od-session-changed' as const;
 
@@ -30,8 +30,8 @@ export interface OdSessionChangedMessage {
 const LAST_ACCOUNT_KEY = 'od.session.lastAccount.v1';
 const REASONS: ReadonlySet<string> = new Set(['logout', 'login', 'switch']);
 
-let authChannel: BroadcastChannel | null = null;
 let channel: BroadcastChannel | null = null;
+let amrChannel: BroadcastChannel | null = null;
 
 function openChannel(): BroadcastChannel | null {
   if (channel) return channel;
@@ -85,61 +85,17 @@ export function noteOdSessionAccount(userId: string | undefined): void {
 }
 
 /** Calls `onChange` for every session notice from another same-origin page; returns the unsubscribe function. */
-export function subscribeOdSessionChanges(
-  onChange: (message: OdSessionChangedMessage) => void,
-  revalidate?: () => void,
-): () => void {
-  if (!readPublicBase() || typeof window === 'undefined') return () => {};
+export function subscribeOdSessionChanges(onChange: (message: OdSessionChangedMessage) => void): () => void {
   const target = openChannel();
-  const onRestore = (event: PageTransitionEvent) => {
-    if (event.persisted) revalidate?.();
-  };
-  const onVisible = () => {
-    if (!authChannel && document.visibilityState === 'visible') revalidate?.();
-  };
-  window.addEventListener('pageshow', onRestore);
-  document.addEventListener('visibilitychange', onVisible);
+  if (!target) return () => {};
   const listener = (event: MessageEvent) => {
     if (!isOdSessionChangedMessage(event.data)) return;
     // A sign-out elsewhere ends this browser's account record too, so the next account is announced as a sign-in.
     if (event.data.reason === 'logout') safeLocalStorage()?.removeItem(LAST_ACCOUNT_KEY);
     onChange(event.data);
   };
-  target?.addEventListener('message', listener);
-  const authListener = (event: MessageEvent) => {
-    const data = event.data;
-    const logout = data?.type === 'signed_out' && Number.isFinite(data.confirmedAtMs);
-    if (!logout && data !== 'changed') return;
-    onChange({ type: OD_SESSION_CHANGED_TYPE, source: 'cloud', reason: logout ? 'logout' : 'switch' });
-  };
-  try {
-    authChannel ??= new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
-    authChannel.addEventListener('message', authListener);
-  } catch {
-    // fail-open: keep the original channel and revalidate on visibility changes.
-  }
-  return () => {
-    window.removeEventListener('pageshow', onRestore);
-    document.removeEventListener('visibilitychange', onVisible);
-    target?.removeEventListener('message', listener);
-    authChannel?.removeEventListener('message', authListener);
-  };
-}
-
-export function watchHostedSession(retire: () => void, reread: () => void): () => void {
-  return subscribeOdSessionChanges(message => {
-    // Studio peers publish their verified scope through storage. Never purge another tab's new scope.
-    if (message.source === 'cloud' && getPrivateSwrIdentity() && isCurrentPrivateStorageEpoch(getPrivateStorageEpoch())) {
-      retire();
-    } else {
-      reread();
-    }
-    dispatchPrivateAccountChanged(false, true);
-  }, () => {
-    if (!getPrivateSwrIdentity()) return;
-    reread();
-    dispatchPrivateAccountChanged(false, true);
-  });
+  target.addEventListener('message', listener);
+  return () => target.removeEventListener('message', listener);
 }
 
 function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
@@ -160,7 +116,54 @@ function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
   }
 }
 
-type AmrAuthSessionMessage = { type: 'signed_out'; confirmedAtMs: number } | 'changed';
+export type AmrAuthSessionMessage =
+  | { readonly type: 'signed_out'; readonly confirmedAtMs: number }
+  | { readonly type: 'signing_out' }
+  | 'changed';
+
+function openAmrAuthSessionChannel(): BroadcastChannel | null {
+  if (amrChannel) return amrChannel;
+  if (!readAmrSignoutConfig() || typeof BroadcastChannel !== 'function') return null;
+  try {
+    amrChannel = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
+  } catch {
+    // fail-open: a missing channel only skips the notice.
+    amrChannel = null;
+  }
+  return amrChannel;
+}
+
+export function isAmrAuthSessionMessage(value: unknown): value is AmrAuthSessionMessage {
+  if (value === 'changed') return true;
+  if (!value || typeof value !== 'object') return false;
+  const message = value as Record<string, unknown>;
+  const keys = Object.keys(message);
+  if (message.type === 'signing_out') return keys.length === 1;
+  return message.type === 'signed_out'
+    && keys.length === 2
+    && typeof message.confirmedAtMs === 'number'
+    && Number.isFinite(message.confirmedAtMs);
+}
+
+/** Calls `onChange` for confirmed AMR session notices from another same-origin page. */
+export function subscribeAmrAuthSessionChanges(
+  onChange: (message: Exclude<AmrAuthSessionMessage, { readonly type: 'signing_out' }>) => void,
+): () => void {
+  const target = openAmrAuthSessionChannel();
+  if (!target) return () => {};
+  const listener = (event: MessageEvent) => {
+    if (!isAmrAuthSessionMessage(event.data)
+      || (event.data !== 'changed' && event.data.type === 'signing_out')) {
+      return;
+    }
+    if (event.data !== 'changed' && event.data.type === 'signed_out') {
+      safeLocalStorage()?.removeItem(LAST_ACCOUNT_KEY);
+    }
+    onChange(event.data);
+  };
+  target.addEventListener('message', listener);
+  return () => target.removeEventListener('message', listener);
+}
 
 interface AmrSignoutNotificationState {
   notified: boolean;
@@ -170,16 +173,12 @@ interface AmrSignoutNotificationState {
 function broadcastAmrAuthSession(message: AmrAuthSessionMessage, state?: AmrSignoutNotificationState): void {
   if (state?.notified) return;
   if (state) state.notified = true;
-  if (!readAmrSignoutConfig()) return;
-  if (typeof BroadcastChannel !== 'function') return;
-  let target: BroadcastChannel | null = null;
+  const target = openAmrAuthSessionChannel();
+  if (!target) return;
   try {
-    target = authChannel ?? new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
     target.postMessage(message);
   } catch {
     // fail-open: local Studio logout must never depend on the notification channel.
-  } finally {
-    if (target !== authChannel) target?.close();
   }
 }
 
@@ -257,10 +256,61 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
   }
 }
 
+type MergedSessionState = 'signed_out' | 'signed_in' | 'changed';
+export type MergedSessionSource = 'od-session' | 'od-auth-session';
+
+interface MergedSessionSubscriptionOptions {
+  /** Returns whether this tab's hosted-account store is already signed out. */
+  isSignedOut?: () => boolean;
+}
+
+/** Calls `onChange` for merged-host transitions, deduping only paired sign-out notices. */
+export function subscribeMergedSessionChanges(
+  onChange: (state: MergedSessionState, source: MergedSessionSource) => void,
+  options: MergedSessionSubscriptionOptions = {},
+): () => void {
+  const apply = (state: MergedSessionState, source: MergedSessionSource) => {
+    if (state === 'signed_out' && options.isSignedOut?.()) return;
+    onChange(state, source);
+  };
+  const retireOwner = () => {
+    // A sibling may already have published a new owner. Leave its snapshots intact.
+    if (getPrivateSwrIdentity() && isCurrentPrivateStorageEpoch(getPrivateStorageEpoch())) setPrivateSwrIdentity(null);
+  };
+  const unsubscribeOdSession = subscribeOdSessionChanges(message => {
+    if (message.source === 'cloud') retireOwner();
+    apply(message.reason === 'logout' ? 'signed_out' : message.reason === 'login' ? 'signed_in' : 'changed', 'od-session');
+  });
+  const unsubscribeAmrSession = subscribeAmrAuthSessionChanges(message => {
+    retireOwner();
+    apply(message === 'changed' ? 'changed' : 'signed_out', 'od-auth-session');
+  });
+  const revalidate = () => apply('changed', 'od-session');
+  const onRestore = (event: PageTransitionEvent) => {
+    if (event.persisted) revalidate();
+  };
+  const onVisible = () => {
+    if (!amrChannel && document.visibilityState === 'visible') revalidate();
+  };
+  const enabled = typeof window !== 'undefined' && readAmrSignoutConfig() !== null;
+  if (enabled) {
+    window.addEventListener('pageshow', onRestore);
+    document.addEventListener('visibilitychange', onVisible);
+  }
+  return () => {
+    if (enabled) {
+      window.removeEventListener('pageshow', onRestore);
+      document.removeEventListener('visibilitychange', onVisible);
+    }
+    unsubscribeOdSession();
+    unsubscribeAmrSession();
+  };
+}
+
 /** Test hook: close the channel between isolated tests. */
 export function resetOdSessionChannelForTest(): void {
-  authChannel?.close();
-  authChannel = null;
   channel?.close();
   channel = null;
+  amrChannel?.close();
+  amrChannel = null;
 }
