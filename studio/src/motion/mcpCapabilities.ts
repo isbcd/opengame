@@ -1,4 +1,4 @@
-import { externalMediaTools, signupCreditInstruction } from '../../../shared/external-media-mcp.ts';
+import { externalMediaTools, signupCreditLimit, signupCreditInstruction } from '../../../shared/external-media-mcp.ts';
 import { creativeStudios } from '../../../shared/studio-catalog.ts';
 import { reviewCommentsPrompt } from '../../../shared/review-comments.ts';
 import { templateSearchBrief } from '../../../shared/template-search-brief.ts';
@@ -50,7 +50,7 @@ export const animeOpeningScenario = {
 
 export const mcpScenarios = [animeOpeningScenario, {
   id: 'signup-credit', icon: 'sparkling-line', title: 'Use signup credit for one image',
-  description: 'Eligible Free accounts can use signup credit for a text prompt without references. Use the default size and quality.',
+  description: `Eligible Free accounts can use signup credit for a text prompt without references. Use the default size and quality. ${signupCreditLimit}`,
   tools: externalMediaTools.map(tool => tool.name),
   prompt: signupCreditInstruction,
 }, {

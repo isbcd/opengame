@@ -1165,10 +1165,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       const superAgentRuntime = () => superAgentRuntimeFor(store, context, originUrl, pilotAccess);
       if (url.pathname === '/api/super-agent/capabilities' && req.method === 'GET') {
         const {
-          CLOUD_PILOT_ENABLED_STUDIOS,
-          configuredPilotSkills,
-          isEvalSkillOverrideAllowed,
-          isGameArchiveImportEnabled,
+          CLOUD_PILOT_ENABLED_STUDIOS, describePilotDefaultSkills, isEvalSkillOverrideAllowed, isGameArchiveImportEnabled,
         } = await import('./gateway/cloud/pilot/sessions.ts');
         const mode = deploymentMode();
         return json(res, 200, {
@@ -1179,7 +1176,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             gameArchiveExport: true,
             candidateSkillsOverride: isEvalSkillOverrideAllowed(),
           },
-          defaultSkillsVersion: configuredPilotSkills()?.version ?? null,
+          ...describePilotDefaultSkills(),
         });
       }
       if (url.pathname === '/api/super-agent/resources' && req.method === 'GET') {
@@ -2119,7 +2116,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         return json(res, 202, { job: await gateway.submit(await input(req), undefined, { entrySurface: 'studio' }) });
       }
       if (url.pathname === '/api/generations' && req.method === 'GET') {
-        const jobs = (await gateway.listJobs(url.searchParams.get('projectId') ?? undefined)).slice(0, 50);
+        const jobs = (await gateway.listJobs(url.searchParams.get('projectId') ?? undefined)).slice(0, 100);
         res.setHeader('X-Gateway-Catalog-Version', String(gateway.catalogVersion));
         return json(res, 200, { jobs });
       }
