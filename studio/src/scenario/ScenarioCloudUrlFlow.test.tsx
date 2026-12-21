@@ -85,11 +85,12 @@ describe('OpenAds relaxed URL-first launch flow', () => {
       );
     });
 
-    const input = container.querySelector('.om-fr-input, input[placeholder*="Shopify"], input[placeholder*="store"], input[placeholder*="URL"]') as HTMLInputElement | null;
+    const input = container.querySelector('.om-sume-composer-input, .om-fr-input, textarea[placeholder*="URL"], input[placeholder*="URL"]') as HTMLTextAreaElement | HTMLInputElement | null;
     expect(input).toBeTruthy();
 
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      const proto = input instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
       setter?.call(input, 'https://allbirds.com/pages/wool-runner');
       input!.dispatchEvent(new Event('input', { bubbles: true }));
     });
