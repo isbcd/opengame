@@ -189,11 +189,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const lastExplore = useRef({ community: page.community, medium: page.medium });
   if (page.explore) lastExplore.current = { community: page.community, medium: page.medium };
   const lastAgentChat = useRef<string | null>(page.superAgentChat);
-  if (page.superAgent && page.superAgentChat) {
-    lastAgentChat.current = page.superAgentChat;
-  } else if (page.superAgent && !page.superAgentChat) {
-    lastAgentChat.current = null;
-  }
+  if (page.superAgent) lastAgentChat.current = page.superAgentChat ?? null;
+  const activeAgentChatOpen = useRef(false);
+  activeAgentChatOpen.current = Boolean(page.superAgent && !templatesPage && !settings && page.superAgentChat);
   const skillBriefs = useRef(new Map<string, SkillParameters>());
   const studioDrafts = useRef(new Map<string, AssetDraft>());
   const [studioVisit, setStudioVisit] = useState(0);
@@ -787,16 +785,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (narrow) setSidebarOpen(false);
   }, [openLibrary, narrow]);
   const openInSuperAgent = useCallback((payload: SuperAgentHandoffPayload) => {
-    queueSuperAgentHandoff(payload);
+    queueSuperAgentHandoff(payload, activeAgentChatOpen.current && payload.newChat !== false ? { announce: false } : undefined);
     preloadWorkspaceSurface('agent');
     navigatePage({
-      superAgent: true,
-      superAgentChat: payload.newChat === false ? lastAgentChat.current : null,
-      settings: null,
-      assets: false,
-      skills: false,
-      templates: false,
-      template: null,
+      superAgent: true, superAgentChat: payload.newChat === false ? lastAgentChat.current : null,
+      settings: null, assets: false, skills: false, templates: false, template: null,
     });
   }, [navigatePage]);
   const openSuperAgentChat = useCallback((chatId: string) => {
