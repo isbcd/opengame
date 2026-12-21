@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import puppeteer, { type HTTPRequest, type Page } from 'puppeteer-core';
 import { fixture } from './fixtures.ts';
 import { assertCampaignLaunchModalAbsent, suppressCampaignLaunchModal } from './fixtures/campaign-modal.ts';
+import { openMcpHandbook } from './fixtures/mcp-handbook.ts';
 import { startServer } from '../server.ts';
 import { reviewComments } from '../review-comments.ts';
 
@@ -27,7 +28,9 @@ async function menuItem(page: Page, label: string) {
   await page.waitForFunction(() => ![...document.querySelectorAll<HTMLElement>('[role="menu"]')].some(node => node.checkVisibility()));
 }
 async function reviewAction(page: Page, label: string, trigger = 'Comments') {
-  await button(page, trigger);
+  const control = await page.waitForSelector(`[data-review-player] button[aria-label="${trigger}"]:not(:disabled)`, { visible: true });
+  await control!.focus();
+  await page.keyboard.press('Enter');
   await menuItem(page, label);
 }
 async function previewGeometry(page: Page) {
@@ -134,7 +137,7 @@ async function assertHeaderLayout(page: Page) {
       if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) issues.push(`Overlapping: ${controls[i].getAttribute('aria-label')} / ${controls[j].getAttribute('aria-label')}`);
     }
     const actions = [...header.querySelectorAll('.motion-header-project-actions button')].map(node => node.getBoundingClientRect());
-    if (new Set(actions.map(rect => Math.round(rect.top))).size !== 1) issues.push('Project actions wrap to another row');
+    if (new Set(actions.map(rect => Math.round(rect.top + rect.height / 2))).size !== 1) issues.push('Project actions wrap to another row');
     if (header.querySelector('button[aria-label="Comments"]')) issues.push('Review creation must stay in the player');
     return issues;
   });
@@ -384,7 +387,7 @@ test('real review workflow preserves element context, clipboard fallback and Age
     await reviewComments(store, { action: 'comments', operation: 'delete', projectId: 'project', commentId: annotated.id, expectedCommentRevision: 2, requestId: 'annotation-cleanup' });
     await page.locator('.motion-project-agent-trigger[aria-label="MCP"]').click();
     await button(page, 'Connection help');
-    await page.waitForSelector('#mcp-capabilities');
+    await openMcpHandbook(page);
     await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { document.documentElement.dataset.copiedReview = text; } } }); });
     const example = await page.evaluateHandle(() => [...document.querySelectorAll('#mcp-capabilities article')]
       .find(article => article.querySelector('h3')?.textContent === 'Review a video with comments')?.querySelector('button'));
@@ -397,7 +400,7 @@ test('real review workflow preserves element context, clipboard fallback and Age
     for (const theme of ['light', 'dark']) {
       await page.evaluate(theme => localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme })), theme);
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('[data-review-guide] summary');
+      await openMcpHandbook(page);
       await page.locator('[data-review-guide] summary').click();
       await page.waitForFunction(() => document.querySelector<HTMLDetailsElement>('[data-review-guide]')?.open === true);
       for (const width of [1440, 480]) {

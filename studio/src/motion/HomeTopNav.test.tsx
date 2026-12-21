@@ -209,16 +209,16 @@ describe('HomeTopNav external product links', () => {
     expect(openExternalSpy).toHaveBeenCalledWith('https://happywan4.live/');
   });
 
-  it('shows OpenAds in the primary studios top bar when enabled and hides it when gated off', () => {
+  it('shows Marketing Studio in the primary studios top bar when enabled and hides it when gated off', () => {
     const onChooseStudio = vi.fn();
     const el = renderTopNav('en', { onChooseStudio });
     const adsBtn = el.querySelector<HTMLButtonElement>('.om-home-topnav-links button[data-studio="ads"]');
-    expect(adsBtn?.textContent?.trim()).toBe('OpenAds');
+    expect(adsBtn?.textContent?.trim()).toBe('Marketing Studio');
 
     act(() => {
       adsBtn!.click();
     });
-    expect(onChooseStudio).toHaveBeenCalledWith(expect.objectContaining({ id: 'ads', title: 'OpenAds' }));
+    expect(onChooseStudio).toHaveBeenCalledWith(expect.objectContaining({ id: 'ads', title: 'Marketing Studio' }));
 
     act(() => {
       root!.unmount();
