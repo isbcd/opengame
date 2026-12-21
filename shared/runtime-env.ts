@@ -20,7 +20,6 @@ export const ENV = {
   // Server, workspace and Agent runtime
   port: 'PORT',
   host: 'HOST',
-  kubernetesServiceHost: 'KUBERNETES_SERVICE_HOST',
   dataDir: 'APP_DATA_DIR',
   accountDir: 'APP_ACCOUNT_DIR',
   deploymentMode: 'APP_DEPLOYMENT_MODE',

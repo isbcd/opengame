@@ -554,7 +554,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
   const { config, db, storage, eventBus, queues, logger, lens, workerId, cloudTracking, workUsableMilestones, shutdown } = deps;
   const concurrency = config.RENDER_CONCURRENCY;
 
-  const swept = await sweepStaleRenderTempDirs(os.tmpdir(), logger);
+  const swept = await sweepStaleRenderTempDirs(os.tmpdir(), logger, Boolean(config.KUBERNETES_SERVICE_HOST));
   if (swept > 0) {
     logger.info('Swept stale ephemeral render temp directories', { count: swept });
   }
@@ -606,7 +606,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
                 return RENDER_DELAYED;
               }
               return result;
-            });
+            }, Boolean(config.KUBERNETES_SERVICE_HOST));
           } finally {
             activeJobs = Math.max(0, activeJobs - 1);
             heartbeat.setActiveJobs(activeJobs);

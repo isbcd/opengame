@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { createLogger } from '../../src/infra/logger.ts';
-import { checkRenderSpace, RENDER_DELAYED, runWithRenderScratch, withRenderScratch } from '../../src/workers/render-scratch.ts';
+import { sweepStaleRenderTempDirs } from '../../src/workers/render-export.ts';
+import { checkRenderSpace, scratchPrefix, RENDER_DELAYED, runWithRenderScratch, withRenderScratch } from '../../src/workers/render-scratch.ts';
 
 const SILENT_LOGGER = createLogger({ level: 'error', sink: () => {} });
 
@@ -41,7 +42,7 @@ describe('Render worker scratch isolation', () => {
         assert.equal(token, 'lease');
         delayed = true;
       },
-    }, 'lease', 1, SILENT_LOGGER, async () => assert.fail('unexpected claim'),
+    }, 'lease', 1, SILENT_LOGGER, async () => assert.fail('unexpected claim'), true,
     async () => ({ available: 0, used: 123, free: 999, low: true }));
     assert.equal(delayed, true);
     assert.equal(result, RENDER_DELAYED);
@@ -56,5 +57,16 @@ describe('Render worker scratch isolation', () => {
       const local = await checkRenderSpace(dir, SILENT_LOGGER);
       assert.equal(local.available, local.free);
     });
+  });
+});
+
+it('reclaims recent crash residue on a dedicated pod volume but protects shared local work', async () => {
+  await withRenderScratch(os.tmpdir(), SILENT_LOGGER, async base => {
+    const residue = await mkdtemp(path.join(base, scratchPrefix));
+    const unrelated = await mkdtemp(path.join(base, 'other-'));
+    assert.equal(await sweepStaleRenderTempDirs(base, SILENT_LOGGER), 0);
+    assert.equal(await sweepStaleRenderTempDirs(base, SILENT_LOGGER, true), 1);
+    await assert.rejects(access(residue), { code: 'ENOENT' });
+    await access(unrelated);
   });
 });
