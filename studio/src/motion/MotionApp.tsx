@@ -78,7 +78,7 @@ function MotionAppContent() {
   const host = useStudioHost();
   const routerLocation = useLocation();
   const pinned = !idleWorkspaceRoute(routerLocation);
-  useEffect(() => pinned && getCachedCloudDisklessMode() ? pinWorkspace() : undefined, [pinned]);
+  useEffect(() => pinned ? pinWorkspace() : undefined, [pinned]);
   const [route, setRoute] = useState(() => ({
     projectId: editorProjectIdFromPath(routerLocation.pathname) ?? requestedProject(routerLocation.search, routerLocation.hash),
     sessionId: new URLSearchParams(routerLocation.search).get('session'),

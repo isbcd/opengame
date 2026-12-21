@@ -1462,7 +1462,7 @@ export function ConversationStream({
     && localDirectAvailable && (!activeRuntime || activeRuntime.kind === 'local-direct');
   const cloneUrl = activeMode?.id === 'design' ? designReferenceUrl(modeOptions) : '';
   const hasDraft = Boolean(text.trim() || cloneUrl) || inlineMentions.length > 0 || hasBrowserAnnotation || hasGameStudioBrief;
-  useGameDraftGuard(hasDraft || attachments.length > 0 || uploading, busy || Boolean(pendingSubmission));
+  useGameDraftGuard(hasDraft || attachments.length > 0 || uploading, Boolean(chat || pendingSubmission));
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;

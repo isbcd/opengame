@@ -43,6 +43,7 @@ function Subscriber() {
 beforeEach(() => {
   vi.useFakeTimers();
   channels = [];
+  vi.stubGlobal('location', new URL('https://studio.example/explore'));
   vi.stubGlobal('BroadcastChannel', Channel);
   vi.stubGlobal('fetch', requests);
   setCachedCloudDisklessMode(true);
@@ -247,4 +248,32 @@ it('refuses a mismatched selection on the confirming read', async () => {
   await send(event);
   expect(requests).toHaveBeenCalledTimes(4);
   expect(state.account?.activeWorkspace?.id).toBe(personal.id);
+});
+
+it('serializes a rapid return to the original workspace behind an outstanding session update', async () => {
+  await mount();
+  const lock = enableIdleTab();
+  let tail = Promise.resolve();
+  lock.mockImplementation((_name, _options, callback) => {
+    tail = tail.then(callback);
+    return tail;
+  });
+  const post = Promise.withResolvers<Response>();
+  respond(session, selectedTeam);
+  requests.mockReturnValueOnce(post.promise);
+  await send(event);
+  const returned = { ...selection, activeWorkspaceVersion: 3 };
+  respond({ ...session, activeWorkspaceId: team.id, workspaceMemberId: 'member-team' },
+    returned, { ok: true, activeWorkspaceId: personal.id }, returned, account);
+  await send(event);
+  expect(requests).toHaveBeenCalledTimes(3);
+  await act(async () => {
+    post.resolve(Response.json({ ok: true, activeWorkspaceId: team.id }));
+    await tail;
+  });
+  expect(requests).toHaveBeenCalledTimes(8);
+  const writes = requests.mock.calls.filter(([, init]) => init?.method === 'POST');
+  expect(writes.map(([, init]) => JSON.parse(String(init?.body)).workspaceId)).toEqual(['team', 'personal']);
+  expect(state.account?.activeWorkspace?.id).toBe(personal.id);
+  expect(postMessage).not.toHaveBeenCalled();
 });

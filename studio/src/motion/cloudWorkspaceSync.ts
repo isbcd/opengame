@@ -59,6 +59,7 @@ type Refresh = {
 
 /** A notification invalidates a read. It never chooses a workspace or starts an auth flow. */
 export function watchCloudWorkspace(begin: () => Refresh | null) {
+  if (location.protocol !== 'https:') return () => {};
   let channel: BroadcastChannel;
   try {
     channel = new window.BroadcastChannel('od-auth-session');
@@ -70,9 +71,11 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
   let pending: number | undefined;
   let latest: { generation: number; selection: CloudSelection; complete: boolean } | undefined;
 
-  async function reconcile(refresh: Refresh, signal: AbortSignal) {
+  async function reconcile(refresh: Refresh, lifetime: AbortSignal, exclusive: boolean) {
+    const signal = AbortSignal.any([lifetime, AbortSignal.timeout(15_000)]);
     const { account, generation } = refresh;
     const current = () => !signal.aborted && refresh.current();
+    if (!current()) return;
     const session = await request<StudioSession>('/auth/me', signal);
     if (!current() || session.authenticated !== true || session.authMethod !== 'session_cookie' ||
         session.authMode !== 'oidc' || session.user?.id !== account.userId ||
@@ -93,7 +96,8 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
       if (selection.activeWorkspaceVersion < previous.activeWorkspaceVersion) return;
       if (selection.activeWorkspaceVersion === previous.activeWorkspaceVersion) {
         if (selection.workspaceId !== previous.workspaceId) return;
-        if (latest.complete && session.activeWorkspaceId === account.activeWorkspace?.id) {
+        if (latest.complete && session.activeWorkspaceId === account.activeWorkspace?.id &&
+            selection.workspaceId === account.activeWorkspace?.externalWorkspaceId) {
           pending = undefined;
           return;
         }
@@ -106,51 +110,42 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
     if (!switching && (selection.workspaceId !== account.activeWorkspace?.externalWorkspaceId ||
         selection.workspaceMemberId !== session.workspaceMemberId)) return;
 
-    const finish = async () => {
-      if (!current()) return;
-      if (switching) {
-        if (!canChangeWorkspace()) return;
-        const { userId, appUserId, workspaceId, activeWorkspaceId, workspaceMemberId, workspaceType,
-          memberStatus, role, lifecycleState } = selection;
-        // Keep the lock until the server settles, even if a newer notification
-        // supersedes this result. Never forward cookies or authorization headers.
-        const result = await request<{ ok: boolean; activeWorkspaceId: string }>(
-          apiUrl('account/workspaces/sync'), AbortSignal.timeout(12_000),
-          { userId, appUserId, workspaceId, activeWorkspaceId, workspaceMemberId, workspaceType,
-            memberStatus, role, lifecycleState, previousWorkspaceId: session.activeWorkspaceId },
-        );
-        if (!current() || result.ok !== true || result.activeWorkspaceId !== target.id) return;
-        // Internal identity has no version. Re-read the browser selection after
-        // the conditional session update before committing any account state.
-        const confirmed = await readSelection();
-        if (!current()) return;
-        if (confirmed.activeWorkspaceVersion !== selection.activeWorkspaceVersion ||
-            confirmed.userId !== userId || confirmed.appUserId !== appUserId ||
-            confirmed.workspaceId !== workspaceId || confirmed.activeWorkspaceId !== workspaceId ||
-            confirmed.workspaceMemberId !== workspaceMemberId || confirmed.workspaceType !== workspaceType ||
-            confirmed.memberStatus !== memberStatus || confirmed.lifecycleState !== lifecycleState ||
-            confirmed.role !== role) {
-          if (confirmed.appUserId === appUserId && confirmed.userId === userId &&
-              confirmed.activeWorkspaceVersion > selection.activeWorkspaceVersion) invalidate();
-          return;
-        }
-      }
-      const raw = await request<CloudSummaryApiResponse>(apiUrl('account/summary?refresh=true'), signal);
-      if (!current() || raw.authenticated !== true || raw.authMethod !== 'session_cookie' ||
-          raw.authMode !== 'oidc' || raw.user?.id !== account.userId || raw.user?.appUserId !== account.appUserId ||
-          raw.activeWorkspace?.id !== target.id || raw.activeWorkspace.externalWorkspaceId !== selection.workspaceId ||
-          uniqueWorkspace(raw.workspaces ?? [], selection)?.id !== target.id || !raw.billing || raw.billing.unavailable ||
-          (switching && !canChangeWorkspace())) return;
-      refresh.commit(raw);
-      if (latest?.selection === selection) latest.complete = true;
-      pending = undefined;
-    };
     if (switching) {
-      if (!canChangeWorkspace() || !navigator.locks) return;
-      await navigator.locks.request(WORKSPACE_LOCK, { signal }, finish);
-    } else {
-      await finish();
+      if (!exclusive || !canChangeWorkspace()) return;
+      const { userId, appUserId, workspaceId, activeWorkspaceId, workspaceMemberId, workspaceType,
+        memberStatus, role, lifecycleState } = selection;
+      // Keep the lock until the server settles, even if a newer notification
+      // supersedes this result. Never forward cookies or authorization headers.
+      const result = await request<{ ok: boolean; activeWorkspaceId: string }>(
+        apiUrl('account/workspaces/sync'), AbortSignal.timeout(12_000),
+        { userId, appUserId, workspaceId, activeWorkspaceId, workspaceMemberId, workspaceType,
+          memberStatus, role, lifecycleState, previousWorkspaceId: session.activeWorkspaceId },
+      );
+      if (!current() || result.ok !== true || result.activeWorkspaceId !== target.id) return;
+      // Internal identity has no version. Re-read the browser selection after
+      // the conditional session update before committing any account state.
+      const confirmed = await readSelection();
+      if (!current()) return;
+      if (confirmed.activeWorkspaceVersion !== selection.activeWorkspaceVersion ||
+          confirmed.userId !== userId || confirmed.appUserId !== appUserId ||
+          confirmed.workspaceId !== workspaceId || confirmed.activeWorkspaceId !== workspaceId ||
+          confirmed.workspaceMemberId !== workspaceMemberId || confirmed.workspaceType !== workspaceType ||
+          confirmed.memberStatus !== memberStatus || confirmed.lifecycleState !== lifecycleState ||
+          confirmed.role !== role) {
+        if (confirmed.appUserId === appUserId && confirmed.userId === userId &&
+            confirmed.activeWorkspaceVersion > selection.activeWorkspaceVersion) invalidate();
+        return;
+      }
     }
+    const raw = await request<CloudSummaryApiResponse>(apiUrl('account/summary?refresh=true'), signal);
+    if (!current() || raw.authenticated !== true || raw.authMethod !== 'session_cookie' ||
+        raw.authMode !== 'oidc' || raw.user?.id !== account.userId || raw.user?.appUserId !== account.appUserId ||
+        raw.activeWorkspace?.id !== target.id || raw.activeWorkspace.externalWorkspaceId !== selection.workspaceId ||
+        uniqueWorkspace(raw.workspaces ?? [], selection)?.id !== target.id || !raw.billing || raw.billing.unavailable ||
+        (switching && !canChangeWorkspace())) return;
+    refresh.commit(raw);
+    if (latest?.selection === selection) latest.complete = true;
+    pending = undefined;
   }
 
   function invalidate(retryGeneration?: number) {
@@ -164,7 +159,16 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
     const signal = controller.signal;
     timer = window.setTimeout(() => {
       if (signal.aborted || !refresh.current()) return;
-      void reconcile(refresh, AbortSignal.any([signal, AbortSignal.timeout(15_000)])).catch(() => {
+      // Serialize the entire read/write/read sequence across idle Studio tabs.
+      // Even a return to the original space must wait for an older POST to settle.
+      const run = async () => {
+        if (navigator.locks && canChangeWorkspace()) {
+          await navigator.locks.request(WORKSPACE_LOCK, { signal }, () => reconcile(refresh, signal, true));
+        } else {
+          await reconcile(refresh, signal, false);
+        }
+      };
+      void run().catch(() => {
         // Keep the last verified view and retry an incomplete read on return.
       });
     }, 50);
@@ -187,6 +191,7 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
   return () => {
     window.clearTimeout(timer);
     controller?.abort();
+    channel.onmessage = null;
     channel.close();
     window.removeEventListener('motion:workspace-idle', retry);
     window.removeEventListener('focus', retry);

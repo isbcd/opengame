@@ -144,7 +144,10 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
   app.post('/workspaces/sync', async (c) => {
     const auth = getAuthContext(c);
     c.header('Cache-Control', 'private, no-store');
-    if (!deps.amrIdentity || !auth.sessionId || !c.get('sessionTokenHash') ||
+    const tokenHash = c.get('sessionTokenHash');
+    const origin = new URL(deps.config.APP_PUBLIC_ORIGIN);
+    if (!deps.amrIdentity || !auth.sessionId || !tokenHash ||
+        origin.protocol !== 'https:' || c.req.header('origin') !== origin.origin ||
         c.req.header('x-openmotion-workspace-id') !== undefined ||
         !c.req.header('content-type')?.startsWith('application/json')) return c.json({ ok: false }, 403);
     try {
@@ -156,7 +159,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
         auth.sessionId, member.workspace.id, auth.workspaceId,
       )) return c.json({ ok: false }, 409);
       // Pilot resolves the workspace from the active DB membership on each request.
-      await deps.cache?.del(sessionCacheKey(c.get('sessionTokenHash')!));
+      await deps.cache?.del(sessionCacheKey(tokenHash));
       return c.json({ ok: true, activeWorkspaceId: member.workspace.id });
     } catch {
       return c.json({ ok: false }, 503);
