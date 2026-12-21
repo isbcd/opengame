@@ -89,8 +89,8 @@ export function openTemplateTarget(search: string) {
   const type = query.get('type');
   const slug = query.get('slug')?.trim();
   if (!slug || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(slug)) return null;
-  if (type === 'motion') return { slug, href: `/motion?template=${slug}`, detail: `/motion-api/templates/${slug}` };
-  if (type === 'game') return { slug, href: `${gameHome}?game=${slug}`, detail: `/motion-api/games/${slug}/card` };
+  if (type === 'motion') return { slug, href: `/motion?template=${slug}`, detail: `/templates/${slug}` };
+  if (type === 'game') return { slug, href: `${gameHome}?game=${slug}`, detail: `/games/${slug}/card` };
   return null;
 }
 

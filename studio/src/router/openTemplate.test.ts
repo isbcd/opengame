@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { createMemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
+import { apiUrl } from '../../../shared/api-paths';
 import { isNotFoundSpaPath, isSpaRoutePath } from '../../../shared/spa-routes';
 import { createAppRouteObjects } from './createAppRouter';
 
@@ -32,7 +33,7 @@ for (const basename of ['', '/studio']) {
       expect(pathname + query).toBe(basename + href);
       expect(router.state.historyAction).toBe('REPLACE');
       expect(fetcher).toHaveBeenCalledTimes(endpoint ? 1 : 0);
-      if (endpoint) expect(fetcher).toHaveBeenCalledWith('/motion-api' + endpoint, expect.anything());
+      if (endpoint) expect(fetcher).toHaveBeenCalledWith(apiUrl(endpoint), expect.anything());
     } finally {
       router.dispose();
     }

@@ -64,8 +64,12 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
             const target = openTemplateTarget(new URL(request.url).search);
             if (!target) return replace('/404');
             try {
-              const response = await fetch(target.detail, { signal: request.signal });
-              if (response.ok && (await response.json()).id === target.slug) return replace(target.href);
+              const { motionApi } = await import('../motion/useWorkspace');
+              const detail = await motionApi<{ id: string }>(target.detail, {
+                signal: request.signal,
+                suppressAuthRecovery: true,
+              });
+              if (detail.id === target.slug) return replace(target.href);
             } catch (error) {
               if (request.signal.aborted) throw error;
             }
