@@ -578,9 +578,19 @@ export async function refreshLibraryCopyReservation(
   sourceId: string,
   sizeBytes: number,
   reservationTtlSec = DEFAULT_LIBRARY_QUOTA_SETTINGS.reservationTtlSec,
+  quotaLimitBytes?: number,
 ): Promise<boolean> {
   if (typeof db.execute !== 'function') return true;
   const result = await db.execute(sql`
+    WITH usage AS (
+      SELECT coalesce(sum(CASE WHEN state IN ('active', 'trash') THEN size_bytes ELSE 0 END), 0) AS used_bytes
+      FROM library_quota_ledger WHERE workspace_id = ${workspaceId}
+    ), held AS (
+      SELECT coalesce(sum(reserved_bytes), 0) AS held_bytes
+      FROM library_quota_reservations
+      WHERE workspace_id = ${workspaceId} AND state = 'active'
+        AND request_id <> ${`project-upload:${sourceId}`}
+    )
     UPDATE library_quota_reservations
     SET reserved_bytes = ${sizeBytes},
         state = 'active',
@@ -589,9 +599,19 @@ export async function refreshLibraryCopyReservation(
     WHERE workspace_id = ${workspaceId}
       AND request_id = ${`project-upload:${sourceId}`}
       AND state IN ('active', 'expired')
+      AND (${quotaLimitBytes ?? null}::bigint IS NULL OR
+        (SELECT used_bytes FROM usage) + (SELECT held_bytes FROM held) + ${sizeBytes} <= ${quotaLimitBytes ?? null})
+    RETURNING id
   `);
-  if (Array.isArray(result)) return true;
-  return (result as { rowCount?: number; rows?: unknown[] }).rowCount !== undefined
+  if (Array.isArray(result)) return result.length > 0;
+  const updated = (result as { rowCount?: number; rows?: unknown[] }).rowCount !== undefined
     ? (result as { rowCount: number }).rowCount > 0
     : Boolean((result as { rows?: unknown[] }).rows?.length);
+  if (!updated && quotaLimitBytes !== undefined) {
+    await db.execute(sql`
+      UPDATE library_quota_reservations SET state = 'released', updated_at = now()
+      WHERE workspace_id = ${workspaceId} AND request_id = ${`project-upload:${sourceId}`} AND state IN ('active', 'expired')
+    `);
+  }
+  return updated;
 }
