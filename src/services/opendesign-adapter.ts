@@ -735,7 +735,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     const hasInputs = input.inputs.length > 0;
     let resolved: Record<string, unknown>;
     try {
-      resolved = resolveGenerationParameters(modelForValidation, input.parameters, hasInputs);
+      resolved = resolveGenerationParameters(modelForValidation, input.parameters, input.inputs);
       validateGenerationOptions(modelForValidation, resolved, hasInputs);
     } catch (error) {
       if (error instanceof GatewayError) throw error;
@@ -773,7 +773,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       endpoint = '/videos/tasks';
       const videoImages = input.inputs.map((entry) => ({
         asset_id: entry.remoteAssetId,
-        role: entry.role ?? 'first_frame',
+        role: entry.role ?? (input.inputs.length === 1 ? 'first_frame' : 'reference'),
       }));
       payload = {
         ...resolved,
