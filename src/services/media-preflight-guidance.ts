@@ -1,4 +1,5 @@
-import { SIGNUP_RESTRICTED, signupImageParameters, signupRestrictionMessage, type SignupGrantModel } from '../../shared/signup-grant.ts';
+import { SIGNUP_RESTRICTED, signupRestrictionMessage } from './signup-restriction.ts';
+import { signupImageParameters, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { randomUUID } from 'node:crypto';
 import type { Model, Modality } from '../../shared/gateway.ts';
 import { getAmrImageReferenceCap } from '../../shared/amr-media-contract.ts';

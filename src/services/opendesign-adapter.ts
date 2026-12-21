@@ -11,7 +11,8 @@ import {
 } from '../../gateway/network.ts';
 import { OPEN_DESIGN_MEDIA_MODELS_PATH } from '../../gateway/opendesign.ts';
 import { parseErrorBody, signupRestrictionError } from './amr-error.ts';
-import { signupRestrictionMessage, signupGrantImageModel, parseSignupGrant, parseSignupGrantOffer, parseSignupGrantUsage, type SignupGrantOffer } from '../../shared/signup-grant.ts';
+import { signupRestrictionMessage } from './signup-restriction.ts';
+import { signupGrantImageModel, parseSignupGrant, parseSignupGrantOffer, parseSignupGrantUsage, type SignupGrantOffer } from '../../shared/signup-grant.ts';
 import { currentProductId, type ProductId } from '../../shared/product-identity.ts';
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';

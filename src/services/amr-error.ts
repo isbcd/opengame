@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SIGNUP_RESTRICTED, signupRestrictionMessage } from '../../shared/signup-grant.ts';
+import { SIGNUP_RESTRICTED, signupRestrictionMessage } from './signup-restriction.ts';
 import { GatewayError, MissingSignupOptionsError } from './model-gateway.ts';
 
 export function parseErrorBody(rawText: string): Record<string, unknown> {
