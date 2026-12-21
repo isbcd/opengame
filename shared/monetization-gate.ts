@@ -50,7 +50,7 @@ export function accountNotEntitledMessage(options?: { codexHint?: boolean }): st
 export const PLAN_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>([
   'account_not_entitled',
   'plan_not_entitled',
-  'tier_model_not_entitled',
+  'tier_model_not_entitled', 'signup_grant_restricted',
   'tier_request_kind_not_entitled',
   'model_access_denied',
   'plan_required',

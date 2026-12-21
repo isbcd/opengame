@@ -239,6 +239,8 @@ export class GatewayError extends Error {
   }
 }
 
+export class MissingSignupOptionsError extends GatewayError {}
+
 export function normalizeGatewayErrorCode(code: string): string {
   const normalized = code.toLowerCase();
   if (['insufficient_credits', 'credits_exhausted', 'balance_low', 'payment_required'].includes(normalized)) return 'insufficient_balance';
