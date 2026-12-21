@@ -116,6 +116,15 @@ test('with PostgreSQL, reservations are held, released by their ticket and expir
     // Timeout release: an elapsed hold stops counting immediately and is marked expired.
     await reserve('generation:timeout', 50 * MIB, { ...enforcing, reservationTtlSec: 1 });
     assert.equal((await usageOf()).reservedBytes, 50 * MIB);
+    // expires_at comes from the database clock: now() + ttl, independent of the app host clock.
+    const skew = await db.execute(sql`
+      SELECT extract(epoch FROM (expires_at - created_at)) AS ttl_secs,
+             expires_at > now() - interval '1 second' AS fresh
+      FROM library_quota_reservations
+      WHERE workspace_id = ${workspaceId} AND request_id = 'generation:timeout'
+    `);
+    assert.ok(Math.abs(Number(skew.rows[0]?.ttl_secs) - 1) < 0.5);
+    assert.equal(skew.rows[0]?.fresh, true);
     await new Promise((resolve) => setTimeout(resolve, 1200));
     assert.equal((await usageOf()).reservedBytes, 0);
     assert.equal(await releaseExpiredLibraryReservations(db, workspaceId), 1);

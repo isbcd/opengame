@@ -246,21 +246,22 @@ export async function reserveLibraryCapacity(db: Database, input: ReserveLibrary
     });
     const exceeded = quotaDecision(usage, input.sizeBytes, input.settings.hardBlockEnabled);
     if (exceeded) throw libraryQuotaExceededError(exceeded);
-    const expiresAt = new Date(Date.now() + input.settings.reservationTtlSec * 1000);
+    // expires_at is computed on the database clock so it agrees with the `now()` used by every expiry check.
     const result = await tx.execute(sql`
       INSERT INTO library_quota_reservations
         (workspace_id, request_id, reserved_bytes, job_id, state, expires_at)
       VALUES
-        (${input.workspaceId}, ${input.requestId}, ${input.sizeBytes}, ${input.jobId ?? null}, 'active', ${expiresAt})
+        (${input.workspaceId}, ${input.requestId}, ${input.sizeBytes}, ${input.jobId ?? null}, 'active',
+         now() + make_interval(secs => ${input.settings.reservationTtlSec}::double precision))
       ON CONFLICT (workspace_id, request_id) DO UPDATE SET
         reserved_bytes = EXCLUDED.reserved_bytes,
         job_id = EXCLUDED.job_id,
         state = 'active',
         expires_at = EXCLUDED.expires_at,
         updated_at = now()
-      RETURNING id
+      RETURNING id, expires_at
     `);
-    const row = (result.rows as Array<{ id: string }>)[0];
+    const row = (result.rows as Array<{ id: string; expires_at: Date }>)[0];
     return row?.id ?? null;
   });
 }
@@ -283,12 +284,11 @@ export async function assertLibraryCapacity(
 export async function releaseExpiredLibraryReservations(
   db: DbExecutor,
   workspaceId: string,
-  now = new Date(),
 ): Promise<number> {
   const result = await db.execute(sql`
     UPDATE library_quota_reservations
-    SET state = 'expired', updated_at = ${now}
-    WHERE workspace_id = ${workspaceId} AND state = 'active' AND expires_at < ${now}
+    SET state = 'expired', updated_at = now()
+    WHERE workspace_id = ${workspaceId} AND state = 'active' AND expires_at <= now()
     RETURNING id
   `);
   const rows = result.rows as Array<{ id: string }>;
