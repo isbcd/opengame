@@ -1,3 +1,4 @@
+import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
 import './signupGrant.css';
@@ -11,7 +12,7 @@ import * as tracking from './pageTracking';
 import { Tooltip } from "../components/ui/Tooltip";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
-import { isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob } from '../../../shared/gateway';
+import { isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob, type Model } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
 import { useI18n } from '../i18n/I18n';
 import { CreationModelPicker, GenerationModelPickers } from './GenerationModelPickers';
@@ -179,7 +180,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   const libraryCatalog = useMediaCatalog(active && !studio);
   const { catalog, failed, retry } = studio?.catalog ?? libraryCatalog;
-  const { gateway, resolvedModels, grant, activeGrant, guestOffer, guestGrantSignup } = useCreationModels(
+  const { gateway, resolvedModels, grant, activeGrant, guestOffer, guestGrantSignup, previewCatalog } = useCreationModels(
     catalog, draft, studio?.destination, account, cloudWeb, hostedGuest,
   );
   const runtimeCapabilities = gateway?.capabilities ?? defaultCapabilities;
@@ -211,6 +212,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const nb3Model = (modelId ?? preferred?.id) === `opendesign:${NB3_LITE_MODEL}`
     || (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const nb3Provider = gateway?.status.providers.find(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment');
+  // The catalog can arrive before the account summary. Keep preview rows tied to
+  // the same executable set as submission, including live signup grants.
+  const lockedPreview = previewCatalog && !selected ? preferred : undefined;
   const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && (nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free'));
   const nb3Blocked = nb3FreeContext && !selected && (nb3Model || !modelId);
   const nb3FlagshipLocked = nb3Blocked && nb3Provider?.mediaEntitlement === 'not-included' && (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
@@ -335,7 +339,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       modelLimit: currentModelLimit,
     };
   }, [draft.references.length, featureMode, onInfo, scene?.id, selected, t]);
-  const parameterModel = selected ?? (nb3Blocked || studio?.guestPreview || (draft.modality === 'image' && !cloudFeatureUnavailable) || (!gateway?.mode && !cloudMediaLocked) ? preferred : undefined);
+  const parameterModel = selected ?? lockedPreview ?? (nb3Blocked || studio?.guestPreview || (draft.modality === 'image' && !cloudFeatureUnavailable) || (!gateway?.mode && !cloudMediaLocked) ? preferred : undefined);
   const videoSupportsEndFrame = Boolean(
     isVideoSidebar && parameterModel?.modality === 'video' && modelCapabilities(parameterModel).video.lastFrame,
   );
@@ -389,22 +393,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     ? (isOpenDesignProvider(parameterModel.provider) ? `opendesign:${parameterModel.modelId}` : parameterModel.id)
     : '';
   const parameterKey = parameterModel ? `${scene?.id ?? 'direct'}:${parameterModelKey}` : '';
-  const studioDefaultValues = (model?: typeof parameterModel): Record<string, unknown> | undefined => {
-    if (model?.id === (selected ?? preferred)?.id && currentGrantModel?.parameters) {
-      const defaults = Object.fromEntries(Object.entries(currentGrantModel.parameters).map(([key, rule]) => [key, rule.defaultValue]));
-      const resolution = model?.generationOptions?.fields.find(field => field.key === 'resolution');
-      if (defaults.size && resolution) {
-        const { size, ...rest } = defaults;
-        const choice = resolution.choices?.find(option => String(option.value).toLowerCase() === size.toLowerCase());
-        return { ...rest, resolution: choice?.value ?? size };
-      }
-      return defaults;
-    }
-    if (!model || model.defaults?.quality !== undefined || !isOpenDesignProvider(model.provider) || !/^gpt-image-2\.6-/.test(model.modelId)) return undefined;
-    const qualityField = model.generationOptions?.fields.find(field => field.key === 'quality');
-    return qualityField?.choices?.some(choice => choice.value === 'medium') ? { quality: 'medium' } : undefined;
-  };
-  const activeDefaultValues = studioDefaultValues(parameterModel);
+  const activeDefaultValues = studioDefaultValues(parameterModel, currentGrantModel);
   const restoredParameters = (model: NonNullable<typeof parameterModel>): ParameterDraft => {
     if ((draft.model && draft.model !== model.id) || !draft.parameters) {
       const base = shotParameters(model, shotPreferences);
@@ -482,7 +471,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       : undefined;
     const sourceContext = generationSource(draft.source, draft.prompt);
     try {
-      const parsed = requestParameters(parameters, selected, submittedReferences, studioDefaultValues(selected));
+      const parsed = requestParameters(parameters, selected, submittedReferences, studioDefaultValues(selected, currentGrantModel));
       const outputRecord = parsed.output && typeof parsed.output === 'object' && !Array.isArray(parsed.output)
         ? parsed.output as { resolution?: unknown }
         : undefined;
@@ -853,8 +842,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     </div>}
   </div>;
 
-  // In locked Cinema sidebars the upgrade card replaces the picker, so hiding it leaves only the heading.
-  const showInlineSubscriptionNotice = !mediaWorkspace || (isVideoSidebar && cloudUpgradeNeeded);
+  // Keep the fallback notice when there is no compatible catalog to browse.
+  const showInlineSubscriptionNotice = !mediaWorkspace || (isVideoSidebar && cloudUpgradeNeeded && !(previewCatalog && compatible.length));
   const hasNb3Notice = Boolean((nb3FlagshipLocked && showInlineSubscriptionNotice) || nb3GrantMessage);
   const openDesignSignInVisible = Boolean(
     !studio?.guestPreview && !failed && gateway && !hasNb3Notice && !cloudUpgradeNeeded && !cloudFeatureUnavailable && openDesignMissing,
@@ -1016,8 +1005,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
   const pickerLayout = isVideoSidebar ? 'video-hero' : isDock ? 'dock' : 'default';
-  const showPicker = Boolean(gateway && !failed && (!cloudFeatureUnavailable || studio?.guestPreview) && (studio || accountNotIncluded ? compatible.length > 0 : choices.length > 0));
-  const onLockedModelClick: NonNullable<ComponentProps<typeof CreationModelPicker>['onLockedModelClick']> = (lockedModel, entryId) => {
+  const showPicker = Boolean(gateway && !failed && (!cloudFeatureUnavailable || previewCatalog || studio?.guestPreview) && (studio || accountNotIncluded ? compatible.length > 0 : choices.length > 0));
+  const openLockedModel = (lockedModel: Model, entryId?: string) => {
     if (activeGrant) { openGrantPricing('plan_locked'); return; }
     const savedDraft = Boolean(autoSubmitDraftKey && !draft.target);
     handleLockedModelGateClick({
@@ -1032,9 +1021,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       <CreationModelPicker signupOffer={guestOffer ?? activeGrant} imageDock={imageDock} models={compatible} providers={gateway!.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
         hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace && !isDock}
         accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
-        onLockedModelClick={onLockedModelClick}
+        runnableModels={previewCatalog ? available : undefined}
+        onLockedModelClick={openLockedModel}
         popupClassName={formPopupClass} onManageProviders={modelProvidersEnabled ? openModelSettings : undefined} onConfigureProvider={configureProvider} />
-      {cloudUpgradeNeeded && !nb3Notice && !isDock && subscriptionNotice}
+      {cloudUpgradeNeeded && !nb3Notice && !isDock && !previewCatalog && subscriptionNotice}
     </>
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} disabled={busy} onChoose={chooseModel} />) : <>
     {!isDock && modelHeading}
@@ -1057,8 +1047,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     references={submittedReferences} hidden={Object.keys(featureRule?.parameters ?? {})}
     batchCount={showStudioBatch ? batchCount : undefined}
     onBatchCountChange={showStudioBatch ? setBatchCount : undefined}
+    modelLocked={Boolean(lockedPreview)}
     isLockedParameter={isLockedGrantParameter}
-    onLockedParameterClick={() => openGrantPricing('plan_locked')}
+    onLockedParameterClick={() => lockedPreview ? openLockedModel(lockedPreview) : openGrantPricing('plan_locked')}
     isLockedResolution={isLockedHighRes}
     lockedResolutionTier={lockedHighResTier}
     suppressCampaign={mediaWorkspace && !isDock}
@@ -1423,15 +1414,20 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     );
   };
 
+  const commitCapabilityChoice = (key: string, value: string, field?: 'relight' | 'videoChoices') => {
+    if (lockedPreview) return openLockedModel(lockedPreview);
+    setDraft(current => ({
+      ...current,
+      ...(field && { [field]: { ...current[field], [key]: value } }),
+      capabilityOptions: { ...current.capabilityOptions, [key]: value },
+    }));
+  };
+
   const renderLightingFields = () => (capabilityControls.length ? capabilityControls : relightControls).map(control => {
     const label = t(control.label);
     const selectedChoice = control.choices.find(choice => choice.value === mergedCapabilityOptions[control.key])
       ?? defaultCapabilityControlChoice(control);
-    const selectChoice = (value: string) => setDraft(current => ({
-      ...current,
-      relight: { ...current.relight, [control.key]: value },
-      capabilityOptions: { ...current.capabilityOptions, [control.key]: value },
-    }));
+    const selectChoice = (value: string) => commitCapabilityChoice(control.key, value, 'relight');
     if (isDock) {
       return <div className="om-image-setting" key={control.key}>
         <div className="om-image-setting-head"><strong>{label}</strong></div>
@@ -1459,11 +1455,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         <span className="om-eyebrow">{t(control.label)}</span>
         <Select appearance={formAppearance} popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}
           options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))}
-          onCommit={value => setDraft(current => ({
-            ...current,
-            videoChoices: { ...current.videoChoices, [control.key]: value },
-            capabilityOptions: { ...current.capabilityOptions, [control.key]: value },
-          }))} />
+          onCommit={value => commitCapabilityChoice(control.key, value, 'videoChoices')} />
       </div>)}
     </section>}
     {!feature && !videoFeatureRule && capabilityControls.length > 0 && <section className="om-relight-controls" aria-label={t(activeCapability?.title ?? scene?.label ?? 'Options')}>
@@ -1471,7 +1463,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         <span className="om-eyebrow">{t(control.label)}</span>
         <Select appearance={formAppearance} popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}
           options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))}
-          onCommit={value => setDraft(current => ({ ...current, capabilityOptions: { ...current.capabilityOptions, [control.key]: value } }))} />
+          onCommit={value => commitCapabilityChoice(control.key, value)} />
       </div>)}
     </section>}
   </>;
