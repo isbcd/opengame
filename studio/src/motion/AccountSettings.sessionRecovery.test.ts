@@ -25,7 +25,8 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
 }));
 
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { getHostedAccountState, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { markOdSilentSignInResolved, resetOdSilentSignInForTest } from './odSilentSignIn';
 import { getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
 import { OD_AUTH_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from './odSessionChannel';
 
@@ -34,12 +35,14 @@ beforeEach(() => {
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
   setPrivateSwrIdentity(null);
+  markOdSilentSignInResolved();
   hooks.request.mockReset();
 });
 
 afterEach(() => {
   resetAccountSummaryCacheForTest();
   setPrivateSwrIdentity(null);
+  resetOdSilentSignInForTest();
   setCachedCloudDisklessMode(null);
   vi.restoreAllMocks();
 });
@@ -100,6 +103,7 @@ it('ODSM-078 ignores a late login summary for A after the console switches to B'
   const site = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
   try {
     await act(async () => root.render(createElement(Consumer)));
+    expect(getHostedAccountState()).toBe('signed-out');
     await act(async () => {
       site.postMessage('changed');
       await started.promise;
