@@ -5,7 +5,7 @@ import {
   peekCachedAssetHistory, peekCachedAssetList, runCachedAssetHistory, runCachedAssetList, saveCachedAssetHistory,
 } from './assetCache';
 import {
-  clearPrivateSwrCache, getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache,
+  clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache,
 } from './swrCache';
 import { readAuthPendingDraft, restoreHomeDraftIfMissing, saveAuthPendingDraft, armGuestStudioAutoSubmit, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 import { clearPrivateAccountStorage, PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
@@ -266,7 +266,30 @@ describe('private account cache invalidation', () => {
     window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue: value, storageArea: localStorage }));
   }
 
-  it('retires private drafts before the console account reread completes', () => {
+  it.each(['same', 'switch', 'logout'])('hides drafts without erasing them while verifying a console notice (%s)', async result => {
+    const saved = saveAuthPendingDraft({ action: 'create_brief', instruction: 'A draft' });
+    const epoch = getPrivateStorageEpoch();
+    dispatchPrivateAccountChanged(false, true);
+    expect(readAuthPendingDraft()).toBeNull();
+    expect(isCurrentPrivateStorageEpoch(epoch)).toBe(false);
+    await expect(motionApi('/sessions', { method: 'POST' })).rejects.toMatchObject({ name: 'AbortError' });
+    saveAuthPendingDraft({ action: 'create_brief', instruction: 'Stale draft' });
+    const pendingKey = 'openmotion.auth.pending-draft.v1';
+    expect(JSON.parse(safeSessionStorage()!.getItem(pendingKey)!)).toEqual(saved);
+    setPrivateSwrIdentity(result === 'logout' ? null : {
+      userId: result === 'same' ? 'user-a' : 'user-b', workspaceId: 'workspace-a',
+    });
+    if (result === 'same') {
+      expect(readAuthPendingDraft()?.instruction).toBe('A draft');
+      expect(isCurrentPrivateStorageEpoch(epoch)).toBe(true);
+    } else {
+      expect(readAuthPendingDraft()).toBeNull();
+      expect(safeSessionStorage()?.getItem(pendingKey)).toBeNull();
+      expect(isCurrentPrivateStorageEpoch(epoch)).toBe(false);
+    }
+  });
+
+  it('retires private drafts after a confirmed remote scope clear', () => {
     const old = saveAuthPendingDraft({ action: 'create_brief', instruction: 'private draft', homeDraftSnapshot: 'private A' });
     expect(readAuthPendingDraft()?.instruction).toBe('private draft');
     const storage = safeLocalStorage()!;

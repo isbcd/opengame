@@ -5,7 +5,7 @@ import { studioPathname } from '../utils/publicBase';
 import { redirectAfterLogout } from '../utils/motionLane';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import type { AssetDraft } from './AssetComposer';
-import { getPrivateAccountLeaveEpoch, getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
+import { getPrivateAccountLeaveEpoch, getPrivateSwrIdentity, subscribePrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
 import { clearGuestStudioAutoSubmit, retireUnclaimedStudioIntent } from './authRecoveryStore';
 import { subscribeStudioDraftReset } from './studioDraftSession';
 
@@ -18,16 +18,18 @@ function usePrivateAccountLeaveEpoch() {
 // alone would pass the old project and timeline straight back to its children.
 export function useWorkspaceOwner(projectId?: string): number | null {
   const epoch = usePrivateAccountLeaveEpoch();
+  const scope = useSyncExternalStore(subscribePrivateSwrIdentity, getPrivateSwrIdentity, () => null);
   const guest = useIsKnownCloudGuest();
   const editor = Boolean(projectId && readPublicBase() && isEditorSpaPath(studioPathname(), location.search, location.hash));
-  const previous = useRef({ epoch, editor, guest, retired: false });
+  const previous = useRef({ epoch, scope, editor, guest, retired: false });
   const retired = previous.current.editor && editor &&
-    (previous.current.retired || previous.current.epoch !== epoch || (guest && !previous.current.guest));
+    (previous.current.retired || previous.current.epoch !== epoch ||
+      (previous.current.scope !== null && scope !== previous.current.scope) || (guest && !previous.current.guest));
   useLayoutEffect(() => {
     const navigate = retired && !previous.current.retired;
-    previous.current = { epoch, editor, guest, retired };
+    previous.current = { epoch, scope, editor, guest, retired };
     if (navigate) redirectAfterLogout();
-  }, [retired, epoch, editor, guest]);
+  }, [retired, epoch, scope, editor, guest]);
   return retired ? null : epoch;
 }
 

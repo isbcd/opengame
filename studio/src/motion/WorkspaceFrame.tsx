@@ -1,4 +1,4 @@
-import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from './swrCache';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, isVerifyingPrivateOwner, subscribePrivateSwrIdentity } from './swrCache';
 import { useWorkspaceOwner, useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
@@ -30,7 +30,7 @@ import { hasStudioHome, mediaEditorDestination, scenesForStudio, studioDestinati
 import { findMediaShowcaseHubTarget } from './mediaHubTargets';
 import type { AssetDraft } from './AssetComposer';
 import type { SkillParameters } from './skillCatalog';
-import { Component, Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
+import { Activity, useSyncExternalStore, Component, Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
 import { useInRouterContext, useLocation } from 'react-router';
 import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from './icons';
@@ -1370,8 +1370,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => {
     if ((!magi2Suppressed || magi2SeenParam) && !magi2Activated) setMagi2Activated(true);
   }, [magi2Suppressed, magi2SeenParam, magi2Activated]);
-
-  return <AgentTasksProvider activeChatId={page.superAgent ? page.superAgentChat : null}>
+  const checkingOwner = useSyncExternalStore(subscribePrivateSwrIdentity, isVerifyingPrivateOwner, () => false);
+  return <Activity mode={checkingOwner ? 'hidden' : 'visible'}><AgentTasksProvider activeChatId={page.superAgent ? page.superAgentChat : null}>
     <V2RouteContext.Provider value={v2RouteContextValue}>
     <WorkspaceChromeContext.Provider value={value}>
     {cloudWeb && <WorkspaceGoogleOneTap
@@ -1574,7 +1574,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     )}
   </WorkspaceChromeContext.Provider>
   </V2RouteContext.Provider>
-  </AgentTasksProvider>;
+  </AgentTasksProvider></Activity>;
 }
 
 export function WorkspaceGoogleOneTap({

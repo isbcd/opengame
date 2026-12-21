@@ -19,7 +19,7 @@ import {
   saveAuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
-import { clearPrivateSwrCache, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from './swrCache';
+import { clearPrivateSwrCache, isVerifyingPrivateOwner, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from './swrCache';
 import { apiUrl } from '../../../shared/api-paths';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, setCloudAuthHint, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { readV2ShareReferral } from './trackingV2';
@@ -75,6 +75,7 @@ function hasProjectCatalog(value: unknown): value is ProjectCatalog {
 }
 
 export async function motionApi<T>(path: string, init?: MotionApiRequestInit, projectId?: string): Promise<T> {
+  if (isVerifyingPrivateOwner()) throw new DOMException('Verifying the active workspace.', 'AbortError');
   const accountEpoch = getPrivateCacheEpoch();
   const { suppressAuthRecovery, ...fetchInit } = init ?? {};
   const endpoint = !getCachedCloudDisklessMode() && /^\/(?:sessions|modes)(?:[/?]|$)/.test(path) ? '/design-api' + path : apiUrl(path);

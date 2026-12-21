@@ -1,7 +1,7 @@
 import { CARRY_GUEST_SEND_DRAFT_KEY, CARRY_PENDING_DRAFT_KEY, CARRY_STUDIO_DRAFTS_KEY, STUDIO_DRAFT_OWNER_KEY as ownerKey } from '../../../shared/draft-carry';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION } from './privateAccountStorage';
-import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
+import { getPrivateSwrIdentity, isVerifyingPrivateOwner, subscribePrivateStorageInvalidation } from './swrCache';
 
 export const STUDIO_DRAFTS_STORAGE_KEY = CARRY_STUDIO_DRAFTS_KEY;
 export const AUTH_PENDING_DRAFT_KEY = CARRY_PENDING_DRAFT_KEY;
@@ -37,7 +37,6 @@ export function revokeStudioIntent(storage: Storage) {
 
 function discardSession(storage: Storage) {
   revokeStudioIntent(storage);
-  removeStoredValue(storage, CARRY_GUEST_SEND_DRAFT_KEY);
   removeStoredValue(storage, AUTH_PENDING_DRAFT_KEY);
   removeStoredValue(storage, STUDIO_DRAFTS_STORAGE_KEY);
   removeStoredValue(storage, ownerKey);
@@ -46,7 +45,7 @@ function discardSession(storage: Storage) {
 /** Also check ownership on cold loads, when the previous document missed storage events. */
 export function studioSessionStorage(): Storage | null {
   const storage = safeSessionStorage();
-  if (!storage) return null;
+  if (!storage || isVerifyingPrivateOwner()) return null;
   const shared = safeLocalStorage();
   const scope = getPrivateSwrIdentity();
   const sharedScope = shared?.getItem(PRIVATE_SCOPE_STORAGE_KEY);
@@ -78,7 +77,10 @@ export function markGuestHomeDraft(storage: Storage) {
 function retireStudioDrafts() {
   try {
     const storage = safeSessionStorage();
-    if (storage) discardSession(storage);
+    if (storage) {
+      removeStoredValue(storage, CARRY_GUEST_SEND_DRAFT_KEY);
+      discardSession(storage);
+    }
   } finally {
     for (const listener of listeners) listener();
   }

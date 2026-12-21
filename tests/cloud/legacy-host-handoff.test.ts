@@ -672,7 +672,10 @@ describe('legacy host hand-off page hooks', () => {
     const { userId, workspaceId } = await f.user();
     const original = await createBrowserSession(f.store, { userId, workspaceId });
     const { html } = await handOff(f, original.token);
-    const navigated = new URL(runPage(html, { 'motion.home.draft.v1': 'carried home draft' }));
+    const navigated = new URL(runPage(html, {
+      'om:swr:v1:private-scope': `${userId}:${workspaceId}`,
+      [`motion.home.draft.v1:${encodeURIComponent(`${userId}:${workspaceId}`)}`]: 'carried home draft',
+    }));
     assert.equal(navigated.pathname, '/studio/_api/game/auth/legacy-handoff/complete');
     const payload = decodeDraftCarry(navigated.hash.slice('#og_carry='.length));
     assert.equal(payload?.drafts['motion.home.draft.v1'], 'carried home draft');

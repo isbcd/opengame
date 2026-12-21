@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { CARRY_PRIVATE_SCOPE_KEY } from '../../../shared/draft-carry';
 import { safeLocalStorage } from '../utils/safeStorage';
-import { setPrivateSwrIdentity } from './swrCache';
+import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -131,6 +131,27 @@ it('blocks old writes and sends before processing a queued account change', asyn
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
     expect(storage.getItem('motion.conversation.draft.v1:project:a%3Ashared')).toBe('Private A');
     expect(storage.getItem('motion.conversation.draft.v1:project:b%3Ashared')).toBeNull();
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+  }
+});
+
+it('restores a hidden draft only after verifying the same owner', async () => {
+  const owner = { userId: 'a', workspaceId: 'shared' };
+  setPrivateSwrIdentity(owner);
+  try {
+    await act(async () => root.render(<I18nProvider initialLocale="en"><HomeComposer onClear={vi.fn()} /></I18nProvider>));
+    type('A only');
+    act(() => dispatchPrivateAccountChanged(false, true));
+    expect(container.querySelector('textarea')!.value).toBe('');
+    await submit();
+    expect(state.create).not.toHaveBeenCalled();
+    act(() => { setPrivateSwrIdentity(owner); });
+    expect(container.querySelector('textarea')!.value).toBe('A only');
+    act(() => dispatchPrivateAccountChanged(false, true));
+    act(() => { setPrivateSwrIdentity({ userId: 'b', workspaceId: 'shared' }); });
+    expect(container.querySelector('textarea')!.value).toBe('');
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1:b%3Ashared')).toBeNull();
   } finally {
     act(() => { setPrivateSwrIdentity(null); });
   }
