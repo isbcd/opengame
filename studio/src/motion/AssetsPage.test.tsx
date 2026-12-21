@@ -2123,6 +2123,24 @@ it('uploads a local file directly from the image composer flyout and filters the
   ]);
 });
 
+it('keeps video view tabs in the right panel when the workspace offers a header slot', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { MediaTabsHost } = await import('./MediaTabsHost');
+  const host = document.createElement('div');
+  const studio = {
+    destination: mediaEditorDestination('text-to-video'),
+    catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+    remember: vi.fn(), chooseModel: vi.fn(), setSceneTabsHost: vi.fn(),
+  };
+  await act(async () => root.render(
+    <MediaTabsHost.Provider value={host}><AssetsPage active studio={studio} /></MediaTabsHost.Provider>,
+  ));
+  await flush();
+  const tabs = container.querySelector('.om-assets-main > .om-studio-bar-views .om-choice-tabs');
+  expect(tabs?.contains(button('Generations'))).toBe(true);
+  expect(host.childElementCount).toBe(0);
+});
+
 it('opens video reference assets next to the creator without a backdrop and dismisses the panel independently', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const studio = {

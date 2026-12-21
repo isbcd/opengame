@@ -1317,7 +1317,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         </div>
       ) : undefined;
       return <>
-      {active && mediaGenerations && mediaHost && studioHeadingTabs ? createPortal(
+      {active && mediaGenerations && !videoPanels && mediaHost && studioHeadingTabs ? createPortal(
         <CategoryStrip label="Guide & assets" selection={guide ? 'guide' : communityView ? 'community' : 'library'} plainArrows>
           <div className="om-studio-bar-views">{studioHeadingTabs}</div>
         </CategoryStrip>, mediaHost,
