@@ -142,10 +142,21 @@ function isGameBrowserScriptsSchema(propSchema: any, parentObj?: Record<string, 
 }
 
 function findOneOfDiscriminator(variants: readonly any[], keys: readonly string[]): string | undefined {
-  return keys.find(key => {
-    if (!variants.every(variant => variant.properties?.[key]?.enum?.length === 1)) return false;
-    return new Set(variants.map(variant => variant.properties[key].enum[0])).size === variants.length;
-  });
+  // Prefer a unique tag (e.g. studio) before considering overloaded actions.
+  const tags = keys.filter(key => variants.every(v => v.properties?.[key]?.enum?.length === 1));
+  const count = (key: string) => new Set(variants.map(v => v.properties[key].enum[0])).size;
+  return tags.find(key => count(key) === variants.length) ?? tags.find(key => count(key) > 1);
+}
+
+// Used only for normalization and error reporting. Validation still counts all
+// matching branches, so a mixed single/batch read cannot pass as either form.
+function selectVariant(variants: readonly any[], key: string, command: unknown, input: unknown) {
+  const matches = variants.filter(v => v.properties[key].enum[0] === command);
+  if (matches.length < 2) return matches[0];
+  if (typeof input !== 'object' || input === null) return undefined;
+  const indicated = matches.filter(v => v.required?.some((field: string) =>
+    Object.hasOwn(input, field) && !matches.every(other => other.required?.includes(field))));
+  return indicated.length === 1 ? indicated[0] : undefined;
 }
 
 export function normalizeToolInput<T = unknown>(schema: any, value: T): T {
@@ -157,7 +168,7 @@ export function normalizeToolInput<T = unknown>(schema: any, value: T): T {
     if (!discriminator) return value;
     const rawCommand = (value as Record<string, unknown>)[discriminator];
     const command = typeof rawCommand === 'string' ? rawCommand.trim() : rawCommand;
-    const selected = variants.find(variant => variant.properties[discriminator].enum[0] === command);
+    const selected = selectVariant(variants, discriminator, command, value);
     if (!selected) return value;
     const adjusted = typeof rawCommand === 'string' && command !== rawCommand
       ? Object.defineProperty({ ...value }, discriminator, { value: command, enumerable: true, writable: true, configurable: true })
@@ -284,7 +295,7 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
     });
     const valid = failures.filter(error => !error).length;
     if (valid !== 1) {
-      const allowedCommands = discriminator ? variants.map(v => v.properties[discriminator].enum[0]).join(', ') : '';
+      const allowedCommands = discriminator ? [...new Set(variants.map(v => v.properties[discriminator].enum[0]))].join(', ') : '';
       const message = allowedCommands
         ? `${field} must match one ${discriminator} (${allowedCommands}) and its required fields`
         : field + ' must match one action and its required fields';
@@ -295,11 +306,14 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
       const command = value?.[discriminator];
       if (command === undefined) throw new ToolInputError(`${field}.${discriminator} is required (${allowedCommands})`, childField(discriminator), 'missing');
       if (valid > 1) throw new ToolInputError(message, knownField, 'invalid_combination');
-      const selected = variants.findIndex(variant => variant.properties[discriminator].enum[0] === command);
-      if (selected < 0) {
+      const selected = selectVariant(variants, discriminator, command, value);
+      if (!selected) {
+        if (variants.some(v => v.properties[discriminator].enum[0] === command)) {
+          throw new ToolInputError(message, knownField, 'invalid_combination');
+        }
         throw new ToolInputError(`${field}.${discriminator} must be one of [${allowedCommands}]`, childField(discriminator), 'invalid_enum');
       }
-      const failure = failures[selected];
+      const failure = failures[variants.indexOf(selected)];
       const detailMessage = failure?.message ? failure.message.replace(/^INVALID_ARGUMENT:\s*/, '') : message;
       throw new ToolInputError(detailMessage, failure?.invalid_field ?? childField(discriminator), failure?.validation_rule ?? 'invalid_enum');
     }
