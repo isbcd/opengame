@@ -12,13 +12,13 @@ import {
 import {
   OPEN_DESIGN_MEDIA_MODELS_PATH,
 } from '../../gateway/opendesign.ts';
-import { parseSignupGrant } from '../../shared/signup-grant.ts';
+import { parseErrorBody, signupRestrictionError } from './amr-error.ts';
 import { currentProductId, type ProductId } from '../../shared/product-identity.ts';
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
 import {
-  signupRestrictionMessage, signupGrantImageModel,
+  parseSignupGrant, signupRestrictionMessage, signupGrantImageModel,
   parseSignupGrantOffer,
   parseSignupGrantUsage,
   type SignupGrantOffer,
@@ -31,7 +31,7 @@ import {
 import { buildAudioSubmitRequest } from './opendesign-audio-routing.ts';
 import { featureDeferredP2 } from '../contracts/errors.ts';
 import {
-  GatewayError, MissingSignupOptionsError, signupRestrictionError,
+  GatewayError, MissingSignupOptionsError,
   classifyGatewayError,
   type GatewayBillingSummary,
   type GatewayCallContext,
@@ -131,15 +131,6 @@ function normalizeCapabilities(row: Record<string, unknown>): Partial<Model> {
       ? { supportsImageReference: false }
       : {}),
   };
-}
-
-function parseErrorBody(rawText: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(rawText);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
-  } catch {
-    return {};
-  }
 }
 
 const MAX_RETRY_AFTER_PARSE_MS = 24 * 60 * 60_000;

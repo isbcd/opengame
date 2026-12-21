@@ -1,4 +1,4 @@
-import { SIGNUP_RESTRICTED, signupRestrictionMessage, activeSignupGrant, signupGrantImageModel, NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, signupUsageState, type SignupGrant } from '../../shared/signup-grant.ts';
+import { activeSignupGrant, signupGrantImageModel, NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, signupUsageState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
 import { BILLING_ATTENTION_ERROR_CODES, CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
 import type { SignupGrantOffer, SignupGrantUsage } from '../../shared/signup-grant.ts';
@@ -238,23 +238,6 @@ export class GatewayError extends Error {
 }
 
 export class MissingSignupOptionsError extends GatewayError {}
-
-// AMR sends issues on generation requests, but estimates only include details.
-export function signupRestrictionError(status: number, body: Record<string, unknown>): GatewayError | undefined {
-  if (status !== 403) return;
-  const legacy = body.error === 'invalid_request' && Array.isArray(body.issues)
-    && body.issues.some(issue => typeof issue?.message === 'string'
-      && issue.message.includes('not available for signup credit'));
-  if (body.error !== SIGNUP_RESTRICTED && !legacy) return;
-
-  const { field, allowed, defaultValue } = (body.details ?? {}) as Record<string, unknown>;
-  const valid = (field === 'quality' || field === 'size') && Array.isArray(allowed)
-    && allowed.length <= 32 && allowed.every(value => typeof value === 'string' && /^[a-z0-9_.-]{1,32}$/i.test(value))
-    && typeof defaultValue === 'string' && allowed.includes(defaultValue);
-  if (!valid) return new MissingSignupOptionsError(SIGNUP_RESTRICTED, signupRestrictionMessage(), { status, upstreamCode: SIGNUP_RESTRICTED });
-  const message = signupRestrictionMessage({ [field]: { allowedValues: allowed, defaultValue } });
-  return new GatewayError(SIGNUP_RESTRICTED, message, { status, retryable: false, upstreamCode: SIGNUP_RESTRICTED });
-}
 
 export function normalizeGatewayErrorCode(code: string): string {
   const normalized = code.toLowerCase();

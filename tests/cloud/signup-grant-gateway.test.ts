@@ -4,7 +4,9 @@ import { it } from 'node:test';
 import { Hono } from 'hono';
 import { InMemoryAuthStore, type AuthEnv } from '../../src/auth/index.ts';
 import { createAccountRoutes } from '../../src/routes/account.ts';
-import { gatewayCallContextFromAuth, normalizeGatewayErrorMessage, signupRestrictionError } from '../../src/services/model-gateway.ts';
+import { gatewayCallContextFromAuth, normalizeGatewayErrorMessage } from '../../src/services/model-gateway.ts';
+import { signupRestrictionError } from '../../src/services/amr-error.ts';
+import { mediaGenerationError } from '../../tracking/tool-fields.ts';
 import { classifyMediaGenerationFailure } from '../../src/workers/media-generate-failure.ts';
 import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import { makeGatewayConfig } from './gateway-config.fixture.ts';
@@ -173,6 +175,7 @@ it('classifies signup restrictions on generation and estimate responses as user 
     const error = signupRestrictionError(403, body);
     assert.equal(error?.code, 'signup_grant_restricted');
     assert.equal(error.retryable, false);
+    assert.equal(mediaGenerationError(error, 'submitting'), 'PLAN_NOT_ENTITLED');
     assert.equal(classifyMonetizationGateError(error, { provider: 'opendesign' })?.kind, 'plan');
     assert.deepEqual(classifyMediaGenerationFailure(error.code), {
       failureStage: 'upstream', failureCode: 'entitlement_required', failureCategory: 'user',

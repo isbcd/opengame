@@ -563,8 +563,6 @@ test('Media tracking completeness: conservation funnel, failure_phase, http_stat
 
   const errPlan = withErrorMeta(new Error('Your plan does not include this model'), { status: 403, upstreamCode: 'tier_model_not_entitled' });
   assert.equal(mediaGenerationError(errPlan, 'submitting'), 'PLAN_NOT_ENTITLED');
-  const restricted = withErrorMeta(new Error('Signup restriction'), { status: 403, upstreamCode: 'signup_grant_restricted' });
-  assert.equal(mediaGenerationError(restricted, 'submitting'), 'PLAN_NOT_ENTITLED');
   assert.equal(mediaGenerationErrorCategory('PLAN_NOT_ENTITLED', 'submitting', 'amr_account'), 'commercial_gate');
   assert.equal(mediaGenerationErrorCategory('PLAN_NOT_ENTITLED', 'submitting', 'byok_builtin'), 'byok_billing');
 

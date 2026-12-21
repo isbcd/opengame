@@ -217,6 +217,11 @@ export function registerSignupGrantCases(createApiFixture: typeof createFixture,
       assert.equal(request.model, defaultModel.modelId);
       assert.equal(request.size, '1024x1024');
       assert.equal(request.quality, 'low');
+      if (submitted) {
+        return c.json({ error: 'invalid_request', issues: [
+          { path: 'quality', message: 'quality is not available for signup credit' },
+        ] }, 403);
+      }
       submitted++;
       return c.json({ task_id: 'trial-image-task' }, 202);
     });
@@ -281,13 +286,13 @@ export function registerSignupGrantCases(createApiFixture: typeof createFixture,
       db, storage, library, eventBus, gateway, logger: logger, workerId: 'signup-media-test',
       generateThumbnailBuffer: async () => null,
     };
-    async function generate(quality: string) {
+    async function generate(quality: string, requestId = `signup-image-${quality}`) {
       const response = await app.request(phaseOneCallPath, {
         method: 'POST',
         headers: { ...headers, Origin: config.APP_PUBLIC_ORIGIN, 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: externalMediaTools[1].name, channel: 'gui', arguments: { action: 'generate',
           modality: 'image', model: `opendesign:${defaultModel.modelId}`, prompt: 'Yellow flower',
-          requestId: `signup-image-${quality}`, requireSignupGrant: true, parameters: { size: '1024x1024', quality },
+          requestId, requireSignupGrant: true, parameters: { size: '1024x1024', quality },
         } }),
       });
       const body = await response.json();
@@ -310,6 +315,10 @@ export function registerSignupGrantCases(createApiFixture: typeof createFixture,
     assert.equal(pgClient.rows('jobs').length, 1);
     assert.equal(submitted, 1);
     assert.equal(balanceUsd, '0.0850');
+
+    // The upstream rules may change after admission. Recover the public offer for legacy errors.
+    await assert.rejects(generate('low', 'legacy-rejection'), /quality: low \(default: low\)/);
+    assert.equal(pgClient.rows('jobs')[1].error_code, 'signup_grant_restricted');
   });
 
 }

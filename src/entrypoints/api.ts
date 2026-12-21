@@ -1357,15 +1357,14 @@ function createCloudMediaJobsPort(deps: {
           const options = modelForValidation.generationOptions ?? generationOptions(modelForValidation);
           const resolution = options?.fields.find(field => field.key === 'resolution');
           const eligible = signupImageParameters(rule, parameters, Boolean(resolution));
-          if (eligible) {
-            grantOnly = true;
-            parameters = eligible;
-          } else {
+          if (!eligible) {
             throw new CloudError('FORBIDDEN', signupRestrictionMessage(rule.parameters), {
               status: 403, applied: false, retryable: false,
               details: { legacyCode: SIGNUP_RESTRICTED, upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
             });
           }
+          grantOnly = true;
+          parameters = eligible;
         }
         if (auth.entry === 'mcp' && billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
           && (state === 'exhausted' || state === 'expired')) {
