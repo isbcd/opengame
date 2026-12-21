@@ -94,18 +94,23 @@ async function getMetricValue(
 function priorityFixture(jobs: { priority: number; timestamp: number }[]) {
   const scores = jobs.map(({ priority }, index) => priority * 2 ** 32 + index + 1);
   const bounds: number[] = [];
+  const reads: string[] = [];
   const client = Promise.resolve({
     defineCommand() {},
-    async runCommand(_name: string, [, min]: [string, number]) {
+    async runCommand(_name: string, [, min, stride, limit]: [string, number, number, number]) {
       bounds.push(min);
       const index = scores.findIndex((score) => score >= min);
-      return index < 0 ? [] : [String(index), String(scores[index])];
+      if (index < 0) return [];
+      const next = (jobs[index].priority + 1) * stride;
+      const ids = scores.flatMap((score, i) => score >= min && score < next ? [String(i)] : []);
+      return [next, [...ids.slice(0, limit), ...ids.slice(-limit)]];
     },
     async hget(key: string) {
+      reads.push(key);
       return String(jobs[Number(key)].timestamp);
     },
   });
-  return { client, toKey: (key: string) => key, bounds };
+  return { client, toKey: (key: string) => key, bounds, reads };
 }
 
 describe('OPEND-6492 Prometheus observability metrics', () => {
@@ -666,6 +671,27 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'render-export' }),
       100,
     );
+  });
+
+  it('includes older retries behind newer jobs within a priority and bounds timestamp reads', async () => {
+    for (const size of [2, 32, 1000]) {
+      const jobs = Array.from({ length: size }, (_, i) => ({
+        priority: 5,
+        timestamp: i === size - 1 ? 900_000 : 990_000,
+      }));
+      const fixture = priorityFixture(jobs);
+      await collectBullMqQueueMetrics([{
+        name: QUEUE_NAMES.renderExport,
+        getJobCounts: async () => ({ prioritized: jobs.length }),
+        getWaiting: async () => [],
+        ...fixture,
+      }], { nowMs: 1_000_000 });
+      assert.equal(fixture.reads.length, Math.min(size, 32));
+      assert.equal(
+        await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'render-export' }),
+        100,
+      );
+    }
   });
 
   it('records a per-queue BullMQ job wait histogram from enqueue (+delay) to first worker claim', async () => {

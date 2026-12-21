@@ -13,17 +13,34 @@ export interface BullMqQueueCollectorTarget {
 const TRACKED_STATES = ['waiting', 'active', 'delayed', 'failed', 'prioritized'] as const;
 // BullMQ v5 commands/includes/getPriorityScore.lua encodes priority * 2^32 + counter % 2^32.
 const PRIORITY_STRIDE = 2 ** 32;
-const HEAD_COMMAND = 'bullMqMetricsPriorityHead';
+// Retries retain their creation time but rejoin at the tail. A larger band's
+// unsampled middle can still contain an older job, so the gauge is a lower bound.
+const SAMPLE_PER_END = 16;
+const SAMPLE_COMMAND = 'bullMqMetricsPrioritySample';
 const initializedClients = new WeakSet<PriorityClient>();
 
 async function priorityTimestamps(queue: BullMqQueueCollectorTarget, deadline: number): Promise<number[]> {
   if (!queue.client || !queue.toKey) return [];
+  const toKey = queue.toKey.bind(queue);
   const client = await queue.client;
   if (!initializedClients.has(client)) {
-    client.defineCommand(HEAD_COMMAND, {
+    client.defineCommand(SAMPLE_COMMAND, {
       numberOfKeys: 1,
       readOnly: true,
-      lua: "return redis.call('ZRANGEBYSCORE', KEYS[1], ARGV[1], '+inf', 'WITHSCORES', 'LIMIT', 0, 1)",
+      lua: `
+        local head = redis.call('ZRANGEBYSCORE', KEYS[1], ARGV[1], '+inf', 'WITHSCORES', 'LIMIT', 0, 1)
+        if #head == 0 then return {} end
+        local stride = tonumber(ARGV[2])
+        local limit = tonumber(ARGV[3])
+        local nextBand = (math.floor(tonumber(head[2]) / stride) + 1) * stride
+        local upper = '(' .. string.format('%.0f', nextBand)
+        local ids = redis.call('ZRANGEBYSCORE', KEYS[1], ARGV[1], upper, 'LIMIT', 0, limit)
+        if #ids == limit then
+          local tail = redis.call('ZREVRANGEBYSCORE', KEYS[1], upper, ARGV[1], 'LIMIT', 0, limit)
+          for _, id in ipairs(tail) do table.insert(ids, id) end
+        end
+        return {nextBand, ids}
+      `,
     });
     initializedClients.add(client);
   }
@@ -32,12 +49,15 @@ async function priorityTimestamps(queue: BullMqQueueCollectorTarget, deadline: n
   const timestamps: number[] = [];
   let min = 0;
   while (Date.now() < deadline) {
-    const [id, score]: string[] = await client.runCommand(HEAD_COMMAND, [key, min]);
-    if (id === undefined) return timestamps;
-    // Jump past this entire priority, including any remaining FIFO backlog.
-    min = (Math.floor(Number(score) / PRIORITY_STRIDE) + 1) * PRIORITY_STRIDE;
-    const timestamp = await client.hget(queue.toKey(id), 'timestamp');
-    if (timestamp !== null) timestamps.push(Number(timestamp));
+    const [nextBand, ids]: [] | [number, string[]] = await client.runCommand(
+      SAMPLE_COMMAND, [key, min, PRIORITY_STRIDE, SAMPLE_PER_END],
+    );
+    if (nextBand === undefined || !ids) return timestamps;
+    min = nextBand;
+    const values = await Promise.all([...new Set(ids)].map((id) => client.hget(toKey(id), 'timestamp')));
+    for (const value of values) {
+      if (value !== null) timestamps.push(Number(value));
+    }
   }
   throw new Error('Priority lookup timed out');
 }
