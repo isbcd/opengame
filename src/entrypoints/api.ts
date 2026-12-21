@@ -3,11 +3,10 @@ import { accountPaths, modelPaths, phaseOneCallPath } from '../../gateway/accoun
 import {
   admitWorkspaceMediaGeneration,
   cancelWorkspaceMediaJob,
-  MAX_ACTIVE_MEDIA_GENERATIONS,
   resumeWorkspaceMediaJob,
   retrySaveWorkspaceMediaJob,
 } from './media-job-lifecycle.ts';
-import { serializeJob } from './media-job-response.ts';
+import { resolveGenerationModeAndModel, serializeJob } from './media-job-response.ts';
 import { sanitizeTelemetryIdentifier } from '../services/media-job-telemetry.ts';
 import { appendVary, buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
 import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
@@ -337,6 +336,7 @@ import {
   warmCloudModels,
 } from '../../gateway/cloud/pilot/models.ts';
 import { ShelfLibraryFileStore, type LibraryFileStore } from '../services/shelf-asset-store.ts';
+import { resolveQueuedCapPerWorkspace } from '../workers/media-queue-policy.ts';
 import { PREVIEW_BRIDGE_ASSET_RE, PREVIEW_BRIDGE_PATH } from '../studio/engine/preview-bridge.ts';
 import { BROWSER_EXPORT_VENDOR_PATH } from '../studio/routes/preview.ts';
 import { isAssetLease, renewAssetLease, resolveAssetWorkspace } from '../auth/preview-asset-lease.ts';
@@ -1120,6 +1120,7 @@ function createCloudMediaJobsPort(deps: {
   eventBus: Pick<RedisEventBus, 'publish'>;
   assets: AssetLibraryService;
   cloudTracking?: CloudTrackingHandle;
+  queuedCapPerWorkspace?: number;
 }): MediaJobPort & {
   handleMediaAction(
     auth: AuthContext,
@@ -1141,16 +1142,9 @@ function createCloudMediaJobsPort(deps: {
     }
     const actorUserId = auth.appUserId ?? auth.userId;
     const requestedMode =
-      input.mode === 'text-to-image' ||
-      input.mode === 'text-to-video' ||
-      input.mode === 'text-to-audio' ||
-      input.mode === 'text-to-speech'
+      input.mode === 'text-to-image' || input.mode === 'text-to-video' || input.mode === 'text-to-audio' || input.mode === 'text-to-speech'
         ? input.mode
-        : modality === 'image'
-          ? 'text-to-image'
-          : modality === 'video'
-            ? 'text-to-video'
-            : 'text-to-audio';
+        : modality === 'image' ? 'text-to-image' : modality === 'video' ? 'text-to-video' : 'text-to-audio';
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
     if (!prompt || prompt.length > MAX_GENERATION_PROMPT_LENGTH) {
       throw new CloudError('INVALID_ARGUMENT', `prompt must contain 1-${MAX_GENERATION_PROMPT_LENGTH} characters`, {
@@ -1170,7 +1164,6 @@ function createCloudMediaJobsPort(deps: {
       });
     }
     const { modelProvider, modelId: telemetryModelId } = splitCloudModelIdentity(rawModel);
-    const mode = requestedMode;
 
     const requestId =
       typeof input.requestId === 'string' && input.requestId.trim()
@@ -1273,7 +1266,7 @@ function createCloudMediaJobsPort(deps: {
         JSON.stringify({
           ...(grantOnly ? { requireSignupGrant: true } : {}),
           modality,
-          mode,
+          mode: requestedMode,
           modelId,
           prompt,
           parameters,
@@ -1353,17 +1346,14 @@ function createCloudMediaJobsPort(deps: {
     // synchronously with HTTP 400 before creating a job row or enqueuing doomed media worker runs.
     const catalogModels = await loadCatalogModels();
     const matchedCatalogModel =
-      catalogModels.find((m) => m.modelId === modelId && m.modality === modality && m.mode === mode) ??
+      catalogModels.find((m) => m.modelId === modelId && m.modality === modality && m.mode === requestedMode) ??
       catalogModels.find((m) => m.modelId === modelId && m.modality === modality);
-    const modelForValidation: Model = matchedCatalogModel ?? {
-      id: `opendesign:${modelId}`,
-      provider: 'opendesign',
-      modelId,
-      label: modelId,
+    const { mode, modelForValidation } = resolveGenerationModeAndModel({
       modality,
-      mode,
-      source: 'live',
-    };
+      requestedMode,
+      modelId,
+      matchedCatalogModel,
+    });
     // Only caller-supplied restrictions belong in the request hash. Freeze
     // automatic funding on the new job, after replaying any accepted request.
     if (auth.entry === 'mcp' && modality === 'image' && !rawRefs.length && !editTarget) {
@@ -1459,6 +1449,7 @@ function createCloudMediaJobsPort(deps: {
       resolvedProject: resolvedProjectAttribution,
     });
 
+    const queuedCap = resolveQueuedCapPerWorkspace(undefined, deps.queuedCapPerWorkspace);
     const jobId = randomUUID();
     const inputPayload: Record<string, unknown> = {
       ...(grantOnly ? { requireSignupGrant: true } : {}),
@@ -1505,6 +1496,7 @@ function createCloudMediaJobsPort(deps: {
       requestId,
       requestHash,
       inputPayload,
+      maxActiveGenerations: queuedCap,
     });
 
     if (admission.replayedRow) {
@@ -1552,16 +1544,13 @@ function createCloudMediaJobsPort(deps: {
       }
       throw new CloudError(
         'RATE_LIMITED',
-        `Workspace already has ${MAX_ACTIVE_MEDIA_GENERATIONS} active media generation jobs.`,
+        `Workspace already has ${queuedCap} active media generation jobs.`,
         { status: 429, applied: false },
       );
     }
 
     const inserted = admission.insertedRow;
-    const enqueuePriority = Math.min(
-      MAX_ACTIVE_MEDIA_GENERATIONS,
-      Math.max(1, admission.activeCount + 1),
-    );
+    const enqueuePriority = Math.min(queuedCap, Math.max(1, admission.activeCount + 1));
 
     try {
       await deps.queues.enqueueMediaGenerate(
@@ -3410,7 +3399,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     config,
   });
-  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, consoleUrl: config.OPENDESIGN_CONSOLE_URL });
+  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, consoleUrl: config.OPENDESIGN_CONSOLE_URL, queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE });
 
   const previewTokenSecret = resolvePreviewTokenSecret(config);
   const defaultGameTemplatesRoot = path.join(runtimeRoot, 'templates', 'games');

@@ -397,9 +397,9 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
                 cloudTracking,
                 coordination,
                 downloadSemaphore,
-                promoteToInFlightPriority: async () => {
-                  await job.changePriority({ priority: 0 });
-                },
+                maxRunningPerWorkspace: config.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE,
+                videoBusyQueueWindowMs: config.APP_MEDIA_BUSY_QUEUE_WINDOW_MS,
+                promoteToInFlightPriority: () => job.changePriority({ priority: 0 }),
                 ...(token
                   ? {
                       delayJob: async (delayMs: number) => {
@@ -417,10 +417,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
           { isYieldResult: (res) => res === MEDIA_GENERATE_REQUEUED },
         ),
       );
-      if (outcome === MEDIA_GENERATE_REQUEUED) {
-        // Throw BullMQ's cooperative yield signal outside `withCarrier` so it is not recorded as an error span.
-        throw new DelayedError();
-      }
+      if (outcome === MEDIA_GENERATE_REQUEUED) throw new DelayedError();
       return outcome;
     },
     {

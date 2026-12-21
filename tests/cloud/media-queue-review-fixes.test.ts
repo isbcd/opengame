@@ -7,9 +7,15 @@ import { describe, it } from 'node:test';
 import sharp from 'sharp';
 import { classifyMonetizationGateError } from '../../shared/monetization-gate.ts';
 import { SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE } from '../../shared/super-agent.ts';
+import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { Database } from '../../src/db/client.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
+import {
+  resumeWorkspaceMediaJob,
+  type MediaJobLifecycleDeps,
+} from '../../src/entrypoints/media-job-lifecycle.ts';
 import { createLogger } from '../../src/infra/logger.ts';
+import { finalizeStalledMediaGenerateRow } from '../../src/services/media-job-telemetry.ts';
 import { GATEWAY_ERROR_MESSAGES } from '../../src/services/model-gateway.ts';
 import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import {
@@ -17,6 +23,8 @@ import {
   InMemoryMediaQueueCoordinationStore,
   processMediaGenerateJob,
 } from '../../src/workers/media-generate.ts';
+import { DEFAULT_CONCURRENCY_PROBE_TTL_MS } from '../../src/workers/media-queue-coordination.ts';
+import { claimMediaJobWithRunningCap } from '../../src/workers/media-queue-policy.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
 
 const SILENT_LOGGER = createLogger({ level: 'error', sink: () => {} });
@@ -119,7 +127,14 @@ function createJobDb(row: StubJobRow, recordedJobPatches?: Array<Record<string, 
           if (patch.stage === 'claiming' && typeof patch.claimToken === 'string' && row.state !== 'queued') {
             return [];
           }
-          Object.assign(row, patch);
+          const resolvedPatch = { ...patch };
+          if ('updatedAt' in resolvedPatch && !(resolvedPatch.updatedAt instanceof Date)) {
+            resolvedPatch.updatedAt = new Date();
+          }
+          if ('terminalAt' in resolvedPatch && resolvedPatch.terminalAt !== null && !(resolvedPatch.terminalAt instanceof Date)) {
+            resolvedPatch.terminalAt = new Date();
+          }
+          Object.assign(row, resolvedPatch);
           return [{ ...row }];
         };
         let memo: unknown[] | null = null;
@@ -430,5 +445,196 @@ describe('PR #1307 review regression fixes', () => {
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it('protects fresh (<60s) unlocked cooperative-poll and resume rows in finalizeStalledMediaGenerateRow while preserving savePending on genuinely stale rows', async () => {
+    assert.equal(DEFAULT_CONCURRENCY_PROBE_TTL_MS, 6_000);
+
+    // 1. Fresh Phase 3 cooperative-polling row (`state='running', claimToken=null, updatedAt=now`) must NOT be killed!
+    const sleepingPollRow = makeRow({
+      state: 'running',
+      stage: 'generating',
+      progress: 45,
+      claimToken: null,
+      workerId: null,
+      remoteId: 'amr_poll_alive_1',
+      updatedAt: new Date(Date.now() - 4_000),
+    });
+    let publishedForFresh = 0;
+    await finalizeStalledMediaGenerateRow({
+      db: createJobDb(sleepingPollRow),
+      eventBus: { publish: async () => { publishedForFresh += 1; return 1; } },
+      jobId: sleepingPollRow.id,
+      workspaceId: WID,
+      error: new Error('delayed failed callback from prior attempt'),
+    });
+    assert.equal(sleepingPollRow.state, 'running', 'fresh 4s cooperative-poll sleep gap must never be killed');
+    assert.equal(publishedForFresh, 0);
+
+    // 2. Freshly queued `resume` row (`state='queued', stage='resuming', claimToken=null, updatedAt=now`) must NOT be killed!
+    const freshResumeRow = makeRow({
+      state: 'queued',
+      stage: 'resuming',
+      claimToken: null,
+      remoteId: 'amr_resume_alive_1',
+      updatedAt: new Date(Date.now() - 1_000),
+    });
+    await finalizeStalledMediaGenerateRow({
+      db: createJobDb(freshResumeRow),
+      eventBus: { publish: async () => { publishedForFresh += 1; return 1; } },
+      jobId: freshResumeRow.id,
+      workspaceId: WID,
+      error: new Error('delayed failed callback from prior attempt'),
+    });
+    assert.equal(freshResumeRow.state, 'queued', 'freshly enqueued resume row must never be killed');
+    assert.equal(publishedForFresh, 0);
+
+    // 3. Genuinely stalled (>60s) save row (`savePending=true, remoteId!=null`) settles to failed WITH savePending=true preserved!
+    const stalledSaveRow = makeRow({
+      state: 'running',
+      stage: 'saving',
+      claimToken: 'dead-claim-token',
+      workerId: 'dead-worker',
+      remoteId: 'amr_paid_completed_1',
+      remoteTerminal: true,
+      savePending: true,
+      updatedAt: new Date(Date.now() - 95_000),
+    });
+    let publishedStalled = 0;
+    await finalizeStalledMediaGenerateRow({
+      db: createJobDb(stalledSaveRow),
+      eventBus: { publish: async () => { publishedStalled += 1; return 1; } },
+      jobId: stalledSaveRow.id,
+      workspaceId: WID,
+      error: new Error('job stalled more than allowable limit'),
+    });
+    assert.equal(stalledSaveRow.state, 'failed');
+    assert.equal(stalledSaveRow.errorCode, 'WORKER_STALLED');
+    assert.equal(stalledSaveRow.savePending, true, 'stalled save row must preserve savePending for retry_save recovery');
+    assert.equal(stalledSaveRow.failureStage, 'saving');
+    assert.equal(stalledSaveRow.remoteTerminal, true);
+    assert.equal(publishedStalled, 1);
+  });
+
+  it('rolls back PG state to failed when resumeWorkspaceMediaJob fails to enqueue in BullMQ so retry succeeds', async () => {
+    const failedRemoteRow = {
+      ...makeRow({
+        state: 'failed',
+        stage: 'failed',
+        failureStage: 'generating',
+        remoteId: 'amr_resume_target_1',
+        remoteTerminal: false,
+        savePending: false,
+        errorCode: 'SERVICE_UNAVAILABLE',
+        errorMessage: 'Upstream media generation timed out; use resume to continue polling',
+        terminalAt: new Date(),
+      }),
+      kind: 'media_generate' as const,
+      requestId: 'req-orig-1',
+    };
+    const db = createJobDb(failedRemoteRow);
+    const auth: AuthContext = {
+      workspaceId: WID,
+      userId: '55555555-5555-4555-8555-555555555555',
+      role: 'editor',
+      scopes: ['media:generate'],
+      authMode: 'dev',
+      authMethod: 'session_cookie',
+      entry: 'api',
+    };
+
+    let shouldFailEnqueue = true;
+    const lifecycleDeps: MediaJobLifecycleDeps = {
+      db,
+      queues: {
+        enqueueMediaGenerate: async () => {
+          if (shouldFailEnqueue) throw new Error('Redis connection reset');
+          return { id: failedRemoteRow.id } as never;
+        },
+      },
+      eventBus: { publish: async () => 1 },
+      assertOAuthProjectAccess: async () => {},
+    };
+
+    await assert.rejects(
+      () => resumeWorkspaceMediaJob(lifecycleDeps, auth, failedRemoteRow.id, 'resume-req-1'),
+      /Redis connection reset/,
+    );
+    assert.equal(failedRemoteRow.state, 'failed', 'failed BullMQ enqueue must roll PG row back to failed');
+    assert.equal(failedRemoteRow.errorCode, 'SERVICE_UNAVAILABLE');
+
+    // Subsequent retry succeeds cleanly instead of hitting permanent 409!
+    shouldFailEnqueue = false;
+    const resumed = await resumeWorkspaceMediaJob(lifecycleDeps, auth, failedRemoteRow.id, 'resume-req-2');
+    assert.equal((resumed.job as { state?: string }).state, 'queued');
+    assert.equal(failedRemoteRow.state, 'queued');
+    assert.equal(failedRemoteRow.stage, 'resuming');
+  });
+
+  it('counts only actively claimed worker threads (claimToken != null) toward Running Cap (12) so 30 sleeping cooperative-polling jobs do not throttle Pro/Max/Ultra plans', async () => {
+    const sleepingRows = Array.from({ length: 30 }, (_, i) =>
+      makeRow({
+        id: `10000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+        state: 'running',
+        stage: 'generating',
+        claimToken: null,
+        workerId: null,
+        remoteId: `amr_sleeping_${i + 1}`,
+      }),
+    );
+    const candidate = makeRow({
+      id: '10000000-0000-4000-8000-000000000031',
+      state: 'queued',
+      stage: 'queued',
+      claimToken: null,
+      remoteId: null,
+    });
+    const allRows = [...sleepingRows, candidate];
+
+    const makeActiveClaimDb = (): Database => {
+      const select = () => {
+        const activeClaimCount = allRows.filter(
+          (r) => r.workspaceId === WID && r.state === 'running' && r.claimToken !== null && r.id !== candidate.id,
+        ).length;
+        const chain = Object.assign(Promise.resolve([{ count: activeClaimCount }]), {
+          from: () => chain,
+          where: () => chain,
+          limit: async () => [{ ...candidate }],
+          for: () => chain,
+        });
+        return chain;
+      };
+      const exec: Record<string, unknown> = {
+        execute: async () => [],
+        select,
+        update: () => ({
+          set: (patch: Record<string, unknown>) => ({
+            where: () => {
+              const apply = () => {
+                Object.assign(candidate, patch);
+                return [{ ...candidate }];
+              };
+              const res = Promise.resolve().then(apply);
+              return Object.assign(res, { returning: () => res });
+            },
+          }),
+        }),
+        transaction: async <T>(fn: (tx: Database) => Promise<T>): Promise<T> => fn(exec as unknown as Database),
+      };
+      return exec as unknown as Database;
+    };
+
+    const outcome = await claimMediaJobWithRunningCap({
+      db: makeActiveClaimDb(),
+      jobId: candidate.id,
+      workspaceId: WID,
+      name: 'generate_media',
+      workerId: 'w-pro-31',
+      claimToken: 'claim-31',
+      runningCap: 12,
+    });
+    assert.equal(outcome.kind, 'claimed', '30 sleeping Phase 3 jobs (claimToken=null) must consume 0 of 12 active worker slots');
+    assert.equal(candidate.state, 'running');
+    assert.equal(candidate.claimToken, 'claim-31');
   });
 });

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lte, or } from 'drizzle-orm';
+import { and, eq, inArray, lte } from 'drizzle-orm';
 import {
   canonicalV2TurnId,
   normalizeClientApp,
@@ -171,20 +171,40 @@ export async function finalizeStalledMediaGenerateRow(params: {
       ? error.message.slice(0, 500)
       : 'Media worker stalled before task completion';
 
-  // Guard against delayed failure callbacks from an old BullMQ delivery overwriting a freshly
-  // claimed `resume` or `retry_save` execution (`claimToken != null` with fresh `updatedAt`).
+  // Only finalize genuinely stale rows (`updatedAt <= staleCutoff`). Never bypass the 60s
+  // freshness guard on `claimToken IS NULL`, because healthy 4s cooperative-poll sleep gaps and
+  // freshly enqueued `resume` / `retry_save` recoveries both hold `claimToken = null` with a
+  // fresh `updatedAt`; preserve `savePending` so paid outputs remain recoverable via `retry_save`.
+  const existingQuery = db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId)));
+  const existingRows =
+    typeof existingQuery?.limit === 'function' ? await existingQuery.limit(1) : await existingQuery;
+  const candidate = Array.isArray(existingRows) ? existingRows[0] : undefined;
+  if (
+    !candidate
+    || !['queued', 'running', 'cancelling'].includes(candidate.state)
+    || !(candidate.updatedAt instanceof Date)
+    || candidate.updatedAt.getTime() > staleCutoff.getTime()
+  ) {
+    return;
+  }
+
+  const preserveSavePending = Boolean(candidate.savePending && candidate.remoteId);
+  const nextRemoteTerminal = preserveSavePending ? Boolean(candidate.remoteTerminal) : false;
   const settledRows = await db
     .update(jobs)
     .set(
       asUpdate(jobs, {
         state: 'failed',
         stage: 'failed',
-        failureStage: 'generate',
-        remoteTerminal: false,
+        failureStage: preserveSavePending ? 'saving' : 'generate',
+        savePending: preserveSavePending,
+        remoteTerminal: nextRemoteTerminal,
         errorCode: 'WORKER_STALLED',
         errorMessage,
-        workerId: null,
-        claimToken: null,
+        ...(preserveSavePending ? {} : { workerId: null, claimToken: null }),
         terminalAt: failNow,
         updatedAt: failNow,
       }),
@@ -194,7 +214,7 @@ export async function finalizeStalledMediaGenerateRow(params: {
         eq(jobs.id, jobId),
         eq(jobs.workspaceId, workspaceId),
         inArray(jobs.state, ['queued', 'running', 'cancelling']),
-        or(isNull(jobs.claimToken), lte(jobs.updatedAt, staleCutoff)),
+        lte(jobs.updatedAt, staleCutoff),
       ),
     )
     .returning();
@@ -212,7 +232,7 @@ export async function finalizeStalledMediaGenerateRow(params: {
       progress: 0,
       errorCode: 'WORKER_STALLED',
       errorMessage,
-      remoteTerminal: false,
+      remoteTerminal: nextRemoteTerminal,
       ts: failNow.getTime(),
     })
     .catch(() => {

@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { V2BillingRoute, V2Caller } from '../../tracking/v2/enums.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
+import type { MediaGenerateJobName } from '../contracts/jobs.ts';
 import type { Database } from '../db/client.ts';
 import { asUpdate } from '../db/helpers.ts';
 import type { AssetModality } from '../db/schema/blobs-assets.ts';
@@ -10,15 +11,16 @@ import { jobs } from '../db/schema/jobs.ts';
 import type { Logger } from '../infra/logger.ts';
 import type { LibraryFileLocation } from '../services/shelf-asset-store.ts';
 import { parseLocation } from './media-location.ts';
+import type { MediaQueueCoordinationStore } from './media-queue-coordination.ts';
 import {
+  claimMediaJobWithRunningCap,
   computeBusyRequeueDelayMs,
   computeConcurrencyRequeueDelayMs,
   defaultMaxBusyQueueWindowMs,
   defaultMaxBusyRequeues,
-  defaultMaxConcurrencyQueueWindowMs,
+  defaultMaxServerBusyBudgetMs,
   type CloudBusyClassification,
-  type MediaQueueCoordinationStore,
-} from './media-queue-coordination.ts';
+} from './media-queue-policy.ts';
 
 export interface UploadedReferenceRecord {
   readonly remoteAssetId: string;
@@ -68,6 +70,7 @@ export interface ParsedGenerationInput {
   busyRequeueCount: number;
   serverBusyBudgetMs: number;
   concurrencyRequeueCount: number;
+  busyWindowStartedAt?: number;
   pollAttempts: number;
   transientPollErrors: number;
   uploadGeneration: number;
@@ -152,7 +155,7 @@ export function parseMediaGenerationInput(raw: Record<string, unknown>): ParsedG
     amrWorkspaceLifecycleState:
       typeof raw.amrWorkspaceLifecycleState === 'string' ? raw.amrWorkspaceLifecycleState : undefined,
     workspaceType:
-      raw.workspaceType === 'team' || raw.workspaceType === 'personal' || raw.workspaceType === 'none'
+      raw.workspaceType === 'personal' || raw.workspaceType === 'team' || raw.workspaceType === 'none'
         ? raw.workspaceType
         : undefined,
     attemptNo:
@@ -199,6 +202,12 @@ export function parseMediaGenerationInput(raw: Record<string, unknown>): ParsedG
       && raw.__concurrencyRequeueCount >= 0
         ? raw.__concurrencyRequeueCount
         : 0,
+    busyWindowStartedAt:
+      typeof raw.__busyWindowStartedAt === 'number'
+      && Number.isFinite(raw.__busyWindowStartedAt)
+      && raw.__busyWindowStartedAt > 0
+        ? raw.__busyWindowStartedAt
+        : undefined,
     pollAttempts:
       typeof raw.__pollAttempts === 'number' && Number.isInteger(raw.__pollAttempts) && raw.__pollAttempts >= 0
         ? raw.__pollAttempts
@@ -233,6 +242,7 @@ export function parseMediaGenerationInput(raw: Record<string, unknown>): ParsedG
 
 export type ClaimMediaJobOutcome =
   | { kind: 'claimed'; row: typeof jobs.$inferSelect }
+  | { kind: 'cap_exceeded'; row: typeof jobs.$inferSelect }
   | { kind: 'skipped' }
   | { kind: 'crashed_pre_submit'; row: typeof jobs.$inferSelect; message: string };
 
@@ -240,40 +250,32 @@ export async function claimOrTakeOverMediaJob(params: {
   db: Database;
   jobId: string;
   workspaceId: string;
+  name: MediaGenerateJobName;
   workerId: string;
   claimToken: string;
-  retrySave: boolean;
+  runningCap: number;
   staleClaimTimeoutMs: number;
   now?: Date;
 }): Promise<ClaimMediaJobOutcome> {
-  const { db, jobId, workspaceId, workerId, claimToken, retrySave, staleClaimTimeoutMs } = params;
+  const { db, jobId, workspaceId, name, workerId, claimToken, runningCap, staleClaimTimeoutMs } = params;
   const now = params.now ?? new Date();
+  const retrySave = name === 'retry_save_generation';
 
-  const claimedRows = await db
-    .update(jobs)
-    .set(
-      asUpdate(jobs, {
-        state: 'running',
-        stage: 'claiming',
-        progress: 5,
-        workerId,
-        claimToken,
-        ...(retrySave ? { failureStage: null, errorCode: null, errorMessage: null, terminalAt: null } : {}),
-        startedAt: now,
-        updatedAt: now,
-      }),
-    )
-    .where(
-      and(
-        eq(jobs.id, jobId),
-        eq(jobs.workspaceId, workspaceId),
-        eq(jobs.state, 'queued'),
-        retrySave ? and(eq(jobs.savePending, true), isNotNull(jobs.remoteId)) : undefined,
-      ),
-    )
-    .returning();
-  if (claimedRows.length > 0) {
-    return { kind: 'claimed', row: claimedRows[0]! };
+  const queuedClaim = await claimMediaJobWithRunningCap({
+    db,
+    jobId,
+    workspaceId,
+    name,
+    workerId,
+    claimToken,
+    runningCap,
+    now,
+  });
+  if (queuedClaim.kind === 'claimed') {
+    return { kind: 'claimed', row: queuedClaim.job };
+  }
+  if (queuedClaim.kind === 'cap_exceeded') {
+    return { kind: 'cap_exceeded', row: queuedClaim.job };
   }
 
   let candidate: typeof jobs.$inferSelect | undefined;
@@ -378,16 +380,17 @@ export async function claimOrTakeOverMediaJob(params: {
 export async function tryCooperativeMediaBusyRequeue(params: {
   busy: CloudBusyClassification;
   fromPacingGate?: boolean;
+  countAsUpstreamBusyRequeue?: boolean;
+  claimedFromRunning: boolean;
   delayJob?: (delayMs: number) => Promise<void>;
   isGenerateMedia: boolean;
   savePending: boolean;
   aborted: boolean;
   spec: ParsedGenerationInput;
-  claimedJob: typeof jobs.$inferSelect;
-  startedRunMs: number;
   maxConcurrencyQueueWindowMs?: number;
   maxBusyRequeues?: number;
   maxBusyQueueWindowMs?: number;
+  videoBusyQueueWindowMs?: number;
   busyBaseDelayMs?: number;
   jitterUnit?: () => number;
   concurrencyCooldownMs: number;
@@ -410,34 +413,49 @@ export async function tryCooperativeMediaBusyRequeue(params: {
   onCancelled: () => void;
   onSettledYield: () => void;
 }): Promise<Record<string, unknown> | null> {
-  const { busy, delayJob, isGenerateMedia, savePending, aborted, spec, claimedJob } = params;
+  const { busy, delayJob, isGenerateMedia, savePending, aborted, spec, claimedFromRunning } = params;
   if (!busy.canRequeue || !delayJob || !isGenerateMedia || savePending || aborted) {
     return null;
   }
 
+  const countAsUpstream = params.countAsUpstreamBusyRequeue ?? true;
   const resolvedQueueReason = busy.queueReason ?? 'server_busy';
   const isPhase1ConcurrencyWait = resolvedQueueReason === 'concurrency_limit';
-  const createdAtMs = claimedJob.createdAt ? claimedJob.createdAt.getTime() : params.startedRunMs;
-  const queuedAtMs = spec.attemptQueuedAtMs ?? createdAtMs;
+  const isWaitWindowYield = isPhase1ConcurrencyWait || !countAsUpstream;
+  const nowMs = Date.now();
+  const busyWindowStartedAt = spec.busyWindowStartedAt ?? nowMs;
+  const elapsedInWaitWindowMs = Math.max(0, nowMs - busyWindowStartedAt);
 
   let delayMs: number;
   let nextBusyRequeueCount = spec.busyRequeueCount;
   let nextServerBusyBudgetMs = spec.serverBusyBudgetMs;
   let nextConcurrencyRequeueCount = spec.concurrencyRequeueCount;
 
-  if (isPhase1ConcurrencyWait) {
-    nextConcurrencyRequeueCount = spec.concurrencyRequeueCount + 1;
-    const maxConcurrencyWindowMs =
-      params.maxConcurrencyQueueWindowMs ?? defaultMaxConcurrencyQueueWindowMs(spec.modality);
-    delayMs = computeConcurrencyRequeueDelayMs({
-      retryAfterMs: busy.retryAfterMs,
-      baseDelayMs: params.busyBaseDelayMs,
-      jitterUnit: params.jitterUnit,
-    });
-    if (maxConcurrencyWindowMs <= 0 || Date.now() - queuedAtMs + delayMs > maxConcurrencyWindowMs) {
+  if (isWaitWindowYield) {
+    if (isPhase1ConcurrencyWait) {
+      nextConcurrencyRequeueCount = spec.concurrencyRequeueCount + 1;
+    }
+    const maxWaitWindowMs =
+      params.maxConcurrencyQueueWindowMs
+      ?? params.maxBusyQueueWindowMs
+      ?? defaultMaxBusyQueueWindowMs(spec.modality, undefined, params.videoBusyQueueWindowMs);
+    delayMs = isPhase1ConcurrencyWait
+      ? computeConcurrencyRequeueDelayMs({
+          retryAfterMs: busy.retryAfterMs,
+          baseDelayMs: params.busyBaseDelayMs,
+          jitterUnit: params.jitterUnit,
+        })
+      : computeBusyRequeueDelayMs({
+          modality: spec.modality,
+          requeueIndex: 1,
+          retryAfterMs: busy.retryAfterMs,
+          baseDelayMs: params.busyBaseDelayMs,
+          jitterUnit: params.jitterUnit,
+        });
+    if (maxWaitWindowMs <= 0 || elapsedInWaitWindowMs + delayMs > maxWaitWindowMs) {
       return null;
     }
-    if (!params.fromPacingGate && params.coordination) {
+    if (isPhase1ConcurrencyWait && !params.fromPacingGate && params.coordination) {
       const cooldownTtl =
         busy.retryAfterMs !== undefined && busy.retryAfterMs > 0
           ? Math.min(busy.retryAfterMs, params.concurrencyCooldownMs)
@@ -455,9 +473,9 @@ export async function tryCooperativeMediaBusyRequeue(params: {
       baseDelayMs: params.busyBaseDelayMs,
       jitterUnit: params.jitterUnit,
     });
-    const maxWindowMs = params.maxBusyQueueWindowMs ?? defaultMaxBusyQueueWindowMs(spec.modality);
+    const maxServerBusyMs = params.maxBusyQueueWindowMs ?? defaultMaxServerBusyBudgetMs(spec.modality);
     nextServerBusyBudgetMs = spec.serverBusyBudgetMs + delayMs;
-    if (maxWindowMs <= 0 || nextServerBusyBudgetMs > maxWindowMs) return null;
+    if (maxServerBusyMs <= 0 || nextServerBusyBudgetMs > maxServerBusyMs) return null;
   }
 
   const nextSubmitKey =
@@ -469,6 +487,7 @@ export async function tryCooperativeMediaBusyRequeue(params: {
     __busyRequeueCount: nextBusyRequeueCount,
     __serverBusyBudgetMs: nextServerBusyBudgetMs,
     __concurrencyRequeueCount: nextConcurrencyRequeueCount,
+    __busyWindowStartedAt: busyWindowStartedAt,
     __busyQueueReason: resolvedQueueReason,
     __busyNextAttemptAt: nextAttemptAt,
     __submitIdempotencyKey: nextSubmitKey,
@@ -500,8 +519,9 @@ export async function tryCooperativeMediaBusyRequeue(params: {
       and(
         eq(jobs.id, params.jobId),
         eq(jobs.workspaceId, params.workspaceId),
-        eq(jobs.claimToken, params.claimToken),
-        eq(jobs.state, 'running'),
+        claimedFromRunning
+          ? and(eq(jobs.claimToken, params.claimToken), eq(jobs.state, 'running'))
+          : eq(jobs.state, 'queued'),
       ),
     )
     .returning({ id: jobs.id });
@@ -524,8 +544,9 @@ export async function tryCooperativeMediaBusyRequeue(params: {
         and(
           eq(jobs.id, params.jobId),
           eq(jobs.workspaceId, params.workspaceId),
-          eq(jobs.claimToken, params.claimToken),
-          eq(jobs.state, 'cancelling'),
+          claimedFromRunning
+            ? and(eq(jobs.claimToken, params.claimToken), eq(jobs.state, 'cancelling'))
+            : eq(jobs.state, 'cancelling'),
         ),
       )
       .returning({ id: jobs.id });
@@ -535,37 +556,43 @@ export async function tryCooperativeMediaBusyRequeue(params: {
       params.onSettledYield();
       return { jobId: params.jobId, state: 'cancelled' };
     }
+    if (!claimedFromRunning) {
+      params.onSettledYield();
+      return { skipped: true, jobId: params.jobId };
+    }
     return null;
   }
 
   try {
     await delayJob(delayMs);
   } catch {
-    try {
-      await params.db
-        .update(jobs)
-        .set(
-          asUpdate(jobs, {
-            state: 'running',
-            stage: 'claiming',
-            workerId: params.workerId,
-            claimToken: params.claimToken,
-            updatedAt: new Date(),
-          }),
-        )
-        .where(
-          and(
-            eq(jobs.id, params.jobId),
-            eq(jobs.workspaceId, params.workspaceId),
-            eq(jobs.state, 'queued'),
-            isNull(jobs.claimToken),
-          ),
-        );
-    } catch (rollbackErr) {
-      params.logger.warn('Failed to reclaim job after BullMQ delay failure', {
-        jobId: params.jobId,
-        error: rollbackErr,
-      });
+    if (claimedFromRunning) {
+      try {
+        await params.db
+          .update(jobs)
+          .set(
+            asUpdate(jobs, {
+              state: 'running',
+              stage: 'claiming',
+              workerId: params.workerId,
+              claimToken: params.claimToken,
+              updatedAt: new Date(),
+            }),
+          )
+          .where(
+            and(
+              eq(jobs.id, params.jobId),
+              eq(jobs.workspaceId, params.workspaceId),
+              eq(jobs.state, 'queued'),
+              isNull(jobs.claimToken),
+            ),
+          );
+      } catch (rollbackErr) {
+        params.logger.warn('Failed to reclaim job after BullMQ delay failure', {
+          jobId: params.jobId,
+          error: rollbackErr,
+        });
+      }
     }
     return null;
   }
@@ -613,8 +640,6 @@ export async function yieldCooperativeMediaPoll(params: {
 }): Promise<Record<string, unknown> | null> {
   if (!params.delayJob) return null;
   const yieldNow = new Date();
-  // Skip rewriting `inputPayload` JSONB on healthy 4s poll ticks (`0 -> 0` transient errors),
-  // keeping PG updates on narrow scalar columns (`progress`, `stage`, `claim_token`, `updated_at`).
   const shouldWritePayload = params.nextTransientErrors !== params.prevTransientErrors;
   const yielded = await params.db
     .update(jobs)

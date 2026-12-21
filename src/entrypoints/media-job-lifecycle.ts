@@ -77,12 +77,14 @@ export async function admitWorkspaceMediaGeneration(params: {
   requestId: string;
   requestHash: string;
   inputPayload: Record<string, unknown>;
+  maxActiveGenerations?: number;
 }): Promise<{
   replayedRow: typeof jobs.$inferSelect | null;
   insertedRow: typeof jobs.$inferSelect | null;
   activeCount: number;
 }> {
   const { db, workspaceId, jobId, projectId, requestId, requestHash, inputPayload } = params;
+  const maxActive = params.maxActiveGenerations ?? MAX_ACTIVE_MEDIA_GENERATIONS;
   const hasRealTx = typeof db.transaction === 'function';
   const runAdmissionTx = hasRealTx
     ? db.transaction.bind(db)
@@ -130,7 +132,7 @@ export async function admitWorkspaceMediaGeneration(params: {
           inArray(jobs.state, [...ACTIVE_MEDIA_JOB_STATES]),
         ),
       );
-    if (activeRows.length >= MAX_ACTIVE_MEDIA_GENERATIONS) {
+    if (activeRows.length >= maxActive) {
       return { replayedRow: null, insertedRow: null, activeCount: activeRows.length };
     }
 
@@ -310,11 +312,41 @@ export async function resumeWorkspaceMediaJob(
     );
   }
 
-  await deps.queues.enqueueMediaGenerate(
-    'resume_generation',
-    { jobId, workspaceId: auth.workspaceId, remoteId: existing.remoteId },
-    { jobId: `${jobId}__resume__${requestId}`, priority: 0 },
-  );
+  try {
+    await deps.queues.enqueueMediaGenerate(
+      'resume_generation',
+      { jobId, workspaceId: auth.workspaceId, remoteId: existing.remoteId },
+      { jobId: `${jobId}__resume__${requestId}`, priority: 0 },
+    );
+  } catch (error) {
+    await deps.db
+      .update(jobs)
+      .set(
+        asUpdate(jobs, {
+          state: 'failed',
+          stage: existing.stage ?? 'failed',
+          failureStage: existing.failureStage ?? 'generating',
+          remoteTerminal: false,
+          savePending: false,
+          errorCode: existing.errorCode,
+          errorMessage: existing.errorMessage,
+          terminalAt: existing.terminalAt ?? sql`now()`,
+          updatedAt: sql`now()`,
+        }),
+      )
+      .where(
+        and(
+          eq(jobs.workspaceId, auth.workspaceId),
+          eq(jobs.id, jobId),
+          eq(jobs.state, 'queued'),
+          eq(jobs.stage, 'resuming'),
+        ),
+      )
+      .catch(() => {
+        // fail-open: best-effort PG rollback when BullMQ resume enqueue fails.
+      });
+    throw error;
+  }
 
   return { job: serializeJob(updated) };
 }

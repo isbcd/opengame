@@ -45,6 +45,7 @@ import {
   type LibraryFileLocation,
   type LibraryFileStore,
 } from '../services/shelf-asset-store.ts';
+import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
 import {
   claimOrTakeOverMediaJob,
   parseMediaGenerationInput,
@@ -60,24 +61,28 @@ import {
   type ProbedMediaInfo,
 } from './media-ingest.ts';
 import {
-  classifyBalanceCircuitTrigger,
-  classifyPreSubmitBusyError,
-  classifyRemoteTerminalBusyError,
   createMediaDownloadSemaphore,
   DEFAULT_BALANCE_CIRCUIT_TTL_MS,
   DEFAULT_CONCURRENCY_COOLDOWN_MS,
+  DEFAULT_CONCURRENCY_PROBE_TTL_MS,
   DEFAULT_COOPERATIVE_POLL_INTERVAL_MS,
   DEFAULT_MEDIA_DOWNLOAD_CONCURRENCY,
   DEFAULT_POLL_INTERVAL_MS,
   DEFAULT_STALE_CLAIM_TIMEOUT_MS,
-  isExpiredCachedReferenceSubmitError,
   isMediaJobCancelledError,
   MediaJobCancelledError,
   resolveCloudMediaPollTimeoutMs,
-  type CloudBusyClassification,
   type MediaDownloadSemaphore,
   type MediaQueueCoordinationStore,
 } from './media-queue-coordination.ts';
+import {
+  classifyBalanceCircuitTrigger,
+  classifyPreSubmitBusyError,
+  classifyRemoteTerminalBusyError,
+  isExpiredCachedReferenceSubmitError,
+  resolveRunningCapPerWorkspace,
+  type CloudBusyClassification,
+} from './media-queue-policy.ts';
 
 export { classifyMediaGenerationFailure } from './media-generate-failure.ts';
 export {
@@ -190,6 +195,8 @@ export interface MediaGenerateDeps {
   readonly balanceCircuitTtlMs?: number;
   readonly maxBusyRequeues?: number;
   readonly maxBusyQueueWindowMs?: number;
+  readonly videoBusyQueueWindowMs?: number;
+  readonly maxRunningPerWorkspace?: number;
   readonly busyBaseDelayMs?: number;
   readonly jitterUnit?: () => number;
 }
@@ -308,9 +315,11 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   const staleClaimTimeoutMs = deps.staleClaimTimeoutMs ?? DEFAULT_STALE_CLAIM_TIMEOUT_MS;
   const concurrencyCooldownMs = deps.concurrencyCooldownMs ?? DEFAULT_CONCURRENCY_COOLDOWN_MS;
   const balanceCircuitTtlMs = deps.balanceCircuitTtlMs ?? DEFAULT_BALANCE_CIRCUIT_TTL_MS;
+  const runningCap = deps.maxRunningPerWorkspace ?? resolveRunningCapPerWorkspace();
 
   let unsubscribeCancel: (() => Promise<void>) | null = null;
   let claimedJob: typeof jobs.$inferSelect | null = null;
+  let claimedFromRunning = false;
   let terminalHandled = false;
   let savePending = retrySave;
   let currentStage: V2GenerationFailureStage = 'upstream';
@@ -433,9 +442,10 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       db: deps.db,
       jobId,
       workspaceId,
+      name,
       workerId: deps.workerId,
       claimToken,
-      retrySave,
+      runningCap,
       staleClaimTimeoutMs,
     });
 
@@ -471,6 +481,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     }
 
     claimedJob = claimOutcome.row;
+    claimedFromRunning = claimOutcome.kind === 'claimed';
     const retrySaveRequestId = retrySave ? readRetrySaveRequestId(claimedJob.resultJson) : null;
 
     unsubscribeCancel = await deps.eventBus.subscribe(cancelChannel(jobId), () => {
@@ -519,7 +530,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     };
 
     const balanceActorId = spec.accountId ?? spec.appUserId ?? spec.externalUserId ?? 'anon';
-    if (claimedJob.state === 'cancelling') {
+    if (claimedFromRunning && claimedJob.state === 'cancelling') {
       const cancelNow = new Date();
       await deps.db
         .update(jobs)
@@ -562,20 +573,24 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         : {};
     let uploadedInputsSnapshot: GatewayUploadedInput[] = [...spec.cachedUploadedInputs];
 
-    const tryCooperativeBusyRequeue = (busy: CloudBusyClassification, options?: { fromPacingGate?: boolean }) =>
+    const tryCooperativeBusyRequeue = (
+      busy: CloudBusyClassification,
+      options?: { fromPacingGate?: boolean; countAsUpstreamBusyRequeue?: boolean },
+    ) =>
       tryCooperativeMediaBusyRequeue({
         busy,
         fromPacingGate: options?.fromPacingGate,
+        countAsUpstreamBusyRequeue: options?.countAsUpstreamBusyRequeue,
+        claimedFromRunning,
         delayJob: deps.delayJob,
         isGenerateMedia: name === 'generate_media',
         savePending,
         aborted: abortController.signal.aborted,
         spec,
-        claimedJob: claimedJob!,
-        startedRunMs,
         maxConcurrencyQueueWindowMs: deps.maxConcurrencyQueueWindowMs,
         maxBusyRequeues: deps.maxBusyRequeues,
         maxBusyQueueWindowMs: deps.maxBusyQueueWindowMs,
+        videoBusyQueueWindowMs: deps.videoBusyQueueWindowMs,
         busyBaseDelayMs: deps.busyBaseDelayMs,
         jitterUnit: deps.jitterUnit,
         concurrencyCooldownMs,
@@ -595,6 +610,19 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           terminalHandled = true;
         },
       });
+
+    if (claimOutcome.kind === 'cap_exceeded') {
+      const requeued = await tryCooperativeBusyRequeue(
+        { canRequeue: true, kind: 'pre_submit_busy', queueReason: 'server_busy' },
+        { countAsUpstreamBusyRequeue: false },
+      );
+      if (requeued) return requeued;
+      throw new GatewayError(
+        'server_busy',
+        `Workspace active worker running media cap (${runningCap}) wait window exceeded`,
+        { status: 429, retryable: false },
+      );
+    }
 
     let remoteId: string | null =
       claimedJob.remoteId
@@ -642,7 +670,12 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           const acquired = await deps.coordination.tryAcquireConcurrencyProbe(workspaceId, spec.modality);
           if (!acquired) {
             const paced = await tryCooperativeBusyRequeue(
-              { canRequeue: true, kind: 'pre_submit_busy', queueReason: 'concurrency_limit', retryAfterMs: 2_500 },
+              {
+                canRequeue: true,
+                kind: 'pre_submit_busy',
+                queueReason: 'concurrency_limit',
+                retryAfterMs: DEFAULT_CONCURRENCY_PROBE_TTL_MS,
+              },
               { fromPacingGate: true },
             );
             if (paced) return paced;
@@ -1093,19 +1126,12 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         const probed = await probeFn(localPath, spec.modality);
         const normalized = await normalizeSdrPngFileIfApplicable(localPath, probed.mimeType, written.sha256);
         const sha256 = normalized.sha256;
-
-        const thumbBuf = await thumbFn(localPath, probed, { width: 320 }).catch(() => {
-          // fail-open: thumbnail failure does not abort primary media save.
-          return null;
-        });
+        const thumbBuf = await thumbFn(localPath, probed, { width: 320 }).catch(() => /* fail-open: optional thumbnail */ null);
         if (thumbBuf && thumbBuf.byteLength > 0) {
           await writeGeneratedThumbnail(deps.storage, thumbnailKey(workspaceId, sha256, 'w320'), thumbBuf, 'image/jpeg');
         }
         if (probed.modality === 'image' && probed.mimeType.toLowerCase() !== 'image/svg+xml') {
-          const galleryThumbBuf = await thumbFn(localPath, probed, { width: 640, format: 'webp' }).catch(() => {
-            // fail-open: gallery WebP thumbnail is optional.
-            return null;
-          });
+          const galleryThumbBuf = await thumbFn(localPath, probed, { width: 640, format: 'webp' }).catch(() => /* fail-open: optional thumbnail */ null);
           if (galleryThumbBuf && galleryThumbBuf.byteLength > 0) {
             await writeGeneratedThumbnail(
               deps.storage,
@@ -1115,7 +1141,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             );
           }
         }
-
         downloadedFiles.push({ localPath, sha256, sizeBytes: normalized.sizeBytes, probed });
       }
 
@@ -1123,36 +1148,23 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       currentStage = 'save';
       await publishProgress('running', 'saving', 92);
 
+      // Files go to the workspace's Shelf library project (with shard rollover, OPEND-7848) before the PG transaction.
       const library = requireLibrary(deps);
       resolvedLibrary = library;
       for (const [index, item] of downloadedFiles.entries()) {
-        const filename = `media.${item.probed.extension}`;
-        if (typeof library.putFile === 'function') {
-          locations.push(
-            await library.putFile({
-              workspaceId,
-              assetId: placements[index].assetId,
-              versionId: placements[index].versionId,
-              filename,
-              filePath: item.localPath,
-              sha256: item.sha256,
-              sizeBytes: item.sizeBytes,
-              contentType: item.probed.mimeType,
-            }),
-          );
-        } else {
-          const bytes = await readFile(item.localPath);
-          locations.push(
-            await library.put({
-              workspaceId,
-              assetId: placements[index].assetId,
-              versionId: placements[index].versionId,
-              filename,
-              body: bytes,
-              contentType: item.probed.mimeType,
-            }),
-          );
-        }
+        locations.push(
+          await commitLocalFileToLibrary({
+            library,
+            workspaceId,
+            assetId: placements[index].assetId,
+            versionId: placements[index].versionId,
+            filename: `media.${item.probed.extension}`,
+            filePath: item.localPath,
+            sha256: item.sha256,
+            sizeBytes: item.sizeBytes,
+            contentType: item.probed.mimeType,
+          }),
+        );
         preparedOutputs.push({ sha256: item.sha256, sizeBytes: item.sizeBytes, probed: item.probed });
       }
     });
@@ -1325,7 +1337,13 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
                 updatedAt: now,
               }),
             )
-            .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.claimToken, claimToken)));
+            .where(
+              and(
+                eq(jobs.id, jobId),
+                eq(jobs.workspaceId, workspaceId),
+                claimedFromRunning ? eq(jobs.claimToken, claimToken) : eq(jobs.state, 'queued'),
+              ),
+            );
         } catch {
           // fail-open: best-effort terminal persistence during cancellation.
         }
@@ -1359,8 +1377,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
               and(
                 eq(jobs.id, jobId),
                 eq(jobs.workspaceId, workspaceId),
-                eq(jobs.claimToken, claimToken),
-                eq(jobs.state, 'running'),
+                claimedFromRunning
+                  ? and(eq(jobs.claimToken, claimToken), eq(jobs.state, 'running'))
+                  : eq(jobs.state, 'queued'),
               ),
             )
             .returning();
@@ -1384,8 +1403,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
                 and(
                   eq(jobs.id, jobId),
                   eq(jobs.workspaceId, workspaceId),
-                  eq(jobs.claimToken, claimToken),
-                  eq(jobs.state, 'cancelling'),
+                  claimedFromRunning
+                    ? and(eq(jobs.claimToken, claimToken), eq(jobs.state, 'cancelling'))
+                    : eq(jobs.state, 'cancelling'),
                 ),
               )
               .returning();

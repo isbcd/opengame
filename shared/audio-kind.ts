@@ -38,6 +38,8 @@ export function classifyAudioKind(modelId?: string, mode?: string, source?: stri
   if (mode === 'text-to-speech') return 'speech';
   const combined = label ? `${modelId} ${label}` : modelId;
   if (isSfxModelText(combined)) return 'sfx';
+  // Music semantics win over broad voice/speech tokens when the catalog is unavailable.
+  if (/music|song|melody|bgm|beat/i.test(combined)) return 'music';
   if (/tts|speech|kokoro|voice|elevenlabs-v3/i.test(modelId)) return 'speech';
   return 'music';
 }

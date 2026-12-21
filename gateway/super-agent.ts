@@ -208,6 +208,7 @@ import {
 } from '../shared/super-agent.ts';
 import { resolveProviderSetupEntry, type ProviderSetupEntry } from '../shared/workspace-url.ts';
 import { getWorkflow, readWorkflowResource, workflowNames, workflowResources, workflowSections } from '../shared/workflow.ts';
+import { stripWorkflowSummaryFence, stripWorkflowSummaryForDisplay } from '../shared/workflow-summary.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { accountMediaState } from './account-media.ts';
 import { adoptAgentProcess, agentInvocation, claudeCliInvocation, normalizeAgentModels, withCallerSurfaceEnv } from './agent-discovery.ts';
@@ -294,7 +295,7 @@ import { chatProjectStoreFor } from './chat-project-bindings.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { motionProjectLookupFor } from './cloud/motion-projects.ts';
-import { createCloudWorkflowRunLookup, indexAndWriteBackPilotTurnOutputs, snapshotWorkflowOutputsBeforeTurn, validateWorkflowAttachments } from './cloud/scenario-runs.ts';
+import { cloudScenarioDesignStudioEnabled, createCloudWorkflowRunLookup, indexAndWriteBackPilotTurnOutputs, snapshotWorkflowOutputsBeforeTurn, validateWorkflowAttachments } from './cloud/scenario-runs.ts';
 import { diskAttachmentStore, type AttachmentLocation, type AttachmentStore } from './super-agent-attachments.ts';
 import { preparePilotAttachments, withMotionTitles, type CatalogKind, type PilotAttachmentSources } from './cloud/pilot/attachments.ts';
 import { designCatalog } from '../shared/design-catalog.ts';
@@ -3791,25 +3792,21 @@ export class SuperAgentConversations {
   }
 
   private prepareLiveDisplaySnapshot(snapshot: SuperAgentChat, isLiveTurn: boolean): SuperAgentChat {
-    if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) {
-      return snapshot;
-    }
+    if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) return snapshot;
     let mutated = false;
     const messages = snapshot.messages.map(msg => {
       if (msg.role !== 'assistant' || !msg.text) return msg;
       let sanitized = this.sanitizeAssistantTextForChat(snapshot, msg.text);
       let streamingCard = false;
-      if (isLiveTurn || msg.status === 'streaming') {
+      const streaming = isLiveTurn || msg.status === 'streaming';
+      if (streaming) {
         streamingCard = !msg.choiceCard && hasStreamingChoiceCardFence(sanitized);
         sanitized = stripStreamingChoiceCardFence(sanitized);
       }
+      sanitized = stripWorkflowSummaryForDisplay(sanitized, streaming);
       if (sanitized === msg.text && !streamingCard) return msg;
       mutated = true;
-      return {
-        ...msg,
-        text: sanitized,
-        ...(streamingCard ? { choiceCardStreaming: true } : {}),
-      };
+      return { ...msg, text: sanitized, ...(streamingCard ? { choiceCardStreaming: true } : {}) };
     });
     return mutated ? { ...snapshot, messages } : snapshot;
   }
@@ -6013,7 +6010,7 @@ export class SuperAgentConversations {
       let motionTitles: ReadonlyMap<string, string> | undefined;
       if (deploymentMode() === 'cloud') {
         // Check the attachments before anything runs: one the cloud Agent cannot get fails the send (OPEND-6095).
-        const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources(id));
+        const preparedAttachments = await preparePilotAttachments(input.attachments, this.pilotAttachmentSources(id), { contextTags: sanitizedContextTags });
         // The cloud runs every turn on Pilot with a model from the cloud model list (OPEND-5964).
         startingPilot?.abort.signal.throwIfAborted();
         pilotGrant = await pilotAccess?.open();
@@ -8403,6 +8400,9 @@ export class SuperAgentConversations {
         : {}),
       ...(motionProjectLookupFor(this.store.directory) ? { motionProject: motionProjectLookupFor(this.store.directory)! } : {}),
       ...(createCloudWorkflowRunLookup(this.store.directory) ? { workflowRun: createCloudWorkflowRunLookup(this.store.directory)! } : {}),
+      ...(cloudScenarioDesignStudioEnabled(this.store.directory) !== undefined
+        ? { designStudioEnabled: cloudScenarioDesignStudioEnabled(this.store.directory) }
+        : {}),
       copyToGame: async (projectId, files) => {
         const shelf = this.shelfAttachmentStore();
         if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);
@@ -13224,7 +13224,7 @@ export class SuperAgentConversations {
           allowConceptArt: false,
           fallbackId: `choice:${msg.id}`,
         });
-        msg.text = extracted.text;
+        msg.text = stripWorkflowSummaryFence(extracted.text);
         if (extracted.choiceCard && !attachedChoiceCard) {
           msg.choiceCard = extracted.choiceCard;
           attachedChoiceCard = true;
