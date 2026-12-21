@@ -68,6 +68,10 @@ it('does not sync after a manual sign-out', async () => {
   expect(odSilentSignInFrame.run).not.toHaveBeenCalled();
 });
 
+function simulateBrowserFocus(target: EventTarget) {
+  target.dispatchEvent(new FocusEvent('focus'));
+}
+
 it('ODSM-157 ignores a late silent frame failure after explicit logout and stays signed out on reload', async () => {
   const base = document.createElement('meta');
   base.name = 'od-public-base';
@@ -97,7 +101,7 @@ it('ODSM-157 ignores a late silent frame failure after explicit logout and stays
     expect(isOdSilentSignInPending()).toBe(false);
     expect(navigate).not.toHaveBeenCalled();
 
-    window.dispatchEvent(new Event('focus'));
+    simulateBrowserFocus(window);
     hooks.request.mockRejectedValueOnce(unauthorized());
     expect((await readHostedAccountSummary(false, true)).state).toBe('signed-out');
 

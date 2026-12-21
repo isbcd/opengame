@@ -11,7 +11,9 @@ import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { AUTH_PENDING_DRAFT_KEY, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
+import { apiUrl } from '../../../shared/api-paths';
 import { collectDraftCarry, decodeDraftCarry, draftCarryFragment } from '../../../shared/draft-carry';
+import { safeSessionStorage } from '../utils/safeStorage';
 import { applyDraftCarry } from '../utils/draftCarry';
 import { legacyDraftHandoff } from '../../tests/legacyDraftTestHarness';
 import { MotionApp } from './MotionApp';
@@ -344,7 +346,7 @@ it('ODSM-064 never runs an executable legacy draft on interruption, re-entry or 
   expect(JSON.parse(encodedDraft!)).toMatchObject({ ...draft, autoResume: true });
   const fragment = draftCarryFragment(carry);
   // The old host and Studio do not share session storage.
-  sessionStorage.removeItem(AUTH_PENDING_DRAFT_KEY);
+  safeSessionStorage()!.removeItem(AUTH_PENDING_DRAFT_KEY);
   const handoff = await legacyDraftHandoff('/studio' + entry);
   const api = stubSignedInApi({ failures: 0 });
   const signedInFetch = globalThis.fetch;
@@ -368,8 +370,8 @@ it('ODSM-064 never runs an executable legacy draft on interruption, re-entry or 
     expect(applyDraftCarry().status).toBe(target.includes('#og_carry=') ? 'disabled' : 'absent');
     await mountApp();
     if (signedIn) {
-      await settle(() => reads.has('/motion-api/project/status'), 2_000);
-      expect(reads.has('/motion-api/project/status')).toBe(true);
+      await settle(() => reads.has(apiUrl('project/status')), 2_000);
+      expect(reads.has(apiUrl('project/status'))).toBe(true);
     }
     act(() => root.unmount());
     host.remove();
@@ -397,7 +399,7 @@ it('ODSM-064 never runs an executable legacy draft on interruption, re-entry or 
     // Positive control: this same intent, armed locally, must start one task and one project.
     saveAuthPendingDraft(draft);
     await visit('/studio' + entry);
-    expect(writes).toEqual(['/motion-api/sessions', '/motion-api/sessions/' + draft.idempotencyKey + '/artifacts']);
+    expect(writes).toEqual([apiUrl('sessions'), apiUrl(`sessions/${draft.idempotencyKey}/artifacts`)]);
     expect(api.createdProjects()).toEqual([CREATED]);
   } finally {
     handoff.cleanup();
