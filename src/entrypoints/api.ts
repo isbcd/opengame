@@ -121,6 +121,7 @@ import { buildCapabilityParameters, checkCapabilityGenerateInput, findCapability
 import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-archive.ts';
 import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
 import { loadCaptionSourceOperations } from '../../shared/transcript-captions.ts';
+import { isMediaBalanceCircuitOpen } from '../services/media-balance-circuit.ts';
 import { VERSION } from '../../shared/version.ts';
 import { createStarsHandler, redisStarsCache } from '../services/github-stars.ts';
 import type { StarsCache } from '../../shared/github-stars.ts';
@@ -1135,6 +1136,11 @@ function createCloudMediaJobsPort(deps: {
       });
     }
     const actorUserId = auth.appUserId ?? auth.userId;
+    if (isMediaBalanceCircuitOpen(auth.workspaceId)) {
+      throw new CloudError('FORBIDDEN', 'Insufficient balance recently exhausted. Stop retrying and top up before submitting another generation.', {
+        status: 402, applied: false, details: { retryable: false, reason: 'insufficient_balance', topupLink: new URL('/pricing', deps.consoleUrl).href },
+      });
+    }
     const requestedMode =
       input.mode === 'text-to-image' || input.mode === 'text-to-video' || input.mode === 'text-to-audio' || input.mode === 'text-to-speech'
         ? input.mode
@@ -1412,7 +1418,8 @@ function createCloudMediaJobsPort(deps: {
       if (isProfileDependentUnmatchedImage) {
         assertOpenDesignMediaRequestParameters(modelForValidation, parameters, prompt);
       } else {
-        const normalizedParameters = completeImageOutputProfile(modelForValidation, normalizeImagePixelSize(modelForValidation, parameters));
+        const normalizedParameters = completeImageOutputProfile(modelForValidation, normalizeImagePixelSize(modelForValidation, parameters, hasInputRefs), hasInputRefs);
+        parameters = normalizedParameters;
         const resolvedParams = resolveGenerationParameters(modelForValidation, normalizedParameters, resolvedRefs);
         validateGenerationOptions(modelForValidation, resolvedParams, hasInputRefs);
         assertOpenDesignMediaRequestParameters(modelForValidation, resolvedParams, prompt);

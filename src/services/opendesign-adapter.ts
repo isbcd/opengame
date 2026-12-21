@@ -739,7 +739,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     try {
       resolved = resolveGenerationParameters(
         modelForValidation,
-        completeImageOutputProfile(modelForValidation, normalizeImagePixelSize(modelForValidation, input.parameters)),
+        completeImageOutputProfile(modelForValidation, normalizeImagePixelSize(modelForValidation, input.parameters, input.inputs.length > 0), input.inputs.length > 0),
         input.inputs,
       );
       validateGenerationOptions(modelForValidation, resolved, hasInputs);

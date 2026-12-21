@@ -101,44 +101,68 @@ export function modelDefaults(model: Model): Record<string, unknown> {
 }
 
 /** Convert common MCP pixel sizes to the catalog's image profile shape. */
-export function normalizeImagePixelSize(model: Model, parameters: Record<string, unknown>): Record<string, unknown> {
+export function normalizeImagePixelSize(model: Model, parameters: Record<string, unknown>, hasInputs = false): Record<string, unknown> {
   if (model.modality !== 'image' || typeof parameters.size !== 'string') return parameters;
   const match = /^\s*(\d+)\s*[x×]\s*(\d+)\s*$/i.exec(parameters.size);
   if (!match || parameters.aspect_ratio !== undefined || parameters.resolution !== undefined) return parameters;
   const width = Number(match[1]);
   const height = Number(match[2]);
+  if (width <= 0 || height <= 0) return parameters;
   const gcd = (a: number, b: number): number => b ? gcd(b, a % b) : a;
   const divisor = gcd(width, height);
   const ratio = `${width / divisor}:${height / divisor}`;
   const profiles = model.nativeOptions?.profiles;
-  const generations = profiles && typeof profiles === 'object' && 'generations' in profiles
-    ? (profiles as { generations?: unknown }).generations : undefined;
-  const entries = generations && typeof generations === 'object' && 'profiles' in generations
-    ? (generations as { profiles?: unknown }).profiles : undefined;
+  const envelope = profiles && typeof profiles === 'object' && (hasInputs ? 'edits' in profiles : 'generations' in profiles)
+    ? (profiles as Record<string, unknown>)[hasInputs ? 'edits' : 'generations'] : undefined;
+  const entries = envelope && typeof envelope === 'object' && 'profiles' in envelope
+    ? (envelope as { profiles?: unknown }).profiles : undefined;
+  const aliases = envelope && typeof envelope === 'object' && 'legacyAliases' in envelope
+    ? (envelope as { legacyAliases?: unknown }).legacyAliases : undefined;
+  const alias = aliases && typeof aliases === 'object' ? (aliases as Record<string, unknown>)[parameters.size] : undefined;
+  if (alias && typeof alias === 'object') {
+    const aliased = alias as { aspect_ratio?: unknown; resolution?: unknown };
+    if (typeof aliased.aspect_ratio === 'string' && typeof aliased.resolution === 'string') {
+      const { size: _size, ...rest } = parameters;
+      return { ...rest, aspect_ratio: aliased.aspect_ratio, resolution: aliased.resolution };
+    }
+  }
   const profile = Array.isArray(entries)
     ? entries.find((entry): entry is { aspect_ratio?: unknown; resolution?: unknown } =>
       Boolean(entry && typeof entry === 'object' && (entry as { aspect_ratio?: unknown }).aspect_ratio === ratio))
     : undefined;
-  const resolution = typeof profile?.resolution === 'string' ? profile.resolution
+  const estimated = Math.max(width, height) >= 3000 ? '4K' : Math.max(width, height) >= 1800 ? '2K' : '1K';
+  const legal = Array.isArray(entries) ? entries.find((entry): entry is { aspect_ratio?: unknown; resolution?: unknown } =>
+    Boolean(entry && typeof entry === 'object' && (entry as { aspect_ratio?: unknown }).aspect_ratio === ratio &&
+      (entry as { resolution?: unknown }).resolution === estimated)) : undefined;
+  const resolution = typeof legal?.resolution === 'string' ? legal.resolution : typeof profile?.resolution === 'string' ? profile.resolution
     : typeof model.defaults?.resolution === 'string' ? model.defaults.resolution : '1K';
-  return { ...parameters, aspect_ratio: ratio, resolution, size: undefined };
+  if (!profile && !legal) return parameters;
+  const { size: _size, ...rest } = parameters;
+  return { ...rest, aspect_ratio: ratio, resolution };
 }
 
 /** Complete a legacy half-pair from the live model defaults before wire validation. */
-export function completeImageOutputProfile(model: Model, parameters: Record<string, unknown>): Record<string, unknown> {
+export function completeImageOutputProfile(model: Model, parameters: Record<string, unknown>, hasInputs = false): Record<string, unknown> {
   if (model.modality !== 'image' || parameters.output !== undefined) return parameters;
   const hasRatio = typeof parameters.aspect_ratio === 'string' && parameters.aspect_ratio.trim().length > 0;
   const hasResolution = typeof parameters.resolution === 'string' && parameters.resolution.trim().length > 0;
   if (hasRatio === hasResolution) return parameters;
   const profiles = model.nativeOptions?.profiles;
-  const generations = profiles && typeof profiles === 'object' && 'generations' in profiles
-    ? (profiles as { generations?: unknown }).generations : undefined;
-  const entries = generations && typeof generations === 'object' && 'profiles' in generations
-    ? (generations as { profiles?: unknown }).profiles : undefined;
-  const first = Array.isArray(entries) ? entries[0] as { aspect_ratio?: unknown; resolution?: unknown } : undefined;
+  const envelope = profiles && typeof profiles === 'object' && (hasInputs ? 'edits' in profiles : 'generations' in profiles)
+    ? (profiles as Record<string, unknown>)[hasInputs ? 'edits' : 'generations'] : undefined;
+  const entries = envelope && typeof envelope === 'object' && 'profiles' in envelope
+    ? (envelope as { profiles?: unknown }).profiles : undefined;
+  const defaultProfile = envelope && typeof envelope === 'object' && 'default' in envelope
+    ? (envelope as { default?: unknown }).default : undefined;
+  const first = defaultProfile && typeof defaultProfile === 'object' ? defaultProfile as { aspect_ratio?: unknown; resolution?: unknown }
+    : Array.isArray(entries) && entries.length === 1 ? entries[0] as { aspect_ratio?: unknown; resolution?: unknown } : undefined;
   const fallbackRatio = typeof first?.aspect_ratio === 'string' ? first.aspect_ratio : '1:1';
   const fallbackResolution = typeof first?.resolution === 'string' ? first.resolution
     : typeof model.defaults?.resolution === 'string' ? model.defaults.resolution : '1K';
+  const legal = Array.isArray(entries) && entries.some((entry) => entry && typeof entry === 'object' &&
+    (entry as { aspect_ratio?: unknown }).aspect_ratio === (hasRatio ? parameters.aspect_ratio : fallbackRatio) &&
+    (entry as { resolution?: unknown }).resolution === (hasResolution ? parameters.resolution : fallbackResolution));
+  if (!legal) return parameters;
   return {
     ...parameters,
     aspect_ratio: hasRatio ? parameters.aspect_ratio : fallbackRatio,
