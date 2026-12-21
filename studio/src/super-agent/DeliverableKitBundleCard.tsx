@@ -1,10 +1,12 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
+import type { V2WorkType } from '../../../tracking/v2/enums';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { handleAdsMonetizationError } from '../scenario/adsMonetization';
-import { reportAdsClick } from '../scenario/adsTracking';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
+import { trackV2ElementClicked } from '../motion/trackingV2';
 import {
   ArtifactDeliverableCard,
   artifactDeliverableMeta,
@@ -20,6 +22,28 @@ function isZipBundleArtifact(artifact: SuperAgentArtifact): boolean {
   if (artifact.kind !== 'workspace-file' || !artifact.downloadUrl) return false;
   const lower = (artifact.filePath ?? artifact.title).toLowerCase();
   return lower.endsWith('.zip');
+}
+
+function isScenarioBundleUrl(url: string): boolean {
+  return /\/scenarios\/bundles\//.test(url);
+}
+
+function resolveArtifactWorkType(artifact: SuperAgentArtifact | undefined): V2WorkType {
+  switch (artifact?.kind) {
+    case 'design-project':
+    case 'asset-image':
+      return 'design';
+    case 'web':
+      return 'website';
+    case 'motion-project':
+    case 'motion-export':
+    case 'asset-video':
+      return 'motion';
+    case 'game-project':
+      return 'game';
+    default:
+      return 'other';
+  }
 }
 
 /**
@@ -109,7 +133,17 @@ function DeliverableKitBundleCard({
 
   const handleDownloadZip = useCallback(async () => {
     if (!zipArtifact?.downloadUrl || downloadingZip) return;
-    reportAdsClick('ads_workbench', 'download_package', { filterValue: 'kit_zip' });
+    const primaryWorkId = sanitizeV2EntityId(primaryProject?.projectId);
+    trackV2ElementClicked(
+      {
+        page: 'chat',
+        area: 'chat_action_card',
+        element: 'download_package',
+        option_value: 'kit_zip',
+        ...(primaryWorkId ? { work_id: primaryWorkId } : {}),
+      },
+      { studio: 'super_agent', workType: resolveArtifactWorkType(primaryProject) },
+    );
     setDownloadingZip(true);
     try {
       const fallback = zipArtifact.title.toLowerCase().endsWith('.zip')
@@ -118,16 +152,30 @@ function DeliverableKitBundleCard({
       const filename = await triggerFetchDownload(zipArtifact.downloadUrl, fallback);
       onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
     } catch (error) {
-      if (!handleAdsMonetizationError(error, { modality: 'all' })) {
+      const gateContext = isScenarioBundleUrl(zipArtifact.downloadUrl)
+        ? { pageName: 'creative_studio' as const, studioId: 'ads', modality: 'all' as const }
+        : { pageName: 'creative_studio' as const, modality: 'all' as const };
+      if (!handleMonetizationGateError(error, gateContext)) {
         onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
       }
     } finally {
       setDownloadingZip(false);
     }
-  }, [downloadingZip, kitTitle, onNotify, t, zipArtifact]);
+  }, [downloadingZip, kitTitle, onNotify, primaryProject, t, zipArtifact]);
 
   const handleOpenEditor = useCallback((artifact: SuperAgentArtifact) => {
-    reportAdsClick('ads_workbench', 'open_editor', { filterValue: artifact.kind });
+    const workId = sanitizeV2EntityId(artifact.projectId);
+    const optionValue = sanitizeSnakeEnum(artifact.kind);
+    trackV2ElementClicked(
+      {
+        page: 'chat',
+        area: 'chat_action_card',
+        element: 'open_in_editor',
+        ...(optionValue ? { option_value: optionValue } : {}),
+        ...(workId ? { work_id: workId } : {}),
+      },
+      { studio: 'super_agent', workType: resolveArtifactWorkType(artifact) },
+    );
     if (!artifact.projectId) {
       onOpenArtifactId(artifact.id);
       return;
@@ -206,7 +254,19 @@ function DeliverableKitBundleCard({
                   className="om-sa-kit-bundle-thumb"
                   aria-label={entry.artifact.title}
                   onClick={() => {
-                    reportAdsClick('ads_workbench', 'open_asset', { filterValue: entry.artifact.kind, position: index });
+                    const workId = sanitizeV2EntityId(entry.artifact.projectId);
+                    const optionValue = sanitizeSnakeEnum(entry.artifact.kind);
+                    trackV2ElementClicked(
+                      {
+                        page: 'chat',
+                        area: 'chat_action_card',
+                        element: 'open_detail',
+                        position: index + 1,
+                        ...(optionValue ? { option_value: optionValue } : {}),
+                        ...(workId ? { work_id: workId } : {}),
+                      },
+                      { studio: 'super_agent', workType: resolveArtifactWorkType(entry.artifact) },
+                    );
                     onOpenArtifactId(entry.artifact.id);
                   }}
                 >
@@ -250,7 +310,19 @@ function DeliverableKitBundleCard({
                   variant="plain"
                   className="om-sa-kit-bundle-row-main"
                   onClick={() => {
-                    reportAdsClick('ads_workbench', 'open_asset', { filterValue: artifact.kind, position: index });
+                    const workId = sanitizeV2EntityId(artifact.projectId);
+                    const optionValue = sanitizeSnakeEnum(artifact.kind);
+                    trackV2ElementClicked(
+                      {
+                        page: 'chat',
+                        area: 'chat_action_card',
+                        element: 'open_detail',
+                        position: index + 1,
+                        ...(optionValue ? { option_value: optionValue } : {}),
+                        ...(workId ? { work_id: workId } : {}),
+                      },
+                      { studio: 'super_agent', workType: resolveArtifactWorkType(artifact) },
+                    );
                     onOpenArtifactId(artifact.id);
                   }}
                 >

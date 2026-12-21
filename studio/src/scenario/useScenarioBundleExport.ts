@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { scenarioDeliveryIssues } from '../../../shared/scenario-delivery';
 import type { ScenarioBundleReceipt, ScenarioCommand, ScenarioRun } from '../../../shared/scenario-runs';
 import type { ScenarioDefinition } from '../../../shared/scenarios';
@@ -44,6 +44,15 @@ export function useScenarioBundleExport({
   const [exportingBundle, setExportingBundle] = useState(false);
   const [exportReport, setExportReport] = useState<{ runId: string; bundle: ScenarioBundleReceipt } | null>(null);
   const [exportState, setExportState] = useState<ScenarioBundleExportState>(IDLE_EXPORT_STATE);
+  const retryExportRef = useRef<
+    ((options?: {
+      poolItemIds?: string[];
+      stepIds?: string[];
+      activeOnly?: boolean;
+      includeStandaloneHtml?: boolean;
+      includeMotionSource?: boolean;
+    }) => Promise<ScenarioBundleReceipt | null>) | null
+  >(null);
 
   const triggerBrowserDownload = useCallback((href: string, filename: string) => {
     const link = document.createElement('a');
@@ -54,16 +63,21 @@ export function useScenarioBundleExport({
     link.remove();
   }, []);
 
-  const handleExportBundle = useCallback(
-    async (options?: {
-      poolItemIds?: string[];
-      stepIds?: string[];
-      activeOnly?: boolean;
-      includeStandaloneHtml?: boolean;
-      includeMotionSource?: boolean;
-    }): Promise<ScenarioBundleReceipt | null> => {
+  const runExportBundle = useCallback(
+    async (
+      options: {
+        poolItemIds?: string[];
+        stepIds?: string[];
+        activeOnly?: boolean;
+        includeStandaloneHtml?: boolean;
+        includeMotionSource?: boolean;
+      } | undefined,
+      isRetry: boolean,
+    ): Promise<ScenarioBundleReceipt | null> => {
       if (exportingBundle || !run) return null;
-      reportAdsClick('ads_workbench', 'download_package', { sceneId: scenario.id, filterValue: 'zip' });
+      if (!isRetry) {
+        reportAdsClick('ads_workbench', 'download_package', { sceneId: scenario.id, filterValue: 'zip' });
+      }
       setExportingBundle(true);
       setExportState({
         status: 'packing',
@@ -143,7 +157,7 @@ export function useScenarioBundleExport({
           error: message,
         });
         if (!isScenarioConflictError(err)) {
-          if (!handleAdsMonetizationError(err, { sceneId: scenario.id, modality: 'all', onRetry: () => handleExportBundle(options) })) {
+          if (!handleAdsMonetizationError(err, { sceneId: scenario.id, modality: 'all', onRetry: () => retryExportRef.current?.(options) })) {
             toast.showToast(message, 'error', 'feedback');
           }
         }
@@ -153,6 +167,18 @@ export function useScenarioBundleExport({
       }
     },
     [exportingBundle, locale, mutate, run, scenario, t, toast, triggerBrowserDownload],
+  );
+  retryExportRef.current = options => runExportBundle(options, true);
+
+  const handleExportBundle = useCallback(
+    (options?: {
+      poolItemIds?: string[];
+      stepIds?: string[];
+      activeOnly?: boolean;
+      includeStandaloneHtml?: boolean;
+      includeMotionSource?: boolean;
+    }) => runExportBundle(options, false),
+    [runExportBundle],
   );
 
   const handleDownloadCurrentBundle = useCallback(async () => {

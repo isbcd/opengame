@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { Menu, MenuItem } from '../components/ui/Menu';
@@ -32,7 +32,7 @@ import {
   type UnifiedCollectionItem,
 } from './adsTemplateLayout';
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
-import { reportAdsClick } from './adsTracking';
+import { reportAdsClick, reportAdsTemplateFilterClear, reportAdsTemplateSearch } from './adsTracking';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 import {
   MARKETPLACE_INDUSTRY_BY_ID,
@@ -130,6 +130,12 @@ export function AdsTemplateCollection({
 
   const [industry, setIndustry] = useState<KitIndustryCategoryId>('all');
   const [query, setQuery] = useState('');
+  const searchStartedAtRef = useRef<number>(Date.now());
+  const lastTrackedSearchRef = useRef<string>('');
+  const handleQueryChange = useCallback((next: string) => {
+    searchStartedAtRef.current = Date.now();
+    setQuery(next);
+  }, []);
   const [recreateTarget, setRecreateTarget] = useState<{
     template: CuratedAdTemplate;
     aspect: string;
@@ -263,6 +269,21 @@ export function AdsTemplateCollection({
 
   const activeIndustryOption =
     KIT_INDUSTRY_OPTIONS.find(opt => opt.id === industry) ?? KIT_INDUSTRY_OPTIONS[0];
+
+  useEffect(() => {
+    if (!normalizedQuery) {
+      lastTrackedSearchRef.current = '';
+      return;
+    }
+    if (!active) return;
+    const key = `${tab}::${industry}::${normalizedQuery}::${currentItems.length}`;
+    if (lastTrackedSearchRef.current === key) return;
+    const timer = window.setTimeout(() => {
+      lastTrackedSearchRef.current = key;
+      reportAdsTemplateSearch(query.trim(), currentItems.length, Math.max(0, Date.now() - searchStartedAtRef.current));
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [active, currentItems.length, industry, normalizedQuery, query, tab]);
 
   const justifiedRows = useMemo(() => {
     const formatted: FormattedItem[] = currentItems.map(item => ({
@@ -430,7 +451,12 @@ export function AdsTemplateCollection({
                   key={opt.id}
                   className="om-sume-select-item"
                   data-selected={opt.id === industry ? 'true' : undefined}
-                  onClick={() => setIndustry(opt.id)}
+                  onClick={() => {
+                    if (opt.id !== industry) {
+                      reportAdsClick('ads_templates', 'filter_option', { filterValue: opt.id });
+                    }
+                    setIndustry(opt.id);
+                  }}
                 >
                   <span className="om-sume-select-item-row">
                     <span>{t(opt.labelKey)}</span>
@@ -443,7 +469,7 @@ export function AdsTemplateCollection({
               className="om-ads-template-search"
               label={t('Search templates or category…')}
               value={query}
-              onChange={setQuery}
+              onChange={handleQueryChange}
             />
           </div>
         </div>
@@ -457,6 +483,7 @@ export function AdsTemplateCollection({
             size="sm"
             variant="secondary"
             onClick={() => {
+              reportAdsTemplateFilterClear();
               setQuery('');
               setIndustry('all');
             }}
