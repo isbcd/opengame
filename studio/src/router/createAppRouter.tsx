@@ -1,3 +1,4 @@
+import { mergedStudioPath, specialtyStudios } from '../../../shared/merged-studio-path';
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Outlet,
@@ -69,7 +70,7 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
                 signal: request.signal,
                 suppressAuthRecovery: true,
               });
-              if (detail.id === target.slug) return replace(target.href);
+              if (detail.id === target.slug) return replace(studioRouterBasename() ? mergedStudioPath(target.href) : target.href);
             } catch (error) {
               if (request.signal.aborted) throw error;
             }
@@ -81,7 +82,7 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('agent', 'agent'),
         leaf('agent/:chatId', 'agent'),
         leaf('create/:scene', 'studio'),
-        ...(motionLaneEnabled() ? [] : [leaf('motion', 'motion')]),
+        ...(motionLaneEnabled() && !studioRouterBasename() ? [] : [leaf('motion', 'motion')]),
         leaf('cinema', 'cinema'),
         leaf('cinema/:scene', 'studio'),
         leaf('design', 'design'),
@@ -132,6 +133,14 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('brand-kit/:id', 'brand-kit'),
         leaf('settings', 'settings'),
         leaf('settings/:section', 'settings'),
+        ...(studioRouterBasename() ? [
+          leaf('mcp/', 'mcp'),
+          leaf('game/:scene', 'studio'),
+          ...specialtyStudios.filter(id => id !== 'game').flatMap(id => [
+            leaf(id, 'skills'),
+            leaf(id + '/:scene', 'studio'),
+          ]),
+        ] : []),
         leaf('mcp-setup', 'mcp'),
         leaf('mcp-setup/:client', 'mcp'),
         leaf('templates', 'templates'),
@@ -150,6 +159,15 @@ export type AppRouterOptions = {
 };
 
 export function createAppRouter(shellElement: ReactNode, options?: AppRouterOptions) {
+  const basename = studioRouterBasename();
+  if (!options?.memory && basename) {
+    const { pathname, search, hash } = location;
+    const relative = pathname.startsWith(basename + '/') ? pathname.slice(basename.length) : pathname;
+    const canonical = basename + mergedStudioPath(relative);
+    if (canonical !== pathname && (pathname.startsWith(basename + '/') || pathname.startsWith('/studios/'))) {
+      history.replaceState(history.state, '', canonical + search + hash);
+    }
+  }
   const routes = createAppRouteObjects(shellElement);
   return options?.memory
     ? createMemoryRouter(routes, { initialEntries: options.initialEntries ?? ['/'] })
@@ -242,7 +260,7 @@ export function StudioRouterProvider({
           return Promise.resolve(router.navigate(to)).then(() => undefined);
         }
         return Promise.resolve(
-          router.navigate(to, {
+          router.navigate(studioRouterBasename() ? mergedStudioPath(to) : to, {
             replace: options?.replace,
             state: options?.state as WorkspaceLocationState | undefined,
           }),

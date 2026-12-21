@@ -72,7 +72,7 @@ import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
 import { Skeleton } from '../components/ui/Skeleton';
 import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
 import { peekCachedGateway } from './gatewayClient';
-import { studioHref } from '../utils/publicBase';
+import { isMergedStudioHome, studioHref } from '../utils/publicBase';
 import { useMediaCatalog } from './useMediaCatalog';
 import type { SoundTabId } from './soundTabs';
 import { WORKSPACE_LOCATION_CHANGED, initializeWorkspaceHistory, navigateWorkspaceHistory, readLocationWorkspaceSource, restoreWorkspaceSource, workspaceHistoryIndex, workspaceHistorySource, workspaceSelectedAgentMode, workspaceSettingsSource, writeWorkspaceHistory } from '../utils/workspaceHistory';
@@ -1254,7 +1254,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         || navCurrentPage === 'plugins'
         || (navPage.skills && !navSettings)
         || isMediaToolPage)));
-  const dockWorkspaceRail = desktopShell && !isBrowseFullWidth;
+  const dockWorkspaceRail = desktopShell && !isBrowseFullWidth && !isMergedStudioHome(location.pathname);
   const showHomeTopNav = desktopShell && !dockWorkspaceRail;
   const prevDockWorkspaceRailRef = useRef(dockWorkspaceRail);
   useEffect(() => {

@@ -4,6 +4,7 @@
  * sign-in page links move under the public prefixes. While the merged origin is configured, documents that let the
  * application frame them also let the merged host frame them. With the switches off it is not installed at all.
  */
+import { internalStudioPath, mergedStudioPath } from '../../shared/merged-studio-path.ts';
 import { normalizeHostForOrigin, resolveIncomingRequestHost } from '../infra/request-host.ts';
 import type { Context, Env, Hono, MiddlewareHandler } from 'hono';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
@@ -185,10 +186,18 @@ export function installMergedSite<E extends Env>(app: Hono<E>, config: MergedSit
       }
       const url = new URL(request.url);
       const prefix = base.pagePrefix;
+      const documentRequest = request.method === 'GET' || request.method === 'HEAD';
+      const relative = url.pathname.startsWith(prefix + '/') ? url.pathname.slice(prefix.length) : url.pathname;
+      if (documentRequest && relative.startsWith('/studios/')) {
+        const canonical = mergedStudioPath(relative);
+        if (canonical !== relative) {
+          return new Response(null, { status: 301, headers: { Location: prefix + canonical + url.search } });
+        }
+      }
       if (url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) return new Response(null, { status: 404 });
       const path = url.pathname.slice(prefix.length) || '/';
       if (path.startsWith('//')) return new Response(null, { status: 400 });
-      url.pathname = path;
+      url.pathname = documentRequest ? internalStudioPath(path) : path;
       // The Node adapter exposes a lazy Request, not a RequestInit dictionary.
       const { method, headers, body, signal } = request;
       const init = { method, headers, body, signal, duplex: 'half' as const };
