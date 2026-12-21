@@ -9,7 +9,9 @@ import { guardLaneDraft, redirectAfterLogout } from '../utils/motionLane';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { syncHostedAccountAfterSignIn, probeHostedAccountAfterSignIn, signOutHostedAccount, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { beginLaneLogout, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
-import { setPrivateSwrIdentity, subscribePrivateAccountChanged } from './swrCache';
+import { OD_AUTH_SESSION_CHANNEL_NAME, OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from './odSessionChannel';
+import { hadAuthenticatedSession } from './authRecoveryStore';
+import { getPrivateSwrIdentity, setPrivateSwrIdentity, subscribePrivateAccountChanged } from './swrCache';
 
 const hooks = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
@@ -358,3 +360,59 @@ it('ends both matching upstream sessions after a successful legacy Studio sign-o
     vi.unstubAllGlobals();
   }
 });
+
+it.each(['account mismatch', 'session mismatch', '409', 'timeout', 'match', 'no session'])(
+  'reports only the verified outcome across both logout channels (%s)', async outcome => {
+    const cleanupRuntime = installMergedAmrRuntime();
+    resetOdSessionChannelForTest();
+    const sent: Array<[string, unknown]> = [];
+    vi.stubGlobal('BroadcastChannel', class {
+      constructor(readonly name: string) {}
+      postMessage(data: unknown) { sent.push([this.name, data]); }
+      close() {}
+    });
+    const replace = vi.fn();
+    vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
+    const owner = { appUserId: 'app-a', sessionId: 'session-a' };
+    const other = { appUserId: 'app-b', sessionId: 'session-b' };
+    let finishResolve!: (value: Response) => void;
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ current: owner }))
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finishResolve = resolve; }))
+      .mockResolvedValueOnce(new Response(null, { status: outcome === '409' ? 409 : 204 }))
+      .mockResolvedValueOnce(Response.json({ current: other }));
+    vi.stubGlobal('fetch', fetcher);
+    vi.useFakeTimers();
+    try {
+      await loadStudioOwner(owner.appUserId);
+      await vi.advanceTimersByTimeAsync(0);
+      sent.length = 0;
+      const logout = signOutHostedAccount();
+      await vi.advanceTimersByTimeAsync(outcome === 'timeout' ? 3000 : 0);
+      const current = outcome === 'no session' ? null : outcome === 'session mismatch'
+        ? { ...owner, sessionId: 'new-session' } : outcome === 'account mismatch' || outcome === 'timeout' ? other : owner;
+      finishResolve(Response.json({ current }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await logout).state).toBe('signed-out');
+      expect(getPrivateSwrIdentity()).toBeNull();
+      expect(hadAuthenticatedSession()).toBe(false);
+      expect(storage.getItem('om_od_silent_signin_opt_out')).toBe('1');
+      expect(replace).toHaveBeenCalledOnce();
+      const actions = fetcher.mock.calls.filter(([url]) => url === signoutUrl);
+      expect(actions.map(([, init]) => JSON.parse(init.body))).toEqual(outcome === 'match' || outcome === '409'
+        ? [{ expectedAppUserId: owner.appUserId, expectedSessionId: owner.sessionId }] : []);
+      const messages = (channel: string) => sent.filter(([name]) => channel === name).map(([, data]) => data);
+      expect(messages(OD_AUTH_SESSION_CHANNEL_NAME)).toEqual(outcome === 'match'
+        ? [{ type: 'signed_out', confirmedAtMs: expect.any(Number) }] : outcome === 'no session' ? [] : ['changed']);
+      expect(messages(OD_SESSION_CHANNEL_NAME)).toEqual(outcome === 'match' || outcome === 'no session'
+        ? [{ type: 'od-session-changed', source: 'studio', reason: 'logout' }] : []);
+    } finally {
+      vi.useRealTimers();
+      resetOdSessionChannelForTest();
+      cleanupRuntime();
+      resetAccountSummaryCacheForTest();
+      vi.unstubAllGlobals();
+    }
+  },
+);

@@ -688,14 +688,14 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
     const result = await response.json().catch(cause => { throw new Error('Could not sign out', { cause }); });
     if (result?.ok !== true) throw new Error('Could not sign out');
   }
-  await deferLogoutNavigation(async () => {
+  const notice = await deferLogoutNavigation(async () => {
     finishLaneLogout(pending);
     confirmHostedLogout();
     if (!options?.skipProviderRefresh) notifyProvidersChanged();
     dispatchCloudSignOutAccountChanged();
-    await signOutMergedSiteAmrSessionBeforeNavigation(owner).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
+    return signOutMergedSiteAmrSessionBeforeNavigation(owner).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
   });
-  announceOdSessionChange('logout');
+  if (notice === 'logout') announceOdSessionChange('logout');
   // Replace the private page only after retiring local account state.
   if (!isDesktopApp()) redirectAfterLogout();
   return DEFAULT_CLOUD_GUEST_ACCOUNT;

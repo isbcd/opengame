@@ -170,13 +170,13 @@ export function subscribeAmrAuthSessionChanges(
 }
 
 interface AmrSignoutNotificationState {
-  notified: boolean;
+  notice?: 'changed' | 'signed_out';
   timedOut: boolean;
 }
 
-function broadcastAmrAuthSession(message: AmrAuthSessionMessage, state?: AmrSignoutNotificationState): void {
-  if (state?.notified) return;
-  if (state) state.notified = true;
+function broadcastAmrAuthSession(message: Exclude<AmrAuthSessionMessage, { type: 'signing_out' }>, state?: AmrSignoutNotificationState): void {
+  if (state?.notice) return;
+  if (state) state.notice = message === 'changed' ? message : message.type;
   const target = openAmrAuthSessionChannel();
   if (!target) return;
   try {
@@ -223,14 +223,17 @@ async function signOutMergedSiteAmrSessionInternal(
     broadcastAmrAuthSession('changed', state);
     return;
   }
-  if (resolved.target?.appUserId !== owner.appUserId) return;
-  if (owner.sessionId && resolved.target.sessionId !== owner.sessionId) return;
+  if (!resolved.target || state?.timedOut) return;
+  if (resolved.target.appUserId !== owner.appUserId || (owner.sessionId && resolved.target.sessionId !== owner.sessionId)) {
+    broadcastAmrAuthSession('changed', state);
+    return;
+  }
   // On cold reload the first binding may still be pending. Pin the matching
   // resolve result for both attempts so a retry cannot target a later login.
   const expected = { appUserId: owner.appUserId, sessionId: owner.sessionId ?? resolved.target.sessionId };
   if (!expected.sessionId.trim()) return;
   let transientFailure = false;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 2 && !state?.timedOut; attempt++) {
     try {
       const response = await postAmrSessionAction(fetcher, config.origin, expected);
       if (response.status >= 200 && response.status < 300) {
@@ -267,10 +270,10 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
   owner: StudioSignoutOwner | null,
   fetcher: typeof fetch = fetch,
   timeoutMs = AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS,
-): Promise<void> {
+): Promise<'logout' | 'changed'> {
   const config = readAmrSignoutConfig();
-  if (!owner?.appUserId || !config) return;
-  const state: AmrSignoutNotificationState = { notified: false, timedOut: false };
+  if (!owner?.appUserId || !config) return 'logout';
+  const state: AmrSignoutNotificationState = { timedOut: false };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>(resolve => {
     timer = setTimeout(() => {
@@ -285,6 +288,8 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
       signOutMergedSiteAmrSessionInternal(owner, fetcher, state),
       config.logout && postMergedStudioLogout(fetcher, config.logout, owner),
     ]), timeout]);
+    // A recheck notice must not be followed by a logout on the other channel.
+    return state.notice === 'changed' ? 'changed' : 'logout';
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
