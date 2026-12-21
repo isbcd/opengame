@@ -1,11 +1,16 @@
 // @vitest-environment happy-dom
 import { createMemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import { apiUrl } from '../../../shared/api-paths';
 import { isNotFoundSpaPath, isSpaRoutePath } from '../../../shared/spa-routes';
 import { createAppRouteObjects } from './createAppRouter';
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.head.querySelector('meta[name="od-public-base"]')?.remove();
+  resetPublicBaseCache();
+});
 
 const tracking = '&tracking_context=11111111-1111-4111-8111-111111111111';
 const motionFlags = '&hostChrome=1&embed=1&sidebar=0&conversation=0' + tracking;
@@ -29,6 +34,13 @@ for (const basename of ['', '/studio']) {
     expect(isSpaRoutePath('/open')).toBe(true);
     expect(isNotFoundSpaPath('/open', search)).toBe(!endpoint);
     expect(isNotFoundSpaPath('/open/extra', search)).toBe(true);
+    if (basename) {
+      const base = createPublicBase({
+        origin: location.origin, pagePrefix: basename, apiPrefix: basename, authPrefix: basename, assetPrefix: basename,
+      })!;
+      document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta(base));
+      resetPublicBaseCache();
+    }
     const fetcher = vi.fn(async () => Response.json({ id: slug }, { status: slug === 'missing' ? 404 : 200 }));
     vi.stubGlobal('fetch', fetcher);
     const router = createMemoryRouter(createAppRouteObjects(null), {
@@ -36,9 +48,10 @@ for (const basename of ['', '/studio']) {
       initialEntries: [basename + '/open' + search],
     });
     try {
-      await vi.waitFor(() => expect(router.state.initialized).toBe(true));
+      await vi.waitFor(() => expect(router.state.initialized).toBe(true), { timeout: 4000 });
       const { pathname, search: query } = router.state.location;
-      expect(pathname + query).toBe(basename + href);
+      const expected = basename ? href!.replace('/studios/game?', '/game/?').replace('/motion?', '/motion/?') : href;
+      expect(pathname + query).toBe(basename + expected);
       expect(router.state.historyAction).toBe('REPLACE');
       expect(fetcher).toHaveBeenCalledTimes(endpoint ? 1 : 0);
       if (endpoint) expect(fetcher).toHaveBeenCalledWith(apiUrl(endpoint), expect.anything());

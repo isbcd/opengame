@@ -1,3 +1,4 @@
+import { internalStudioPath, isStudioHome, mergedStudioPath } from '../../../shared/merged-studio-path';
 import {
   apiPath,
   assetPath,
@@ -34,6 +35,12 @@ export function studioRouterBasename(base: PublicBase | null = readPublicBase())
   return base?.pagePrefix;
 }
 
+/** Merged Studio landing pages share the global navigation with discovery. */
+export function isMergedStudioHome(pathname: string): boolean {
+  const prefix = studioRouterBasename();
+  return Boolean(prefix && within(pathname, prefix) && isStudioHome(pathname.slice(prefix.length)));
+}
+
 /** Same-origin absolute URL → `[origin, root-relative rest]`; null for anything that is not ours. */
 function splitAbsolute(input: string, base: PublicBase): readonly [string, string] | null {
   if (!/^https?:\/\//i.test(input)) return null;
@@ -65,7 +72,10 @@ export function publicUrl(input: string, base: PublicBase | null = readPublicBas
   if (input.startsWith('//') || input.startsWith('/\\')) return input;
   const end = input.search(/[?#]/);
   const pathname = end < 0 ? input : input.slice(0, end);
-  if ([base.pagePrefix, base.apiPrefix, base.authPrefix, base.assetPrefix].some(prefix => within(pathname, prefix))) return input;
+  if (within(pathname, base.pagePrefix)) return base.pagePrefix + mergedStudioPath(input.slice(base.pagePrefix.length));
+  if ([base.apiPrefix, base.authPrefix, base.assetPrefix].some(prefix => within(pathname, prefix))) return input;
+  const canonical = mergedStudioPath(input);
+  if (canonical !== input || isStudioHome(pathname) || pathname === '/mcp/') return base.pagePrefix + canonical;
   if (isAuthPath(pathname) || isSiteApiPath(pathname)) return apiPath(input, base);
   if (isAssetPath(pathname)) return assetPath(input, base);
   // Only Studio routes move under the page prefix; the merged host serves its own pages at the root.
@@ -91,15 +101,17 @@ function publicUrlObject(input: URL, base: PublicBase | null = readPublicBase())
 
 /** The address bar path as the router and route tables see it: `/studio/editor/x` → `/editor/x`. */
 export function studioPathname(pathname: string = globalThis.location?.pathname ?? '/', base: PublicBase | null = readPublicBase()): string {
-  return fromPublic(pathname, base);
+  if (!base) return pathname;
+  const relative = pathname.startsWith(base.pagePrefix + '/mcp/') ? pathname.slice(base.pagePrefix.length) : fromPublic(pathname, base);
+  return internalStudioPath(relative);
 }
 
 /** A URL with the page prefix removed, for code that parses the current route from an href. Defaults to the address bar. */
 export function studioHref(href: string = globalThis.location?.href ?? '', base: PublicBase | null = readPublicBase()): string {
   if (!base) return href;
-  if (href.startsWith('/')) return fromPublic(href, base);
+  if (href.startsWith('/')) return studioPathname(href, base);
   const absolute = splitAbsolute(href, base);
-  return absolute ? absolute[0] + fromPublic(absolute[1], base) : href;
+  return absolute ? absolute[0] + studioPathname(absolute[1], base) : href;
 }
 
 type Restore = () => void;

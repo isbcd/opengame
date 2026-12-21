@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
-import { installPublicBaseRouting, publicUrl, registerStudioRoutes, studioHref, studioPathname, studioRouterBasename } from './publicBase';
+import { installPublicBaseRouting, isMergedStudioHome, publicUrl, registerStudioRoutes, studioHref, studioPathname, studioRouterBasename } from './publicBase';
 import { isSpaRoutePath } from '../../../shared/spa-routes';
 import { installTrackingContextFetch } from './trackingContextFetch';
 import { workspacePageHref } from '../motion/workspacePageRouting';
@@ -50,6 +50,7 @@ describe('without the public base element (default)', () => {
     }
     expect(studioPathname('/studio/explore')).toBe('/studio/explore');
     expect(studioRouterBasename()).toBeUndefined();
+    expect(isMergedStudioHome('/game/')).toBe(false);
   });
 
   it('installs nothing', () => {
@@ -85,10 +86,27 @@ describe('with the public base element', () => {
     registerStudioRoutes(isSpaRoutePath);
   });
 
+  it('keeps merged landing URLs stable across links, history and workspace reads', () => {
+    uninstall = installPublicBaseRouting(host);
+    for (const id of ['game', 'motion', 'cinema', 'design', 'audio', 'sound', '3d', 'marketing', 'explainer', 'ads', 'shorts']) {
+      const target = '/studio/' + id + '/?src=a%20b&src=c#demo';
+      expect(publicUrl('/studios/' + id + '?src=a%20b&src=c#demo')).toBe(target);
+      expect(publicUrl(target)).toBe(target);
+      history.replaceState(null, '', '/studio/studios/' + id + '?src=a%20b&src=c#demo');
+      expect(location.href).toBe(origin + target);
+      expect(isMergedStudioHome(location.pathname)).toBe(true);
+      expect(isMergedStudioHome(location.pathname + 'editor')).toBe(false);
+      expect(publicUrl(studioHref(target))).toBe(target);
+    }
+    expect(publicUrl('/mcp-setup?client=cursor')).toBe('/studio/mcp/?client=cursor');
+    expect(studioHref('/studio/mcp/?client=cursor')).toBe('/mcp-setup?client=cursor');
+    expect(publicUrl('/mcp')).toBe('/studio/_api/site/mcp');
+  });
+
   it('classifies internal URLs by destination', () => {
     expect(publicUrl('/')).toBe('/studio/');
     expect(publicUrl('/explore?x=1#y')).toBe('/studio/explore?x=1#y');
-    expect(publicUrl('/studios/game')).toBe('/studio/studios/game');
+    expect(publicUrl('/studios/game')).toBe('/studio/game/');
     expect(publicUrl(apiUrl('games/1/play/index.html'))).toBe('/studio/_api/site/cloud-api/games/1/play/index.html');
     expect(publicUrl(apiUrl('agent-runtimes'))).toBe('/studio/_api/site/cloud-api/agent-runtimes');
     expect(publicUrl('/connect/config?host=codex')).toBe('/studio/_api/site/connect/config?host=codex');

@@ -4,6 +4,7 @@
  * sign-in page links move under the public prefixes. While the merged origin is configured, documents that let the
  * application frame them also let the merged host frame them. With the switches off it is not installed at all.
  */
+import { internalStudioPath, mergedStudioPath } from '../../shared/merged-studio-path.ts';
 import { normalizeHostForOrigin, resolveIncomingRequestHost } from '../infra/request-host.ts';
 import type { Context, Env, Hono, MiddlewareHandler } from 'hono';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
@@ -206,23 +207,37 @@ export function mergedSiteBridgeRequest<T extends { url?: string; headers: { ori
 /** Registers the translation ahead of every other middleware so it sees each final response; nothing when unset. */
 export function installMergedSite<E extends Env>(app: Hono<E>, config: MergedSiteConfig): void {
   if (!config.APP_MERGED_SITE_ORIGIN) return;
-  if (config.APP_MERGED_SITE_PASSTHROUGH) {
-    // Translate before Hono matches routes so both c.req.path and raw URL consumers see the internal path.
-    const dispatch = app.fetch;
-    app.fetch = (request, ...args) => {
-      const base = resolveMergedSiteBase(config, request);
-      if (!base) {
-        if (isPassthroughGateway(config, request)) return new Response(null, { status: 403 });
-        return dispatch(request, ...args);
-      }
-      const url = new URL(request.url);
-      const prefix = base.pagePrefix;
-      if (url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) return new Response(null, { status: 404 });
-      const path = url.pathname.slice(prefix.length) || '/';
-      if (path.startsWith('//')) return new Response(null, { status: 400 });
-      url.pathname = path;
+  // Translate before Hono matches routes so both c.req.path and raw URL consumers see the internal path.
+  const dispatch = app.fetch;
+  app.fetch = (request, ...args) => {
+    const base = resolveMergedSiteBase(config, request);
+    if (!base) {
+      if (config.APP_MERGED_SITE_PASSTHROUGH && isPassthroughGateway(config, request)) return new Response(null, { status: 403 });
+      return dispatch(request, ...args);
+    }
+    const url = new URL(request.url);
+    const prefix = base.pagePrefix;
+    const documentRequest = request.method === 'GET' || request.method === 'HEAD';
+    // Split-prefix gateways already removed the page prefix. Only translate Studio documents.
+    if (!config.APP_MERGED_SITE_PASSTHROUGH) {
+      if (!documentRequest) return dispatch(request, ...args);
+      const internal = internalStudioPath(url.pathname);
+      if (internal === url.pathname) return dispatch(request, ...args);
+      url.pathname = internal;
       return dispatch(translatedRequest(request, url, request.headers), ...args);
-    };
-  }
+    }
+    const relative = url.pathname.startsWith(prefix + '/') ? url.pathname.slice(prefix.length) : url.pathname;
+    if (documentRequest && relative.startsWith('/studios/')) {
+      const canonical = mergedStudioPath(relative);
+      if (canonical !== relative) {
+        return new Response(null, { status: 301, headers: { Location: prefix + canonical + url.search } });
+      }
+    }
+    if (url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) return new Response(null, { status: 404 });
+    const path = url.pathname.slice(prefix.length) || '/';
+    if (path.startsWith('//')) return new Response(null, { status: 400 });
+    url.pathname = documentRequest ? internalStudioPath(path) : path;
+    return dispatch(translatedRequest(request, url, request.headers), ...args);
+  };
   app.use('*', mergedSiteMiddleware(config));
 }
