@@ -3,6 +3,7 @@ import type { DesignCloudClient, DesignProjectDetail, DesignProjectSummary } fro
 export interface CloudProjectContext {
   client: DesignCloudClient;
   project: DesignProjectDetail;
+  draftOwner?: { appUserId: string; workspaceId: string };
   workspaceType?: 'personal' | 'team';
   onForkSuccess: (copy: DesignProjectDetail) => void;
   onVisibilityChange?: (project: DesignProjectSummary) => void;

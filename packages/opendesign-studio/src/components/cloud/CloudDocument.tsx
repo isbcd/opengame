@@ -74,6 +74,7 @@ import {
 } from './preview-stylesheets';
 import { focusPreviewSlide } from '../../runtime/speaker-notes';
 import { assetUrl, usePreviewAssets } from './usePreviewAssets';
+import { useRevokedDraft } from './useCloudWorkspaceSession';
 import { editorCopy } from './editor-copy';
 import styles from './CloudEditor.module.css';
 
@@ -166,6 +167,7 @@ export function CloudDocument(props: Props) {
   const latestVersionIdRef = useRef(versionId);
   latestVersionIdRef.current = versionId;
   const [text, setText] = useState<string>();
+  useRevokedDraft(state.hasUnsavedChanges ? text : undefined, cloud.draftOwner?.appUserId, cloud.draftOwner?.workspaceId);
   const [history, setHistory] = useState<CloudVisualHistory>();
   const [previewMarkup, setPreviewMarkup] = useState<string>();
   const [previewReloadSeq, setPreviewReloadSeq] = useState(0);

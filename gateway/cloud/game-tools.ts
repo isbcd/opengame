@@ -667,7 +667,9 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       let detail;
       if (options?.syncAgentChange && mounted.access === 'rw') {
         try {
-          detail = (await designs.recordAgentChange(projectId)).project;
+          detail = (await designs.recordAgentChange(projectId, '', {
+            chatId: claims.chatId, pilotRequestId: claims.turnId,
+          })).project;
         } catch {
           detail = await designs.get(projectId);
         }

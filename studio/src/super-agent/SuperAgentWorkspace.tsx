@@ -1,3 +1,5 @@
+import { DraftRecoveryContext } from '../../../packages/opendesign-studio/src/components/cloud/draftRecovery';
+import { useDesignDraftRecovery } from '../opendesign/useDesignDraftRecovery';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { Dialog } from '@base-ui/react/dialog';
@@ -21,6 +23,7 @@ import { motionApi } from '../motion/useWorkspace';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { selectedGameRevision } from '../../../shared/taptap-publish';
 import { assetKindForModality, isMediaArtifact, mediaArtifactAttachment, presentChatArtifacts, presentedAssetIds } from './assetPresentation';
+import { completedDesignReviews } from '../opendesign/designReview';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { designRoutes } from '../../../shared/design-project';
 import type { GameCard } from '../../../shared/game-contract';
@@ -686,6 +689,10 @@ export function SuperAgentWorkspace({
   const cloudAccountEpoch = useCloudAccountEpoch();
   const chatOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, () => 'local');
   const previousChatOwner = useRef(chatOwner);
+  const recovery = useDesignDraftRecovery(chatOwner);
+  const closeDraft = () => {
+    if (window.confirm(t('Discard changes'))) recovery.dismiss();
+  };
   const { toasts, showToast, dismissToast } = useToast();
   const { data: agentDir, refresh: refreshAgents } = useLocalAgents();
   const { data: runtimesDir, error: runtimesError, loading: runtimesLoading, refresh: refreshRuntimes } = useAgentRuntimes();
@@ -1400,6 +1407,9 @@ export function SuperAgentWorkspace({
       }
     }
     const prevChat = latestSnapshot.current;
+    for (const projectId of completedDesignReviews(prevChat, next).keys()) {
+      window.dispatchEvent(new CustomEvent('od:comments-updated', { detail: { projectId } }));
+    }
     latestSnapshot.current = next;
     seedCachedSuperAgentChat(next);
     setActiveChat(next);
@@ -4472,6 +4482,21 @@ export function SuperAgentWorkspace({
         />
       )}
 
+      {recovery.text && active && (
+        <Dialog.Root open onOpenChange={open => { if (!open) closeDraft(); }}>
+          <Dialog.Portal container={portalContainer}>
+            <Dialog.Backdrop className="om-sa-feedback-backdrop" />
+            <Dialog.Popup className="om-sa-feedback-dialog" aria-label={t('Unsaved changes')}>
+              <Dialog.Title className="om-sa-feedback-title">{t('Unsaved changes')}</Dialog.Title>
+              <textarea className="om-sa-feedback-input" rows={8} aria-label={t('Code')} value={recovery.text} readOnly />
+              <div className="om-sa-feedback-actions">
+                <Button variant="plain" onClick={closeDraft}>{t('Close')}</Button>
+                <Button variant="primary" onClick={() => { if (recovery.text) void handleCopyText(recovery.text); }}>{t('Copy code')}</Button>
+              </div>
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
       {viewerOpen && (
         <div
           id={viewerPaneId}
@@ -4479,6 +4504,7 @@ export function SuperAgentWorkspace({
           style={viewerSizeStyle}
         >
           <Suspense fallback={<RouteSurfaceFallback compact />}>
+            <DraftRecoveryContext.Provider value={recovery.register}>
             <ArtifactBrowserPane
               active={active}
               openedGame={openedGame}
@@ -4564,6 +4590,7 @@ export function SuperAgentWorkspace({
               // Only a build running in this chat can be followed; a standalone preview has no chat to come back to.
               onPlayWhileBuilding={viewerStudioMode === 'game' && activeChat ? handlePlayWhileBuilding : undefined}
             />
+            </DraftRecoveryContext.Provider>
           </Suspense>
         </div>
       )}

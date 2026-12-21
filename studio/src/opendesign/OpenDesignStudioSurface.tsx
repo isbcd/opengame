@@ -134,6 +134,7 @@ export default function OpenDesignStudioSurface({
         if (event.designSystemId) parts.push(`[Design System: ${event.designSystemId}]`);
         queueSuperAgentHandoff({
           prompt: parts.join('\n'),
+          ...(event.attachments && { attachments: toSuperAgentAttachments(event.attachments) }),
           mode: 'design',
           designModule: moduleId,
           newChat: !embedded,
@@ -238,6 +239,7 @@ export default function OpenDesignStudioSurface({
       onSendToSuperAgent: attachments => handleCompanionEvent({ type: 'attachments', attachments }),
       onToggleFullscreen,
       storage: {
+        migrationDaemonOrigin: () => readStorage('local', 'open-design:migration-daemon-origin'),
         read: async area => {
           try {
             return readStorage(area, 'od.cloud.state');

@@ -342,8 +342,8 @@ function CloudProjectSessionBody({
     onReload={onReload}
     onUnsavedNotesChange={onUnsavedNotesChange}
     onSendBatchToAi={pilot.enabled ? async payload => {
-      const dispatched = await pilot.sendPrompt(payload.prompt);
-      return dispatched ? { handled: true, markPendingReview: true } : { handled: false };
+      const dispatched = await pilot.sendPrompt(payload.prompt, payload);
+      return { handled: dispatched };
     } : undefined}
     cloud={cloud} />;
 }
@@ -491,6 +491,7 @@ function ProjectSession({
         onUnsavedDraftChange?.(controller.hasUnsavedChanges || dirtyNotes);
       }}
       cloud={{
+        draftOwner: context.appUserId ? { appUserId: context.appUserId, workspaceId: context.workspaceId } : undefined,
         client, project: current, workspaceType: context.workspaceType, onForkSuccess: openProject,
         onVisibilityChange: updated => setVisibility(updated.visibility),
         workspaceReadOnly: readOnlyState.readOnly,

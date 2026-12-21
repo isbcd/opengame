@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { lstatSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -120,6 +121,13 @@ test('E2E stdio MCP: Kernel v2 handshake, 15-tool budget, 3-scheme resources/rea
     const read = await plain.request('resources/read', { uri });
     assert.equal(read.error, undefined, `Expected resources/read(${uri}) to succeed`);
     assert.ok(read.result.contents[0].text.length > 100);
+  }
+
+  // Standalone test runs lack the ignored assets normally built by build:studio.
+  // Leave existing output intact so a broken bundle still fails negotiation.
+  if (!lstatSync(path.join(repoRoot, 'mcp-ui/template-recommendations/build'), { throwIfNoEntry: false })) {
+    const { buildTemplateCards } = await import('../scripts/build-template-cards.mjs');
+    await buildTemplateCards();
   }
 
   // 2. Host declaring io.modelcontextprotocol/ui -> dynamically exposes optional MCP Apps outside 15 base slots
