@@ -1007,7 +1007,9 @@ test('cloud bridge uses a fresh AMR grant for models and each turn, then revokes
     ]);
     assert.ok(secondGrant.some(([method, path]) => method === 'GET' && path === '/v1/sessions/s-1/events'), 'the turn reads its events with the same grant');
     assert.equal(pilot.requests[0].authorization, `Bearer ${ticket(1)}`);
-    assert.ok(pilot.requests.every(call => call.authorization?.startsWith('Bearer amr-grant-')));
+    // Configured previews also require one public catalog read after the signed-in directory lookup.
+    assert.deepEqual(pilot.requests[1], { method: 'GET', path: '/v1/models', authorization: undefined });
+    assert.ok(pilot.requests.slice(2).every(call => call.authorization?.startsWith('Bearer amr-grant-')));
   } finally {
     await bridge.close();
     await new Promise<void>(resolve => app.close(() => resolve()));
