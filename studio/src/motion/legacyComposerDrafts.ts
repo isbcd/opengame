@@ -46,7 +46,7 @@ export function legacyComposerMigration(storage: Storage, scope: string): (() =>
       return changed;
     };
   } catch {
-    // Missing ownership evidence must never block account initialization.
+    console.warn('[studio] Skipped legacy draft migration because storage was unavailable');
     return null;
   }
 }

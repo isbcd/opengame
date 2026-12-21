@@ -88,3 +88,12 @@ it('retains the original on a failed write', () => {
   expect(migrate()).toBe(false);
   expect(storage.getItem(home)).toBe('unsent home');
 });
+
+it('never assigns a lone legacy draft against an existing owner marker', () => {
+  seed();
+  storage.removeItem(conversation);
+  session.setItem(STUDIO_DRAFT_OWNER_KEY, JSON.stringify(['bob:workspace', 'bob:workspace', null]));
+  expect(legacyComposerMigration(storage, scope)).toBeNull();
+  expect(storage.getItem(home)).toBe('unsent home');
+  expect(storage.getItem(scoped(home))).toBeNull();
+});
