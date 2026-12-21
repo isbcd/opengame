@@ -323,6 +323,7 @@ import {
 } from '../services/game-search-service.ts';
 import { ShelfGameSource } from '../services/shelf-game-source.ts';
 import { createExternalGameTool, type CreateOwnedGame, type ExternalGameProjectTool } from '../services/external-game-projects.ts';
+import { createExternalDesignTool } from '../services/external-design-projects.ts';
 import { gameShelf, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import {
   cloudRuntimeDirectory,
@@ -4089,12 +4090,25 @@ export function createApiApp(deps: CreateApiAppDeps): {
     draftPolicy: 'owner-only',
   });
 
-  const externalGameTool = deps.externalGameTool ?? (shelfForGames && gameSearchProjects && publication ? createExternalGameTool({
-    projects: gameSearchProjects, shelf: shelfForGames, appOrigin: appOriginUrl.origin, publication,
-    createOwnedGame: async (owner, title, requestId, trackingActor) =>
-      (await loadCloudBridge(config, authStore)).createOwnedGame(owner, title, requestId, trackingActor),
-    refreshGameDelivery: async (owner, gameId, trackingActor) =>
-      (await loadCloudBridge(config, authStore)).refreshGameDelivery(owner, gameId, trackingActor),
+  const externalDesignHandler = externalOpenDesignClient
+    ? createExternalDesignTool({
+        client: externalOpenDesignClient,
+        publication: designPublication,
+        appOrigin: appOriginUrl.origin,
+      })
+    : undefined;
+  const externalGameTool = deps.externalGameTool ?? ((shelfForGames && gameSearchProjects && publication) || externalDesignHandler ? createExternalGameTool({
+    ...(shelfForGames && gameSearchProjects && publication ? {
+      projects: gameSearchProjects,
+      shelf: shelfForGames,
+      publication,
+      createOwnedGame: async (owner, title, requestId, trackingActor) =>
+        (await loadCloudBridge(config, authStore)).createOwnedGame(owner, title, requestId, trackingActor),
+      refreshGameDelivery: async (owner, gameId, trackingActor) =>
+        (await loadCloudBridge(config, authStore)).refreshGameDelivery(owner, gameId, trackingActor),
+    } : {}),
+    ...(externalDesignHandler ? { design: externalDesignHandler } : {}),
+    appOrigin: appOriginUrl.origin,
   }) : undefined);
 
   const services: ApiAppServices = {

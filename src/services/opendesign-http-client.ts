@@ -600,6 +600,110 @@ export class OpenDesignHttpClient {
     return { records, files, exports: exportsStore };
   }
 
+  async listExternalProjects(owner: DesignOwner): Promise<InternalDesignProjectDto[]> {
+    const actor = await this.resolveActor(owner);
+    const res = await this.post<InternalDesignListRequest, InternalDesignListResponse>('projects/list', { actor });
+    return res.projects ?? [];
+  }
+
+  async getExternalProjectDetail(owner: DesignOwner, projectId: string): Promise<InternalDesignGetResponse> {
+    const actor = await this.resolveActor(owner);
+    return this.post<InternalDesignGetRequest, InternalDesignGetResponse>('projects/get', {
+      actor,
+      projectId,
+    });
+  }
+
+  async createExternalProject(
+    owner: DesignOwner,
+    input: {
+      project: InternalDesignProjectDto;
+      files: Array<{ path: string; contentBase64: string }>;
+      requestId?: string;
+      summary?: string;
+    },
+  ): Promise<InternalDesignCreateResponse> {
+    const actor = await this.resolveActor(owner);
+    return this.post<InternalDesignCreateRequest, InternalDesignCreateResponse>('projects/create', {
+      actor,
+      project: input.project,
+      files: input.files,
+      source: 'create',
+      ...(input.requestId ? { requestId: input.requestId } : {}),
+      ...(input.summary ? { summary: input.summary } : {}),
+    });
+  }
+
+  async snapshotExternalProjectFiles(owner: DesignOwner, projectId: string): Promise<InternalDesignSnapshotResponse> {
+    const actor = await this.resolveActor(owner);
+    return this.post<InternalDesignSnapshotRequest, InternalDesignSnapshotResponse>('projects/files/snapshot', {
+      actor,
+      projectId,
+    });
+  }
+
+  async readExternalProjectFile(
+    owner: DesignOwner,
+    projectId: string,
+    filePath: string,
+    revision?: string,
+  ): Promise<InternalDesignReadFileResponse> {
+    const actor = await this.resolveActor(owner);
+    return this.post<InternalDesignReadFileRequest, InternalDesignReadFileResponse>('projects/files/read', {
+      actor,
+      projectId,
+      filePath,
+      ...(revision ? { revision } : {}),
+    });
+  }
+
+  async commitExternalProjectFiles(
+    owner: DesignOwner,
+    input: {
+      projectId: string;
+      basis: string;
+      requestKey: string;
+      puts: Array<{ path: string; contentBase64: string }>;
+      deletes?: string[];
+      entry?: string;
+      title?: string;
+      summary?: string;
+    },
+  ): Promise<InternalDesignCommitResponse> {
+    const actor = await this.resolveActor(owner);
+    return this.post<InternalDesignCommitRequest, InternalDesignCommitResponse>('projects/commit', {
+      actor,
+      projectId: input.projectId,
+      basis: input.basis,
+      puts: input.puts,
+      deletes: input.deletes ?? [],
+      requestKey: input.requestKey,
+      ...(input.entry ? { entry: input.entry } : {}),
+      ...(input.title ? { title: input.title } : {}),
+      ...(input.summary ? { summary: input.summary } : {}),
+      source: 'agent',
+    });
+  }
+
+  async readExternalReceipt(owner: DesignOwner, key: string): Promise<DesignReceipt | null> {
+    const actor = await this.resolveActor(owner);
+    const res = await this.post<InternalDesignReceiptGetRequest, InternalDesignReceiptGetResponse>('receipts/get', {
+      actor,
+      key,
+    });
+    return res.receipt ?? null;
+  }
+
+  async writeExternalReceipt(owner: DesignOwner, key: string, receipt: DesignReceipt): Promise<void> {
+    const actor = await this.resolveActor(owner);
+    await this.post<InternalDesignReceiptPutRequest, { ok: true }>('receipts/put', {
+      actor,
+      key,
+      inputHash: receipt.inputHash,
+      result: receipt.result,
+    });
+  }
+
   async loadShareSource(
     auth: AuthContext,
     projectId: string,
