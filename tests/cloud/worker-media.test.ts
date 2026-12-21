@@ -3324,8 +3324,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
           throw new Error('not used');
         },
       };
-
-      const enqueued: Array<{ name: MediaIngestJobName; payload: MediaIngestPayloadMap[MediaIngestJobName] }> = [];
+      const enqueued: Array<{ name: MediaIngestJobName; payload: MediaIngestPayloadMap[MediaIngestJobName] }> = [], quotaGates: string[] = [];
       const importService = new CloudImportAssetsService({
         store,
         storage,
@@ -3341,6 +3340,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
           S3_PRESIGN_PUT_TTL_SEC: 900,
           ALLOW_DOH_FAKEIP_FALLBACK: false,
         },
+        libraryQuota: { gateUpload: async (_auth, uploadId) => { quotaGates.push(uploadId); } } as never,
         urlValidation: {
           resolveDns: true,
           dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
@@ -3399,7 +3399,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
             licenseBytes: licenseBytes.byteLength,
           },
         ],
-      });
+      }); assert.equal(quotaGates.length, 2, 'MCP prepare_upload routes project tickets through the quota gate');
 
       const imgTicket = ticketMap.get(prepared.tickets[0].ticketId)!;
       const fontTicket = ticketMap.get(prepared.tickets[1].ticketId)!;

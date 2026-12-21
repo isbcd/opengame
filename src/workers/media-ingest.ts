@@ -465,6 +465,7 @@ export interface MediaIngestDeps {
   readonly allowDohFakeIpFallback?: boolean;
   /** False while BullMQ still has retries left for this job; transient failures keep the job queued instead of failed. */
   readonly isFinalAttempt?: boolean;
+  readonly libraryQuotaReservationTtlSec?: number;
   readonly tmpBaseDir?: string;
   readonly probeMedia?: (filePath: string) => Promise<ProbedMediaInfo>;
   readonly fetchPublicUrlToFile?: (
@@ -1248,7 +1249,7 @@ async function promoteFileToLibraryOrProject(
     blobMetadata = toBlobMetadata(probed, normalized.normalized ? { sdrNormalized: true } : {});
   }
 
-  if (params.purpose === 'project_asset' && params.uploadId) { if (modality === 'font') await settleLibraryCopyReservation(deps.db, params.workspaceId, params.uploadId, 'released'); else await refreshLibraryCopyReservation(deps.db, params.workspaceId, params.uploadId, sizeBytes); }
+  if (params.purpose === 'project_asset' && params.uploadId) { if (modality === 'font') await settleLibraryCopyReservation(deps.db, params.workspaceId, params.uploadId, 'released'); else await refreshLibraryCopyReservation(deps.db, params.workspaceId, params.uploadId, sizeBytes, deps.libraryQuotaReservationTtlSec); }
   const blobKey = workspaceBlobKey(params.workspaceId, sha256);
   // Optional companion font license blob (e.g. uploaded alongside font/project asset).
   let licenseSha256: string | null = null;
@@ -3929,8 +3930,6 @@ export async function handleLibraryCopyJob(
       probed = await probe(localFile);
     } catch { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released'); return { status: 'skipped', reason: 'not_media' }; }
     if (!isLibraryModality(probed.modality)) { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released'); return { status: 'skipped', reason: 'not_media' }; }
-    await refreshLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, streamed.bytes);
-
     const assetId = deterministicUuid(`library-copy:${payload.sourceId}:asset`);
     const versionId = deterministicUuid(`library-copy:${payload.sourceId}:version`);
     const location = library.putFile
@@ -3956,6 +3955,7 @@ export async function handleLibraryCopyJob(
     // let Shelf replay the original write for the retry's identical request, recording a file no longer current.
     const outcome = await deps.db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`library-copy:${payload.workspaceId}:${payload.sha256}`}, 0))`);
+      const refreshed = await refreshLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, streamed.bytes, deps.libraryQuotaReservationTtlSec); if (!refreshed) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 });
       const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256);
       if (same) { await settleLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'reused' as const, ...same }; }
       await insertLibraryVersion(tx, {

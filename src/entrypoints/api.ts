@@ -3766,6 +3766,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     queues,
     eventBus,
     config,
+    libraryQuota: assets.libraryQuota,
   });
   const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, consoleUrl: config.OPENDESIGN_CONSOLE_URL, queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE });
 

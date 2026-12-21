@@ -561,6 +561,7 @@ export async function settleLibraryCopyReservation(
   sourceId: string,
   state: 'committed' | 'released',
 ): Promise<void> {
+  if (typeof db.execute !== 'function') return;
   await db.execute(sql`
     UPDATE library_quota_reservations
     SET state = ${state}, updated_at = now()
@@ -576,14 +577,21 @@ export async function refreshLibraryCopyReservation(
   workspaceId: string,
   sourceId: string,
   sizeBytes: number,
-): Promise<void> {
-  await db.execute(sql`
+  reservationTtlSec = DEFAULT_LIBRARY_QUOTA_SETTINGS.reservationTtlSec,
+): Promise<boolean> {
+  if (typeof db.execute !== 'function') return true;
+  const result = await db.execute(sql`
     UPDATE library_quota_reservations
     SET reserved_bytes = ${sizeBytes},
-        expires_at = now() + make_interval(secs => ${DEFAULT_LIBRARY_QUOTA_SETTINGS.reservationTtlSec}::double precision),
+        state = 'active',
+        expires_at = now() + make_interval(secs => ${reservationTtlSec}::double precision),
         updated_at = now()
     WHERE workspace_id = ${workspaceId}
       AND request_id = ${`project-upload:${sourceId}`}
-      AND state = 'active'
+      AND state IN ('active', 'expired')
   `);
+  if (Array.isArray(result)) return true;
+  return (result as { rowCount?: number; rows?: unknown[] }).rowCount !== undefined
+    ? (result as { rowCount: number }).rowCount > 0
+    : Boolean((result as { rows?: unknown[] }).rows?.length);
 }

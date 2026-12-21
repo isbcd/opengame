@@ -23,7 +23,7 @@ import {
   type SourceFile,
 } from '../../shared/project-validation.ts';
 import type { AuthContext } from '../contracts/auth.ts';
-import { CloudError } from '../contracts/errors.ts';
+import { CloudError } from '../contracts/errors.ts'; import type { LibraryQuotaGuard } from '../services/library-quota-ledger.ts';
 import type { ProjectEvent } from '../contracts/events.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
@@ -747,9 +747,8 @@ export interface ImportAssetsServiceDeps {
   queues: Pick<QueueService, 'enqueueMediaIngest'>;
   eventBus?: Pick<RedisEventBus, 'publish'>;
   config: Pick<AppConfig, 'S3_PRESIGN_PUT_TTL_SEC' | 'ALLOW_DOH_FAKEIP_FALLBACK'>;
-  urlValidation?: UrlValidationOptions;
+  urlValidation?: UrlValidationOptions; libraryQuota?: LibraryQuotaGuard;
 }
-
 export interface CloudImportItemResult {
   itemId: string;
   status: 'imported' | 'processing' | 'failed';
@@ -927,6 +926,7 @@ export class CloudImportAssetsService {
         ? uploadLicenseStagingKey(auth.workspaceId, ticketId)
         : null;
 
+      await this.deps.libraryQuota?.gateUpload(auth, ticketId, { purpose: 'project_asset', mimeType: file.mimeType, sizeBytes: file.bytes, instantCommit: false });
       await this.deps.store.insertUploadTicket({
         id: ticketId,
         workspaceId: auth.workspaceId,
