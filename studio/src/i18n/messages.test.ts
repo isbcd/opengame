@@ -3,6 +3,7 @@ import { languages, translate, isKnownMessage, sourceMessage } from './messages'
 import { dictionaries, mvpMessages } from './sourceCatalog';
 import mvpUi from './mvp-ui.json';
 import errorUi from './error-ui.json';
+import brandKitUi from './brand-kit-ui.json';
 import settingsUi from './settings-ui.json';
 import templateUi from './template-ui.json';
 import mcpUi from './mcp-ui';
@@ -215,7 +216,7 @@ describe('editor language resources', () => {
 
 it('keeps Chinese additions interpolated and preserves fallback for unexposed advanced controls', () => {
   const otherLocales = languages.filter(language => language.locale !== 'zh-CN').map(({ locale }) => {
-    const entries = [errorUi, templateUi, settingsUi].map(resource =>
+    const entries = [errorUi, brandKitUi, templateUi, settingsUi].map(resource =>
       resource[locale as keyof typeof resource]);
     const additions: Record<string, string> = Object.assign(
       {},
