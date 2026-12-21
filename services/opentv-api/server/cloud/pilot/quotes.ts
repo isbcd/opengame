@@ -131,7 +131,7 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
       }
       if (unpricedNodeIds.length > 0) {
         reasons.push(
-          `node(s) missing data.model: ${unpricedNodeIds.join(', ')} (configure a supported model ID such as "nano-banana-3" or "happywan-i2v")`,
+          `node(s) missing data.model: ${unpricedNodeIds.join(', ')} (configure a supported model ID such as "nano-banana-3" or "happywan")`,
         );
       }
       throw new Denied(400, 'INVALID_BATCH', {
@@ -197,7 +197,10 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
   const costs = new Map<string, bigint>();
   let baseline = 0n;
   for (const item of selected) {
-    const cost = await media.estimate(actor, item.data);
+    const cost = await media.estimate(actor, {
+      ...item.data,
+      ...(item.type ? { nodeType: item.type } : {}),
+    });
     costs.set(item.id, cost);
     baseline += cost;
   }
@@ -333,14 +336,15 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?
         const scope = [workspaceId, quote, project, memberId];
         if (order) {
           const cost = costs.get(order.targetNodeId);
-          if (!cost) throw new Denied(400, 'INVALID_RETAKE');
+          if (cost === undefined) throw new Denied(400, 'INVALID_RETAKE');
           const runId = digest(JSON.stringify(['retake', quote, order.requestId]));
           // Insert and reserve in one transaction. A replay never consumes budget twice.
           if (await queue(client, actor, project, input, runId, [order.targetNodeId])) {
             const reserved = await client.query(
               `UPDATE tv_quote_confirmations SET reserved_cost=reserved_cost+$5
               WHERE workspace_id=$1 AND quote_id=$2 AND project_id=$3 AND member_id=$4
-                AND revoked_at IS NULL AND expires_at>clock_timestamp() AND $5::bigint>0 AND $5<=baseline_cost/5-reserved_cost`,
+                AND revoked_at IS NULL AND expires_at>clock_timestamp()
+                AND $5::bigint>=0 AND ($5::bigint=0 OR $5<=baseline_cost/5-reserved_cost)`,
               [...scope, cost],
             );
             if (!reserved.rowCount) throw new Denied(409, 'RETAKE_BUDGET_EXCEEDED');

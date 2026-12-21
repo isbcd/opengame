@@ -3763,20 +3763,44 @@ function createAppStore(
 
   refreshModels: async (opts) => {
     if (isCloud() && !host) {
+      const normalizeCloudModel = (m: ModelDescriptor, providerId: string): ModelDescriptor => {
+        const isSeedance25 = m.modality === 'video' && /seedance-2\.5/i.test(m.id);
+        const supportedModes = isSeedance25 && m.supportedModes && !m.supportedModes.includes('text-to-video')
+          ? ['text-to-video' as const, ...m.supportedModes]
+          : m.supportedModes;
+        return {
+          ...m,
+          supportedModes,
+          providerKind: 'opendesign-account' as const,
+          providerId,
+        };
+      };
+      const request = ++modelRequest;
+      try {
+        const { models: liveModels, warnings } = await api.listModelsWithWarnings({
+          modality: opts?.modality,
+          providerId: opts?.providerId,
+          q: opts?.q,
+          refresh: opts?.refresh,
+        });
+        if (request !== modelRequest) return false;
+        if (liveModels.length > 0) {
+          const normalized = liveModels.map(m => normalizeCloudModel(m, m.providerId || 'opendesign-account'));
+          set({
+            models: normalized,
+            modelsLoaded: true,
+            modelsStatus: 'ready',
+            modelDefaults: modelDefaults(normalized, {}),
+            modelWarnings: warnings ?? [],
+          });
+          return true;
+        }
+      } catch {
+        if (request !== modelRequest) return false;
+      }
       const models = initialModels
         .filter(m => m.providerKind !== 'local-video' && m.providerKind !== 'local-agent')
-        .map(m => {
-          const isSeedance25 = m.modality === 'video' && /seedance-2\.5/i.test(m.id);
-          const supportedModes = isSeedance25 && m.supportedModes && !m.supportedModes.includes('text-to-video')
-            ? ['text-to-video' as const, ...m.supportedModes]
-            : m.supportedModes;
-          return {
-            ...m,
-            supportedModes,
-            providerKind: 'opendesign-account' as const,
-            providerId: 'opendesign',
-          };
-        });
+        .map(m => normalizeCloudModel(m, 'opendesign'));
       set({ models, modelsLoaded: true, modelsStatus: 'ready', modelDefaults: modelDefaults(models, {}) });
       return true;
     }

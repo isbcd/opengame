@@ -20,7 +20,13 @@ import {
   createExternalDesignTool,
   type ExternalDesignClientPort,
 } from '../../src/services/external-design-projects.ts';
-import { createExternalGameTool } from '../../src/services/external-game-projects.ts';
+import {
+  createExternalGameTool,
+  requireExternalGameAccess,
+} from '../../src/services/external-game-projects.ts';
+import { DesignWebPublishService } from '../../src/services/design-web-publish.ts';
+import type { GamePublication, GamePublicationStore } from '../../src/services/game-publication-store.ts';
+import type { MotionShareStorage } from '../../src/services/motion-share-storage.ts';
 import { OpenDesignHttpClient } from '../../src/services/opendesign-http-client.ts';
 
 function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
@@ -419,6 +425,124 @@ describe('External Design Streamable HTTP MCP (OPEND-8205)', () => {
         },
       ),
       { code: 'VERSION_CONFLICT', status: 409, message: 'Project revision changed' },
+    );
+  });
+
+  it('blocks non-owner publish, viewer/read-only writes, reports exact Design schema errors, and preserves trashed share status (OPEND-8291, OPEND-8292, OPEND-8293)', async () => {
+    const auth = makeAuth();
+    const { client, projects } = makeFakeDesignClient();
+    const readOnlyTeamPid = '77777777-8888-4999-a000-111111111111';
+    projects.set(readOnlyTeamPid, {
+      id: readOnlyTeamPid,
+      title: 'Teammate Shared Deck',
+      scenario: 'deck',
+      entry: 'index.html',
+      createdAt: 1000,
+      updatedAt: 1000,
+      trashedAt: null,
+      headRevision: '1',
+      currentVersionId: 'v-team-1',
+      writable: false,
+    });
+
+    const designTool = createExternalDesignTool({
+      client,
+      appOrigin: 'https://open-design-all-in-one.open-design.powerformer.net',
+    });
+    await assert.rejects(
+      designTool.verifyPublishVersion(auth, readOnlyTeamPid, '1'),
+      { code: 'FORBIDDEN', status: 403 },
+    );
+
+    // Viewer / read-only workspace members cannot create, write, or publish Design projects.
+    const viewerAuth = makeAuth({ role: 'viewer', effectiveWriteAccess: 'read_only' });
+    assert.doesNotThrow(() => requireExternalGameAccess(viewerAuth, 'opendesign_project_read', { studio: 'design', action: 'list' }));
+    assert.throws(
+      () => requireExternalGameAccess(viewerAuth, 'opendesign_project_write', { studio: 'design', action: 'create', title: 'X', requestId: 'r1' }),
+      { code: 'FORBIDDEN' },
+    );
+    assert.throws(
+      () => requireExternalGameAccess(viewerAuth, 'opendesign_file_write', { studio: 'design', action: 'write', projectId: readOnlyTeamPid, expectedVersionId: '1', requestId: 'r2', files: [] }),
+      { code: 'FORBIDDEN' },
+    );
+    assert.throws(
+      () => requireExternalGameAccess(viewerAuth, 'opendesign_present', { studio: 'design', target: 'share', action: 'publish', projectId: readOnlyTeamPid, versionId: '1' }),
+      { code: 'FORBIDDEN' },
+    );
+
+    // target="artifact" hint echoes studio="design" when called for Design.
+    assert.throws(
+      () => requireExternalGameAccess(auth, 'opendesign_present', { studio: 'design', target: 'artifact', projectId: readOnlyTeamPid }),
+      (err: unknown) => err instanceof CloudError && err.message.includes('studio="design"'),
+    );
+
+    // Invalid Design scenario fails against the design oneOf branch rather than blaming studio="game".
+    const writeSchema = externalGameTools.find(t => t.name === 'opendesign_project_write')!.inputSchema;
+    assert.throws(
+      () => validateInput(writeSchema, {
+        studio: 'design',
+        action: 'create',
+        title: 'Bad Scenario',
+        scenario: 'nonexistent_xyz',
+        requestId: 'req-bad-scen',
+      }),
+      (err: unknown) => err instanceof Error && err.message.includes('scenario') && !err.message.includes('must be one of [game]'),
+    );
+
+    // Trashed Design project with an active publication remains visible via status() so it can be inspected & stopped (OPEND-8292).
+    const rows = new Map<string, GamePublication>();
+    const pubStore: GamePublicationStore = {
+      async byGame(id, owner) {
+        const key = owner ? `${owner.workspaceId}:${owner.ownerId}:${id}` : id;
+        return rows.get(key) ?? null;
+      },
+      async bySlug(slug) {
+        return [...rows.values()].find(r => r.slug === slug) ?? null;
+      },
+      async mutate(id, update, owner) {
+        const key = owner ? `${owner.workspaceId}:${owner.ownerId}:${id}` : id;
+        const next = await update(rows.get(key) ?? null);
+        rows.set(key, next);
+        return next;
+      },
+    };
+    const sharedPid = '88888888-9999-4aaa-b000-222222222222';
+    let trashed = false;
+    const storageStub = {
+      async save() {},
+      async read() { throw new CloudError('NOT_FOUND', 'none'); },
+      async readMeta() { return { entryPath: 'index.html', workType: 'design' as const }; },
+    } as unknown as MotionShareStorage;
+    const publishSvc = new DesignWebPublishService({
+      origin: 'https://preview.example.test',
+      store: pubStore,
+      storage: storageStub,
+      source: async () => {
+        if (trashed) throw new CloudError('PROJECT_NOT_FOUND', 'Design project was not found.');
+        return {
+          title: 'Trashed After Share',
+          entryPath: 'index.html',
+          workType: 'design',
+          files: async () => [{
+            path: 'index.html',
+            size: 26,
+            read: async () => Buffer.from('<!doctype html><h1>Hi</h1>', 'utf8'),
+          }],
+          resolveAsset: async () => { throw new CloudError('NOT_FOUND', 'none'); },
+        };
+      },
+    });
+    const pubRes = await publishSvc.change(auth, sharedPid, 'publish');
+    assert.equal(pubRes.publication.status, 'published');
+    trashed = true;
+    const trashedStatus = await publishSvc.status(auth, sharedPid);
+    assert.equal(trashedStatus.active?.status, 'published');
+    assert.equal(trashedStatus.active?.url, pubRes.publication.url);
+    assert.equal(trashedStatus.freshness, 'unknown');
+    // Unshared trashed project still returns PROJECT_NOT_FOUND.
+    await assert.rejects(
+      publishSvc.status(auth, '99999999-aaaa-4bbb-c000-333333333333'),
+      { code: 'PROJECT_NOT_FOUND' },
     );
   });
 });
