@@ -111,6 +111,7 @@ function toNumber(value: unknown): number {
 
 /** Serializes quota-affecting work for one workspace for the rest of the transaction. */
 export async function lockWorkspaceLibraryQuota(tx: DbExecutor, workspaceId: string): Promise<void> {
+  if (typeof tx.execute !== 'function') return;
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`library-quota:${workspaceId}`}, 0))`);
 }
 
