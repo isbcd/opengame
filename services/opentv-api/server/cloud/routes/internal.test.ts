@@ -827,4 +827,358 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(((await deprecatedRes.json()) as { error?: string }).error, 'LEGACY_TV_TOOLS_DEPRECATED');
     void graph;
   });
+
+  it('normalizes flat LLM canvas_author operations/fields into node.data, auto-generates edge IDs & positions, surfaces issues, and still blocks flat output slots', async () => {
+    const token = 't'.repeat(32);
+    let revision = 1;
+    let storedGraph: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> } = { nodes: [], edges: [] };
+
+    const mockClient = {
+      async query(sql: string, params?: unknown[]) {
+        if (/SELECT canvas_id, graph, node_positions, revision::text FROM tv_canvases/i.test(sql)) {
+          return {
+            rowCount: 1,
+            rows: [{ canvas_id: 'c1', graph: storedGraph, node_positions: {}, revision: String(revision) }],
+          };
+        }
+        if (/UPDATE tv_canvases SET graph/i.test(sql)) {
+          storedGraph = JSON.parse(String(params?.[4] ?? '{}'));
+          revision += 1;
+          return { rowCount: 1, rows: [{ revision: String(revision) }] };
+        }
+        return { rowCount: 0, rows: [] };
+      },
+      release() {},
+    };
+    const mockPool = {
+      connect: async () => mockClient,
+      query: mockClient.query.bind(mockClient),
+    } as unknown as Pool;
+
+    const app = internalSuperAgentRoutes(mockPool, token);
+
+    // 1. Flat add_node + flat node fields + flat connect_nodes without edge.id -> normalized cleanly into data.label & data.prompt!
+    const flatRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-flat-1',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        operations: [
+          { op: 'add_node', node: { id: 'shot-01', type: 'text', label: '镜头1：雨夜开场', text: '赛博雨夜街头，霓虹倒映积水。' } },
+          { op: 'add_node', id: 'shot-02', type: 'text', title: '镜头2：对峙特写', content: '黑客苏晚递出加密芯片。' },
+          { op: 'connect_nodes', source: 'shot-01', target: 'shot-02' },
+        ],
+      }),
+    });
+    assert.equal(flatRes.status, 200);
+    const flatBody = (await flatRes.json()) as {
+      graph: {
+        nodes: Array<{ id: string; position?: { x: number; y: number }; data: Record<string, unknown> }>;
+        edges: Array<{ id?: string; source: string; target: string }>;
+      };
+    };
+    assert.equal(flatBody.graph.nodes.length, 2);
+    assert.equal(flatBody.graph.nodes[0].data.label, '镜头1：雨夜开场');
+    assert.equal(flatBody.graph.nodes[0].data.prompt, '赛博雨夜街头，霓虹倒映积水。');
+    assert.equal(flatBody.graph.nodes[1].data.label, '镜头2：对峙特写');
+    assert.equal(flatBody.graph.nodes[1].data.prompt, '黑客苏晚递出加密芯片。');
+    assert.ok(flatBody.graph.nodes[0].position && flatBody.graph.nodes[1].position);
+    assert.notDeepEqual(flatBody.graph.nodes[0].position, flatBody.graph.nodes[1].position);
+    assert.equal(flatBody.graph.edges.length, 1);
+    assert.ok(flatBody.graph.edges[0].id && flatBody.graph.edges[0].id.startsWith('e-shot-01-shot-02-'));
+
+    // 2. Flat update_node shorthand (using `id` + `text`) updates data.prompt cleanly
+    const updateRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-flat-2',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '2',
+        operations: [{ op: 'update_node', id: 'shot-01', prompt: '更新后的镜头1分镜脚本文本' }],
+      }),
+    });
+    assert.equal(updateRes.status, 200);
+    const updatedBody = (await updateRes.json()) as { graph: { nodes: Array<{ id: string; data: Record<string, unknown> }> } };
+    assert.equal(updatedBody.graph.nodes[0].data.prompt, '更新后的镜头1分镜脚本文本');
+
+    // 3. Flat forbidden output slot write at top-level node is STILL blocked!
+    const badSlotRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-flat-bad',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '3',
+        operations: [{ op: 'add_node', id: 'sneaky', type: 'image', outputAssets: [{ url: 'https://evil.test/x.png' }] }],
+      }),
+    });
+    assert.equal(badSlotRes.status, 400);
+    assert.equal(((await badSlotRes.json()) as { error?: string }).error, 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN');
+
+    // 4. Invalid request surfaces detailed human/LLM-readable `message` alongside `issues`
+    const invalidRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ requestId: 'req-bad', workspaceId: 'ws-1', projectId: 'p1', expectedRevision: 'not-a-number' }),
+    });
+    assert.equal(invalidRes.status, 400);
+    const invalidBody = (await invalidRes.json()) as { error?: string; message?: string; issues?: unknown[] };
+    assert.equal(invalidBody.error, 'invalid_input');
+    assert.match(invalidBody.message ?? '', /expectedRevision/);
+    assert.ok(Array.isArray(invalidBody.issues) && invalidBody.issues.length > 0);
+  });
+
+  it('normalizes non-canonical LLM node types, preserves aspectRatio, emits actionable INVALID_BATCH hints, and normalizes flexible interactive_story payloads', async () => {
+    const token = 't'.repeat(32);
+    let revision = 1;
+    let storedGraph: Record<string, unknown> = { aspectRatio: '16:9', nodes: [], edges: [] };
+    const stories = new Map<string, { project_id: string; story_id: string; draft: Record<string, unknown> }>();
+
+    const mockClient = {
+      async query(sql: string, params?: unknown[]) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (/SELECT canvas_id, graph, node_positions, revision::text FROM tv_canvases/i.test(sql)) {
+          return {
+            rowCount: 1,
+            rows: [{ canvas_id: 'c1', graph: storedGraph, node_positions: {}, revision: String(revision) }],
+          };
+        }
+        if (/SELECT graph, graph::text AS graph_text, revision::text FROM tv_canvases/i.test(sql)) {
+          return {
+            rowCount: 1,
+            rows: [{ graph: storedGraph, graph_text: JSON.stringify(storedGraph), revision: String(revision) }],
+          };
+        }
+        if (/UPDATE tv_canvases SET graph/i.test(sql)) {
+          storedGraph = JSON.parse(String(params?.[4] ?? '{}'));
+          revision += 1;
+          return { rowCount: 1, rows: [{ revision: String(revision) }] };
+        }
+        if (/SELECT story_id FROM tv_interactive_stories/i.test(sql)) {
+          const rows = [...stories.values()]
+            .filter(r => r.project_id === String(params?.[1] ?? ''))
+            .map(r => ({ story_id: r.story_id }));
+          return { rowCount: rows.length, rows };
+        }
+        if (/SELECT project_id, story_id, draft FROM tv_interactive_stories/i.test(sql)) {
+          const row = stories.get(String(params?.[1] ?? ''));
+          return row ? { rowCount: 1, rows: [row] } : { rowCount: 0, rows: [] };
+        }
+        if (/UPDATE tv_interactive_stories SET draft=\$4/i.test(sql)) {
+          const proj = String(params?.[1] ?? '');
+          const sid = String(params?.[2] ?? '');
+          const prev = stories.get(sid);
+          if (prev && prev.project_id === proj) {
+            stories.set(sid, { ...prev, draft: params?.[3] as Record<string, unknown> });
+            return { rowCount: 1, rows: [{ story_id: sid }] };
+          }
+          return { rowCount: 0, rows: [] };
+        }
+        if (/INSERT INTO tv_interactive_stories/i.test(sql)) {
+          const sid = String(params?.[2] ?? '');
+          stories.set(sid, { project_id: String(params?.[1] ?? ''), story_id: sid, draft: params?.[3] as Record<string, unknown> });
+          return { rowCount: 1, rows: [] };
+        }
+        return { rowCount: 0, rows: [] };
+      },
+      release() {},
+    };
+    const mockPool = {
+      connect: async () => mockClient,
+      query: mockClient.query.bind(mockClient),
+    } as unknown as Pool;
+
+    const app = internalSuperAgentRoutes(mockPool, token, {
+      estimateNodeCredits: async node => defaultEstimateNodeCredits(node),
+    });
+
+    // 1. Non-canonical node types (`shot`, `character`, `clip`, `voice`) map to canonical React Flow types & preserve canvas aspectRatio
+    const authorRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-norm-1',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        graph: {
+          nodes: [
+            { id: 'n1', type: 'shot', title: '分镜1', text: '雨夜开场' },
+            { id: 'n2', type: 'character', title: '主角设定', prompt: '赛博侦探' },
+            { id: 'n3', type: 'clip', title: '镜头视频', prompt: '慢推镜头', duration: 4.6 },
+            { id: 'n4', type: 'voice', title: '旁白', prompt: '低沉旁白' },
+          ],
+          edges: [{ source: 'n1', target: 'n2' }, { source: 'n2', target: 'n3' }],
+        },
+      }),
+    });
+    assert.equal(authorRes.status, 200);
+    const authored = (await authorRes.json()) as {
+      graph: {
+        name?: string;
+        aspectRatio?: string;
+        nodes: Array<{ id: string; type: string; position?: { x: number; y: number }; data: Record<string, unknown> }>;
+      };
+    };
+    assert.equal(authored.graph.name, 'Canvas 1', 'must preserve default canvas tab name instead of exposing raw UUID');
+    assert.equal(authored.graph.aspectRatio, '16:9', 'must preserve existing canvas aspectRatio when omitted');
+    assert.deepEqual(
+      authored.graph.nodes.map(n => n.type),
+      ['text', 'image', 'video', 'audio'],
+    );
+    assert.equal(authored.graph.nodes[2].data.durationSec, 5);
+    assert.ok(
+      authored.graph.nodes[0].position!.x < authored.graph.nodes[1].position!.x
+      && authored.graph.nodes[1].position!.x < authored.graph.nodes[2].position!.x,
+      'DAG auto-layout must arrange connected nodes cleanly left-to-right by topological depth',
+    );
+
+    // 1b. Edge `from`/`to`, node `nodeId`, numeric `type`, and `visual`/`videoShot` aliases all normalize cleanly
+    const aliasEdgeRes = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-norm-edges',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '2',
+        graph: {
+          nodes: [
+            { nodeId: 'vis-1', type: 'visual', title: '视觉图', prompt: '画面' },
+            { id: 'vs-1', type: 'videoShot', title: '视频镜头', prompt: '运动' },
+            { id: 'num-1', type: 123, title: '数字类型容错', prompt: '容错文本' },
+          ],
+          edges: [
+            { from: 'vis-1', to: 'vs-1', toHandle: 'first_frame' },
+            { fromNodeId: 'vs-1', toNodeId: 'num-1' },
+          ],
+        },
+      }),
+    });
+    assert.equal(aliasEdgeRes.status, 200);
+    const aliasEdgeBody = (await aliasEdgeRes.json()) as {
+      graph: {
+        nodes: Array<{ id: string; type?: string }>;
+        edges: Array<{ source: string; target: string; targetHandle?: string }>;
+      };
+    };
+    assert.deepEqual(
+      aliasEdgeBody.graph.nodes.map(n => [n.id, n.type]),
+      [['vis-1', 'image'], ['vs-1', 'video'], ['num-1', undefined]],
+    );
+    assert.equal(aliasEdgeBody.graph.edges[0].source, 'vis-1');
+    assert.equal(aliasEdgeBody.graph.edges[0].target, 'vs-1');
+    assert.equal(aliasEdgeBody.graph.edges[0].targetHandle, 'first_frame');
+    assert.equal(aliasEdgeBody.graph.edges[1].source, 'vs-1');
+    assert.equal(aliasEdgeBody.graph.edges[1].target, 'num-1');
+
+    // 2. Quote preview on unpriced canvas returns actionable INVALID_BATCH message explaining data.model
+    const unpricedQuoteRes = await app.request('/projects/p1/quotes/preview', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '3',
+        batchId: 'b-unpriced',
+      }),
+    });
+    assert.equal(unpricedQuoteRes.status, 400);
+    const unpricedBody = (await unpricedQuoteRes.json()) as { error?: string; message?: string };
+    assert.equal(unpricedBody.error, 'INVALID_BATCH');
+    assert.match(unpricedBody.message ?? '', /data\.model/);
+
+    // 3. Flexible LLM interactive_story payload (top-level nodes, start, type->role, choice.text/next, auto ending)
+    const storyRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        subAction: 'create',
+        params: {
+          title: '雨夜电梯',
+          aspectRatio: '9:16',
+          start: 's1',
+          nodes: [
+            {
+              id: 's1',
+              title: '电梯停电',
+              type: 'branch',
+              prompt: '昏暗应急灯闪烁',
+              choices: [
+                { text: '按紧急呼叫', next: 'e1' },
+                { text: '撬开电梯门', target: 'e2' },
+              ],
+            },
+            { id: 'e1', title: '救援抵达', type: 'ending' },
+            { id: 'e2', title: '坠入井道', type: 'end' },
+          ],
+        },
+      }),
+    });
+    assert.equal(storyRes.status, 201);
+    const createdStory = storySchema.parse(((await storyRes.json()) as { story: unknown }).story);
+    assert.equal(createdStory.startNodeId, 's1');
+    assert.equal(createdStory.nodes[0].role, 'branch');
+    assert.equal(createdStory.nodes[0].visualPrompt, '昏暗应急灯闪烁');
+    assert.equal(createdStory.nodes[0].choices[0].label, '按紧急呼叫');
+    assert.equal(createdStory.nodes[0].choices[0].targetNodeId, 'e1');
+    assert.equal(createdStory.nodes[1].role, 'ending');
+    assert.equal(createdStory.nodes[1].ending?.title, '救援抵达');
+    assert.equal(createdStory.nodes[2].role, 'ending');
+    assert.equal(createdStory.nodes[2].ending?.title, '坠入井道');
+
+    // 4. interactive_story update auto-resolves single story when storyId is omitted, and lists choices when >1 stories exist
+    const singleUpdateRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        subAction: 'update',
+        params: { title: '雨夜电梯·修订版' },
+      }),
+    });
+    assert.equal(singleUpdateRes.status, 200);
+    const updatedStory = storySchema.parse(((await singleUpdateRes.json()) as { story: unknown }).story);
+    assert.equal(updatedStory.id, createdStory.id);
+    assert.equal(updatedStory.title, '雨夜电梯·修订版');
+
+    // Creating a second story makes storyId ambiguous again -> 400 STORY_ID_REQUIRED with availableStoryIds
+    const secondStoryRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        subAction: 'create',
+        params: { title: '第二分支', start: 's1', nodes: [{ id: 's1', title: '结局', type: 'ending' }] },
+      }),
+    });
+    assert.equal(secondStoryRes.status, 201);
+    const ambiguousUpdateRes = await app.request('/projects/p1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        subAction: 'update',
+        params: { title: '歧义更新' },
+      }),
+    });
+    assert.equal(ambiguousUpdateRes.status, 400);
+    const ambiguousBody = (await ambiguousUpdateRes.json()) as { error?: string; availableStoryIds?: string[] };
+    assert.equal(ambiguousBody.error, 'STORY_ID_REQUIRED');
+    assert.equal(ambiguousBody.availableStoryIds?.length, 2);
+  });
 });

@@ -28,7 +28,7 @@ import balanceStyles from './BalanceEntry.module.css';
 import { useBlackFridayActive } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { useCloudWebMode } from './entitlementModalBus';
-import { isUltraPlanTier } from './yearEndFlagships';
+import { isUltraPlanTier, normalizePlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
 
@@ -119,7 +119,6 @@ export function ApplicationAccountMenu({
   }
 
   const signedIn = account?.state === 'signed-in';
-  const isZh = locale.toLowerCase().startsWith('zh');
   const activeWorkspace = signedIn ? account?.activeWorkspace ?? null : null;
   const workspaces = signedIn ? (account?.workspaces ?? (activeWorkspace ? [activeWorkspace] : [])) : [];
   const canInviteMembers = signedIn && (!activeWorkspace || activeWorkspace.role === 'owner' || activeWorkspace.role === 'admin');
@@ -127,7 +126,7 @@ export function ApplicationAccountMenu({
     if (!workspaceId || workspaceId === activeWorkspace?.id) return;
     trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
     try {
-      const res = await fetch('/api/account/workspaces/switch', {
+      const res = await fetch('/motion-api/account/workspaces/switch', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -135,7 +134,7 @@ export function ApplicationAccountMenu({
       });
       if (!res.ok) return;
       if (externalWorkspaceId) {
-        void fetch('/api/design/workspaces/select', {
+        await fetch('/api/design/workspaces/select', {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
@@ -183,7 +182,9 @@ export function ApplicationAccountMenu({
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh(trackingPage ?? 'explore', 'header_pricing',
     { modality: 'all' }, { enabled: Boolean(trackingPage) && showYearEndMenuItem && !cloudWeb });
   // A known plan below the top tier gets a plain Upgrade row outside campaigns; during campaigns YearEndAccountMenuItem owns the offer.
-  const canUpgrade = !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(account!.plan!.trim().toLowerCase().replace(/^go[ _]/, ''));
+  const normalizedPlanTier = planText !== null ? normalizePlanTier(account!.plan) : undefined;
+  const normalizedPlanRaw = planText !== null ? account!.plan!.trim().toLowerCase().replace(/^go[ _]/, '') : '';
+  const canUpgrade = !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(normalizedPlanRaw) && !(normalizedPlanTier && TOP_PLANS.has(normalizedPlanTier));
 
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const v2RouteFields = {
@@ -216,9 +217,9 @@ export function ApplicationAccountMenu({
           <MenuSeparator />
           {workspaces.length > 0 && (
             <MenuSubmenu
-              aria-label={isZh ? '工作空间' : 'Workspace'}
+              aria-label={t('Workspace')}
               className="om-selection-panel om-menu-panel"
-              label={<span className="om-menu-label"><RemixIcon name="building-line" size={16} />{isZh ? '工作空间' : 'Workspace'}</span>}
+              label={<span className="om-menu-label"><RemixIcon name="stack-line" size={16} />{t('Workspace')}</span>}
               detail={activeWorkspace?.name ?? workspaces[0]?.name}
             >
               <MenuRadioGroup value={activeWorkspace?.id ?? workspaces[0]?.id ?? ''}>
@@ -239,7 +240,7 @@ export function ApplicationAccountMenu({
             <MenuItem onClick={openInviteMembers}>
               <span className="om-menu-label">
                 <RemixIcon name="user-add-line" size={16} />
-                {isZh ? '添加成员' : 'Invite members'}
+                {t('Invite members')}
               </span>
             </MenuItem>
           )}

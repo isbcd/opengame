@@ -1768,6 +1768,32 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(deckWithTpl, /≤ 55 KB total/);
   assert.match(deckWithTpl, /cap post-write fixes to at most 2–3 targeted `edit` calls/);
   assert.match(deckWithTpl, /NEVER run `mkdir` on `\/workspace\/projects\/_outputs`/);
+  assert.match(deckWithTpl, /INSIDE `parameters: \{ \.\.\. \}` \(NEVER as top-level fields/);
+  assert.match(deckWithTpl, /save it directly inside `\/workspace\/projects\/_outputs\/`/);
+
+  const mediaOnly = pilotDesignRuntimeGuidance({
+    entryMode: 'image',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(mediaOnly);
+  assert.match(mediaOnly, /Cloud sandbox path & tools rule/);
+  assert.match(mediaOnly, /INSIDE `parameters: \{ \.\.\. \}` \(NEVER as top-level fields/);
+  assert.match(mediaOnly, /save it directly inside `\/workspace\/projects\/_outputs\/`/);
+
+  const motionOnly = pilotDesignRuntimeGuidance({
+    entryMode: 'motion',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(motionOnly);
+  assert.match(motionOnly, /Cloud sandbox path & tools rule/);
 
   const readOnlyActive = pilotDesignRuntimeGuidance({
     entryMode: 'design',

@@ -68,19 +68,95 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
   useEffect(() => {
     onReady(state === 'ready' ? previewKey : '');
     if (state !== 'loading') return;
-    const timer = window.setTimeout(() => {
-      const thumb = preview.current?.querySelector<HTMLImageElement>('img[data-thumbnail]');
-      // A queued encode says nothing about the original. Give an image its
-      // own load budget, or check the video while keeping the play control.
-      if (thumb && !fallback) {
-        setFallback(true);
-        if (thumb.dataset.thumbnail === 'video') void posterUnavailable();
-      } else {
-        setState('timeout');
+    const isMediaAlreadyReady = () => {
+      const root = preview.current;
+      if (!root) return false;
+      const img = root.querySelector<HTMLImageElement>('img');
+      if (img && img.complete && img.naturalWidth > 0 && !img.dataset.posterFailed) return true;
+      const video = root.querySelector<HTMLVideoElement>('video');
+      if (video && video.readyState >= 1) return true;
+      return false;
+    };
+    if (isMediaAlreadyReady()) {
+      setState('ready');
+      return;
+    }
+    const timeoutMs = isCloud() || isExternalAssetUrl(asset.url) ? 45_000 : 15_000;
+    let timer = 0;
+    let videoGraceUsed = false;
+    let waitingForVisibility = false;
+    const arm = () => {
+      window.clearTimeout(timer);
+      if (typeof document !== 'undefined' && document.hidden) {
+        // Browsers suspend <video preload="metadata"> in background tabs; do not
+        // count hidden-tab suspension against the load timeout.
+        waitingForVisibility = true;
+        return;
       }
-    }, 15_000);
-    return () => window.clearTimeout(timer);
-  }, [state, previewKey, onReady, fallback]);
+      waitingForVisibility = false;
+      timer = window.setTimeout(() => {
+        if (isMediaAlreadyReady()) {
+          setState('ready');
+          return;
+        }
+        if (typeof document !== 'undefined' && document.hidden) {
+          waitingForVisibility = true;
+          return;
+        }
+        const video = preview.current?.querySelector<HTMLVideoElement>('video');
+        // VideoFrame defers attaching `src` while offscreen or waiting in the
+        // metadata concurrency queue; keep waiting instead of reporting timeout.
+        if (video && !video.getAttribute('src')) {
+          arm();
+          return;
+        }
+        // Grant one extra window when a cloud video is actively streaming metadata from S3.
+        if (
+          video
+          && !videoGraceUsed
+          && !video.error
+          && video.networkState === HTMLMediaElement.NETWORK_LOADING
+        ) {
+          videoGraceUsed = true;
+          arm();
+          return;
+        }
+        const thumb = preview.current?.querySelector<HTMLImageElement>('img[data-thumbnail]');
+        // A queued encode says nothing about the original. Give an image its
+        // own load budget, or check the video while keeping the play control.
+        if (thumb && !fallback) {
+          setFallback(true);
+          if (thumb.dataset.thumbnail === 'video') void posterUnavailable();
+        } else {
+          setState('timeout');
+        }
+      }, timeoutMs);
+    };
+    const onVisibilityChange = () => {
+      if (typeof document === 'undefined' || document.hidden) return;
+      if (isMediaAlreadyReady()) {
+        setState('ready');
+        return;
+      }
+      const video = preview.current?.querySelector<HTMLVideoElement>('video');
+      if (
+        video
+        && video.readyState === 0
+        && !video.error
+        && video.getAttribute('src')
+        && video.networkState === HTMLMediaElement.NETWORK_IDLE
+      ) {
+        video.load();
+      }
+      if (waitingForVisibility) arm();
+    };
+    arm();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [state, previewKey, onReady, fallback, asset.url]);
 
   async function posterUnavailable() {
     // A missing encoder must not block playback or hash every clip on pan.
@@ -99,7 +175,7 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
   }
 
   async function check(retry: boolean, file?: File) {
-    if (isCloud()) {
+    if (isCloud() && !isExternalAssetUrl(asset.url)) {
       if (!retry && refreshed.current === asset.id) return setState('failed');
       refreshed.current = asset.id;
       try {
@@ -112,7 +188,13 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
       return;
     }
     if (!local) {
-      setState(retry ? 'loading' : 'failed');
+      if (retry) {
+        setFallback(false);
+        retryPreview();
+        setState('loading');
+      } else {
+        setState('failed');
+      }
       return;
     }
     current.current?.abort();

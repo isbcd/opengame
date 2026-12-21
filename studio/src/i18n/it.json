@@ -1860,5 +1860,7 @@
   "Zoom out": "Rimpicciolire",
   "Zoom timeline to selected clips": "Ingrandisce la timeline sulla clip selezionata",
   "Zoom to selected clips": "Ingrandisce la clip selezionata",
-  "Zoom to selected clips ({value0})": "Zoom sulla clip selezionata ({value0})"
+  "Zoom to selected clips ({value0})": "Zoom sulla clip selezionata ({value0})",
+  "Workspace": "Area di lavoro",
+  "Invite members": "Invita membri"
 }
