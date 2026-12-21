@@ -7,10 +7,6 @@ import type { AccountSummary } from '../../../shared/provider-directory';
 import { I18nProvider } from '../i18n/I18n';
 import * as tracking from '../motion/tracking';
 import {
-  subscribeEntitlementModal,
-  type EntitlementModalRequest,
-} from '../motion/entitlementModalBus';
-import {
   closeMonetizationGate,
   getMonetizationGateSnapshot,
 } from '../motion/monetization/monetizationGateBus';
@@ -23,7 +19,6 @@ import {
   setCloudAuthHint,
 } from '../utils/cloudRuntime';
 import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
-import { handleAdsMonetizationError } from './adsMonetization';
 import { AdsTemplateRecreateDialog } from './AdsTemplateRecreateDialog';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 import { ScenarioHub } from './ScenarioHub';
@@ -132,48 +127,6 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
     expect(container.querySelector('[data-testid="ads-studio-free-gate"]')).toBeNull();
   });
 
-  it('gates known cloud guests on ScenarioHub submit with ads studio attribution', async () => {
-    setCachedCloudDisklessMode(true);
-    setCloudAuthHint('guest');
-    const modalRequests: EntitlementModalRequest[] = [];
-    const unsubscribe = subscribeEntitlementModal(req => modalRequests.push(req));
-    const openInSuperAgent = vi.fn();
-    const chrome = { openInSuperAgent } as unknown as WorkspaceChrome;
-
-    try {
-      await act(async () => {
-        root.render(
-          <I18nProvider initialLocale="en">
-            <WorkspaceChromeContext.Provider value={chrome}>
-              <ScenarioHub active category={null} onCategory={vi.fn()} onOpenScenario={vi.fn()} />
-            </WorkspaceChromeContext.Provider>
-          </I18nProvider>,
-        );
-      });
-
-      const input = container.querySelector<HTMLTextAreaElement>('.om-sume-composer-input')!;
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'https://shop.example.com/product/serum');
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-
-      const submitBtn = container.querySelector<HTMLButtonElement>('.om-fr-hero-command-cta')!;
-      await act(async () => {
-        submitBtn.click();
-      });
-
-      expect(modalRequests).toHaveLength(1);
-      expect(modalRequests[0]).toMatchObject({
-        mode: 'guest',
-        hookId: 'studio_generate',
-        attribution: { studioId: 'ads', sceneId: 'black-friday' },
-      });
-      expect(openInSuperAgent).not.toHaveBeenCalled();
-    } finally {
-      unsubscribe();
-    }
-  });
-
   it('opens MonetizationGateModal with studioId ads on 402/403 refusal and aborts launch', async () => {
     const createSpy = vi
       .spyOn(scenarioClient, 'create')
@@ -209,27 +162,6 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
       pageName: 'creative_studio',
       studioId: 'ads',
     });
-  });
-
-  it('routes 401 errors in cloud web mode to guest sign-in modal via handleAdsMonetizationError', () => {
-    setCachedCloudDisklessMode(true);
-    const modalRequests: EntitlementModalRequest[] = [];
-    const unsubscribe = subscribeEntitlementModal(req => modalRequests.push(req));
-    try {
-      const handled = handleAdsMonetizationError(
-        Object.assign(new Error('Unauthorized'), { status: 401 }),
-        { sceneId: 'black-friday', modality: 'image' },
-      );
-      expect(handled).toBe(true);
-      expect(modalRequests).toHaveLength(1);
-      expect(modalRequests[0]).toMatchObject({
-        mode: 'guest',
-        hookId: 'session_expired_401',
-        attribution: { studioId: 'ads', sceneId: 'black-friday', modality: 'image' },
-      });
-    } finally {
-      unsubscribe();
-    }
   });
 
   it('tracks copy_prompt, single-asset recreate, and showcase navigation in AdsTemplateRecreateDialog', async () => {

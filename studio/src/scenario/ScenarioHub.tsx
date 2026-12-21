@@ -12,7 +12,7 @@ import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { upgradePlan, useAccountSummary } from '../motion/AccountSettings';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
 import { StudioFreeGateCard } from '../motion/monetization/StudioFreeGateCard';
-import { handleAdsMonetizationError, requestAdsGuestSignIn } from './adsMonetization';
+import { handleAdsMonetizationError } from './adsMonetization';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
@@ -219,9 +219,6 @@ export function ScenarioHub({
       );
       return;
     }
-    if (cloudGuest && requestAdsGuestSignIn({ hookId: 'studio_generate', modality: 'image', onSignedIn: () => uploadHeroPhotoFile(file) })) {
-      return;
-    }
     if (heroPhoto?.previewUrl.startsWith('blob:')) {
       URL.revokeObjectURL(heroPhoto.previewUrl);
     }
@@ -327,10 +324,6 @@ export function ScenarioHub({
       filterValue: activeHeroChannel.id,
       promptEdited: Boolean(trimmed || hasPhoto),
     });
-
-    if (cloudGuest && requestAdsGuestSignIn({ hookId: 'studio_generate', sceneId: targetId, onSignedIn: () => handleHeroStart(overrideBrief) })) {
-      return;
-    }
 
     if (chrome?.openInSuperAgent) {
       setHeroSubmitting(true);
