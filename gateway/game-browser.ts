@@ -43,7 +43,7 @@ export function gameViewportFor(
 
 export async function launchGameBrowser(
   puppeteer: { launch: (options: Record<string, unknown>) => Promise<Browser> },
-  options: { executablePath: string; userDataDir: string; timeout?: number; defaultViewport?: GameViewport },
+  options: { executablePath: string; userDataDir: string; tmpDir?: string; timeout?: number; defaultViewport?: GameViewport },
   platform: NodeJS.Platform = process.platform,
 ): Promise<Browser> {
   const baseArgs = platform === 'linux'
@@ -54,6 +54,7 @@ export async function launchGameBrowser(
     headless: true,
     pipe: true,
     userDataDir: options.userDataDir,
+    ...(options.tmpDir ? { env: { ...process.env, TMPDIR: options.tmpDir } } : {}),
     timeout: options.timeout ?? 20000,
     defaultViewport: options.defaultViewport ? { ...options.defaultViewport } : { ...LANDSCAPE_GAME_VIEWPORT },
     args: baseArgs,

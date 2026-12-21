@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile, utimes } from 'node:fs/promises';
 import os from 'node:os';
+import { checkRenderSpace, scratchPrefix, withRenderScratch } from '../../src/workers/render-scratch.ts';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
@@ -437,13 +438,13 @@ describe('worker-render Security Boundary: buildRenderSubprocessEnv & Isolated S
       await mkdir(staleFilmstripDir, { recursive: true });
       // So are the game copies and browser profiles of trailer recordings (OPEND-6533).
       // Those names are shared with the api and the desktop, so only ones an hour old go.
-      const staleTrailerDirs = ['opengame-revision-stale', 'openmotion-game-chrome-stale'].map(name => path.join(tmpBase, name));
+      const staleTrailerDirs = ['opengame-revision-stale', 'openmotion-game-chrome-stale', 'openmotion-trailer-frames-stale', 'trailer-cover-stale', scratchPrefix + 'stale'].map(name => path.join(tmpBase, name));
       const activeTrailerDir = path.join(tmpBase, 'opengame-revision-active');
       const hourAgo = new Date(Date.now() - 61 * 60_000);
       for (const dir of staleTrailerDirs) { await mkdir(dir, { recursive: true }); await utimes(dir, hourAgo, hourAgo); }
       await mkdir(activeTrailerDir, { recursive: true });
       const sweptCount = await sweepStaleRenderTempDirs(tmpBase, SILENT_LOGGER);
-      assert.equal(sweptCount, 3);
+      assert.equal(sweptCount, staleTrailerDirs.length + 1);
       await assert.rejects(() => access(staleFilmstripDir));
       for (const dir of staleTrailerDirs) await assert.rejects(() => access(dir));
       await access(activeTrailerDir);
@@ -1778,5 +1779,41 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
     } finally {
       await rm(tmpBase, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Render worker scratch isolation', () => {
+  it('removes each attempt independently on return, cancellation, timeout and failure', async () => {
+    const base = await mkdtemp(path.join(os.tmpdir(), 'render-test-'));
+    try {
+      let first = '';
+      await withRenderScratch(base, SILENT_LOGGER, async dir => {
+        first = dir;
+        for (const reason of ['cancelled', 'timeout', 'failed']) {
+          let second = '';
+          await assert.rejects(withRenderScratch(base, SILENT_LOGGER, async other => {
+            second = other;
+            await writeFile(path.join(other, 'frame.jpg'), 'frame');
+            throw new Error(reason);
+          }), new RegExp(reason));
+          await assert.rejects(access(second), { code: 'ENOENT' });
+          await access(first);
+        }
+      });
+      await assert.rejects(access(first), { code: 'ENOENT' });
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it('accounts for emptyDir usage even on a larger host filesystem', { skip: process.platform !== 'linux' }, async () => {
+    await withRenderScratch(os.tmpdir(), SILENT_LOGGER, async dir => {
+      await writeFile(path.join(dir, 'frame.jpg'), Buffer.alloc(65536, 1));
+      const space = await checkRenderSpace(dir, SILENT_LOGGER, 1024 ** 3);
+      assert.ok(space.used && space.used > 0);
+      assert.equal(space.low, true);
+      const local = await checkRenderSpace(dir, SILENT_LOGGER);
+      assert.equal(local.available, local.free);
+    });
   });
 });

@@ -3,6 +3,7 @@ import { consumeScopedTrailer } from './scoped-trailer.ts';
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
+import { checkRenderSpace, withRenderScratch } from './render-scratch.ts';
 import { DelayedError, Worker, type Job } from 'bullmq';
 import { VERSION } from '../../shared/version.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
@@ -573,7 +574,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
     : undefined;
   let activeJobs = 0;
 
-  const CATALOG_BAKE_YIELDED = Symbol('catalog-bake-yielded');
+  const RENDER_DELAYED = Symbol('render-delayed');
   const renderWorker = new Worker(
     QUEUE_NAMES.renderExport,
     async (job: Job, token?: string) => {
@@ -584,33 +585,47 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
           heartbeat.setActiveJobs(activeJobs);
           void heartbeat.pulse().catch(() => {});
           try {
-            if (name === 'game_trailer_scoped') {
-              return await consumeScopedTrailer(validateRenderExportPayload(name, job.data), job.id, token, config.TRAILER_BROKER_ORIGIN);
+            const base = os.tmpdir();
+            // Match the current render emptyDir budget without imposing it on local workers.
+            const limit = process.env.KUBERNETES_SERVICE_HOST ? 10 * 1024 ** 3 : undefined;
+            const space = await checkRenderSpace(base, logger, limit);
+            const context = { jobName: name, bullJobId: job.id, activeJobs, ...space };
+            if (space.low && token) {
+              logger.warn('Deferring render due to low scratch space', context);
+              await job.moveToDelayed(Date.now() + 30_000, token);
+              return RENDER_DELAYED;
             }
-            const validated = validateRenderExportPayload(name, job.data);
-            const result = await processRenderExportQueueJob(
-              {
-                db,
-                storage,
-                queues,
-                eventBus,
-                logger: logger.child({ queue: QUEUE_NAMES.renderExport, bullJobId: job.id, jobName: name }),
-                workerId,
-                cloudTracking,
-                workUsableMilestones,
-                concurrency,
-                captureWorkers: config.RENDER_CAPTURE_WORKERS,
-                bakeState,
-                shouldYieldCatalogBake,
-              },
-              name,
-              validated,
-            );
-            if (name === 'bake_catalog_filmstrips' && isYieldedCatalogBakeResult(result) && token) {
-              await job.moveToDelayed(Date.now() + CATALOG_BAKE_YIELD_DELAY_MS, token);
-              return CATALOG_BAKE_YIELDED;
-            }
-            return result;
+            logger.info('Starting render with scratch space', context);
+            return await withRenderScratch(base, logger, async (tmpBaseDir) => {
+              if (name === 'game_trailer_scoped') {
+                return await consumeScopedTrailer(validateRenderExportPayload(name, job.data), job.id, token, config.TRAILER_BROKER_ORIGIN, { tmpDir: tmpBaseDir });
+              }
+              const validated = validateRenderExportPayload(name, job.data);
+              const result = await processRenderExportQueueJob(
+                {
+                  db,
+                  storage,
+                  queues,
+                  eventBus,
+                  logger: logger.child({ queue: QUEUE_NAMES.renderExport, bullJobId: job.id, jobName: name }),
+                  workerId,
+                  cloudTracking,
+                  workUsableMilestones,
+                  concurrency,
+                  tmpBaseDir,
+                  captureWorkers: config.RENDER_CAPTURE_WORKERS,
+                  bakeState,
+                  shouldYieldCatalogBake,
+                },
+                name,
+                validated,
+              );
+              if (name === 'bake_catalog_filmstrips' && isYieldedCatalogBakeResult(result) && token) {
+                await job.moveToDelayed(Date.now() + CATALOG_BAKE_YIELD_DELAY_MS, token);
+                return RENDER_DELAYED;
+              }
+              return result;
+            });
           } finally {
             activeJobs = Math.max(0, activeJobs - 1);
             heartbeat.setActiveJobs(activeJobs);
@@ -629,7 +644,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
               ...(job.id ? { 'messaging.message.id': String(job.id) } : {}),
             },
           });
-      if (outcome === CATALOG_BAKE_YIELDED) {
+      if (outcome === RENDER_DELAYED) {
         // Throw BullMQ's cooperative yield signal outside `withCarrier` so it is not recorded as an error span.
         throw new DelayedError();
       }
