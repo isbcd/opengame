@@ -4245,6 +4245,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
+    // Silent OIDC login can run independently of embedded auth, including in report-only mode.
+    oidcIssuer: config.AUTH_MODE === 'oidc' ? config.OIDC_ISSUER : null,
     enforce: config.STUDIO_CSP_ENFORCE,
     embeddedAuth: embeddedAuthConfigured(config),
     clarityEnabled: Boolean(cloudTracking.browserConfig().clarityProjectId),
