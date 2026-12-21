@@ -206,7 +206,8 @@ export interface InternalDesignReviewCommentsRequest {
   actor: SuperAgentDesignActor;
   projectId: string;
   versionId: string;
-  commentIds: string[];
+  /** Exact annotation text from the submitted turn, never reloaded at completion. */
+  comments: { id: string; body: string }[];
 }
 
 export interface InternalDesignSyncCommentsRequest {

@@ -59,7 +59,7 @@ describe('Pilot Design comment review at turn completion', () => {
       id: 'prompt', role: 'user', text: 'Edit', createdAt: Date.now(),
       attachments: [project.id, 'other'].map((projectId, index) => ({
         id: 'note-' + index, kind: 'browser-annotation', title: 'Review',
-        annotation: { mode: 'design-comment', projectId, commentId: 'note-' + index, pageUrl: '/projects/' + projectId },
+        annotation: { mode: 'design-comment', projectId, commentId: 'note-' + index, comment: 'Edit title', pageUrl: '/projects/' + projectId },
       })),
     });
     Object.assign(active, { turnUserMessageId: 'prompt', runtimeId: PILOT_RUNTIME_ID });
@@ -74,7 +74,7 @@ describe('Pilot Design comment review at turn completion', () => {
     assert.deepEqual(stored.messages.find(m => m.id === 'prompt')?.savedDesignProjectIds, [project.id]);
     const { versionId } = await designs.get(project.id);
     assert.ok(versionId && versionId !== project.versionId);
-    assert.deepEqual(reviews, [[project.id, versionId, ['note-0']]]);
+    assert.deepEqual(reviews, [[project.id, versionId, [{ id: 'note-0', body: 'Edit title' }]]]);
     assert.deepEqual(events.slice(-3), ['saved', 'review', 'broadcast:idle']);
   }));
 
@@ -99,7 +99,7 @@ describe('Pilot Design comment review at turn completion', () => {
       active.chat.messages.push({
         id: 'prompt', role: 'user', text: 'Edit', createdAt: Date.now(),
         attachments: [{ id: 'note', kind: 'browser-annotation', title: 'Review',
-          annotation: { mode: 'design-comment', projectId: project.id, commentId: 'note', pageUrl: '/projects/' + project.id } }],
+          annotation: { mode: 'design-comment', projectId: project.id, commentId: 'note', comment: 'Edit title', pageUrl: '/projects/' + project.id } }],
       });
       Object.assign(active, { turnUserMessageId: 'prompt', runtimeId: PILOT_RUNTIME_ID,
         pilotRequestId: sameTurn ? 'present' : 'next' });
@@ -127,7 +127,7 @@ describe('Pilot Design comment review at turn completion', () => {
         id: 'prompt', role: 'user', text: 'Edit', createdAt: Date.now(),
         attachments: [{
           id: 'note', kind: 'browser-annotation', title: 'Review',
-          annotation: { mode: 'design-comment', projectId: 'project', commentId: 'note', pageUrl: '/projects/project' },
+          annotation: { mode: 'design-comment', projectId: 'project', commentId: 'note', comment: 'Edit title', pageUrl: '/projects/project' },
         }],
       });
       let reviews = 0;

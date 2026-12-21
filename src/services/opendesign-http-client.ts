@@ -434,8 +434,8 @@ export class OpenDesignHttpClient {
         return (res.comments ?? []).map(item => dtoToComment(id, item));
       },
 
-      reviewSavedComments: async (projectId, versionId, commentIds) => {
-        if (!this.authMode || !this.authStore || !commentIds.length) return;
+      reviewSavedComments: async (projectId, versionId, comments) => {
+        if (!this.authMode || !this.authStore || !comments.length) return;
         let actor: SuperAgentDesignActor | undefined;
         const allowed = await resolveCloudPilotWriteAccess(this.authStore, owner, {
           authMode: this.authMode, fresh: true,
@@ -448,7 +448,7 @@ export class OpenDesignHttpClient {
         if (this.authMode === 'dev') actor = await actorOf();
         if (!actor) return;
         await this.post<InternalDesignReviewCommentsRequest, { ok: true }>('projects/comments/review', {
-          actor, projectId, versionId, commentIds: [...new Set(commentIds)],
+          actor, projectId, versionId, comments: [...new Map(comments.map(note => [note.id, note])).values()],
         });
       },
 

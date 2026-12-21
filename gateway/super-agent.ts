@@ -5667,14 +5667,15 @@ export class SuperAgentConversations {
         active.savedDesignVersions?.size) {
       const user = active.chat.messages.find(message => message.role === 'user' && message.id === active.turnUserMessageId);
       for (const [projectId, versionId] of active.savedDesignVersions) {
-        const ids = user?.attachments?.flatMap(item => {
+        const comments = user?.attachments?.flatMap(item => {
           const note = item.annotation;
           return item.kind === 'browser-annotation' && note?.mode === 'design-comment' &&
-            note.projectId === projectId && note.commentId ? [note.commentId] : [];
+            note.projectId === projectId && note.commentId && typeof note.comment === 'string' && note.comment.trim()
+            ? [{ id: note.commentId, body: note.comment }] : [];
         });
-        if (!ids?.length) continue;
+        if (!comments?.length) continue;
         try {
-          await designProjectsFor(this.store.directory).reviewSavedComments(projectId, versionId, ids);
+          await designProjectsFor(this.store.directory).reviewSavedComments(projectId, versionId, comments);
         } catch {
           console.warn('[super-agent] Could not update comment review state after Design delivery');
         }

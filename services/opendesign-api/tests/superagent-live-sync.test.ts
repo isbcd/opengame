@@ -351,7 +351,7 @@ test('OPEND-7989: Contract 2 snapshot/read/versions sync direct Pilot Shelf edit
   const oldAdd = await callInternal('projects/versions/add', historicalVersion);
   assert.equal(oldAdd.status, 200);
   const staleReview = await callInternal('projects/comments/review', {
-    actor: ACTOR, projectId, versionId: oldAdd.json.versionId, commentIds: ['stale-note'],
+    actor: ACTOR, projectId, versionId: oldAdd.json.versionId, comments: [{ id: 'stale-note', body: 'Note' }],
   });
   assert.equal(staleReview.status, 403);
   const afterBackfill = await req('GET', `/api/design/projects/${projectId}?workspaceId=${ACTOR.workspaceId}`);

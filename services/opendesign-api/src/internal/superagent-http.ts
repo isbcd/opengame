@@ -969,10 +969,11 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           if (payload.actor.effectiveWriteAccess !== 'writable' || !payload.actor.appUserId || !payload.actor.workspaceMemberId) {
             throw new CloudError('FORBIDDEN', 'Verified write access required');
           }
-          const { projectId, versionId, commentIds } = payload;
-          if (!projectId || !versionId || !Array.isArray(commentIds) || !commentIds.length ||
-              !commentIds.every(id => typeof id === 'string' && id.trim())) {
-            throw new CloudError('INVALID_ARGUMENT', 'Saved version and comment IDs required');
+          const { projectId, versionId, comments } = payload;
+          if (!projectId || !versionId || !Array.isArray(comments) || !comments.length ||
+              !comments.every(note => typeof note?.id === 'string' && note.id.trim() &&
+                typeof note.body === 'string' && note.body.trim())) {
+            throw new CloudError('INVALID_ARGUMENT', 'Saved version and submitted comments required');
           }
           await deps.db.withTransaction(async tx => {
             // Serialize with version and workspace changes. A late delivery cannot
@@ -987,11 +988,13 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             }
             await tx.query(
               `UPDATE design_project_comments c SET status = 'pending_review', updated_at = NOW()
-                 FROM design_project_versions v
+                 FROM design_project_versions v, unnest($6::text[], $7::text[]) AS submitted(id, body)
                 WHERE v.project_id = $1 AND v.version_id = $2 AND v.shelf_revision = $3
                   AND v.source = 'agent' AND v.created_by_app_user_id = $4 AND v.created_by_member_id = $5
-                  AND c.project_id = v.project_id AND c.comment_id = ANY($6::text[]) AND c.status = 'open'`,
-              [projectId, versionId, project.head_revision, actor.appUserId, actor.memberId, commentIds],
+                  AND c.project_id = v.project_id AND c.status = 'open'
+                  AND c.comment_id = submitted.id AND c.body = submitted.body`,
+              [projectId, versionId, project.head_revision, actor.appUserId, actor.memberId,
+                comments.map(note => note.id), comments.map(note => note.body)],
             );
           });
           sendJson(res, 200, { ok: true });

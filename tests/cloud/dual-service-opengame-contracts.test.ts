@@ -321,12 +321,13 @@ test('review delivery sends only a freshly authorized actor and the saved versio
     },
   });
   const { records } = client.createStoresForOwner(owner);
-  await records.reviewSavedComments!('project', 'version', ['note', 'note']);
+  const note = { id: 'note', body: 'Edit title' };
+  await records.reviewSavedComments!('project', 'version', [note, note]);
   revoked = true;
-  await records.reviewSavedComments!('project', 'version', ['note']);
+  await records.reviewSavedComments!('project', 'version', [note]);
   assert.deepEqual(sent, [{
     actor: { workspaceId: 'team', workspaceMemberId: 'member', appUserId: 'app',
       userId: user.id, workspaceType: 'team', effectiveWriteAccess: 'writable' },
-    projectId: 'project', versionId: 'version', commentIds: ['note'],
+    projectId: 'project', versionId: 'version', comments: [note],
   }]);
 });

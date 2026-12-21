@@ -565,7 +565,7 @@ test('Contract 2 atomic SuperAgent HTTP API & Two-Phase Offline Legacy Migration
         'SELECT status FROM design_project_comments WHERE comment_id = $1', [commentId],
       )).rows[0]?.status;
       const review = (overrides: object = {}) => callInternal('projects/comments/review', {
-        actor, projectId, versionId: addVer.json.versionId, commentIds: [commentId], ...overrides,
+        actor, projectId, versionId: addVer.json.versionId, comments: [{ id: commentId, body: 'Note' }], ...overrides,
       });
       assert.equal((await sync([commentId])).status, 200);
       assert.equal((await review({ versionId: randomUUID() })).status, 403);
@@ -615,7 +615,17 @@ test('Contract 2 atomic SuperAgent HTTP API & Two-Phase Offline Legacy Migration
       assert.equal(await status(), 'pending_review');
       assert.equal((await sync([commentId], { kind: 'update', id: commentId, status: 'open' })).status, 200);
       assert.equal(await status(), 'open');
-      await review();
+      // A collaborator edited the first note after submission. Only the unchanged note can advance.
+      assert.equal((await sync([commentId, otherId], { kind: 'create', id: otherId })).status, 200);
+      assert.equal((await review({ comments: [{ id: commentId }] })).status, 400);
+      assert.equal((await review({ comments: [
+        { id: commentId, body: 'Note' }, { id: otherId, body: 'Note' },
+      ] })).status, 200);
+      assert.equal(await status(), 'open');
+      assert.equal((await targetPool.query(
+        'SELECT status FROM design_project_comments WHERE comment_id = $1', [otherId],
+      )).rows[0]?.status, 'pending_review');
+      await sync([commentId], { kind: 'delete', id: otherId });
       await sync([commentId], { kind: 'update', id: commentId, status: 'resolved' });
       await review();
       assert.equal(await status(), 'resolved');

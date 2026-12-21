@@ -2499,9 +2499,9 @@ export class DesignProjects {
     return { ...result, changed: result.changed ?? true };
   }
 
-  async reviewSavedComments(id: string, versionId: string, commentIds: readonly string[]): Promise<void> {
-    if (!commentIds.length || !this.records.reviewSavedComments) return;
-    await this.records.reviewSavedComments(id, versionId, commentIds);
+  async reviewSavedComments(id: string, versionId: string, comments: readonly { id: string; body: string }[]): Promise<void> {
+    if (!comments.length || !this.records.reviewSavedComments) return;
+    await this.records.reviewSavedComments(id, versionId, comments);
   }
 
   async listComments(id: string): Promise<{ comments: DesignComment[]; sourceRevision: string }> {
