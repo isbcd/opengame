@@ -18,6 +18,7 @@ import { describeGameRuntimeKitReference, listGameRuntimeKits } from '../../shar
 import { assertProjectWriteMetaFieldScope } from '../../shared/opendesign-kernel-tools.ts';
 import { deriveFallbackMotionTitle, normalizeCloudCatalogArgs, normalizeMotionKernelArgs } from './pilot-kernel-arg-normalization.ts';
 export { normalizeCloudCatalogArgs, normalizeMotionKernelArgs };
+import { normalizeMotionInspection } from './tool-arguments.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -760,8 +761,8 @@ function resolveSubAction(
   const subAction = (explicitSub as string | undefined) ?? (explicitAction as string | undefined) ?? options.defaultValue;
   if (!options.allowedValues.has(subAction)) {
     throw new ToolInputError(
-      `Unsupported subAction "${subAction}" on ${options.context}.`,
-      'params',
+      `params.subAction must be one of [${[...options.allowedValues].join(', ')}].`,
+      'params.subAction',
       'invalid_enum',
     );
   }
@@ -915,11 +916,7 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
         );
       }
       const safeParams = assertNoNestedIdentityOrControls(params, { context: 'opendesign_verify(studio="motion")' });
-      const compositionPath = typeof safeParams.compositionPath === 'string' && safeParams.compositionPath.trim()
-        ? safeParams.compositionPath.trim()
-        : 'index.html';
-      const offset = typeof safeParams.offset === 'number' ? safeParams.offset : undefined;
-      const limit = typeof safeParams.limit === 'number' ? safeParams.limit : undefined;
+      const inspect = normalizeMotionInspection(safeParams);
       const projectId = input.projectId;
 
       return {
@@ -929,14 +926,7 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
           if (!ports.projects) {
             throw new CloudError('SERVICE_UNAVAILABLE', 'Project service is not wired', { status: 503, applied: false });
           }
-          const inspected = await ports.projects.getProject(auth, {
-            projectId,
-            inspect: {
-              compositionPath,
-              ...(offset !== undefined ? { offset } : {}),
-              ...(limit !== undefined ? { limit } : {}),
-            },
-          });
+          const inspected = await ports.projects.getProject(auth, { projectId, inspect });
           return {
             studio: 'motion',
             projectId,
@@ -1343,7 +1333,7 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
         };
       }
 
-      throw new ToolInputError(`Action "${action}" is not supported for studio="motion" in cloud.`, 'action', 'invalid_enum');
+      throw new ToolInputError('For Motion, action must be one of [export, canvas, work_round].', 'action', 'invalid_enum');
     }
 
     default:
