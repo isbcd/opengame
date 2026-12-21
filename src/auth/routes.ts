@@ -19,7 +19,8 @@ import { applyOAuthConsentSecurityHeaders, applyOAuthRedirectSecurityHeaders, st
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import { createEmbeddedAuthRoutes, embeddedAuthConfigured, EMBEDDED_AUTH_COOKIE, revokeEmbeddedAttempt } from './embedded-auth.ts';
 import { isAmrOneTapError, type AmrOneTapAttribution } from './amr-identity.ts';
-import { createAmrSessionFallbackRoutes, createAmrSessionSyncRoutes, grantAmrSessionSyncQuota, isTerminalSessionProofRejection, revokeAmrSessionSyncQuota } from './amr-session-sync.ts';
+import { createAmrSessionFallbackRoutes, grantAmrSessionSyncQuota, isTerminalSessionProofRejection, revokeAmrSessionSyncQuota } from './amr-session-sync.ts';
+import { mountAmrSessionSyncRoute } from './amr-session-sync-routes.ts';
 import {
   DESKTOP_OIDC_CTX_TTL_SEC,
   DesktopOidcProvenanceStore,
@@ -1402,10 +1403,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     const expectedOrigin = new URL(deps.config.APP_PUBLIC_ORIGIN).origin;
     const explicitChallengeKey = (bindingHash: string) => `om:onetap:explicit:${bindingHash}`;
 
-    app.route('/', createAmrSessionSyncRoutes({
+    mountAmrSessionSyncRoute(app, {
       config: deps.config, store: deps.store, cache: deps.cache, amrIdentity, readSessionProof, deleteSessionProof,
       isSafeHandoffUrl: (url) => isSafeOpenDesignHandoffUrl(url, deps.config), isOneTapBindingRevoked, hasUserLoggedOutSince, explicitChallengeKey,
-    }));
+    });
 
     app.post('/auth/one-tap/cancel', async (c) => {
       c.header('Cache-Control', 'no-store');
