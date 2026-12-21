@@ -404,6 +404,7 @@ import {
   type McpToolCallMeta,
 } from '../mcp/index.ts';
 import { createAccountRoutes } from '../routes/account.ts';
+import { createLibraryUsageRoutes } from '../routes/library-usage.ts';
 /** The cloud game calls of a Pilot turn, as the MCP dispatcher makes them; kept here so the strict cloud type check
  * does not follow the bridge into `gateway/`. */
 type PilotGamesPort = NonNullable<McpDomainPorts['pilotGames']>;
@@ -5490,6 +5491,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.use('/motion-api/sessions/*', authWithWelcome);
   app.use('/motion-api/project-archives/*', authWithWelcome);
   app.use('/motion-api/assets/*', authWithWelcome);
+  app.use('/workspaces/*', authWithWelcome);
   app.use('/motion-api/exports/*', authWithWelcome);
   app.use('/motion-api/render/*', authWithWelcome);
   const oneTapEnabled = Boolean(
@@ -5567,6 +5569,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/', createSessionsRouter({ workspace, catalog, exports: exportsService, cloudTracking, workUsableMilestones }));
   app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
+  app.route('/', createLibraryUsageRoutes({ db, gateway }));
   app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
   app.route(
     '/motion-api/models',

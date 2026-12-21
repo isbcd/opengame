@@ -26,6 +26,32 @@ export type AssetModality = 'image' | 'video' | 'audio';
 export type AssetVersionSource = 'upload' | 'generated' | 'game' | 'render';
 export type UploadTicketPurpose = 'library_asset' | 'project_asset' | 'project_archive';
 export type UploadTicketState = 'issued' | 'uploaded' | 'processing' | 'committed' | 'failed' | 'expired';
+export type LibraryQuotaLedgerState = 'active' | 'trash' | 'pending_delete' | 'released';
+
+export const workspaceLibraryQuota = pgTable('workspace_library_quota', {
+  workspaceId: uuid('workspace_id').primaryKey().references(() => workspaces.id, { onDelete: 'cascade' }),
+  reservedBytes: bigint('reserved_bytes', { mode: 'number' }).notNull().default(0),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const libraryQuotaLedger = pgTable('library_quota_ledger', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  assetVersionId: uuid('asset_version_id'),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+  state: varchar('state', { length: 16 }).$type<LibraryQuotaLedgerState>().notNull(),
+  shelfProjectId: text('shelf_project_id'),
+  shelfPath: text('shelf_path'),
+  requestId: varchar('request_id', { length: 128 }),
+  jobId: uuid('job_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('uq_library_quota_ledger_shelf_object').on(t.workspaceId, t.shelfProjectId, t.shelfPath),
+  index('idx_library_quota_ledger_workspace_state').on(t.workspaceId, t.state),
+  check('chk_library_quota_ledger_state', sql`${t.state} IN ('active', 'trash', 'pending_delete', 'released')`),
+  check('chk_library_quota_ledger_size_nonneg', sql`${t.sizeBytes} >= 0`),
+]);
 
 export const workspaceBlobs = pgTable(
   'workspace_blobs',
