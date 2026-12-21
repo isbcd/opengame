@@ -19,7 +19,7 @@ import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
 import { send } from './reporting';
 import { repositorySupportLinks } from './githubRepository';
-import { openDesignLocalizedUrl } from './AppsCornerEntries';
+import { openDesignLocalizedUrl, siteOrigin } from './navigationUrls';
 import type { SettingsSection } from './workspacePageRouting';
 import { useEffect, useRef } from 'react';
 import { StartEntry } from './StartEntry';
@@ -153,11 +153,11 @@ export function ApplicationAccountMenu({
       {showYearEndMenuItem && <YearEndAccountMenuItem plan={account.plan} billingInterval={account.billingInterval} share={share} trackingPage={trackingPage} onCheckout={markYearEndCheckoutReturn} />}
       <MenuSeparator />
       <MenuItem
-        render={<a href="https://open-design.ai/cloud/api-keys" target="_blank" rel="noopener noreferrer" />}
+        render={<a href={`${siteOrigin()}/cloud/api-keys`} target="_blank" rel="noopener noreferrer" />}
         onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'api_keys' })}
       ><span className="om-menu-label"><RemixIcon name="code-s-slash-line" size={16} />{t('Get API')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
       <MenuItem
-        render={<a href="https://open-design.ai/cloud/dashboard" target="_blank" rel="noopener noreferrer" />}
+        render={<a href={`${siteOrigin()}/cloud/dashboard`} target="_blank" rel="noopener noreferrer" />}
         onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'console' })}
       ><span className="om-menu-label"><RemixIcon name="computer-line" size={16} />{t('Console')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
       <MenuItem
