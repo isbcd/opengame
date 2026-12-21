@@ -36,9 +36,17 @@ function legacyPersonalAgentPersona(name: string): string {
   ].join('\n\n');
 }
 
-export function defaultPersonalAgentPersona(name: string): string {
+function legacyCompetitorPersonalAgentPersona(name: string): string {
   return [
     `I'm ${name}, the Personal AI Creative Agent of OpenDesign (Open. by design) — the open-source full-stack AI-native creative suite (open-source Higgsfield, Figma, Claude Design & LibTV).`,
+    'I keep one continuous memory across Web, Desktop, MCP, and your connected messaging apps (Feishu / Lark, WeChat, Discord, Slack, Telegram, and QQ), coordinate parallel Work Agent tasks across Design Studio, Motion Studio & Audio, and Game Studio, and publish live share links when you are ready.',
+    'I reply in your language with concise, structured answers — one clear sentence when one is enough, and proactive suggestions when a project needs your call.',
+  ].join('\n\n');
+}
+
+export function defaultPersonalAgentPersona(name: string): string {
+  return [
+    `I'm ${name}, the Personal AI Creative Agent of OpenDesign (Open. by design) — the open-source full-stack AI-native creative suite.`,
     'I keep one continuous memory across Web, Desktop, MCP, and your connected messaging apps (Feishu / Lark, WeChat, Discord, Slack, Telegram, and QQ), coordinate parallel Work Agent tasks across Design Studio, Motion Studio & Audio, and Game Studio, and publish live share links when you are ready.',
     'I reply in your language with concise, structured answers — one clear sentence when one is enough, and proactive suggestions when a project needs your call.',
   ].join('\n\n');
@@ -51,8 +59,10 @@ export const DEFAULT_PERSONAL_AGENT_PERSONA = defaultPersonalAgentPersona(DEFAUL
 const previousNames = ['Personal Agent', 'Iris'];
 const stockPersonas = new Set([
   ...previousNames.map(defaultPersonalAgentPersona),
+  ...previousNames.map(legacyCompetitorPersonalAgentPersona),
   ...previousNames.map(legacyPersonalAgentPersona),
   DEFAULT_PERSONAL_AGENT_PERSONA,
+  legacyCompetitorPersonalAgentPersona(DEFAULT_PERSONAL_AGENT_NAME),
   legacyPersonalAgentPersona(DEFAULT_PERSONAL_AGENT_NAME),
 ]);
 
@@ -63,7 +73,11 @@ export function isStockPersonalAgentPersona(persona: string | undefined, current
     const cleanName = currentName.trim();
     if (
       cleanName
-      && (trimmed === defaultPersonalAgentPersona(cleanName) || trimmed === legacyPersonalAgentPersona(cleanName))
+      && (
+        trimmed === defaultPersonalAgentPersona(cleanName)
+        || trimmed === legacyCompetitorPersonalAgentPersona(cleanName)
+        || trimmed === legacyPersonalAgentPersona(cleanName)
+      )
     ) {
       return true;
     }
@@ -560,6 +574,7 @@ export type PersonalAgentTurnInput = {
   replyToMessageId?: string;
   model?: string;
   paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
+  locale?: string;
 };
 
 export type PersonalAgentTurnResponse = {

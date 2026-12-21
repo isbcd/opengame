@@ -17,7 +17,7 @@ import {
   type PersonalAgentScheduleStatus,
   type PersonalAgentSessionAction,
 } from '../shared/personal-agent.ts';
-import type { SuperAgentChat } from '../shared/super-agent.ts';
+import type { SuperAgentChat, SuperAgentResourceAttachment } from '../shared/super-agent.ts';
 import { humanizeWorkerStep, isChinesePrompt } from '../src/channels/interaction.ts';
 import type { ChannelArtifactSummary, ChannelDeployPort, ChannelSuperAgentTurnResult } from '../src/channels/types.ts';
 import { CloudError, isCloudError } from '../src/contracts/errors.ts';
@@ -267,7 +267,8 @@ function getOrCreateHost(deps: LocalPersonalAgentHostDeps): LocalPersonalAgentHo
           hiddenInstructions: input.hiddenInstructions,
           requestId: input.requestId,
           model: input.model,
-          paidGenerationPolicy: input.paidGenerationPolicy,
+          ...(input.paidGenerationPolicy ? { paidGenerationPolicy: input.paidGenerationPolicy } : {}),
+          ...(input.attachments?.length ? { attachments: input.attachments as unknown as SuperAgentResourceAttachment[] } : {}),
           interactionTrack: 'direct',
           supportsChoiceCard: false,
         },
@@ -284,7 +285,8 @@ function getOrCreateHost(deps: LocalPersonalAgentHostDeps): LocalPersonalAgentHo
         hiddenInstructions: input.hiddenInstructions,
         requestId: input.requestId,
         model: input.model,
-        paidGenerationPolicy: input.paidGenerationPolicy,
+        ...(input.paidGenerationPolicy ? { paidGenerationPolicy: input.paidGenerationPolicy } : {}),
+        ...(input.attachments?.length ? { attachments: input.attachments as unknown as SuperAgentResourceAttachment[] } : {}),
         interactionTrack: 'direct' as const,
         supportsChoiceCard: false,
       };
@@ -326,7 +328,8 @@ function getOrCreateHost(deps: LocalPersonalAgentHostDeps): LocalPersonalAgentHo
         hiddenInstructions: input.hiddenInstructions,
         requestId: input.requestId,
         model: input.model,
-        paidGenerationPolicy: input.paidGenerationPolicy,
+        ...(input.paidGenerationPolicy ? { paidGenerationPolicy: input.paidGenerationPolicy } : {}),
+        ...(input.attachments?.length ? { attachments: input.attachments as unknown as SuperAgentResourceAttachment[] } : {}),
         interactionTrack: 'direct' as const,
         supportsChoiceCard: false,
       };
@@ -520,7 +523,9 @@ export async function handleLocalPersonalAgentHttp(
 
   try {
     if (segments.length === 0 && method === 'GET') {
-      writePaJson(res, 200, await runtime.getState(LOCAL_OWNER));
+      const locale = rawUrl.searchParams.get('locale')?.trim()
+        || (typeof req.headers['accept-language'] === 'string' ? req.headers['accept-language'] : undefined);
+      writePaJson(res, 200, await runtime.getState(LOCAL_OWNER, { locale }));
       return;
     }
 
@@ -624,9 +629,9 @@ export async function handleLocalPersonalAgentHttp(
       if (!text) {
         throw new CloudError('INVALID_ARGUMENT', 'Message text is required.', { status: 400 });
       }
-      const policy = body.paidGenerationPolicy === 'ask' || body.paidGenerationPolicy === 'forbid'
+      const policy = body.paidGenerationPolicy === 'auto' || body.paidGenerationPolicy === 'ask' || body.paidGenerationPolicy === 'forbid'
         ? body.paidGenerationPolicy
-        : 'auto';
+        : undefined;
       const result = await runtime.handleTurn(LOCAL_OWNER, {
         text: text.slice(0, 8000),
         activeWorkerChatId: body.activeWorkerChatId === null
@@ -639,6 +644,7 @@ export async function handleLocalPersonalAgentHttp(
           : undefined,
         model: typeof body.model === 'string' ? body.model : undefined,
         paidGenerationPolicy: policy,
+        locale: typeof body.locale === 'string' ? body.locale : undefined,
       }, { kind: 'web' });
       writePaJson(res, 200, {
         userMessage: result.userMessage,

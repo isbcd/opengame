@@ -68,6 +68,9 @@ import { configuredRemixShelf } from './cloud/shelf-remix.ts';
 import { cloudDataDir, cloudDataKey, isCloudDataOwner, listCloudDataOwners, type CloudDataOwner } from '../shared/cloud-data-dir.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import type { ManagedSessionDetail, ManagedSessionProjectKind, ManagedSessionSummary } from '../shared/personal-agent.ts';
+import type { SuperAgentResourceAttachment } from '../shared/super-agent.ts';
+import { humanizeWorkerStep, isChinesePrompt } from '../src/channels/interaction.ts';
+import type { ChannelUploadedAttachment } from '../src/channels/types.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { conversationDigest } from './conversation-digest.ts';
 
@@ -272,7 +275,9 @@ export type CloudBridge = {
       hiddenInstructions?: string;
       requestId: string;
       model?: string;
-      paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
+      paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
+      attachments?: ChannelUploadedAttachment[];
+      onProgress?: (label: string) => Promise<void> | void;
     },
     trackingActor?: CloudTrackingBridgeActor,
   ): Promise<{
@@ -301,6 +306,27 @@ export type CloudBridge = {
       estimatedCredits?: number;
     }>;
   }>;
+  startChannelSuperAgentTurnAsync(
+    owner: CloudDataOwner,
+    session: AmrPilotSession | undefined,
+    input: {
+      chatId?: string;
+      title: string;
+      text: string;
+      hiddenInstructions?: string;
+      requestId: string;
+      model?: string;
+      paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
+      attachments?: ChannelUploadedAttachment[];
+    },
+    onSettled: (result: Awaited<ReturnType<CloudBridge['runChannelSuperAgentTurn']>>) => Promise<void>,
+    onProgress?: (event: { step: string; note?: string; phase: 'worker' }) => Promise<void> | void,
+    trackingActor?: CloudTrackingBridgeActor,
+  ): Promise<{ chatId: string; state: 'idle' | 'running' | 'waiting' | 'failed' | 'cancelled' }>;
+  uploadChannelSuperAgentAttachment(
+    owner: CloudDataOwner,
+    input: { chatId?: string; filename: string; mimeType: string; bytes: Buffer },
+  ): Promise<ChannelUploadedAttachment>;
   stopChannelSuperAgentTurn(owner: CloudDataOwner, chatId: string): Promise<void>;
   answerChannelSuperAgentApproval(
     owner: CloudDataOwner,
@@ -838,10 +864,34 @@ export async function createCloudBridge(
           })),
         };
       };
-      const waitSettled = async (chatId: string) => {
+      const isZh = isChinesePrompt(input.text);
+      const waitSettled = async (chatId: string, emitProgress?: (step?: string, note?: string) => Promise<void> | void) => {
         const deadline = Date.now() + 15 * 60_000;
+        let seenMsgCount = -1;
         while (!closing && Date.now() < deadline) {
           const current = await manager.get(chatId);
+          if (emitProgress && Array.isArray(current.messages)) {
+            if (seenMsgCount < 0) {
+              let lastUserIdx = -1;
+              for (let i = current.messages.length - 1; i >= 0; i -= 1) {
+                if (current.messages[i]?.role === 'user') { lastUserIdx = i; break; }
+              }
+              seenMsgCount = lastUserIdx + 1;
+            }
+            if (current.messages.length > seenMsgCount) {
+              const freshMsgs = current.messages.slice(seenMsgCount);
+              seenMsgCount = current.messages.length;
+              for (const m of freshMsgs) {
+                const humanized = humanizeWorkerStep({ role: m.role, text: m.text ?? '' }, isZh);
+                if (!humanized) continue;
+                try {
+                  await emitProgress(humanized.step, humanized.note);
+                } catch {
+                  // Never disrupt turn settlement due to progress notification failures.
+                }
+              }
+            }
+          }
           if (current.state !== 'running') return mapChat(current);
           await new Promise((resolve) => setTimeout(resolve, 600));
         }
@@ -852,7 +902,8 @@ export async function createCloudBridge(
         hiddenInstructions: input.hiddenInstructions,
         requestId: input.requestId,
         model: input.model,
-        paidGenerationPolicy: input.paidGenerationPolicy,
+        ...(input.paidGenerationPolicy ? { paidGenerationPolicy: input.paidGenerationPolicy } : {}),
+        ...(input.attachments?.length ? { attachments: input.attachments as unknown as SuperAgentResourceAttachment[] } : {}),
         interactionTrack: 'direct' as const,
         supportsChoiceCard: false,
       };
@@ -867,7 +918,97 @@ export async function createCloudBridge(
         }
         return manager.createAndStart({ title: input.title }, turnInput, runtime);
       });
-      return waitSettled(started.id);
+      return waitSettled(started.id, input.onProgress ? (step, note) => input.onProgress!(step || note || '') : undefined);
+    },
+    async startChannelSuperAgentTurnAsync(owner, session, input, onSettled, onProgress, trackingActor) {
+      if (closing) throw new CloudError('SERVICE_UNAVAILABLE', 'The server is shutting down');
+      if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
+      const store = await storeFor(owner);
+      const manager = superAgent.superAgentConversations(store);
+      const runtime = server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization?.access(session));
+      const turnInput = {
+        text: input.text,
+        hiddenInstructions: input.hiddenInstructions,
+        requestId: input.requestId,
+        model: input.model,
+        ...(input.paidGenerationPolicy ? { paidGenerationPolicy: input.paidGenerationPolicy } : {}),
+        ...(input.attachments?.length ? { attachments: input.attachments as unknown as SuperAgentResourceAttachment[] } : {}),
+        interactionTrack: 'direct' as const,
+        supportsChoiceCard: false,
+      };
+      const resolvedActor = trackingActor ?? await ensureOwnerTrackingActor(owner, store.directory);
+      const started = await runWithCloudTrackingActor(resolvedActor, store.directory, async () => {
+        if (input.chatId) {
+          try {
+            return await manager.start(input.chatId, turnInput, runtime);
+          } catch {
+            return manager.createAndStart({ title: input.title }, turnInput, runtime);
+          }
+        }
+        return manager.createAndStart({ title: input.title }, turnInput, runtime);
+      });
+      const isZh = isChinesePrompt(input.text);
+      void (async () => {
+        const deadline = Date.now() + 15 * 60_000;
+        let seenMsgCount = -1;
+        while (!closing && Date.now() < deadline) {
+          const current = await manager.get(started.id);
+          if (onProgress && Array.isArray(current.messages)) {
+            if (seenMsgCount < 0) {
+              let lastUserIdx = -1;
+              for (let i = current.messages.length - 1; i >= 0; i -= 1) {
+                if (current.messages[i]?.role === 'user') { lastUserIdx = i; break; }
+              }
+              seenMsgCount = lastUserIdx + 1;
+            }
+            if (current.messages.length > seenMsgCount) {
+              const freshMsgs = current.messages.slice(seenMsgCount);
+              seenMsgCount = current.messages.length;
+              for (const m of freshMsgs) {
+                const humanized = humanizeWorkerStep({ role: m.role, text: m.text ?? '' }, isZh);
+                if (!humanized) continue;
+                try {
+                  await onProgress({
+                    step: humanized.step ?? '',
+                    ...(humanized.note ? { note: humanized.note } : {}),
+                    phase: 'worker',
+                  });
+                } catch {
+                  // Best-effort progress reporting.
+                }
+              }
+            }
+          }
+          if (current.state !== 'running') break;
+          await new Promise((resolve) => setTimeout(resolve, 600));
+        }
+        const settled = await this.getChannelSuperAgentChat(owner, started.id);
+        await onSettled(settled ?? {
+          chatId: started.id,
+          state: 'failed',
+          assistantText: '',
+          error: 'Background task could not be read after completion.',
+          artifacts: [],
+          approvals: [],
+        });
+      })().catch((err) => {
+        void onSettled({
+          chatId: started.id,
+          state: 'failed',
+          assistantText: '',
+          error: err instanceof Error ? err.message : 'Background task failed.',
+          artifacts: [],
+          approvals: [],
+        });
+      });
+      return { chatId: started.id, state: started.state };
+    },
+    async uploadChannelSuperAgentAttachment(owner, input) {
+      if (closing) throw new CloudError('SERVICE_UNAVAILABLE', 'The server is shutting down');
+      if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
+      const store = await storeFor(owner);
+      const manager = superAgent.superAgentConversations(store);
+      return await manager.saveUploadedFile(input.filename, input.bytes, input.mimeType);
     },
     async stopChannelSuperAgentTurn(owner, chatId) {
       if (!isCloudDataOwner(owner)) return;

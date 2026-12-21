@@ -199,7 +199,7 @@ export function PersonalAgentPanel({
   onOpenChannels,
   onConnectPlatform,
 }: PersonalAgentPanelProps = {}) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const toast = useToast();
   const agentTasks = useOptionalAgentTasks();
   const agentTasksRef = useRef(agentTasks);
@@ -570,7 +570,10 @@ export function PersonalAgentPanel({
       setError(null);
     }
     try {
-      const data = await gatewayRequest<PersonalAgentStateSnapshot>('personal-agent', 'GET', undefined, {
+      const statePath = locale && locale !== 'en'
+        ? `personal-agent?locale=${encodeURIComponent(locale)}`
+        : 'personal-agent';
+      const data = await gatewayRequest<PersonalAgentStateSnapshot>(statePath, 'GET', undefined, {
         suppressAuthRecovery: true,
       });
       if (quiet && (sendingRef.current || requestEpoch !== sendEpochRef.current)) return;
@@ -592,7 +595,7 @@ export function PersonalAgentPanel({
     } finally {
       if (!quiet) setLoading(false);
     }
-  }, [applySnapshot, t]);
+  }, [applySnapshot, locale, t]);
 
   useEffect(() => {
     void loadState(false);
@@ -714,6 +717,7 @@ export function PersonalAgentPanel({
     try {
       const res = await gatewayRequest<PersonalAgentTurnResponse>('personal-agent/turns', 'POST', {
         text,
+        ...(locale && locale !== 'en' ? { locale } : {}),
         ...(attachedTarget?.chatId ? { activeWorkerChatId: attachedTarget.chatId } : {}),
         ...(activeReply ? { replyToMessageId: activeReply.messageId } : {}),
       });

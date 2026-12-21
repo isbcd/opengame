@@ -437,7 +437,9 @@ export function normalizeChannelConfig(
   const accessPolicy = isChannelAccessPolicy(raw?.accessPolicy) ? raw.accessPolicy : base.accessPolicy;
   const paidGenerationPolicy = isChannelPaidMediaPolicy(raw?.paidGenerationPolicy)
     ? raw.paidGenerationPolicy
-    : base.paidGenerationPolicy;
+    : accessPolicy === 'open'
+      ? 'ask'
+      : base.paidGenerationPolicy;
   const allowedSenders = Array.isArray(raw?.allowedSenders)
     ? [...new Set(raw.allowedSenders.map((id) => String(id).trim()).filter(Boolean))].slice(0, 500)
     : [];

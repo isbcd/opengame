@@ -150,7 +150,7 @@ function buildHiddenInstructions(channel: DecryptedChannel): string {
               : 'Keep replies concise, clear, and well-structured for chat apps.';
   return [
     `You are the OpenDesign Super Agent (${OPENDESIGN_BRAND.slogan} — ${OPENDESIGN_BRAND.ossPositioningEn}), responding through an external ${channel.platform} channel.`,
-    `When greeting users or explaining what you can do, never use generic filler like "creative assistant"; introduce OpenDesign clearly as ${OPENDESIGN_BRAND.slogan} — ${OPENDESIGN_BRAND.ossPositioningEn}, highlight Design Studio (UI, sites, posters, decks), Motion Studio (AI video, motion & audio), Game Studio / OpenGame (playable 2D/3D games), MCP & multi-channel collaboration, and naturally mention OpenDesign Cloud (${OPENDESIGN_BRAND.cloudAppUrl}) and GitHub (${OPENDESIGN_BRAND.githubOpenDesignUrl}).`,
+    `When greeting users or explaining what you can do, introduce OpenDesign concisely across Design Studio (UI, sites, posters, decks), Motion Studio (AI video, motion & audio), and Game Studio / OpenGame (playable 2D/3D games) without competitor comparisons or unprompted promotional links.`,
     formatHint,
     'Use the full suite of available OpenDesign MCP tools (image, video, audio, 3D, website/design, and game creation).',
     'Always present every created or updated deliverable with opendesign_present so preview links and media attachments reach the user.',
@@ -269,6 +269,41 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
   const { store, coordinator, runner, deploy, collaboration, publicOrigin, previewOrigin, logger } = deps;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const chatTurnSeq = new Map<string, number>();
+
+  async function uploadInboundAttachments(
+    owner: ChannelOwner,
+    inbound: InboundChannelEvent,
+    chatId?: string,
+  ): Promise<ChannelUploadedAttachment[]> {
+    const uploaded: ChannelUploadedAttachment[] = [];
+    if (!runner.uploadAttachment || !inbound.attachments || inbound.attachments.length === 0) {
+      return uploaded;
+    }
+    for (const att of inbound.attachments.slice(0, 4)) {
+      try {
+        let bytes = att.bytes;
+        if (!bytes && att.url && /^https:\/\//i.test(att.url)) {
+          const dl = await fetchImpl(att.url);
+          if (dl.ok) {
+            const ab = await dl.arrayBuffer();
+            if (ab.byteLength <= MAX_MEDIA_BYTES) bytes = Buffer.from(ab);
+          }
+        }
+        if (bytes) {
+          const saved = await runner.uploadAttachment(owner, {
+            chatId,
+            filename: att.filename,
+            mimeType: att.mimeType,
+            bytes,
+          });
+          uploaded.push(saved);
+        }
+      } catch {
+        // Non-fatal: continue turn even if an attachment fails to upload.
+      }
+    }
+    return uploaded;
+  }
 
   async function emitReplies(
     channel: DecryptedChannel,
@@ -802,6 +837,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       await interaction.start();
 
       try {
+        const uploadedAttachments = await uploadInboundAttachments(owner, event);
         const paRes = await deps.personalAgent.handleChannelTurn(owner, {
           channelId: channel.id,
           channelName: channel.name,
@@ -815,6 +851,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           allowWebDeploy: channel.config.allowWebDeploy,
           requireDeployApproval: channel.config.requireDeployApproval,
           defaultModel: channel.config.defaultModel,
+          ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
           waitForResult: false,
           onProgress: (ev) => interaction.reportProgress(ev.step, ev.note),
           onAsyncResult: async (asyncRes) => {
@@ -1309,32 +1346,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       await directInteraction.start();
     }
 
-    const uploadedAttachments: ChannelUploadedAttachment[] = [];
-    if (runner.uploadAttachment && event.attachments && event.attachments.length > 0) {
-      for (const att of event.attachments.slice(0, 4)) {
-        try {
-          let bytes = att.bytes;
-          if (!bytes && att.url && /^https:\/\//i.test(att.url)) {
-            const dl = await fetchImpl(att.url);
-            if (dl.ok) {
-              const ab = await dl.arrayBuffer();
-              if (ab.byteLength <= MAX_MEDIA_BYTES) bytes = Buffer.from(ab);
-            }
-          }
-          if (bytes) {
-            const saved = await runner.uploadAttachment(owner, {
-              chatId: activeChatId,
-              filename: att.filename,
-              mimeType: att.mimeType,
-              bytes,
-            });
-            uploadedAttachments.push(saved);
-          }
-        } catch {
-          // Non-fatal: continue turn even if an attachment fails to upload.
-        }
-      }
-    }
+    const uploadedAttachments = await uploadInboundAttachments(owner, event, activeChatId);
 
     try {
       const result = await runner.runTurn(owner, {

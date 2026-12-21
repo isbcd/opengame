@@ -113,6 +113,11 @@ const rawConfigSchema = z.object({
   CHANNEL_CREDENTIAL_ENCRYPTION_KEY: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   // Controls whether the API pod runs persistent WebSocket/long-polling bot transports.
   CHANNELS_GATEWAY_ENABLED: booleanEnv.default(true),
+  // Optional dedicated text-LLM endpoint for Odi Personal Agent control-plane reasoning in Cloud.
+  OPENMOTION_PERSONAL_AGENT_API_KEY: optionalNonEmptyString,
+  OPENMOTION_PERSONAL_AGENT_PROTOCOL: z.enum(['openai', 'anthropic', 'google']).optional(),
+  OPENMOTION_PERSONAL_AGENT_BASE_URL: optionalUrl,
+  OPENMOTION_PERSONAL_AGENT_MODEL: optionalNonEmptyString.pipe(z.string().max(120).optional()),
   // At least 32 random bytes; seals the Pilot grants of running cloud turns in PostgreSQL. All API replicas share it.
   PILOT_GRANT_ENCRYPTION_KEY: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   WECHAT_EGRESS_IP: optionalNonEmptyString.pipe(z.union([z.ipv4(), z.ipv6()]).optional()),

@@ -27,6 +27,7 @@ import type {
   ChannelDeployResult,
   ChannelDeployTargetKind,
   ChannelSuperAgentTurnResult,
+  ChannelUploadedAttachment,
 } from '../channels/types.ts';
 import { formatMessageOrigin } from './archive-search.ts';
 import { redactSensitiveSecrets, sanitizeRecalledTextForPrompt } from './security.ts';
@@ -365,18 +366,21 @@ export async function toolSessionsCreateAndRun(
     platform?: ChannelPlatform;
     channelId?: string;
     model?: string;
-    paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
+    paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
+    attachments?: ChannelUploadedAttachment[];
+    persona?: string;
   },
 ): Promise<MetaToolResult<ChannelSuperAgentTurnResult>> {
   const memories = await ctx.store.listMemories(ctx.owner);
   const result = await ctx.sessions.createAndRunSession(ctx.owner, {
     title: input.title,
     text: input.text,
-    hiddenInstructions: buildWorkerHiddenInstructions(memories, input.platform),
+    hiddenInstructions: buildWorkerHiddenInstructions(memories, input.platform, input.persona),
     requestId: input.requestId,
     model: input.model,
     paidGenerationPolicy: input.paidGenerationPolicy,
     channelId: input.channelId,
+    attachments: input.attachments,
   });
   await ctx.store.updateProfile(ctx.owner, { activeWorkerChatId: result.chatId });
   return {
@@ -399,7 +403,9 @@ export async function toolSessionsSend(
     platform?: ChannelPlatform;
     channelId?: string;
     model?: string;
-    paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
+    paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
+    attachments?: ChannelUploadedAttachment[];
+    persona?: string;
   },
 ): Promise<MetaToolResult<ChannelSuperAgentTurnResult>> {
   const memories = await ctx.store.listMemories(ctx.owner);
@@ -407,11 +413,12 @@ export async function toolSessionsSend(
     chatId: input.chatId,
     title: input.title,
     text: input.text,
-    hiddenInstructions: buildWorkerHiddenInstructions(memories, input.platform),
+    hiddenInstructions: buildWorkerHiddenInstructions(memories, input.platform, input.persona),
     requestId: input.requestId,
     model: input.model,
     paidGenerationPolicy: input.paidGenerationPolicy,
     channelId: input.channelId,
+    attachments: input.attachments,
   });
   await ctx.store.updateProfile(ctx.owner, { activeWorkerChatId: result.chatId });
   return {

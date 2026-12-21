@@ -38,7 +38,12 @@ import {
   type PersonalAgentTurnInput,
   type PersonalAgentTurnResponse,
 } from '../../shared/personal-agent.ts';
-import type { ChannelDeployPort, ChannelDeployTargetKind, ChannelSuperAgentTurnResult } from '../channels/types.ts';
+import type {
+  ChannelDeployPort,
+  ChannelDeployTargetKind,
+  ChannelSuperAgentTurnResult,
+  ChannelUploadedAttachment,
+} from '../channels/types.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { estimateTokens } from './archive-search.ts';
 import { generateProactiveBriefs } from './briefs.ts';
@@ -109,6 +114,7 @@ export type PersonalAgentRuntimeDeps = {
   deploy?: ChannelDeployPort;
   publicOrigin: string;
   brain?: PersonalAgentBrainPort;
+  schedulerSupported?: boolean;
 };
 
 function ownerKey(owner: PersonalAgentOwner): string {
@@ -172,10 +178,20 @@ type DetectedIntent =
   | { kind: 'persona_update'; persona: string }
   | { kind: 'new_task'; prompt?: string }
   | { kind: 'continue_active'; prompt: string }
+  | { kind: 'clarify_task'; prompt: string }
   | { kind: 'casual_chat'; text: string }
   | { kind: 'run_task'; prompt: string };
 
-function detectIntent(text: string, explicitCmd?: string, explicitArgs?: string): DetectedIntent {
+const BRAINSTORM_OR_HOLD_RE = /(先别(做|生图|生成|建|写|动)|不用(生图|生成|做)|只聊|先聊聊|聊聊(进度|想法|方向|创意)?|顺便聊聊|想(几个|三个|一些).*(方向|创意|点子|方案)|don'?t\s+(build|generate|create|make)\s+yet|do\s+not\s+(build|generate|create)\s+yet|brainstorm\b|just\s+(ideas|chat|discuss)\b)/i;
+const FOLLOWUP_EDIT_RE = /^(?:把|将|改成|改为|修改|调整|换成|替换|加上|增加|去掉|删掉|放大|缩小|优化一下|润色一下|change\b|modify\b|update\b|adjust\b|replace\b|make\s+(?:it|the)\b|tweak\b|fix\b|add\s+(?:a|an|the|more)\b|remove\s+(?:the)\b)/i;
+const UNDERSPECIFIED_ZERO_BACKBONE_RE = /^(?:(?:帮我|请)?(?:做个?|做一个|搞个?|建个?|生成个?|来个?)\s*(?:关于\S{1,8}的)?(?:东西|项目|作品)|something\s+about\s+\S+|(?:帮我|请)?(?:做个?|做一个|建个?)\s*(?:赛博朋克|古风|科幻|二次元|极简)?\s*(?:游戏|网站|网页|视频|应用|app)|(?:make|build|create)\s+(?:a|an)\s+(?:cyberpunk\s+|sci-fi\s+|minimal\s+)?(?:game|site|website|app|video))[!！.。?？\s]*$/i;
+
+function detectIntent(
+  text: string,
+  explicitCmd?: string,
+  explicitArgs?: string,
+  context?: { hasActiveSession?: boolean; hasAttachments?: boolean; replyToWorker?: boolean },
+): DetectedIntent {
   const trimmed = text.trim();
   const parsed = explicitCmd ? { command: explicitCmd.toLowerCase(), args: (explicitArgs ?? '').trim() } : parseSlash(trimmed);
 
@@ -366,7 +382,10 @@ function detectIntent(text: string, explicitCmd?: string, explicitArgs?: string)
 
   // Capability, concurrency, or workflow meta-questions directed at the assistant stay in-thread
   // (strictly excluding explicit build/creation commands).
-  const hasBuildVerb = /(生成|制作|创建|画|写|做一个|帮我做|帮我建|帮我写|帮我画|build\b|create\b|make\b|generate\b|design\b|deploy\b|publish\b)/i.test(trimmed);
+  const hasBuildVerb = /(生成|制作|创建|画|写|做一个|做个|帮我做|帮我建|帮我写|帮我画|设计|渲染|build\b|create\b|make\b|generate\b|design\b|render\b|write\b|deploy\b|publish\b)/i.test(trimmed);
+  if (BRAINSTORM_OR_HOLD_RE.test(trimmed)) {
+    return { kind: 'casual_chat', text: trimmed };
+  }
   if (!hasBuildVerb) {
     const isZhMetaQuestion = /(你|您|odi|欧滴|欧弟|iris).*(是不是|能不能|可以|支持|怎么).*(多(个|条)?任务|并行|同时|异步|后台|记忆|渠道|功能|怎么用|干什么|做什么)/i.test(trimmed)
       || /(可以|能)(同时|并行).*(任务|执行|运行)/.test(trimmed);
@@ -375,6 +394,24 @@ function detectIntent(text: string, explicitCmd?: string, explicitArgs?: string)
     if (isZhMetaQuestion || isEnMetaQuestion) {
       return { kind: 'casual_chat', text: trimmed };
     }
+  }
+
+  // Follow-up edits or replies targeting an active Work Agent session continue that session instead of spawning a new project.
+  if (context?.hasActiveSession && (context.replyToWorker || FOLLOWUP_EDIT_RE.test(trimmed))) {
+    return { kind: 'continue_active', prompt: trimmed };
+  }
+
+  // Pure questions or conversational remarks without a creation verb or attachment stay in-thread in no-LLM fallback mode.
+  if (!hasBuildVerb && !context?.hasAttachments) {
+    return { kind: 'casual_chat', text: trimmed };
+  }
+  if (/[?？]\s*$/.test(trimmed) && !/^(请|麻烦|能不能|可以)?(帮我)?(生成|制作|创建|做|画|写|设计|build|create|make|generate|design)\b/i.test(trimmed)) {
+    return { kind: 'casual_chat', text: trimmed };
+  }
+
+  // Bounded 1-turn clarification for bare 0->1 requests lacking gameplay loop / layout backbone.
+  if (!context?.hasAttachments && UNDERSPECIFIED_ZERO_BACKBONE_RE.test(trimmed)) {
+    return { kind: 'clarify_task', prompt: trimmed };
   }
 
   return { kind: 'run_task', prompt: trimmed };
@@ -569,7 +606,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
 
   async function buildState(
     owner: PersonalAgentOwner,
-    options?: { locked?: boolean },
+    options?: { locked?: boolean; locale?: string },
   ): Promise<PersonalAgentStateSnapshot> {
     let [profile, page, counts, compactions, memories, sessions, activities, schedules, briefPrefs] = await Promise.all([
       deps.store.getProfile(owner),
@@ -617,14 +654,20 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       estimatedActiveTokens: estimateTokens(activeChars),
       latestCompaction: compactions.at(-1) ?? null,
     };
+    const hasChineseContext = messages.some((m) => m.role === 'user' && /[\u4e00-\u9fff]/.test(m.text));
     const briefs = generateProactiveBriefs({
       sessions,
       memories,
       schedules,
       dismissedIds: briefPrefs.dismissedIds,
       feedbackMap: briefPrefs.feedback,
+      locale: options?.locale,
+      hasChineseContext,
     });
-    const memoryDigest = buildMemoryDigest(memories, sessions, profile);
+    const memoryDigest = buildMemoryDigest(memories, sessions, profile, {
+      locale: options?.locale,
+      hasChineseContext,
+    });
     const workspaceSummary = {
       activeSessions: sessions.length,
       runningSessions: sessions.filter((s) => s.state === 'running').length,
@@ -929,7 +972,6 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
             text: schedule.prompt,
             hiddenInstructions,
             requestId: `pa-sched-${randomUUID().slice(0, 12)}`,
-            paidGenerationPolicy: 'auto',
           },
           async (settled) => {
             await withOwnerTurnLock(owner, async () => {
@@ -986,7 +1028,6 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
           text: schedule.prompt,
           hiddenInstructions,
           requestId: `pa-sched-${randomUUID().slice(0, 12)}`,
-          paidGenerationPolicy: 'auto',
         });
         const summary = res.assistantText || res.error || `Finished (${res.state}).`;
         await deps.store.updateSchedule(owner, schedule.id, {
@@ -1154,7 +1195,12 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         : `Got it — I've remembered: ${summary}. I'll keep this in mind as we work together.`;
     }
     if (/thank|谢谢|多谢/i.test(text)) {
-      return zh ? '不客气！有新想法或任务随时告诉我。' : "You're welcome! Let me know whenever you want to kick something off.";
+      return zh ? '不客气！有新想法或想了解当前任务进度都可以随时告诉我。' : "You're welcome! Let me know whenever you want to check progress or kick something off.";
+    }
+    if (BRAINSTORM_OR_HOLD_RE.test(text)) {
+      return zh
+        ? '没问题，我们先不动手生成，先聊创意方向：\n1. **明确核心受众与情绪基调**（如清爽极简、复古像素或高对比视觉）\n2. **收敛主画面焦点与一句核心标语**\n3. **确认交付尺寸与载体**（海报、网页、短视频或小游戏）\n\n你更倾向哪个方向？定下来后告诉我一声，我再启动后台创作。'
+        : "Sounds good — I won't start generating yet. Let's shape the direction first:\n1. **Tone & visual style** (minimal editorial, retro pixel, bold high-contrast)\n2. **Hero focal point & key headline**\n3. **Target format** (poster, web prototype, short video, or playable game)\n\nTell me which angle feels right and I'll kick off the build whenever you're ready.";
     }
     if (/(多个任务|多条任务|并行|同时|multiple tasks|parallel|concurrent)/i.test(text)) {
       return zh
@@ -1164,12 +1210,12 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     if (/what can you do|who are you|你能做什么|你会做什么|你是谁/i.test(text)) {
       const chineseName = agentName === DEFAULT_PERSONAL_AGENT_NAME ? `${agentName}（欧滴）` : agentName;
       return zh
-        ? `我是 ${chineseName}，来自 **OpenDesign**（Open. by design）— 一站式开源全栈 AI 原生创意套件（开源版 Higgsfield、Figma、Claude Design 与 LibTV）。目前我在跟进 ${sessionCount} 个会话，记下了 ${memoryCount} 条偏好。\n\n我可以帮你：\n• 🎨 **Design Studio**：交互原型、网页、海报、品牌设计与 PPT\n• 🎬 **Motion Studio & Audio**：AI 视频、可编辑动效、配音与配乐\n• 🎮 **Game Studio / OpenGame**：可玩 2D/3D 游戏生成与试玩\n• 🔗 **Web / Desktop / MCP / 多渠道**：同步飞书、微信、Discord、Slack 等机器人\n\n入口：OpenDesign 云端 https://apps.open-design.ai · GitHub 开源 https://github.com/nexu-io/open-design`
-        : `I'm ${agentName}, the Personal AI Creative Agent of **OpenDesign** (Open. by design) — the open-source full-stack AI-native creative suite (open-source Higgsfield, Figma, Claude Design & LibTV), tracking ${sessionCount} session(s) and ${memoryCount} note(s).\n\nI can help you create with:\n• 🎨 **Design Studio** — UI prototypes, websites, posters, brands, and decks\n• 🎬 **Motion Studio & Audio** — AI videos, editable motion graphics, voice, and music\n• 🎮 **Game Studio / OpenGame** — playable 2D/3D games\n• 🔗 **Web / Desktop / MCP / Channels** — Feishu, WeChat, Slack, Discord, QQ, and Telegram\n\nExplore: OpenDesign Cloud https://apps.open-design.ai · GitHub Open Source https://github.com/nexu-io/open-design`;
+        ? `我是 ${chineseName}，来自 **OpenDesign**（Open. by design）— 一站式开源全栈 AI 原生创意套件。目前我在跟进 ${sessionCount} 个会话，记下了 ${memoryCount} 条偏好。\n\n我可以帮你：\n• **Design Studio**：交互原型、网页、海报、品牌设计与 PPT\n• **Motion Studio & Audio**：AI 视频、可编辑动效、配音与配乐\n• **Game Studio / OpenGame**：可玩 2D/3D 游戏生成与试玩\n• **多端协同**：跨 Web、Desktop、MCP 与飞书、微信、Discord、Slack 等渠道保持连续记忆`
+        : `I'm ${agentName}, the Personal AI Creative Agent of **OpenDesign** (Open. by design) — the open-source full-stack AI-native creative suite, tracking ${sessionCount} session(s) and ${memoryCount} note(s).\n\nI can help you create across:\n• **Design Studio** — UI prototypes, websites, posters, brands, and decks\n• **Motion Studio & Audio** — AI videos, editable motion graphics, voice, and music\n• **Game Studio / OpenGame** — playable 2D/3D games\n• **Connected Channels** — continuous memory across Web, Desktop, MCP, Feishu, WeChat, Slack, Discord, QQ, and Telegram`;
     }
     return zh
-      ? `嗨！我是 **OpenDesign**（Open. by design）的 ${agentName} — 一站式开源全栈 AI 原生创意套件（开源版 Higgsfield、Figma、Claude Design 与 LibTV），当前有 ${sessionCount} 个 Agent 会话。\n\n可以直接让我帮你：\n• 创作设计、网页、PPT、视频、音频或可玩游戏\n• 查看进度、记住偏好，或一键发布分享链接\n\n入口：云端体验 https://apps.open-design.ai · GitHub 开源 https://github.com/nexu-io/open-design`
-      : `Hello! I'm ${agentName} from **OpenDesign** (Open. by design) — the open-source full-stack AI-native creative suite (open-source Higgsfield, Figma, Claude Design & LibTV), tracking ${sessionCount} Agent session(s).\n\nAsk me to create designs, websites, decks, videos, audio, or playable games — or check progress and publish live share links.\n\nExplore: OpenDesign Cloud https://apps.open-design.ai · GitHub Open Source https://github.com/nexu-io/open-design`;
+      ? `嗨！我是 **OpenDesign**（Open. by design）的 ${agentName}，当前在跟进 ${sessionCount} 个创作会话。\n\n你可以直接让我创作设计、网页、PPT、视频、音频或可玩游戏，也可以发送 \`/sessions\` 查看进度或先和我聊聊创意方向。`
+      : `Hello! I'm ${agentName} from **OpenDesign** (Open. by design), currently tracking ${sessionCount} Agent session(s).\n\nAsk me to create designs, websites, decks, videos, audio, or playable games — or send \`/sessions\` to check progress and brainstorm ideas first.`;
   }
 
   async function dispatchWorkerTask(
@@ -1209,6 +1255,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
           channelId: options.channelId,
           model: options.model,
           paidGenerationPolicy: options.paidGenerationPolicy,
+          attachments: options.attachments,
         },
         async (settled) => {
           const payload = await withOwnerTurnLock(owner, async () => {
@@ -1292,6 +1339,8 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
           channelId: options.channelId,
           model: options.model,
           paidGenerationPolicy: options.paidGenerationPolicy,
+          attachments: options.attachments,
+          persona: profile.persona,
         })
       : await toolSessionsCreateAndRun(ctx, {
           title: titleText,
@@ -1301,6 +1350,8 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
           channelId: options.channelId,
           model: options.model,
           paidGenerationPolicy: options.paidGenerationPolicy,
+          attachments: options.attachments,
+          persona: profile.persona,
         });
     const built = buildSettledWorkerPayload(titleText, res.data);
     const assistantText = res.data.assistantText
@@ -1335,10 +1386,11 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     source: PersonalAgentMessageSource,
     options: {
       model?: string;
-      paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
+      paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
       allowWebDeploy: boolean;
       requireDeployApproval: boolean;
       channelId?: string;
+      attachments?: ChannelUploadedAttachment[];
       waitForResult?: boolean;
       onAsyncResult?: (result: PersonalAgentChannelTurnResult) => Promise<void> | void;
     },
@@ -1378,7 +1430,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       title = `OpenDesign · ${profile.name || DEFAULT_PERSONAL_AGENT_NAME}`;
       text = zh
         ? [
-            `Open. by design — 一站式开源全栈 AI 原生创意套件（开源版 Higgsfield、Figma、Claude Design 与 LibTV）。一条持续记忆线程贯穿 Web、Desktop、MCP 与全部已连接消息渠道。当前跟踪 ${sessionsRes.data.length} 个任务，记下 ${memoryRes.data.items.length} 条偏好。`,
+            `Open. by design — 一站式开源全栈 AI 原生创意套件。一条持续记忆线程贯穿 Web、Desktop、MCP 与全部已连接消息渠道。当前跟踪 ${sessionsRes.data.length} 个任务，记下 ${memoryRes.data.items.length} 条偏好。`,
             '',
             '产品与开源入口：',
             '• OpenDesign 云端：https://apps.open-design.ai',
@@ -1399,7 +1451,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
             '• /compact [主题] — 将早期对话压缩为滚动摘要',
           ].join('\n')
         : [
-            `Open. by design — the open-source full-stack AI-native creative suite (open-source Higgsfield, Figma, Claude Design & LibTV). One unified thread across Web, Desktop, MCP, and connected messaging apps. Currently managing ${sessionsRes.data.length} task(s) and ${memoryRes.data.items.length} saved note(s).`,
+            `Open. by design — the open-source full-stack AI-native creative suite. One unified thread across Web, Desktop, MCP, and connected messaging apps. Currently managing ${sessionsRes.data.length} task(s) and ${memoryRes.data.items.length} saved note(s).`,
             '',
             'Studios & open-source links:',
             '• OpenDesign Cloud: https://apps.open-design.ai',
@@ -1770,9 +1822,11 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         platform: source.platform,
       });
       title = 'Follow-up scheduled';
+      const manualHintZh = deps.schedulerSupported === false ? '（当前云端实例未开启自动后台轮询，可在「帮你跟进」面板随时点击「立即运行」触发）' : '';
+      const manualHintEn = deps.schedulerSupported === false ? ' (Automatic background ticks are disabled on this cloud server — trigger it anytime via Run now in Follow up.)' : '';
       text = isZhText(intent.prompt)
-        ? `已帮你创建定时跟进「${created.title}」（${created.scheduleLabel}）。你可以在底部「帮你跟进」里随时查看、立即运行或暂停。`
-        : `Scheduled "${created.title}" (${created.scheduleLabel}). Open Follow up anytime to run it now, pause, or edit it.`;
+        ? `已帮你创建定时跟进「${created.title}」（${created.scheduleLabel}）${manualHintZh}。你可以在底部「帮你跟进」里随时查看、立即运行或暂停。`
+        : `Scheduled "${created.title}" (${created.scheduleLabel}).${manualHintEn} Open Follow up anytime to run it now, pause, or edit it.`;
     } else if (intent.kind === 'persona_update') {
       command = 'persona';
       await deps.store.updateProfile(owner, { persona: intent.persona });
@@ -1785,6 +1839,11 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       await deps.store.updateProfile(owner, { activeWorkerChatId: null });
       activeWorkerChatId = null;
       text = 'Ready for a fresh task — tell me what you want to make and I will run it in the background.';
+    } else if (intent.kind === 'clarify_task') {
+      const zh = isZhText(intent.prompt);
+      text = zh
+        ? '在后台启动创作前，先快速确认两个关键方向（直接回复编号或一句话补充即可，确认后立刻开做）：\n1. **核心玩法或版式结构**（推荐默认：经典街机闯关 / 清晰单页主视觉 + 核心卖点区）\n2. **画面与交互偏好**（例如横屏还是竖屏、偏写实还是像素/扁平风）'
+        : 'Before I spin up the background build, let\'s quickly lock two details (reply with a quick preference or "use default" and I\'ll start right away):\n1. **Core loop or layout structure** (Recommended default: classic arcade action loop / clean hero + feature showcase)\n2. **Visual & viewport style** (e.g. desktop 16:9 vs. mobile 9:16, pixel/stylized vs. modern minimal)';
     } else if (intent.kind === 'casual_chat') {
       const [sessionsList, memList] = await Promise.all([
         deps.sessions.listSessions(owner),
@@ -1856,6 +1915,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       command?: string;
       commandArgs?: string;
       channelId?: string;
+      attachments?: ChannelUploadedAttachment[];
       allowWebDeploy?: boolean;
       requireDeployApproval?: boolean;
       waitForResult?: boolean;
@@ -1935,10 +1995,11 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
 
       const turnOptions: OdiBrainTurnOptions = {
         model: input.model,
-        paidGenerationPolicy: input.paidGenerationPolicy ?? 'auto',
+        paidGenerationPolicy: input.paidGenerationPolicy,
         allowWebDeploy: channelOpts?.allowWebDeploy ?? true,
         requireDeployApproval: channelOpts?.requireDeployApproval ?? false,
         channelId: channelOpts?.channelId ?? source.channelId,
+        attachments: channelOpts?.attachments,
         waitForResult: channelOpts?.waitForResult,
         onProgress: channelOpts?.onProgress,
         onAsyncResult: channelOpts?.onAsyncResult,
@@ -2000,17 +2061,32 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       }
 
       if (!outcome) {
-        const rawIntent = detectIntent(text, channelOpts?.command, channelOpts?.commandArgs);
+        const liveProfile = await deps.store.getProfile(owner);
+        const recentAssistantAskedClarify = !isExplicitSlash && Boolean(
+          (await deps.store.listMessagesPage(owner, { limit: 4 })).messages
+            .slice(0, -1)
+            .reverse()
+            .find((m) => m.role === 'assistant')?.text.match(/确认两个关键方向|quickly lock two details/),
+        );
+        const rawIntent = recentAssistantAskedClarify
+          ? {
+              kind: 'run_task' as const,
+              prompt: `${(await deps.store.listMessagesPage(owner, { limit: 4 })).messages.filter((m) => m.role === 'user').slice(-2, -1)[0]?.text ?? ''}\n${text}`.trim(),
+            }
+          : detectIntent(text, channelOpts?.command, channelOpts?.commandArgs, {
+              hasActiveSession: Boolean(liveProfile.activeWorkerChatId),
+              hasAttachments: Boolean(channelOpts?.attachments && channelOpts.attachments.length > 0),
+              replyToWorker: Boolean(replyTarget?.source.workerChatId || replyTarget?.activeWorkerChatId),
+            });
         // Pure preference/context statements shouldn't accidentally spawn a background Agent task.
         const intent: DetectedIntent = rawIntent.kind === 'run_task' && autoSaved.length > 0 && !looksLikeTaskRequest(text)
           ? { kind: 'casual_chat', text }
           : rawIntent;
 
         if (intent.kind === 'casual_chat') {
-          const [sessionsList, memList, liveProfile] = await Promise.all([
+          const [sessionsList, memList] = await Promise.all([
             deps.sessions.listSessions(owner),
             deps.store.listMemories(owner),
-            deps.store.getProfile(owner),
           ]);
           outcome = {
             text: buildFriendlyChatReply(text, autoSaved, sessionsList.length, memList.length, liveProfile.name || DEFAULT_PERSONAL_AGENT_NAME),
@@ -2044,7 +2120,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
       if (outcome.command !== 'compact') {
         scheduleAutoCompaction(owner, turnOptions.model);
       }
-      const state = await buildState(owner, { locked: true });
+      const state = await buildState(owner, { locked: true, locale: input.locale });
       return {
         userMessage,
         assistantMessage,
@@ -2091,7 +2167,6 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
           chatId,
           text: prompt,
           requestId: `pa-${randomUUID().slice(0, 16)}`,
-          paidGenerationPolicy: 'auto',
         });
         toolCalls = [res.toolCall];
         text = res.data.assistantText || `Sent message to session (${res.data.state}).`;
@@ -2203,6 +2278,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
           command: input.command,
           commandArgs: input.commandArgs,
           channelId: input.channelId,
+          attachments: input.attachments,
           allowWebDeploy: input.allowWebDeploy,
           requireDeployApproval: input.requireDeployApproval,
           waitForResult: input.waitForResult,
@@ -2227,7 +2303,8 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
   };
 
   return {
-    getState: (owner: PersonalAgentOwner) => buildState(owner, { locked: false }),
+    getState: (owner: PersonalAgentOwner, opts?: { locale?: string }) =>
+      buildState(owner, { locked: false, locale: opts?.locale }),
     async updateProfile(owner: PersonalAgentOwner, patch: PersonalAgentProfilePatchInput) {
       return withOwnerTurnLock(owner, async () => {
         await deps.store.updateProfile(owner, patch);

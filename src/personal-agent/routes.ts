@@ -114,7 +114,8 @@ export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<A
 
   app.get('/', async (c) => {
     const owner = requireRead(c);
-    return c.json(await deps.runtime.getState(owner));
+    const locale = c.req.query('locale')?.trim() || c.req.header('accept-language');
+    return c.json(await deps.runtime.getState(owner, { locale }));
   });
 
   app.patch('/profile', async (c) => {
@@ -229,9 +230,12 @@ export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<A
     if (!text) {
       throw new CloudError('INVALID_ARGUMENT', 'Message text is required.', { status: 400 });
     }
-    const policy = body.paidGenerationPolicy === 'ask' || body.paidGenerationPolicy === 'forbid'
+    const policy = body.paidGenerationPolicy === 'auto' || body.paidGenerationPolicy === 'ask' || body.paidGenerationPolicy === 'forbid'
       ? body.paidGenerationPolicy
-      : 'auto';
+      : undefined;
+    const locale = typeof body.locale === 'string' && body.locale.trim()
+      ? body.locale.trim()
+      : c.req.header('accept-language');
     const result = await deps.runtime.handleTurn(owner, {
       text: text.slice(0, 8000),
       activeWorkerChatId: body.activeWorkerChatId === null
@@ -244,6 +248,7 @@ export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<A
         : undefined,
       model: typeof body.model === 'string' ? body.model : undefined,
       paidGenerationPolicy: policy,
+      locale,
     }, { kind: 'web' });
     return c.json({
       userMessage: result.userMessage,

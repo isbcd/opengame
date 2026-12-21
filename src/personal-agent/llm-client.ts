@@ -25,7 +25,9 @@ export type PersonalAgentHttpLlmConfig = {
 const MAX_TOOL_STEPS = 6;
 const REQUEST_TIMEOUT_MS = 45_000;
 
-export function resolveEnvLlmConfig(env: NodeJS.ProcessEnv = process.env): PersonalAgentHttpLlmConfig | null {
+export function resolveEnvLlmConfig(
+  env: Record<string, string | undefined> = process.env,
+): PersonalAgentHttpLlmConfig | null {
   const customKey = env.OPENMOTION_PERSONAL_AGENT_API_KEY?.trim();
   if (customKey) {
     const rawProto = (env.OPENMOTION_PERSONAL_AGENT_PROTOCOL?.trim().toLowerCase() ?? 'openai');
@@ -178,10 +180,11 @@ async function runOpenAiLoop(
     { role: 'user', content: req.userText },
   ];
 
+  const activeModel = req.preferredModel?.trim() || config.model;
   for (let step = 0; step <= MAX_TOOL_STEPS; step += 1) {
     const isFinalSynthesis = step === MAX_TOOL_STEPS;
     const payload: Record<string, unknown> = {
-      model: config.model,
+      model: activeModel,
       messages,
       ...(isFinalSynthesis ? {} : { tools, tool_choice: 'auto' }),
     };
@@ -192,7 +195,7 @@ async function runOpenAiLoop(
     const contentText = typeof msg.content === 'string' ? msg.content.trim() : '';
 
     if (toolCalls.length === 0 || isFinalSynthesis) {
-      return contentText ? { text: contentText, provider: config.provider, model: config.model } : null;
+      return contentText ? { text: contentText, provider: config.provider, model: activeModel } : null;
     }
 
     messages.push({
@@ -236,10 +239,11 @@ async function runAnthropicLoop(
     { role: 'user', content: req.userText },
   ];
 
+  const activeModel = req.preferredModel?.trim() || config.model;
   for (let step = 0; step <= MAX_TOOL_STEPS; step += 1) {
     const isFinalSynthesis = step === MAX_TOOL_STEPS;
     const payload: Record<string, unknown> = {
-      model: config.model,
+      model: activeModel,
       max_tokens: 1600,
       system: buildSystemPrompt(req.instructions, req.contextBlock),
       messages,
@@ -255,7 +259,7 @@ async function runAnthropicLoop(
 
     if (toolUses.length === 0 || isFinalSynthesis) {
       const joined = textParts.join('\n\n').trim();
-      return joined ? { text: joined, provider: config.provider, model: config.model } : null;
+      return joined ? { text: joined, provider: config.provider, model: activeModel } : null;
     }
 
     messages.push({ role: 'assistant', content: contentBlocks });
@@ -279,8 +283,9 @@ async function runGoogleLoop(
   req: PersonalAgentBrainTurnRequest,
   fetcher: typeof fetch,
 ): Promise<PersonalAgentBrainTurnResult | null> {
+  const activeModel = req.preferredModel?.trim() || config.model;
   const base = config.baseUrl.replace(/\/+$/, '');
-  const url = `${base}/models/${encodeURIComponent(config.model)}:generateContent`;
+  const url = `${base}/models/${encodeURIComponent(activeModel)}:generateContent`;
   const headers = { 'x-goog-api-key': config.apiKey };
   const functionDeclarations = req.tools.map((t: PersonalAgentBrainToolDef) => ({
     name: t.name,
@@ -316,7 +321,7 @@ async function runGoogleLoop(
 
     if (fnCalls.length === 0 || isFinalSynthesis) {
       const joined = textParts.join('\n\n').trim();
-      return joined ? { text: joined, provider: config.provider, model: config.model } : null;
+      return joined ? { text: joined, provider: config.provider, model: activeModel } : null;
     }
 
     contents.push({ role: 'model', parts });

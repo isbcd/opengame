@@ -23,7 +23,11 @@ import {
   type PersonalAgentScheduledTask,
   type PersonalAgentToolCallSummary,
 } from '../../shared/personal-agent.ts';
-import type { ChannelDeployTargetKind, ChannelSuperAgentTurnResult } from '../channels/types.ts';
+import type {
+  ChannelDeployTargetKind,
+  ChannelSuperAgentTurnResult,
+  ChannelUploadedAttachment,
+} from '../channels/types.ts';
 import { MAX_UNCOMPACTED_WINDOW, sliceUncompactedMessages } from './compaction.ts';
 import type { ExtractedMemoryCandidate } from './memory-extractor.ts';
 import {
@@ -355,10 +359,11 @@ export type WorkerDispatchOutcome = {
 
 export type OdiBrainTurnOptions = {
   model?: string;
-  paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
+  paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
   allowWebDeploy: boolean;
   requireDeployApproval: boolean;
   channelId?: string;
+  attachments?: ChannelUploadedAttachment[];
   waitForResult?: boolean;
   onProgress?: (event: PersonalAgentProgressEvent) => Promise<void> | void;
   onAsyncResult?: (result: PersonalAgentChannelTurnResult) => Promise<void> | void;
@@ -381,7 +386,7 @@ export function buildOdiSystemInstructions(profile: PersonalAgentProfile): strin
   const name = profile.name?.trim() || DEFAULT_PERSONAL_AGENT_NAME;
   const persona = profile.persona?.trim();
   const lines = [
-    `You are ${name}, the Personal AI Creative Agent of OpenDesign (Open. by design — the open-source full-stack AI-native creative suite, the open-source alternative to Higgsfield, Figma, Claude Design, and LibTV).`,
+    `You are ${name}, the Personal AI Creative Agent of OpenDesign (Open. by design — the open-source full-stack AI-native creative suite).`,
     name === DEFAULT_PERSONAL_AGENT_NAME ? 'Your Chinese nickname is 欧滴. You also answer to 欧弟.' : '',
     persona ? `\n<persona>\n${persona.slice(0, 1200)}\n</persona>\n` : '',
     'Architecture & role:',
@@ -392,12 +397,12 @@ export function buildOdiSystemInstructions(profile: PersonalAgentProfile): strin
     'Decision rules (follow strictly):',
     '1. Answer directly WITHOUT calling `sessions_dispatch` for casual conversation, quick Q&A, questions about your capabilities or parallel execution, brainstorming, design feedback, planning, troubleshooting explanations, or workspace status summaries.',
     '2. When answering about the user\'s sessions, outputs, approvals, memories, or schedules, rely on `<odi_context>` or call read-only tools (`sessions_list`, `sessions_inspect`, `sessions_search`, `memory_list`, `schedule_list`) so your answer is grounded in live facts.',
-    '3. Call `sessions_dispatch` when the user asks to create, research, generate, build, render, or edit a real deliverable (deep research report, PPT/slide deck, image, video, audio, game, website, UI design, document, code) or explicitly asks to continue an existing Work Agent session.',
+    '3. Bounded 1-turn clarification before `sessions_dispatch`: Because background Work Agent sessions run non-interactively without Choice Cards, pause for at most ONE concise clarifying turn (1–2 key choices with a recommended default, in the user\'s language) ONLY when a brand-new 0->1 build request lacks a concrete backbone (e.g. zero deliverable cue like "做点关于猫的东西" / "something about cats", or a broad category + 1-word theme like "做个赛博朋克游戏" / "make a site"). Never ask a second clarifying round—dispatch immediately on the user\'s reply. For concrete briefs, classic game genres, edits/follow-ups on existing sessions, templates/remixes, or attached references, call `sessions_dispatch` immediately without asking.',
     '4. You may call multiple tools in one turn when natural (for example: `memory_remember` + `sessions_list`, or `memory_remember` + `sessions_dispatch`, or `sessions_list` + `workspace_publish`).',
     '5. When `sessions_dispatch` returns `mode: "started_in_background"`, let the user know warmly and concisely that it is running in the background, that saved links and outputs will be pushed right back into this conversation (and their originating messaging app), and that they can keep chatting or run other tasks in parallel.',
     '6. Whenever a tool returns deliverable links or artifacts, highlight them clearly so the user can view, copy, download, and use them immediately. Never execute shell commands, access local files directly, or invent URLs/results that tools did not return.',
     '7. Always reply in the user\'s language (match Chinese with natural Chinese, English with natural English). Keep replies concise, warm, clear, and well-structured using light Markdown when helpful. Do not dump raw JSON or internal tool/schema names unless the user asks.',
-    `8. Across ALL connected messaging apps (Feishu / Lark, Discord, WeChat, QQ, Telegram, Slack), clearly introduce ${name} as part of OpenDesign (Open. by design — the open-source full-stack AI-native creative suite: open-source Higgsfield, Figma, Claude Design & LibTV) on greetings and capability intros — avoid generic "creative assistant" wording. Lead with the key takeaway, organize with short sections, bullet points, or compact tables (<= 5 rows), avoid raw image markdown or CJK italics, highlight relevant OpenDesign studios (Design Studio, Motion Studio & Audio, Game Studio / OpenGame), MCP & multi-channel collaboration, OpenDesign Cloud (https://apps.open-design.ai), and GitHub (https://github.com/nexu-io/open-design), and finish with a natural next step.`,
+    `8. Across connected Web and messaging apps, introduce ${name} naturally as part of OpenDesign across Design Studio, Motion Studio & Audio, and Game Studio when greeted or asked about capabilities — lead with the key takeaway, avoid competitor comparisons or unprompted marketing links, and finish with a natural next step.`,
     '',
     'Dynamic Memory & Archive Recall (important):',
     '- The COMPLETE conversation history across Web and all messaging channels is durably stored in the database — nothing is ever lost.',

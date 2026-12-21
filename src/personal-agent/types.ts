@@ -28,7 +28,7 @@ import type {
   PersonalAgentScheduleStatus,
   PersonalAgentScheduledTask,
 } from '../../shared/personal-agent.ts';
-import type { ChannelSuperAgentTurnResult } from '../channels/types.ts';
+import type { ChannelSuperAgentTurnResult, ChannelUploadedAttachment } from '../channels/types.ts';
 
 export type PersonalAgentOwner = {
   workspaceId: string;
@@ -210,8 +210,9 @@ export type PersonalAgentSessionsPort = {
       hiddenInstructions?: string;
       requestId: string;
       model?: string;
-      paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
+      paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
       channelId?: string;
+      attachments?: ChannelUploadedAttachment[];
     },
   ) => Promise<ChannelSuperAgentTurnResult>;
   sendToSession: (
@@ -223,8 +224,9 @@ export type PersonalAgentSessionsPort = {
       hiddenInstructions?: string;
       requestId: string;
       model?: string;
-      paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
+      paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
       channelId?: string;
+      attachments?: ChannelUploadedAttachment[];
     },
   ) => Promise<ChannelSuperAgentTurnResult>;
   stopSession: (owner: PersonalAgentOwner, chatId: string) => Promise<void>;
@@ -244,8 +246,9 @@ export type PersonalAgentSessionsPort = {
       hiddenInstructions?: string;
       requestId: string;
       model?: string;
-      paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
+      paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
       channelId?: string;
+      attachments?: ChannelUploadedAttachment[];
     },
     onSettled: (result: ChannelSuperAgentTurnResult) => Promise<void>,
     onProgress?: (event: PersonalAgentProgressEvent) => Promise<void> | void,
@@ -261,10 +264,11 @@ export type PersonalAgentChannelTurnInput = {
   text: string;
   command?: string;
   commandArgs?: string;
-  paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
+  paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
   allowWebDeploy: boolean;
   requireDeployApproval: boolean;
   defaultModel?: string;
+  attachments?: ChannelUploadedAttachment[];
   dryRun?: boolean;
   waitForResult?: boolean;
   onProgress?: (event: PersonalAgentProgressEvent) => Promise<void> | void;

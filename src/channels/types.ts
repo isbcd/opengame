@@ -327,8 +327,16 @@ export type ChannelUploadedAttachment = {
   id: string;
   kind: string;
   title?: string;
+  subtitle?: string;
   url?: string;
+  previewUrl?: string;
+  filePath?: string;
+  rootKey?: string;
+  sizeBytes?: number;
   mimeType?: string;
+  assetId?: string;
+  versionId?: string;
+  modality?: string;
 };
 
 export type ChannelSuperAgentRunner = {
@@ -342,7 +350,7 @@ export type ChannelSuperAgentRunner = {
       hiddenInstructions?: string;
       requestId: string;
       model?: string;
-      paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
+      paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
       attachments?: ChannelUploadedAttachment[];
       onProgress?: (label: string) => Promise<void>;
     },

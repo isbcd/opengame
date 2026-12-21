@@ -25,7 +25,7 @@ import type {
   ChannelSuperAgentTurnResult,
 } from '../src/channels/types.ts';
 import { CloudError, isCloudError } from '../src/contracts/errors.ts';
-import type { SuperAgentChat } from '../shared/super-agent.ts';
+import type { SuperAgentChat, SuperAgentResourceAttachment } from '../shared/super-agent.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { getLocalPersonalAgentPort } from './local-personal-agent.ts';
 import { superAgentConversations, type SuperAgentRuntimeContext } from './super-agent.ts';
@@ -157,7 +157,8 @@ function getOrCreateRuntime(deps: LocalChannelsHostDeps): LocalChannelRuntime {
         hiddenInstructions: input.hiddenInstructions,
         requestId: input.requestId,
         model: input.model,
-        paidGenerationPolicy: input.paidGenerationPolicy,
+        ...(input.paidGenerationPolicy ? { paidGenerationPolicy: input.paidGenerationPolicy } : {}),
+        ...(input.attachments?.length ? { attachments: input.attachments as unknown as SuperAgentResourceAttachment[] } : {}),
         interactionTrack: 'direct' as const,
         supportsChoiceCard: false,
       };
@@ -200,6 +201,11 @@ function getOrCreateRuntime(deps: LocalChannelsHostDeps): LocalChannelRuntime {
       } catch {
         return null;
       }
+    },
+
+    async uploadAttachment(_owner, input) {
+      const manager = superAgentConversations(deps.store);
+      return await manager.saveUploadedFile(input.filename, input.bytes, input.mimeType);
     },
 
     async readArtifactBytes(_owner, _chatId, artifact) {

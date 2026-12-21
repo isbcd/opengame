@@ -26,18 +26,18 @@ import { RedisPublishApprovalStore } from '../services/publish-approval.ts';
 import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
 import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { ChannelCredentialCipher } from '../channels/crypto.ts';
+import { createCloudChannelAdapters } from '../channels/cloud-adapters.ts';
 import { createChannelGatewayManager, type ChannelGatewayManager } from '../channels/gateway-manager.ts';
 import { createChannelRouter } from '../channels/router.ts';
 import { createChannelRoutes } from '../channels/routes.ts';
 import { createChannelService, type ChannelService } from '../channels/service.ts';
 import { createPgChannelStore } from '../channels/stores/pg-store.ts';
 import { createLocalChannelCoordinator, createRedisChannelCoordinator, type ChannelRedisLike } from '../channels/stores/redis-coord.ts';
-import type { ChannelDeployPort, ChannelOwner, ChannelSuperAgentRunner } from '../channels/types.ts';
+import type { ChannelOwner, ChannelUploadedAttachment } from '../channels/types.ts';
 import { createPgPersonalAgentStore } from '../personal-agent/pg-store.ts';
 import { createPersonalAgentRoutes } from '../personal-agent/routes.ts';
 import { createHttpLlmBrainPort, resolveEnvLlmConfig } from '../personal-agent/llm-client.ts';
 import { createPersonalAgentRuntime } from '../personal-agent/runtime.ts';
-import type { PersonalAgentSessionsPort } from '../personal-agent/types.ts';
 import type { ManagedSessionDetail, ManagedSessionSummary } from '../../shared/personal-agent.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
@@ -580,7 +580,9 @@ interface CloudBridge extends CloudBridgeRequestHandler {
       hiddenInstructions?: string;
       requestId: string;
       model?: string;
-      paidGenerationPolicy: 'auto' | 'ask' | 'forbid';
+      paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
+      attachments?: ChannelUploadedAttachment[];
+      onProgress?: (label: string) => Promise<void> | void;
     },
     trackingActor?: CloudTrackingBridgeActor,
   ): Promise<{
@@ -609,6 +611,27 @@ interface CloudBridge extends CloudBridgeRequestHandler {
       estimatedCredits?: number;
     }>;
   }>;
+  startChannelSuperAgentTurnAsync?(
+    owner: CloudDataOwner,
+    session: AmrPilotSession | undefined,
+    input: {
+      chatId?: string;
+      title: string;
+      text: string;
+      hiddenInstructions?: string;
+      requestId: string;
+      model?: string;
+      paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
+      attachments?: ChannelUploadedAttachment[];
+    },
+    onSettled: (result: Awaited<ReturnType<CloudBridge['runChannelSuperAgentTurn']>>) => Promise<void>,
+    onProgress?: (event: { step: string; note?: string; phase: 'worker' }) => Promise<void> | void,
+    trackingActor?: CloudTrackingBridgeActor,
+  ): Promise<{ chatId: string; state: 'idle' | 'running' | 'waiting' | 'failed' | 'cancelled' }>;
+  uploadChannelSuperAgentAttachment?(
+    owner: CloudDataOwner,
+    input: { chatId?: string; filename: string; mimeType: string; bytes: Buffer },
+  ): Promise<ChannelUploadedAttachment>;
   stopChannelSuperAgentTurn(owner: CloudDataOwner, chatId: string): Promise<void>;
   answerChannelSuperAgentApproval(
     owner: CloudDataOwner,
@@ -5888,202 +5911,49 @@ export function createApiApp(deps: CreateApiAppDeps): {
     config,
     lens.createFetch({ spanNamePrefix: 'amr-pilot-channel' }),
   );
-  const channelRunner: ChannelSuperAgentRunner = {
-    async runTurn(owner, input) {
-      if (!cloudBridgeEnabled) {
-        throw new CloudError('SERVICE_UNAVAILABLE', 'Super Agent is not enabled on this server.', { status: 503 });
-      }
-      const bridge = await loadCloudBridge(config, authStore, authCache);
-      const session = config.OPENGAME_INTERNAL_API_TOKEN
-        ? amrPilotChannelSession(owner, input.channelId, authCache, authStore, channelAmrPilotAuth)
-        : undefined;
-      const trackingActor = await resolveCloudTrackingActorForOwner(authStore, {
+  const { channelRunner, channelDeploy, personalAgentSessions } = createCloudChannelAdapters({
+    cloudBridgeEnabled,
+    loadBridge: () => loadCloudBridge(config, authStore, authCache),
+    resolveChannelSession: (owner, channelId) =>
+      config.OPENGAME_INTERNAL_API_TOKEN
+        ? amrPilotChannelSession(owner, channelId, authCache, authStore, channelAmrPilotAuth)
+        : undefined,
+    resolveTrackingActor: async (owner) =>
+      (await resolveCloudTrackingActorForOwner(authStore, {
         workspaceId: owner.workspaceId,
         userId: owner.ownerId,
-      }).catch(() => undefined);
-      return bridge.runChannelSuperAgentTurn(
-        { workspaceId: owner.workspaceId, userId: owner.ownerId },
-        session,
-        input,
-        trackingActor ?? undefined,
-      );
-    },
-    async stopTurn(owner, chatId) {
-      if (!cloudBridgeEnabled) return;
-      const bridge = await loadCloudBridge(config, authStore, authCache);
-      await bridge.stopChannelSuperAgentTurn({ workspaceId: owner.workspaceId, userId: owner.ownerId }, chatId);
-    },
-    async answerApproval(owner, chatId, approvalId, accepted) {
-      if (!cloudBridgeEnabled) {
-        throw new CloudError('SERVICE_UNAVAILABLE', 'Super Agent is not enabled on this server.', { status: 503 });
-      }
-      const bridge = await loadCloudBridge(config, authStore, authCache);
-      return bridge.answerChannelSuperAgentApproval(
-        { workspaceId: owner.workspaceId, userId: owner.ownerId },
-        chatId,
-        approvalId,
-        accepted,
-      );
-    },
-    async getChat(owner, chatId) {
-      if (!cloudBridgeEnabled) return null;
-      const bridge = await loadCloudBridge(config, authStore, authCache);
-      return bridge.getChannelSuperAgentChat({ workspaceId: owner.workspaceId, userId: owner.ownerId }, chatId);
-    },
-  };
-  const channelDeploy: ChannelDeployPort = {
-    async publishProject(owner, input) {
-      const membership = await authStore.findMembership(owner.workspaceId, owner.ownerId);
-      if (!membership || !hasMinRole(membership, 'editor')) {
-        throw new CloudError('FORBIDDEN', 'Editor role or higher is required to deploy.', { status: 403 });
-      }
-      const actor: AuthContext = {
-        workspaceId: owner.workspaceId,
-        userId: owner.ownerId,
-        role: membership.role,
-        scopes: ['projects:read', 'projects:write', 'mcp:tools'],
-        authMode: config.AUTH_MODE,
-        authMethod: 'session_cookie',
-        entry: 'web',
-        effectiveWriteAccess: 'writable',
-      };
-      const svc = input.targetKind === 'game' ? publication : input.targetKind === 'design' ? designPublication : motionPublication;
-      if (!svc) {
-        return { status: 'not_published', targetKind: input.targetKind, projectId: input.projectId, message: 'Publishing is unavailable for this project type.' };
-      }
-      if (input.requireApproval) {
-        const required = await publishApprovals.require(appOriginUrl.origin, {
-          user: owner.ownerId,
-          workspace: owner.workspaceId,
-          kind: input.targetKind,
-          project: input.projectId,
-          action: 'deploy',
-          parameters: { mode: 'publish', channel: input.channelPlatform },
-        });
-        if (required) {
-          return {
-            status: 'approval_required',
-            targetKind: input.targetKind,
-            projectId: input.projectId,
-            approvalUrl: required.approvalUrl,
-            message: required.message,
-          };
-        }
-      }
-      const res = await svc.change(actor, input.projectId, 'publish');
-      const rec = res.publication;
-      return {
-        status: rec?.status === 'published' ? 'published' : 'not_published',
-        url: rec?.url ?? null,
-        targetKind: input.targetKind,
-        projectId: input.projectId,
-      };
-    },
-    async stopPublication(owner, input) {
-      const membership = await authStore.findMembership(owner.workspaceId, owner.ownerId);
-      if (!membership || !hasMinRole(membership, 'editor')) {
-        throw new CloudError('FORBIDDEN', 'Editor role or higher is required to stop deployments.', { status: 403 });
-      }
-      const actor: AuthContext = {
-        workspaceId: owner.workspaceId,
-        userId: owner.ownerId,
-        role: membership.role,
-        scopes: ['projects:read', 'projects:write'],
-        authMode: config.AUTH_MODE,
-        authMethod: 'session_cookie',
-        entry: 'web',
-        effectiveWriteAccess: 'writable',
-      };
-      const svc = input.targetKind === 'game' ? publication : input.targetKind === 'design' ? designPublication : motionPublication;
-      if (!svc) return { status: 'not_published', targetKind: input.targetKind, projectId: input.projectId };
-      await svc.change(actor, input.projectId, 'stop');
-      return { status: 'stopped', targetKind: input.targetKind, projectId: input.projectId };
-    },
-    async getPublicationStatus(owner, input) {
-      const membership = await authStore.findMembership(owner.workspaceId, owner.ownerId);
-      if (!membership) {
-        return { status: 'not_published', targetKind: input.targetKind, projectId: input.projectId };
-      }
-      const actor: AuthContext = {
-        workspaceId: owner.workspaceId,
-        userId: owner.ownerId,
-        role: membership.role,
-        scopes: ['projects:read'],
-        authMode: config.AUTH_MODE,
-        authMethod: 'session_cookie',
-        entry: 'web',
-      };
-      const svc = input.targetKind === 'game' ? publication : input.targetKind === 'design' ? designPublication : motionPublication;
-      if (!svc) return { status: 'not_published', targetKind: input.targetKind, projectId: input.projectId };
-      const st = await svc.status(actor, input.projectId);
-      return {
-        status: st.active?.status === 'published' ? 'published' : 'not_published',
-        url: st.active?.url ?? null,
-        targetKind: input.targetKind,
-        projectId: input.projectId,
-      };
-    },
-  };
-  const personalAgentSessions: PersonalAgentSessionsPort = {
-    async listSessions(owner) {
-      if (!cloudBridgeEnabled) return [];
-      const bridge = await loadCloudBridge(config, authStore, authCache);
-      return bridge.listChannelSuperAgentChats?.({ workspaceId: owner.workspaceId, userId: owner.ownerId }) ?? [];
-    },
-    async inspectSession(owner, chatId) {
-      if (!cloudBridgeEnabled) return null;
-      const bridge = await loadCloudBridge(config, authStore, authCache);
-      return bridge.inspectChannelSuperAgentChat?.({ workspaceId: owner.workspaceId, userId: owner.ownerId }, chatId) ?? null;
-    },
-    async searchSessions(owner, query) {
-      const all = await personalAgentSessions.listSessions(owner);
-      const needle = query.trim().toLowerCase();
-      if (!needle) return all;
-      return all.filter((s) =>
-        s.title.toLowerCase().includes(needle)
-        || (s.previewText?.toLowerCase().includes(needle) ?? false)
-        || (s.latestArtifactTitle?.toLowerCase().includes(needle) ?? false)
-        || s.chatId.toLowerCase().includes(needle),
-      );
-    },
-    createAndRunSession(owner, input) {
-      return channelRunner.runTurn(owner, {
-        channelId: input.channelId ?? 'personal-agent',
-        title: input.title,
-        text: input.text,
-        hiddenInstructions: input.hiddenInstructions,
-        requestId: input.requestId,
-        model: input.model,
-        paidGenerationPolicy: input.paidGenerationPolicy,
-      });
-    },
-    sendToSession(owner, input) {
-      return channelRunner.runTurn(owner, {
-        channelId: input.channelId ?? 'personal-agent',
-        chatId: input.chatId,
-        title: input.title ?? input.text.slice(0, 48),
-        text: input.text,
-        hiddenInstructions: input.hiddenInstructions,
-        requestId: input.requestId,
-        model: input.model,
-        paidGenerationPolicy: input.paidGenerationPolicy,
-      });
-    },
-    stopSession: (owner, chatId) => channelRunner.stopTurn(owner, chatId),
-    answerSessionApproval: (owner, chatId, approvalId, accepted) =>
-      channelRunner.answerApproval(owner, chatId, approvalId, accepted),
-    async renameSession(owner, chatId, title) {
-      if (!cloudBridgeEnabled) return false;
-      const bridge = await loadCloudBridge(config, authStore, authCache);
-      return bridge.renameChannelSuperAgentChat?.({ workspaceId: owner.workspaceId, userId: owner.ownerId }, chatId, title) ?? false;
-    },
-  };
+      }).catch(() => undefined)) ?? undefined,
+    authStore,
+    authMode: config.AUTH_MODE,
+    assets,
+    publishApprovals,
+    appOrigin: appOriginUrl.origin,
+    publication,
+    designPublication,
+    motionPublication,
+  });
   const personalAgentRuntime = createPersonalAgentRuntime({
     store: createPgPersonalAgentStore(db),
     sessions: personalAgentSessions,
     deploy: channelDeploy,
     publicOrigin: appOriginUrl.origin,
-    brain: createHttpLlmBrainPort(() => resolveEnvLlmConfig(process.env)),
+    schedulerSupported: false,
+    brain: createHttpLlmBrainPort(() =>
+      resolveEnvLlmConfig({
+        ...process.env,
+        ...(config.OPENMOTION_PERSONAL_AGENT_API_KEY
+          ? { OPENMOTION_PERSONAL_AGENT_API_KEY: config.OPENMOTION_PERSONAL_AGENT_API_KEY }
+          : {}),
+        ...(config.OPENMOTION_PERSONAL_AGENT_PROTOCOL
+          ? { OPENMOTION_PERSONAL_AGENT_PROTOCOL: config.OPENMOTION_PERSONAL_AGENT_PROTOCOL }
+          : {}),
+        ...(config.OPENMOTION_PERSONAL_AGENT_BASE_URL
+          ? { OPENMOTION_PERSONAL_AGENT_BASE_URL: config.OPENMOTION_PERSONAL_AGENT_BASE_URL }
+          : {}),
+        ...(config.OPENMOTION_PERSONAL_AGENT_MODEL
+          ? { OPENMOTION_PERSONAL_AGENT_MODEL: config.OPENMOTION_PERSONAL_AGENT_MODEL }
+          : {}),
+      })),
   });
   const channelRouter = createChannelRouter({
     store: channelStore,
