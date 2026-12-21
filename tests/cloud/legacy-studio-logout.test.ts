@@ -45,4 +45,8 @@ it('restricts legacy logout to the configured origin and matching Studio account
   assert.equal(response.headers.get('access-control-allow-origin'), PUBLIC_ORIGIN);
   assert.match(response.headers.get('set-cookie') ?? '', /Path=\/studio/);
   assert.equal(await resolveBrowserSession(store, session.token, { authMode: 'oidc' }), null);
+  const repeated = await logout(expected);
+  assert.equal(repeated.status, 200);
+  assert.deepEqual(await repeated.json(), { ok: true, status: 'no_session' });
+  assert.equal(repeated.headers.has('set-cookie'), false);
 });

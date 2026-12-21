@@ -658,14 +658,26 @@ it('keeps the first verified session binding across refreshes and rejects a repl
   expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
 });
 
-it('uses the Studio account alone after reload when no session binding is available', async () => {
+it('requires both AMR fields after reload without a session binding', async () => {
   useAmrMergedSite();
-  const fetcher = vi.fn()
-    .mockResolvedValueOnce(Response.json({ current: studioOwner }))
-    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'GET') return Response.json({ current: studioOwner });
+    const body = JSON.parse(String(init?.body));
+    return new Response(null, { status: body.expectedAppUserId?.trim() && body.expectedSessionId?.trim() ? 204 : 400 });
+  });
   await signOutMergedSiteAmrSessionBeforeNavigation(studioSignoutOwner(studioOwner.appUserId), fetcher);
   expect(fetcher).toHaveBeenCalledTimes(2);
-  expect(JSON.parse(fetcher.mock.calls[1]?.[1]?.body)).toEqual({ expectedAppUserId: studioOwner.appUserId });
+  expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body))).toEqual({
+    expectedAppUserId: studioOwner.appUserId, expectedSessionId: studioOwner.sessionId,
+  });
+});
+
+it.each([undefined, '', ' '])('skips AMR logout when resolve lacks a usable session ID (%s)', async sessionId => {
+  useAmrMergedSite();
+  const fetcher = vi.fn().mockResolvedValue(Response.json({ current: { appUserId: studioOwner.appUserId, sessionId } }));
+  await signOutMergedSiteAmrSessionBeforeNavigation(studioSignoutOwner(studioOwner.appUserId), fetcher);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher.mock.calls[0]?.[1]?.method).toBe('GET');
 });
 
 it('does not use the console as the source of a missing Studio account', async () => {

@@ -292,3 +292,32 @@ it.each([401, 200])('settles a pending logout when the session probe confirms a 
     vi.unstubAllGlobals();
   }
 });
+
+it('refreshes a stale Studio owner on logout conflict without signing out the current account', async () => {
+  const cleanupRuntime = installMergedAmrRuntime();
+  const replace = vi.fn();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app+a', sessionId: 'original' } }))
+    .mockResolvedValueOnce(Response.json({ code: 'ACCOUNT_MISMATCH' }, { status: 409 }));
+  vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
+  vi.stubGlobal('fetch', fetcher);
+  const refresh = vi.fn();
+  const unsubscribe = subscribePrivateAccountChanged(refresh);
+  try {
+    await loadStudioOwner('app+a');
+    hooks.request.mockResolvedValueOnce({ authenticated: true, user: { id: 'current', appUserId: 'app-b' } });
+    const current = await signOutHostedAccount();
+    expect(current.appUserId).toBe('app-b');
+    expect(refresh).toHaveBeenCalled();
+    expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST')).toEqual([
+      ['/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'x-expected-app-user-id': 'app%2Ba' } }],
+    ]);
+    expect(storage.getItem('ogsd.logoutPending.v1')).toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+    cleanupRuntime();
+    resetAccountSummaryCacheForTest();
+    vi.unstubAllGlobals();
+  }
+});

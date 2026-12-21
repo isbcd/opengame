@@ -25,7 +25,7 @@ function parseAmrSession(raw: unknown): AmrSessionTarget | null {
   const nested = payload.current && typeof payload.current === 'object' && !Array.isArray(payload.current)
     ? payload.current as AmrSessionResponse
     : payload;
-  return typeof nested.appUserId === 'string' && nested.appUserId && typeof nested.sessionId === 'string' && nested.sessionId
+  return typeof nested.appUserId === 'string' && nested.appUserId.trim() && typeof nested.sessionId === 'string' && nested.sessionId.trim()
     ? { appUserId: nested.appUserId, sessionId: nested.sessionId }
     : null;
 }
@@ -50,7 +50,7 @@ export async function resolveAmrSession(fetcher: typeof fetch, origin: string): 
 export async function postAmrSessionAction(
   fetcher: typeof fetch,
   origin: string,
-  owner: StudioSignoutOwner,
+  owner: AmrSessionTarget,
 ): Promise<Response> {
   return fetchWithTimeout(fetcher, `${origin}/api/auth/sign-out`, {
     method: 'POST', credentials: 'include', cache: 'no-store',

@@ -671,12 +671,17 @@ subscribeRemoteAccountChange(change => {
 export async function signOutHostedAccount(options?: { skipProviderRefresh?: boolean }): Promise<CloudAccountSummary> {
   const owner = studioSignoutOwner(hostedAccountSummary?.appUserId);
   const pending = beginLaneLogout(hostedAccountSummary?.userId);
-  const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  const headers = owner ? { 'x-expected-app-user-id': encodeURIComponent(owner.appUserId) } : undefined;
+  const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', ...(headers && { headers }) });
+  if (owner && response.status === 409) {
+    finishLaneLogout(pending);
+    rereadHostedAccount();
+    dispatchPrivateAccountChanged(false, true);
+    return readHostedAccountSummary(false, true);
+  }
   if (!response.ok) throw new Error('Could not sign out');
   if (pending) {
-    const result = await response.json().catch(cause => {
-      throw new Error('Could not sign out', { cause });
-    });
+    const result = await response.json().catch(cause => { throw new Error('Could not sign out', { cause }); });
     if (result?.ok !== true) throw new Error('Could not sign out');
   }
   await deferLogoutNavigation(async () => {
@@ -695,11 +700,7 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
   return DEFAULT_CLOUD_GUEST_ACCOUNT;
 }
 
-/**
- * Refresh the hosted cloud account state in place after a popup sign-in completes.
- * Updates identity scope, hosted summary store, and provider directory without
- * clearing SWR caches prematurely if the summary request fails transiently.
- */
+/** Refresh account state after popup sign-in, preserving caches on transient failure. */
 export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummary | null> {
   const change = ++hostedAccountChange;
   const pending = pendingGameLogout();

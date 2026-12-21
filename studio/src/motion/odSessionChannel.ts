@@ -225,10 +225,14 @@ async function signOutMergedSiteAmrSessionInternal(
   }
   if (resolved.target?.appUserId !== owner.appUserId) return;
   if (owner.sessionId && resolved.target.sessionId !== owner.sessionId) return;
+  // On cold reload the first binding may still be pending. Pin the matching
+  // resolve result for both attempts so a retry cannot target a later login.
+  const expected = { appUserId: owner.appUserId, sessionId: owner.sessionId ?? resolved.target.sessionId };
+  if (!expected.sessionId.trim()) return;
   let transientFailure = false;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await postAmrSessionAction(fetcher, config.origin, owner);
+      const response = await postAmrSessionAction(fetcher, config.origin, expected);
       if (response.status >= 200 && response.status < 300) {
         broadcastAmrAuthSession({ type: 'signed_out', confirmedAtMs: Date.now() }, state);
         return;
