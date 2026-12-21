@@ -44,7 +44,9 @@ import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { assets, assetVersions, type AssetModality } from '../db/schema/blobs-assets.ts';
 import { jobs } from '../db/schema/jobs.ts';
-import type { Logger } from '../infra/logger.ts';
+import { extractRejectedField, sanitizeLogErrorMessage, type Logger } from '../infra/logger.ts';
+import { currentProductId } from '../../shared/product-identity.ts';
+import { normalizeProductLabel } from '../observability/metrics.ts';
 import { cancelChannel, jobChannel, type RedisEventBus } from '../infra/redis.ts';
 import { thumbnailKey, workspaceBlobKey } from '../infra/storage.ts';
 import {
@@ -654,9 +656,15 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   const emitMediaResult = (
     jobState: 'completed' | 'failed' | 'cancelled',
     _assetCount: number,
-    failure?: { errorCode?: string; stage?: string; upstreamErrorCode?: string },
+    failure?: {
+      errorCode?: string;
+      stage?: string;
+      upstreamErrorCode?: string;
+      errorMessage?: string;
+      error?: unknown;
+    },
   ) => {
-    if (terminalResultTracked || !parsedModality || !deps.cloudTracking) return;
+    if (terminalResultTracked || !parsedModality) return;
     terminalResultTracked = true;
     const spec = parsedSpec;
     const outcome =
@@ -671,6 +679,27 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     const queueMs = Math.max(0, Math.round(startedRunMs - createdAtMs));
     const durationMs = Math.max(0, Math.round(Date.now() - createdAtMs));
     const caller = spec?.caller ?? 'user';
+
+    if (outcome === 'failure' && failInfo?.failureCode === 'invalid_input') {
+      const rejectedField = extractRejectedField(failure?.error);
+      const mcpCallerSource =
+        caller === 'external_client' ? 'external_mcp' : caller === 'own_agent' ? 'internal_pilot' : undefined;
+      deps.logger.warn('media_generation_invalid_input', {
+        event: 'invalid_input',
+        product: normalizeProductLabel(currentProductId()),
+        caller,
+        ...(mcpCallerSource ? { caller_source: mcpCallerSource } : {}),
+        route: caller === 'external_client' ? '/mcp' : '/worker/media-generate',
+        job_id: jobId, model_id: spec?.modelId ?? 'unknown', modality: parsedModality,
+        failure_code: 'invalid_input',
+        ...(rejectedField ? { rejected_field: rejectedField } : {}),
+        error_message: sanitizeLogErrorMessage(failure?.error ?? failure?.errorMessage ?? failure?.errorCode ?? 'invalid_input'),
+        duration_ms: durationMs,
+        ...(spec?.traceId ? { trace_id: spec.traceId } : {}),
+      });
+    }
+
+    if (!deps.cloudTracking) return;
     const clientApp =
       caller === 'external_client' ? normalizeClientApp(spec?.clientApp).clientApp : undefined;
     const attemptNo = Math.max(1, spec?.attemptNo ?? 1);
@@ -1162,6 +1191,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             errorCode,
             stage: 'upstream',
             upstreamErrorCode: pollResult.error?.upstreamCode,
+            errorMessage,
           });
         }
         terminalHandled = true;
@@ -1241,6 +1271,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             errorCode,
             stage: 'upstream',
             upstreamErrorCode: pollResult.error?.upstreamCode,
+            errorMessage,
           });
         }
         terminalHandled = true;
@@ -1600,6 +1631,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             errorCode: pollTimedOut ? 'UPSTREAM_TIMEOUT' : errorCode,
             stage: currentStage,
             upstreamErrorCode: rawUpstreamCode,
+            errorMessage,
+            error,
           });
         }
       }

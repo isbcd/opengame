@@ -52,7 +52,18 @@ import type { CloudTrackingBridgeActor } from '../../shared/cloud-tracking-bridg
 import { identifyHost, type HostContext } from '../../tracking/host.ts';
 import type { MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
 import type { MediaJobSubmissionContext } from '../routes/models.ts';
-import { elapsedSecondsSince, recordMcpToolCall } from '../observability/metrics.ts';
+import {
+  elapsedSecondsSince,
+  normalizeProductLabel,
+  recordMcpToolCall,
+  recordMcpToolOutcome,
+  resolveMcpCallerSource,
+} from '../observability/metrics.ts';
+import {
+  extractRejectedField,
+  sanitizeLogErrorMessage,
+  type Logger,
+} from '../infra/logger.ts';
 import {
   canonicalV2TurnId,
   normalizeToolName,
@@ -374,16 +385,18 @@ export class McpToolDispatcher {
   private readonly config: AppConfig;
   private readonly ports: McpDomainPorts;
   private readonly cloudTracking?: CloudTrackingHandle;
+  private readonly logger?: Logger;
   private readonly phase1ByName: Map<string, ReturnType<typeof cloudPhase1Tools>[number]>;
 
   constructor(
     config: AppConfig,
     ports: McpDomainPorts,
-    options?: { readonly cloudTracking?: CloudTrackingHandle },
+    options?: { readonly cloudTracking?: CloudTrackingHandle; readonly logger?: Logger },
   ) {
     this.config = config;
     this.ports = ports;
     this.cloudTracking = options?.cloudTracking;
+    this.logger = options?.logger;
     this.phase1ByName = new Map(cloudPhase1Tools(config.APP_PUBLIC_ORIGIN, Boolean(ports.wechatPublish), Boolean(ports.customizeGame)).map(tool => [tool.name, tool]));
   }
 
@@ -462,6 +475,9 @@ export class McpToolDispatcher {
       (typeof argsObj.requestId === 'string' ? sanitizeV2EntityId(argsObj.requestId) : undefined) ??
       callId;
 
+    const callerSource = resolveMcpCallerSource(ctx.auth.authMethod);
+    const product = normalizeProductLabel(this.config.APP_PRODUCT);
+
     const emitToolFinished = (
       outcome: 'success' | 'failure',
       extra?: {
@@ -473,13 +489,28 @@ export class McpToolDispatcher {
         metricOutcome?: 'ok' | 'error';
       },
     ): void => {
+      const errInfo =
+        outcome === 'failure'
+          ? extra?.failureCode && extra?.failureCategory
+            ? { code: extra.failureCode, category: extra.failureCategory }
+            : classifyToolError(extra?.error)
+          : undefined;
+      const metricOutcome = extra?.metricOutcome ?? (outcome === 'success' ? 'ok' : 'error');
+      const normalizedFailureCode =
+        errInfo?.code === 'invalid_arguments' ? 'invalid_input' : errInfo?.code;
+
       if (!ctx.skipMcpToolTracking) {
-        recordMcpToolCall({
-          tool: name,
-          outcome: extra?.metricOutcome ?? (outcome === 'success' ? 'ok' : 'error'),
-          durationSeconds: elapsedSecondsSince(startNs),
-          knownTool: pilotTurnToolsByName.has(name),
-        });
+        recordMcpToolCall({ tool: name, outcome: metricOutcome, durationSeconds: elapsedSecondsSince(startNs), knownTool: pilotTurnToolsByName.has(name) });
+        recordMcpToolOutcome({ product, callerSource, outcome: metricOutcome, failureCode: metricOutcome === 'ok' ? 'none' : normalizedFailureCode });
+        if (outcome === 'failure' && normalizedFailureCode === 'invalid_input') {
+          const rejectedField = extractRejectedField(extra?.error);
+          this.logger?.warn('mcp_tool_invalid_input', {
+            event: 'invalid_input', product, caller_source: callerSource, route: '/mcp', tool: name,
+            failure_code: 'invalid_input', ...(rejectedField ? { rejected_field: rejectedField } : {}),
+            error_message: sanitizeLogErrorMessage(extra?.error), duration_ms: Math.max(0, Date.now() - startedAt),
+            ...(ctx.boundSessionId ? { session_id: ctx.boundSessionId } : {}),
+          });
+        }
       }
       if (!this.cloudTracking || ctx.skipMcpToolTracking) return;
       const caller = pilotTurn ? ('own_agent' as const) : ('external_client' as const);
@@ -544,12 +575,6 @@ export class McpToolDispatcher {
         name === 'openmotion_health' ||
         name === 'opendesign_health' ||
         argsObj._probe === true;
-      const errInfo =
-        outcome === 'failure'
-          ? extra?.failureCode && extra?.failureCategory
-            ? { code: extra.failureCode, category: extra.failureCategory }
-            : classifyToolError(extra?.error)
-          : undefined;
       const canonicalToolName =
         name === 'opendesign_present' && argsObj.target === 'share'
           ? 'web_publish'

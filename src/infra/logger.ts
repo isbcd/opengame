@@ -19,9 +19,38 @@ const projectIoTemplates = new Set([
 ]);
 
 const URL_CREDENTIALS_PATTERN = /([a-z][a-z0-9+.-]*:\/\/[^/\s:@]*:)([^/\s@]+)(@)/gi;
+const SAFE_REJECTED_FIELD_PATTERN = /^[a-zA-Z0-9_.[\]-]{1,64}$/;
+const TOKEN_LIKE_FIELD_PATTERN = /(?:^|[_.-])(?:og_pt[tr]|om_[a-z]{2,4}|sk[-_]|vela|bearer)/i;
+const CREDENTIAL_TOKEN_PATTERN =
+  /(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43}|om_(?:pat|oat|ort|gpt|dpt|csec)_[\w.-]+|og_pt[tr]_[\w.-]+|sk-amr-[\w.-]+|sk_(?:live|test)_[\w-]+|vela_[\w.-]{8,}|Bearer\s+[A-Za-z0-9._~+/-]{8,}=*)/gi;
 
 export function redactString(input: string): string {
-  return input.replace(URL_CREDENTIALS_PATTERN, '$1[REDACTED]$3').replace(/(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43})/g, '[REDACTED]');
+  return input.replace(URL_CREDENTIALS_PATTERN, '$1[REDACTED]$3').replace(CREDENTIAL_TOKEN_PATTERN, '[REDACTED]');
+}
+
+export function extractRejectedField(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const rec = error as { invalid_field?: unknown; details?: Record<string, unknown> };
+  for (const raw of [rec.invalid_field, rec.details?.invalid_field, rec.details?.field, rec.details?.param]) {
+    if (typeof raw !== 'string') continue;
+    const field = raw.trim();
+    if (
+      SAFE_REJECTED_FIELD_PATTERN.test(field) &&
+      !SENSITIVE_KEY_PATTERN.test(field) &&
+      !TOKEN_LIKE_FIELD_PATTERN.test(field) &&
+      redactString(field) === field
+    ) {
+      return field;
+    }
+  }
+  return undefined;
+}
+
+export function sanitizeLogErrorMessage(error: unknown, maxLen = 280): string {
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : 'Unknown error';
+  const cleaned = redactString(raw).replace(/[\r\n\t]+/g, ' ').trim();
+  if (!cleaned) return 'Unknown error';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}...` : cleaned;
 }
 
 export function redactValue(value: unknown, depth = 0): unknown {
