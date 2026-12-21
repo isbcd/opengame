@@ -105,7 +105,13 @@ it('binds quotes to a session, time, price and ordered missing shots before any 
   }
   priceFlags = { exact: false, is_estimate: true, range: { min: 10, max: 50 } };
   assert.equal((await quote({}, 409)).error, 'PRICE_UNAVAILABLE');
+  priceFlags = { exact: false, range: false };
+  assert.equal((await quote({}, 200)).estimated, true);
+  credits = 0;
+  assert.equal((await quote({}, 409)).error, 'PRICE_UNAVAILABLE');
   priceFlags = { exact: true };
+  assert.equal((await quote({}, 200)).credits, '0');
+  credits = 50;
   assert.equal((await quote({}, 200)).estimated, false);
   priceFlags = { exact: false, is_estimate: true };
   const { count, credits: total, quoteId, expiresAt, estimated } = await quote({}, 200);

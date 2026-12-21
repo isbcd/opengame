@@ -136,15 +136,17 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
         input_images: 0, has_video_input: false, audio: generate_audio ? 'on' : undefined };
       const identity = JSON.stringify(spec);
       let cost = estimates.get(identity);
-      if (!cost) {
+      if (cost === undefined) {
         const price = await call(actor, 'pricing/estimate', spec);
-        if (price.range || !Number.isSafeInteger(price.credits) || price.credits <= 0 ||
+        if (price.range || !Number.isSafeInteger(price.credits) || price.credits < 0 ||
+            (price.credits === 0 && price.exact !== true) ||
             (price.model && price.model !== model)) throw new Denied(409, 'PRICE_UNAVAILABLE');
         if (price.exact !== true) {
-          // Adapt has a separate confirmation screen for estimates. Other
-          // generation endpoints still require an exact price.
+          // AMR may mark a single estimate with range=false instead of is_estimate.
+          // Either form requires explicit confirmation on the Adapt price screen.
           const enabled = env.OPENTV_ADAPT_ALLOW_ESTIMATES ?? '1';
-          if (enabled !== '1' || price.exact !== false || price.is_estimate !== true) {
+          const single = price.is_estimate === true || (price.is_estimate === undefined && price.range === false);
+          if (enabled !== '1' || price.exact !== false || !single) {
             throw new Denied(409, 'EXACT_PRICE_REQUIRED');
           }
           estimated = true;
