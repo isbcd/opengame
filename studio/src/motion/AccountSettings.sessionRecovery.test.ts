@@ -156,6 +156,10 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
 it('ODSM-078 ignores a late login summary for A after the console switches to B', async () => {
   const { ApplicationAccountMenu } = await import('./ApplicationChrome');
   const { readAgentTask } = await import('../scenario/ScenarioStudioView');
+  // A merged console can also verify each changed notice before rearming silent sign-in.
+  let current = { appUserId: 'u1', sessionId: 'session-a' };
+  const amr = await import('../api/amrSession');
+  vi.spyOn(amr, 'resolveAmrSession').mockImplementation(async () => ({ target: current, failed: false }));
   const login = Promise.withResolvers<typeof signedIn>();
   const started = Promise.withResolvers<void>();
   const switchedRead = Promise.withResolvers<void>();
@@ -184,6 +188,7 @@ it('ODSM-078 ignores a late login summary for A after the console switches to B'
       site.postMessage('changed');
       await started.promise;
     });
+    current = { appUserId: 'u2', sessionId: 'session-b' };
     await act(async () => {
       site.postMessage('changed');
       await switchedRead.promise;
