@@ -89,6 +89,7 @@ import {
 } from './types.ts';
 
 const DEFAULT_ARCHIVE_RETENTION_DAYS = 90;
+const DEFAULT_ARCHIVE_PURGE_INTERVAL_MS = 60 * 60 * 1000;
 
 export type PersonalAgentRuntimeDeps = {
   store: PersonalAgentStorePort;
@@ -102,6 +103,10 @@ export type PersonalAgentRuntimeDeps = {
   schedulerSupported?: boolean;
   /** Default archive retention window in days for `purgeExpiredArchive` (defaults to 90). */
   archiveRetentionDays?: number;
+  /** Interval in ms for the decoupled distributed archive TTL maintenance loop (defaults to 1 hour). */
+  archivePurgeIntervalMs?: number;
+  /** Starts the `.unref()` distributed archive TTL maintenance timer automatically in cloud mode (defaults to `cloudMode`). */
+  autoStartArchiveMaintenance?: boolean;
 };
 
 function ownerKey(owner: PersonalAgentOwner): string {
@@ -124,10 +129,14 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
   const cloudMode = deps.cloudMode ?? true;
   const schedulerSupported = deps.schedulerSupported ?? !cloudMode;
   const defaultRetentionDays = Math.max(1, Math.floor(deps.archiveRetentionDays ?? DEFAULT_ARCHIVE_RETENTION_DAYS));
+  const archivePurgeIntervalMs = Math.max(
+    100,
+    Math.floor(deps.archivePurgeIntervalMs ?? DEFAULT_ARCHIVE_PURGE_INTERVAL_MS),
+  );
 
   const ownerLocks = new Map<string, Promise<unknown>>();
 
-  function withOwnerTurnLock<T>(owner: PersonalAgentOwner, fn: () => Promise<T>): Promise<T> {
+  function withLocalOwnerTurnLock<T>(owner: PersonalAgentOwner, fn: () => Promise<T>): Promise<T> {
     const key = ownerKey(owner);
     const previous = ownerLocks.get(key) ?? Promise.resolve();
     const run = previous.then(fn, fn);
@@ -141,6 +150,12 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
         ownerLocks.delete(key);
       }
     });
+  }
+
+  function withOwnerTurnLock<T>(owner: PersonalAgentOwner, fn: () => Promise<T>): Promise<T> {
+    return withLocalOwnerTurnLock(owner, () =>
+      deps.store.withOwnerLock ? deps.store.withOwnerLock(owner, fn) : fn(),
+    );
   }
 
   function ctxFor(owner: PersonalAgentOwner): PersonalAgentMetaToolContext {
@@ -258,11 +273,15 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     brain: deps.brain,
     cloudMode,
     defaultRetentionDays,
+    archivePurgeIntervalMs,
     ownerKey,
     withOwnerTurnLock,
     buildState,
     appendAuditBestEffort,
   });
+  if (deps.autoStartArchiveMaintenance ?? (cloudMode && Boolean(deps.store.purgeAllExpiredMessages))) {
+    archiveCtrl.startArchiveMaintenance(archivePurgeIntervalMs);
+  }
 
   const mutations = createRuntimeMutations({
     store: deps.store,
@@ -642,6 +661,14 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
      * repairs the owner's compaction watermark & count, and emits `archive.ttl_purge`.
      */
     purgeExpiredArchive: archiveCtrl.purgeExpiredArchive,
+    /**
+     * Runs a set-based cross-workspace archive TTL purge guarded by a distributed
+     * PostgreSQL `pg_try_advisory_lock` so multi-replica runs never overlap.
+     */
+    purgeAllExpiredArchives: archiveCtrl.purgeAllExpiredArchives,
+    startArchiveMaintenance: archiveCtrl.startArchiveMaintenance,
+    stopArchiveMaintenance: archiveCtrl.stopArchiveMaintenance,
+    isArchiveMaintenanceRunning: archiveCtrl.isArchiveMaintenanceRunning,
     exportMessages: archiveCtrl.exportMessages,
     listAuditLogs: (owner: PersonalAgentOwner, limit?: number) => deps.store.listAuditLogs(owner, limit),
     recordAuditEvent: (
@@ -692,6 +719,12 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     stopScheduler() {
       scheduler?.stop();
       scheduler = null;
+    },
+    /** Stops all background timers owned by this runtime (user scheduler and archive maintenance). */
+    stop() {
+      scheduler?.stop();
+      scheduler = null;
+      archiveCtrl.stopArchiveMaintenance();
     },
     isSchedulerRunning(): boolean {
       return Boolean(scheduler);

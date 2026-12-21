@@ -48,6 +48,7 @@ import {
   MAX_PERSONAL_AGENT_MESSAGES,
   MAX_PERSONAL_AGENT_SCHEDULES,
   type PersonalAgentBriefPreferences,
+  type PersonalAgentBulkPurgeResult,
   type PersonalAgentExportOptions,
   type PersonalAgentHistorySearchOptions,
   type PersonalAgentMessageCounts,
@@ -64,6 +65,7 @@ type StoredMessageRow = {
 };
 
 type OwnerBucket = {
+  owner: PersonalAgentOwner;
   profile: PersonalAgentProfile;
   nextSeq: number;
   messages: StoredMessageRow[];
@@ -85,12 +87,14 @@ function clone<T>(value: T): T {
 
 export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
   const buckets = new Map<string, OwnerBucket>();
+  let purgingAll = false;
 
   function getBucket(owner: PersonalAgentOwner): OwnerBucket {
     const key = ownerKey(owner);
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = {
+        owner: { workspaceId: owner.workspaceId, ownerId: owner.ownerId },
         profile: createDefaultPersonalAgentProfile(),
         nextSeq: 1,
         messages: [],
@@ -333,6 +337,47 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
       repairWatermarkAfterDeletion(bucket, expiredWatermarkSeq);
     }
     return purgedCount;
+  }
+
+  async function purgeAllExpiredMessages(
+    olderThanIso: string,
+    opts?: {
+      retentionDays?: number;
+      actorSource?: PersonalAgentRuntimeAuditEvent['actorSource'];
+    },
+  ): Promise<PersonalAgentBulkPurgeResult> {
+    const cutoffIso = new Date(parseCutoffTimestampMs(olderThanIso)).toISOString();
+    if (purgingAll) {
+      return { acquired: false, purgedCount: 0, affectedOwners: 0 };
+    }
+    purgingAll = true;
+    try {
+      const retentionDays = Math.max(1, Math.floor(opts?.retentionDays ?? 90));
+      const actorSource = opts?.actorSource ?? 'system';
+      let totalPurged = 0;
+      let affectedOwners = 0;
+      for (const bucket of buckets.values()) {
+        const count = await purgeExpiredMessages(bucket.owner, cutoffIso);
+        if (count > 0) {
+          totalPurged += count;
+          affectedOwners += 1;
+          await appendAuditLog(bucket.owner, {
+            action: 'archive.ttl_purge',
+            actorSource,
+            outcome: 'allowed',
+            detail: {
+              retentionDays,
+              cutoffIso,
+              purgedCount: count,
+              scope: 'all_workspaces',
+            },
+          });
+        }
+      }
+      return { acquired: true, purgedCount: totalPurged, affectedOwners };
+    } finally {
+      purgingAll = false;
+    }
   }
 
   async function exportMessages(
@@ -661,6 +706,7 @@ export function createMemoryPersonalAgentStore(): PersonalAgentStorePort {
     searchMessages,
     deleteMessage,
     purgeExpiredMessages,
+    purgeAllExpiredMessages,
     exportMessages,
     appendAuditLog,
     listAuditLogs,

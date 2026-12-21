@@ -6,6 +6,7 @@
  * 90-day TTL purge live in `pg-store-messages.ts`.
  */
 import { randomUUID } from 'node:crypto';
+import type pg from 'pg';
 import {
   and,
   asc,
@@ -49,6 +50,7 @@ import {
   assertScheduleCapacity,
   buildNormalizedProfilePatch,
   createDefaultPersonalAgentProfile,
+  derivePgAdvisoryLockKeys,
   validateAndCheckMemoryBudget,
 } from './store-helpers.ts';
 import {
@@ -164,6 +166,79 @@ function toAuditEvent(row: typeof personalAgentAuditLogs.$inferSelect): Personal
 export function createPgPersonalAgentStore(db: Database): PersonalAgentStorePort {
   const ownerWhere = (table: { workspaceId: any; ownerId: any }, owner: PersonalAgentOwner) =>
     and(eq(table.workspaceId, owner.workspaceId), eq(table.ownerId, owner.ownerId));
+
+  async function withPgAdvisoryLock<T>(
+    namespace: string,
+    resourceKey: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const [key1, key2] = derivePgAdvisoryLockKeys(namespace, resourceKey);
+    const client = await db.$client.connect();
+    let acquired = false;
+    let destroyClient = false;
+    try {
+      await client.query('SELECT pg_advisory_lock($1::int4, $2::int4)', [key1, key2]);
+      acquired = true;
+      return await fn();
+    } finally {
+      if (acquired) {
+        try {
+          await client.query('SELECT pg_advisory_unlock($1::int4, $2::int4)', [key1, key2]);
+        } catch {
+          destroyClient = true;
+        }
+      }
+      client.release(destroyClient);
+    }
+  }
+
+  async function tryWithPgAdvisoryLock<T>(
+    namespace: string,
+    resourceKey: string,
+    fn: (client: pg.PoolClient) => Promise<T>,
+  ): Promise<{ acquired: true; value: T } | { acquired: false }> {
+    const [key1, key2] = derivePgAdvisoryLockKeys(namespace, resourceKey);
+    const client = await db.$client.connect();
+    let acquired = false;
+    let destroyClient = false;
+    try {
+      const lockRes = await client.query<{ acquired: boolean }>(
+        'SELECT pg_try_advisory_lock($1::int4, $2::int4) AS acquired',
+        [key1, key2],
+      );
+      acquired = Boolean(lockRes.rows[0]?.acquired);
+      if (!acquired) {
+        return { acquired: false };
+      }
+      const value = await fn(client);
+      return { acquired: true, value };
+    } finally {
+      if (acquired) {
+        try {
+          await client.query('SELECT pg_advisory_unlock($1::int4, $2::int4)', [key1, key2]);
+        } catch {
+          destroyClient = true;
+        }
+      }
+      client.release(destroyClient);
+    }
+  }
+
+  function withOwnerLock<T>(owner: PersonalAgentOwner, fn: () => Promise<T>): Promise<T> {
+    return withPgAdvisoryLock('pa:owner-turn', `${owner.workspaceId}::${owner.ownerId}`, fn);
+  }
+
+  async function tryWithCompactionLock(
+    owner: PersonalAgentOwner,
+    fn: () => Promise<void>,
+  ): Promise<boolean> {
+    const res = await tryWithPgAdvisoryLock(
+      'pa:auto-compact',
+      `${owner.workspaceId}::${owner.ownerId}`,
+      () => fn(),
+    );
+    return res.acquired;
+  }
 
   async function ensureProfileRow(owner: PersonalAgentOwner): Promise<typeof personalAgentProfiles.$inferSelect> {
     const [existing] = await db
@@ -579,11 +654,18 @@ export function createPgPersonalAgentStore(db: Database): PersonalAgentStorePort
     return rows.map(toAuditEvent);
   }
 
-  const messageOps = createPgPersonalAgentMessageOps({ db, getProfile, updateProfile });
+  const messageOps = createPgPersonalAgentMessageOps({
+    db,
+    getProfile,
+    updateProfile,
+    tryWithPgAdvisoryLock,
+  });
 
   return {
     getProfile,
     updateProfile,
+    withOwnerLock,
+    tryWithCompactionLock,
     ...messageOps,
     appendAuditLog,
     listAuditLogs,

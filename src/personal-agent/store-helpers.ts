@@ -2,6 +2,7 @@
  * Shared validation, normalization, and budget helpers for in-memory and
  * PostgreSQL Personal Agent stores.
  */
+import { createHash } from 'node:crypto';
 import {
   DEFAULT_PERSONAL_AGENT_NAME,
   DEFAULT_PERSONAL_AGENT_PERSONA,
@@ -204,4 +205,13 @@ export function applyBriefFeedbackToPrefs(
     nextFeedback[briefId] = feedback;
   }
   return { dismissedIds, feedback: nextFeedback };
+}
+
+/**
+ * Derives a deterministic pair of signed 32-bit integers for PostgreSQL
+ * `pg_advisory_lock(int4, int4)` / `pg_try_advisory_lock(int4, int4)` calls.
+ */
+export function derivePgAdvisoryLockKeys(namespace: string, resourceKey: string): [number, number] {
+  const digest = createHash('sha256').update(`${namespace}\0${resourceKey}`).digest();
+  return [digest.readInt32BE(0), digest.readInt32BE(4)];
 }

@@ -21,7 +21,9 @@ import {
   personalAgentSchedules,
 } from '../../src/db/schema/personal-agent.ts';
 import { createPgPersonalAgentStore } from '../../src/personal-agent/pg-store.ts';
+import { createPersonalAgentRoutes } from '../../src/personal-agent/routes.ts';
 import { createPersonalAgentRuntime } from '../../src/personal-agent/runtime.ts';
+import { derivePgAdvisoryLockKeys } from '../../src/personal-agent/store-helpers.ts';
 import type {
   PersonalAgentOwner,
   PersonalAgentSessionsPort,
@@ -92,6 +94,7 @@ test(
         store,
         sessions: createStubSessions(),
         publicOrigin: 'https://studio.example.com',
+        autoStartArchiveMaintenance: false,
       });
 
       // 1. Profile & persona
@@ -204,6 +207,321 @@ test(
       assert.equal((await store.listAuditLogs(ownerB, 20)).length, 0);
     } finally {
       await handle.pool.end();
+    }
+  },
+);
+
+test(
+  'PG distributed advisory locks serialize concurrent turns FIFO across two independent PersonalAgentRuntime replicas and guard auto-compaction',
+  { skip: !ONLINE_DB_URL },
+  async () => {
+    await runMigrations({ connectionString: ONLINE_DB_URL });
+    const handleA = createDbHandle({ connectionString: ONLINE_DB_URL });
+    const handleB = createDbHandle({ connectionString: ONLINE_DB_URL });
+
+    const wsId = randomUUID();
+    const userId = randomUUID();
+    const owner: PersonalAgentOwner = { workspaceId: wsId, ownerId: userId };
+
+    try {
+      await handleA.pool.query(
+        'INSERT INTO users(id,oidc_sub,display_name) VALUES ($1,$2,$2)',
+        [userId, userId],
+      );
+      await handleA.pool.query(
+        'INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES ($1,$2,$2,$3)',
+        [wsId, wsId, userId],
+      );
+
+      const storeA = createPgPersonalAgentStore(handleA.db);
+      const storeB = createPgPersonalAgentStore(handleB.db);
+
+      const timeline: string[] = [];
+      let resolveReplicaAEntered!: () => void;
+      const replicaAEntered = new Promise<void>((resolve) => {
+        resolveReplicaAEntered = resolve;
+      });
+      let releaseReplicaA!: () => void;
+      const replicaAHold = new Promise<void>((resolve) => {
+        releaseReplicaA = resolve;
+      });
+
+      const runtimeA = createPersonalAgentRuntime({
+        store: storeA,
+        sessions: createStubSessions(),
+        publicOrigin: 'https://studio.example.com',
+        autoStartArchiveMaintenance: false,
+        brain: {
+          async runTurn() {
+            timeline.push('A:enter');
+            resolveReplicaAEntered();
+            await replicaAHold;
+            await storeA.updateProfile(owner, { name: 'Replica-A' });
+            timeline.push('A:exit');
+            return { text: 'Reply from replica A' };
+          },
+        },
+      });
+
+      const runtimeB = createPersonalAgentRuntime({
+        store: storeB,
+        sessions: createStubSessions(),
+        publicOrigin: 'https://studio.example.com',
+        autoStartArchiveMaintenance: false,
+        brain: {
+          async runTurn() {
+            timeline.push('B:enter');
+            const seenProfile = await storeB.getProfile(owner);
+            assert.equal(seenProfile.name, 'Replica-A', 'replica B must observe replica A committed state');
+            await storeB.updateProfile(owner, { name: 'Replica-B' });
+            timeline.push('B:exit');
+            return { text: 'Reply from replica B' };
+          },
+        },
+      });
+
+      // Start Replica A turn and wait until it is actively inside the PG advisory lock.
+      const turnA = runtimeA.handleTurn(owner, { text: 'First turn from replica A' });
+      await replicaAEntered;
+
+      // Launch Replica B turn concurrently on a separate PG pool and wait briefly to ensure it blocks.
+      const turnB = runtimeB.handleTurn(owner, { text: 'Second turn from replica B' });
+      await new Promise((r) => setTimeout(r, 80));
+      assert.deepEqual(timeline, ['A:enter'], 'replica B must block on pg_advisory_lock while replica A holds lock');
+
+      // Release Replica A and verify strict FIFO serial completion without interleaving.
+      releaseReplicaA();
+      await Promise.all([turnA, turnB]);
+
+      assert.deepEqual(timeline, ['A:enter', 'A:exit', 'B:enter', 'B:exit']);
+      const allMessages = await storeA.listAllMessages(owner);
+      assert.deepEqual(
+        allMessages.map((m) => `${m.role}:${m.text}`),
+        [
+          'user:First turn from replica A',
+          'assistant:Reply from replica A',
+          'user:Second turn from replica B',
+          'assistant:Reply from replica B',
+        ],
+      );
+      assert.equal((await storeA.getProfile(owner)).name, 'Replica-B');
+
+      // Cross-replica auto-compaction lock uses non-blocking pg_try_advisory_lock.
+      let resolveCompactionEntered!: () => void;
+      const compactionEntered = new Promise<void>((resolve) => {
+        resolveCompactionEntered = resolve;
+      });
+      let releaseCompaction!: () => void;
+      const compactionHold = new Promise<void>((resolve) => {
+        releaseCompaction = resolve;
+      });
+
+      const lockA = storeA.tryWithCompactionLock!(owner, async () => {
+        resolveCompactionEntered();
+        await compactionHold;
+      });
+      await compactionEntered;
+
+      let replicaBRan = false;
+      const lockBAcquired = await storeB.tryWithCompactionLock!(owner, async () => {
+        replicaBRan = true;
+      });
+      assert.equal(lockBAcquired, false, 'second replica must skip compaction while first replica holds pg_try_advisory_lock');
+      assert.equal(replicaBRan, false);
+
+      releaseCompaction();
+      assert.equal(await lockA, true);
+
+      const lockBAfterRelease = await storeB.tryWithCompactionLock!(owner, async () => {
+        replicaBRan = true;
+      });
+      assert.equal(lockBAfterRelease, true);
+      assert.equal(replicaBRan, true);
+    } finally {
+      await handleA.pool.end();
+      await handleB.pool.end();
+    }
+  },
+);
+
+test(
+  'PG set-based purgeAllExpiredArchives cleans >90d records across workspaces, enforces pg_try_advisory_lock re-entrancy, and runs decoupled maintenance timer',
+  { skip: !ONLINE_DB_URL },
+  async () => {
+    await runMigrations({ connectionString: ONLINE_DB_URL });
+    const handleA = createDbHandle({ connectionString: ONLINE_DB_URL });
+    const handleB = createDbHandle({ connectionString: ONLINE_DB_URL });
+
+    const wsA = randomUUID();
+    const wsB = randomUUID();
+    const userA = randomUUID();
+    const userB = randomUUID();
+    const ownerA: PersonalAgentOwner = { workspaceId: wsA, ownerId: userA };
+    const ownerB: PersonalAgentOwner = { workspaceId: wsB, ownerId: userB };
+
+    try {
+      await handleA.pool.query(
+        'INSERT INTO users(id,oidc_sub,display_name) VALUES ($1,$2,$2),($3,$4,$4)',
+        [userA, userA, userB, userB],
+      );
+      await handleA.pool.query(
+        'INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES ($1,$2,$2,$3),($4,$5,$5,$6)',
+        [wsA, wsA, userA, wsB, wsB, userB],
+      );
+
+      const storeA = createPgPersonalAgentStore(handleA.db);
+      const runtimeA = createPersonalAgentRuntime({
+        store: storeA,
+        sessions: createStubSessions(),
+        publicOrigin: 'https://studio.example.com',
+        cloudMode: true,
+        schedulerSupported: false,
+        autoStartArchiveMaintenance: false,
+      });
+
+      const nowMs = Date.now();
+      const expiredMs = nowMs - 100 * 24 * 60 * 60 * 1000;
+      const freshMs = nowMs - 5 * 24 * 60 * 60 * 1000;
+
+      // Tenant A: 2 expired messages (watermark on expired msg2) + 1 fresh message
+      const aOld1 = await storeA.appendMessage(ownerA, {
+        role: 'user',
+        text: 'Tenant A expired 1',
+        source: { kind: 'web' },
+        createdAt: new Date(expiredMs).toISOString(),
+      });
+      const aOld2 = await storeA.appendMessage(ownerA, {
+        role: 'assistant',
+        text: 'Tenant A expired 2',
+        source: { kind: 'web' },
+        createdAt: new Date(expiredMs + 1000).toISOString(),
+      });
+      const aFresh = await storeA.appendMessage(ownerA, {
+        role: 'user',
+        text: 'Tenant A recent',
+        source: { kind: 'web' },
+        createdAt: new Date(freshMs).toISOString(),
+      });
+      await storeA.updateProfile(ownerA, {
+        compactedThroughMessageId: aOld2.id,
+        compactedMessageCount: 2,
+      });
+
+      // Tenant B: 1 expired message + 1 fresh message (watermark on surviving fresh msg)
+      const bOld = await storeA.appendMessage(ownerB, {
+        role: 'user',
+        text: 'Tenant B expired',
+        source: { kind: 'web' },
+        createdAt: new Date(expiredMs).toISOString(),
+      });
+      const bFresh = await storeA.appendMessage(ownerB, {
+        role: 'assistant',
+        text: 'Tenant B surviving watermark',
+        source: { kind: 'web' },
+        createdAt: new Date(freshMs).toISOString(),
+      });
+      await storeA.updateProfile(ownerB, {
+        compactedThroughMessageId: bFresh.id,
+        compactedMessageCount: 2,
+      });
+
+      // 1. Lock re-entrancy safety: hold the global archive purge advisory lock externally.
+      const [lockKey1, lockKey2] = derivePgAdvisoryLockKeys('pa:archive-ttl-purge', 'global');
+      const blockerClient = await handleB.pool.connect();
+      try {
+        const held = await blockerClient.query<{ acquired: boolean }>(
+          'SELECT pg_try_advisory_lock($1::int4, $2::int4) AS acquired',
+          [lockKey1, lockKey2],
+        );
+        assert.equal(held.rows[0]?.acquired, true);
+
+        const skipped = await runtimeA.purgeAllExpiredArchives(90);
+        assert.equal(skipped.acquired, false);
+        assert.equal(skipped.purgedCount, 0);
+        assert.equal(skipped.affectedOwners, 0);
+        assert.ok(await storeA.getMessageById(ownerA, aOld1.id), 'blocked run must not delete messages');
+      } finally {
+        await blockerClient.query('SELECT pg_advisory_unlock($1::int4, $2::int4)', [lockKey1, lockKey2]);
+        blockerClient.release();
+      }
+
+      // 2. Run real set-based cross-workspace purge via internal-token HTTP route.
+      const app = createPersonalAgentRoutes({
+        runtime: runtimeA,
+        auth: async (_c, next) => next(),
+        internalMaintenanceToken: 'pg-maint-secret-token-12345',
+      });
+      const unauthRes = await app.request('/archive/purge', { method: 'POST', body: '{}' });
+      assert.equal(unauthRes.status, 401);
+
+      const purgeRes = await app.request('/archive/purge', {
+        method: 'POST',
+        headers: {
+          'x-internal-token': 'pg-maint-secret-token-12345',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ retentionDays: 90 }),
+      });
+      assert.equal(purgeRes.status, 200);
+      const body = (await purgeRes.json()) as {
+        acquired: boolean;
+        purgedCount: number;
+        affectedOwners: number;
+        retentionDays: number;
+      };
+      assert.equal(body.acquired, true);
+      assert.equal(body.purgedCount, 3);
+      assert.equal(body.affectedOwners, 2);
+      assert.equal(body.retentionDays, 90);
+
+      // Verify soft deletion & survival across both workspaces.
+      assert.equal(await storeA.getMessageById(ownerA, aOld1.id), null);
+      assert.equal(await storeA.getMessageById(ownerA, aOld2.id), null);
+      assert.ok(await storeA.getMessageById(ownerA, aFresh.id));
+      assert.equal(await storeA.getMessageById(ownerB, bOld.id), null);
+      assert.ok(await storeA.getMessageById(ownerB, bFresh.id));
+
+      // Verify set-based watermark repair for both owners.
+      const profileA = await storeA.getProfile(ownerA);
+      assert.equal(profileA.compactedThroughMessageId, null);
+      assert.equal(profileA.compactedMessageCount, 0);
+
+      const profileB = await storeA.getProfile(ownerB);
+      assert.equal(profileB.compactedThroughMessageId, bFresh.id);
+      assert.equal(profileB.compactedMessageCount, 1);
+
+      // Verify set-based audit events written for both affected owners.
+      const auditsA = await storeA.listAuditLogs(ownerA, 10);
+      assert.ok(auditsA.some((e) => e.action === 'archive.ttl_purge' && e.detail?.purgedCount === 2));
+      const auditsB = await storeA.listAuditLogs(ownerB, 10);
+      assert.ok(auditsB.some((e) => e.action === 'archive.ttl_purge' && e.detail?.purgedCount === 1));
+
+      // 3. Verify decoupled low-frequency maintenance timer works in cloudMode even when user scheduler is disabled, and stops cleanly.
+      const timerOld = await storeA.appendMessage(ownerA, {
+        role: 'user',
+        text: 'Expired message cleaned by maintenance timer',
+        source: { kind: 'web' },
+        createdAt: new Date(expiredMs).toISOString(),
+      });
+      assert.equal(runtimeA.isSchedulerRunning(), false);
+      assert.equal(runtimeA.isArchiveMaintenanceRunning(), false);
+
+      runtimeA.startArchiveMaintenance(100);
+      assert.equal(runtimeA.isArchiveMaintenanceRunning(), true);
+      assert.equal(runtimeA.isSchedulerRunning(), false);
+
+      const deadline = Date.now() + 2000;
+      while (Date.now() < deadline) {
+        if ((await storeA.getMessageById(ownerA, timerOld.id)) === null) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      assert.equal(await storeA.getMessageById(ownerA, timerOld.id), null);
+
+      runtimeA.stop();
+      assert.equal(runtimeA.isArchiveMaintenanceRunning(), false);
+    } finally {
+      await handleA.pool.end();
+      await handleB.pool.end();
     }
   },
 );

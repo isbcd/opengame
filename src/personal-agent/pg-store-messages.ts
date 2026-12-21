@@ -3,6 +3,7 @@
  * reaction operations for `createPgPersonalAgentStore`.
  */
 import { randomUUID } from 'node:crypto';
+import type pg from 'pg';
 import {
   and,
   asc,
@@ -43,11 +44,13 @@ import {
 } from './store-helpers.ts';
 import {
   MAX_PERSONAL_AGENT_MESSAGES,
+  type PersonalAgentBulkPurgeResult,
   type PersonalAgentExportOptions,
   type PersonalAgentHistorySearchOptions,
   type PersonalAgentMessageCounts,
   type PersonalAgentOwner,
   type PersonalAgentProfileInternalPatch,
+  type PersonalAgentRuntimeAuditEvent,
   type PersonalAgentStorePort,
 } from './types.ts';
 
@@ -66,6 +69,11 @@ export function createPgPersonalAgentMessageOps(deps: {
     owner: PersonalAgentOwner,
     patch: PersonalAgentProfileInternalPatch,
   ) => Promise<PersonalAgentProfile>;
+  tryWithPgAdvisoryLock: <T>(
+    namespace: string,
+    resourceKey: string,
+    fn: (client: pg.PoolClient) => Promise<T>,
+  ) => Promise<{ acquired: true; value: T } | { acquired: false }>;
 }): Pick<
   PersonalAgentStorePort,
   | 'listMessages'
@@ -78,11 +86,12 @@ export function createPgPersonalAgentMessageOps(deps: {
   | 'searchMessages'
   | 'deleteMessage'
   | 'purgeExpiredMessages'
+  | 'purgeAllExpiredMessages'
   | 'exportMessages'
   | 'appendMessage'
   | 'toggleMessageReaction'
 > {
-  const { db, getProfile, updateProfile } = deps;
+  const { db, getProfile, updateProfile, tryWithPgAdvisoryLock } = deps;
 
   const ownerMsgWhere = (owner: PersonalAgentOwner) =>
     and(
@@ -448,6 +457,152 @@ export function createPgPersonalAgentMessageOps(deps: {
     return expiredRows.length;
   }
 
+  async function purgeAllExpiredMessages(
+    olderThanIso: string,
+    opts?: {
+      retentionDays?: number;
+      actorSource?: PersonalAgentRuntimeAuditEvent['actorSource'];
+    },
+  ): Promise<PersonalAgentBulkPurgeResult> {
+    const cutoffDate = new Date(parseCutoffTimestampMs(olderThanIso));
+    const retentionDays = Math.max(1, Math.floor(opts?.retentionDays ?? 90));
+    const actorSource = opts?.actorSource ?? 'system';
+
+    const lockResult = await tryWithPgAdvisoryLock('pa:archive-ttl-purge', 'global', async (client) => {
+      const now = new Date();
+      await client.query('BEGIN');
+      try {
+        const purgedRes = await client.query<{
+          workspace_id: string;
+          owner_id: string;
+          purged_count: number;
+        }>(
+          `WITH purged AS (
+             UPDATE personal_agent_messages
+             SET deleted_at = $1, updated_at = $1
+             WHERE deleted_at IS NULL
+               AND created_at < $2
+             RETURNING workspace_id, owner_id
+           )
+           SELECT workspace_id, owner_id, count(*)::int AS purged_count
+           FROM purged
+           GROUP BY workspace_id, owner_id`,
+          [now, cutoffDate],
+        );
+
+        const affectedRows = purgedRes.rows;
+        if (affectedRows.length === 0) {
+          await client.query('COMMIT');
+          return { purgedCount: 0, affectedOwners: 0 };
+        }
+
+        const workspaceIds = affectedRows.map((row) => row.workspace_id);
+        const ownerIds = affectedRows.map((row) => row.owner_id);
+        const counts = affectedRows.map((row) => Number(row.purged_count));
+        const purgedCount = counts.reduce((sum, n) => sum + n, 0);
+
+        await client.query(
+          `WITH affected AS (
+             SELECT workspace_id, owner_id
+             FROM unnest($2::uuid[], $3::uuid[]) AS ao(workspace_id, owner_id)
+           ),
+           resolved AS (
+             SELECT
+               p.workspace_id,
+               p.owner_id,
+               CASE
+                 WHEN wm.id IS NOT NULL AND wm.deleted_at IS NULL THEN wm.id
+                 ELSE prev.id
+               END AS next_wm_id,
+               CASE
+                 WHEN wm.id IS NOT NULL AND wm.deleted_at IS NULL THEN wm.seq
+                 ELSE prev.seq
+               END AS next_wm_seq
+             FROM personal_agent_profiles p
+             INNER JOIN affected a
+               ON a.workspace_id = p.workspace_id AND a.owner_id = p.owner_id
+             LEFT JOIN personal_agent_messages wm
+               ON wm.workspace_id = p.workspace_id
+              AND wm.owner_id = p.owner_id
+              AND wm.id = p.compacted_through_message_id
+             LEFT JOIN LATERAL (
+               SELECT m.id, m.seq
+               FROM personal_agent_messages m
+               WHERE m.workspace_id = p.workspace_id
+                 AND m.owner_id = p.owner_id
+                 AND m.deleted_at IS NULL
+                 AND wm.seq IS NOT NULL
+                 AND m.seq < wm.seq
+               ORDER BY m.seq DESC
+               LIMIT 1
+             ) prev ON wm.id IS NOT NULL AND wm.deleted_at IS NOT NULL
+             WHERE p.compacted_through_message_id IS NOT NULL
+           )
+           UPDATE personal_agent_profiles p
+           SET
+             compacted_through_message_id = r.next_wm_id,
+             compacted_message_count = CASE
+               WHEN r.next_wm_seq IS NULL THEN 0
+               ELSE (
+                 SELECT count(*)::int
+                 FROM personal_agent_messages m
+                 WHERE m.workspace_id = p.workspace_id
+                   AND m.owner_id = p.owner_id
+                   AND m.deleted_at IS NULL
+                   AND m.seq <= r.next_wm_seq
+               )
+             END,
+             updated_at = $1
+           FROM resolved r
+           WHERE p.workspace_id = r.workspace_id
+             AND p.owner_id = r.owner_id`,
+          [now, workspaceIds, ownerIds],
+        );
+
+        await client.query(
+          `INSERT INTO personal_agent_audit_logs
+             (workspace_id, owner_id, action, actor_source, target_id, outcome, detail_json, created_at)
+           SELECT
+             ao.workspace_id,
+             ao.owner_id,
+             'archive.ttl_purge',
+             $4,
+             NULL,
+             'allowed',
+             jsonb_build_object(
+               'retentionDays', $5::int,
+               'cutoffIso', $6::text,
+               'purgedCount', ao.purged_count,
+               'scope', 'all_workspaces'
+             ),
+             $7
+           FROM unnest($1::uuid[], $2::uuid[], $3::int4[]) AS ao(workspace_id, owner_id, purged_count)`,
+          [workspaceIds, ownerIds, counts, actorSource, retentionDays, cutoffDate.toISOString(), now],
+        );
+
+        await client.query('COMMIT');
+        return { purgedCount, affectedOwners: affectedRows.length };
+      } catch (err) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackErr) {
+          // fail-open: rollback failure is handled by destroying the client during advisory unlock
+          void rollbackErr;
+        }
+        throw err;
+      }
+    });
+
+    if (!lockResult.acquired) {
+      return { acquired: false, purgedCount: 0, affectedOwners: 0 };
+    }
+    return {
+      acquired: true,
+      purgedCount: lockResult.value.purgedCount,
+      affectedOwners: lockResult.value.affectedOwners,
+    };
+  }
+
   async function exportMessages(
     owner: PersonalAgentOwner,
     opts?: PersonalAgentExportOptions,
@@ -561,6 +716,7 @@ export function createPgPersonalAgentMessageOps(deps: {
     searchMessages,
     deleteMessage,
     purgeExpiredMessages,
+    purgeAllExpiredMessages,
     exportMessages,
     appendMessage,
     toggleMessageReaction,

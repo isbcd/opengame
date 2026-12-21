@@ -14,6 +14,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
+import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { ChannelPlatformIcon, ChannelsHubIcon } from './ChannelPlatformIcon';
 import { PersonalAgentPanel } from './PersonalAgentPanel';
 import { ChannelEditorForm } from './channels/ChannelEditorForm';
@@ -70,41 +71,54 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
     };
   }, []);
 
-  const loadChannels = useCallback(async (opts?: { silent?: boolean }) => {
-    if (!opts?.silent) {
-      setLoading(true);
-      setLoadError(null);
-    }
-    try {
-      const data = await gatewayRequest<ChannelsListResponse>('channels', 'GET');
-      if (!mountedRef.current) return;
-      const list = Array.isArray(data?.channels)
-        ? data.channels.filter((item) => isSupportedPlatform(item.platform))
-        : [];
-      setChannels(list);
-      setLoadError(null);
-    } catch (err) {
-      if (!mountedRef.current) return;
+  const loadChannels = useCallback(
+    async (opts?: { silent?: boolean; signal?: AbortSignal; throwOnError?: boolean }) => {
       if (!opts?.silent) {
-        setLoadError(err instanceof Error ? err.message : t('Could not load channels.'));
+        setLoading(true);
+        setLoadError(null);
       }
-    } finally {
-      if (mountedRef.current && !opts?.silent) setLoading(false);
-    }
-  }, [t]);
+      try {
+        const data = await gatewayRequest<ChannelsListResponse>(
+          'channels',
+          'GET',
+          undefined,
+          opts?.signal ? { signal: opts.signal } : undefined,
+        );
+        if (!mountedRef.current || opts?.signal?.aborted) return;
+        const list = Array.isArray(data?.channels)
+          ? data.channels.filter((item) => isSupportedPlatform(item.platform))
+          : [];
+        setChannels(list);
+        setLoadError(null);
+      } catch (err) {
+        if (!mountedRef.current || opts?.signal?.aborted) return;
+        if (!opts?.silent) {
+          setLoadError(err instanceof Error ? err.message : t('Could not load channels.'));
+        }
+        if (opts?.throwOnError) {
+          throw err;
+        }
+      } finally {
+        if (mountedRef.current && !opts?.silent) setLoading(false);
+      }
+    },
+    [t],
+  );
 
   useEffect(() => {
     void loadChannels();
   }, [loadChannels]);
 
   const hasEnabledChannel = useMemo(() => channels.some((item) => item.enabled), [channels]);
-  useEffect(() => {
-    if (!hasEnabledChannel || view !== 'channels') return;
-    const timer = window.setInterval(() => {
-      void loadChannels({ silent: true });
-    }, 15_000);
-    return () => window.clearInterval(timer);
-  }, [hasEnabledChannel, view, loadChannels]);
+  const pollChannels = useCallback(
+    (signal: AbortSignal) => loadChannels({ silent: true, signal, throwOnError: true }),
+    [loadChannels],
+  );
+  useVisibilityPolling(pollChannels, {
+    intervalMs: 15_000,
+    enabled: hasEnabledChannel && view === 'channels',
+    immediate: false,
+  });
 
   const loadPairings = useCallback(async (channelId: string) => {
     setPairingsLoading(true);

@@ -30,6 +30,7 @@ import { redactSensitiveSecrets, validateMessageId } from './security.ts';
 import {
   computePersonalAgentMemoryLimits,
   type PersonalAgentOwner,
+  type PersonalAgentRuntimeAuditEvent,
   type PersonalAgentSessionsPort,
 } from './types.ts';
 

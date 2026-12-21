@@ -450,4 +450,132 @@ describe('ChannelSettings pure-cloud channel management', () => {
     expect(calls.some((c) => c.method === 'DELETE' && c.url.endsWith(apiUrl('channels/ch_feishu_1')))).toBe(true);
     expect(container.querySelectorAll('.om-channel-saved-card')).toHaveLength(0);
   });
+
+  it('pauses channel status polling when the browser tab is hidden and preserves single-flight and backoff via useVisibilityPolling', async () => {
+    vi.useFakeTimers();
+    let hiddenValue = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hiddenValue });
+    const visibilityListeners = new Set<EventListener>();
+    const origAdd = document.addEventListener.bind(document);
+    const origRemove = document.removeEventListener.bind(document);
+    const addSpy = vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'visibilitychange' && typeof listener === 'function') {
+        visibilityListeners.add(listener);
+        return;
+      }
+      origAdd(type, listener as EventListenerOrEventListenerObject, options);
+    });
+    const removeSpy = vi.spyOn(document, 'removeEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'visibilitychange' && typeof listener === 'function') {
+        visibilityListeners.delete(listener);
+        return;
+      }
+      origRemove(type, listener as EventListenerOrEventListenerObject, options);
+    });
+    const setDocumentHidden = (hidden: boolean) => {
+      hiddenValue = hidden;
+      for (const listener of visibilityListeners) {
+        listener(new Event('visibilitychange'));
+      }
+    };
+
+    try {
+      setDocumentHidden(false);
+      const existing = makeChannel({ enabled: true });
+      let getCount = 0;
+      let nextMode: 'ok' | 'hang' | 'error' = 'ok';
+      let releaseHangingFetch: (() => void) | null = null;
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = (init?.method ?? 'GET').toUpperCase();
+          if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+            getCount += 1;
+            if (nextMode === 'hang') {
+              await new Promise<void>((resolve) => {
+                releaseHangingFetch = resolve;
+              });
+              return jsonResponse({ channels: [existing] });
+            }
+            if (nextMode === 'error') {
+              return jsonResponse({ error: 'Temporary gateway error' }, 503);
+            }
+            return jsonResponse({ channels: [existing] });
+          }
+          return jsonResponse({});
+        }),
+      );
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <ChannelSettings />
+          </I18nProvider>,
+        );
+      });
+      await flushMicrotasks();
+      expect(getCount).toBe(1);
+      expect(visibilityListeners.size).toBeGreaterThan(0);
+
+      // Visible tab polls every 15_000 ms.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(getCount).toBe(2);
+
+      // Hidden tab stops polling completely across multiple intervals.
+      await act(async () => {
+        setDocumentHidden(true);
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(getCount).toBe(2);
+
+      // Returning to visible resumes polling immediately, and single-flight prevents overlapping requests.
+      nextMode = 'hang';
+      await act(async () => {
+        setDocumentHidden(false);
+        await Promise.resolve();
+      });
+      expect(getCount).toBe(3);
+
+      // Re-triggering visibilitychange and advancing within read timeout must not launch an overlapping poll.
+      await act(async () => {
+        setDocumentHidden(false);
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(getCount).toBe(3);
+
+      // Release in-flight request cleanly, then trigger an error to verify exponential backoff (30_000 ms instead of 15_000 ms).
+      nextMode = 'error';
+      await act(async () => {
+        releaseHangingFetch?.();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(getCount).toBe(4);
+
+      nextMode = 'ok';
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      // Backoff doubled the delay to 30_000 ms after the failure, so 15_000 ms must not fire yet.
+      expect(getCount).toBe(4);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+      expect(getCount).toBe(5);
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+      delete (document as { hidden?: boolean }).hidden;
+      vi.useRealTimers();
+    }
+  });
 });

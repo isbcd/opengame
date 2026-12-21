@@ -133,6 +133,12 @@ export type PersonalAgentMessageCounts = {
   hot: number;
 };
 
+export type PersonalAgentBulkPurgeResult = {
+  acquired: boolean;
+  purgedCount: number;
+  affectedOwners: number;
+};
+
 export type PersonalAgentProfileInternalPatch = PersonalAgentProfilePatchInput & {
   compactedDigest?: string | null;
   compactedThroughMessageId?: string | null;
@@ -171,6 +177,15 @@ export type PersonalAgentStorePort = {
   ) => Promise<PersonalAgentHistoryHit[]>;
   deleteMessage: (owner: PersonalAgentOwner, messageId: string) => Promise<boolean>;
   purgeExpiredMessages?: (owner: PersonalAgentOwner, olderThanIso: string) => Promise<number>;
+  purgeAllExpiredMessages?: (
+    olderThanIso: string,
+    opts?: {
+      retentionDays?: number;
+      actorSource?: PersonalAgentRuntimeAuditEvent['actorSource'];
+    },
+  ) => Promise<PersonalAgentBulkPurgeResult>;
+  withOwnerLock?: <T>(owner: PersonalAgentOwner, fn: () => Promise<T>) => Promise<T>;
+  tryWithCompactionLock?: (owner: PersonalAgentOwner, fn: () => Promise<void>) => Promise<boolean>;
   exportMessages: (
     owner: PersonalAgentOwner,
     opts?: PersonalAgentExportOptions,

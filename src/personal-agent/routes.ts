@@ -19,6 +19,8 @@ import type {
   PersonalAgentScheduleStatus,
   PersonalAgentSessionAction,
 } from '../../shared/personal-agent.ts';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
+import { timingSafeStringEqual } from '../auth/crypto.ts';
 import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import { hasMinRole, hasScope } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
@@ -95,6 +97,8 @@ export type PersonalAgentRoutesDeps = {
   rateLimiter?: Pick<RateLimiter, 'consume'>;
   /** Defaults to `true` in cloud mode so export requests cannot disable secret redaction. */
   forceRedactSecrets?: boolean;
+  /** Optional internal maintenance token for `POST /archive/purge`. Falls back to `OPENDESIGN_INTERNAL_API_TOKEN`. */
+  internalMaintenanceToken?: string;
 };
 
 export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<AuthEnv> {
@@ -128,8 +132,46 @@ export function createPersonalAgentRoutes(deps: PersonalAgentRoutesDeps): Hono<A
     return c.json({ error: { code: 'INTERNAL', message: 'Unexpected server error' } }, 500);
   });
 
-  app.use('*', deps.auth);
   app.use('*', bodyLimit({ maxSize: 256 * 1024 }));
+
+  // Internal maintenance trigger (authenticated solely by internal service token, never user sessions).
+  app.post('/archive/purge', async (c) => {
+    const expectedToken =
+      deps.internalMaintenanceToken?.trim()
+      || runtimeEnv.source.OPENDESIGN_INTERNAL_API_TOKEN?.trim()
+      || '';
+    if (!expectedToken) {
+      throw new CloudError('SERVICE_UNAVAILABLE', 'Internal maintenance token is not configured.', { status: 503 });
+    }
+    const authHeader = c.req.header('authorization') ?? '';
+    const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const headerToken = c.req.header('x-internal-token')?.trim() ?? '';
+    const candidate = headerToken || bearer;
+    if (!candidate || !timingSafeStringEqual(candidate, expectedToken)) {
+      throw new CloudError('UNAUTHORIZED', 'Invalid internal maintenance token.', { status: 401 });
+    }
+    const body = await readJsonObject(c);
+    let retentionDays: number | undefined;
+    if (body.retentionDays !== undefined) {
+      if (
+        typeof body.retentionDays !== 'number'
+        || !Number.isFinite(body.retentionDays)
+        || body.retentionDays < 1
+        || body.retentionDays > 3650
+      ) {
+        throw new CloudError('INVALID_ARGUMENT', 'retentionDays must be a number between 1 and 3650.', { status: 400 });
+      }
+      retentionDays = Math.floor(body.retentionDays);
+    }
+    c.header('Cache-Control', 'no-store');
+    const result = await deps.runtime.purgeAllExpiredArchives({
+      retentionDays,
+      actorSource: 'system',
+    });
+    return c.json(result, 200);
+  });
+
+  app.use('*', deps.auth);
 
   app.get('/', async (c) => {
     const owner = requireRead(c);

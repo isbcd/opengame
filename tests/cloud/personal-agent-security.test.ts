@@ -348,3 +348,77 @@ test('Hono routes enforce 401 unauthenticated, 403 viewer read-only, and 404 cro
   assert.equal((await store.listMemories(OWNER_A)).length, 1);
   assert.equal((await store.listSchedules(OWNER_A)).length, 1);
 });
+
+test('POST /archive/purge requires valid internal maintenance token, rejects user sessions, and purges >90d archives across workspaces', async () => {
+  const store = createMemoryPersonalAgentStore();
+  const runtime = createPersonalAgentRuntime({
+    store,
+    sessions: createEmptySessionsPort(),
+    publicOrigin: 'https://studio.example.com',
+    autoStartArchiveMaintenance: false,
+  });
+
+  const expiredIso = new Date(Date.now() - 100 * 86_400_000).toISOString();
+  const freshIso = new Date(Date.now() - 2 * 86_400_000).toISOString();
+  const oldA = await store.appendMessage(OWNER_A, { role: 'user', text: 'old A', source: { kind: 'web' }, createdAt: expiredIso });
+  const freshA = await store.appendMessage(OWNER_A, { role: 'user', text: 'fresh A', source: { kind: 'web' }, createdAt: freshIso });
+  const oldB = await store.appendMessage(OWNER_B, { role: 'user', text: 'old B', source: { kind: 'web' }, createdAt: expiredIso });
+
+  // 1. Without configured token, maintenance route fails closed with 503.
+  const appUnconfigured = createPersonalAgentRoutes({
+    runtime,
+    auth: makeHeaderAuth(),
+  });
+  const unconfiguredRes = await appUnconfigured.request('/archive/purge', { method: 'POST', body: '{}' });
+  assert.equal(unconfiguredRes.status, 503);
+
+  // 2. With configured token, user session headers or wrong token are rejected with 401.
+  const secretToken = 'internal-maint-token-sec-test-12345';
+  const app = createPersonalAgentRoutes({
+    runtime,
+    auth: makeHeaderAuth(),
+    internalMaintenanceToken: secretToken,
+  });
+  const userSessionRes = await app.request('/archive/purge', {
+    method: 'POST',
+    headers: {
+      'x-test-user': OWNER_A.ownerId,
+      'x-test-workspace': OWNER_A.workspaceId,
+      'Content-Type': 'application/json',
+    },
+    body: '{}',
+  });
+  assert.equal(userSessionRes.status, 401);
+
+  const wrongTokenRes = await app.request('/archive/purge', {
+    method: 'POST',
+    headers: { 'x-internal-token': 'wrong-token', 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(wrongTokenRes.status, 401);
+
+  // 3. Invalid retentionDays returns 400.
+  const invalidBodyRes = await app.request('/archive/purge', {
+    method: 'POST',
+    headers: { 'x-internal-token': secretToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ retentionDays: 0 }),
+  });
+  assert.equal(invalidBodyRes.status, 400);
+
+  // 4. Valid internal token triggers cross-workspace 90-day purge.
+  const okRes = await app.request('/archive/purge', {
+    method: 'POST',
+    headers: { 'x-internal-token': secretToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ retentionDays: 90 }),
+  });
+  assert.equal(okRes.status, 200);
+  const payload = (await okRes.json()) as { acquired: boolean; purgedCount: number; affectedOwners: number };
+  assert.equal(payload.acquired, true);
+  assert.equal(payload.purgedCount, 2);
+  assert.equal(payload.affectedOwners, 2);
+
+  assert.equal(await store.getMessageById(OWNER_A, oldA.id), null);
+  assert.ok(await store.getMessageById(OWNER_A, freshA.id));
+  assert.equal(await store.getMessageById(OWNER_B, oldB.id), null);
+  runtime.stop();
+});

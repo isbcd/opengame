@@ -36,11 +36,14 @@ export type RuntimeArchiveControllerDeps = RuntimeSharedControllerDeps & {
   brain?: PersonalAgentBrainPort;
   cloudMode: boolean;
   defaultRetentionDays: number;
+  archivePurgeIntervalMs: number;
   ownerKey: (owner: PersonalAgentOwner) => string;
 };
 
 export function createRuntimeArchiveController(deps: RuntimeArchiveControllerDeps) {
   const autoCompactingOwners = new Map<string, Promise<void>>();
+  let maintenanceTimer: ReturnType<typeof setInterval> | null = null;
+  let maintenanceInFlight = false;
 
   async function buildArchiveContextInfo(
     owner: PersonalAgentOwner,
@@ -247,7 +250,7 @@ export function createRuntimeArchiveController(deps: RuntimeArchiveControllerDep
   function scheduleAutoCompaction(owner: PersonalAgentOwner, model?: string): void {
     const key = deps.ownerKey(owner);
     if (autoCompactingOwners.has(key)) return;
-    const job = (async () => {
+    const runAutoCompactionBody = async () => {
       const [profile, memories] = await Promise.all([
         deps.store.getProfile(owner),
         deps.store.listMemories(owner),
@@ -282,6 +285,13 @@ export function createRuntimeArchiveController(deps: RuntimeArchiveControllerDep
           sourceLabel: 'Auto compaction',
         });
       });
+    };
+    const job = (async () => {
+      if (deps.store.tryWithCompactionLock) {
+        await deps.store.tryWithCompactionLock(owner, runAutoCompactionBody);
+      } else {
+        await runAutoCompactionBody();
+      }
     })()
       .catch((err) => {
         console.warn('[personal-agent] Auto compaction failed:', err instanceof Error ? err.message : err);
@@ -415,6 +425,70 @@ export function createRuntimeArchiveController(deps: RuntimeArchiveControllerDep
     };
   }
 
+  async function purgeAllExpiredArchives(
+    opts?: number | {
+      retentionDays?: number;
+      now?: Date;
+      actorSource?: PersonalAgentRuntimeAuditEvent['actorSource'];
+    },
+  ): Promise<{
+    acquired: boolean;
+    purgedCount: number;
+    affectedOwners: number;
+    cutoffIso: string;
+    retentionDays: number;
+  }> {
+    const normalized = typeof opts === 'number' ? { retentionDays: opts } : opts;
+    const retentionDays = Math.max(1, Math.floor(normalized?.retentionDays ?? deps.defaultRetentionDays));
+    const now = normalized?.now ?? new Date();
+    const cutoffIso = new Date(now.getTime() - retentionDays * 86_400_000).toISOString();
+    if (!deps.store.purgeAllExpiredMessages) {
+      return { acquired: false, purgedCount: 0, affectedOwners: 0, cutoffIso, retentionDays };
+    }
+    const res = await deps.store.purgeAllExpiredMessages(cutoffIso, {
+      retentionDays,
+      actorSource: normalized?.actorSource ?? 'system',
+    });
+    return {
+      acquired: res.acquired,
+      purgedCount: res.purgedCount,
+      affectedOwners: res.affectedOwners,
+      cutoffIso,
+      retentionDays,
+    };
+  }
+
+  function startArchiveMaintenance(intervalMs = deps.archivePurgeIntervalMs): void {
+    if (maintenanceTimer || !deps.store.purgeAllExpiredMessages) return;
+    const safeIntervalMs = Math.max(100, Math.floor(intervalMs));
+    maintenanceTimer = setInterval(() => {
+      if (maintenanceInFlight) return;
+      maintenanceInFlight = true;
+      void purgeAllExpiredArchives({ actorSource: 'system' })
+        .catch((err) => {
+          console.warn(
+            '[personal-agent] Archive TTL maintenance purge failed:',
+            err instanceof Error ? err.message : err,
+          );
+        })
+        .finally(() => {
+          maintenanceInFlight = false;
+        });
+    }, safeIntervalMs);
+    maintenanceTimer.unref?.();
+  }
+
+  function stopArchiveMaintenance(): void {
+    if (maintenanceTimer) {
+      clearInterval(maintenanceTimer);
+      maintenanceTimer = null;
+    }
+  }
+
+  function isArchiveMaintenanceRunning(): boolean {
+    return Boolean(maintenanceTimer);
+  }
+
   return {
     buildArchiveContextInfo,
     runCompactionCore,
@@ -423,6 +497,10 @@ export function createRuntimeArchiveController(deps: RuntimeArchiveControllerDep
     waitForIdleCompactions,
     listCompactions,
     purgeExpiredArchive,
+    purgeAllExpiredArchives,
+    startArchiveMaintenance,
+    stopArchiveMaintenance,
+    isArchiveMaintenanceRunning,
     exportMessages,
   };
 }
