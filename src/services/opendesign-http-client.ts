@@ -217,13 +217,30 @@ function commentToDto(comment: DesignComment): InternalDesignCommentDto {
   };
 }
 
-function mapHttpError(status: number, body: { code?: string; error?: string; message?: string } | null): Error {
-  const code = body?.code || body?.error || 'SERVICE_UNAVAILABLE';
-  const message = body?.message || body?.error || `opendesign-api request failed (${status})`;
-  if (status === 409 && (code === 'REVISION_CONFLICT' || code === 'VERSION_CONFLICT')) {
+type ErrorBody = {
+  code?: string;
+  error?: string | { code?: string; message?: string };
+  message?: string;
+};
+
+function mapHttpError(status: number, body: ErrorBody | null): Error {
+  const nested = body?.error && typeof body.error === 'object' ? body.error : null;
+  const code = nested?.code || body?.code || (typeof body?.error === 'string' ? body.error : undefined) || 'SERVICE_UNAVAILABLE';
+  const message =
+    nested?.message
+    || body?.message
+    || (typeof body?.error === 'string' ? body.error : undefined)
+    || `opendesign-api request failed (${status})`;
+  if (status === 409) {
     const err = new Error(message) as Error & { code: string; status: number };
-    err.code = 'VERSION_CONFLICT';
+    err.code = code === 'CONFLICT' || code === 'REVISION_CONFLICT' || code === 'VERSION_CONFLICT' ? 'VERSION_CONFLICT' : code;
     err.status = 409;
+    return err;
+  }
+  if (status === 423) {
+    const err = new Error(message) as Error & { code: string; status: number };
+    err.code = 'PROJECT_BUSY';
+    err.status = 423;
     return err;
   }
   if (status === 404) {
@@ -294,9 +311,7 @@ export class OpenDesignHttpClient {
       );
     }
 
-    const parsed = (await response.json().catch(() => null)) as
-      | (TRes & { code?: string; error?: string; message?: string })
-      | null;
+    const parsed = (await response.json().catch(() => null)) as (TRes & ErrorBody) | null;
     if (!response.ok) {
       throw mapHttpError(response.status, parsed);
     }
