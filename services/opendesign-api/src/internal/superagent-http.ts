@@ -125,6 +125,24 @@ function isOwnedByActor(row: Pick<DesignProjectRecord, 'workspace_id' | 'owner_a
   return row.owner_member_id === actor.memberId || row.owner_app_user_id === actor.appUserId || row.owner_app_user_id === actor.userId;
 }
 
+function canReadProject(
+  row: Pick<DesignProjectRecord, 'workspace_id' | 'owner_app_user_id' | 'owner_member_id' | 'visibility'>,
+  actor: ReturnType<typeof requireActor>,
+): boolean {
+  if (row.workspace_id !== actor.workspaceId) return false;
+  if (isOwnedByActor(row, actor)) return true;
+  return actor.workspaceType === 'team' && row.visibility === 'team';
+}
+
+function canEditProject(
+  row: Pick<DesignProjectRecord, 'workspace_id' | 'owner_app_user_id' | 'owner_member_id' | 'visibility' | 'project_mode'>,
+  actor: ReturnType<typeof requireActor>,
+): boolean {
+  // Match public Design Studio SSOT: non-owner team members have read/comment/export/fork access
+  // on visibility='team' projects, while in-place edits remain strictly owner-only.
+  return actor.writable && row.project_mode === 'editable' && isOwnedByActor(row, actor);
+}
+
 function mapDbSourceToSuperAgent(source: DesignVersionRecord['source']): string {
   switch (source) {
     case 'init':
@@ -158,7 +176,10 @@ function mapSuperAgentSourceToDb(source: string | undefined): DesignVersionRecor
   }
 }
 
-function rowToProjectDto(row: DesignProjectRecord): InternalDesignProjectDto {
+function rowToProjectDto(
+  row: DesignProjectRecord,
+  actor?: ReturnType<typeof requireActor>,
+): InternalDesignProjectDto {
   return {
     id: row.project_id,
     title: row.title,
@@ -173,6 +194,7 @@ function rowToProjectDto(row: DesignProjectRecord): InternalDesignProjectDto {
     ...(row.exports_shelf_project_id ? { exportsShelfProjectId: row.exports_shelf_project_id } : {}),
     headRevision: row.head_revision,
     currentVersionId: row.current_version_id,
+    ...(actor ? { writable: canEditProject(row, actor) } : {}),
   };
 }
 
@@ -353,12 +375,17 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           const { rows } = await deps.db.query<DesignProjectRecord>(
             `SELECT * FROM design_projects
               WHERE workspace_id = $1
-                AND (owner_member_id = $2 OR owner_app_user_id = $3 OR owner_app_user_id = $4)
+                AND (
+                  owner_member_id = $2
+                  OR owner_app_user_id = $3
+                  OR owner_app_user_id = $4
+                  OR ($5 = 'team' AND visibility = 'team')
+                )
               ORDER BY updated_at DESC, project_id ASC`,
-            [actor.workspaceId, actor.memberId, actor.appUserId, actor.userId],
+            [actor.workspaceId, actor.memberId, actor.appUserId, actor.userId, actor.workspaceType],
           );
           const response: InternalDesignListResponse = {
-            projects: rows.map(rowToProjectDto),
+            projects: rows.map(row => rowToProjectDto(row, actor)),
           };
           sendJson(res, 200, response);
           return true;
@@ -375,7 +402,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             [actor.workspaceId, projectId],
           );
           const row = rows[0];
-          if (!row || !isOwnedByActor(row, actor)) {
+          if (!row || !canReadProject(row, actor)) {
             const empty: InternalDesignGetResponse = {
               project: null,
               currentVersionId: null,
@@ -402,7 +429,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           ]);
 
           const response: InternalDesignGetResponse = {
-            project: rowToProjectDto(row),
+            project: rowToProjectDto(row, actor),
             currentVersionId: row.current_version_id,
             versions: versionsRes.rows.map((v, idx) => rowToVersionDto(v, idx, row.entry_path)),
             comments: commentsRes.rows.map(rowToCommentDto),
@@ -440,7 +467,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               throw new CloudError('FORBIDDEN', 'Project belongs to another member');
             }
             const replay: InternalDesignCreateResponse = {
-              project: rowToProjectDto(existing),
+              project: rowToProjectDto(existing, actor),
               revision: String(existing.head_revision),
               versionId: existing.current_version_id ?? '',
             };
@@ -505,7 +532,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
                 throw new CloudError('CONFLICT', 'Project already exists');
               }
               return {
-                project: rowToProjectDto(prior),
+                project: rowToProjectDto(prior, actor),
                 revision: String(prior.head_revision),
                 versionId: prior.current_version_id ?? versionId,
               };
@@ -532,7 +559,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             );
 
             return {
-              project: rowToProjectDto(rows[0]!),
+              project: rowToProjectDto(rows[0]!, actor),
               revision: String(shelfCreated.revision),
               versionId,
             };
@@ -557,7 +584,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               [projectId, actor.workspaceId],
             );
             if (!locked) throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
-            if (!isOwnedByActor(locked, actor) || locked.project_mode !== 'editable') {
+            if (!canEditProject(locked, actor)) {
               throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
             }
             const deletedAt = proj.trashedAt ? new Date(proj.trashedAt) : null;
@@ -587,7 +614,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             return updated!;
           });
 
-          const response: InternalDesignSaveResponse = { project: rowToProjectDto(saved) };
+          const response: InternalDesignSaveResponse = { project: rowToProjectDto(saved, actor) };
           sendJson(res, 200, response);
           return true;
         }
@@ -634,7 +661,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               [projectId, actor.workspaceId],
             );
             if (!locked) throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
-            if (!isOwnedByActor(locked, actor) || locked.project_mode !== 'editable') {
+            if (!canEditProject(locked, actor)) {
               throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
             }
 
@@ -743,7 +770,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             'SELECT * FROM design_projects WHERE project_id = $1 AND workspace_id = $2',
             [projectId, actor.workspaceId],
           );
-          if (!row || !isOwnedByActor(row, actor)) {
+          if (!row || !canReadProject(row, actor)) {
             throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
           }
           if (payload.agentHead === true) assertWritable(actor);
@@ -772,7 +799,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             'SELECT * FROM design_projects WHERE project_id = $1 AND workspace_id = $2',
             [projectId, actor.workspaceId],
           );
-          if (!row || !isOwnedByActor(row, actor)) {
+          if (!row || !canReadProject(row, actor)) {
             throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
           }
           const explicitRevision = payload.revision?.trim() || undefined;
@@ -820,7 +847,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               [projectId, actor.workspaceId],
             );
             if (!locked) throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
-            if (!isOwnedByActor(locked, actor) || locked.project_mode !== 'editable') {
+            if (!canEditProject(locked, actor)) {
               throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
             }
             const shelfRevision = ver.revision && /^\d+$/.test(ver.revision)
@@ -924,7 +951,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               [projectId, actor.workspaceId],
             );
             if (!locked) throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
-            if (!isOwnedByActor(locked, actor) || locked.project_mode !== 'editable') {
+            if (!canEditProject(locked, actor)) {
               throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
             }
             await tx.query(
@@ -942,10 +969,11 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           if (payload.actor.effectiveWriteAccess !== 'writable' || !payload.actor.appUserId || !payload.actor.workspaceMemberId) {
             throw new CloudError('FORBIDDEN', 'Verified write access required');
           }
-          const { projectId, versionId, commentIds } = payload;
-          if (!projectId || !versionId || !Array.isArray(commentIds) || !commentIds.length ||
-              !commentIds.every(id => typeof id === 'string' && id.trim())) {
-            throw new CloudError('INVALID_ARGUMENT', 'Saved version and comment IDs required');
+          const { projectId, versionId, comments } = payload;
+          if (!projectId || !versionId || !Array.isArray(comments) || !comments.length ||
+              !comments.every(note => typeof note?.id === 'string' && note.id.trim() &&
+                typeof note.body === 'string' && note.body.trim())) {
+            throw new CloudError('INVALID_ARGUMENT', 'Saved version and submitted comments required');
           }
           await deps.db.withTransaction(async tx => {
             // Serialize with version and workspace changes. A late delivery cannot
@@ -960,11 +988,13 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             }
             await tx.query(
               `UPDATE design_project_comments c SET status = 'pending_review', updated_at = NOW()
-                 FROM design_project_versions v
+                 FROM design_project_versions v, unnest($6::text[], $7::text[]) AS submitted(id, body)
                 WHERE v.project_id = $1 AND v.version_id = $2 AND v.shelf_revision = $3
                   AND v.source = 'agent' AND v.created_by_app_user_id = $4 AND v.created_by_member_id = $5
-                  AND c.project_id = v.project_id AND c.comment_id = ANY($6::text[]) AND c.status = 'open'`,
-              [projectId, versionId, project.head_revision, actor.appUserId, actor.memberId, commentIds],
+                  AND c.project_id = v.project_id AND c.status = 'open'
+                  AND c.comment_id = submitted.id AND c.body = submitted.body`,
+              [projectId, versionId, project.head_revision, actor.appUserId, actor.memberId,
+                comments.map(note => note.id), comments.map(note => note.body)],
             );
           });
           sendJson(res, 200, { ok: true });
@@ -985,7 +1015,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               [projectId, actor.workspaceId],
             );
             if (!locked) throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
-            if (!isOwnedByActor(locked, actor) || locked.project_mode !== 'editable') {
+            if (!canEditProject(locked, actor)) {
               throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
             }
             const change = payload.change;
@@ -1134,7 +1164,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             'SELECT * FROM design_projects WHERE project_id = $1 AND workspace_id = $2 AND deleted_at IS NULL',
             [projectId, actor.workspaceId],
           );
-          if (!row || !isOwnedByActor(row, actor)) {
+          if (!row || !canReadProject(row, actor)) {
             throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
           }
           let exportsShelfProjectId = row.exports_shelf_project_id;
@@ -1290,7 +1320,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             sendJson(res, 200, { found: false } satisfies InternalDesignShareSourceResponse);
             return true;
           }
-          if (!isOwnedByActor(row, actor)) {
+          if (!canReadProject(row, actor)) {
             sendJson(res, 200, { found: true, forbidden: true } satisfies InternalDesignShareSourceResponse);
             return true;
           }

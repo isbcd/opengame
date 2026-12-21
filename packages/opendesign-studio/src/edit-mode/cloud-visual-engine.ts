@@ -369,6 +369,28 @@ export function canDeleteVisualElement(target: Element, doc: Document = target.o
   return walk(body);
 }
 
+/**
+ * Determine whether an HTML document still has at least one visible body element
+ * or non-whitespace body text node (ignoring script/style/meta/hidden/outline nodes).
+ * Used to prevent silently saving an empty body document in source or visual edits.
+ */
+export function hasVisibleBodyContent(sourceHtml: string): boolean {
+  if (!sourceHtml.trim()) return false;
+  const doc = new DOMParser().parseFromString(sourceHtml, 'text/html');
+  const body = doc?.body;
+  if (!body) return false;
+  for (const child of Array.from(body.childNodes)) {
+    if (child.nodeType === 3) {
+      if ((child.nodeValue ?? '').trim().length > 0) return true;
+      continue;
+    }
+    if (child.nodeType === 1 && isBodyElementVisible(child as Element)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Snap SVG child primitives (`<path>`, `<g>`, etc.) up to their enclosing `<svg>` container. */
 export function normalizeVisualTarget(el: Element | null): Element | null {
   if (!el || el.nodeType !== 1) return null;

@@ -320,7 +320,7 @@ interface SessionProps {
 
 function CloudProjectSessionBody({
   controller, state, fileName, onSelectFile, source, onSourceChange,
-  projectAuthorizationKey, onLeaveRevoked, onReload, cloud,
+  projectAuthorizationKey, onLeaveRevoked, onReload, onUnsavedNotesChange, cloud,
 }: Omit<Parameters<typeof CloudProjectView>[0], 'viewer' | 'onSendBatchToAi'>) {
   const pilot = useCloudPilotActions();
   return <CloudProjectView viewer={CloudFileViewer} controller={controller} state={state} fileName={fileName}
@@ -328,6 +328,7 @@ function CloudProjectSessionBody({
     projectAuthorizationKey={projectAuthorizationKey}
     onLeaveRevoked={onLeaveRevoked}
     onReload={onReload}
+    onUnsavedNotesChange={onUnsavedNotesChange}
     onSendBatchToAi={pilot.enabled ? async payload => {
       const dispatched = await pilot.sendPrompt(payload.prompt, payload);
       return { handled: dispatched };
@@ -354,13 +355,14 @@ function ProjectSession({
   const discard = useRef(editorCopy[locale][3]);
   discard.current = editorCopy[locale][3];
   const denialRechecked = useRef(false);
+  const unsavedNotesRef = useRef(false);
   const lastExternalRevision = useRef(externalRevision);
   const lastExternalReloadKey = useRef(externalReloadKey);
   const [visibility, setVisibility] = useState<DesignProjectSummary['visibility']>();
   const [activeFile, setActiveFile] = useState(fileName);
   const [showSource, setShowSource] = useState(false);
   useEffect(() => { setActiveFile(fileName); }, [fileName]);
-  useEffect(() => () => { onUnsavedDraftChange?.(false); }, [onUnsavedDraftChange]);
+  useEffect(() => () => { unsavedNotesRef.current = false; onUnsavedDraftChange?.(false); }, [onUnsavedDraftChange]);
   useEffect(() => {
     if (!externalRevision || externalRevision === lastExternalRevision.current) return;
     if (!controller || !state?.project) return;
@@ -370,7 +372,8 @@ function ProjectSession({
   useEffect(() => {
     if (externalReloadKey === undefined || externalReloadKey === lastExternalReloadKey.current) return;
     lastExternalReloadKey.current = externalReloadKey;
-    if (!controller || !controller.hasUnsavedChanges || window.confirm(discard.current)) {
+    const hasUnsaved = Boolean(controller?.hasUnsavedChanges) || unsavedNotesRef.current;
+    if (!hasUnsaved || window.confirm(discard.current)) {
       retry(n => n + 1);
     }
   }, [controller, externalReloadKey]);
@@ -384,13 +387,13 @@ function ProjectSession({
     const session = createDesignCloudProjectController({
       client, projectId,
       onStateChange: next => {
-        onUnsavedDraftChange?.(next.hasUnsavedChanges);
+        onUnsavedDraftChange?.(next.hasUnsavedChanges || unsavedNotesRef.current);
         setState(next);
       },
       onAccessDenied: cause => {
         if (!live) return;
-        onUnsavedDraftChange?.(session.hasUnsavedChanges);
-        if (!session.hasUnsavedChanges) setError('denied');
+        onUnsavedDraftChange?.(session.hasUnsavedChanges || unsavedNotesRef.current);
+        if (!session.hasUnsavedChanges && !unsavedNotesRef.current) setError('denied');
         if (!denialRechecked.current || cause.status === 401) {
           denialRechecked.current = true;
           void refreshSession();
@@ -413,10 +416,10 @@ function ProjectSession({
       if (kind === 'denied') void refreshSession();
     });
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (session.hasUnsavedChanges) { event.preventDefault(); event.returnValue = true; }
+      if (session.hasUnsavedChanges || unsavedNotesRef.current) { event.preventDefault(); event.returnValue = true; }
     };
     window.addEventListener('beforeunload', beforeUnload);
-    const unregister = registerNavigationGuard(() => !session.hasUnsavedChanges || window.confirm(discard.current));
+    const unregister = registerNavigationGuard(() => !(session.hasUnsavedChanges || unsavedNotesRef.current) || window.confirm(discard.current));
     return () => {
       live = false;
       session.dispose();
@@ -466,7 +469,15 @@ function ProjectSession({
       onSelectFile={setActiveFile} source={showSource} onSourceChange={setShowSource}
       projectAuthorizationKey={projectAuthorizationKey}
       onLeaveRevoked={leaveToProjects}
-      onReload={() => { if (!controller.hasUnsavedChanges || window.confirm(discard.current)) retry(n => n + 1); }}
+      onReload={() => {
+        if (!(controller.hasUnsavedChanges || unsavedNotesRef.current) || window.confirm(discard.current)) {
+          retry(n => n + 1);
+        }
+      }}
+      onUnsavedNotesChange={dirtyNotes => {
+        unsavedNotesRef.current = dirtyNotes;
+        onUnsavedDraftChange?.(controller.hasUnsavedChanges || dirtyNotes);
+      }}
       cloud={{
         client, project: current, workspaceType: context.workspaceType, onForkSuccess: openProject,
         onVisibilityChange: updated => setVisibility(updated.visibility),

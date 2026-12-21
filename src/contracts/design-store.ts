@@ -10,6 +10,8 @@ export type StoredDesignProject = Omit<DesignProject, 'revision' | 'versionId' |
   shelfProjectId?: string;
   /** The Shelf project that holds the project's saved exports, created with its first export (OPEND-6489). */
   exportsShelfProjectId?: string;
+  /** Whether the requesting actor may edit this project in-place (false for non-owner team shared projects). */
+  writable?: boolean;
 };
 export type DesignVersionLog = { currentVersionId: string | null; versions: DesignVersion[] };
 export type DesignReceipt = { inputHash: string; result: unknown };
@@ -34,7 +36,7 @@ export interface DesignRecordStore {
   /** The project's review comments; empty when it has none. */
   comments(id: string): Promise<DesignComment[]>;
   /** Only the cloud adapter has a pending-review state. */
-  reviewSavedComments?(projectId: string, versionId: string, commentIds: readonly string[]): Promise<void>;
+  reviewSavedComments?(projectId: string, versionId: string, comments: readonly { id: string; body: string }[]): Promise<void>;
   /** Snapshot stores replace the list. Row stores can apply only the requested change. */
   setComments(id: string, comments: DesignComment[], change?:
     | { kind: 'create' | 'delete'; id: string }

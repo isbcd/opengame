@@ -216,9 +216,6 @@ function createMockContract2Fetcher() {
 }
 
 test('OPEND-7989: OpenDesignHttpClient + DesignProjects + getDesign(syncAgentChange) sync direct Shelf edits', async t => {
-  // Load the standalone runtime at the integration boundary, as in scenario-workflows.
-  const { designProjectsFor } = await import(new URL('../../design-projects.ts', import.meta.url).href);
-  const { createCloudGameTools } = await import(new URL('../../gateway/cloud/game-tools.ts', import.meta.url).href);
   const dir = await mkdtemp(path.join(os.tmpdir(), 'od-7989-sync-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
@@ -231,6 +228,26 @@ test('OPEND-7989: OpenDesignHttpClient + DesignProjects + getDesign(syncAgentCha
   const workspaceId = randomUUID();
   const userId = randomUUID();
   const stores = client.createStoresForOwner({ workspaceId, userId });
+  // Computed specifiers keep `tsc -p tsconfig.cloud.json` from pulling non-strict root modules into strict cloud checks.
+  const designProjectsModPath = '../../' + 'design-projects.ts';
+  const gameToolsModPath = '../../gateway/cloud/' + 'game-tools.ts';
+  const { designProjectsFor } = (await import(designProjectsModPath)) as {
+    designProjectsFor: (rootDir: string) => {
+      setStores(stores: Record<string, unknown>): void;
+      create(input: { requestId: string; scenario: string; title: string }): Promise<{ id: string; revision: string; [key: string]: unknown }>;
+      shelfProject(id: string): Promise<string | undefined>;
+      recordAgentChange(
+        id: string, origin?: string, tracking?: { chatId?: string; turnId?: string; pilotRequestId?: string },
+      ): Promise<{ version: unknown; savedVersionId?: string; project: { revision: string; files: unknown[] } }>;
+      readRawFile(id: string, rel: string): Promise<{ body: Buffer }>;
+    };
+  };
+  const { createCloudGameTools } = (await import(gameToolsModPath)) as {
+    createCloudGameTools: (deps: Record<string, unknown>) => {
+      getDesign(claims: PilotTurnClaims, id: string, opts?: { syncAgentChange?: boolean }): Promise<{ revision: string }>;
+    };
+  };
+
   const designs = designProjectsFor(dir);
   designs.setStores({ ...stores, local: false });
 
@@ -256,7 +273,7 @@ test('OPEND-7989: OpenDesignHttpClient + DesignProjects + getDesign(syncAgentCha
   assert.equal(rev2, '2');
 
   // files.revision must read live Shelf HEAD ('2'), not stale PG headRevision ('1').
-  assert.equal(await stores.files.revision({ ...created, shelfProjectId }), '2');
+  assert.equal(await stores.files.revision({ ...created, shelfProjectId } as unknown as Parameters<typeof stores.files.revision>[0]), '2');
 
   // recordAgentChange picks up rev 2 and records v2 in opendesign-api.
   const rec2 = await designs.recordAgentChange(created.id);

@@ -138,22 +138,45 @@ export class ShelfClient {
   private async request(route: string, init: RequestInit = {}) {
     const headers = new Headers(init.headers);
     if (this.options.token) headers.set('Authorization', 'Bearer ' + this.options.token);
-    const timeout = AbortSignal.timeout(this.options.timeoutMs ?? 30000);
-    const signal = init.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
     const url = this.options.baseUrl.replace(/\/+$/, '') + '/v1' + route;
-    const response = await (this.options.fetch ?? fetch)(url, { ...init, signal, headers, redirect: 'error' });
-    if (response.ok || response.status === 304) return response;
-    const body = await response.json().catch(() => null);
-    const error = body?.error ?? body;
-    const details = { ...body?.details, ...error?.details };
-    for (const field of ['retryAfterMs', 'headRevision', 'quota']) {
-      const value = error?.[field] ?? body?.[field];
-      if (value !== undefined) details[field] = value;
+    const method = (init.method ?? 'GET').toUpperCase();
+    const retryDelaysMs = method === 'GET' || method === 'HEAD' ? [100, 250] : [];
+
+    for (let attempt = 0; ; attempt++) {
+      const timeout = AbortSignal.timeout(this.options.timeoutMs ?? 30000);
+      const signal = init.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
+      let response: Response;
+      try {
+        response = await (this.options.fetch ?? fetch)(url, { ...init, signal, headers, redirect: 'error' });
+      } catch (error) {
+        if (attempt < retryDelaysMs.length && !init.signal?.aborted) {
+          await new Promise(resolve => setTimeout(resolve, retryDelaysMs[attempt]!));
+          continue;
+        }
+        throw error;
+      }
+      if (response.ok || response.status === 304) return response;
+      if (
+        (response.status === 502 || response.status === 503 || response.status === 504)
+        && attempt < retryDelaysMs.length
+        && !init.signal?.aborted
+      ) {
+        await response.body?.cancel().catch(() => {});
+        await new Promise(resolve => setTimeout(resolve, retryDelaysMs[attempt]!));
+        continue;
+      }
+      const body = await response.json().catch(() => null);
+      const error = body?.error ?? body;
+      const details = { ...body?.details, ...error?.details };
+      for (const field of ['retryAfterMs', 'headRevision', 'quota']) {
+        const value = error?.[field] ?? body?.[field];
+        if (value !== undefined) details[field] = value;
+      }
+      throw new ShelfError(response.status,
+        typeof error === 'string' ? error : error?.code ?? 'unknown',
+        error?.message ?? body?.message ?? response.statusText,
+        details);
     }
-    throw new ShelfError(response.status,
-      typeof error === 'string' ? error : error?.code ?? 'unknown',
-      error?.message ?? body?.message ?? response.statusText,
-      details);
   }
 
   async headBlob({ sha256 }: { sha256: string }) {

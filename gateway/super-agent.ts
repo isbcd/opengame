@@ -5667,14 +5667,15 @@ export class SuperAgentConversations {
         active.savedDesignVersions?.size) {
       const user = active.chat.messages.find(message => message.role === 'user' && message.id === active.turnUserMessageId);
       for (const [projectId, versionId] of active.savedDesignVersions) {
-        const ids = user?.attachments?.flatMap(item => {
+        const comments = user?.attachments?.flatMap(item => {
           const note = item.annotation;
           return item.kind === 'browser-annotation' && note?.mode === 'design-comment' &&
-            note.projectId === projectId && note.commentId ? [note.commentId] : [];
+            note.projectId === projectId && note.commentId && typeof note.comment === 'string' && note.comment.trim()
+            ? [{ id: note.commentId, body: note.comment }] : [];
         });
-        if (!ids?.length) continue;
+        if (!comments?.length) continue;
         try {
-          await designProjectsFor(this.store.directory).reviewSavedComments(projectId, versionId, ids);
+          await designProjectsFor(this.store.directory).reviewSavedComments(projectId, versionId, comments);
         } catch {
           console.warn('[super-agent] Could not update comment review state after Design delivery');
         }
@@ -6022,10 +6023,27 @@ export class SuperAgentConversations {
         ),
       );
       if (!hasExplicitProjectAttachment && typeof input.activeArtifactId === 'string' && input.activeArtifactId.trim()) {
-        const visibleArtifact = chat.artifacts.find(item => item.id === input.activeArtifactId!.trim());
-        if (visibleArtifact) chat.activeArtifactId = visibleArtifact.id;
+        const activeId = input.activeArtifactId.trim();
+        const visibleArtifact = chat.artifacts.find(item => item.id === activeId);
+        if (visibleArtifact) {
+          chat.activeArtifactId = visibleArtifact.id;
+        } else if (activeId.startsWith('design:')) {
+          // A Design project opened in the right-hand preview pane of an existing chat may not
+          // yet be listed in `chat.artifacts`. Resolve it through the authorized Design store so
+          // the Pilot session mounts its workspace on this turn (OPEND-7996).
+          const designProjectId = activeId.slice('design:'.length).trim();
+          if (designProjectId) {
+            const resolved = await this.resolvePresentedArtifact({ kind: 'design-project', projectId: designProjectId }).catch(() => null);
+            if (resolved) {
+              upsertChatArtifact(chat, resolved, true);
+            }
+          }
+        }
       }
-      if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
+      const maxActiveConversations = deploymentMode() === 'cloud'
+        ? Math.max(4, Number.parseInt(process.env.SUPER_AGENT_CLOUD_MAX_ACTIVE_PER_POD ?? '', 10) || 64)
+        : 4;
+      if (this.pending > maxActiveConversations) throw new Error('Finish an active conversation before starting another');
 
       let resolvedRuntimeId: string;
       let resolvedBin: string | undefined;
@@ -13217,6 +13235,8 @@ export class SuperAgentConversations {
       this.storeTurnUsageDelta(active, resolvedTurnUsage);
     }
     active.chat.turnActivity = undefined;
+    let unsettledPilotWriteTool = false;
+    const isPilotRuntime = active.runtimeId === PILOT_RUNTIME_ID;
     for (const msg of active.chat.messages) {
       if (msg.status === 'streaming') {
         msg.status = 'completed';
@@ -13228,12 +13248,30 @@ export class SuperAgentConversations {
         msg.text = this.sanitizeAssistantTextForChat(active.chat, msg.text).slice(0, 100_000);
       }
       if (msg.role === 'tool' && msg.toolEvent?.status === 'running') {
+        // On Cloud Pilot, a tool card still `running` at turn end never received a settled `tool.finished`
+        // event (e.g. model output truncated mid-`write`); never report an unexecuted call as `completed`.
+        const nextStatus = error || isPilotRuntime ? 'failed' : 'completed';
+        if (isPilotRuntime && (msg.toolEvent.tool === 'write' || msg.toolEvent.tool === 'edit')) {
+          unsettledPilotWriteTool = true;
+        }
         msg.toolEvent = {
           ...msg.toolEvent,
-          status: error ? 'failed' : 'completed',
+          status: nextStatus,
           finishedAt,
           durationMs: Math.max(0, finishedAt - msg.toolEvent.startedAt),
         };
+      }
+    }
+    if (!active.deleted && !error && state === 'idle' && unsettledPilotWriteTool) {
+      const lastMsg = active.chat.messages.at(-1);
+      if (lastMsg?.role === 'tool' && lastMsg.toolEvent?.status === 'failed') {
+        active.chat.messages.push({
+          id: randomUUID(),
+          role: 'assistant',
+          text: 'The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.',
+          createdAt: finishedAt,
+          status: 'completed',
+        });
       }
     }
     if (!active.deleted) {

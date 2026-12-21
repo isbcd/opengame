@@ -868,12 +868,19 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     for (const args of [
       { studio: 'design', action: 'update_meta', projectId: 'design-new', title: 'Renamed' },
       { studio: 'design', action: 'create', title: 'No request ID' },
-      { studio: 'design', action: 'create', requestId: 'req-e', prompt: 'not a design field' },
+      { studio: 'design', action: 'create', requestId: 'req-e', genre: 'casual' },
     ]) {
       const body = await callTool(app, token, 'opendesign_project_write', args, null);
       assert.equal(body.result.isError, true, JSON.stringify(body));
     }
     assert.equal(creations.length, 1);
+    assert.equal(bridgeCalls.length, 0);
+
+    const fromPrompt = await callTool(app, token, 'opendesign_project_write', {
+      studio: 'design', action: 'create', requestId: 'req-prompt', prompt: '  Launch   deck  ',
+    }, null);
+    assert.notEqual(fromPrompt.result.isError, true, JSON.stringify(fromPrompt));
+    assert.deepEqual(creations[1], { claims, call: { requestId: 'req-prompt', title: 'Launch deck' } });
     assert.equal(bridgeCalls.length, 0);
 
     const viewer = setup({ role: 'viewer' });

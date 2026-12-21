@@ -171,6 +171,7 @@
   box-shadow: 0 0 0 1px var(--line), 0 2px 8px #00000006;
 }
 .surface iframe, .source, .surface > img { border: none; width: 100%; flex: 1; min-height: 0; object-fit: contain; background: white; }
+.previewLoading { flex: 1; min-height: 0; width: 100%; background: var(--paper); }
 .surface iframe { color-scheme: light; }
 .surface > a { margin: 8px auto; }
 .source { color: inherit; background: transparent; padding: 18px; resize: none; font: 500 13px/1.65 ui-monospace, monospace; tab-size: 2; }

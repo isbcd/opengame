@@ -150,10 +150,10 @@ export default function OpenDesignStudioSurface({
         );
         queueSuperAgentHandoff({
           prompt: `Please address these design review annotations:\n${summaryLines.join('\n')}`,
+          attachments: toSuperAgentAttachments(event.attachments),
           mode: 'design',
           designModule: 'prototype',
           newChat: false,
-          attachments: toSuperAgentAttachments(event.attachments),
           autoSend: false,
         });
         onOpenSuperAgentDesign?.('prototype');
@@ -279,7 +279,7 @@ export default function OpenDesignStudioSurface({
     (item: DesignSystemSummary) => {
       if (!onAttachResource) return;
       onAttachResource({
-        id: `design-system:${item.id}`,
+        id: `catalog:${item.id}`,
         kind: 'brand-kit',
         title: item.name,
         subtitle: item.category || item.description,

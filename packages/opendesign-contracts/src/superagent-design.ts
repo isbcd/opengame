@@ -42,6 +42,8 @@ export interface InternalDesignProjectDto {
   exportsShelfProjectId?: string;
   headRevision?: string | null;
   currentVersionId?: string | null;
+  /** Whether the requesting actor may edit this project (owner-only in Design Studio SSOT). */
+  writable?: boolean;
 }
 
 export interface InternalDesignVersionFileDto {
@@ -204,7 +206,8 @@ export interface InternalDesignReviewCommentsRequest {
   actor: SuperAgentDesignActor;
   projectId: string;
   versionId: string;
-  commentIds: string[];
+  /** Exact annotation text from the submitted turn, never reloaded at completion. */
+  comments: { id: string; body: string }[];
 }
 
 export interface InternalDesignSyncCommentsRequest {
