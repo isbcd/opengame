@@ -313,7 +313,7 @@
 .om-sume-topbar-float .om-sume-history-trigger:hover,
 .om-sume-topbar-float .om-sume-history-trigger[aria-expanded="true"] {
   color: var(--motion-strong) !important;
-  background: color-mix(in srgb, var(--motion-panel, var(--motion-entitlement-surface-card)) 92%, transparent) !important;
+  background: var(--motion-panel, var(--motion-entitlement-surface-card)) !important;
   border: 0 !important;
 }
 
@@ -321,7 +321,7 @@
   .om-sume-topbar-float .om-sume-history-trigger:hover,
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"]))
   .om-sume-topbar-float .om-sume-history-trigger[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--motion-entitlement-surface-card) 92%, transparent) !important;
+  background: var(--motion-entitlement-surface-card) !important;
 }
 
 .om-sume-topbar-float .om-sume-history-icon {
@@ -447,8 +447,8 @@
 
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-ads-campaign-menu--sume,
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) [data-menu-panel].om-ads-campaign-menu--sume {
-  background: color-mix(in srgb, var(--motion-entitlement-surface-card) 92%, transparent) !important;
-  border: 0 !important;
+  background: var(--motion-entitlement-surface-card) !important;
+  border: 1px solid var(--motion-border) !important;
   box-shadow: 0 16px 40px -12px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 56%, transparent) !important;
 }
 
@@ -1000,7 +1000,8 @@
   transform: translateX(-50%) translateY(3px);
   padding: 3px 8px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--motion-entitlement-surface-card) 94%, transparent);
+  background: var(--motion-entitlement-surface-card);
+  border: 1px solid var(--motion-border);
   color: color-mix(in srgb, var(--motion-neutral-n0) 88%, transparent);
   font-size: 10.5px;
   white-space: nowrap;
