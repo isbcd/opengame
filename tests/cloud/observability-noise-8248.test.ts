@@ -9,22 +9,19 @@ import type { StoragePort } from '../../src/contracts/storage.ts';
 import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { InMemoryMcpSessionStore } from '../../src/mcp/http-transport.ts';
-import {
-  classifyAuthLoginFailure, isSyntheticTraffic, metricsRegistry, recordAuthLoginAttempt,
-  recordHttpRequest, recordSuperAgentTurn, renderPrometheusMetrics, resetMetricsForTests,
-} from '../../src/observability/metrics.ts';
+import { classifyAuthLoginFailure, isSyntheticTraffic, metricsRegistry, recordAuthLoginAttempt,
+  recordHttpRequest, recordSuperAgentTurn, renderPrometheusMetrics, resetMetricsForTests } from '../../src/observability/metrics.ts';
 const apiRoute = (...segments: string[]) => ['', 'api', ...segments].join('/');
 async function metricVal(name: string, labels: Record<string, string>): Promise<number | undefined> {
-  const family = (await metricsRegistry.getMetricsAsJSON()).find((f) => f.name === name);
-  return family?.values.find((entry) => Object.entries(labels).every(([k, v]) => entry.labels[k] === v))?.value;
+  return (await metricsRegistry.getMetricsAsJSON()).find((f) => f.name === name)?.values
+    .find((entry) => Object.entries(labels).every(([k, v]) => entry.labels[k] === v))?.value;
 }
 describe('OPEND-8248 observability noise reduction and cardinality bounds', () => {
   const tempDirs: string[] = [];
   beforeEach(() => resetMetricsForTests());
   after(async () => { await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }))); });
   it('detects synthetic markers (incl. duplicate query params) and enforces patrol trust in production', () => {
-    const livePath = apiRoute('health', 'live');
-    const token = 'synth-probe-token-0123456789abcdef';
+    const livePath = apiRoute('health', 'live'), token = 'synth-probe-token-0123456789abcdef';
     assert.equal(isSyntheticTraffic({ url: `${livePath}?is_synthetic=0&is_synthetic=1#top`, allowUntrustedMarkers: true }), true);
     assert.equal(isSyntheticTraffic({ headers: new Headers({ 'x-od-synthetic': 'true' }), allowUntrustedMarkers: true }), true);
     assert.equal(isSyntheticTraffic({ headers: new Headers({ cookie: 'a=1; od_synthetic=1; b=2' }), allowUntrustedMarkers: true }), true);
@@ -35,17 +32,13 @@ describe('OPEND-8248 observability noise reduction and cardinality bounds', () =
   it('excludes synthetic traffic from HTTP metrics, keeps histogram bounded, and separates 501 from real 5xx', async () => {
     const runtimeRoot = await mkdtemp(path.join(tmpdir(), 'og-8248-synth-'));
     tempDirs.push(runtimeRoot);
-    const config = parseConfig({
-      NODE_ENV: 'development', WORKER_ROLE: 'api', APP_PRODUCT: 'opengame', AUTH_MODE: 'dev',
+    const config = parseConfig({ NODE_ENV: 'development', WORKER_ROLE: 'api', APP_PRODUCT: 'opengame', AUTH_MODE: 'dev',
       MODEL_GATEWAY_MODE: 'mock', DATABASE_URL: 'postgres://127.0.0.1:5432/openmotion',
-      REDIS_URL: 'redis://127.0.0.1:6379', S3_ENDPOINT: 'http://127.0.0.1:9000', S3_BUCKET: 'openmotion',
-    });
-    const { app } = createApiApp({
-      config, db: {} as unknown as Database, storage: {} as unknown as StoragePort, queues: {} as unknown as ApiQueuesPort,
+      REDIS_URL: 'redis://127.0.0.1:6379', S3_ENDPOINT: 'http://127.0.0.1:9000', S3_BUCKET: 'openmotion' });
+    const { app } = createApiApp({ config, db: {} as unknown as Database, storage: {} as unknown as StoragePort, queues: {} as unknown as ApiQueuesPort,
       eventBus: { publish: async () => 0, subscribe: async () => async () => {}, checkHealth: async () => true } as unknown as ApiEventBusPort,
       authStore: new InMemoryAuthStore(), authCache: new InMemoryAuthCache(), mcpSessionStore: new InMemoryMcpSessionStore(),
-      runtimeRoot, disableWelcomeBootstrap: true,
-    });
+      runtimeRoot, disableWelcomeBootstrap: true });
     const livePath = apiRoute('health', 'live');
     assert.equal((await app.request(`http://127.0.0.1:4173${livePath}`)).status, 200);
     assert.equal((await app.request(`http://127.0.0.1:4173${livePath}?is_synthetic=1`)).status, 200);
@@ -60,12 +53,10 @@ describe('OPEND-8248 observability noise reduction and cardinality bounds', () =
     assert.equal(await metricVal('opengame_http_requests_total', { method: 'POST', route: '/mcp', status: '503' }), 1);
   });
   it('separates login policy/user/system failures (incl. OIDC stages) on route-less counter and skips synthetic traffic', async () => {
-    assert.deepEqual(classifyAuthLoginFailure('TURNSTILE_FAILED', 403), { category: 'policy', code: 'turnstile_failed' });
-    assert.deepEqual(classifyAuthLoginFailure('ORIGIN_NOT_ALLOWED', 403), { category: 'policy', code: 'origin_not_allowed' });
-    assert.deepEqual(classifyAuthLoginFailure('INVALID_EMAIL_OR_PASSWORD', 401), { category: 'user', code: 'invalid_email_or_password' });
-    assert.deepEqual(classifyAuthLoginFailure('id_token_failed', 401), { category: 'system', code: 'id_token_failed' });
-    assert.deepEqual(classifyAuthLoginFailure('authorization_failed', 401), { category: 'system', code: 'authorization_failed' });
-    assert.deepEqual(classifyAuthLoginFailure('exchange_failed', 401), { category: 'system', code: 'exchange_failed' });
+    const cases = [['TURNSTILE_FAILED', 403, 'policy', 'turnstile_failed'], ['ORIGIN_NOT_ALLOWED', 403, 'policy', 'origin_not_allowed'],
+      ['INVALID_EMAIL_OR_PASSWORD', 401, 'user', 'invalid_email_or_password'], ['id_token_failed', 401, 'system', 'id_token_failed'],
+      ['authorization_failed', 401, 'system', 'authorization_failed'], ['exchange_failed', 401, 'system', 'exchange_failed']] as const;
+    for (const [code, status, category, normalized] of cases) assert.deepEqual(classifyAuthLoginFailure(code, status), { category, code: normalized });
     recordAuthLoginAttempt({ flow: 'embedded', outcome: 'ok' });
     recordAuthLoginAttempt({ flow: 'embedded', outcome: 'error', failureCode: 'TURNSTILE_FAILED', httpStatus: 403 });
     recordAuthLoginAttempt({ flow: 'one_tap', outcome: 'error', failureCode: 'CHALLENGE_INVALID', httpStatus: 400 });

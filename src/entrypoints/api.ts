@@ -353,7 +353,7 @@ import { createDbHandle, type Database, type DbHandle } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { projects } from '../db/schema/projects.ts';
-import { cloudDataRoot, gamePlayOrigins, getConfig, isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
+import { cloudDataRoot, gamePlayOrigins, getConfig, isCloudBridgeEnabled, isProductionCloudConfig, type AppConfig } from '../infra/config.ts';
 import type { NodeLensClient } from '@powerformer/lens/node';
 import { createLogger, type Logger } from '../infra/logger.ts';
 import {
@@ -4307,7 +4307,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       headers: c.req.raw.headers,
       remoteAddress: (c.env as Partial<HttpBindings> | undefined)?.incoming?.socket?.remoteAddress,
       authToken: config.SYNTHETIC_PROBE_TOKEN,
-      allowUntrustedMarkers: config.NODE_ENV !== 'production',
+      allowUntrustedMarkers: !isProductionCloudConfig(config),
     });
 
   app.use('*', async (c, next) => {

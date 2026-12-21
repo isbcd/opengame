@@ -9,7 +9,7 @@ import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { sanitizeBrowserDeviceId, sanitizeEntryId, sanitizeHookId, type CloudTrackingHandle } from '../cloud-tracking.ts';
 import { V2_COOKIE_NAMES, V2_HEADER_NAMES } from '../../tracking/v2/enums.ts';
 import { normalizeStudio, normalizeWorkType, sanitizeV2EntityId, sanitizeV2ShortText, sanitizeV2Uuid } from '../../tracking/v2/contract.ts';
-import type { AppConfig } from '../infra/config.ts';
+import { isProductionCloudConfig, type AppConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
 import { resolveTrustedClientIp, type WindowedRateLimiter } from '../infra/request-rate-limit.ts';
 import { isSyntheticTraffic, recordAuthLoginAttempt, recordPilotGrantToken } from '../observability/metrics.ts';
@@ -796,7 +796,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       headers: c.req.raw.headers,
       remoteAddress: (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress,
       authToken: deps.config.SYNTHETIC_PROBE_TOKEN,
-      allowUntrustedMarkers: deps.config.NODE_ENV !== 'production',
+      allowUntrustedMarkers: !isProductionCloudConfig(deps.config),
     });
 
   // -------------------------------------------------------------------------
@@ -1568,23 +1568,16 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     app.use('/auth/one-tap', async (c, next) => {
       if (c.req.method !== 'POST') return next();
       const synthetic = isTrustedSynthetic(c);
-      try {
-        await next();
-      } catch (error) {
+      try { await next(); } catch (error) {
         recordAuthLoginAttempt({ flow: 'one_tap', outcome: 'error', failureCode: isCloudError(error) ? error.code : 'auth_unavailable', httpStatus: isCloudError(error) ? error.status : 500, synthetic });
         throw error;
       }
-      if (c.res.status >= 200 && c.res.status < 300) {
-        recordAuthLoginAttempt({ flow: 'one_tap', outcome: 'ok', synthetic });
-        return;
-      }
+      if (c.res.status >= 200 && c.res.status < 300) return void recordAuthLoginAttempt({ flow: 'one_tap', outcome: 'ok', synthetic });
       let code: string | undefined;
       try {
         const body = (await c.res.clone().json()) as { code?: unknown };
         if (typeof body?.code === 'string') code = body.code;
-      } catch {
-        // fail-open: non-JSON error responses fall back to HTTP status classification.
-      }
+      } catch { /* fail-open: non-JSON errors fall back to HTTP status classification. */ }
       recordAuthLoginAttempt({ flow: 'one_tap', outcome: 'error', failureCode: code, httpStatus: c.res.status, synthetic });
     });
 

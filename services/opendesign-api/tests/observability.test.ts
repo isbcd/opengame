@@ -437,12 +437,10 @@ test('emits exact HTTP status labels (501/402/503), excludes 501, and trusts onl
   const logs: StructuredLogEntry[] = [];
   const obs = createCloudObservability({ NODE_ENV: 'test' }, { accessLogs: true, logSink: entry => logs.push(entry) });
   t.after(() => obs.shutdown(1000));
-  const server = createServer((req, res) => {
-    obs.instrument(req, res, () => {
-      const p = (req.url ?? '/').split('?', 1)[0];
-      res.writeHead(p === '/api/design/templates' ? 501 : p === '/api/workspace/billing' ? 402 : 503, { 'Content-Type': 'application/json' }).end('{}');
-    });
-  });
+  const server = createServer((req, res) => obs.instrument(req, res, () => {
+    const p = (req.url ?? '/').split('?', 1)[0];
+    res.writeHead(p === '/api/design/templates' ? 501 : p === '/api/workspace/billing' ? 402 : 503, { 'Content-Type': 'application/json' }).end('{}');
+  }));
   const base = await listen(t, server);
   for (const [u, h] of [
     [`${base}/api/design/templates`, {}], [`${base}/api/workspace/billing`, {}], [`${base}/api/design/trash`, {}],

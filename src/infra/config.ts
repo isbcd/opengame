@@ -265,6 +265,8 @@ export type AppConfig = z.infer<typeof rawConfigSchema> & {
   readonly objectStorageConfigured?: boolean;
   /** Shelf, where cloud games and their media are kept, is configured; it enables the cloud game routes. */
   readonly gameShelfConfigured?: boolean;
+  /** Fail-closed production cloud latch resolved from deployment, tracking environment, and NODE_ENV. */
+  readonly isProductionCloud?: boolean;
 };
 
 /**
@@ -563,7 +565,14 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ...(gameTestVerifier && { gameTestVerifier }),
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
     gameShelfConfigured,
+    isProductionCloud,
   });
+}
+
+export function isProductionCloudConfig(config: Pick<AppConfig, 'APP_DEPLOYMENT_MODE' | 'APP_TRACKING_ENV' | 'NODE_ENV' | 'isProductionCloud'>): boolean {
+  if (typeof config.isProductionCloud === 'boolean') return config.isProductionCloud;
+  const tracking = (config.APP_TRACKING_ENV ?? '').trim().toLowerCase();
+  return config.APP_DEPLOYMENT_MODE === 'cloud' && (tracking === 'production' || tracking === 'prod' || (!NON_PROD_CLOUD_TRACKING_ENVS.has(tracking) && config.NODE_ENV === 'production'));
 }
 
 export function gamePlayOrigins(config: AppConfig) {

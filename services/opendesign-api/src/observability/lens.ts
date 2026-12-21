@@ -79,10 +79,7 @@ const SYNTHETIC_HEADER_NAMES = ['x-od-synthetic', 'x-synthetic', 'x-is-synthetic
 const SYNTHETIC_COOKIE_NAMES = new Set(['od_synthetic', 'is_synthetic']);
 const PROXY_FORWARD_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'forwarded', 'cf-connecting-ip'] as const;
 
-const isTruthySyntheticFlag = (raw: string | undefined): boolean => {
-  const normalized = raw?.trim().toLowerCase();
-  return normalized === '1' || normalized === 'true';
-};
+const isTruthySyntheticFlag = (raw: string | undefined): boolean => ['1', 'true'].includes(raw?.trim().toLowerCase() ?? '');
 
 const readSingleHeaderValue = (req: IncomingMessage, name: string): string | undefined => {
   const raw = req.headers[name];
@@ -93,18 +90,13 @@ function isInternalSocketAddress(rawIp: string | undefined): boolean {
   if (!rawIp) return false;
   const ip = rawIp.trim().toLowerCase().replace(/^::ffff:/, '');
   if (ip === '::1' || ip.startsWith('127.') || ip.startsWith('10.') || ip.startsWith('192.168.')) return true;
-  if (ip.startsWith('172.')) {
-    const second = Number(ip.split('.')[1]);
-    return Number.isInteger(second) && second >= 16 && second <= 31;
-  }
-  return false;
+  const second = ip.startsWith('172.') ? Number(ip.split('.')[1]) : NaN;
+  return Number.isInteger(second) && second >= 16 && second <= 31;
 }
 
 /** True only when a synthetic marker is present AND trusted (token, non-prod, or direct non-proxied internal socket). */
-export function isSyntheticRequest(
-  req: IncomingMessage,
-  options: { readonly syntheticToken?: string; readonly allowUntrustedMarkers?: boolean } = {},
-): boolean {
+export function isSyntheticRequest(req: IncomingMessage,
+  options: { readonly syntheticToken?: string; readonly allowUntrustedMarkers?: boolean } = {}): boolean {
   const rawUrl = req.url ?? '';
   const q = rawUrl.indexOf('?');
   const h = q >= 0 ? rawUrl.indexOf('#', q + 1) : -1;
@@ -424,8 +416,7 @@ export function createCloudObservability(
   const metricsTokenTooShort = Boolean(rawMetricsToken && Buffer.byteLength(rawMetricsToken) < MIN_METRICS_TOKEN_BYTES);
   const metricsToken = rawMetricsToken && !metricsTokenTooShort ? rawMetricsToken : undefined;
   const rawSyntheticToken = firstNonEmpty(env.SYNTHETIC_PROBE_TOKEN);
-  const syntheticToken =
-    rawSyntheticToken && Buffer.byteLength(rawSyntheticToken) >= MIN_METRICS_TOKEN_BYTES ? rawSyntheticToken : undefined;
+  const syntheticToken = rawSyntheticToken && Buffer.byteLength(rawSyntheticToken) >= MIN_METRICS_TOKEN_BYTES ? rawSyntheticToken : undefined;
 
   const configWarnings: string[] = [];
   if (scopeIdInvalid) {
@@ -558,8 +549,7 @@ export function createCloudObservability(
     const method = normalizeHttpMethod(req.method);
     const route = normalizeHttpRoute(req.url ?? '/');
     const synthetic = isSyntheticRequest(req, {
-      ...(syntheticToken ? { syntheticToken } : {}),
-      allowUntrustedMarkers: /^(development|dev|test|local)$/i.test(environment),
+      ...(syntheticToken ? { syntheticToken } : {}), allowUntrustedMarkers: /^(development|dev|test|local)$/i.test(environment),
     });
     // Pass normalized route to Lens httpMiddleware so OTLP span names/paths stay low-cardinality
     // and never expose bearer capability paths such as `/private/<JWE>`.

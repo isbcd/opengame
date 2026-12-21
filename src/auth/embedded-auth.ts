@@ -2,7 +2,7 @@ import { isIP } from 'node:net';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { hasIsolatedStudioContentOrigins, type AppConfig } from '../infra/config.ts';
+import { hasIsolatedStudioContentOrigins, isProductionCloudConfig, type AppConfig } from '../infra/config.ts';
 import { normalizeStrictHttpsCspOrigin } from '../infra/studio-csp.ts';
 import { resolveTrustedClientIp, WindowedRateLimiter } from '../infra/request-rate-limit.ts';
 import { isSyntheticTraffic, recordAuthLoginAttempt } from '../observability/metrics.ts';
@@ -185,12 +185,26 @@ export function createEmbeddedAuthRoutes(options: {
     ? consoleBase.origin + consoleBase.pathname.replace(/\/+$/, '') + '/forgot-password'
     : undefined;
   const isRevoked = async (hash: string) => Boolean(await cache.get(oneTapRevokedBindingCacheKey(hash)));
+  const isTrustedSynthetic = (c: { req: { url: string; raw: Request }; env?: unknown }): boolean => isSyntheticTraffic({
+    url: c.req.url, headers: c.req.raw.headers,
+    remoteAddress: (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress,
+    authToken: config.SYNTHETIC_PROBE_TOKEN, allowUntrustedMarkers: !isProductionCloudConfig(config),
+  });
   const save = async (hash: string, state: Attempt) => {
     if (await isRevoked(hash)) throw expired();
     const remaining = Math.ceil((state.expiresAt - Date.now()) / 1000);
     if (remaining <= 0) throw expired();
     await cache.set(cacheKey(hash), JSON.stringify(state), remaining);
   };
+  app.use('*', async (c, next) => {
+    if (c.req.method !== 'POST') return next();
+    await next();
+    if (c.res.status >= 200 && c.res.status < 300) return;
+    let code: string | undefined;
+    try { const body = (await c.res.clone().json()) as { code?: unknown }; if (typeof body?.code === 'string') code = body.code; }
+    catch { /* fail-open: non-JSON error responses fall back to HTTP status classification. */ }
+    recordAuthLoginAttempt({ flow: 'embedded', outcome: 'error', failureCode: code, httpStatus: c.res.status, synthetic: isTrustedSynthetic(c) });
+  });
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
     if (c.req.header('origin') !== expectedOrigin ||
@@ -201,18 +215,6 @@ export function createEmbeddedAuthRoutes(options: {
   app.use('*', bodyLimit({ maxSize: 16 * 1024 }));
   app.onError((error, c) => {
     const safe = error instanceof EmbeddedAuthError ? error : unavailable();
-    recordAuthLoginAttempt({
-      flow: 'embedded',
-      outcome: 'error',
-      failureCode: safe.code,
-      httpStatus: safe.status,
-      synthetic: isSyntheticTraffic({
-        url: c.req.url,
-        headers: c.req.raw.headers,
-        authToken: options.config.SYNTHETIC_PROBE_TOKEN,
-        allowUntrustedMarkers: options.config.NODE_ENV !== 'production',
-      }),
-    });
     if (safe.retryAfterSeconds) c.header('Retry-After', String(safe.retryAfterSeconds));
     return c.json({ code: safe.code, retryAfterSeconds: safe.retryAfterSeconds }, safe.status);
   });
@@ -362,16 +364,7 @@ export function createEmbeddedAuthRoutes(options: {
       // Keep the attempt cookie through account confirmation so closing a modal during
       // the response/confirmation race can still revoke its newly issued session.
       headers.append('Set-Cookie', serializeCookie(COOKIE, binding, cookieOptions));
-      recordAuthLoginAttempt({
-        flow: 'embedded',
-        outcome: 'ok',
-        synthetic: isSyntheticTraffic({
-        url: c.req.url,
-        headers: c.req.raw.headers,
-        authToken: options.config.SYNTHETIC_PROBE_TOKEN,
-        allowUntrustedMarkers: options.config.NODE_ENV !== 'production',
-      }),
-      });
+      recordAuthLoginAttempt({ flow: 'embedded', outcome: 'ok', synthetic: isTrustedSynthetic(c) });
       return new Response(JSON.stringify({ authenticated: true }), { headers });
     } catch (error) {
       // A definitive AMR credential/challenge error may be corrected; an ambiguous completion
