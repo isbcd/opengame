@@ -87,6 +87,7 @@ import {
   closeGamePublishIfActive,
   unbindGamePublishChatIfActive,
 } from './gamePublish/gamePublishLifecycle';
+import { bindWorkflowRunAgentTask, syncWorkflowAgentTaskFromChat } from './workflowAgentTaskSync';
 import { useReadTaskResults } from './useReadTaskResults';
 import { useLaunchHostAgent } from './launchHost';
 import type { ComposerCommandId } from './ComposerMentionMenu';
@@ -1395,7 +1396,7 @@ export function SuperAgentWorkspace({
     }
     const prevChat = latestSnapshot.current;
     latestSnapshot.current = next;
-    seedCachedSuperAgentChat(next);
+    seedCachedSuperAgentChat(next); syncWorkflowAgentTaskFromChat(next);
     setActiveChat(next);
     if (upsertGlobalConversation) {
       upsertGlobalConversation(next, summarizeSuperAgentChat(next));
@@ -3782,20 +3783,17 @@ export function SuperAgentWorkspace({
         }
         if (reuse) {
           const result = await startSuperAgentTurn(reuse.id, turn);
-          if (scopeStillOwned() && (!existingChatId || routedChatIdRef.current === reuse.id)) {
-            applyChatSnapshot(result.conversation, false);
-          }
+          bindWorkflowRunAgentTask(handoffAttachments, result.conversation.id, result.conversation.state);
+          if (scopeStillOwned() && (!existingChatId || routedChatIdRef.current === reuse.id)) applyChatSnapshot(result.conversation, false);
         } else {
           // A new conversation and its first message go in one request, so a failed send leaves no empty one.
           const conversation = await createChat({
-            ...(intent ? { intent } : {}),
-            ...(payload.title ? { title: payload.title } : {}),
+            ...(intent ? { intent } : {}), ...(payload.title ? { title: payload.title } : {}),
             ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
-            interactionTrack: handoffTrack,
-            supportsChoiceCard: handoffSupportsChoiceCard,
-            ...(payload.requestId ? { requestId } : {}),
-            turn,
+            interactionTrack: handoffTrack, supportsChoiceCard: handoffSupportsChoiceCard,
+            ...(payload.requestId ? { requestId } : {}), turn,
           });
+          bindWorkflowRunAgentTask(handoffAttachments, conversation.id, conversation.state);
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
         }
       } catch (error) {

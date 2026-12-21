@@ -1,7 +1,9 @@
 /* ============================================================================
-   Editorial Deliverables Showcase (Full-Width Completed View & Carrier Sections)
+   Editorial Deliverables Showcase (Full-Width Completed View & Split Drawer)
    ============================================================================ */
 
+.om-ads-shell--clean .om-ads-workspace[data-layout="showcase"],
+.om-ads-shell--clean .om-ads-workspace[data-layout="split"],
 .om-ads-workspace[data-layout="showcase"],
 .om-ads-workspace[data-layout="split"] {
   display: flex;
@@ -18,7 +20,7 @@
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-  max-width: 1200px;
+  max-width: 1280px;
   padding: 0;
   gap: 20px;
   container-type: inline-size;

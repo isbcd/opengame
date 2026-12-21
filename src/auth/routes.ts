@@ -19,8 +19,9 @@ import { applyOAuthConsentSecurityHeaders, applyOAuthRedirectSecurityHeaders, st
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import { createEmbeddedAuthRoutes, embeddedAuthConfigured, EMBEDDED_AUTH_COOKIE, revokeEmbeddedAttempt } from './embedded-auth.ts';
 import { isAmrOneTapError, type AmrOneTapAttribution } from './amr-identity.ts';
+import { createAmrSessionFallbackRoutes, grantAmrSessionSyncQuota, revokeAmrSessionSyncQuota } from './amr-session-sync.ts';
+import { mountOneTapSessionRoutes } from './amr-session-sync-routes.ts';
 import {
-  mountOneTapLifecycleRoutes,
   oneTapExplicitChallengeKey,
   createOneTapRateLimiter,
   invalidIssuedOneTapBindingResponse,
@@ -60,7 +61,12 @@ import {
   type OAuth21Config,
 } from './oauth21.ts';
 import { createPat, listPats, revokePat } from './pat.ts';
-import { authenticatePilotOAuthClient, isPilotOAuthClient, refreshPilotTurnTokens } from './pilot-turn-grants.ts';
+import {
+  authenticatePilotOAuthClient,
+  isPilotOAuthClient,
+  parseBasicClientAuth,
+  refreshPilotTurnTokens,
+} from './pilot-turn-grants.ts';
 import { resolvePreviewTokenSecret } from './preview-token.ts';
 import {
   DEFAULT_SESSION_TTL_SEC,
@@ -391,21 +397,6 @@ function renderUpgradeHandoffUnavailableHtml(retryPath: string): string {
   });
 }
 
-function parseBasicClientAuth(header: string | undefined): { clientId: string; clientSecret: string } | null {
-  if (!header || !header.startsWith('Basic ')) return null;
-  try {
-    const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
-    const sep = decoded.indexOf(':');
-    if (sep <= 0) return null;
-    return {
-      clientId: decodeURIComponent(decoded.slice(0, sep)),
-      clientSecret: decodeURIComponent(decoded.slice(sep + 1)),
-    };
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The fields of a `POST /oauth/token` request and the client it names (HTTP Basic or body credentials).
  * Hono caches the body, so the request can be read again by a later handler.
@@ -586,6 +577,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   async function discardSilentSession(token: string) {
     await revokeBrowserSession(deps.store, { rawToken: token }, deps.cache);
     await deleteSessionProof(sha256Hex(token));
+    await revokeAmrSessionSyncQuota(deps.cache, sha256Hex(token));
     await deps.cache?.del(oidcIdTokenCacheKey(token));
   }
 
@@ -1183,6 +1175,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         cache: deps.cache,
       }).catch(() => null);
       await deleteSessionProof(tokenHash);
+      await revokeAmrSessionSyncQuota(deps.cache, tokenHash);
       await revokeBrowserSession(deps.store, { rawToken: rawSession }, deps.cache);
       if (deps.onBrowserLogout) {
         await deps.onBrowserLogout(tokenHash).catch(() => {
@@ -1286,16 +1279,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   if (deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity?.isOneTapConfigured()) {
     const amrIdentity = deps.amrIdentity;
     const expectedOrigin = new URL(deps.config.APP_PUBLIC_ORIGIN).origin;
-    mountOneTapLifecycleRoutes({
-      app,
-      cache: deps.cache,
-      authRateLimiter: deps.authRateLimiter,
-      trustProxyHops: deps.config.TRUST_PROXY_HOPS,
-      expectedOrigin,
-      secureCookie,
+    mountOneTapSessionRoutes({
+      app, deps, amrIdentity, expectedOrigin, secureCookie, readSessionProof, deleteSessionProof,
+      revokeOneTapBinding, isOneTapBindingRevoked, hasUserLoggedOutSince,
       sanitizeChallengeId: (raw) => sanitizeOptionalShortString(raw, 256),
-      revokeOneTapBinding,
-      isOneTapBindingRevoked,
     });
     const explicitChallengeKey = oneTapExplicitChallengeKey;
     const oneTapRateLimit = createOneTapRateLimiter(
@@ -1733,6 +1720,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
               409,
             );
           }
+          if (!explicit) await grantAmrSessionSyncQuota(deps.config, deps.cache, session.tokenHash);
         }
 
         const headers = new Headers({
@@ -2743,5 +2731,6 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     return c.json({ ok: true, clientId, revokedTokens }, 200);
   });
 
+  app.route('/', createAmrSessionFallbackRoutes());
   return app;
 }
