@@ -140,6 +140,7 @@ import { designSkillToAttachment, loadPublicDesignTemplates } from './composerCa
 import { PAGE_BATCH_SIZE, useWorkspaceResourceList } from './useWorkspaceResourceList';
 import { PublishTargets } from './PublishTargets';
 import { useGameCoverLookahead } from './useGameCoverLookahead';
+import { collectSelectedFreeGameAssetIds, toggleFreeGameAssetSelection, type FreeGameAssetSummary } from './freeAssetPrompt';
 
 export type SuperAgentCreationModeId = SuperAgentModeId;
 
@@ -155,6 +156,8 @@ export type PickPromptMeta = {
   referenceImage?: CuratedReferenceImage | null;
   autoSend?: boolean;
   clearGameAttachments?: boolean;
+  promptMode?: 'append' | 'remove';
+  assetId?: string;
 };
 
 export type SuperAgentModeSpec = {
@@ -2368,57 +2371,13 @@ export function ModeResourceShowcase({
       selectedTemplatePubId,
     ],
   );
-  const renderMainGameCard = useCallback(
-    (game: GameCard, coverAspectRatio: number, preview: ReactNode) =>
-      buildShowcaseGameCard(game, coverAspectRatio, preview, handlePlayMainTile),
-    [buildShowcaseGameCard, handlePlayMainTile],
-  );
-  const renderFallbackGameCard = useCallback(
-    (game: GameCard, coverAspectRatio: number, preview: ReactNode) =>
-      buildShowcaseGameCard(game, coverAspectRatio, preview, handlePlayFallbackTile),
-    [buildShowcaseGameCard, handlePlayFallbackTile],
-  );
+  const renderMainGameCard = useCallback((game: GameCard, coverAspectRatio: number, preview: ReactNode) => buildShowcaseGameCard(game, coverAspectRatio, preview, handlePlayMainTile), [buildShowcaseGameCard, handlePlayMainTile]);
+  const renderFallbackGameCard = useCallback((game: GameCard, coverAspectRatio: number, preview: ReactNode) => buildShowcaseGameCard(game, coverAspectRatio, preview, handlePlayFallbackTile), [buildShowcaseGameCard, handlePlayFallbackTile]);
   const visibleCurated = !showGameCards && curatedCards ? curatedCards.slice(0, visibleCount) : null;
-  const visibleResources = !showGameCards && !curatedCards
-    ? assetPage ? resourceItems : resourceItems.slice(0, visibleCount)
-    : [];
-
-  function prefillGameBrief(prompt: string) {
-    onPickPrompt(prompt, { optionsPatch: { gameTemplate: null }, clearGameAttachments: true });
-    onApplyTemplate();
-    onFocusComposer?.();
-  }
-
-  const selectedFreeGameAssetIds = useMemo(
-    () => new Set(attachments.filter(item => item.kind === 'asset' && item.modality === '3d').map(item => item.id)),
-    [attachments],
-  );
-
-  function handleToggleFreeGameAsset(
-    prompt: string,
-    asset: { id: string; title: string; category: string; thumbnailUrl: string },
-  ) {
-    const attachment: SuperAgentResourceAttachment = {
-      kind: 'asset',
-      id: asset.id,
-      title: asset.title,
-      subtitle: asset.category,
-      modality: '3d',
-      versionId: 'kit',
-      previewUrl: asset.thumbnailUrl,
-    };
-    const added = onToggleAttachment(attachment);
-    if (added !== false) {
-      const trimmed = composerText.trim();
-      if (!trimmed) {
-        onPickPrompt(prompt, { optionsPatch: { gameTemplate: null } });
-      } else if (!trimmed.includes(asset.id)) {
-        onPickPrompt(`${trimmed}\n${prompt}`, { optionsPatch: { gameTemplate: null } });
-      }
-      onApplyTemplate();
-      onFocusComposer?.();
-    }
-  }
+  const visibleResources = !showGameCards && !curatedCards ? (assetPage ? resourceItems : resourceItems.slice(0, visibleCount)) : [];
+  const prefillGameBrief = (prompt: string) => { onPickPrompt(prompt, { optionsPatch: { gameTemplate: null }, clearGameAttachments: true }); onApplyTemplate(); onFocusComposer?.(); };
+  const selectedFreeGameAssetIds = useMemo(() => collectSelectedFreeGameAssetIds(attachments), [attachments]);
+  const handleToggleFreeGameAsset = (prompt: string, asset: FreeGameAssetSummary) => toggleFreeGameAssetSelection({ prompt, asset, composerText, onToggleAttachment, onPickPrompt, onApplyTemplate, onFocusComposer });
 
   const routeCtx = useV2RouteContext({ page: 'studio', studio: normalizeStudio(mode.id) });
 

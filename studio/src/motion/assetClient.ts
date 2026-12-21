@@ -301,7 +301,7 @@ function inferAssetNameFromUrl(rawUrl: string): string {
     const tail = parsed.pathname.split('/').filter(Boolean).pop();
     if (tail) return decodeURIComponent(tail).slice(0, 120);
   } catch {
-    // Fall back to default name.
+    // fail-open: invalid URL strings fall back to the default asset name.
   }
   return 'Imported asset';
 }
@@ -315,32 +315,23 @@ export async function importLibraryAssetFromUrl({
 }): Promise<{ assetId?: string; jobId?: string; state?: string }> {
   const trimmedUrl = url.trim();
   const resolvedName = (name?.trim() || inferAssetNameFromUrl(trimmedUrl)).slice(0, 120);
-  const response = await fetch('/api/assets/import-url', {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  const payload = await gatewayRequest<{ assetId?: string; jobId?: string; state?: string }>(
+    'assets/import-url',
+    'POST',
+    {
       url: trimmedUrl,
       name: resolvedName,
       requestId: crypto.randomUUID(),
-    }),
-  });
-  const payload = await response.json().catch(() => ({})) as { error?: string; message?: string; assetId?: string; jobId?: string; state?: string };
-  if (!response.ok) {
-    throw new Error(payload.error || payload.message || `Import failed (${response.status})`);
-  }
+    },
+  );
   invalidateAssetListCache();
   return payload;
 }
 
 export async function deleteLibraryAssetVersion(assetId: string, versionId: string): Promise<void> {
-  const response = await fetch(
-    `/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}`,
-    { method: 'DELETE', credentials: 'include' },
+  await gatewayRequest<void>(
+    `assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}`,
+    'DELETE',
   );
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({})) as { error?: string; message?: string };
-    throw new Error(payload.error || payload.message || `Delete version failed (${response.status})`);
-  }
   invalidateAssetListCache();
 }

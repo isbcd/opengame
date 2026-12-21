@@ -78,6 +78,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
               name: activeWorkspace.name,
               role: auth.role,
               externalWorkspaceId: activeWorkspace.externalWorkspaceId,
+              workspaceType: activeWorkspace.workspaceType === 'team' ? 'team' : 'personal',
             }
           : {
               id: auth.workspaceId,
@@ -85,6 +86,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
               name: 'Workspace',
               role: auth.role,
               externalWorkspaceId: auth.externalWorkspaceId ?? null,
+              workspaceType: auth.workspaceType === 'team' ? 'team' : 'personal',
             },
         workspaces,
         billing: billing ?? {
@@ -198,6 +200,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
         name: membership.workspace.name,
         role: membership.role,
         externalWorkspaceId: membership.workspace.externalWorkspaceId ?? null,
+        workspaceType: membership.workspace.workspaceType === 'team' ? 'team' : 'personal',
       },
     });
   });
