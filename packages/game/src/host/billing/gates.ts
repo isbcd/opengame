@@ -2,6 +2,7 @@ import type { UpgradeAttribution } from '@opendesignai/contracts';
 import { classifyMonetizationGateError } from '../../../../../shared/monetization-gate.ts';
 import type { MonetizationGateContext, MonetizationGateRequest } from '../../../../../studio/src/motion/monetization/monetizationGateBus.ts';
 import { currentReturnToPath, gameAccount } from '../account/index.ts';
+import type { GameUpgradeAttribution } from './summary.ts';
 
 const hooks = {
   plan: 'studio_free_gate', balance: 'balance_gate_topup',
@@ -25,9 +26,22 @@ export function detectMonetizationGateFromError(error: unknown, context: Monetiz
 
 function openGate(gate: MonetizationGateRequest) {
   const account = gameAccount();
-  const { studioId = 'game', modality, hookId = hooks[gate.kind], entryId = crypto.randomUUID() } = gate;
+  const {
+    studioId = 'game',
+    modality,
+    hookId = hooks[gate.kind],
+    entryId = crypto.randomUUID(),
+    placementId,
+    requiredPlan,
+  } = gate;
   const gateReason = reasonFor(gate);
-  const attribution = { studioId, gateReason, modality: modality === 'all' ? undefined : modality };
+  const attribution: GameUpgradeAttribution = {
+    studioId,
+    gateReason,
+    modality: modality === 'all' ? undefined : modality,
+    ...(placementId ? { placement: placementId } : {}),
+    ...(requiredPlan ? { requiredPlan } : {}),
+  };
   const request = { hookId, entryId, attribution };
   const checkout = gateReason === 'insufficient_credits' || gate.reason === 'billing_past_due';
   const failed = account.failureHandler('billing');
@@ -35,7 +49,12 @@ function openGate(gate: MonetizationGateRequest) {
   const resume = gate.onRecovered && (() => {
     if (currentReturnToPath() === returnTo) return gate.onRecovered?.();
   });
-  void account.billing.open(checkout ? request : { ...request, mode: 'upgrade', returnTo }, resume).catch(failed);
+  void account.billing.open(
+    checkout
+      ? request
+      : { ...request, mode: 'upgrade', returnTo, ...(requiredPlan ? { requiredPlan } : {}) },
+    resume,
+  ).catch(failed);
 }
 
 export function handleMonetizationGateError(error: unknown, context?: MonetizationGateContext, options?: { openModal?: boolean }) {

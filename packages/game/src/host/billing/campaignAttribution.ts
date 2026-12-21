@@ -18,7 +18,7 @@ function hookFor(source: Source) {
 }
 
 type Template = { gameId?: string; templateId?: string };
-type Context = Template & { hookId?: string; studioId?: string; modality?: 'image' | 'video' | 'audio' | 'all' };
+type Context = Template & { hookId?: string; studioId?: string; modality?: 'image' | 'video' | 'audio' | 'all'; placementId?: string };
 const templates = new WeakMap<GameAccount, Template & { epoch: number; expires: number }>();
 
 export function rememberActiveTemplateAttribution({ gameId, templateId }: Template) {
@@ -38,7 +38,7 @@ export function campaignPlansAttribution(source: Source, entryId: string, contex
     hookId: context.hookId ?? hookFor(source),
     entryId, studioId: context.studioId ?? 'game', modality: context.modality ?? 'all',
     gameId: context.gameId ?? fallback?.gameId, templateId: context.templateId ?? fallback?.templateId,
-    placement: source,
+    placement: context.placementId ?? source,
   };
 }
 

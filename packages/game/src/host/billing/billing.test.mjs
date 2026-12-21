@@ -404,12 +404,15 @@ test('mounted Game FirstExportUpsellBar renders approved single-line copy, tiere
     assert.match(freeBars[0].textContent, /Upgrade Plus/);
     assert.doesNotMatch(freeBars[0].textContent, /20 concurrent/i);
 
-    // Clicking CTA calls host.billing.openUpgrade with export_done_upsell.
+    // Clicking CTA calls host.billing.openUpgrade with export_done_upsell, target tier, and placement attribution.
     const cta = freeBars[0].querySelector('button');
     await act(async () => { cta.click(); });
     await settle();
     assert.equal(state.calls.at(-1)[0], 'upgrade');
     assert.equal(state.calls.at(-1)[1].hookId, 'export_done_upsell');
+    assert.equal(state.calls.at(-1)[1].requiredPlan, 'plus');
+    assert.equal(state.calls.at(-1)[1].attribution.requiredPlan, 'plus');
+    assert.equal(state.calls.at(-1)[1].attribution.placement, 'cloud_web__artifact_ready__game__all__e15_deliverable');
 
     // Dismiss permanently hides the bar in this lifetime.
     const dismissBtn = freeBars[0].querySelector('button[aria-label="Dismiss"]');
@@ -424,6 +427,11 @@ test('mounted Game FirstExportUpsellBar renders approved single-line copy, tiere
     assert.equal(plusBar.getAttribute('data-target-plan'), 'pro');
     assert.match(plusBar.textContent, /Upgrade to Pro for 2K HD images, flagship models & priority queue/);
     assert.match(plusBar.textContent, /Upgrade Pro/);
+    await act(async () => { plusBar.querySelector('button').click(); });
+    await settle();
+    assert.equal(state.calls.at(-1)[1].requiredPlan, 'pro');
+    assert.equal(state.calls.at(-1)[1].attribution.requiredPlan, 'pro');
+    assert.equal(state.calls.at(-1)[1].attribution.placement, 'cloud_web__artifact_ready__game__all__e15_deliverable');
 
     state.summary = { available: true, plan: 'pro_yearly', balance: '20', mediaEntitlement: 'included' };
     await act(async () => { state.change(signedIn('ws-pro')); await settle(); });
@@ -432,6 +440,11 @@ test('mounted Game FirstExportUpsellBar renders approved single-line copy, tiere
     assert.equal(proBar.getAttribute('data-target-plan'), 'max');
     assert.match(proBar.textContent, /Upgrade to Max for 4K ultra-HD images & larger quota/);
     assert.match(proBar.textContent, /Upgrade Max/);
+    await act(async () => { proBar.querySelector('button').click(); });
+    await settle();
+    assert.equal(state.calls.at(-1)[1].requiredPlan, 'max');
+    assert.equal(state.calls.at(-1)[1].attribution.requiredPlan, 'max');
+    assert.equal(state.calls.at(-1)[1].attribution.placement, 'cloud_web__artifact_ready__game__all__e15_deliverable');
 
     state.summary = { available: true, plan: 'max', balance: '50', mediaEntitlement: 'included' };
     await act(async () => { state.change(signedIn('ws-max')); await settle(); });
@@ -439,4 +452,33 @@ test('mounted Game FirstExportUpsellBar renders approved single-line copy, tiere
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+test('mounted Game gate adapter forwards placementId/requiredPlan and falls back when a shell rejects requiredPlan', async t => {
+  const { host, state } = await mount(t, signedIn('ws-fallback'));
+  const seen = [];
+  host.billing.openUpgrade = async params => {
+    seen.push(params);
+    if ('requiredPlan' in params || (params.attribution && 'requiredPlan' in params.attribution)) {
+      return { ok: false, error: { code: 'INVALID_PARAMS', message: 'Unknown field requiredPlan' } };
+    }
+    return ok({ opened: true });
+  };
+  openBalanceGate({
+    reason: 'plan_not_included',
+    requiredPlan: 'pro',
+    hookId: 'export_done_upsell',
+    studioId: 'game',
+    entryId: 'e15-fallback',
+    placementId: 'cloud_web__artifact_ready__game__all__e15_deliverable',
+  });
+  await settle();
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].requiredPlan, 'pro');
+  assert.equal(seen[0].attribution.requiredPlan, 'pro');
+  assert.equal(seen[0].attribution.placement, 'cloud_web__artifact_ready__game__all__e15_deliverable');
+  assert.equal('requiredPlan' in seen[1], false);
+  assert.equal('requiredPlan' in seen[1].attribution, false);
+  assert.equal(seen[1].attribution.placement, 'cloud_web__artifact_ready__game__all__e15_deliverable');
+  assert.deepEqual(state.problems, []);
 });
