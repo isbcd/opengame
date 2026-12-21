@@ -829,6 +829,7 @@ describe('console logout account binding', () => {
     assert.equal(retry.status, 409);
     assert.deepEqual(await retry.json(), { ok: false, code: 'ACCOUNT_MISMATCH' });
     assert.equal(retry.headers.has('set-cookie'), false);
+    assert.equal(await signedIn(f, session.token), null);
     assert.deepEqual(f.stoppedPilotSessions, [session.tokenHash]);
   });
 

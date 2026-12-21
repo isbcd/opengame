@@ -4,6 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const hooks = vi.hoisted(() => {
+  // Node shares native channels across Vitest threads. Keep this console and Studio pair isolated.
+  const prefix = crypto.randomUUID();
+  vi.stubGlobal('BroadcastChannel', class extends BroadcastChannel {
+    constructor(name: string) { super(prefix + ':' + name); }
+  });
   // The merged host announces its public base before any module reads it.
   const meta = document.createElement('meta');
   meta.name = 'od-public-base';
@@ -27,12 +32,17 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { getHostedAccountState, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { markOdSilentSignInResolved, resetOdSilentSignInForTest } from './odSilentSignIn';
-import { getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
+import { readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
+import { STUDIO_DRAFT_OWNER_KEY } from '../../../shared/draft-carry';
+import {
+  getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache,
+} from './swrCache';
 import { OD_AUTH_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from './odSessionChannel';
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setCachedCloudDisklessMode(true);
+  setSwrCacheEnabledForTests(true);
   resetAccountSummaryCacheForTest();
   setPrivateSwrIdentity(null);
   markOdSilentSignInResolved();
@@ -44,10 +54,14 @@ afterEach(() => {
   setPrivateSwrIdentity(null);
   resetOdSilentSignInForTest();
   setCachedCloudDisklessMode(null);
+  setSwrCacheEnabledForTests(null);
   vi.restoreAllMocks();
 });
 
-afterAll(() => resetOdSessionChannelForTest());
+afterAll(() => {
+  resetOdSessionChannelForTest();
+  vi.unstubAllGlobals();
+});
 
 const signedIn = { authenticated: true, user: { id: 'u1', email: 'a@example.test', displayName: 'A' } };
 const summaryReads = () => hooks.request.mock.calls.filter(([route]) => String(route).startsWith('settings/account') || String(route).startsWith('account/summary')).length;
@@ -59,8 +73,7 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
   const { I18nProvider } = await import('../i18n/I18n');
   hooks.request.mockResolvedValue(signedIn);
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-  const start = Date.now();
-  const now = vi.spyOn(Date, 'now').mockReturnValue(start);
+  vi.useFakeTimers();
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -68,28 +81,77 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
     const menu = createElement(ApplicationAccountMenu, { settings: null, openSettings: vi.fn(), trackingPage: 'studio' });
     await act(async () => root.render(createElement(I18nProvider, { initialLocale: 'en', children: menu })));
     expect(getPrivateSwrIdentity()).toBe('u1:default');
+    const avatar = () => container.querySelector('[aria-label="Account menu"]')?.textContent;
+    expect(avatar()).toBe('A');
+    const catalog = { activeId: 'P', projects: [{ id: 'P', title: 'A private project' }] };
+    writeSwrCache('private', 'workspace-catalog', catalog, 300_000);
+    savePersistedStudioDraft('P', { prompt: 'A private prompt' });
     const before = summaryReads();
     visibility.mockReturnValue('hidden');
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     // No channel messages arrive during suspension. The next visible read must stand alone.
-    hooks.request.mockResolvedValue(switched);
-    now.mockReturnValue(start + 60_000);
+    const next = Promise.withResolvers<typeof switched>();
+    hooks.request.mockReturnValue(next.promise);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(summaryReads()).toBe(before);
     expect(getPrivateSwrIdentity()).toBe('u1:default');
+    expect(readSwrCache('private', 'workspace-catalog')).toEqual(catalog);
+    expect(readPersistedStudioDrafts().P?.prompt).toBe('A private prompt');
     visibility.mockReturnValue('visible');
     await act(async () => {
       document.dispatchEvent(new Event('visibilitychange'));
       window.dispatchEvent(new Event('focus'));
     });
-    expect(summaryReads()).toBe(before + 1);
+    // The merged session and billing listeners can both refresh on return.
+    expect(summaryReads()).toBeGreaterThan(before);
+    expect(avatar()).not.toBe('B');
+    expect(getPrivateSwrIdentity()).not.toBe('u2:default');
+
+    await act(async () => { next.resolve(switched); });
+    expect(avatar()).toBe('B');
     expect(getPrivateSwrIdentity()).toBe('u2:default');
+
+    // A verified switch must settle even after the summary cache expires.
+    const settled = summaryReads();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(summaryReads()).toBe(settled);
+    expect(avatar()).toBe('B');
+    expect(getPrivateSwrIdentity()).toBe('u2:default');
+
+    expect(readSwrCache('private', 'workspace-catalog')).toBeNull();
+    expect(readPersistedStudioDrafts().P).toBeUndefined();
+
+    // Remount on the stale project URL. Record every frame, including initial cache hydration.
+    const { useWorkspace } = await import('./useWorkspace');
+    const frames: string[][] = [];
+    const Workspace = () => {
+      const { projects, status } = useWorkspace(async () => {}, 'P');
+      frames.push(projects.map(project => project.id));
+      expect(status?.projectId).not.toBe('P');
+      expect(readPersistedStudioDrafts().P).toBeUndefined();
+      return null;
+    };
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async input =>
+      String(input).endsWith('/projects')
+        ? Response.json({ activeId: 'Q', projects: [{ id: 'Q', title: 'B project' }] })
+        : Response.json({ code: 'PROJECT_NOT_FOUND' }, { status: 404 }));
+    await act(async () => root.render(createElement(I18nProvider, { initialLocale: 'en', children: createElement(Workspace) })));
+    const reads = fetcher.mock.calls.map(([input]) => new URL(String(input), location.origin));
+    expect(reads.some(url => url.pathname.endsWith('/project/status') && url.searchParams.get('projectId') === 'P')).toBe(true);
+    expect(frames[0]).toEqual([]);
+    expect(frames.flat()).not.toContain('P');
+    expect(frames.at(-1)).toEqual(['Q']);
   } finally {
     act(() => root.unmount());
     container.remove();
+    vi.useRealTimers();
   }
 });
 
 it('ODSM-078 ignores a late login summary for A after the console switches to B', async () => {
+  const { ApplicationAccountMenu } = await import('./ApplicationChrome');
+  const { I18nProvider } = await import('../i18n/I18n');
+  const { readAgentTask } = await import('../scenario/ScenarioStudioView');
   const login = Promise.withResolvers<typeof signedIn>();
   const started = Promise.withResolvers<void>();
   const switchedRead = Promise.withResolvers<void>();
@@ -98,11 +160,21 @@ it('ODSM-078 ignores a late login summary for A after the console switches to B'
     .mockImplementationOnce(() => { started.resolve(); return login.promise; })
     .mockImplementationOnce(async () => { switchedRead.resolve(); return switched; });
   const ids: Array<string | undefined> = [];
-  const Consumer = () => { ids.push(useAccountSummary().account?.userId); return null; };
-  const root = createRoot(document.createElement('div'));
+  const Consumer = () => {
+    ids.push(useAccountSummary({ eager: false }).account?.userId);
+    return createElement(ApplicationAccountMenu, { settings: null, openSettings: vi.fn() });
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const toggle = async () => {
+    const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Account menu"]')!;
+    await act(async () => { trigger.click(); });
+  };
+  const menuName = () => document.querySelector('[role="menuitem"] strong')?.textContent;
   const site = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
   try {
-    await act(async () => root.render(createElement(Consumer)));
+    await act(async () => root.render(createElement(I18nProvider, { initialLocale: 'en', children: createElement(Consumer) })));
     expect(getHostedAccountState()).toBe('signed-out');
     await act(async () => {
       site.postMessage('changed');
@@ -113,13 +185,32 @@ it('ODSM-078 ignores a late login summary for A after the console switches to B'
       await switchedRead.promise;
     });
     expect(ids.at(-1)).toBe('u2');
+    expect(getPrivateSwrIdentity()).toBe('u2:default');
+    await toggle();
+    expect(menuName()).toBe('B');
+    await toggle();
+    expect(menuName()).toBeUndefined();
+    const task = { runId: 'run-b', chatId: 'chat-b', state: 'running' };
+    localStorage.setItem('om-studio-agent-task:' + task.runId, JSON.stringify(task));
+    savePersistedStudioDraft('image', { prompt: 'B prompt' });
     await act(async () => { login.resolve(signedIn); await login.promise; });
+    await toggle();
+    expect(menuName()).toBe('B');
+    expect(readAgentTask(task.runId)).toEqual(task);
+    expect(readPersistedStudioDrafts().image?.prompt).toBe('B prompt');
+    expect(JSON.parse(sessionStorage.getItem(STUDIO_DRAFT_OWNER_KEY)!)[0]).toBe('u2:default');
     expect(ids).not.toContain('u1');
     expect(ids.at(-1)).toBe('u2');
     expect(getPrivateSwrIdentity()).toBe('u2:default');
     expect(summaryReads()).toBe(3);
+
+    // A genuine departure from B must retire both records.
+    act(() => { setPrivateSwrIdentity({ userId: 'u1', workspaceId: 'default' }); });
+    expect(readAgentTask(task.runId)).toBeNull();
+    expect(readPersistedStudioDrafts().image).toBeUndefined();
   } finally {
     site.close();
     act(() => root.unmount());
+    container.remove();
   }
 });
