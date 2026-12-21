@@ -475,6 +475,11 @@ it('does not trigger a duplicate GET or hook state reset when passive refresh({ 
   expect(latestState).toEqual({ loading: false, error: false, hasData: true });
 });
 
+function foregroundEvent(type: 'focus' | 'visibilitychange') {
+  const target = type === 'focus' ? window : document;
+  return act(async () => { target.dispatchEvent(new Event(type)); });
+}
+
 it('refreshes the open picker after upgrade even inside the focus throttle window', async () => {
   let preview = true;
   const mock = installCloudFetchMock({ preview: () => preview });
@@ -488,7 +493,7 @@ it('refreshes the open picker after upgrade even inside the focus throttle windo
   closeMonetizationGate();
   expect(recover).toBeTypeOf('function');
   await open();
-  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await foregroundEvent('focus');
   const reads = mock.runtimeCalls();
   preview = false;
   await act(async () => { await recover!(); });
@@ -503,14 +508,13 @@ it('shares throttled foreground reads across subscribers and ignores hidden tabs
   const Subscriber = () => { useAgentRuntimes(); return null; };
   await act(async () => root.render(<><Subscriber /><Subscriber /></>));
   const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-  const change = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-  await change();
+  await foregroundEvent('visibilitychange');
   expect(mock.runtimeCalls()).toBe(1);
   visible.mockReturnValue('visible');
-  await change();
-  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await foregroundEvent('visibilitychange');
+  await foregroundEvent('focus');
   expect(mock.runtimeCalls()).toBe(2);
   vi.advanceTimersByTime(5000);
-  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await foregroundEvent('focus');
   expect(mock.runtimeCalls()).toBe(3);
 });

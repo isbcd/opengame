@@ -194,14 +194,14 @@ it.each(['0.00', '4.00'])('announces a checkout plan change with a resulting bal
   expect(hooks.request).not.toHaveBeenCalled();
   await act(async () => button(page, 'Upgrade to Plus')!.click());
   expect(hooks.request).toHaveBeenCalledWith('settings/account/subscription', 'POST', { hookId: 'settings_subscription', entryId: expect.any(String) });
-  const announce = vi.fn();
-  window.addEventListener('motion:account-changed', announce, { once: true });
+  const dispatch = vi.spyOn(window, 'dispatchEvent');
   hooks.account = { ...original as AccountSummary, plan: 'plus', balance };
   await act(async () => {
     window.dispatchEvent(new Event('focus'));
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  expect(announce).toHaveBeenCalledTimes(1);
+  expect(dispatch.mock.calls.filter(([event]) => event.type === 'motion:account-changed')).toHaveLength(1);
+  dispatch.mockRestore();
   const billingReads = () => hooks.request.mock.calls.filter(([route]) => route === 'settings/account?refresh=true').length;
   expect(billingReads()).toBe(1);
   expect(page.querySelector('[data-guide="upgrade"]')).toBeNull();
