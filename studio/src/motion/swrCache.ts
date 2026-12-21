@@ -127,8 +127,7 @@ function notifyAccountListeners(): void {
   }
 }
 
-export function dispatchPrivateAccountChanged(signedOut: boolean, remote = false): void {
-  const event = new Event('motion:account-changed');
+export function dispatchPrivateAccountChanged(signedOut: boolean, remote = false, event = new Event('motion:account-changed')): void {
   accountEvents.set(event, { remote, signedOut });
   if (signedOut) signOutDispatchDepth++;
   try {

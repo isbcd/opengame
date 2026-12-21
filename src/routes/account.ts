@@ -4,6 +4,8 @@ import { buildCloudIntegrationInfo } from '../../shared/integration.ts';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { VERSION } from '../../shared/version.ts';
+import type { AmrIdentityClient } from '../auth/amr-identity.ts';
+import { verifyWorkspaceSelection } from '../auth/workspace-sync.ts';
 import { amrPilotIdentitySchema } from '../auth/amr-pilot-auth.ts';
 import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import { buildOAuth21Config } from '../auth/oauth21.ts';
@@ -18,6 +20,7 @@ import { clearMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../serv
 export interface AccountRoutesDeps {
   config: AppConfig;
   authStore: AuthStore;
+  amrIdentity?: AmrIdentityClient;
   gateway: PlatformModelGateway;
   cache?: AuthKeyValueCache;
   logger?: Logger;
@@ -136,6 +139,28 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       activeWorkspaceId: auth.workspaceId,
       workspaces,
     });
+  });
+
+  app.post('/workspaces/sync', async (c) => {
+    const auth = getAuthContext(c);
+    c.header('Cache-Control', 'private, no-store');
+    if (!deps.amrIdentity || !auth.sessionId || !c.get('sessionTokenHash') ||
+        c.req.header('x-openmotion-workspace-id') !== undefined ||
+        !c.req.header('content-type')?.startsWith('application/json')) return c.json({ ok: false }, 403);
+    try {
+      const member = await verifyWorkspaceSelection(
+        await c.req.json().catch(() => null), auth, deps.authStore, deps.amrIdentity, deps.cache,
+      );
+      if (!member || c.req.raw.signal.aborted) return c.json({ ok: false }, 409);
+      if (auth.workspaceId !== member.workspace.id && !await deps.authStore.updateSessionWorkspace(
+        auth.sessionId, member.workspace.id, auth.workspaceId,
+      )) return c.json({ ok: false }, 409);
+      // Pilot resolves the workspace from the active DB membership on each request.
+      await deps.cache?.del(sessionCacheKey(c.get('sessionTokenHash')!));
+      return c.json({ ok: true, activeWorkspaceId: member.workspace.id });
+    } catch {
+      return c.json({ ok: false }, 503);
+    }
   });
 
   app.post('/workspaces/switch', async (c) => {

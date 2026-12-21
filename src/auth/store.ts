@@ -275,7 +275,7 @@ export interface AuthStore {
   }): Promise<AuthSessionRecord>;
   findActiveSessionByTokenHash(tokenHash: string): Promise<AuthSessionRecord | null>;
   touchSession(sessionId: string): Promise<void>;
-  updateSessionWorkspace(sessionId: string, workspaceId: string): Promise<boolean>;
+  updateSessionWorkspace(sessionId: string, workspaceId: string, expectedWorkspaceId?: string): Promise<boolean>;
   revokeSessionById(sessionId: string): Promise<boolean>;
   revokeSessionByTokenHash(tokenHash: string): Promise<boolean>;
 
@@ -724,9 +724,10 @@ export class InMemoryAuthStore implements AuthStore {
     if (s) s.lastSeenAt = new Date();
   }
 
-  async updateSessionWorkspace(sessionId: string, workspaceId: string): Promise<boolean> {
+  async updateSessionWorkspace(sessionId: string, workspaceId: string, expectedWorkspaceId?: string): Promise<boolean> {
     const s = this.sessions.get(sessionId);
-    if (!s || s.revokedAt) return false;
+    if (!s || s.revokedAt || s.expiresAt.getTime() <= Date.now() ||
+        (expectedWorkspaceId && s.workspaceId !== expectedWorkspaceId)) return false;
     s.workspaceId = workspaceId;
     s.lastSeenAt = new Date();
     return true;
@@ -1526,11 +1527,13 @@ export function createPgAuthStore(db: Database): AuthStore {
         .where(eq(authSessions.id, sessionId));
     },
 
-    async updateSessionWorkspace(sessionId, workspaceId) {
+    async updateSessionWorkspace(sessionId, workspaceId, expectedWorkspaceId) {
       const rows = await db
         .update(authSessions)
         .set(asUpdate(authSessions, { workspaceId, lastSeenAt: sql`now()` }))
-        .where(and(eq(authSessions.id, sessionId), isNull(authSessions.revokedAt)))
+        .where(and(eq(authSessions.id, sessionId), isNull(authSessions.revokedAt),
+          gt(authSessions.expiresAt, sql`now()`),
+          expectedWorkspaceId ? eq(authSessions.workspaceId, expectedWorkspaceId) : undefined))
         .returning({ id: authSessions.id });
       return rows.length > 0;
     },

@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
+import { pinWorkspace } from '../motion/workspaceEditGuard';
 import { guardLaneDraft } from '../utils/motionLane';
 
 export const modelCatalogAvailable = true;
 
-export function useGameDraftGuard(hasUnsavedInput: boolean): void {
+export function useGameDraftGuard(hasUnsavedInput: boolean, activeTask = false): void {
+  useEffect(() => hasUnsavedInput || activeTask ? pinWorkspace() : undefined, [hasUnsavedInput, activeTask]);
   useEffect(() => hasUnsavedInput ? guardLaneDraft() : undefined, [hasUnsavedInput]);
 }
 

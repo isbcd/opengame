@@ -1,4 +1,5 @@
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
+import { watchCloudWorkspace } from './cloudWorkspaceSync';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
@@ -24,7 +25,7 @@ import {
 } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
-import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
+import { dispatchPrivateAccountChanged, clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
@@ -267,6 +268,10 @@ function publishHostedAccount(value: CloudAccountSummary | null) {
     // A cached summary or focus refresh cannot undo a lane logout.
     if (!motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
   }
+  updateHostedSummary(value);
+}
+
+function updateHostedSummary(value: CloudAccountSummary | null) {
   hostedAccountSummary = value;
   setHostedSubscriptionAccount(value);
   for (const listener of hostedAccountListeners) listener();
@@ -318,6 +323,48 @@ function invalidateCloudBillingSummary(): void {
   recentCloudBillingSummary = null;
   cloudBillingEpoch++;
 }
+// The header, sidebar and settings share one listener and one generation of reads.
+let workspaceSubscribers = 0;
+let stopWorkspaceSync: (() => void) | undefined;
+function subscribeWorkspaceSync() {
+  workspaceSubscribers++;
+  stopWorkspaceSync ??= watchCloudWorkspace(() => {
+    const account = hostedAccountSummary;
+    if (account?.state !== 'signed-in' || account.authMode !== 'oidc' || account.authMethod !== 'session_cookie' ||
+        !account.userId || !account.appUserId || !account.activeWorkspace?.externalWorkspaceId ||
+        isKnownCloudGuest() || pendingGameLogout()) return null;
+    const generation = hostedAccountChange;
+    invalidateCloudAccountSummary();
+    invalidateCloudBillingSummary();
+    const epoch = cloudAccountEpoch;
+    return {
+      account,
+      generation,
+      current: () => generation === hostedAccountChange && epoch === cloudAccountEpoch &&
+        account === hostedAccountSummary && !isKnownCloudGuest() && !pendingGameLogout(),
+      commit(raw) {
+        invalidateCloudAccountSummary();
+        invalidateCloudBillingSummary();
+        recordFreshCloudSummary(raw, true);
+        const value = normalizeAccountSummary(raw);
+        const changed = setPrivateSwrIdentity({ userId: value.userId, workspaceId: value.activeWorkspace?.id });
+        updateHostedSummary(value);
+        if (changed) {
+          const event = new Event('motion:account-changed');
+          verifiedSummaryEvents.add(event);
+          dispatchPrivateAccountChanged(false, true, event);
+        }
+      },
+    };
+  });
+  return () => {
+    if (--workspaceSubscribers === 0) {
+      stopWorkspaceSync?.();
+      stopWorkspaceSync = undefined;
+    }
+  };
+}
+
 function recordFreshCloudSummary(raw: CloudSummaryApiResponse, billing: boolean): void {
   if (raw.authenticated !== true) return;
   const at = Date.now();
@@ -706,6 +753,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
     () => null,
   );
   const account = cloud ? hostedAccount : localAccount;
+  useEffect(() => {
+    if (cloud && enabled && !isDesktopApp()) return subscribeWorkspaceSync();
+  }, [cloud, enabled]);
   const updateAccount = cloud ? publishHostedAccount : setLocalAccount;
   const request = useRef(0);
   const setAccount = useCallback((value: AccountSummary) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); setError(false); }, [updateAccount]);

@@ -276,8 +276,9 @@ export class AmrIdentityClient {
 
   async lookupIdentity(
     authUserId: string,
-    options: { externalWorkspaceId?: string | null; bypassCache?: boolean; strictGame?: boolean } = {},
+    options: { externalWorkspaceId?: string | null; bypassCache?: boolean; strictGame?: boolean; currentSelection?: boolean } = {},
   ): Promise<AmrIdentityLookupResult> {
+    if (options.currentSelection) options = { currentSelection: true, strictGame: true };
     const cacheKey = amrIdentityCacheKey(authUserId, options.externalWorkspaceId);
 
     if (this.cache && !options.bypassCache && !options.strictGame) {
@@ -295,7 +296,9 @@ export class AmrIdentityClient {
     }
 
     const url = new URL(`${this.apiUrl}/api/internal/identity/${encodeURIComponent(authUserId)}`);
-    if (options.externalWorkspaceId) {
+    if (options.currentSelection) {
+      url.searchParams.set('includeWorkspaces', 'false');
+    } else if (options.externalWorkspaceId) {
       url.searchParams.set('workspaceId', options.externalWorkspaceId);
     }
 

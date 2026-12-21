@@ -1253,6 +1253,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   });
 
   app.get('/auth/me', authMiddleware, async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    c.header('Vary', 'Cookie, Authorization');
     const auth = getAuthContext(c);
     const workspaces = await deps.store.listUserWorkspaces(auth.userId);
     return c.json({
@@ -1265,6 +1267,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         email: auth.email ?? null,
         displayName: auth.displayName ?? 'User',
       },
+      // Only a verified browser membership can be compared with Cloud's current selection.
+      ...(auth.authMode === 'oidc' && auth.authMethod === 'session_cookie' && auth.amrWorkspaceMemberId
+        ? { authUserId: auth.authUserId, workspaceMemberId: auth.amrWorkspaceMemberId }
+        : {}),
       activeWorkspaceId: auth.workspaceId,
       role: auth.role,
       scopes: [...auth.scopes],
