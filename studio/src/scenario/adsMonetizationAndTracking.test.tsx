@@ -3,17 +3,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { normalizeStudio } from '../../../tracking/v2/contract.ts';
-import type { AccountSummary } from '../../../shared/provider-directory';
 import { I18nProvider } from '../i18n/I18n';
 import * as tracking from '../motion/tracking';
 import {
   closeMonetizationGate,
   getMonetizationGateSnapshot,
 } from '../motion/monetization/monetizationGateBus';
-import {
-  FirstExportUpsellBar,
-  resetFirstExportUpsellDismissal,
-} from '../motion/monetization/FirstExportUpsellBar';
 import {
   setCachedCloudDisklessMode,
   setCloudAuthHint,
@@ -26,16 +21,6 @@ import { scenarioClient } from './scenarioClient';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-let mockAccount: AccountSummary | null = null;
-
-vi.mock('../motion/AccountSettings', async importOriginal => {
-  const actual = await importOriginal<typeof import('../motion/AccountSettings')>();
-  return {
-    ...actual,
-    useAccountSummary: () => ({ account: mockAccount, refresh: vi.fn() }),
-  };
-});
 
 const SAMPLE_TEMPLATE: CuratedAdTemplate = {
   id: 'curated-ambre-perfume',
@@ -58,8 +43,6 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
   let originalFetch: typeof globalThis.fetch;
 
   beforeEach(() => {
-    mockAccount = null;
-    resetFirstExportUpsellDismissal();
     closeMonetizationGate();
     setCachedCloudDisklessMode(false);
     setCloudAuthHint(null);
@@ -90,41 +73,6 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
     expect(normalizeStudio('ads')).toBe('motion');
     expect(normalizeStudio('openads')).toBe('motion');
     expect(normalizeStudio('marketing')).toBe('motion');
-  });
-
-  it('renders StudioFreeGateCard on ScenarioHub for Free cloud accounts and hides it for Plus accounts', async () => {
-    setCachedCloudDisklessMode(true);
-    mockAccount = {
-      state: 'signed-in',
-      plan: 'free',
-      billingUnavailable: false,
-      user: { email: 'free@example.com', name: 'Free User' },
-    } as AccountSummary;
-
-    await act(async () => {
-      root.render(
-        <I18nProvider initialLocale="en">
-          <ScenarioHub active category={null} onCategory={vi.fn()} onOpenScenario={vi.fn()} />
-        </I18nProvider>,
-      );
-    });
-    expect(container.querySelector('[data-testid="ads-studio-free-gate"]')).not.toBeNull();
-
-    mockAccount = {
-      state: 'signed-in',
-      plan: 'plus',
-      billingUnavailable: false,
-      user: { email: 'plus@example.com', name: 'Plus User' },
-    } as AccountSummary;
-
-    await act(async () => {
-      root.render(
-        <I18nProvider initialLocale="en">
-          <ScenarioHub active category={null} onCategory={vi.fn()} onOpenScenario={vi.fn()} />
-        </I18nProvider>,
-      );
-    });
-    expect(container.querySelector('[data-testid="ads-studio-free-gate"]')).toBeNull();
   });
 
   it('opens MonetizationGateModal with studioId ads on 402/403 refusal and aborts launch', async () => {
@@ -207,26 +155,5 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
         expect.objectContaining({ area: 'ads_recreate', element: 'start_use', template_action: 'open_edit', modality: 'image' }),
       ]),
     );
-  });
-
-  it('renders localized Marketing Studio FirstExportUpsellBar for Free users', async () => {
-    mockAccount = {
-      state: 'signed-in',
-      plan: 'free',
-      billingUnavailable: false,
-      user: { email: 'free-export@example.com', name: 'Free Export' },
-    } as AccountSummary;
-
-    await act(async () => {
-      root.render(
-        <I18nProvider initialLocale="zh-CN">
-          <FirstExportUpsellBar studioId="ads" pageName="creative_studio" />
-        </I18nProvider>,
-      );
-    });
-
-    const bar = container.querySelector('[data-testid="first-export-upsell-bar"]');
-    expect(bar).not.toBeNull();
-    expect(bar?.textContent).toContain('升级到 Plus，解锁云端营销海报与宣传短视频生成');
   });
 });

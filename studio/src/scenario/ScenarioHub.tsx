@@ -9,9 +9,6 @@ import type { ScenarioRun } from '../../../shared/scenario-runs';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
 import { buildAdsHeroHandoffPayload } from './adsHeroHandoff';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
-import { upgradePlan, useAccountSummary } from '../motion/AccountSettings';
-import { useCloudWebMode } from '../motion/entitlementModalBus';
-import { StudioFreeGateCard } from '../motion/monetization/StudioFreeGateCard';
 import { handleAdsMonetizationError } from './adsMonetization';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { StudioToastViewport } from '../components/StudioToastViewport';
@@ -105,9 +102,6 @@ export function ScenarioHub({
   const { t, locale } = useI18n();
   const toast = useToast();
   const chrome = useOptionalWorkspaceChrome();
-  const cloud = useCloudWebMode();
-  const { account } = useAccountSummary({ eager: false });
-  const accountNotIncluded = cloud && Boolean(upgradePlan(account));
   const accountEpoch = usePrivateCacheEpoch();
   const cloudGuest = useIsKnownCloudGuest();
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
@@ -767,16 +761,6 @@ export function ScenarioHub({
                   </div>
                 </div>
               </div>
-              {accountNotIncluded && (
-                <StudioFreeGateCard
-                  pageName="creative_studio"
-                  studioId="ads"
-                  modality="all"
-                  testId="ads-studio-free-gate"
-                  iconSize={18}
-                  onManageSubscription={chrome?.openSubscriptionSettings ?? chrome?.openAccountSettings}
-                />
-              )}
             </div>
           </div>
         </header>

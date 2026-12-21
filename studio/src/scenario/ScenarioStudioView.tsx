@@ -32,7 +32,6 @@ import { productBrief, readProducts, studioUsesProduct, type StudioProduct } fro
 import { consumeAdsStudioSeed, peekAdsStudioSeed, readRunVisualSeed, readSavedOutputsPanelPref, saveRunVisualSeed, writeSavedOutputsPanelPref, type PersistedVisualSeed } from './adsStudioSeed';
 import { reportAdsClick, reportAdsReferenceUpload } from './adsTracking';
 import { handleAdsMonetizationError } from './adsMonetization';
-import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
 import { parsePastedStoreData } from './scenarioClient';
 import { restoredStudioStyle, needsProductDraft } from './studioBriefState';
 import { hasPendingVideoDeliverable, hasScenarioLaunchInput, resolvePendingUrlBeforeLaunch } from './scenarioLaunch';
@@ -1532,7 +1531,6 @@ export function ScenarioStudioView({
                       </ul>
                     </div>
                   )}
-                  {exportState.status === 'ready' && <FirstExportUpsellBar studioId="ads" pageName="creative_studio" />}
                 </div>
               )}
 

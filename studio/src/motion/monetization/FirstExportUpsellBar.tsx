@@ -68,7 +68,7 @@ export function resetFirstExportUpsellDismissal(): void {
   for (const listener of dismissalListeners) listener();
 }
 
-const STUDIO_COPY: Record<'motion' | 'game' | 'design' | 'ads', { title: string; subtitle: string }> = {
+const STUDIO_COPY: Record<'motion' | 'game' | 'design', { title: string; subtitle: string }> = {
   motion: {
     title: 'Upgrade to Plus to unlock hosted image, video & audio generation',
     subtitle: 'Includes 20 concurrent tasks and 30+ flagship models.',
@@ -81,14 +81,10 @@ const STUDIO_COPY: Record<'motion' | 'game' | 'design' | 'ads', { title: string;
     title: 'Upgrade to Plus to unlock flagship models & cloud deploys',
     subtitle: 'Includes hosted image generation and 3 cloud deploys/mo.',
   },
-  ads: {
-    title: 'Upgrade to Plus to unlock hosted marketing posters & promo videos',
-    subtitle: 'Includes 20 concurrent tasks and 30+ flagship image & video models.',
-  },
 };
 
 export interface FirstExportUpsellBarProps {
-  studioId: 'motion' | 'game' | 'design' | 'ads';
+  studioId: 'motion' | 'game' | 'design';
   pageName?: CreativePage;
   className?: string;
 }

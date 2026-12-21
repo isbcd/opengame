@@ -3,7 +3,6 @@ import { Button } from 'open-design-ui/button';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
 import { handleAdsMonetizationError } from '../scenario/adsMonetization';
 import { reportAdsClick } from '../scenario/adsTracking';
 import {
@@ -74,7 +73,6 @@ function DeliverableKitBundleCard({
 }) {
   const { t } = useI18n();
   const [downloadingZip, setDownloadingZip] = useState(false);
-  const [downloadedZip, setDownloadedZip] = useState(false);
 
   const zipArtifact = useMemo(
     () => heroDeliverables.find(isZipBundleArtifact) ?? null,
@@ -118,7 +116,6 @@ function DeliverableKitBundleCard({
         ? zipArtifact.title
         : `${safeFilenameSlug(kitTitle, zipArtifact.id)}.zip`;
       const filename = await triggerFetchDownload(zipArtifact.downloadUrl, fallback);
-      setDownloadedZip(true);
       onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
     } catch (error) {
       if (!handleAdsMonetizationError(error, { modality: 'all' })) {
@@ -282,7 +279,6 @@ function DeliverableKitBundleCard({
             );
           })}
         </div>
-        {downloadedZip && <FirstExportUpsellBar studioId="ads" pageName="creative_studio" />}
       </section>
     </div>
   );
