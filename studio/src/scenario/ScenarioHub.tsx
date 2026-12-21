@@ -44,7 +44,7 @@ import {
   type AdsVerticalTrack,
 } from './AdsTemplateCollection';
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
-import { reportAdsClick, reportAdsHubPageView, reportAdsReferenceUpload } from './adsTracking';
+import { reportAdsClick } from './adsTracking';
 import { curatedAdArtwork, type CuratedAdTemplate } from './curatedAdTemplates';
 import { scenarioClient } from './scenarioClient';
 import type { StudioSceneId } from './scenarioStudios';
@@ -107,16 +107,6 @@ export function ScenarioHub({
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const hubScrollRef = useRef<HTMLElement>(null);
   const templatesSectionRef = useRef<HTMLElement>(null);
-  const trackedActiveRef = useRef(false);
-
-  useEffect(() => {
-    if (active && !trackedActiveRef.current) {
-      trackedActiveRef.current = true;
-      reportAdsHubPageView(hasProject);
-    } else if (!active) {
-      trackedActiveRef.current = false;
-    }
-  }, [active, hasProject]);
 
   const [localSkillId, setLocalSkillId] = useState<string | null>(skillId);
   useEffect(() => {
@@ -221,7 +211,6 @@ export function ScenarioHub({
     setHeroPhoto({ previewUrl, uploaded: null, uploading: true, name: displayName });
     try {
       const asset = await uploadLibraryAsset(file);
-      reportAdsReferenceUpload(1, 1);
       setHeroPhoto(prev =>
         prev && prev.previewUrl === previewUrl
           ? {
@@ -235,7 +224,6 @@ export function ScenarioHub({
           : prev,
       );
     } catch (err) {
-      reportAdsReferenceUpload(1, 0);
       setHeroPhoto(prev => (prev && prev.previewUrl === previewUrl ? null : prev));
       if (handleAdsMonetizationError(err, { modality: 'image', onRetry: () => uploadHeroPhotoFile(file) })) {
         return;

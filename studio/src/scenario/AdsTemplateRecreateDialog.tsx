@@ -7,7 +7,7 @@ import { useDialogBehavior } from '../components/ui/useDialogBehavior';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import '../motion/sceneDiscovery.css';
-import { reportAdsClick, reportAdsRecreateModalShown } from './adsTracking';
+import { reportAdsClick, reportAdsDismiss, reportAdsRecreateModalShown } from './adsTracking';
 import { formatKitStyleTitle } from './adsKitStyleCatalog';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 import { MARKETPLACE_TEMPLATE_IDS } from './marketplaceImageTemplates';
@@ -69,7 +69,12 @@ export function AdsTemplateRecreateDialog({
   const isZh = locale.toLowerCase().startsWith('zh');
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const shownTemplateRef = useRef<string | null>(null);
-  useDialogBehavior({ open: true, containerRef: dialogRef, onClose });
+  const dismissWith = useCallback((reason: 'close_button' | 'backdrop' | 'escape_key') => {
+    reportAdsDismiss('template_detail', reason, { templateId: template.id });
+    onClose();
+  }, [onClose, template.id]);
+  const dismissByEscape = useCallback(() => dismissWith('escape_key'), [dismissWith]);
+  useDialogBehavior({ open: true, containerRef: dialogRef, onClose: dismissByEscape });
   const isVideoTemplate = Boolean(template.previewVideo);
   const localizedTitle = t(template.titleEn);
   const kitStyleTitle = (isVideoTemplate || MARKETPLACE_TEMPLATE_IDS.has(template.id))
@@ -174,7 +179,7 @@ export function AdsTemplateRecreateDialog({
       aria-modal="true"
       aria-label={t('Style reference: {title}', { title: kitStyleTitle })}
       onClick={event => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) dismissWith('backdrop');
       }}
     >
       <div className="om-hub-lightbox-shell">
@@ -255,7 +260,7 @@ export function AdsTemplateRecreateDialog({
                   variant="plain"
                   className="om-hub-lightbox-close"
                   aria-label={t('Close')}
-                  onClick={onClose}
+                  onClick={() => dismissWith('close_button')}
                 >
                   <RemixIcon name="close-line" size={18} />
                 </Button>

@@ -37,6 +37,56 @@ export function reportAdsWorkbenchPageView(scenarioId: string, hasProject: boole
   });
 }
 
+const ADS_V2_AREA_MAP: Record<AdsArea, string> = {
+  ads_hero: 'hero',
+  ads_kits: 'workflow_hub',
+  ads_templates: 'template_library',
+  ads_recreate: 'template_detail',
+  ads_workbench: 'studio_toolbar',
+};
+
+const ADS_V2_ELEMENT_MAP: Partial<Record<Click['element'], string>> = {
+  copy_prompt: 'copy_brief',
+  download_asset: 'download_resource',
+  open_in_studio: 'open_in_editor',
+  open_editor: 'open_in_editor',
+  open_studio: 'open_in_editor',
+  open_asset: 'open_detail',
+  select_work: 'select_result',
+  filter_option: 'filter',
+  upload: 'upload_asset',
+  expand_preview: 'fullscreen_toggle',
+  restore_preview: 'fullscreen_toggle',
+  recent_session: 'select_task',
+  open_scene: 'workflow_card',
+  create_asset: 'create',
+};
+
+function resolveAdsV2Element(area: AdsArea, element: Click['element']): string {
+  if (element === 'start_use') {
+    return area === 'ads_recreate' ? 'recreate_template' : 'start_entry';
+  }
+  return ADS_V2_ELEMENT_MAP[element] ?? sanitizeSnakeEnum(element) ?? 'other';
+}
+
+export type AdsDismissReason = 'close_button' | 'backdrop' | 'escape_key';
+
+/** Pure OpenDesign 2.0 dismissal event for Marketing Studio dialogs/lightboxes. */
+export function reportAdsDismiss(
+  area: 'template_detail' | 'modal',
+  reason: AdsDismissReason,
+  fields: { templateId?: string } = {},
+): void {
+  const templateId = sanitizeV2EntityId(fields.templateId);
+  trackV2ElementClicked({
+    page: area === 'template_detail' ? 'template_detail' : 'studio',
+    area,
+    element: 'dismiss',
+    option_value: reason,
+    ...(templateId ? { template_id: templateId } : {}),
+  }, { studio: 'motion' });
+}
+
 /** One surface_view when the "Recreate this template" modal opens for a curated template slug. */
 export function reportAdsRecreateModalShown(templateId: string): void {
   send('surface_view', {
@@ -45,14 +95,14 @@ export function reportAdsRecreateModalShown(templateId: string): void {
     element: 'modal',
     ...slugField('template_id', templateId),
   });
-  const workId = sanitizeV2EntityId(templateId);
+  const validTemplateId = sanitizeV2EntityId(templateId);
   trackV2ElementViewed({
     page: 'template_detail',
     area: 'template_detail',
     element: 'detail',
-    ...(workId ? { work_id: workId } : {}),
+    ...(validTemplateId ? { template_id: validTemplateId } : {}),
   }, {
-    viewKey: `ads_recreate:${workId ?? 'default'}`,
+    viewKey: `ads_recreate:${validTemplateId ?? 'default'}`,
     studio: 'motion',
   });
 }
@@ -123,17 +173,25 @@ export function reportAdsClick(
     ...(templateAction ? { template_action: templateAction } : {}),
     ...(promptEdited === undefined ? {} : { prompt_edited: promptEdited }),
   });
-  const v2Area = area === 'ads_recreate' ? 'template_detail' : area === 'ads_templates' ? 'template_library' : 'studio_toolbar';
-  const v2Element = sanitizeSnakeEnum(element) ?? 'other';
-  const workId = sanitizeV2EntityId(templateId);
-  const optionValue = sanitizeSnakeEnum(resolvedFilter ?? templateAction ?? sceneId);
+  const v2Area = ADS_V2_AREA_MAP[area];
+  const v2Element = resolveAdsV2Element(area, element);
+  const validTemplateId = sanitizeV2EntityId(templateId);
+  const optionValue =
+    element === 'expand_preview'
+      ? 'on'
+      : element === 'restore_preview'
+        ? 'off'
+        : sanitizeSnakeEnum(resolvedFilter ?? templateAction ?? sceneId);
+  const v2Position = typeof position === 'number' && Number.isFinite(position)
+    ? Math.max(0, Math.floor(position)) + 1
+    : undefined;
   trackV2ElementClicked({
     page: area === 'ads_recreate' ? 'template_detail' : 'studio',
     area: v2Area,
     element: v2Element,
-    ...(workId ? { work_id: workId } : {}),
+    ...(validTemplateId ? { template_id: validTemplateId } : {}),
     ...(optionValue ? { option_value: optionValue } : {}),
-    ...(position === undefined ? {} : { position: Math.max(0, Math.floor(position)) }),
+    ...(v2Position !== undefined ? { position: v2Position } : {}),
   }, { studio: 'motion' });
 }
 

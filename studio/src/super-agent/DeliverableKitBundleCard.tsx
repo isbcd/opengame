@@ -109,7 +109,7 @@ function DeliverableKitBundleCard({
 
   const handleDownloadZip = useCallback(async () => {
     if (!zipArtifact?.downloadUrl || downloadingZip) return;
-    reportAdsClick('ads_workbench', 'download_package', { filterValue: 'kit-zip', position: totalAssets });
+    reportAdsClick('ads_workbench', 'download_package', { filterValue: 'kit_zip' });
     setDownloadingZip(true);
     try {
       const fallback = zipArtifact.title.toLowerCase().endsWith('.zip')
@@ -124,7 +124,7 @@ function DeliverableKitBundleCard({
     } finally {
       setDownloadingZip(false);
     }
-  }, [downloadingZip, kitTitle, onNotify, t, totalAssets, zipArtifact]);
+  }, [downloadingZip, kitTitle, onNotify, t, zipArtifact]);
 
   const handleOpenEditor = useCallback((artifact: SuperAgentArtifact) => {
     reportAdsClick('ads_workbench', 'open_editor', { filterValue: artifact.kind });

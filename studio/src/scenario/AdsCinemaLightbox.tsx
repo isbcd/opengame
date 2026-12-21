@@ -6,7 +6,7 @@ import type { ScenarioStepDefinition } from '../../../shared/scenarios';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { mediaEditorDestination, type StudioDestination } from '../motion/creativeStudios';
-import { reportAdsClick, reportAdsWorkbenchSurfaceShown } from './adsTracking';
+import { reportAdsClick, reportAdsDismiss, reportAdsWorkbenchSurfaceShown } from './adsTracking';
 
 export type CinemaMediaItem = {
   src: string;
@@ -80,6 +80,7 @@ export function AdsCinemaLightbox({
     if (!state) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        reportAdsDismiss('modal', 'escape_key');
         onChange(null);
       } else if (event.key === 'ArrowLeft' && state.items.length > 1) {
         event.preventDefault();
@@ -121,7 +122,10 @@ export function AdsCinemaLightbox({
       role="dialog"
       aria-modal="true"
       aria-label={activeMedia.channel}
-      onClick={() => onChange(null)}
+      onClick={() => {
+        reportAdsDismiss('modal', 'backdrop');
+        onChange(null);
+      }}
     >
       <header className="om-ads-cinema-topbar" onClick={event => event.stopPropagation()}>
         <div className="om-ads-cinema-topbar-left">
@@ -181,7 +185,10 @@ export function AdsCinemaLightbox({
             type="button"
             className="om-ads-cinema-icon-btn om-ads-cinema-close"
             aria-label={t('Close')}
-            onClick={() => onChange(null)}
+            onClick={() => {
+              reportAdsDismiss('modal', 'close_button');
+              onChange(null);
+            }}
           >
             <RemixIcon name="close-line" size={18} />
           </Button>

@@ -3,8 +3,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { normalizeStudio } from '../../../tracking/v2/contract.ts';
+import { V2_AREAS, V2_ELEMENTS } from '../../../tracking/v2/enums.ts';
 import { I18nProvider } from '../i18n/I18n';
 import * as tracking from '../motion/tracking';
+import * as trackingV2 from '../motion/trackingV2';
 import {
   closeMonetizationGate,
   getMonetizationGateSnapshot,
@@ -114,13 +116,16 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
     });
   });
 
-  it('tracks copy_prompt, single-asset recreate, and showcase navigation in AdsTemplateRecreateDialog', async () => {
+  it('tracks copy_prompt, single-asset recreate, showcase navigation, and dismiss with 2.0 schema fields in AdsTemplateRecreateDialog', async () => {
     const spy = vi.spyOn(tracking, 'trackMotion').mockResolvedValue('queued');
+    const v2ViewSpy = vi.spyOn(trackingV2, 'trackV2ElementViewed').mockReturnValue('queued');
+    const v2ClickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
     const { loadReportingTransport } = await import('../motion/reporting');
     await loadReportingTransport();
 
     const onStep = vi.fn();
     const onCreateSingle = vi.fn();
+    const onClose = vi.fn();
     await act(async () => {
       root.render(
         <I18nProvider initialLocale="en">
@@ -129,7 +134,7 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
             currentIndex={0}
             totalCount={3}
             onStep={onStep}
-            onClose={vi.fn()}
+            onClose={onClose}
             onCreateSingle={onCreateSingle}
             onUpgradeToKit={vi.fn()}
           />
@@ -140,15 +145,41 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
     const copyBtn = document.querySelector<HTMLButtonElement>('.om-hub-lightbox-copy')!;
     const secondaryBtn = document.querySelector<HTMLButtonElement>('.om-ads-lightbox-secondary')!;
     const nextBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Next showcase"]')!;
+    const closeBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
 
     await act(async () => {
       copyBtn.click();
       nextBtn.click();
       secondaryBtn.click();
+      closeBtn.click();
     });
 
     expect(onStep).toHaveBeenCalledWith(1);
     expect(onCreateSingle).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(v2ViewSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'template_detail',
+        area: 'template_detail',
+        element: 'detail',
+        template_id: 'curated-ambre-perfume',
+      }),
+      expect.objectContaining({ studio: 'motion' }),
+    );
+    const v2ClickPayloads = v2ClickSpy.mock.calls.map(([payload]) => payload);
+    expect(v2ClickPayloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'copy_brief', template_id: 'curated-ambre-perfume' }),
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'detail_next', template_id: 'curated-ambre-perfume', position: 1 }),
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'recreate_template', template_id: 'curated-ambre-perfume', option_value: 'open_edit' }),
+        expect.objectContaining({ page: 'template_detail', area: 'template_detail', element: 'dismiss', template_id: 'curated-ambre-perfume', option_value: 'close_button' }),
+      ]),
+    );
+    for (const payload of v2ClickPayloads) {
+      expect(V2_AREAS).toContain(payload.area);
+      expect(V2_ELEMENTS).toContain(payload.element);
+      expect(payload).not.toHaveProperty('work_id');
+    }
     const clickCalls = spy.mock.calls.filter(([event]) => event === 'ui_click').map(([, payload]) => payload);
     expect(clickCalls).toEqual(
       expect.arrayContaining([

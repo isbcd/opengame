@@ -449,6 +449,10 @@ export const V2_ELEMENTS = [
   'cursor_deeplink',
   'card',
   'open_external',
+  'open_history',
+  'slide_select',
+  'detail_previous',
+  'detail_next',
 ] as const;
 export type V2Element = string;
 

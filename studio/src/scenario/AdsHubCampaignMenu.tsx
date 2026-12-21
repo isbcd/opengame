@@ -140,7 +140,7 @@ export function AdsHubCampaignMenu({
       aria-label={t('Recent campaign kits')}
       onOpenChange={open => {
         if (open) {
-          reportAdsClick('ads_hero', 'open_history', { position: sortedRuns.length });
+          reportAdsClick('ads_hero', 'open_history');
           refreshRuns();
         }
       }}
