@@ -448,11 +448,7 @@ export const V2_ELEMENTS = [
   'manage_api_tokens',
   'cursor_deeplink',
   'card',
-  'open_external',
-  'open_history',
-  'slide_select',
-  'detail_previous',
-  'detail_next',
+  'open_external', 'open_history', 'slide_select', 'detail_previous', 'detail_next',
 ] as const;
 export type V2Element = string;
 
