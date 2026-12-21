@@ -69,7 +69,6 @@ import {
   sweepStaleRenderTempDirs,
   type RenderHealthHeartbeatHandle,
 } from './render-export.ts';
-
 export interface WorkerRuntimeHandle {
   readonly role: 'media' | 'render';
   readonly workerId: string;
@@ -356,8 +355,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
               logger: logger.child({ queue: QUEUE_NAMES.mediaIngest, bullJobId: job.id, jobName: name }),
               workerId,
               allowDohFakeIpFallback: config.ALLOW_DOH_FAKEIP_FALLBACK,
-              libraryQuotaReservationTtlSec: config.LIBRARY_QUOTA_RESERVATION_TTL_SEC,
-              libraryQuotaHardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED,
+              libraryQuotaReservationTtlSec: config.LIBRARY_QUOTA_RESERVATION_TTL_SEC, libraryQuotaHardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED,
               isFinalAttempt: (job.attemptsMade + 1) >= (job.opts?.attempts ?? 1),
             },
             name,

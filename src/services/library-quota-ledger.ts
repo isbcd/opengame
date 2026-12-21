@@ -586,7 +586,7 @@ export async function refreshLibraryCopyReservation(
   const fallbackQuotaLimitBytes = quotaLimitBytes ?? quotaForPlan('free', DEFAULT_LIBRARY_QUOTA_SETTINGS, workspaceId);
   const lookup = await db.execute(sql`SELECT state, quota_limit_bytes FROM library_quota_reservations
     WHERE workspace_id = ${workspaceId} AND request_id = ${`project-upload:${sourceId}`} LIMIT 1`);
-  const row = (lookup as { rows?: Array<{ state: string; quota_limit_bytes: number | null }> }).rows?.[0];
+  const row = (lookup as unknown as { rows?: Array<{ state: string; quota_limit_bytes: number | null }> }).rows?.[0];
   if (!row) return true;
   const effectiveLimit = quotaLimitBytes ?? row.quota_limit_bytes ?? fallbackQuotaLimitBytes;
   const result = await db.execute(sql`
