@@ -100,6 +100,52 @@ export function modelDefaults(model: Model): Record<string, unknown> {
   return voice ? { voice, ...model.defaults } : { ...model.defaults };
 }
 
+/** Convert common MCP pixel sizes to the catalog's image profile shape. */
+export function normalizeImagePixelSize(model: Model, parameters: Record<string, unknown>): Record<string, unknown> {
+  if (model.modality !== 'image' || typeof parameters.size !== 'string') return parameters;
+  const match = /^\s*(\d+)\s*[x×]\s*(\d+)\s*$/i.exec(parameters.size);
+  if (!match || parameters.aspect_ratio !== undefined || parameters.resolution !== undefined) return parameters;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  const gcd = (a: number, b: number): number => b ? gcd(b, a % b) : a;
+  const divisor = gcd(width, height);
+  const ratio = `${width / divisor}:${height / divisor}`;
+  const profiles = model.nativeOptions?.profiles;
+  const generations = profiles && typeof profiles === 'object' && 'generations' in profiles
+    ? (profiles as { generations?: unknown }).generations : undefined;
+  const entries = generations && typeof generations === 'object' && 'profiles' in generations
+    ? (generations as { profiles?: unknown }).profiles : undefined;
+  const profile = Array.isArray(entries)
+    ? entries.find((entry): entry is { aspect_ratio?: unknown; resolution?: unknown } =>
+      Boolean(entry && typeof entry === 'object' && (entry as { aspect_ratio?: unknown }).aspect_ratio === ratio))
+    : undefined;
+  const resolution = typeof profile?.resolution === 'string' ? profile.resolution
+    : typeof model.defaults?.resolution === 'string' ? model.defaults.resolution : '1K';
+  return { ...parameters, aspect_ratio: ratio, resolution, size: undefined };
+}
+
+/** Complete a legacy half-pair from the live model defaults before wire validation. */
+export function completeImageOutputProfile(model: Model, parameters: Record<string, unknown>): Record<string, unknown> {
+  if (model.modality !== 'image' || parameters.output !== undefined) return parameters;
+  const hasRatio = typeof parameters.aspect_ratio === 'string' && parameters.aspect_ratio.trim().length > 0;
+  const hasResolution = typeof parameters.resolution === 'string' && parameters.resolution.trim().length > 0;
+  if (hasRatio === hasResolution) return parameters;
+  const profiles = model.nativeOptions?.profiles;
+  const generations = profiles && typeof profiles === 'object' && 'generations' in profiles
+    ? (profiles as { generations?: unknown }).generations : undefined;
+  const entries = generations && typeof generations === 'object' && 'profiles' in generations
+    ? (generations as { profiles?: unknown }).profiles : undefined;
+  const first = Array.isArray(entries) ? entries[0] as { aspect_ratio?: unknown; resolution?: unknown } : undefined;
+  const fallbackRatio = typeof first?.aspect_ratio === 'string' ? first.aspect_ratio : '1:1';
+  const fallbackResolution = typeof first?.resolution === 'string' ? first.resolution
+    : typeof model.defaults?.resolution === 'string' ? model.defaults.resolution : '1K';
+  return {
+    ...parameters,
+    aspect_ratio: hasRatio ? parameters.aspect_ratio : fallbackRatio,
+    resolution: hasResolution ? parameters.resolution : fallbackResolution,
+  };
+}
+
 function speechVoiceField(model: Model | undefined): GenerationOption | undefined {
   if (!model) return undefined;
   return (model.generationOptions ?? generationOptions(model, false))?.fields.find(field => field.key === 'voice');

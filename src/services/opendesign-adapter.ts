@@ -24,6 +24,8 @@ import {
 } from '../../shared/signup-grant.ts';
 import {
   generationOptions,
+  completeImageOutputProfile,
+  normalizeImagePixelSize,
   resolveGenerationParameters,
   validateGenerationOptions,
 } from '../../shared/generation-options.ts';
@@ -735,7 +737,11 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     const hasInputs = input.inputs.length > 0;
     let resolved: Record<string, unknown>;
     try {
-      resolved = resolveGenerationParameters(modelForValidation, input.parameters, input.inputs);
+      resolved = resolveGenerationParameters(
+        modelForValidation,
+        completeImageOutputProfile(modelForValidation, normalizeImagePixelSize(modelForValidation, input.parameters)),
+        input.inputs,
+      );
       validateGenerationOptions(modelForValidation, resolved, hasInputs);
     } catch (error) {
       if (error instanceof GatewayError) throw error;

@@ -111,7 +111,9 @@ import { getAmrImageReferenceCap } from '../../shared/amr-media-contract.ts';
 import type { Model } from '../../shared/gateway.ts';
 import {
   assertOpenDesignMediaRequestParameters,
+  completeImageOutputProfile,
   generationOptions,
+  normalizeImagePixelSize,
   resolveGenerationParameters,
   validateGenerationOptions,
 } from '../../shared/generation-options.ts';
@@ -1410,7 +1412,8 @@ function createCloudMediaJobsPort(deps: {
       if (isProfileDependentUnmatchedImage) {
         assertOpenDesignMediaRequestParameters(modelForValidation, parameters, prompt);
       } else {
-        const resolvedParams = resolveGenerationParameters(modelForValidation, parameters, resolvedRefs);
+        const normalizedParameters = completeImageOutputProfile(modelForValidation, normalizeImagePixelSize(modelForValidation, parameters));
+        const resolvedParams = resolveGenerationParameters(modelForValidation, normalizedParameters, resolvedRefs);
         validateGenerationOptions(modelForValidation, resolvedParams, hasInputRefs);
         assertOpenDesignMediaRequestParameters(modelForValidation, resolvedParams, prompt);
       }
