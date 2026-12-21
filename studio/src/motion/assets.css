@@ -1509,7 +1509,7 @@
   overflow-x: auto;
   gap: var(--motion-space-4);
 }
-[data-motion-studio] :is(.om-video-panel-modes, .om-picker-source-tabs) .om-nav-item {
+[data-motion-studio] :is(.om-video-panel-modes, .om-picker-source-tabs) .om-nav-item:not(.om-rail-arrow) {
   flex: none;
   min-height: 32px;
   padding: var(--motion-space-4) var(--motion-space-10);
@@ -3973,18 +3973,26 @@ video.om-step-output-art {
   align-items: center;
   flex: 1 1 0;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
-[data-media-tabs]:empty,
+.om-app-stage-body [data-media-tabs]:empty,
 .om-app-collapsed-bar:has([data-media-tabs]:not(:empty)) .om-app-collapsed-bar-left > :is(.om-app-brand, .om-app-collapsed-title, .om-app-collapsed-divider) {
   display: none;
 }
-[data-media-tabs] > :is(.om-studio-bar, .om-studio-bar-views) {
+[data-media-tabs] > .om-studio-bar,
+[data-media-tabs] .om-studio-bar-views {
   padding: 0;
   border: 0;
 }
 [data-media-tabs] > .om-studio-bar {
   min-width: 0;
   flex: 1;
+}
+
+/* Video modes leave the side panel on narrow screens. Reserve the header
+   above those modes instead of adding an inset inside the gallery. */
+.om-app-stage-body .om-creative-workspace:has(> .om-studio-bar[data-video-bar]:not([data-empty])) {
+  padding-block-start: var(--stage-inset, 0px);
+}
+.om-app-stage-body .om-creative-workspace:has(> .om-studio-bar[data-video-bar]:not([data-empty])) .om-assets-page[data-create-video-layout] .om-assets-library {
+  padding-block-start: 0;
 }

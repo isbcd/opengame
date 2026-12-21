@@ -1,3 +1,4 @@
+import { CategoryStrip } from './CategoryStrip';
 import { MediaTabsHost } from './MediaTabsHost';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -1317,7 +1318,9 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       ) : undefined;
       return <>
       {active && mediaGenerations && mediaHost && studioHeadingTabs ? createPortal(
-        <div className="om-studio-bar-views">{studioHeadingTabs}</div>, mediaHost,
+        <CategoryStrip label="Guide & assets" selection={guide ? 'guide' : communityView ? 'community' : 'library'} plainArrows>
+          <div className="om-studio-bar-views">{studioHeadingTabs}</div>
+        </CategoryStrip>, mediaHost,
       ) : studio ? <header className={panelViewTabs ? 'om-assets-heading om-studio-bar-views' : 'om-assets-heading'}>{studioHeadingTabs ?? <h2 className="om-subtitle">{t('Generations')}</h2>}{!mediaGenerations && <div className="om-asset-actions">{taskMenu}</div>}</header> : <header className="om-assets-heading"><div><h1 className="om-title">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1><p className="om-muted">{t('One library for every creation.')}</p></div><div className="om-asset-actions">{localGuestEntry && <Tooltip label={t('Trash')}><IconButton variant="ghost" aria-label={t('Trash')} icon={<RemixIcon name="delete-bin-line" size={16} />} onClick={() => setKind('trash')} /></Tooltip>}{taskMenu}<Button variant="ghost" className="om-button h-auto" disabled={uploading} onClick={() => { if (hostedGuest) { openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' }); return; } tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}><RemixIcon name="upload-2-line" size={16} />{t(uploading ? 'Uploading…' : 'Upload')}</Button><Button variant="ghost" className="om-button h-auto" data-primary onClick={create}><RemixIcon name="add-line" size={16} />{t('AI Create')}</Button></div></header>}
 
       {communityView && studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video') ? (
