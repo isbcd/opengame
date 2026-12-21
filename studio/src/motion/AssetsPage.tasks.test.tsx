@@ -257,3 +257,43 @@ it('clears live external failures on account or workspace change and ignores in-
     expect(container.querySelectorAll('[data-monetization-gate="balance"]')).toHaveLength(1);
   } finally { await act(async () => { setPrivateSwrIdentity(null); }); }
 });
+
+it('groups new external audio failures in Sound Studio even when no running job was observed', async () => {
+  const { sceneDestination } = await import('./creativeStudios');
+  const { studioScenes } = await import('../../../shared/studio-catalog');
+  const { WorkspaceChromeContext } = await import('./WorkspaceChromeContext');
+  const model = {
+    id: 'opendesign:music', provider: 'opendesign', modelId: 'music', label: 'Music',
+    modality: 'audio' as const, mode: 'text-to-audio' as const, source: 'live' as const,
+  };
+  const audio = (id: string, time: number, own = true) => ({
+    ...mcpVideo(id, time, own), prompt: id, modality: 'audio' as const, model,
+  });
+  const studio = {
+    destination: sceneDestination(studioScenes.find(scene => scene.id === 'music')!),
+    soundTab: 'music' as const, draftKey: 'sound/music', chooseModel: vi.fn(), remember: vi.fn(),
+    catalog: {
+      catalog: { models: [model], status: { routes: { audio: model.id }, providers: [{ id: 'opendesign', label: 'OpenDesign', available: true }] } },
+      failed: false, retry: vi.fn(),
+    },
+  };
+  const cards = () => container.querySelectorAll('.om-sound-failed-row [data-monetization-gate="balance"]');
+  jobs = [audio('historical', 1)];
+  await act(async () => root.render(
+    <WorkspaceChromeContext.Provider value={{ openModelSettings: vi.fn() } as never}>
+      <AssetsPage active studio={studio} />
+    </WorkspaceChromeContext.Provider>,
+  ));
+  await flush();
+  expect(cards()).toHaveLength(0);
+  jobs = [audio('other-user', 2, false), ...jobs];
+  await tick();
+  expect(cards()).toHaveLength(0);
+  jobs = [audio('second', 4), audio('first', 3), ...jobs];
+  await tick();
+  expect(cards()).toHaveLength(1);
+  expect(container.querySelector('.om-sound-failed-row')?.textContent).toContain('first');
+  jobs = [{ ...audio('recovered', 5), state: 'completed', errorCode: undefined, error: undefined }, ...jobs];
+  await tick();
+  expect(cards()).toHaveLength(0);
+});

@@ -1237,6 +1237,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         setDraft={setDraft}
         browser={browser}
         jobs={jobs}
+        observedJobIds={sessionJobIds}
         uploading={uploading}
         updatingAssets={updatingAssets}
         mobileView={mobileView}

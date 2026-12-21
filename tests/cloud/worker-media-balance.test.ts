@@ -64,6 +64,14 @@ it('warns once for an explicit balance refusal after persisting the failed job',
   assert.equal(failed[0]!.state, 'failed');
 });
 
+it('recognizes explicit gateway balance aliases without losing the upstream code', async () => {
+  for (const upstreamCode of ['insufficient_credits', 'credits_exhausted', 'balance_low', 'payment_required', 'Insufficient_Balance']) {
+    const { log } = await runFailure(new GatewayError('insufficient_balance', undefined, { ...refusal, upstreamCode }));
+    assert.equal(log.level, 'warn', upstreamCode);
+    assert.equal(log.upstreamErrorCode, upstreamCode.toLowerCase());
+  }
+});
+
 it('keeps unclear, retryable, operational and post-submit failures visible to error alerts', async () => {
   for (const options of [
     { ...refusal, upstreamCode: 'http_402' },

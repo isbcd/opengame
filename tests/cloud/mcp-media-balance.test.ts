@@ -6,7 +6,9 @@ import { McpToolDispatcher, type McpDomainPorts } from '../../src/mcp/tool-dispa
 import { CloudError } from '../../src/contracts/errors.ts';
 import { GatewayError } from '../../src/services/model-gateway.ts';
 import type { V2ToolCallFinishedProps } from '../../tracking/v2/contract.ts';
-import { makeConfig } from './mcp-pilot-turn.fixture.ts';
+import { InMemoryAuthStore, createPat } from '../../src/auth/index.ts';
+import { InMemoryMcpSessionStore, createMcpHttpRoutes } from '../../src/mcp/index.ts';
+import { callTool, makeConfig } from './mcp-pilot-turn.fixture.ts';
 
 const auth: AuthContext = {
   authMode: 'oidc', authMethod: 'oauth_bearer', entry: 'mcp', role: 'editor',
@@ -59,6 +61,50 @@ describe('External MCP generation balance refusal', () => {
       ['failure', 'insufficient_balance', 'user'],
       ['failure', 'insufficient_balance', 'user'],
     ]);
+  });
+
+  it('returns the stop signal through the HTTP MCP endpoint with a personal access token', async () => {
+    const config = makeConfig();
+    const store = new InMemoryAuthStore();
+    const { user, workspace } = store.seedWorkspace({ displayName: 'Media tester' });
+    const pat = await createPat(store, {
+      ...auth, userId: user.id, workspaceId: workspace.id, role: 'owner', entry: 'web', authMethod: 'session_cookie',
+    }, { name: 'Check media', scopes: ['mcp:tools', 'assets:read', 'media:generate'] });
+    const dispatcher = new McpToolDispatcher(config, { assets: {
+      async handleAssetsUse(actor, args) {
+        assert.equal(actor.authMethod, 'pat');
+        if (args.action === 'status') return { job: failed };
+        throw new GatewayError('insufficient_balance', undefined, { status: 402 });
+      },
+    } });
+    const app = createMcpHttpRoutes({
+      config, dispatcher, sessionStore: new InMemoryMcpSessionStore(), auth: { config, store },
+    });
+    for (const args of [status, generate]) {
+      const { result } = await callTool(app, pat.token, 'openmotion_assets_use', args, null);
+      assert.equal(result.isError, true);
+      assert.partialDeepStrictEqual(result.structuredContent, {
+        error: { code: 'insufficient_balance', retryable: false, stopBatch: true },
+      });
+    }
+  });
+
+  it('stops on confirmed remote failures while keeping uncertain or recoverable jobs unchanged', async () => {
+    const remote = { ...failed, remoteId: 'upstream-id', remoteTerminal: true };
+    const lookup = (job: object) => setup(async () => ({ job })).call;
+    for (const args of [status, generate]) {
+      const job = { ...remote, result: { error: { retryable: false, outcomeUnknown: false } } };
+      const result = await lookup(job)(args);
+      assert.equal(result.isError, true);
+      assert.partialDeepStrictEqual(result.structuredContent, { job, error: { stopBatch: true, retryable: false } });
+    }
+    for (const flags of [
+      { savePending: true }, { outcomeUnknown: true }, { retryable: true },
+      { result: { error: { retryable: true } } },
+      { remoteTerminal: false, result: { error: { outcomeUnknown: true } } },
+    ]) {
+      assert.equal((await lookup({ ...remote, ...flags })(status)).isError, undefined);
+    }
   });
 
   it('stops pre-enqueue refusals without reflecting upstream text', async () => {

@@ -2,7 +2,7 @@ import { isCloudError } from '../contracts/errors.ts';
 import type { Job } from 'bullmq';
 import { sanitizeV2UpstreamErrorCode } from '../../tracking/v2/contract.ts';
 import type { Logger } from '../infra/logger.ts';
-import { GatewayError } from '../services/model-gateway.ts';
+import { GatewayError, normalizeGatewayErrorCode } from '../services/model-gateway.ts';
 import { TerminalMediaImportError } from './media-import-failure.ts';
 
 export function generationFailureCode(error: unknown): string {
@@ -17,7 +17,7 @@ export function persistedBalanceRejection(error: unknown): GatewayError | undefi
   return error instanceof GatewayError
     && error.status === 402
     && error.code === 'insufficient_balance'
-    && error.upstreamCode === 'insufficient_balance'
+    && normalizeGatewayErrorCode(error.upstreamCode ?? '') === 'insufficient_balance'
     && !error.retryable
     && !error.outcomeUnknown
     ? new PersistedBalanceRejection(error)

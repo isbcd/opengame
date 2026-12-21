@@ -512,7 +512,7 @@ export class McpToolDispatcher {
       );
     };
     const isAssetsUseTool = name === 'openmotion_assets_use' || name === 'openmotion_assets';
-    const externalMediaCall = ctx.auth.authMethod === 'oauth_bearer' && ctx.auth.entry === 'mcp'
+    const externalMediaCall = ctx.auth.entry === 'mcp' && ctx.auth.authMethod !== 'pilot_turn'
       && isAssetsUseTool && (argsObj.action === 'generate' || argsObj.action === 'status');
     const stopMediaBatch = (result?: Record<string, unknown>, error?: unknown): McpToolCallResponse => {
       // A successful status lookup can still report a terminal funding refusal.

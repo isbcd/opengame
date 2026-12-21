@@ -5,9 +5,10 @@ import { GatewayError } from '../services/model-gateway.ts';
 
 export function isFailedBalanceJob(job: unknown): boolean {
   if (!isArgumentObject(job) || job.state !== 'failed' || job.errorCode !== 'insufficient_balance') return false;
-  if (job.remoteId || job.remoteTerminal || job.outcomeUnknown) return false;
+  // A remote ID also survives a confirmed terminal rejection during polling.
+  if (job.outcomeUnknown || job.savePending || job.retryable) return false;
   const error = isArgumentObject(job.result) ? job.result.error : undefined;
-  return !job.savePending && !job.retryable && !(isArgumentObject(error) && (error.outcomeUnknown || error.retryable));
+  return !(isArgumentObject(error) && (error.outcomeUnknown || error.retryable));
 }
 
 export function isBalanceRefusal(error: unknown): boolean {
