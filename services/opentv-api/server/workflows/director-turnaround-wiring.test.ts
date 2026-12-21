@@ -610,4 +610,72 @@ describe('Director + character turnaround end-to-end auto-wiring and workflow ex
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('does not cross-wire unrelated directors when extracting on a multi-director canvas without explicit text or sourceNodeId', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'opentv-multi-dir-default-'));
+    try {
+      const store = new ProjectStore(tmpDir);
+      const created = await store.createProject({ name: 'Multi Director Default Extract', aspectRatio: '9:16' });
+      const canvas = await store.getCanvas(created.project.id, created.canvas.id);
+      await store.updateCanvas(created.project.id, canvas.id, {
+        nodes: [
+          {
+            id: 'dir-a',
+            type: 'director',
+            position: { x: 400, y: 0 },
+            data: { label: 'Director A', nodeType: 'director', status: 'idle', prompt: '侦探林夜雨夜追凶' },
+          },
+          {
+            id: 'dir-b',
+            type: 'director',
+            position: { x: 400, y: 400 },
+            data: { label: 'Director B', nodeType: 'director', status: 'idle', prompt: '剑客陆沉御剑破云' },
+          },
+        ],
+        edges: [],
+      });
+
+      const providers: ProviderGatewayLike = {
+        async generateText() {
+          return {
+            text: JSON.stringify({
+              entities: [
+                { name: '林夜', kind: 'character', description: '侦探', visualPrompt: 'detective Lin Ye', voiceId: 'Fenrir' },
+                { name: '陆沉', kind: 'character', description: '剑客', visualPrompt: 'swordsman Lu Chen', voiceId: 'Puck' },
+              ],
+            }),
+            model: 'mock-text',
+          };
+        },
+        async generateImage() {
+          return { outputs: [{ buffer: TINY_PNG, mimeType: 'image/png' }], model: 'mock-image' };
+        },
+        async generateVideo() {
+          return { outputs: [{ buffer: TINY_MP4, mimeType: 'video/mp4' }], model: 'mock-video' };
+        },
+        async generateAudio() {
+          return { outputs: [{ buffer: Buffer.from('ID3'), mimeType: 'audio/mpeg' }], model: 'mock-audio' };
+        },
+      };
+
+      const extracted = await store.withUserDataScope(undefined, () =>
+        extractProjectEntities(store, providers, created.project.id, {
+          canvasId: canvas.id,
+          createCharacterNodes: true,
+          createMaterialPresets: false,
+        }),
+      );
+
+      assert.equal(extracted.createdNodes.length, 2, 'must still create character turnaround nodes');
+      assert.equal(
+        extracted.createdEdges.length,
+        0,
+        'must not self-match aggregated canvas prompts to cross-wire characters into every director',
+      );
+      const afterCanvas = await store.getCanvas(created.project.id, canvas.id);
+      assert.equal(afterCanvas.edges.length, 0);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -306,6 +306,47 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
       `expected unlinked_character_reference on kf-char-1, got ${JSON.stringify(kfCharIdUnlinkedReport.issues)}`,
     );
 
+    // 4d. Plain scene/reference images wired via ref_image into a reference-to-video node must NOT be treated as unlinked keyframes
+    const ref2vSceneReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'script-1', type: 'script', data: { label: 'Script', prompt: 'Lin Ye walks in neon alley' } },
+        { id: 'char-linye', type: 'image', data: { label: '角色三视图 · 林夜', role: 'character', aspectRatio: '16:9', prompt: 'Turnaround', model: 'nano-banana-3' } },
+        { id: 'scene-alley', type: 'image', data: { label: '霓虹雨巷参考', mode: 'text-to-image', aspectRatio: '9:16', prompt: 'Rainy neon alley backdrop', model: 'nano-banana-3' } },
+        { id: 'vid-ref2v', type: 'video', data: { label: 'Shot 1 Ref2V', mode: 'reference-to-video', aspectRatio: '9:16', durationSec: 5, prompt: 'Lin Ye walks down rainy alley', model: 'magi-2' } },
+        { id: 'ed-1', type: 'editor', data: { label: 'Final Cut', aspectRatio: '9:16' } },
+      ],
+      edges: [
+        { id: 'e-script-scene', source: 'script-1', target: 'scene-alley' },
+        { id: 'e-char-v', source: 'char-linye', target: 'vid-ref2v', targetHandle: 'ref_image' },
+        { id: 'e-scene-v', source: 'scene-alley', target: 'vid-ref2v', targetHandle: 'ref_image' },
+        { id: 'e-v-ed', source: 'vid-ref2v', target: 'ed-1' },
+      ],
+    });
+    assert.equal(ref2vSceneReport.passed, true, `ref2v scene ref must not trigger false unlinked_character_reference: ${JSON.stringify(ref2vSceneReport.issues)}`);
+    assert.equal(ref2vSceneReport.stats.errorCount, 0);
+
+    // 4e. Video in image-to-video mode with ONLY a ref_image edge (no first_frame) must fail audit
+    const refOnlyI2vReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'char-linye', type: 'image', data: { label: '角色三视图 · 林夜', role: 'character', aspectRatio: '16:9', prompt: 'Turnaround', model: 'nano-banana-3' } },
+        { id: 'vid-i2v-refonly', type: 'video', data: { label: 'Shot 1 I2V', mode: 'image-to-video', aspectRatio: '9:16', durationSec: 5, prompt: 'Push in', model: 'happywan-i2v' } },
+      ],
+      edges: [
+        { id: 'e-char-v', source: 'char-linye', target: 'vid-i2v-refonly', targetHandle: 'ref_image' },
+      ],
+    });
+    assert.equal(refOnlyI2vReport.passed, false);
+    assert.ok(
+      refOnlyI2vReport.issues.some(i => i.code === 'missing_reference_media' && i.nodeId === 'vid-i2v-refonly'),
+      `expected missing_reference_media on ref-only image-to-video node, got ${JSON.stringify(refOnlyI2vReport.issues)}`,
+    );
+    assert.ok(
+      refOnlyI2vReport.issues.some(i => i.code === 'frame_reference_conflict' && i.nodeId === 'vid-i2v-refonly'),
+      `expected frame_reference_conflict on ref-only image-to-video node, got ${JSON.stringify(refOnlyI2vReport.issues)}`,
+    );
+
     // 5. Built-in short drama & motion comic templates wire lead turnaround -> keyframe cleanly and pass canvas_audit
     for (const rel of [
       'packages/opentv-studio/templates/workflows/tpl-short-drama-9x16/template.json',

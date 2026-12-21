@@ -35,59 +35,91 @@ const CJK_RE = /[\u3400-\u9fff]/;
 
 const LABEL_ROLE_TOKEN_SRC =
   '(?:角色三视图|角色设定图?|角色参考图?|人物三视图|人物设定图?|人物参考图?|三视图|定妆照?|角色|人物|character\\s+turnaround(?:\\s+(?:reference\\s+)?sheet)?|turnaround(?:\\s+(?:reference\\s+)?sheet)?|character\\s+(?:sheet|ref|reference|cast|anchor)|casting\\s+sheet|character|cast)';
+const LABEL_VIEW_META_TOKEN_SRC =
+  '(?:正面|侧面|背面|正视图|侧视图|背视图|全视角|全身|半身|特写|近景|头像|立绘|线稿|上色|参考图?|图片|图像|v\\d+|front(?:\\s+view)?|side(?:\\s+(?:profile|view))?|back(?:\\s+view)?|3\\/4(?:\\s+(?:angle|view))?|full[- ]?body|half[- ]?body|close[- ]?up|portrait|headshot|sheet|reference(?:\\s+image)?|ref|image|img|photo|pic|picture|node)';
 const LABEL_PREFIX_RE = new RegExp(`^${LABEL_ROLE_TOKEN_SRC}\\s*(?:[·•:：|—–-]\\s*)*`, 'i');
 const LABEL_SUFFIX_RE = new RegExp(`(?:\\s*[·•:：|—–-]?\\s*)${LABEL_ROLE_TOKEN_SRC}$`, 'i');
 const LABEL_ONLY_ROLE_RE = new RegExp(`^${LABEL_ROLE_TOKEN_SRC}$`, 'i');
+const LABEL_META_ONLY_RE = new RegExp(
+  `^(?:${LABEL_ROLE_TOKEN_SRC}|${LABEL_VIEW_META_TOKEN_SRC}(?:\\s*#?\\d+)?)$`,
+  'i',
+);
 const LABEL_SEP_RE = /(?:\s*[·•:：|—–]\s*|\s+-\s+)/;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function stripRoleTokens(segment: string): string {
+  let current = segment.trim();
+  for (let i = 0; i < 3; i++) {
+    const next = current
+      .replace(LABEL_PREFIX_RE, '')
+      .replace(LABEL_SUFFIX_RE, '')
+      .trim();
+    if (!next || next === current) break;
+    current = next;
+  }
+  return current;
+}
+
 function splitNameAliases(raw: string): string[] {
   const trimmed = raw.trim();
-  if (!trimmed) return [];
-  const out = new Set<string>([trimmed]);
+  if (!trimmed || LABEL_META_ONLY_RE.test(trimmed)) return [];
+  const out = new Set<string>();
+  const addAlias = (candidate: string) => {
+    const clean = candidate.trim();
+    if (clean && !LABEL_META_ONLY_RE.test(clean)) {
+      out.add(clean);
+    }
+  };
   // Split parenthetical or slash-separated bilingual aliases, e.g. "林夜 (Lin Ye)" or "Lin Ye / 林夜".
   const strippedParens = trimmed.replace(/[（(][^）)]*[）)]/g, ' ').trim();
-  if (strippedParens && strippedParens !== trimmed) {
-    out.add(strippedParens);
-  }
+  let hadMetaParen = false;
   for (const match of trimmed.matchAll(/[（(]([^）)]+)[）)]/g)) {
     const inner = match[1]?.trim();
-    if (inner) out.add(inner);
+    if (!inner) continue;
+    if (LABEL_META_ONLY_RE.test(inner)) {
+      hadMetaParen = true;
+    } else {
+      addAlias(inner);
+    }
   }
-  for (const part of trimmed.split(/[/|｜]+/)) {
-    const piece = part.trim();
-    if (piece) out.add(piece);
+  if (!hadMetaParen) {
+    addAlias(trimmed);
+  }
+  if (strippedParens && strippedParens !== trimmed) {
+    addAlias(strippedParens);
+  }
+  if (/[/|｜]/.test(trimmed)) {
+    for (const part of trimmed.split(/[/|｜]+/)) {
+      addAlias(part);
+    }
   }
   return [...out];
 }
 
 function extractNameFromLabel(label: string): string | undefined {
   const trimmed = label.trim();
-  if (!trimmed || LABEL_ONLY_ROLE_RE.test(trimmed)) return undefined;
+  if (!trimmed || LABEL_META_ONLY_RE.test(trimmed)) return undefined;
 
   const sepParts = trimmed.split(LABEL_SEP_RE).filter(Boolean);
-  if (sepParts.length >= 2) {
-    const nonRoleParts = sepParts.filter((part) => !LABEL_ONLY_ROLE_RE.test(part));
-    if (nonRoleParts.length > 0 && nonRoleParts.length < sepParts.length) {
-      return nonRoleParts.join(' · ').trim() || undefined;
-    }
+  const cleanedParts: string[] = [];
+  for (const rawPart of sepParts) {
+    const part = rawPart.trim();
+    if (!part || LABEL_META_ONLY_RE.test(part)) continue;
+    const stripped = stripRoleTokens(part);
+    if (!stripped || LABEL_META_ONLY_RE.test(stripped)) continue;
+    cleanedParts.push(stripped);
   }
 
-  const strippedPrefix = trimmed.replace(LABEL_PREFIX_RE, '').trim();
-  if (strippedPrefix && strippedPrefix !== trimmed && !LABEL_ONLY_ROLE_RE.test(strippedPrefix)) {
-    return strippedPrefix;
-  }
-  const strippedSuffix = trimmed.replace(LABEL_SUFFIX_RE, '').trim();
-  if (strippedSuffix && strippedSuffix !== trimmed && !LABEL_ONLY_ROLE_RE.test(strippedSuffix)) {
-    return strippedSuffix;
+  if (cleanedParts.length > 0) {
+    return cleanedParts.join(' · ').trim() || undefined;
   }
 
-  if (sepParts.length >= 2) {
-    const tail = sepParts[sepParts.length - 1]?.trim();
-    if (tail && !LABEL_ONLY_ROLE_RE.test(tail)) return tail;
+  const fallback = stripRoleTokens(trimmed);
+  if (fallback && !LABEL_ONLY_ROLE_RE.test(fallback) && !LABEL_META_ONLY_RE.test(fallback)) {
+    return fallback;
   }
   return undefined;
 }
@@ -185,14 +217,21 @@ export function resolveTargetDirectorNodeIds(
   }
   if (directorNodes.length > 1 && sourceText?.trim()) {
     const needle = sourceText.trim();
-    const matched = directorNodes.filter((node) => {
-      const candidates = [node.data.prompt?.trim(), node.data.outputText?.trim()].filter(
+    const candidatesFor = (node: CanvasNode) =>
+      [node.data.prompt?.trim(), node.data.outputText?.trim()].filter(
         (v): v is string => Boolean(v && v.length >= 4),
       );
-      return candidates.some((c) => c === needle || needle.includes(c) || c.includes(needle));
-    });
-    if (matched.length > 0) {
-      return matched.map((n) => n.id);
+    const exactMatched = directorNodes.filter((node) =>
+      candidatesFor(node).some((c) => c === needle),
+    );
+    if (exactMatched.length === 1) {
+      return [exactMatched[0].id];
+    }
+    const matched = directorNodes.filter((node) =>
+      candidatesFor(node).some((c) => needle.includes(c) || c.includes(needle)),
+    );
+    if (matched.length === 1) {
+      return [matched[0].id];
     }
   }
   return [];

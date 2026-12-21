@@ -351,17 +351,43 @@ export function runTvCanvasAudit(
     }
   }
 
-  const feedsTimelineOrVideoFrame = (nodeId: string): boolean =>
-    (outgoingBySource.get(nodeId) ?? []).some(({ edge, targetNode }) => {
+  const isFrameAcceptingVideoMode = (videoMode: string): boolean =>
+    !videoMode
+    || videoMode === 'image-to-video'
+    || videoMode === 'i2v'
+    || videoMode === 'first-last-frame'
+    || videoMode === 'flf';
+
+  const isReferenceHandle = (handle: unknown): boolean => /ref|character|style/i.test(str(handle));
+
+  const isReferenceConsumerEdge = (edge: TvCanvasGraphEdge, targetNode: TvCanvasGraphNode): boolean => {
+    const targetType = nodeTypeOf(targetNode);
+    if (targetType === 'video') {
+      const targetMode = normalizedModeOf(targetNode);
+      return !isFrameAcceptingVideoMode(targetMode) || isReferenceHandle(edge.targetHandle);
+    }
+    if (targetType === 'image' && normalizedModeOf(targetNode) !== 'upscale') {
+      return true;
+    }
+    return false;
+  };
+
+  const feedsTimelineOrVideoFrame = (nodeId: string, visited = new Set<string>()): boolean => {
+    if (visited.has(nodeId)) return false;
+    visited.add(nodeId);
+    return (outgoingBySource.get(nodeId) ?? []).some(({ edge, targetNode }) => {
       const targetType = nodeTypeOf(targetNode);
       if (targetType === 'editor' || targetType === 'stitch') return true;
-      if (targetType !== 'video') return false;
-      const targetMode = normalizedModeOf(targetNode);
-      if (targetMode === 'reference-to-video' || targetMode === 'ref2v' || targetMode === 'r2v') {
-        return false;
+      if (targetType === 'video') {
+        const targetMode = normalizedModeOf(targetNode);
+        return isFrameAcceptingVideoMode(targetMode) && !isReferenceHandle(edge.targetHandle);
       }
-      return !/ref|character|style/i.test(str(edge.targetHandle));
+      if (targetType === 'image' && normalizedModeOf(targetNode) === 'upscale') {
+        return feedsTimelineOrVideoFrame(targetNode.id, visited);
+      }
+      return false;
     });
+  };
 
   // Collect director-bound shot keyframe IDs first so heuristic casting detection never misclassifies them.
   const directorShotImageIds = new Set<string>();
@@ -508,6 +534,17 @@ export function runTvCanvasAudit(
       'imageAssetId',
       'inputAssetIds',
     ]);
+    const hasUploadedFirstFrame = hasNonEmptyAssetRef(data, [
+      'firstFrameAssetId',
+      'sourceAssetId',
+      'imageAssetId',
+      'uploadedAssetIds',
+      'inputAssetIds',
+    ]);
+    const hasDirectFirstFrame =
+      hasFirstFrameEdge
+      || legacyFallbackVisuals.length > 0
+      || hasUploadedFirstFrame;
     const hasUploadedLastFrame = hasNonEmptyAssetRef(data, ['lastFrameAssetId', 'endFrameAssetId']);
     const hasUploadedVideo = hasNonEmptyAssetRef(data, ['sourceVideoAssetId', 'videoAssetId']);
     const hasUploadedAudio = hasNonEmptyAssetRef(data, ['sourceAudioAssetId', 'audioAssetId']);
@@ -560,13 +597,17 @@ export function runTvCanvasAudit(
     } else if (type === 'video') {
       videoShotCount += 1;
       if (mode === 'image-to-video' || mode === 'i2v') {
-        if (!hasRefImageInput) {
+        if (!hasDirectFirstFrame) {
           issues.push({
             code: 'missing_reference_media',
             severity: 'error',
             nodeId: node.id,
-            message: `Video node "${node.id}" (image-to-video) is missing a first-frame image input.`,
-            fixHint: `Connect an upstream keyframe image node or attach a first-frame uploaded asset to "${node.id}".`,
+            message: hasExtraRefEdge
+              ? `Video node "${node.id}" (image-to-video) only receives reference image edge(s) and is missing a direct first-frame image input.`
+              : `Video node "${node.id}" (image-to-video) is missing a first-frame image input.`,
+            fixHint: hasExtraRefEdge
+              ? `Connect a shot keyframe to "${node.id}" via targetHandle "first_frame" (and remove ref_image edges), or switch "${node.id}" mode to "reference-to-video".`
+              : `Connect an upstream keyframe image node or attach a first-frame uploaded asset to "${node.id}".`,
           });
         }
       } else if (mode === 'first-last-frame' || mode === 'flf') {
@@ -725,16 +766,20 @@ export function runTvCanvasAudit(
     if (
       type === 'video'
       && (mode === 'image-to-video' || mode === 'i2v' || mode === 'first-last-frame' || mode === 'flf')
-      && (hasFirstFrameEdge || hasLastFrameEdge || legacyEndFrameEdges.length > 0 || legacyFallbackVisuals.length > 0)
       && hasExtraRefEdge
       && modelHintForVideo?.supportsMultiRefWithFrames !== true
     ) {
+      const hasAnyFrameInput = hasDirectFirstFrame || hasLastFrameEdge || legacyEndFrameEdges.length > 0;
       issues.push({
         code: 'frame_reference_conflict',
         severity: 'error',
         nodeId: node.id,
-        message: `Video node "${node.id}" mixes first/last frame handles with extra reference image handles in "${mode}" mode.`,
-        fixHint: `Use reference-to-video mode for multi-reference inputs, or keep only first/last frame edges on "${node.id}".`,
+        message: hasAnyFrameInput
+          ? `Video node "${node.id}" mixes first/last frame handles with extra reference image handles in "${mode}" mode.`
+          : `Video node "${node.id}" uses reference image handle(s) in "${mode}" mode without a first-frame input.`,
+        fixHint: hasAnyFrameInput
+          ? `Use reference-to-video mode for multi-reference inputs, or keep only first/last frame edges on "${node.id}".`
+          : `Connect a shot keyframe via "first_frame" (and remove ref_image edges), or switch "${node.id}" mode to "reference-to-video".`,
       });
     }
 
@@ -806,17 +851,12 @@ export function runTvCanvasAudit(
       ) {
         return true;
       }
-      const outgoing = outgoingBySource.get(node.id) ?? [];
-      if (outgoing.some(({ targetNode }) => {
-        const targetType = nodeTypeOf(targetNode);
-        return (
-          targetType === 'video'
-          || targetType === 'editor'
-          || targetType === 'stitch'
-          || (targetType === 'image' && normalizedModeOf(targetNode) === 'upscale')
-        );
-      })) {
+      if (feedsTimelineOrVideoFrame(node.id)) {
         return true;
+      }
+      const outgoing = outgoingBySource.get(node.id) ?? [];
+      if (outgoing.length > 0 && outgoing.every(({ edge, targetNode }) => isReferenceConsumerEdge(edge, targetNode))) {
+        return false;
       }
       const incoming = incomingByTarget.get(node.id) ?? [];
       return incoming.some(({ sourceNode }) => ['director', 'script'].includes(nodeTypeOf(sourceNode)));

@@ -182,7 +182,8 @@ export async function extractProjectEntities(
       throw new CanvasRevisionConflictError(opts.expectedRevision, fresh.revision ?? '');
     }
   };
-  let sourceText = (opts.text ?? '').trim();
+  const explicitText = (opts.text ?? '').trim();
+  let sourceText = explicitText;
   if (!sourceText && canvas) {
     const parts: string[] = [];
     for (const node of canvas.nodes) {
@@ -217,7 +218,7 @@ export async function extractProjectEntities(
     opts.signal?.throwIfAborted();
     if (last === fingerprint(project.entities)) {
       const targetDirectors = canvas
-        ? resolveTargetDirectorNodeIds(canvas, opts.sourceNodeId, sourceText)
+        ? resolveTargetDirectorNodeIds(canvas, opts.sourceNodeId, explicitText || undefined)
         : [];
       const allDirectorIds = new Set(
         canvas ? canvas.nodes.filter((n) => n.type === 'director').map((n) => n.id) : [],
@@ -310,7 +311,7 @@ ${sourceText}
     const charImgBinding = await providers
       .resolveNodeModelBinding?.({ nodeType: 'image', mode: 'text-to-image', aspectRatio: '16:9' })
       .catch(() => undefined);
-    const targetDirectorIds = resolveTargetDirectorNodeIds(canvas, opts.sourceNodeId, sourceText);
+    const targetDirectorIds = resolveTargetDirectorNodeIds(canvas, opts.sourceNodeId, explicitText || undefined);
     const newNodes: CanvasNode[] = [];
     for (let i = 0; i < characters.length; i++) {
       const char = characters[i];
