@@ -33,7 +33,8 @@ import {
 import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } from '../utils/platformHost';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
-import { SidebarDownloadDesktopLink, TopBarBalanceUpgradePill, TopBarRouterLink, TopBarYearEndGiftButton } from './AppsCornerEntries';
+import { SidebarDownloadDesktopLink, TopBarRouterLink } from './AppsCornerEntries';
+import { PricingEntry } from './PricingEntry';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
@@ -2086,8 +2087,7 @@ export function AppCollapsedTopBar({
             {sidebarCollapsed && (
               <div className="om-app-header-links">
                 <TopBarRouterLink trackingPage={trackingPage} />
-                <TopBarYearEndGiftButton trackingPage={trackingPage} />
-                <TopBarBalanceUpgradePill trackingPage={trackingPage} openSubscription={() => openSettings('subscription')} />
+                <PricingEntry trackingPage={trackingPage} layout="header" />
               </div>
             )}
             {sidebarCollapsed && (
