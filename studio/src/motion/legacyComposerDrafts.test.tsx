@@ -84,7 +84,7 @@ it('preserves newer scoped drafts and edits made while verification was pending'
 it('retains the original on a failed write', () => {
   seed();
   const migrate = legacyComposerMigration(storage, scope)!;
-  vi.spyOn(storage, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+  vi.spyOn(storage, 'setItem').mockImplementationOnce(() => { throw new Error('quota'); });
   expect(migrate()).toBe(false);
   expect(storage.getItem(home)).toBe('unsent home');
 });
