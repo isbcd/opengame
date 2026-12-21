@@ -28,6 +28,24 @@ function attribute(tag: string, key: string) {
   }
 }
 
+function hasAttribute(tag: string, key: string): boolean {
+  const rest = tag.replace(/^<[^\s/>]+/, '').replace(/\/?>$/, '');
+  for (const m of rest.matchAll(/([^\s=/>]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/g)) {
+    if (m[1]!.toLowerCase() === key) return true;
+  }
+  return false;
+}
+
+function insertBeforeLastBodyClose(html: string, insertion: string): string {
+  let lastMatch: RegExpExecArray | null = null;
+  const re = /<\/body\s*>/gi;
+  for (let m; (m = re.exec(html)); ) lastMatch = m;
+  if (lastMatch && lastMatch.index !== undefined) {
+    return `${html.slice(0, lastMatch.index)}${insertion}${html.slice(lastMatch.index)}`;
+  }
+  return `${html}${insertion}`;
+}
+
 export async function inlineHtml(
   entry: string,
   files: ReadonlyMap<string, ManifestFileEntry>,
@@ -131,6 +149,7 @@ export async function inlineHtml(
   const tags = /<!--[\s\S]*?-->|(<([a-z][\w:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>)/gi;
   const html = (await read(entry)).toString('utf8');
   const scriptBodies: string[] = [];
+  const deferredScripts: string[] = [];
   let output = '';
   let start = 0;
   for (let match; (match = tags.exec(html)); ) {
@@ -153,7 +172,14 @@ export async function inlineHtml(
         scriptBodies.push(rawJs);
         const rewrittenJs = scriptType === 'module' ? rewriteModuleSpecifiers(rawJs, file.path) : rawJs;
         const js = rewrittenJs.replace(/<\/script/gi, s => '<\\/' + s.slice(2));
-        output += src.change(' data-inlined="' + src.value.replaceAll('"', '&quot;') + '"') + js + end[0];
+        const isDeferredClassic = scriptType !== 'module' && hasAttribute(tag, 'defer');
+        if (isDeferredClassic) {
+          deferredScripts.push(
+            src.change(' data-inlined="' + src.value.replaceAll('"', '&quot;') + '" data-od-deferred="1"') + js + end[0],
+          );
+        } else {
+          output += src.change(' data-inlined="' + src.value.replaceAll('"', '&quot;') + '"') + js + end[0];
+        }
       } else if (name === 'script' && !src && scriptType === 'importmap') {
         let stripped = false;
         try {
@@ -208,7 +234,12 @@ export async function inlineHtml(
     const uri = attr && await dataUri(entry, attr.value);
     output += attr && uri ? attr.change(' ' + key + '="' + uri + '"') : tag;
   }
-  const finalOutput = output + html.slice(start);
+  let finalOutput = output + html.slice(start);
+  if (deferredScripts.length > 0) {
+    // Inline <script> ignores the `defer` attribute per HTML5, so hoist inlined classic deferred
+    // scripts in document order to right before </body> so the DOM is parsed before they execute.
+    finalOutput = insertBeforeLastBodyClose(finalOutput, deferredScripts.join('\n'));
+  }
   let headInjections = '';
 
   // Bundle any project-local ES modules referenced via relative imports or author importmap.
@@ -322,12 +353,7 @@ export async function inlineHtml(
     }
   }
   if (looksLikeFixedDimensionDeck(resultHtml)) {
-    const bodyClose = resultHtml.match(/<\/body\s*>/i);
-    if (bodyClose && bodyClose.index !== undefined) {
-      resultHtml = resultHtml.slice(0, bodyClose.index) + EXPORT_FIXED_DECK_STAGE_FIT_SCRIPT + resultHtml.slice(bodyClose.index);
-    } else {
-      resultHtml += EXPORT_FIXED_DECK_STAGE_FIT_SCRIPT;
-    }
+    resultHtml = insertBeforeLastBodyClose(resultHtml, EXPORT_FIXED_DECK_STAGE_FIT_SCRIPT);
   }
   return resultHtml;
 }

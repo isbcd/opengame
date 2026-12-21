@@ -404,3 +404,27 @@ test('HTML export injects runtime asset map for project SVG/image paths assigned
   assert.ok(html.includes('"assets/portrait-b.svg":"data:image/svg+xml;base64,'));
   assert.ok(html.indexOf('data-od-inlined-asset-map="1"') < html.indexOf('data-inlined="./assets/app.js"'));
 });
+
+test('HTML export hoists inlined classic <script defer src> tags to before </body> in order (OPEND-8119)', async t => {
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: '<!doctype html><html><head><script src="./assets/early.js"></script><script defer src="./assets/data.js"></script><script defer src="./assets/app.js"></script><script type="module" defer src="./assets/mod.js"></script></head><body><div id="root"></div></body></html>',
+    },
+    { path: 'assets/early.js', data: 'window.__early = true;' },
+    { path: 'assets/data.js', data: 'const ITEMS = ["a"];' },
+    { path: 'assets/app.js', data: 'document.getElementById("root").textContent = ITEMS[0];' },
+    { path: 'assets/mod.js', data: 'export const ok = true;' },
+  ]);
+  const html = await (await f.get('format=html')).text();
+  const earlyIdx = html.indexOf('data-inlined="./assets/early.js"');
+  const rootIdx = html.indexOf('<div id="root"></div>');
+  const dataIdx = html.indexOf('data-inlined="./assets/data.js" data-od-deferred="1"');
+  const appIdx = html.indexOf('data-inlined="./assets/app.js" data-od-deferred="1"');
+  const bodyCloseIdx = html.lastIndexOf('</body>');
+  const modIdx = html.indexOf('data-inlined="./assets/mod.js"');
+  assert.ok(earlyIdx > 0 && earlyIdx < rootIdx, 'non-deferred script stays in <head>');
+  assert.ok(modIdx > 0 && modIdx < rootIdx, 'module script stays in place (already defers per HTML5)');
+  assert.ok(dataIdx > rootIdx, 'first deferred script hoisted after body content');
+  assert.ok(appIdx > dataIdx && appIdx < bodyCloseIdx, 'deferred scripts preserve document order before </body>');
+});

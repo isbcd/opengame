@@ -997,6 +997,55 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(rendered).toContain('<\\/script>');
   });
 
+  it('hoists inlined classic <script defer src> tags to before </body> in document order (OPEND-8119)', () => {
+    const html = [
+      '<!doctype html><html><head>',
+      '<script src="./assets/early.js"></script>',
+      '<script defer src="./assets/data.js"></script>',
+      '<script defer src="./assets/app.js"></script>',
+      '<script type="module" defer src="./assets/mod.js"></script>',
+      '</head><body><div id="root"></div></body></html>',
+    ].join('');
+    const paths = new Set(['index.html', 'assets/early.js', 'assets/data.js', 'assets/app.js', 'assets/mod.js']);
+    const scripts = projectScripts(html, 'index.html', paths);
+    expect(scripts.map(s => ({ path: s.path, defer: Boolean(s.defer) }))).toEqual([
+      { path: 'assets/early.js', defer: false },
+      { path: 'assets/data.js', defer: true },
+      { path: 'assets/app.js', defer: true },
+      { path: 'assets/mod.js', defer: true },
+    ]);
+    const rendered = renderPreviewMarkup(
+      html,
+      [],
+      {
+        urls: new Map(),
+        cssByUrl: new Map(),
+        jsByPath: new Map([
+          ['assets/early.js', 'window.__early = 1;'],
+          ['assets/data.js', 'const ITEMS = [1];'],
+          ['assets/app.js', 'document.getElementById("root").textContent = String(ITEMS[0]);'],
+          ['assets/mod.js', 'export const modOk = true;'],
+        ]),
+      },
+      chunk => chunk,
+      scripts,
+      paths,
+    );
+    const earlyIdx = rendered.indexOf('data-inlined="assets/early.js"');
+    const modIdx = rendered.indexOf('data-inlined="assets/mod.js"');
+    const rootIdx = rendered.indexOf('<div id="root"></div>');
+    const dataIdx = rendered.indexOf('data-inlined="assets/data.js" data-od-deferred="1"');
+    const appIdx = rendered.indexOf('data-inlined="assets/app.js" data-od-deferred="1"');
+    const bodyCloseIdx = rendered.lastIndexOf('</body>');
+    expect(earlyIdx).toBeGreaterThan(0);
+    expect(earlyIdx).toBeLessThan(rootIdx);
+    expect(modIdx).toBeGreaterThan(0);
+    expect(modIdx).toBeLessThan(rootIdx);
+    expect(dataIdx).toBeGreaterThan(rootIdx);
+    expect(appIdx).toBeGreaterThan(dataIdx);
+    expect(appIdx).toBeLessThan(bodyCloseIdx);
+  });
+
   it('uses sandbox="allow-scripts" (never combined with allow-same-origin) for default HTML preview and switches cleanly to static sandbox in Visual Edit', async () => {
     const projectId = 'proj_7990_csp';
     const workspaceId = 'ws_personal_7990';

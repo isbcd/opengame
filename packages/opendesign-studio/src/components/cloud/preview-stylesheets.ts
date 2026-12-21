@@ -545,6 +545,19 @@ export interface ProjectScriptRef {
   end: number;
   path: string;
   type?: string;
+  defer?: boolean;
+}
+
+function appendDeferredScripts(html: string, deferred: readonly string[]): string {
+  if (!deferred.length) return html;
+  const block = deferred.join('\n');
+  let lastMatch: RegExpExecArray | null = null;
+  const re = /<\/body\s*>/gi;
+  for (let m; (m = re.exec(html)); ) lastMatch = m;
+  if (lastMatch && lastMatch.index !== undefined) {
+    return `${html.slice(0, lastMatch.index)}${block}${html.slice(lastMatch.index)}`;
+  }
+  return `${html}${block}`;
 }
 
 export function projectScripts(markup: string, owner: string, paths: ReadonlySet<string>): ProjectScriptRef[] {
@@ -567,6 +580,7 @@ export function projectScripts(markup: string, owner: string, paths: ReadonlySet
       end: node.sourceCodeLocation.endOffset,
       path,
       type: attrs.get('type'),
+      ...(attrs.has('defer') ? { defer: true } : {}),
     });
   }
   return scripts.sort((a, b) => a.start - b.start);
@@ -580,19 +594,27 @@ export function inlineProjectScripts(
   if (!scripts.length) return markup;
   let result = '';
   let cursor = 0;
+  const deferredScripts: string[] = [];
   for (const script of scripts) {
     if (script.start < cursor) continue;
     result += markup.slice(cursor, script.start);
     cursor = script.end;
     const source = jsByPath?.get(script.path);
     if (source === undefined) continue;
+    const isModule = script.type?.trim().toLowerCase() === 'module';
     const typeAttr = script.type
       ? ` type="${script.type.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`
       : '';
     const safe = source.replace(/<\/script/gi, s => '<\\/' + s.slice(2));
-    result += `<script${typeAttr} data-inlined="${script.path.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">${safe}</script>`;
+    if (script.defer && !isModule) {
+      deferredScripts.push(
+        `<script${typeAttr} data-inlined="${script.path.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}" data-od-deferred="1">${safe}</script>`,
+      );
+    } else {
+      result += `<script${typeAttr} data-inlined="${script.path.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">${safe}</script>`;
+    }
   }
-  return result + markup.slice(cursor);
+  return appendDeferredScripts(result + markup.slice(cursor), deferredScripts);
 }
 
 interface Sheet {
@@ -680,6 +702,7 @@ export function renderPreviewMarkup(markup: string, sheets: Sheet[],
 
   let result = '';
   let cursor = 0;
+  const deferredScripts: string[] = [];
   for (const segment of segments) {
     if (segment.start < cursor) continue;
     result += rewrite(markup.slice(cursor, segment.start));
@@ -705,8 +728,14 @@ export function renderPreviewMarkup(markup: string, sheets: Sheet[],
         ? ` type="${script.type.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`
         : '';
       const safe = source.replace(/<\/script/gi, s => '<\\/' + s.slice(2));
-      result += `<script${typeAttr} data-inlined="${script.path.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">${safe}</script>`;
+      if (script.defer && !isModule) {
+        deferredScripts.push(
+          `<script${typeAttr} data-inlined="${script.path.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}" data-od-deferred="1">${safe}</script>`,
+        );
+      } else {
+        result += `<script${typeAttr} data-inlined="${script.path.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">${safe}</script>`;
+      }
     }
   }
-  return result + rewrite(markup.slice(cursor));
+  return appendDeferredScripts(result + rewrite(markup.slice(cursor)), deferredScripts);
 }
