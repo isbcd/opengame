@@ -61,3 +61,42 @@ it.each(['revoked', 'account changed', 'still a member', 'same owner', 'clean', 
     }
   },
 );
+
+it('rechecks the same personal scope when a second tab refreshes the account before verification finishes', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  auth.owner = 'cloud:author:team|1';
+  const first = Promise.withResolvers<Response>();
+  const fetchSession = vi.fn()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce(Response.json({
+      authenticated: true, user: { appUserId: 'author' }, activeWorkspaceId: 'home',
+      workspaces: [{ workspaceId: 'home', workspaceType: 'personal' }],
+    }));
+  vi.stubGlobal('fetch', fetchSession);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  function Shell({ open }: { open: boolean }) {
+    const recovery = useDesignDraftRecovery(auth.owner);
+    return <DraftRecoveryContext.Provider value={recovery.register}>
+      {open && <Editor dirty />}
+      {recovery.text}
+    </DraftRecoveryContext.Provider>;
+  }
+  try {
+    await act(async () => root.render(<Shell open />));
+    auth.owner = 'cloud:author:home|2';
+    await act(async () => root.render(<Shell open={false} />));
+    expect(host.textContent).toBe('');
+    auth.owner = 'cloud:author:home|3';
+    await act(async () => root.render(<Shell open={false} />));
+    expect(fetchSession).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toBe('local changes');
+    await act(async () => first.resolve(Response.json({ authenticated: false })));
+    expect(host.textContent).toBe('local changes');
+    auth.owner = 'cloud:other:home|4';
+    await act(async () => root.render(<Shell open={false} />));
+    expect(host.textContent).toBe('');
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
