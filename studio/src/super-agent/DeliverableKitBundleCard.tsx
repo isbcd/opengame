@@ -3,6 +3,9 @@ import { Button } from 'open-design-ui/button';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
+import { handleAdsMonetizationError } from '../scenario/adsMonetization';
+import { reportAdsClick } from '../scenario/adsTracking';
 import {
   ArtifactDeliverableCard,
   artifactDeliverableMeta,
@@ -71,6 +74,7 @@ function DeliverableKitBundleCard({
 }) {
   const { t } = useI18n();
   const [downloadingZip, setDownloadingZip] = useState(false);
+  const [downloadedZip, setDownloadedZip] = useState(false);
 
   const zipArtifact = useMemo(
     () => heroDeliverables.find(isZipBundleArtifact) ?? null,
@@ -107,21 +111,26 @@ function DeliverableKitBundleCard({
 
   const handleDownloadZip = useCallback(async () => {
     if (!zipArtifact?.downloadUrl || downloadingZip) return;
+    reportAdsClick('ads_workbench', 'download_package', { filterValue: 'kit-zip', position: totalAssets });
     setDownloadingZip(true);
     try {
       const fallback = zipArtifact.title.toLowerCase().endsWith('.zip')
         ? zipArtifact.title
         : `${safeFilenameSlug(kitTitle, zipArtifact.id)}.zip`;
       const filename = await triggerFetchDownload(zipArtifact.downloadUrl, fallback);
+      setDownloadedZip(true);
       onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
     } catch (error) {
-      onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
+      if (!handleAdsMonetizationError(error, { modality: 'all' })) {
+        onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
+      }
     } finally {
       setDownloadingZip(false);
     }
-  }, [downloadingZip, kitTitle, onNotify, t, zipArtifact]);
+  }, [downloadingZip, kitTitle, onNotify, t, totalAssets, zipArtifact]);
 
   const handleOpenEditor = useCallback((artifact: SuperAgentArtifact) => {
+    reportAdsClick('ads_workbench', 'open_editor', { filterValue: artifact.kind });
     if (!artifact.projectId) {
       onOpenArtifactId(artifact.id);
       return;
@@ -199,7 +208,10 @@ function DeliverableKitBundleCard({
                   variant="plain"
                   className="om-sa-kit-bundle-thumb"
                   aria-label={entry.artifact.title}
-                  onClick={() => onOpenArtifactId(entry.artifact.id)}
+                  onClick={() => {
+                    reportAdsClick('ads_workbench', 'open_asset', { filterValue: entry.artifact.kind, position: index });
+                    onOpenArtifactId(entry.artifact.id);
+                  }}
                 >
                   {entry.isVideo ? (
                     <video src={entry.url} muted playsInline preload="metadata" />
@@ -221,7 +233,7 @@ function DeliverableKitBundleCard({
         )}
 
         <div className="om-sa-kit-bundle-list" role="list">
-          {listedDeliverables.map(artifact => {
+          {listedDeliverables.map((artifact, index) => {
             const meta = artifactDeliverableMeta(artifact);
             const isActive = Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id);
             const isEditable =
@@ -240,7 +252,10 @@ function DeliverableKitBundleCard({
                   type="button"
                   variant="plain"
                   className="om-sa-kit-bundle-row-main"
-                  onClick={() => onOpenArtifactId(artifact.id)}
+                  onClick={() => {
+                    reportAdsClick('ads_workbench', 'open_asset', { filterValue: artifact.kind, position: index });
+                    onOpenArtifactId(artifact.id);
+                  }}
                 >
                   <span className="om-sa-kit-bundle-row-icon" aria-hidden="true">
                     <RemixIcon name={meta.icon} size={15} />
@@ -267,6 +282,7 @@ function DeliverableKitBundleCard({
             );
           })}
         </div>
+        {downloadedZip && <FirstExportUpsellBar studioId="ads" pageName="creative_studio" />}
       </section>
     </div>
   );

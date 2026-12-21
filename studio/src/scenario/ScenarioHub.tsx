@@ -2,16 +2,17 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { Button } from 'open-design-ui/button';
 import {
   findScenario,
-  scenarioConcisePrompt,
   type ScenarioCategory,
   type ScenarioId,
 } from '../../../shared/scenarios';
 import type { ScenarioRun } from '../../../shared/scenario-runs';
-import { assetMediaUrl } from '../../../shared/asset-library';
-import { buildSuperAgentHandoff, type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
-import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
+import { buildAdsHeroHandoffPayload } from './adsHeroHandoff';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { upgradePlan, useAccountSummary } from '../motion/AccountSettings';
+import { useCloudWebMode } from '../motion/entitlementModalBus';
+import { StudioFreeGateCard } from '../motion/monetization/StudioFreeGateCard';
+import { handleAdsMonetizationError, requestAdsGuestSignIn } from './adsMonetization';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
@@ -46,7 +47,7 @@ import {
   type AdsVerticalTrack,
 } from './AdsTemplateCollection';
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
-import { reportAdsClick, reportAdsHubPageView } from './adsTracking';
+import { reportAdsClick, reportAdsHubPageView, reportAdsReferenceUpload } from './adsTracking';
 import { curatedAdArtwork, type CuratedAdTemplate } from './curatedAdTemplates';
 import { scenarioClient } from './scenarioClient';
 import type { StudioSceneId } from './scenarioStudios';
@@ -104,6 +105,9 @@ export function ScenarioHub({
   const { t, locale } = useI18n();
   const toast = useToast();
   const chrome = useOptionalWorkspaceChrome();
+  const cloud = useCloudWebMode();
+  const { account } = useAccountSummary({ eager: false });
+  const accountNotIncluded = cloud && Boolean(upgradePlan(account));
   const accountEpoch = usePrivateCacheEpoch();
   const cloudGuest = useIsKnownCloudGuest();
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
@@ -215,6 +219,9 @@ export function ScenarioHub({
       );
       return;
     }
+    if (cloudGuest && requestAdsGuestSignIn({ hookId: 'studio_generate', modality: 'image', onSignedIn: () => uploadHeroPhotoFile(file) })) {
+      return;
+    }
     if (heroPhoto?.previewUrl.startsWith('blob:')) {
       URL.revokeObjectURL(heroPhoto.previewUrl);
     }
@@ -223,6 +230,7 @@ export function ScenarioHub({
     setHeroPhoto({ previewUrl, uploaded: null, uploading: true, name: displayName });
     try {
       const asset = await uploadLibraryAsset(file);
+      reportAdsReferenceUpload(1, 1);
       setHeroPhoto(prev =>
         prev && prev.previewUrl === previewUrl
           ? {
@@ -235,8 +243,12 @@ export function ScenarioHub({
             }
           : prev,
       );
-    } catch {
+    } catch (err) {
+      reportAdsReferenceUpload(1, 0);
       setHeroPhoto(prev => (prev && prev.previewUrl === previewUrl ? null : prev));
+      if (handleAdsMonetizationError(err, { modality: 'image', onRetry: () => uploadHeroPhotoFile(file) })) {
+        return;
+      }
       toast.showToast(t('Could not upload {name}', { name: displayName }), 'error', 'feedback');
     }
   };
@@ -312,8 +324,13 @@ export function ScenarioHub({
 
     reportAdsClick('ads_hero', 'try_prompt', {
       sceneId: targetId,
+      filterValue: activeHeroChannel.id,
       promptEdited: Boolean(trimmed || hasPhoto),
     });
+
+    if (cloudGuest && requestAdsGuestSignIn({ hookId: 'studio_generate', sceneId: targetId, onSignedIn: () => handleHeroStart(overrideBrief) })) {
+      return;
+    }
 
     if (chrome?.openInSuperAgent) {
       setHeroSubmitting(true);
@@ -355,6 +372,9 @@ export function ScenarioHub({
             });
             ensuredRun = created.run;
           } catch (err) {
+            if (handleAdsMonetizationError(err, { sceneId: targetId, modality: 'all', onRetry: () => handleHeroStart(overrideBrief) })) {
+              return;
+            }
             console.warn('[marketing-studio] scenarioClient.create failed; launching Super Agent without bound run', err);
             ensuredRun = null;
           }
@@ -403,106 +423,25 @@ export function ScenarioHub({
           }
         }
 
-        const extraAttachments: SuperAgentResourceAttachment[] = [];
-        if (heroPhoto?.uploaded) {
-          const ref = heroPhoto.uploaded.reference;
-          extraAttachments.push({
-            id: ref.assetId,
-            kind: 'asset',
-            title: heroPhoto.uploaded.name,
-            subtitle: t('Product reference'),
-            modality: 'image',
-            versionId: ref.versionId,
-            previewUrl: assetMediaUrl(ref.assetId, ref.versionId),
-          });
-        }
-
-        const styleRefTitle = heroStyleTemplate ? t(heroStyleTemplate.titleEn) : null;
-        const styleRefPrompt = heroStyleTemplate
-          ? (locale === 'zh-CN' ? (heroStyleTemplate.promptZh || heroStyleTemplate.promptEn) : (heroStyleTemplate.promptEn || heroStyleTemplate.promptZh))
-          : null;
-
-        const contextTags: SuperAgentContextTag[] = [
-          {
-            kind: 'mode',
-            label: t('Marketing Studio · {channel}', { channel: activeChannelTrigger }),
-            source: 'explicit',
-            tone: 'agent',
-          },
-          ...(styleRefTitle
-            ? [{
-                kind: 'param' as const,
-                label: t('Style · {title}', { title: styleRefTitle }),
-                source: 'explicit' as const,
-              }]
-            : activeHeroStyle.id !== 'auto'
-              ? [{
-                  kind: 'param' as const,
-                  label: activeStyleLabel,
-                  source: 'explicit' as const,
-                }]
-              : []),
-        ];
-
-        const baseWorkflowInstructions = scenarioDef
-          ? scenarioConcisePrompt(scenarioDef, ensuredRun, { customPrompt: visiblePrompt, locale })
-          : '';
-        const adsGuidanceLines = [
-          '[Marketing Studio Quick-Start Directives]',
-          `- Distribution channel pack: ${activeChannelLabel} (${activeChannelSub}; primary aspect: ${activeHeroChannel.aspect}).`,
-          styleRefTitle
-            ? `- Selected template visual direction: "${styleRefTitle}"${styleRefPrompt ? ` — ${styleRefPrompt}` : ''}. Match its art direction, lighting, typography hierarchy, and pacing while featuring the user's actual product.`
-            : activeHeroStyle.id === 'auto'
-              ? '- Visual style direction: Auto-match palette, lighting, and typography to the product category and brand tone.'
-              : `- Visual style direction: ${activeStyleLabel} — ${activeStyleSub}.`,
-          urlPart
-            ? `- Product URL guidance: Inspect ${urlPart} using available web/browser tools to ground the exact product name, appearance, selling points, price, and official product photos (import useful product photos into the asset library for visual consistency). If the site hits an anti-bot wall, login wall, or CAPTCHA, do not fabricate product details — stop concisely and ask the user for a product screenshot or photo.`
-            : null,
-          heroPhoto?.uploaded
-            ? `- Product reference locked: assetId="${heroPhoto.uploaded.reference.assetId}", versionId="${heroPhoto.uploaded.reference.versionId}" ("${heroPhoto.uploaded.name}"). Preserve exact product shape, color, packaging, and branding across every generated image and video.`
-            : null,
-          '- Execution: Proceed directly with the active pipeline steps (respecting any skipped steps) and write deliverables back to the workflow asset pool when a runId is bound. Do not ask redundant intake-form questions.',
-        ].filter(Boolean).join('\n');
-
-        const hiddenInstructions = [baseWorkflowInstructions, adsGuidanceLines]
-          .filter(Boolean)
-          .join('\n\n');
-
-        const basePayload: SuperAgentHandoffPayload = scenarioDef
-          ? buildSuperAgentHandoff(
-              {
-                kind: 'workflow',
-                id: scenarioDef.id,
-                title: t(scenarioDef.title),
-                subtitle: t(scenarioDef.subtitle),
-                category: scenarioDef.category,
-                ...(ensuredRun ? { runId: ensuredRun.id } : {}),
-                ...(extraAttachments.length > 0 ? { attachments: extraAttachments } : {}),
-              },
-              {
-                prompt: visiblePrompt,
-                hiddenInstructions,
-                contextTags,
-                locale,
-                autoSend: true,
-                newChat: true,
-              },
-            )
-          : {
-              prompt: visiblePrompt,
-              hiddenInstructions,
-              ...(extraAttachments.length > 0 ? { attachments: extraAttachments } : {}),
-              contextTags,
-              autoSend: true,
-              newChat: true,
-            };
-
-        const payload: SuperAgentHandoffPayload = {
-          ...basePayload,
-          title: chatTitle,
-          interactionTrack: 'direct',
-          requestId: `ads-hub-${requestToken}`,
-        };
+        const payload = buildAdsHeroHandoffPayload({
+          scenarioDef,
+          ensuredRun,
+          visiblePrompt,
+          chatTitle,
+          requestToken,
+          locale,
+          urlPart,
+          uploadedPhoto: heroPhoto?.uploaded ?? null,
+          heroStyleTemplate,
+          channelAspect: activeHeroChannel.aspect,
+          activeChannelLabel,
+          activeChannelTrigger,
+          activeChannelSub,
+          activeStyleId: activeHeroStyle.id,
+          activeStyleLabel,
+          activeStyleSub,
+          t,
+        });
 
         chrome.openInSuperAgent(payload);
         if (overrideBrief === undefined) {
@@ -733,7 +672,12 @@ export function ScenarioHub({
                           key={option.id}
                           className="om-sume-select-item"
                           data-selected={index === heroChannelIdx ? 'true' : undefined}
-                          onClick={() => setHeroChannelIdx(index)}
+                          onClick={() => {
+                            if (index !== heroChannelIdx) {
+                              reportAdsClick('ads_hero', 'filter_option', { filterValue: option.id, position: index });
+                            }
+                            setHeroChannelIdx(index);
+                          }}
                         >
                           <span className="om-sume-select-item-row">
                             <span className="om-sume-select-item-copy">
@@ -769,7 +713,12 @@ export function ScenarioHub({
                           key={option.id}
                           className="om-sume-select-item"
                           data-selected={index === heroStyleIdx ? 'true' : undefined}
-                          onClick={() => setHeroStyleIdx(index)}
+                          onClick={() => {
+                            if (index !== heroStyleIdx) {
+                              reportAdsClick('ads_hero', 'filter_option', { filterValue: `style-${option.id}`, position: index });
+                            }
+                            setHeroStyleIdx(index);
+                          }}
                         >
                           <span className="om-sume-select-item-row">
                             <span className="om-sume-select-item-copy">
@@ -790,7 +739,10 @@ export function ScenarioHub({
                       className="om-sume-tool-btn"
                       data-filled={heroPhoto ? 'true' : undefined}
                       aria-label={t('Product')}
-                      onClick={() => heroPhotoInputRef.current?.click()}
+                      onClick={() => {
+                        reportAdsClick('ads_hero', 'upload');
+                        heroPhotoInputRef.current?.click();
+                      }}
                     >
                       <RemixIcon name={heroPhoto ? 'image-line' : 'add-line'} size={14} aria-hidden="true" />
                       <span>{t('Product')}</span>
@@ -822,6 +774,16 @@ export function ScenarioHub({
                   </div>
                 </div>
               </div>
+              {accountNotIncluded && (
+                <StudioFreeGateCard
+                  pageName="creative_studio"
+                  studioId="ads"
+                  modality="all"
+                  testId="ads-studio-free-gate"
+                  iconSize={18}
+                  onManageSubscription={chrome?.openSubscriptionSettings ?? chrome?.openAccountSettings}
+                />
+              )}
             </div>
           </div>
         </header>

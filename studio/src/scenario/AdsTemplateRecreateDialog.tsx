@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import type { AssetReference } from '../../../shared/asset-library';
@@ -95,6 +95,14 @@ export function AdsTemplateRecreateDialog({
 
   const canCycle = Boolean(onStep && totalCount && totalCount > 1);
 
+  const stepShowcase = useCallback((delta: -1 | 1) => {
+    reportAdsClick('ads_recreate', delta < 0 ? 'detail_previous' : 'detail_next', {
+      templateId: template.id,
+      ...(typeof currentIndex === 'number' ? { position: currentIndex } : {}),
+    });
+    onStep?.(delta);
+  }, [currentIndex, onStep, template.id]);
+
   useEffect(() => {
     if (!canCycle) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -103,18 +111,22 @@ export function AdsTemplateRecreateDialog({
       if (isEditing) return;
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        onStep?.(-1);
+        stepShowcase(-1);
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
-        onStep?.(1);
+        stepShowcase(1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canCycle, onStep]);
+  }, [canCycle, stepShowcase]);
 
   const handleCopyPrompt = () => {
     if (!promptText.trim()) return;
+    reportAdsClick('ads_recreate', 'copy_prompt', {
+      templateId: template.id,
+      promptEdited: promptText !== defaultPrompt,
+    });
     void navigator.clipboard?.writeText(promptText).then(() => {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
@@ -172,7 +184,7 @@ export function AdsTemplateRecreateDialog({
             variant="plain"
             className="om-hub-lightbox-nav"
             aria-label={t('Previous showcase')}
-            onClick={() => onStep?.(-1)}
+            onClick={() => stepShowcase(-1)}
           >
             <RemixIcon name="arrow-left-s-line" size={22} />
           </Button>
@@ -223,7 +235,7 @@ export function AdsTemplateRecreateDialog({
                       variant="plain"
                       className="om-hub-lightbox-close"
                       aria-label={t('Previous showcase')}
-                      onClick={() => onStep?.(-1)}
+                      onClick={() => stepShowcase(-1)}
                     >
                       <RemixIcon name="arrow-left-s-line" size={18} />
                     </Button>
@@ -232,7 +244,7 @@ export function AdsTemplateRecreateDialog({
                       variant="plain"
                       className="om-hub-lightbox-close"
                       aria-label={t('Next showcase')}
-                      onClick={() => onStep?.(1)}
+                      onClick={() => stepShowcase(1)}
                     >
                       <RemixIcon name="arrow-right-s-line" size={18} />
                     </Button>
@@ -300,6 +312,9 @@ export function AdsTemplateRecreateDialog({
                   reportAdsClick('ads_recreate', 'open_studio', {
                     templateId: template.id,
                     sceneId: targetScenarioId,
+                    templateAction: 'recreate_submit',
+                    modality: isVideoTemplate ? 'video' : 'image',
+                    promptEdited: promptWasEdited,
                   });
                   if (draft) draft.current = null;
                   onUpgradeToKit(targetScenarioId, styleOnlyPayload);
@@ -313,6 +328,13 @@ export function AdsTemplateRecreateDialog({
                   variant="plain"
                   className="om-ads-lightbox-secondary"
                   onClick={() => {
+                    reportAdsClick('ads_recreate', 'start_use', {
+                      templateId: template.id,
+                      sceneId: targetScenarioId,
+                      templateAction: 'open_edit',
+                      modality: isVideoTemplate && template.createModality === 'video' ? 'video' : 'image',
+                      promptEdited: promptWasEdited,
+                    });
                     onCreateSingle({
                       ...styleOnlyPayload,
                       brand: template.brand,
@@ -334,7 +356,7 @@ export function AdsTemplateRecreateDialog({
             variant="plain"
             className="om-hub-lightbox-nav"
             aria-label={t('Next showcase')}
-            onClick={() => onStep?.(1)}
+            onClick={() => stepShowcase(1)}
           >
             <RemixIcon name="arrow-right-s-line" size={22} />
           </Button>

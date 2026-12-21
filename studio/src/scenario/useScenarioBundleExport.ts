@@ -4,6 +4,8 @@ import type { ScenarioBundleReceipt, ScenarioCommand, ScenarioRun } from '../../
 import type { ScenarioDefinition } from '../../../shared/scenarios';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
+import { handleAdsMonetizationError } from './adsMonetization';
+import { reportAdsClick } from './adsTracking';
 import { requestBundleDownloadLink, ScenarioApiError, verifyBundleDownloadLink } from './scenarioClient';
 import { isScenarioConflictError } from './steps/stepUtils';
 
@@ -61,6 +63,7 @@ export function useScenarioBundleExport({
       includeMotionSource?: boolean;
     }): Promise<ScenarioBundleReceipt | null> => {
       if (exportingBundle || !run) return null;
+      reportAdsClick('ads_workbench', 'download_package', { sceneId: scenario.id, filterValue: 'zip' });
       setExportingBundle(true);
       setExportState({
         status: 'packing',
@@ -140,7 +143,9 @@ export function useScenarioBundleExport({
           error: message,
         });
         if (!isScenarioConflictError(err)) {
-          toast.showToast(message, 'error', 'feedback');
+          if (!handleAdsMonetizationError(err, { sceneId: scenario.id, modality: 'all', onRetry: () => handleExportBundle(options) })) {
+            toast.showToast(message, 'error', 'feedback');
+          }
         }
         return null;
       } finally {

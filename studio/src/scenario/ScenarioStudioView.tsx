@@ -29,23 +29,11 @@ import { briefPresetsFor } from './steps/briefPresets';
 import { PoolItemPreviewDialog, PoolThumb } from './PoolItemPreview';
 import { SocialPlatformGlyph } from './steps/SocialPlatformGlyph';
 import { productBrief, readProducts, studioUsesProduct, type StudioProduct } from './productLibrary';
-import {
-  consumeAdsStudioSeed,
-  peekAdsStudioSeed,
-  readRunVisualSeed,
-  readSavedOutputsPanelPref,
-  saveRunVisualSeed,
-  writeSavedOutputsPanelPref,
-  type PersistedVisualSeed,
-} from './adsStudioSeed';
-import {
-  reportAdsClick,
-  reportAdsReferenceUpload,
-} from './adsTracking';
-
-import {
-  parsePastedStoreData,
-} from './scenarioClient';
+import { consumeAdsStudioSeed, peekAdsStudioSeed, readRunVisualSeed, readSavedOutputsPanelPref, saveRunVisualSeed, writeSavedOutputsPanelPref, type PersistedVisualSeed } from './adsStudioSeed';
+import { reportAdsClick, reportAdsReferenceUpload } from './adsTracking';
+import { handleAdsMonetizationError } from './adsMonetization';
+import { FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
+import { parsePastedStoreData } from './scenarioClient';
 import { restoredStudioStyle, needsProductDraft } from './studioBriefState';
 import { hasPendingVideoDeliverable, hasScenarioLaunchInput, resolvePendingUrlBeforeLaunch } from './scenarioLaunch';
 import { isAgentTaskActive, readAgentTask, useScenarioAgentTask, type AgentTask } from './useScenarioAgentTask';
@@ -922,8 +910,10 @@ export function ScenarioStudioView({
             stepId: null,
             source: 'upload',
           });
-        } catch {
-          toast.showToast(t('Could not upload {name}', { name: file.name }), 'error', 'feedback');
+        } catch (err) {
+          if (!handleAdsMonetizationError(err, { sceneId: scenario.id, modality: 'image' })) {
+            toast.showToast(t('Could not upload {name}', { name: file.name }), 'error', 'feedback');
+          }
         }
       }
       reportAdsReferenceUpload(files.length, items.length);
@@ -1542,6 +1532,7 @@ export function ScenarioStudioView({
                       </ul>
                     </div>
                   )}
+                  {exportState.status === 'ready' && <FirstExportUpsellBar studioId="ads" pageName="creative_studio" />}
                 </div>
               )}
 
@@ -2180,6 +2171,7 @@ export function ScenarioStudioView({
 
           {!hasRealOutputs && !showReferenceBoard && outputsPanelOpen && (
             <AdsEditorialBlueprint
+              scenarioId={scenario.id}
               outputFilterTab={outputFilterTab}
               onSelectFilterTab={setOutputFilterTab}
               productPreviewThumb={productPreviewThumb}
@@ -3104,6 +3096,7 @@ export function ScenarioStudioView({
 
       <AdsCinemaLightbox
         state={lightboxMedia}
+        scenarioId={scenario.id}
         productLabel={values.productName?.trim() || run?.title || t(studio.title)}
         onChange={setLightboxMedia}
         onOpenStudioScene={onOpenStudioScene}

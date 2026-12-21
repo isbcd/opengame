@@ -1339,7 +1339,7 @@ export function normalizeStudio(raw: string | null | undefined): V2Studio {
   const norm = raw.trim().toLowerCase();
   if ((V2_STUDIOS as readonly string[]).includes(norm)) return norm as V2Studio;
   if (norm === 'opengame' || norm === 'games') return 'game';
-  if (norm === 'openmotion' || norm === 'video') return 'motion';
+  if (norm === 'openmotion' || norm === 'video' || norm === 'ads' || norm === 'openads' || norm === 'marketing') return 'motion';
   if (norm === 'opendesign' || norm === 'open_design') return 'design';
   if (norm === 'agent' || norm === 'chat' || norm === 'super-agent' || norm === 'pilot') return 'super_agent';
   return 'none';

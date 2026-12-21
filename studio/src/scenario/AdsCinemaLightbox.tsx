@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Button } from 'open-design-ui/button';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import type { PoolItem } from '../../../shared/scenario-runs';
@@ -6,6 +6,7 @@ import type { ScenarioStepDefinition } from '../../../shared/scenarios';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { mediaEditorDestination, type StudioDestination } from '../motion/creativeStudios';
+import { reportAdsClick, reportAdsWorkbenchSurfaceShown } from './adsTracking';
 
 export type CinemaMediaItem = {
   src: string;
@@ -49,16 +50,31 @@ export function mapPoolGroupToLightboxEntries(
 
 export function AdsCinemaLightbox({
   state,
+  scenarioId,
   productLabel,
   onChange,
   onOpenStudioScene,
 }: {
   state: CinemaLightboxState | null;
+  scenarioId?: string;
   productLabel: string;
   onChange: (next: CinemaLightboxState | null) => void;
   onOpenStudioScene?: (target: StudioDestination, prompt: string) => void;
 }) {
   const { t } = useI18n();
+  const openedRef = useRef(false);
+
+  useEffect(() => {
+    if (!state) {
+      openedRef.current = false;
+      return;
+    }
+    if (!openedRef.current) {
+      openedRef.current = true;
+      const item = state.items[state.index];
+      reportAdsWorkbenchSurfaceShown('detail', item?.isVideo ? 'video' : 'image', scenarioId);
+    }
+  }, [state, scenarioId]);
 
   useEffect(() => {
     if (!state) return;
@@ -88,14 +104,16 @@ export function AdsCinemaLightbox({
   if (!activeMedia) return null;
   const total = state.items.length;
 
-  const goPrev = () => onChange({
-    ...state,
-    index: (state.index - 1 + total) % total,
-  });
-  const goNext = () => onChange({
-    ...state,
-    index: (state.index + 1) % total,
-  });
+  const goPrev = () => {
+    const nextIndex = (state.index - 1 + total) % total;
+    reportAdsClick('ads_workbench', 'detail_previous', { sceneId: scenarioId, position: nextIndex });
+    onChange({ ...state, index: nextIndex });
+  };
+  const goNext = () => {
+    const nextIndex = (state.index + 1) % total;
+    reportAdsClick('ads_workbench', 'detail_next', { sceneId: scenarioId, position: nextIndex });
+    onChange({ ...state, index: nextIndex });
+  };
 
   return (
     <div
@@ -123,6 +141,11 @@ export function AdsCinemaLightbox({
             className="om-ads-cinema-icon-btn"
             aria-label={t('Download')}
             title={t('Download')}
+            onClick={() => reportAdsClick('ads_workbench', 'download_asset', {
+              sceneId: scenarioId,
+              modality: activeMedia.isVideo ? 'video' : 'image',
+              position: state.index,
+            })}
           >
             <RemixIcon name="download-2-line" size={16} />
           </a>
@@ -132,6 +155,11 @@ export function AdsCinemaLightbox({
               type="button"
               className="om-ads-cinema-studio-cta"
               onClick={() => {
+                reportAdsClick('ads_workbench', 'open_in_studio', {
+                  sceneId: scenarioId,
+                  modality: activeMedia.isVideo ? 'video' : 'image',
+                  position: state.index,
+                });
                 const prompt = t('Refine {channel} ({size}) for {product}', {
                   channel: activeMedia.channel,
                   size: activeMedia.size,
@@ -231,7 +259,10 @@ export function AdsCinemaLightbox({
                 aria-label={`${item.channel} (${item.size})`}
                 aria-current={isCurrent ? 'true' : undefined}
                 title={`${item.channel} · ${item.size}`}
-                onClick={() => onChange({ ...state, index: idx })}
+                onClick={() => {
+                  reportAdsClick('ads_workbench', 'select_work', { sceneId: scenarioId, position: idx });
+                  onChange({ ...state, index: idx });
+                }}
               >
                 <img src={item.poster || item.src} alt="" draggable={false} />
                 {item.isVideo && (

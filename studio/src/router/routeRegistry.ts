@@ -601,6 +601,15 @@ export function resolveV2PageArrival(
           workType: 'motion',
         };
       }
+      if (rawId === 'ads') {
+        return {
+          arrivalKey: 'studio:ads',
+          page: 'studio',
+          scene: 'workflows',
+          studio: 'motion',
+          workType: 'motion',
+        };
+      }
       if (rawId === 'sound' || modality === 'audio') {
         return {
           arrivalKey: 'studio:sound',
