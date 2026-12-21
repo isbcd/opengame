@@ -1,5 +1,6 @@
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
-import { subscribePrivateStorageInvalidation, getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
+import { usePrivateAccountLeaveEpoch } from '../motion/useStudioDraftBoundary';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { Dialog } from '@base-ui/react/dialog';
 import { gameFetch } from '../gameHostBoundary/api';
 import { downloadGameFile } from './gameDownload';
@@ -784,9 +785,7 @@ export function SuperAgentWorkspace({
   const studio: DraftStudio | null = !active || chatId ? null
     : requestedMode === 'game' || requestedMode === 'motion' || requestedMode === 'design' ? requestedMode
     : requestedMode ? null : 'create';
-  // Account refreshes and guest-to-signed-in hydration keep live and parked studio drafts.
-  // Retire drafts only when leaving a verified account/workspace (sign-out or workspace switch).
-  const leaveEpoch = useSyncExternalStore(subscribePrivateStorageInvalidation, getPrivateAccountLeaveEpoch, () => 0);
+  const leaveEpoch = usePrivateAccountLeaveEpoch();
   const draftOwner = chatOwner === 'local' ? 'local' : `cloud:${leaveEpoch}`;
   const composerScopeRef = useRef({ chatId, homeVisit, blankResetSeq, studio, active, draftOwner, key: 0 });
   const prev = composerScopeRef.current;

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { safeLocalStorage } from '../utils/safeStorage';
 import { setPrivateSwrIdentity } from './swrCache';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -79,7 +80,7 @@ it('isolates a mounted home draft across private workspace owners', async () => 
   try {
     await act(async () => root.render(<I18nProvider initialLocale="en"><HomeComposer onClear={vi.fn()} /></I18nProvider>));
     type('Private request');
-    expect(localStorage.getItem('motion.home.draft.v1:a%3Ashared')).toBe('Private request');
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1:a%3Ashared')).toBe('Private request');
     await act(async () => { setPrivateSwrIdentity({ userId: 'b', workspaceId: 'shared' }); });
     expect(container.querySelector('textarea')!.value).toBe('');
     await submit();

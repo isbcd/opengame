@@ -1,4 +1,5 @@
 import { readPublicBase } from '../../../shared/public-base';
+import { dispatchPrivateAccountChanged, getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch } from './swrCache';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { postAmrSessionAction, resolveAmrSession } from '../api/amrSession';
 
@@ -115,7 +116,7 @@ export function subscribeOdSessionChanges(
     authChannel ??= new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
     authChannel.addEventListener('message', authListener);
   } catch {
-    // Keep the original channel operational if the second channel is unavailable.
+    // fail-open: keep the original channel and revalidate on visibility changes.
   }
   return () => {
     window.removeEventListener('pageshow', onRestore);
@@ -123,6 +124,22 @@ export function subscribeOdSessionChanges(
     target?.removeEventListener('message', listener);
     authChannel?.removeEventListener('message', authListener);
   };
+}
+
+export function watchHostedSession(retire: () => void, reread: () => void): () => void {
+  return subscribeOdSessionChanges(message => {
+    // Studio peers publish their verified scope through storage. Never purge another tab's new scope.
+    if (message.source === 'cloud' && getPrivateSwrIdentity() && isCurrentPrivateStorageEpoch(getPrivateStorageEpoch())) {
+      retire();
+    } else {
+      reread();
+    }
+    dispatchPrivateAccountChanged(false, true);
+  }, () => {
+    if (!getPrivateSwrIdentity()) return;
+    reread();
+    dispatchPrivateAccountChanged(false, true);
+  });
 }
 
 function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {

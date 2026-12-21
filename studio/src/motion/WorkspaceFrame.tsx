@@ -1,5 +1,4 @@
-import { getPrivateAccountLeaveEpoch, subscribePrivateStorageInvalidation } from './swrCache';
-import { useStudioDraftBoundary } from './useStudioDraftBoundary';
+import { usePrivateAccountLeaveEpoch, useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
@@ -30,7 +29,7 @@ import { hasStudioHome, mediaEditorDestination, scenesForStudio, studioDestinati
 import { findMediaShowcaseHubTarget } from './mediaHubTargets';
 import type { AssetDraft } from './AssetComposer';
 import type { SkillParameters } from './skillCatalog';
-import { Component, Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, useSyncExternalStore, type ReactNode } from 'react';
+import { Component, Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
 import { useInRouterContext, useLocation } from 'react-router';
 import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from './icons';
@@ -129,17 +128,8 @@ type WorkspaceFrameProps = {
 };
 
 export function WorkspaceFrame(props: WorkspaceFrameProps) {
-  // Retire uncontrolled editors and route-local drafts together before another account can use them.
-  const ownerEpoch = useSyncExternalStore(subscribePrivateStorageInvalidation, getPrivateAccountLeaveEpoch, () => 0);
-  const inRouter = useInRouterContext();
-  if (!inRouter) {
-    return (
-      <StudioRouterProvider>
-        <WorkspaceFrameInner key={ownerEpoch} {...props} />
-      </StudioRouterProvider>
-    );
-  }
-  return <WorkspaceFrameInner key={ownerEpoch} {...props} />;
+  const frame = <WorkspaceFrameInner key={usePrivateAccountLeaveEpoch()} {...props} />;
+  return useInRouterContext() ? frame : <StudioRouterProvider>{frame}</StudioRouterProvider>;
 }
 
 function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blocked = false, message = '', saveState = '', onLibraryClose, onNavigate, onInvalidProject }: WorkspaceFrameProps) {

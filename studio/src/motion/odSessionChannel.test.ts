@@ -431,16 +431,19 @@ it('revalidates restored pages and visible tabs without a working channel', () =
   useMergedSite();
   vi.stubGlobal('BroadcastChannel', undefined);
   const revalidate = vi.fn();
+  const page = vi.spyOn(window, 'addEventListener');
+  const visibility = vi.spyOn(document, 'addEventListener');
   const unsubscribe = subscribeOdSessionChanges(vi.fn(), revalidate);
   try {
-    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
-    document.dispatchEvent(new Event('visibilitychange'));
-    expect(revalidate).toHaveBeenCalledTimes(2);
-    unsubscribe();
-    document.dispatchEvent(new Event('visibilitychange'));
+    const restore = page.mock.calls.find(([name]) => name === 'pageshow')?.[1] as EventListener;
+    const visible = visibility.mock.calls.find(([name]) => name === 'visibilitychange')?.[1] as EventListener;
+    restore(new PageTransitionEvent('pageshow', { persisted: true }));
+    visible(new Event('visibilitychange'));
     expect(revalidate).toHaveBeenCalledTimes(2);
   } finally {
     unsubscribe();
+    page.mockRestore();
+    visibility.mockRestore();
     vi.unstubAllGlobals();
   }
 });

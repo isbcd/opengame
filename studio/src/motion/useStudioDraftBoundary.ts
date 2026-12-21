@@ -1,8 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AssetDraft } from './AssetComposer';
-import { getPrivateSwrIdentity } from './swrCache';
+import { getPrivateAccountLeaveEpoch, getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
 import { clearGuestStudioAutoSubmit, retireUnclaimedStudioIntent } from './authRecoveryStore';
 import { subscribeStudioDraftReset } from './studioDraftSession';
+
+/** Retire uncontrolled editors and route-local drafts together on verified account departure. */
+export function usePrivateAccountLeaveEpoch() {
+  return useSyncExternalStore(subscribePrivateStorageInvalidation, getPrivateAccountLeaveEpoch, () => 0);
+}
 
 /** A guest navigation into login must keep the one-shot intent until the account is known. */
 function leaveSignedInPage() {
