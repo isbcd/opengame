@@ -1080,9 +1080,29 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       element: 'share',
       option_value: 'invite_teammates',
     });
-    const base = (account?.consoleUrl || 'https://account.opendesign.ai').replace(/\/$/, '');
-    window.open(`${base}/workspace/members?action=invite`, '_blank', 'noopener,noreferrer');
-  }, [account?.consoleUrl]);
+    const rawBase = account?.consoleUrl?.trim();
+    const externalWsId = activeWorkspace?.externalWorkspaceId?.trim();
+    if (!rawBase) return;
+    try {
+      const url = new URL(rawBase);
+      if (url.protocol === 'https:' || url.protocol === 'http:') {
+        url.pathname = url.pathname.replace(/\/(?:settings|team)\/?$/, '').replace(/\/?$/, '/team');
+        url.search = externalWsId
+          ? new URLSearchParams({
+              workspaceId: externalWsId,
+              invite: 'auto',
+              workspaceScope: 'invite',
+            }).toString()
+          : '';
+        url.hash = '';
+        window.open(url.href, '_blank', 'noopener,noreferrer');
+        return;
+      }
+    } catch {
+      // Fall through to console base URL.
+    }
+    window.open(rawBase, '_blank', 'noopener,noreferrer');
+  }, [account?.consoleUrl, activeWorkspace?.externalWorkspaceId]);
   const myDesignProjects = useMyDesignProjects(!studio && active && designView);
   const myMotionProjects = useMyMotionProjects(!studio && active && motionView);
   const [renamingAsset, setRenamingAsset] = useState<LibraryAsset | null>(null);
@@ -1684,7 +1704,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           </span>
         </MenuItem>
       </Menu>}</div></header>}
-      {!studio && account?.state === 'signed-in' && !inviteBannerDismissed && (
+      {!studio && account?.state === 'signed-in' && !workspaceReadOnly && Boolean(account?.consoleUrl) && !inviteBannerDismissed && (
         <div className="om-asset-invite-pill" role="region" aria-label={isZh ? '邀请同事' : 'Invite teammates'}>
           <span className="om-asset-invite-pill-copy">
             <RemixIcon name="group-line" size={14} />
