@@ -2,6 +2,7 @@ import { hasUnseenJobOutput } from './unseenJobOutput';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { trackV2ElementClicked } from './trackingV2';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { destinationTarget, reportCreativePageView, reportHubClick } from './exploreTracking';
 import { communityDraftSource } from './seedanceTracking';
 import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -1080,20 +1081,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   );
   const workspaceReadOnly = activeWorkspace?.role === 'viewer';
   const INVITE_BANNER_DISMISSED_KEY = 'od:invite-colleague-banner-dismissed';
-  const [inviteBannerDismissed, setInviteBannerDismissed] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return window.localStorage.getItem(INVITE_BANNER_DISMISSED_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [inviteBannerDismissed, setInviteBannerDismissed] = useState(() => readStorage('local', INVITE_BANNER_DISMISSED_KEY) === '1');
   const dismissInviteBanner = useCallback(() => {
     setInviteBannerDismissed(true);
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(INVITE_BANNER_DISMISSED_KEY, '1');
-    } catch { /* ignore storage restrictions */ }
+    writeStorage('local', INVITE_BANNER_DISMISSED_KEY, '1');
   }, []);
   const openInviteTeammates = useCallback(() => {
     trackV2ElementClicked({

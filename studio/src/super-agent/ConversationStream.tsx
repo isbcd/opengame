@@ -239,24 +239,27 @@ export function resolveCreationModeEntry(
 ): { modeId: SuperAgentCreationModeId | null; optionsPatch?: Partial<ModeComposerOptions> } {
   if (mode === 'design') {
     if (designModule && isDesignScenario(designModule)) {
-      return { modeId: 'design', optionsPatch: designScenarioOptionsPatch(designModule) };
+      return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch(designModule), designSceneExplicit: true } };
     }
-    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };
+    if (designModule === 'image') {
+      return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image', designSceneExplicit: true } };
+    }
+    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image', designSceneExplicit: false } };
   }
   if (mode === 'website') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('prototype') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('prototype'), designSceneExplicit: true } };
   }
   if (mode === 'deck') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('deck') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('deck'), designSceneExplicit: true } };
   }
   if (mode === 'document') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('document') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('document'), designSceneExplicit: true } };
   }
   if ((mode as string) === 'poster') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('poster') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('poster'), designSceneExplicit: true } };
   }
   if (mode === 'image') {
-    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };
+    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image', designSceneExplicit: true } };
   }
   if (mode === 'motion') {
     return { modeId: 'motion', optionsPatch: { motionEngine: DEFAULT_MODE_COMPOSER_OPTIONS.motionEngine } };
@@ -1245,20 +1248,10 @@ export function ConversationStream({
   const initialStarterIndex = (isHomeComposer || starterStudio === 'motion' || starterStudio === 'design' || starterStudio === 'game') ? 0 : -1;
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
   const STARTER_HAND_SEEN_KEY = 'om:starter-hand-seen';
-  const [starterHandDismissed, setStarterHandDismissed] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return window.localStorage.getItem(STARTER_HAND_SEEN_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [starterHandDismissed, setStarterHandDismissed] = useState(() => readStorage('local', STARTER_HAND_SEEN_KEY) === '1');
   const dismissStarterHand = useCallback(() => {
     setStarterHandDismissed(true);
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(STARTER_HAND_SEEN_KEY, '1');
-    } catch { /* ignore storage restrictions */ }
+    writeStorage('local', STARTER_HAND_SEEN_KEY, '1');
   }, []);
   const lastRandomPromptRef = useRef<string | null>(null);
   const showRotatingPlaceholder = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId
