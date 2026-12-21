@@ -17,11 +17,16 @@ import type {
   ChannelSuperAgentRunner,
   ChannelUploadedAttachment,
 } from '../src/channels/types.ts';
-import { buildOdiSystemInstructions } from '../src/personal-agent/brain.ts';
+import {
+  buildOdiContextBlock,
+  buildOdiSystemInstructions,
+  runOdiBrainTurn,
+} from '../src/personal-agent/brain.ts';
 import { generateProactiveBriefs } from '../src/personal-agent/briefs.ts';
 import { createHttpLlmBrainPort, resolveEnvLlmConfig } from '../src/personal-agent/llm-client.ts';
 import { createLocalPersonalAgentStore } from '../src/personal-agent/local-store.ts';
 import { buildMemoryDigest } from '../src/personal-agent/memory-digest.ts';
+import { extractMemoriesFromMessage } from '../src/personal-agent/memory-extractor.ts';
 import { createPersonalAgentRoutes } from '../src/personal-agent/routes.ts';
 import { createPersonalAgentRuntime } from '../src/personal-agent/runtime.ts';
 import type { PersonalAgentSessionsPort } from '../src/personal-agent/types.ts';
@@ -345,5 +350,174 @@ test('Owner DM attachments upload and forward through Personal Agent into async 
     assert.match(buildMemoryDigest([], [], { name: 'Odi' }, { locale: 'zh-CN' }), /创作习惯/);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Auto-memory rejects single-turn "尽量..." modifiers, separates preference keys, and surfaces turn attachments once', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'pa-mem-att-'));
+  try {
+    assert.deepEqual(extractMemoriesFromMessage('做张春季咖啡海报，尽量留白多一点'), []);
+    assert.deepEqual(extractMemoriesFromMessage('把这个游戏改简单点，尽量别太难'), []);
+
+    const comm = extractMemoriesFromMessage('以后请用简洁的中文回复');
+    assert.equal(comm.length, 1);
+    assert.equal(comm[0]?.key, 'communication_preference');
+    assert.match(comm[0]!.content, /简洁的中文回复/);
+
+    const style = extractMemoriesFromMessage('我偏好极简北欧视觉风格');
+    assert.equal(style.length, 1);
+    assert.equal(style[0]?.key, 'style_preference');
+    assert.match(style[0]!.content, /极简北欧视觉风格/);
+
+    const store = createLocalPersonalAgentStore(dir);
+    const sessions: PersonalAgentSessionsPort = {
+      async listSessions() { return []; },
+      async inspectSession() { return null; },
+      async searchSessions() { return []; },
+      async createAndRunSession() {
+        return { chatId: 'chat-1', state: 'idle', assistantText: 'done', artifacts: [], approvals: [] };
+      },
+      async sendToSession( _owner, input) {
+        return { chatId: input.chatId, state: 'idle', assistantText: 'done', artifacts: [], approvals: [] };
+      },
+      async stopSession() {},
+      async answerApproval(_owner, chatId) {
+        return { chatId, state: 'idle', assistantText: 'ok', artifacts: [], approvals: [] };
+      },
+      async renameSession() { return true; },
+    };
+
+    const profile = await store.getProfile(OWNER);
+    const sampleAttachment: ChannelUploadedAttachment = {
+      id: 'upl-ref-1',
+      kind: 'uploaded-file',
+      title: 'ref-coffee.png',
+      mimeType: 'image/png',
+    };
+    const ctxBlock = buildOdiContextBlock({
+      source: { kind: 'channel', platform: 'discord', channelName: 'Design Bot' },
+      profile,
+      memories: [],
+      sessions: [],
+      schedules: [],
+      autoSavedMemories: [],
+      attachments: [sampleAttachment],
+    });
+    assert.match(ctxBlock, /Attached files on this turn \(1, auto-forwarded on sessions_dispatch\): ref-coffee\.png \(image\/png\)/);
+
+    const dispatchedAttachmentCounts: number[] = [];
+    let seenContextInBrain = '';
+    await runOdiBrainTurn({
+      brain: {
+        async runTurn(req) {
+          seenContextInBrain = req.contextBlock;
+          await req.executeTool('sessions_dispatch', { mode: 'new', prompt: 'Build poster A from reference' });
+          await req.executeTool('sessions_dispatch', { mode: 'new', prompt: 'Build poster B variant' });
+          return { text: 'Started both tasks.' };
+        },
+      },
+      metaCtx: { owner: OWNER, store, sessions, publicOrigin: 'https://studio.example.com' },
+      owner: OWNER,
+      profile,
+      messages: [],
+      userText: '根据参考图做两版',
+      source: { kind: 'channel', platform: 'discord' },
+      autoSavedMemories: [],
+      turnOptions: {
+        allowWebDeploy: true,
+        requireDeployApproval: false,
+        attachments: [sampleAttachment],
+      },
+      async dispatchWorkerTask(_owner, _params, _source, options) {
+        dispatchedAttachmentCounts.push(options.attachments?.length ?? 0);
+        return {
+          mode: 'started_in_background',
+          chatId: `chat-${dispatchedAttachmentCounts.length}`,
+          state: 'running',
+          title: 'Poster',
+          links: [],
+          artifacts: [],
+          actions: [],
+        };
+      },
+    });
+    assert.match(seenContextInBrain, /ref-coffee\.png/);
+    assert.deepEqual(dispatchedAttachmentCounts, [1, 0]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('HTTP LLM Brain keeps system + history prefix static across turns for Prompt Cache hits', async () => {
+  for (const protocol of ['openai', 'anthropic', 'google'] as const) {
+    const capturedBodies: any[] = [];
+    const fakeFetch: typeof fetch = async (url, init) => {
+      const urlStr = String(url);
+      capturedBodies.push(JSON.parse(String(init?.body ?? '{}')));
+      if (urlStr.includes(':generateContent')) {
+        return Response.json({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
+      }
+      if (urlStr.includes('/messages')) {
+        return Response.json({ content: [{ type: 'text', text: 'ok' }] });
+      }
+      return Response.json({ choices: [{ message: { content: 'ok' } }] });
+    };
+
+    const cfg = resolveEnvLlmConfig({
+      OPENMOTION_PERSONAL_AGENT_API_KEY: 'sk-test-cache-key-123456',
+      OPENMOTION_PERSONAL_AGENT_PROTOCOL: protocol,
+    });
+    assert.ok(cfg);
+    const port = createHttpLlmBrainPort(() => cfg, fakeFetch);
+
+    const staticInstructions = 'You are Odi. Follow rules strictly.';
+    const sharedHistory = [
+      { role: 'user' as const, text: '你好' },
+      { role: 'assistant' as const, text: '你好！有什么想创作的？' },
+    ];
+
+    await port.runTurn({
+      owner: OWNER,
+      instructions: staticInstructions,
+      contextBlock: 'Current time: 2026-12-21T05:00:00.111Z\nFocused session ID: none',
+      history: sharedHistory,
+      userText: '帮我想三个方向',
+      tools: [],
+      async executeTool() { return { ok: true, output: {} }; },
+    });
+
+    await port.runTurn({
+      owner: OWNER,
+      instructions: staticInstructions,
+      contextBlock: 'Current time: 2026-12-21T05:02:33.999Z\nFocused session ID: chat-99',
+      history: [
+        ...sharedHistory,
+        { role: 'user', text: '帮我想三个方向' },
+        { role: 'assistant', text: '这里是三个方向……' },
+      ],
+      userText: '选第二个方向',
+      tools: [],
+      async executeTool() { return { ok: true, output: {} }; },
+    });
+
+    assert.equal(capturedBodies.length, 2);
+    const [b1, b2] = capturedBodies;
+
+    if (protocol === 'openai') {
+      assert.equal(b1.messages[0].content, staticInstructions);
+      assert.equal(b2.messages[0].content, staticInstructions);
+      assert.deepEqual(b1.messages.slice(0, 3), b2.messages.slice(0, 3));
+      assert.match(b2.messages.at(-1).content, /<odi_context>[\s\S]*2026-12-21T05:02:33\.999Z[\s\S]*<\/odi_context>\n\n选第二个方向$/);
+    } else if (protocol === 'anthropic') {
+      assert.equal(b1.system, staticInstructions);
+      assert.equal(b2.system, staticInstructions);
+      assert.deepEqual(b1.messages.slice(0, 2), b2.messages.slice(0, 2));
+      assert.match(b2.messages.at(-1).content, /<odi_context>[\s\S]*chat-99[\s\S]*<\/odi_context>\n\n选第二个方向$/);
+    } else {
+      assert.equal(b1.systemInstruction.parts[0].text, staticInstructions);
+      assert.equal(b2.systemInstruction.parts[0].text, staticInstructions);
+      assert.deepEqual(b1.contents.slice(0, 2), b2.contents.slice(0, 2));
+      assert.match(b2.contents.at(-1).parts[0].text, /<odi_context>[\s\S]*chat-99[\s\S]*<\/odi_context>\n\n选第二个方向$/);
+    }
   }
 });

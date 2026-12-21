@@ -431,10 +431,11 @@ export function buildOdiContextBlock(params: {
   sessions: readonly ManagedSessionSummary[];
   schedules: readonly PersonalAgentScheduledTask[];
   autoSavedMemories: readonly ExtractedMemoryCandidate[];
+  attachments?: readonly ChannelUploadedAttachment[];
   archiveInfo?: OdiArchiveContextInfo;
   now?: Date;
 }): string {
-  const { source, profile, memories, sessions, schedules, autoSavedMemories, archiveInfo } = params;
+  const { source, profile, memories, sessions, schedules, autoSavedMemories, attachments, archiveInfo } = params;
   const nowIso = (params.now ?? new Date()).toISOString();
   const originLabel = source.kind === 'channel'
     ? `${source.platform || 'channel'}${source.channelName ? ` (${source.channelName})` : ''}${source.senderName ? ` · sender: ${source.senderName}` : ''}`
@@ -445,6 +446,10 @@ export function buildOdiContextBlock(params: {
     `Message origin: ${originLabel}`,
     `Focused session ID: ${profile.activeWorkerChatId ?? 'none'}`,
   ];
+  if (attachments && attachments.length > 0) {
+    const labels = attachments.slice(0, 6).map((a) => `${a.title || a.filePath || a.id} (${a.mimeType || a.kind})`);
+    lines.push(`Attached files on this turn (${attachments.length}, auto-forwarded on sessions_dispatch): ${labels.join(', ')}`);
+  }
 
   const userProfileMems = memories.filter((m) => m.scope === 'user_profile');
   const workingMems = memories.filter((m) => m.scope === 'working_memory');
@@ -665,6 +670,7 @@ export async function runOdiBrainTurn(params: {
     sessions,
     schedules,
     autoSavedMemories,
+    attachments: turnOptions.attachments,
     archiveInfo,
   });
   const history = buildOdiHistory(messages, liveProfile, currentUserMessageId);
@@ -676,6 +682,7 @@ export async function runOdiBrainTurn(params: {
   let activeWorkerChatId: string | null | undefined = liveProfile.activeWorkerChatId;
   let workerResult: ChannelSuperAgentTurnResult | undefined;
   let dispatchedBackground = false;
+  let pendingAttachments = turnOptions.attachments;
   let execCount = 0;
   const isZh = /[\u4e00-\u9fff]/.test(userText);
 
@@ -830,11 +837,13 @@ export async function runOdiBrainTurn(params: {
           const resolved = await resolveSessionTarget(metaCtx, target);
           if (resolved) chatId = resolved.chatId;
         }
+        const dispatchAttachments = pendingAttachments;
+        pendingAttachments = undefined;
         const dispatched = await dispatchWorkerTask(
           owner,
           { mode: chatId ? 'continue' : 'new', prompt, title, chatId },
           source,
-          turnOptions,
+          { ...turnOptions, attachments: dispatchAttachments },
         );
         activeWorkerChatId = dispatched.chatId;
         liveProfile = { ...liveProfile, activeWorkerChatId: dispatched.chatId };

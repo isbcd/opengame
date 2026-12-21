@@ -2078,8 +2078,9 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
               hasAttachments: Boolean(channelOpts?.attachments && channelOpts.attachments.length > 0),
               replyToWorker: Boolean(replyTarget?.source.workerChatId || replyTarget?.activeWorkerChatId),
             });
-        // Pure preference/context statements shouldn't accidentally spawn a background Agent task.
-        const intent: DetectedIntent = rawIntent.kind === 'run_task' && autoSaved.length > 0 && !looksLikeTaskRequest(text)
+        // Pure preference/context statements shouldn't accidentally spawn a background Agent task,
+        // unless the user is directly answering our 1-turn clarification question.
+        const intent: DetectedIntent = !recentAssistantAskedClarify && rawIntent.kind === 'run_task' && autoSaved.length > 0 && !looksLikeTaskRequest(text)
           ? { kind: 'casual_chat', text }
           : rawIntent;
 

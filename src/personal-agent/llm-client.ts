@@ -101,8 +101,10 @@ function safeParseArgs(raw: unknown): Record<string, unknown> {
   return {};
 }
 
-function buildSystemPrompt(instructions: string, contextBlock: string): string {
-  return `${instructions}\n\n<odi_context>\n${contextBlock}\n</odi_context>`;
+export function buildTurnUserContent(contextBlock: string, userText: string): string {
+  const trimmedContext = contextBlock.trim();
+  if (!trimmedContext) return userText;
+  return `<odi_context>\n${trimmedContext}\n</odi_context>\n\n${userText}`;
 }
 
 function buildCombinedSignal(parent?: AbortSignal): { signal: AbortSignal; cleanup: () => void } {
@@ -175,9 +177,9 @@ async function runOpenAiLoop(
     },
   }));
   const messages: Array<Record<string, unknown>> = [
-    { role: 'system', content: buildSystemPrompt(req.instructions, req.contextBlock) },
+    { role: 'system', content: req.instructions },
     ...req.history.map((h: PersonalAgentBrainHistoryTurn) => ({ role: h.role, content: h.text })),
-    { role: 'user', content: req.userText },
+    { role: 'user', content: buildTurnUserContent(req.contextBlock, req.userText) },
   ];
 
   const activeModel = req.preferredModel?.trim() || config.model;
@@ -236,7 +238,7 @@ async function runAnthropicLoop(
   }));
   const messages: Array<Record<string, unknown>> = [
     ...req.history.map((h: PersonalAgentBrainHistoryTurn) => ({ role: h.role, content: h.text })),
-    { role: 'user', content: req.userText },
+    { role: 'user', content: buildTurnUserContent(req.contextBlock, req.userText) },
   ];
 
   const activeModel = req.preferredModel?.trim() || config.model;
@@ -245,7 +247,7 @@ async function runAnthropicLoop(
     const payload: Record<string, unknown> = {
       model: activeModel,
       max_tokens: 1600,
-      system: buildSystemPrompt(req.instructions, req.contextBlock),
+      system: req.instructions,
       messages,
       ...(isFinalSynthesis ? {} : { tools }),
     };
@@ -297,14 +299,14 @@ async function runGoogleLoop(
       role: h.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: h.text }],
     })),
-    { role: 'user', parts: [{ text: req.userText }] },
+    { role: 'user', parts: [{ text: buildTurnUserContent(req.contextBlock, req.userText) }] },
   ];
 
   for (let step = 0; step <= MAX_TOOL_STEPS; step += 1) {
     const isFinalSynthesis = step === MAX_TOOL_STEPS;
     const payload: Record<string, unknown> = {
       systemInstruction: {
-        parts: [{ text: buildSystemPrompt(req.instructions, req.contextBlock) }],
+        parts: [{ text: req.instructions }],
       },
       contents,
       ...(isFinalSynthesis ? {} : { tools: [{ functionDeclarations }] }),
