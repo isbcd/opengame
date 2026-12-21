@@ -30,6 +30,7 @@ import { restoreWorkspaceSource, type WorkspaceSource } from '../utils/workspace
 import {
   LazyAssetsPage,
   LazyBrandKitPage,
+  LazyChannelSettings,
   LazyCinemaStudioPage,
   LazyCreativeWorkspace,
   LazyDesignProjectEditor,
@@ -52,6 +53,7 @@ import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
+import { DEFAULT_PERSONAL_AGENT_NAME } from '../../../shared/personal-agent';
 
 function RouteLoadingFallback() {
   return (
@@ -282,7 +284,7 @@ export function RouteViewport({
     ...(page.superAgent || (gameStudioEnabled && page.specialty?.id === 'game') ? (['agent'] as const) : []),
     ...(assetsOpen ? (['assets'] as const) : []),
   ]);
-  const superAgentActive = page.superAgent && !templatesPage && !settings;
+  const superAgentActive = page.superAgent && !templatesPage && !settings && !page.odi;
   const gameStudioActive = gameStudioEnabled && page.specialty?.id === 'game' && !skillsOpen && !settings && !templatesPage;
   const adsStudioActive = openAdsEnabled && page.specialty?.id === 'ads' && !skillsOpen && !settings && !templatesPage;
   // Retain the brief and the last template form without keeping the media-heavy hub mounted.
@@ -814,6 +816,20 @@ export function RouteViewport({
       )}
 
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
+
+      {page.odi && !templatesPage && !visibleSettings && (
+        <SettingsSurfaceBoundary key="odi">
+          <main className="om-channels-standalone-main" aria-label={DEFAULT_PERSONAL_AGENT_NAME}>
+            <LazyChannelSettings
+              view="personal-agent"
+              onNavigateView={(nextView) => {
+                if (nextView === 'channels') openSettings('channels');
+                else navigatePage({ odi: true, settings: null, assets: false, skills: false, templates: false, template: null });
+              }}
+            />
+          </main>
+        </SettingsSurfaceBoundary>
+      )}
 
       {visibleSettings === 'brand-kit' && brandKitEnabled ? (
         <SettingsSurfaceBoundary key="brand-kit">

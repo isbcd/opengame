@@ -1,0 +1,374 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiUrl } from '../../../shared/api-paths';
+import type { PersonalAgentStateSnapshot } from '../../../shared/personal-agent';
+import { I18nProvider } from '../i18n/I18n';
+import { PersonalAgentPanel } from './PersonalAgentPanel';
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+type RecordedFetchCall = {
+  url: string;
+  method: string;
+  rawBody: BodyInit | null | undefined;
+  body: Record<string, unknown> | undefined;
+};
+
+function makeSnapshot(): PersonalAgentStateSnapshot {
+  const now = '2026-04-01T10:00:00.000Z';
+  return {
+    profile: {
+      name: 'Odi',
+      persona: 'Proactive creative collaborator.',
+      activeWorkerChatId: 'chat_active_1',
+      proactivePushEnabled: true,
+      paused: false,
+      compactedDigest: null,
+      compactedThroughMessageId: null,
+      compactedMessageCount: 0,
+      compactionCount: 0,
+      lastCompactedAt: null,
+      updatedAt: now,
+    },
+    messages: [
+      {
+        id: 'msg_1',
+        role: 'assistant',
+        text: 'Welcome to Odi cloud workspace.',
+        source: { kind: 'web' },
+        proactive: false,
+        createdAt: now,
+      },
+    ],
+    memories: [
+      {
+        id: 'mem_1',
+        scope: 'user_profile',
+        key: 'style',
+        content: 'Prefer concise updates',
+        origin: 'auto',
+        updatedAt: now,
+      },
+    ],
+    memoryDigest: 'Prefer concise updates',
+    memoryLimits: {
+      userProfileMaxChars: 1200,
+      workingMemoryMaxChars: 2400,
+      userProfileUsedChars: 22,
+      workingMemoryUsedChars: 0,
+    },
+    sessions: [
+      {
+        chatId: 'chat_active_1',
+        title: 'Launch Campaign Poster',
+        state: 'running',
+        pendingApprovalCount: 1,
+        artifactCount: 0,
+        lastMessagePreview: 'Waiting for approval',
+        updatedAt: now,
+      },
+    ],
+    activities: [
+      {
+        id: 'act_1',
+        kind: 'session',
+        chatId: 'chat_active_1',
+        title: 'Launch Campaign Poster',
+        summary: 'Approve brand asset generation',
+        status: 'waiting',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    schedules: [],
+    briefs: [
+      {
+        id: 'brief_1',
+        kind: 'approval',
+        badge: 'Needs approval',
+        title: 'Approve Launch Campaign Poster',
+        body: 'Ready to run the next rendering pass.',
+        chatId: 'chat_active_1',
+        actionLabel: 'Open task',
+        actionKind: 'open',
+      },
+    ],
+    workspaceSummary: {
+      activeSessions: 1,
+      runningSessions: 1,
+      totalArtifacts: 0,
+      pendingApprovals: 1,
+      activeSchedules: 0,
+      unreadProactiveCount: 0,
+    },
+    contextStatus: {
+      totalMessages: 1,
+      archivedMessages: 0,
+      activeWindowMessages: 1,
+      uncompactedMessages: 1,
+      compactedThroughMessageId: null,
+      compactedMessageCount: 0,
+      compactionCount: 0,
+      lastCompactedAt: null,
+      hasMoreOlderMessages: false,
+      estimatedActiveTokens: 32,
+      latestCompaction: null,
+    },
+  };
+}
+
+function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  setter?.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.restoreAllMocks();
+});
+
+async function flushMicrotasks() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
+  it('renders cloud-only UI without LLM API key inputs or legacy channel copy, and forwards locale on chat and all mutating endpoints', async () => {
+    const calls: RecordedFetchCall[] = [];
+    const snapshot = makeSnapshot();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const body =
+          typeof init?.body === 'string' && init.body.length > 0
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : undefined;
+        calls.push({ url, method, rawBody: init?.body, body });
+
+        if (url.includes(apiUrl('personal-agent/turns')) && method === 'POST') {
+          return jsonResponse({
+            reply: {
+              id: 'msg_2',
+              role: 'assistant',
+              text: 'Received your cloud prompt.',
+              source: { kind: 'web' },
+              proactive: false,
+              createdAt: '2026-04-01T10:01:00.000Z',
+            },
+            state: snapshot,
+          });
+        }
+        return jsonResponse(snapshot);
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <PersonalAgentPanel channels={[]} />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // 1. Initial GET sends locale in query string and NO request body.
+    const initialGet = calls.find((c) => c.method === 'GET' && c.url.includes(apiUrl('personal-agent')));
+    expect(initialGet).toBeDefined();
+    expect(initialGet!.url).toContain('locale=zh-CN');
+    expect(initialGet!.rawBody).toBeUndefined();
+
+    // Cloud hygiene: no upstream LLM API key inputs, no WeChat/QQ/Telegram copy.
+    const fullText = container.textContent ?? '';
+    expect(fullText.toLowerCase()).not.toContain('wechat');
+    expect(fullText.toLowerCase()).not.toContain('telegram');
+    expect(fullText).not.toMatch(/\bQQ\b/i);
+    expect(container.querySelector('input[name*="apiKey" i], input[placeholder*="sk-" i]')).toBeNull();
+
+    // 2. Chat turn -> POST /motion-api/personal-agent/turns forwards locale.
+    const composer = container.querySelector<HTMLTextAreaElement>('.om-pa-composer textarea');
+    expect(composer).not.toBeNull();
+    await act(async () => {
+      setNativeValue(composer!, 'Draft a launch poster');
+    });
+    const sendBtn = container.querySelector<HTMLButtonElement>('button.om-pa-send-circle');
+    expect(sendBtn).not.toBeNull();
+    await act(async () => {
+      sendBtn!.click();
+    });
+    await flushMicrotasks();
+
+    const turnCall = calls.find((c) => c.method === 'POST' && c.url.includes('/personal-agent/turns'));
+    expect(turnCall).toBeDefined();
+    expect(turnCall!.body).toMatchObject({ text: 'Draft a launch poster', locale: 'zh-CN' });
+
+    // 3. Open right drawer -> Memory tab -> verify export auto-redaction notice + PUT memories forwards locale.
+    const memoryPill = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-composer-pill'))[1];
+    expect(memoryPill).toBeDefined();
+    await act(async () => {
+      memoryPill!.click();
+    });
+    await flushMicrotasks();
+
+    expect(container.querySelector('.om-pa-archive-redact-note')).not.toBeNull();
+
+    const addMemBtn = container.querySelector<HTMLButtonElement>('.om-pa-drawer-card .om-pa-drawer-subhead button');
+    expect(addMemBtn).not.toBeNull();
+    await act(async () => {
+      addMemBtn!.click();
+    });
+
+    const memInputs = container.querySelectorAll<HTMLInputElement>('.om-pa-memory-form input.om-pa-field-input');
+    expect(memInputs.length).toBe(2);
+    await act(async () => {
+      setNativeValue(memInputs[0]!, 'tone');
+      setNativeValue(memInputs[1]!, 'Concise Chinese');
+    });
+    const memForm = container.querySelector<HTMLFormElement>('.om-pa-memory-form');
+    await act(async () => {
+      memForm!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
+
+    const memCall = calls.find((c) => c.method === 'PUT' && c.url.includes('/personal-agent/memories'));
+    expect(memCall).toBeDefined();
+    expect(memCall!.body).toMatchObject({ key: 'tone', content: 'Concise Chinese', locale: 'zh-CN' });
+
+    // 4. Drawer -> Customize tab -> toggle Proactive updates -> PATCH profile forwards locale.
+    const drawerTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'));
+    const customizeTab = drawerTabs[3];
+    expect(customizeTab).toBeDefined();
+    await act(async () => {
+      customizeTab!.click();
+    });
+    await flushMicrotasks();
+
+    const pauseSwitch = container.querySelector<HTMLButtonElement>('.om-pa-setting-card [role="switch"]');
+    expect(pauseSwitch).not.toBeNull();
+    await act(async () => {
+      pauseSwitch!.click();
+    });
+    await flushMicrotasks();
+
+    const profileCall = calls.find((c) => c.method === 'PATCH' && c.url.includes('/personal-agent/profile'));
+    expect(profileCall).toBeDefined();
+    expect(profileCall!.body).toMatchObject({ paused: true, locale: 'zh-CN' });
+
+    // 5. Drawer -> Activity tab -> approve session action -> POST sessions/:chatId/action forwards locale.
+    const activityTab = drawerTabs[0];
+    await act(async () => {
+      activityTab!.click();
+    });
+    await flushMicrotasks();
+
+    const approveActionBtn = container.querySelector<HTMLButtonElement>(
+      '.om-pa-activity-urgent button[data-tone="primary"]',
+    );
+    expect(approveActionBtn).not.toBeNull();
+    await act(async () => {
+      approveActionBtn!.click();
+    });
+    await flushMicrotasks();
+
+    const sessionActionCall = calls.find(
+      (c) => c.method === 'POST' && c.url.includes('/personal-agent/sessions/chat_active_1/action'),
+    );
+    expect(sessionActionCall).toBeDefined();
+    expect(sessionActionCall!.body).toMatchObject({ action: 'approve', locale: 'zh-CN' });
+
+    // 6. Switch to Follow up (schedules) view via header menu -> verify cloud Phase 2 read-only notice & POST schedules forwards locale.
+    const moreViewsBtn =
+      container.querySelector<HTMLButtonElement>('header button[aria-haspopup="menu"]')
+      ?? Array.from(container.querySelectorAll<HTMLButtonElement>('header button')).at(-1);
+    expect(moreViewsBtn).not.toBeNull();
+    expect(moreViewsBtn).toBeDefined();
+    await act(async () => {
+      moreViewsBtn!.click();
+    });
+    await flushMicrotasks();
+
+    const menuItems = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    expect(menuItems.length).toBeGreaterThanOrEqual(4);
+    await act(async () => {
+      menuItems[2]!.click();
+    });
+    await flushMicrotasks();
+
+    // Cloud Phase 2 read-only automation notice is rendered.
+    expect(container.querySelector('.om-pa-cloud-notice')).not.toBeNull();
+
+    const newFollowupBtn = container.querySelector<HTMLButtonElement>('.om-pa-banner-cta');
+    expect(newFollowupBtn).not.toBeNull();
+    await act(async () => {
+      newFollowupBtn!.click();
+    });
+    const schedTitle = container.querySelector<HTMLInputElement>('.om-pa-sched-sheet input.om-pa-field-input');
+    const schedPrompt = container.querySelector<HTMLTextAreaElement>('.om-pa-sched-sheet textarea.om-pa-sched-textarea');
+    expect(schedTitle).not.toBeNull();
+    expect(schedPrompt).not.toBeNull();
+    await act(async () => {
+      setNativeValue(schedTitle!, 'Daily status check');
+      setNativeValue(schedPrompt!, 'Summarize active tasks');
+    });
+    const schedForm = container.querySelector<HTMLFormElement>('.om-pa-sched-sheet');
+    await act(async () => {
+      schedForm!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
+
+    const scheduleCall = calls.find((c) => c.method === 'POST' && c.url.includes('/personal-agent/schedules'));
+    expect(scheduleCall).toBeDefined();
+    expect(scheduleCall!.body).toMatchObject({ title: 'Daily status check', locale: 'zh-CN' });
+
+    // 7. Switch to Picked for you (briefs) view -> click Helpful -> POST briefs/:id/feedback forwards locale.
+    await act(async () => {
+      moreViewsBtn!.click();
+    });
+    await flushMicrotasks();
+    const briefsMenuItem = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'))[1];
+    await act(async () => {
+      briefsMenuItem!.click();
+    });
+    await flushMicrotasks();
+
+    const feedbackBtn = container.querySelector<HTMLButtonElement>('.om-pa-feedback-group button');
+    expect(feedbackBtn).not.toBeNull();
+    await act(async () => {
+      feedbackBtn!.click();
+    });
+    await flushMicrotasks();
+
+    const feedbackCall = calls.find(
+      (c) => c.method === 'POST' && c.url.includes('/personal-agent/briefs/brief_1/feedback'),
+    );
+    expect(feedbackCall).toBeDefined();
+    expect(feedbackCall!.body).toMatchObject({ feedback: 'up', locale: 'zh-CN' });
+  });
+});

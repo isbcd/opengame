@@ -37,6 +37,9 @@ import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
+import { DEFAULT_PERSONAL_AGENT_NAME } from '../../../shared/personal-agent';
+import { OdiMiniIcon } from './PersonalAgentAvatar';
+import { usePersonalAgentPresence } from './personal-agent/personalAgentPresence';
 import {
   mediaLabels,
   mediaNavDestination,
@@ -490,8 +493,10 @@ export type AppNavigationProps = {
   cinemaActive?: boolean;
   scenarioActive?: ScenarioId | 'hub' | null;
   settings: SettingsSection | null;
+  odiActive?: boolean;
   trackingPage: CreativePage;
   onNewTask: () => void;
+  onOpenOdi?: () => void;
   onOpenAgentStart?: (mode: SuperAgentRouteMode | null) => void;
   onSelectChat: (chatId: string) => void;
   onOpenPage: (page: 'explore' | 'inspiration' | 'mcp' | 'plugins' | 'agent', client?: McpClient) => void;
@@ -696,8 +701,10 @@ export function AppSidebar({
   cinemaActive,
   scenarioActive,
   settings,
+  odiActive = false,
   trackingPage,
   onNewTask, loginBonus,
+  onOpenOdi,
   onOpenAgentStart,
   onSelectChat,
   onOpenPage,
@@ -868,6 +875,55 @@ export function AppSidebar({
   const conversations = agentTasks?.conversations ?? [];
   const externalTasks = agentTasks?.externalTasks ?? [];
   const tasksLoading = agentTasks?.loading ?? false;
+  const odiPresence = usePersonalAgentPresence();
+  const odiName = odiPresence.loaded && odiPresence.name ? odiPresence.name : DEFAULT_PERSONAL_AGENT_NAME;
+  const odiPaused = odiPresence.paused;
+  const odiRunningCount = Math.max(
+    odiPresence.runningCount,
+    conversations.filter(item => item.state === 'running').length,
+  );
+  const odiWaitingCount = Math.max(
+    odiPresence.waitingCount,
+    conversations.filter(item => item.state === 'waiting').length,
+  );
+  const odiUnreadBriefCount = odiPresence.unreadBriefCount;
+  const odiConnectedChannels = odiPresence.connectedChannelCount;
+  const odiStatus: 'paused' | 'waiting' | 'running' | 'updates' | 'ready' = odiPaused
+    ? 'paused'
+    : odiWaitingCount > 0
+      ? 'waiting'
+      : odiRunningCount > 0
+        ? 'running'
+        : odiUnreadBriefCount > 0
+          ? 'updates'
+          : 'ready';
+  const odiMiniMood: 'idle' | 'working' | 'waiting' | 'paused' = odiStatus === 'paused'
+    ? 'paused'
+    : odiStatus === 'waiting'
+      ? 'waiting'
+      : odiStatus === 'running'
+        ? 'working'
+        : 'idle';
+  const odiTooltipLabel = odiStatus === 'paused'
+    ? `${odiName} · ${t('Paused')}`
+    : odiStatus === 'waiting'
+      ? `${odiName} · ${t('Needs approval')}`
+      : odiStatus === 'running'
+        ? `${odiName} · ${t('Running')}`
+        : odiStatus === 'updates'
+          ? `${odiName} · ${t('New updates')}`
+          : `${odiName} · ${t('Ready')}`;
+  const odiTooltipDescription = odiStatus === 'paused'
+    ? t('Proactive updates are paused. Click to open or resume.')
+    : odiStatus === 'waiting'
+      ? t('{count} task waiting for your confirmation.', { count: odiWaitingCount })
+      : odiStatus === 'running'
+        ? t('{count} background task running.', { count: odiRunningCount })
+        : odiStatus === 'updates'
+          ? t('{count} proactive update waiting for you.', { count: odiUnreadBriefCount })
+          : odiConnectedChannels > 0
+            ? t('Personal companion · {count} messaging app(s) connected.', { count: odiConnectedChannels })
+            : t('Your personal companion for tasks, memory, and messaging apps.');
   const activeExternalMirrorId = activeGameId && externalTasks.some(item => item.projectId === activeGameId)
     ? activeGameId
     : null;
@@ -1455,6 +1511,64 @@ export function AppSidebar({
             )}
           </div>
         )}
+
+        <Tooltip label={odiTooltipLabel} description={odiTooltipDescription} side="right">
+          <Button
+            variant="plain"
+            type="button"
+            className="om-app-sidebar-item om-app-sidebar-odi"
+            data-active={odiActive || undefined}
+            data-odi-status={odiStatus}
+            aria-current={odiActive ? 'page' : undefined}
+            onPointerEnter={() => {
+              scheduleCloseFlyout(70);
+              preloadWorkspacePage('channels');
+            }}
+            onFocus={() => preloadWorkspacePage('channels')}
+            onClick={() => {
+              trackV2ElementClicked({
+                page: routeCtx.page,
+                ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                area: 'workspace_rail',
+                element: 'nav_item',
+                nav_target: 'settings',
+                option_value: 'odi',
+              });
+              navigateAndClose(() => {
+                if (onOpenOdi) onOpenOdi();
+                else openSettings('channels');
+              });
+            }}
+          >
+            <span className="om-app-sidebar-item-icon om-app-sidebar-odi-icon" aria-hidden="true">
+              <OdiMiniIcon size={18} paused={odiPaused} mood={odiMiniMood} />
+            </span>
+            <span className="om-app-sidebar-item-label">{odiName}</span>
+            <span className="om-app-sidebar-odi-status" data-status={odiStatus} aria-hidden="true">
+              {odiStatus === 'paused' ? (
+                <span className="om-app-sidebar-odi-pause">
+                  <RemixIcon name="pause-fill" size={9} />
+                </span>
+              ) : odiStatus === 'waiting' ? (
+                <>
+                  <span className="om-app-sidebar-odi-dot" />
+                  <span className="om-app-sidebar-odi-count">{odiWaitingCount}</span>
+                </>
+              ) : odiStatus === 'running' ? (
+                <>
+                  <span className="om-app-sidebar-odi-dot" />
+                  {odiRunningCount > 1 && (
+                    <span className="om-app-sidebar-odi-count">{odiRunningCount}</span>
+                  )}
+                </>
+              ) : odiStatus === 'updates' ? (
+                <span className="om-app-sidebar-odi-count">{odiUnreadBriefCount}</span>
+              ) : (
+                <span className="om-app-sidebar-odi-dot" />
+              )}
+            </span>
+          </Button>
+        </Tooltip>
       </div>
 
       <div
