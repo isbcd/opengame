@@ -10,9 +10,14 @@ import {
   sanitizeText,
   shouldDropBrowserEvent,
   type SentryLikeEvent,
+  type SentryLikeEventHint,
 } from './sanitize.ts';
 
 const MAX_QUEUED_BOOT_OPERATIONS = 50;
+/** Per-session Sentry error cap tuned for Team-plan quota headroom without hiding real crashes. */
+export const DEFAULT_MAX_ERRORS_PER_SESSION = 15;
+/** Capture only unexpected 5xx server failures (excluding 4xx client states and 501 noise). */
+export const SENTRY_CAPTURED_HTTP_STATUS_CODES: Array<[number, number]> = [[500, 500], [502, 599]];
 // These API families can redirect to presigned storage. Trace headers attached
 // on the first hop travel to the bucket and turn a simple GET into a preflight.
 const storageRoutes = [
@@ -284,13 +289,25 @@ function initializeSdkInstance(
         const prevBeforeSendTransaction = initOptions.beforeSendTransaction;
         renderCrashClient = sdk.init({
           ...initOptions,
+          ...(config.errorSampleRate !== undefined ? { sampleRate: config.errorSampleRate } : {}),
           beforeSend(event, hint) {
-            // Discard duplicates before Lens charges its shared session quota.
+            // Drop common browser noise and duplicate bundle failures before Lens charges its session quota.
+            if (shouldDropBrowserEvent(
+              event as unknown as SentryLikeEvent,
+              hint as SentryLikeEventHint,
+              { previewOrigin: config.previewOrigin },
+            )) {
+              return null;
+            }
             if (!allowEvent(event)) return null;
             return initOptions.beforeSend ? initOptions.beforeSend(event, hint) : event;
           },
           beforeSendTransaction(event, hint) {
-            if (shouldDropBrowserEvent(event as unknown as SentryLikeEvent, { previewOrigin: config.previewOrigin })) {
+            if (shouldDropBrowserEvent(
+              event as unknown as SentryLikeEvent,
+              hint as SentryLikeEventHint,
+              { previewOrigin: config.previewOrigin },
+            )) {
               return null;
             }
             return typeof prevBeforeSendTransaction === 'function'
@@ -308,12 +325,14 @@ function initializeSdkInstance(
       sdk: wrappedSdk as unknown as LensSentrySdkLike,
       dsn: config.dsn,
       tracesSampleRate: config.tracesSampleRate,
+      maxErrorsPerSession: DEFAULT_MAX_ERRORS_PER_SESSION,
       tracePropagationTargets: resolveTracePropagationTargets(config),
       storageRedirectPaths: [PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN],
       previewOrigin: config.previewOrigin ?? null,
       replay: false,
       captureHttpErrors: {
         enabled: true,
+        statusCodes: SENTRY_CAPTURED_HTTP_STATUS_CODES,
         ...(previewExcludeUrls.length > 0 ? { excludeUrls: previewExcludeUrls } : {}),
       },
       captureResourceErrors: {
@@ -519,10 +538,16 @@ async function sendRenderCrash(event: SentryTypes.ErrorEvent): Promise<void> {
   try {
     const client = renderCrashClient;
     if (!client) return;
+    const options = client.getOptions();
+    // Apply the same error sampleRate as Sentry's _processEvent before charging Lens's quota.
+    const rawSampleRate = options.sampleRate ?? activeConfig?.errorSampleRate;
+    if (typeof rawSampleRate === 'number' && Number.isFinite(rawSampleRate)) {
+      if (rawSampleRate <= 0 || (rawSampleRate < 1 && Math.random() >= rawSampleRate)) return;
+    }
     // Sentry 11 runs beforeSend in captureEvent, upstream of sendEvent.
     // Apply Lens consent and quota once, then send only the prepared event
     // without scope attachments, session updates or consecutive deduplication.
-    const allowed = await client.getOptions().beforeSend?.(event, {});
+    const allowed = await options.beforeSend?.(event, {});
     if (allowed && client === renderCrashClient) client.sendEvent(event);
   } catch {
     // Reporting must never interrupt recovery or trigger another exception.
