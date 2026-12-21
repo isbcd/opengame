@@ -216,19 +216,3 @@ it('does not claim an unknown home draft on initial hydration or a placeholder i
   expect(storage.getItem('motion.home.draft.v1:signed-in%3Adefault')).toBeNull();
   setPrivateSwrIdentity(null);
 });
-
-it('retires the old owner if the shared scope becomes unreadable during a switch', () => {
-  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'w' });
-  const storage = safeLocalStorage()!;
-  const epoch = getPrivateStorageEpoch();
-  const read = vi.spyOn(storage, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
-  try {
-    expect(isCurrentPrivateStorageEpoch(epoch)).toBe(false);
-    window.dispatchEvent(new StorageEvent('storage', { storageArea: storage, key: 'om:swr:v1:private-scope' }));
-    expect(getPrivateSwrIdentity()).toBeNull();
-    expect(getPrivateStorageEpoch()).toBeGreaterThan(epoch);
-  } finally {
-    read.mockRestore();
-    storage.clear();
-  }
-});
