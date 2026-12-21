@@ -9,16 +9,23 @@ import { CloudError } from '../contracts/errors.ts';
 import { canReadGameDraft, type GameProjectReadPort, type GameProjectRecord } from './game-ports.ts';
 import { normalizeGameId } from './game-play-service.ts';
 import type { GameWebPublishService } from './game-web-publish.ts';
+import type { ExternalDesignProjectHandler } from './external-design-projects.ts';
 
 type Args = Record<string, unknown>;
-export type ExternalGameToolMeta = { readonly clientName?: string; readonly traceId?: string };
-export type ExternalGameProjectTool = (
+export type ExternalGameToolMeta = {
+  readonly clientName?: string;
+  readonly traceId?: string;
+  readonly expectedRevision?: string;
+};
+export type ExternalGameProjectTool = ((
   auth: AuthContext,
   name: ExternalGameToolName,
   args: Args,
   expectedPublication?: string,
   meta?: ExternalGameToolMeta,
-) => Promise<Args>;
+) => Promise<Args>) & {
+  verifyDesignPublishVersion?: (auth: AuthContext, projectId: string, versionId: string) => Promise<void>;
+};
 export type CreateOwnedGame = (
   owner: CloudDataOwner,
   title: string,
@@ -27,12 +34,13 @@ export type CreateOwnedGame = (
 ) => Promise<{ projectId: string; versionId: string }>;
 
 type Options = {
-  projects: GameProjectReadPort;
-  createOwnedGame: CreateOwnedGame;
-  refreshGameDelivery(owner: CloudDataOwner, gameId: string, trackingActor?: CloudTrackingBridgeActor): Promise<void>;
-  shelf: Pick<ShelfClient, 'list' | 'read' | 'stat' | 'getRevision' | 'commit'>;
+  projects?: GameProjectReadPort;
+  createOwnedGame?: CreateOwnedGame;
+  refreshGameDelivery?: (owner: CloudDataOwner, gameId: string, trackingActor?: CloudTrackingBridgeActor) => Promise<void>;
+  shelf?: Pick<ShelfClient, 'list' | 'read' | 'stat' | 'getRevision' | 'commit'>;
   appOrigin: string;
-  publication: Pick<GameWebPublishService, 'status' | 'change'>;
+  publication?: Pick<GameWebPublishService, 'status' | 'change'>;
+  design?: ExternalDesignProjectHandler;
 };
 
 const maxTextBytes = 8 * 1024 * 1024;
@@ -87,7 +95,7 @@ function projectSummary(project: GameProjectRecord) {
   return { projectId: project.id, title: project.title, status: project.status, updatedAt: project.updatedAt };
 }
 
-async function readSourceFile(shelf: Options['shelf'], shelfProjectId: string, args: Args) {
+async function readSourceFile(shelf: NonNullable<Options['shelf']>, shelfProjectId: string, args: Args) {
   const path = textPath(args.path);
   const versionId = args.versionId === undefined ? (await shelf.getRevision({ projectId: shelfProjectId })).revision : version(args.versionId);
   const selected = { projectId: shelfProjectId, path, revision: versionId };
@@ -146,7 +154,7 @@ export function requireExternalGameAccess(auth: AuthContext, name: ExternalGameT
   if (write && !canWriteExternalGame(auth)) throw new CloudError('FORBIDDEN', 'This workspace is read-only.', { applied: false });
 }
 
-async function shareGame(publication: Options['publication'], auth: AuthContext, projectId: string, args: Args, expectedPublication?: string) {
+async function shareGame(publication: NonNullable<Options['publication']>, auth: AuthContext, projectId: string, args: Args, expectedPublication?: string) {
   const { action, target, versionId } = args;
   if (target !== 'share' || (action !== 'status' && action !== 'publish' && action !== 'stop' && action !== 'resume')) {
     throw new CloudError('INVALID_ARGUMENT', 'Select target="share" and a share action.');
@@ -175,10 +183,23 @@ function externalFailure(error: unknown, name: ExternalGameToolName): never {
 }
 
 export function createExternalGameTool(options: Options): ExternalGameProjectTool {
-  const { shelf, projects } = options;
-  return async (auth, name, args, expectedPublication, meta) => {
+  const { shelf, projects, design } = options;
+  const tool: ExternalGameProjectTool = async (auth, name, args, expectedPublication, meta) => {
     requireExternalGameAccess(auth, name, args);
-    if (args.studio !== 'game') throw new CloudError('INVALID_ARGUMENT', 'Select the game studio.');
+    if (args.studio === 'design') {
+      if (!design) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'Design storage is unavailable.', { status: 503, applied: false });
+      }
+      return design.call(auth, name, args, {
+        expectedPublication,
+        expectedRevision: meta?.expectedRevision,
+        meta,
+      });
+    }
+    if (args.studio !== 'game') throw new CloudError('INVALID_ARGUMENT', 'Select studio="game" or studio="design".');
+    if (!shelf || !projects || !options.createOwnedGame || !options.refreshGameDelivery || !options.publication) {
+      throw new CloudError('SERVICE_UNAVAILABLE', 'Game storage is unavailable.', { status: 503, applied: false });
+    }
     try {
       const clientName = resolveAuthClientAppRaw(auth, meta?.clientName);
       const buildTrackingActor = (): CloudTrackingBridgeActor => ({
@@ -247,4 +268,8 @@ export function createExternalGameTool(options: Options): ExternalGameProjectToo
       throw new CloudError('INVALID_ARGUMENT', 'Unknown game operation.');
     } catch (error) { return externalFailure(error, name); }
   };
+  if (design) {
+    tool.verifyDesignPublishVersion = (auth, projectId, versionId) => design.verifyPublishVersion(auth, projectId, versionId);
+  }
+  return tool;
 }

@@ -182,36 +182,50 @@ const STATIC_PREVIEW_FALLBACK_CSS = [
   '}',
 ].join('\n');
 
-const INTERACTIVE_FIXED_DECK_STAGE_FIT_SCRIPT = `<script data-od-preview-stage-fit="1">(function(){function fit(){var vw=window.innerWidth||0,vh=window.innerHeight||0;if(vw<=0||vh<=0)return;var cands=document.querySelectorAll('#stage,.stage,.deck-stage,.slide-stage,#deck,.deck');for(var i=0;i<cands.length;i++){var el=cands[i];var sw=el.offsetWidth||0,sh=el.offsetHeight||0;if(sw<1000||sh<500)continue;var ratio=sw/sh;if(ratio<1.3||ratio>2.2)continue;if(el.querySelectorAll('.slide,[data-slide],section').length<2)continue;if(sw<=vw*1.02&&sh<=vh*1.02)continue;var r=el.getBoundingClientRect();var cx=(r.left+r.right)/2;var cy=(r.top+r.bottom)/2;var bad=r.left<-8||r.right>vw+8||r.top<-8||r.bottom>vh+8||Math.abs(cx-vw/2)>24||Math.abs(cy-vh/2)>24;if(bad){var sc=Math.min(vw/sw,vh/sh);el.style.position='fixed';el.style.left='50%';el.style.top='50%';el.style.margin='0';el.style.transformOrigin='center center';el.style.transform='translate(-50%,-50%) scale('+sc+')';}}}function schedule(){fit();requestAnimationFrame(fit);setTimeout(fit,80);}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',schedule);}else{schedule();}window.addEventListener('load',schedule);window.addEventListener('resize',schedule);})();</script>`;
+const INTERACTIVE_FIXED_DECK_STAGE_FIT_SCRIPT = `<script data-od-preview-stage-fit="1">(function(){function fit(){var vw=window.innerWidth||0,vh=window.innerHeight||0;if(vw<=0||vh<=0)return;var cands=document.querySelectorAll('#stage,.stage,.deck-stage,.slide-stage,#deck,.deck,#poster,.poster,.poster-stage,#artboard,.artboard,.canvas-stage');var bOv=document.body?getComputedStyle(document.body).overflowY:'';var hOv=document.documentElement?getComputedStyle(document.documentElement).overflowY:'';var nonScroll=(bOv==='hidden'||hOv==='hidden');for(var i=0;i<cands.length;i++){var el=cands[i];var sw=el.offsetWidth||0,sh=el.offsetHeight||0;if(sw<600||sh<500)continue;var ratio=sw/sh;var isDeck=sw>=1000&&sh>=500&&ratio>=1.3&&ratio<=2.2&&el.querySelectorAll('.slide,[data-slide],section').length>=2;var isPoster=!isDeck&&nonScroll&&sw>=600&&sh>=600&&ratio>=0.35&&ratio<=2.5;if(!isDeck&&!isPoster)continue;if(sw<=vw*1.02&&sh<=vh*1.02)continue;var r=el.getBoundingClientRect();var cx=(r.left+r.right)/2;var cy=(r.top+r.bottom)/2;var bad=r.left<-8||r.right>vw+8||r.top<-8||r.bottom>vh+8||Math.abs(cx-vw/2)>24||Math.abs(cy-vh/2)>24;if(bad){var pad=isDeck?1:0.96;var sc=Math.min((vw*pad)/sw,(vh*pad)/sh);el.style.position='fixed';el.style.left='50%';el.style.top='50%';el.style.margin='0';el.style.transformOrigin='center center';el.style.transform='translate(-50%,-50%) scale('+sc+')';}}}function schedule(){fit();requestAnimationFrame(fit);setTimeout(fit,80);}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',schedule);}else{schedule();}window.addEventListener('load',schedule);window.addEventListener('resize',schedule);})();</script>`;
 
 function looksLikeFixedDimensionDeck(html: string): boolean {
-  return /(?:id|class)\s*=\s*["'][^"']*\b(?:stage|deck-stage|slide-stage|deck)\b/i.test(html)
+  const isDeck = /(?:id|class)\s*=\s*["'][^"']*\b(?:stage|deck-stage|slide-stage|deck)\b/i.test(html)
     && /\b(?:1920|1280)\s*px\b/i.test(html);
+  if (isDeck) return true;
+  return /(?:id|class)\s*=\s*["'][^"']*\b(?:stage|poster|poster-stage|artboard|canvas-stage)\b/i.test(html)
+    && /overflow\s*:\s*hidden/i.test(html)
+    && /\bwidth\s*:\s*(?:7\d{2}|8\d{2}|9\d{2}|1\d{3}|2\d{3})\s*px\b/i.test(html)
+    && /\bheight\s*:\s*(?:7\d{2}|8\d{2}|9\d{2}|1\d{3}|2\d{3})\s*px\b/i.test(html);
 }
 
 /**
  * In script-paused static preview modes (Speaker Notes, Comments, Visual Edit),
- * fixed-pixel 16:9 deck stages (e.g. 1920x1080 `#stage`) lose their JS scale handler
- * and overflow narrow preview panes. Detect and center-scale them cleanly without
- * touching normal responsive pages.
+ * fixed-pixel 16:9 deck stages (e.g. 1920x1080 `#stage`) and fixed-pixel posters
+ * (e.g. 1080x1440 `.stage`) lose their JS scale handler and overflow narrow preview
+ * panes. Detect and center-scale them cleanly without touching normal responsive pages.
  */
 export function fitFixedDeckStageInDoc(doc: Document): boolean {
   const vw = doc.documentElement?.clientWidth || 0;
   const vh = doc.documentElement?.clientHeight || 0;
   if (vw <= 0 || vh <= 0) return false;
-  const candidates = doc.querySelectorAll<HTMLElement>('#stage, .stage, .deck-stage, .slide-stage, #deck, .deck');
+  const candidates = doc.querySelectorAll<HTMLElement>(
+    '#stage, .stage, .deck-stage, .slide-stage, #deck, .deck, #poster, .poster, .poster-stage, #artboard, .artboard, .canvas-stage',
+  );
+  const view = doc.defaultView;
+  const bodyOv = doc.body && view ? view.getComputedStyle(doc.body).overflowY : '';
+  const htmlOv = doc.documentElement && view ? view.getComputedStyle(doc.documentElement).overflowY : '';
+  const nonScroll = bodyOv === 'hidden' || htmlOv === 'hidden';
   for (const el of candidates) {
     const sw = el.offsetWidth || 0;
     const sh = el.offsetHeight || 0;
-    if (sw < 1000 || sh < 500) continue;
+    if (sw < 600 || sh < 500) continue;
     const ratio = sw / sh;
-    if (ratio < 1.3 || ratio > 2.2) continue;
-    if (el.querySelectorAll('.slide, [data-slide], section').length < 2) continue;
+    const isDeck = sw >= 1000 && sh >= 500 && ratio >= 1.3 && ratio <= 2.2
+      && el.querySelectorAll('.slide, [data-slide], section').length >= 2;
+    const isPoster = !isDeck && nonScroll && sw >= 600 && sh >= 600 && ratio >= 0.35 && ratio <= 2.5;
+    if (!isDeck && !isPoster) continue;
     if (sw <= vw * 1.02 && sh <= vh * 1.02) {
       el.removeAttribute('data-od-preview-fit-stage');
       continue;
     }
-    const scale = Math.min(vw / sw, vh / sh);
+    const pad = isDeck ? 1 : 0.96;
+    const scale = Math.min((vw * pad) / sw, (vh * pad) / sh);
     el.setAttribute('data-od-preview-fit-stage', '1');
     doc.documentElement.style.setProperty('--od-preview-stage-scale', String(scale));
     return true;
@@ -420,6 +434,46 @@ function injectIntoHeadStart(html: string, snippet: string): string {
   return snippet + html;
 }
 
+const PREVIEW_RUNTIME_ASSET_EXTS = /\.(?:svg|png|jpe?g|webp|gif|avif|bmp|ico|jfif|mp3|wav|ogg|mp4|webm)$/i;
+
+function buildInlinedAssetMapScript(
+  assetUrls: ReadonlyMap<string, string>,
+  entryPath: string | undefined,
+  html: string,
+  jsByPath?: ReadonlyMap<string, string>,
+): string {
+  if (!assetUrls.size || !/<script\b/i.test(html)) return '';
+  let scriptText = '';
+  for (const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)) {
+    if (m[1]) scriptText += m[1] + '\n';
+  }
+  if (jsByPath?.size) {
+    for (const code of jsByPath.values()) scriptText += code + '\n';
+  }
+  if (!scriptText) return '';
+  const entries: Record<string, string> = {};
+  let totalBytes = 0;
+  const MAX_TOTAL_MAP_BYTES = 24 * 1024 * 1024;
+  for (const [rawPath, url] of assetUrls) {
+    if (!PREVIEW_RUNTIME_ASSET_EXTS.test(rawPath)) continue;
+    if (!url || (!url.startsWith('data:') && !url.startsWith('blob:'))) continue;
+    const cleanPath = rawPath.replace(/^\/+/, '');
+    const baseName = cleanPath.slice(cleanPath.lastIndexOf('/') + 1);
+    if (!baseName || (!scriptText.includes(baseName) && !scriptText.includes(cleanPath))) continue;
+    if (totalBytes + url.length > MAX_TOTAL_MAP_BYTES) continue;
+    totalBytes += url.length;
+    entries[cleanPath] = url;
+  }
+  if (!Object.keys(entries).length) return '';
+  const entry = (entryPath ?? 'index.html').replace(/^\/+/, '');
+  const baseDir = entry.includes('/') ? entry.slice(0, entry.lastIndexOf('/') + 1) : '';
+  const safePayload = JSON.stringify({ baseDir, entries })
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+  return `<script data-od-preview-asset-map="1">(function(){var cfg=${safePayload};var map=Object.create(null);for(var k in cfg.entries){if(Object.prototype.hasOwnProperty.call(cfg.entries,k))map[k]=cfg.entries[k];}function resolve(raw){if(typeof raw!=='string')return null;var s=raw.trim();if(!s||/^(?:data:|blob:|javascript:|mailto:|#)/i.test(s))return null;if(/^[a-z][a-z0-9+.-]*:/i.test(s)){try{var u=new URL(s);if(u.protocol==='http:'||u.protocol==='https:')return null;s=u.pathname;}catch(e){return null;}}var p=s.split(/[?#]/,1)[0];try{p=decodeURIComponent(p);}catch(e){}p=p.replace(/\\\\/g,'/');var rooted=p.charAt(0)==='/';var parts=(rooted?p.slice(1):(cfg.baseDir+p)).split('/');var out=[];for(var i=0;i<parts.length;i++){var seg=parts[i];if(!seg||seg==='.')continue;if(seg==='..'){if(!out.length)return null;out.pop();}else out.push(seg);}var key=out.join('/');return map[key]||null;}function rewriteHtml(h){if(typeof h!=='string'||h.indexOf('=')===-1)return h;return h.replace(/(\\b(?:src|poster|href|xlink:href)\\s*=\\s*)(["'])([^"']+)\\2/gi,function(all,pre,q,val){var hit=resolve(val);return hit?pre+q+hit+q:all;});}function rewriteCssUrl(val){if(typeof val!=='string'||val.indexOf('url(')===-1)return val;return val.replace(/url\\(\\s*(["']?)([^"')]+)\\1\\s*\\)/gi,function(all,q,raw){var hit=resolve(raw);return hit?'url("'+hit+'")':all;});}function patchProp(proto,prop,fn){if(!proto)return;var d=Object.getOwnPropertyDescriptor(proto,prop);if(!d||typeof d.set!=='function'||!d.configurable)return;Object.defineProperty(proto,prop,{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){return d.set.call(this,fn(v));}});}function patchUrlProp(proto,prop){patchProp(proto,prop,function(v){var hit=resolve(v);return hit!==null?hit:v;});}if(typeof HTMLImageElement==='function')patchUrlProp(HTMLImageElement.prototype,'src');if(typeof HTMLSourceElement==='function')patchUrlProp(HTMLSourceElement.prototype,'src');if(typeof HTMLMediaElement==='function')patchUrlProp(HTMLMediaElement.prototype,'src');if(typeof HTMLVideoElement==='function')patchUrlProp(HTMLVideoElement.prototype,'poster');if(typeof Element==='function'){var origSetAttr=Element.prototype.setAttribute;if(typeof origSetAttr==='function'){Element.prototype.setAttribute=function(name,value){var n=typeof name==='string'?name.toLowerCase():'';if(n==='src'||n==='poster'||n==='href'||n==='xlink:href'){var hit=resolve(String(value));if(hit!==null)return origSetAttr.call(this,name,hit);}return origSetAttr.call(this,name,value);};}patchProp(Element.prototype,'innerHTML',rewriteHtml);patchProp(Element.prototype,'outerHTML',rewriteHtml);var origAdj=Element.prototype.insertAdjacentHTML;if(typeof origAdj==='function'){Element.prototype.insertAdjacentHTML=function(pos,h){return origAdj.call(this,pos,rewriteHtml(h));};}}if(typeof CSSStyleDeclaration==='function'){var origSetProp=CSSStyleDeclaration.prototype.setProperty;if(typeof origSetProp==='function'){CSSStyleDeclaration.prototype.setProperty=function(prop,value,prio){if(typeof value==='string'&&value.indexOf('url(')!==-1){return origSetProp.call(this,prop,rewriteCssUrl(value),prio);}return origSetProp.call(this,prop,value,prio);};}patchProp(CSSStyleDeclaration.prototype,'backgroundImage',rewriteCssUrl);patchProp(CSSStyleDeclaration.prototype,'background',rewriteCssUrl);}})();</script>`;
+}
+
 function injectPreviewStyleAndSingleCsp(
   body: string,
   policy: string,
@@ -427,6 +481,7 @@ function injectPreviewStyleAndSingleCsp(
   options?: {
     dataFiles?: ReadonlyMap<string, PreviewDataFile>;
     jsByPath?: ReadonlyMap<string, string>;
+    assetUrls?: ReadonlyMap<string, string>;
     paths?: ReadonlySet<string>;
     entryPath?: string;
   },
@@ -439,7 +494,10 @@ function injectPreviewStyleAndSingleCsp(
     patchedBody = injectBeforeClose(sanitized, styleTag);
   } else {
     if (options?.dataFiles?.size) {
-      headPrefix = buildInlinedDataFetchShimScript(options.dataFiles, options.entryPath);
+      headPrefix += buildInlinedDataFetchShimScript(options.dataFiles, options.entryPath);
+    }
+    if (options?.assetUrls?.size) {
+      headPrefix += buildInlinedAssetMapScript(options.assetUrls, options.entryPath, patchedBody, options.jsByPath);
     }
     if (options?.jsByPath?.size) {
       const modResult = buildInlinedModuleMap(
@@ -474,6 +532,7 @@ export function buildInteractivePreviewSrcDoc(
   options?: {
     dataFiles?: ReadonlyMap<string, PreviewDataFile>;
     jsByPath?: ReadonlyMap<string, string>;
+    assetUrls?: ReadonlyMap<string, string>;
     paths?: ReadonlySet<string>;
     entryPath?: string;
   },
@@ -486,6 +545,19 @@ export interface ProjectScriptRef {
   end: number;
   path: string;
   type?: string;
+  defer?: boolean;
+}
+
+function appendDeferredScripts(html: string, deferred: readonly string[]): string {
+  if (!deferred.length) return html;
+  const block = deferred.join('\n');
+  let lastMatch: RegExpExecArray | null = null;
+  const re = /<\/body\s*>/gi;
+  for (let m; (m = re.exec(html)); ) lastMatch = m;
+  if (lastMatch && lastMatch.index !== undefined) {
+    return `${html.slice(0, lastMatch.index)}${block}${html.slice(lastMatch.index)}`;
+  }
+  return `${html}${block}`;
 }
 
 export function projectScripts(markup: string, owner: string, paths: ReadonlySet<string>): ProjectScriptRef[] {
@@ -508,6 +580,7 @@ export function projectScripts(markup: string, owner: string, paths: ReadonlySet
       end: node.sourceCodeLocation.endOffset,
       path,
       type: attrs.get('type'),
+      ...(attrs.has('defer') ? { defer: true } : {}),
     });
   }
   return scripts.sort((a, b) => a.start - b.start);
@@ -521,19 +594,27 @@ export function inlineProjectScripts(
   if (!scripts.length) return markup;
   let result = '';
   let cursor = 0;
+  const deferredScripts: string[] = [];
   for (const script of scripts) {
     if (script.start < cursor) continue;
     result += markup.slice(cursor, script.start);
     cursor = script.end;
     const source = jsByPath?.get(script.path);
     if (source === undefined) continue;
+    const isModule = script.type?.trim().toLowerCase() === 'module';
     const typeAttr = script.type
       ? ` type="${script.type.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`
       : '';
     const safe = source.replace(/<\/script/gi, s => '<\\/' + s.slice(2));
-    result += `<script${typeAttr} data-inlined="${script.path.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">${safe}</script>`;
+    if (script.defer && !isModule) {
+      deferredScripts.push(
+        `<script${typeAttr} data-inlined="${script.path.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}" data-od-deferred="1">${safe}</script>`,
+      );
+    } else {
+      result += `<script${typeAttr} data-inlined="${script.path.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">${safe}</script>`;
+    }
   }
-  return result + markup.slice(cursor);
+  return appendDeferredScripts(result + markup.slice(cursor), deferredScripts);
 }
 
 interface Sheet {
@@ -621,6 +702,7 @@ export function renderPreviewMarkup(markup: string, sheets: Sheet[],
 
   let result = '';
   let cursor = 0;
+  const deferredScripts: string[] = [];
   for (const segment of segments) {
     if (segment.start < cursor) continue;
     result += rewrite(markup.slice(cursor, segment.start));
@@ -646,8 +728,14 @@ export function renderPreviewMarkup(markup: string, sheets: Sheet[],
         ? ` type="${script.type.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`
         : '';
       const safe = source.replace(/<\/script/gi, s => '<\\/' + s.slice(2));
-      result += `<script${typeAttr} data-inlined="${script.path.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">${safe}</script>`;
+      if (script.defer && !isModule) {
+        deferredScripts.push(
+          `<script${typeAttr} data-inlined="${script.path.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}" data-od-deferred="1">${safe}</script>`,
+        );
+      } else {
+        result += `<script${typeAttr} data-inlined="${script.path.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">${safe}</script>`;
+      }
     }
   }
-  return result + rewrite(markup.slice(cursor));
+  return appendDeferredScripts(result + rewrite(markup.slice(cursor)), deferredScripts);
 }

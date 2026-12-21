@@ -1968,9 +1968,17 @@ export class DesignProjects {
     return this.lock(() => this.idempotent('create', input.requestId, { scenario: receiptScenario, title: input.title, templateId: input.templateId, designSystemId: input.designSystemId }, async () => {
       const cat = designCatalog();
       const template = input.templateId ? cat.template(input.templateId) : null;
-      if (input.templateId && !template) throw new DesignError('NOT_FOUND', `Design template ${input.templateId} not found`);
+      if (input.templateId && !template) {
+        const asSystem = cat.system(input.templateId);
+        const hint = asSystem ? ` ("${input.templateId}" is a Design System — pass designSystemId instead of templateId)` : '';
+        throw new DesignError('NOT_FOUND', `Design template ${input.templateId} not found${hint}`);
+      }
       const system = input.designSystemId ? cat.system(input.designSystemId) : null;
-      if (input.designSystemId && !system) throw new DesignError('NOT_FOUND', `Design system ${input.designSystemId} not found`);
+      if (input.designSystemId && !system) {
+        const asTemplate = cat.template(input.designSystemId);
+        const hint = asTemplate ? ` ("${input.designSystemId}" is a Design Template — pass templateId instead of designSystemId)` : '';
+        throw new DesignError('NOT_FOUND', `Design system ${input.designSystemId} not found${hint}`);
+      }
 
       const scenario: DesignScenarioId = template ? template.scenario : normalizedInputScenario ?? 'prototype';
       const defaultTitle = template ? template.title : `Untitled ${findDesignScenario(scenario)!.label}`;

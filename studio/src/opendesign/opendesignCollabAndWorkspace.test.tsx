@@ -2,6 +2,8 @@
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CloudProjectActions as CollabCloudProjectActions } from '../../../packages/opendesign-studio/src/collab/CloudProjectActions';
+import { cloudLabels } from '../../../packages/opendesign-studio/src/collab/cloud-labels';
 import { PresenceBar } from '../../../packages/opendesign-studio/src/collab/PresenceBar';
 import {
   canOpenBrowserConsole,
@@ -12,6 +14,7 @@ import { CloudCommentStream } from '../../../packages/opendesign-studio/src/comm
 import { useCloudComments, type CloudCommentScope } from '../../../packages/opendesign-studio/src/comments/useCloudComments';
 import { teamConsoleUrl } from '../../../packages/opendesign-studio/src/components/EntryNavRail';
 import { CloudProjectActions } from '../../../packages/opendesign-studio/src/components/cloud/CloudProjectActions';
+import { projectMoveCopy } from '../../../packages/opendesign-studio/src/components/cloud/project-move-copy';
 import { CloudVisualEditPanel } from '../../../packages/opendesign-studio/src/components/cloud/CloudVisualEditPanel';
 import { CloudWorkspaceSwitcher } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspaceSwitcher';
 import { useCloudWorkspaceSession } from '../../../packages/opendesign-studio/src/components/cloud/useCloudWorkspaceSession';
@@ -666,5 +669,87 @@ describe('OPEND-7722 invite teammates & members console handoff in dual-service 
       canManageBilling: true,
       billingUrl: 'https://open-design.ai/cloud/settings?workspaceId=ws_team_ro',
     });
+  });
+});
+
+describe('Team workspace private visibility label clarity', () => {
+  it('renders 仅自己可见 / Only me instead of ambiguous 私有 / Private in team workspace controls and move hint', async () => {
+    expect(cloudLabels['zh-CN'][1]).toBe('仅自己可见');
+    expect(cloudLabels['zh-TW'][1]).toBe('僅自己可見');
+    expect(cloudLabels.en[1]).toBe('Only me');
+    expect(projectMoveCopy('zh-CN').moveHint).toContain('仅自己可见');
+    expect(projectMoveCopy('zh-TW').moveHint).toContain('僅自己可見');
+    expect(projectMoveCopy('en').moveHint).toContain('visible only to you');
+
+    const fakeProject: DesignProjectDetail = {
+      projectId: 'proj_team_priv',
+      workspaceId: 'ws_team',
+      title: 'Vellum Landing',
+      visibility: 'private',
+      projectMode: 'editable',
+      headRevision: '1',
+      currentVersionId: 'ver_1',
+      entryFile: 'index.html',
+      ownerMemberId: 'mem_owner',
+      isOwner: true,
+      isImported: false,
+      mcpEnabled: false,
+      capabilities: {
+        canWrite: true,
+        canComment: true,
+        canFork: true,
+        canRestoreVersion: true,
+        canExport: true,
+        canPublish: true,
+        canStopShare: true,
+        canManageProject: true,
+      },
+    };
+    const fakeClient = {
+      workspaceId: 'ws_team',
+      workspaceMemberId: 'mem_owner',
+      updateProjectVisibility: vi.fn(),
+      buildExportUrl: () => '/export',
+    } as unknown as DesignCloudClient;
+    const fakeComments = {
+      comments: [],
+      pending: false,
+      canComment: true,
+      reload: vi.fn(),
+      save: vi.fn(),
+      resolve: vi.fn(),
+      remove: vi.fn(),
+    } as unknown as ReturnType<typeof useCloudComments>;
+
+    const { container: zhContainer } = mount(
+      <OpenDesignLocaleProvider locale="zh-CN">
+        <CollabCloudProjectActions
+          client={fakeClient}
+          project={fakeProject}
+          workspaceType="team"
+          header
+          comments={fakeComments}
+        />
+      </OpenDesignLocaleProvider>,
+    );
+    await flushUi();
+    const zhSwitch = zhContainer.querySelector('button[role="switch"]');
+    expect(zhSwitch?.textContent).toContain('仅自己可见');
+    expect(zhSwitch?.textContent).not.toContain('私有');
+
+    const { container: enContainer } = mount(
+      <OpenDesignLocaleProvider locale="en">
+        <CollabCloudProjectActions
+          client={fakeClient}
+          project={fakeProject}
+          workspaceType="team"
+          header
+          comments={fakeComments}
+        />
+      </OpenDesignLocaleProvider>,
+    );
+    await flushUi();
+    const enSwitch = enContainer.querySelector('button[role="switch"]');
+    expect(enSwitch?.textContent).toContain('Only me');
   });
 });

@@ -357,3 +357,125 @@ test('HTML export bundles local ES modules referenced via static/dynamic imports
   assert.ok(html.includes('\\u003c/script>'));
   assert.ok(html.indexOf('data-od-inlined-module-map="1"') < html.indexOf('data-inlined="./assets/app.js"'));
 });
+
+test('HTML export injects fixed-dimension 16:9 deck stage centering guard only for fixed-pixel decks', async t => {
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: '<!doctype html><html><head><style>#stage{width:1920px;height:1080px}</style></head><body><div id="stage"><section class="slide">1</section><section class="slide">2</section></div></body></html>',
+    },
+  ]);
+  const deckHtml = await (await f.get('format=html')).text();
+  assert.ok(deckHtml.includes('data-od-export-stage-fit="1"'));
+  assert.ok(deckHtml.indexOf('data-od-export-stage-fit="1"') < deckHtml.indexOf('</body>'));
+
+  const poster = await fixture(t, [
+    {
+      path: 'index.html',
+      data: '<!doctype html><html><head><style>body{overflow:hidden;display:grid;place-items:center}.stage{width:1080px;height:1440px}</style></head><body><div class="stage" id="stage"><h1>Poster</h1></div></body></html>',
+    },
+  ]);
+  const posterHtml = await (await poster.get('format=html')).text();
+  assert.ok(posterHtml.includes('data-od-export-stage-fit="1"'));
+});
+
+test('HTML export injects runtime asset map for project SVG/image paths assigned dynamically in JS (OPEND-8105)', async t => {
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: '<!doctype html><html><head></head><body><img id="av" src="./assets/portrait-a.svg"><script src="./assets/app.js"></script></body></html>',
+    },
+    {
+      path: 'assets/app.js',
+      data: 'const list = ["./assets/portrait-a.svg", "./assets/portrait-b.svg"]; document.getElementById("av").src = list[1];',
+    },
+    {
+      path: 'assets/portrait-a.svg',
+      data: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>',
+    },
+    {
+      path: 'assets/portrait-b.svg',
+      data: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+    },
+  ]);
+  const html = await (await f.get('format=html')).text();
+  assert.ok(html.includes('data-od-inlined-asset-map="1"'));
+  assert.ok(html.includes('"assets/portrait-a.svg":"data:image/svg+xml;base64,'));
+  assert.ok(html.includes('"assets/portrait-b.svg":"data:image/svg+xml;base64,'));
+  assert.ok(html.indexOf('data-od-inlined-asset-map="1"') < html.indexOf('data-inlined="./assets/app.js"'));
+});
+
+test('HTML export hoists inlined classic <script defer src> tags to before </body> in order (OPEND-8119)', async t => {
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: '<!doctype html><html><head><script src="./assets/early.js"></script><script defer src="./assets/data.js"></script><script defer src="./assets/app.js"></script><script type="module" defer src="./assets/mod.js"></script></head><body><div id="root"></div></body></html>',
+    },
+    { path: 'assets/early.js', data: 'window.__early = true;' },
+    { path: 'assets/data.js', data: 'const ITEMS = ["a"];' },
+    { path: 'assets/app.js', data: 'document.getElementById("root").textContent = ITEMS[0];' },
+    { path: 'assets/mod.js', data: 'export const ok = true;' },
+  ]);
+  const html = await (await f.get('format=html')).text();
+  const earlyIdx = html.indexOf('data-inlined="./assets/early.js"');
+  const rootIdx = html.indexOf('<div id="root"></div>');
+  const dataIdx = html.indexOf('data-inlined="./assets/data.js" data-od-deferred="1"');
+  const appIdx = html.indexOf('data-inlined="./assets/app.js" data-od-deferred="1"');
+  const bodyCloseIdx = html.lastIndexOf('</body>');
+  const modIdx = html.indexOf('data-inlined="./assets/mod.js"');
+  assert.ok(earlyIdx > 0 && earlyIdx < rootIdx, 'non-deferred script stays in <head>');
+  assert.ok(modIdx > 0 && modIdx < rootIdx, 'module script stays in place (already defers per HTML5)');
+  assert.ok(dataIdx > rootIdx, 'first deferred script hoisted after body content');
+  assert.ok(appIdx > dataIdx && appIdx < bodyCloseIdx, 'deferred scripts preserve document order before </body>');
+});
+
+test('HTML export strips local preload links and inlines inline style url(), srcset, and SVG <image> assets', async t => {
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: [
+        '<!doctype html><html><head>',
+        '<link rel="preload" as="image" href="./assets/hero.png" />',
+        '<link rel="preload" as="image" href="https://example.com/keep.png" />',
+        '</head><body>',
+        '<div id="bg" style="background-image: url(\'./assets/hero.png\')"></div>',
+        '<img src="./assets/hero.png" srcset="./assets/hero.png 1x, ./assets/hero.png 2x" />',
+        '<svg><image href="./assets/hero.png" width="10" height="10" /></svg>',
+        '</body></html>',
+      ].join(''),
+    },
+    { path: 'assets/hero.png', data: png },
+  ]);
+  const html = await (await f.get('format=html')).text();
+  const dataUri = 'data:image/png;base64,' + png.toString('base64');
+  assert.ok(!html.includes('href="./assets/hero.png"'), 'local preload link stripped');
+  assert.ok(html.includes('href="https://example.com/keep.png"'), 'external preload link preserved untouched');
+  assert.ok(html.includes(`style="background-image: url(&quot;${dataUri}&quot;)"`), 'inline style url() inlined');
+  assert.ok(html.includes(`srcset="${dataUri} 1x, ${dataUri} 2x"`), 'srcset local candidates inlined');
+  assert.ok(html.includes(`<image href="${dataUri}"`), 'SVG <image> href inlined');
+});
+
+test('HTML export inlines <audio src> and both <video src> and <video poster>', async t => {
+  const mp3 = Buffer.from('49443303000000000000', 'hex');
+  const mp4 = Buffer.from('00000018667479706d703432', 'hex');
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: [
+        '<!doctype html><html><head></head><body>',
+        '<audio id="vo" src="./assets/vo.mp3" preload="metadata"></audio>',
+        '<video id="clip" src="./assets/clip.mp4" poster="./assets/poster.png"></video>',
+        '</body></html>',
+      ].join(''),
+    },
+    { path: 'assets/vo.mp3', data: mp3 },
+    { path: 'assets/clip.mp4', data: mp4 },
+    { path: 'assets/poster.png', data: png },
+  ]);
+  const html = await (await f.get('format=html')).text();
+  assert.ok(html.includes(`src="data:audio/mpeg;base64,${mp3.toString('base64')}"`), '<audio src> inlined');
+  assert.ok(html.includes(`src="data:video/mp4;base64,${mp4.toString('base64')}"`), '<video src> inlined');
+  assert.ok(html.includes(`poster="data:image/png;base64,${png.toString('base64')}"`), '<video poster> inlined');
+});

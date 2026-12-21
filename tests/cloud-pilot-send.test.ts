@@ -32,6 +32,7 @@ import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
+import { pilotDesignCreation } from '../src/mcp/pilot-game-kernel.ts';
 import {
   inferSuperAgentIntent,
   resolveSuperAgentTurnTrack,
@@ -252,6 +253,24 @@ test('pilot input: user text first, then the turn context; local-only instructio
     /<opendesign_publish_context>\nUse the publish Skill reference references\/crazygames\.md\.\n<\/opendesign_publish_context>$/,
   );
   assert.equal(buildPilotInput({ text: 'a\0b' }), 'ab');
+  assert.equal(buildPilotInput({ text: 'Hi', tvCanvas: null }), 'Hi');
+  assert.match(
+    buildPilotInput({
+      text: 'Polish shot 3 pacing',
+      turnContext: '<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>',
+      tvCanvas: {
+        projectId: 'tv-proj-42',
+        canvasId: 'canvas-ep1',
+        revision: 7,
+        aspectRatio: '9:16',
+        stage: 'keyframes',
+        nodeCount: 14,
+        readyCount: 6,
+        edgeCount: 18,
+      },
+    }),
+    /<opendesign_turn_context>.*<\/opendesign_turn_context>\n\n<opendesign_tv_canvas>TV project=tv-proj-42 canvas=canvas-ep1 rev=7 9:16 stage=keyframes nodes=14\(ready=6\) edges=18<\/opendesign_tv_canvas>$/,
+  );
 });
 
 test('pilot input: feeds selfTest, cover + gameplayScreenshots (capped at 3), real design categories, and reference ownership', async () => {
@@ -1842,4 +1861,33 @@ test('pilot turn: keeps explicitly attached read-only Design project as active_p
   );
   assert.match(send.text, /Read-only Design project \(HARD GUARDRAIL\)/);
   assert.match(send.text, /NEVER fall back to editing a different writable project/);
+});
+
+test('pilotDesignCreation accepts optional prompt alongside title or as title fallback without rejecting 400', () => {
+  const withTitleAndPrompt = pilotDesignCreation('opendesign_project_write', {
+    studio: 'design',
+    action: 'create',
+    requestId: 'req-d1',
+    title: 'Nebula Deck',
+    prompt: 'Build a 6-slide pitch deck for Nebula Workspace',
+    scenario: 'deck',
+  });
+  assert.deepEqual(withTitleAndPrompt, {
+    requestId: 'req-d1',
+    title: 'Nebula Deck',
+    scenario: 'deck',
+  });
+
+  const promptOnly = pilotDesignCreation('opendesign_project_write', {
+    studio: 'design',
+    action: 'create',
+    requestId: 'req-d2',
+    prompt: '  Product launch landing page  ',
+    scenario: 'prototype',
+  });
+  assert.deepEqual(promptOnly, {
+    requestId: 'req-d2',
+    title: 'Product launch landing page',
+    scenario: 'prototype',
+  });
 });

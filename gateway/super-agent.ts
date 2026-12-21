@@ -6021,7 +6021,10 @@ export class SuperAgentConversations {
           }
         }
       }
-      if (this.pending > 4) throw new Error('Finish an active conversation before starting another');
+      const maxActiveConversations = deploymentMode() === 'cloud'
+        ? Math.max(4, Number.parseInt(process.env.SUPER_AGENT_CLOUD_MAX_ACTIVE_PER_POD ?? '', 10) || 64)
+        : 4;
+      if (this.pending > maxActiveConversations) throw new Error('Finish an active conversation before starting another');
 
       let resolvedRuntimeId: string;
       let resolvedBin: string | undefined;

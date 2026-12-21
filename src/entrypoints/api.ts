@@ -13,11 +13,8 @@ import { TRAILER_ENDPOINT } from '../contracts/trailer-recording.ts';
 import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
-import {
-  renderRoutePreloadHints,
-  routePreloadKeyForPath,
-  type RoutePreloadManifest,
-} from './route-preloads.ts';
+import { renderRoutePreloadHints, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
+import { mountOpentvStaticApp } from '../opentv/static-app.ts';
 import { injectCloudPageMetadata } from '../../packages/design-system/metadata.js';
 import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type PublishApprovalStore } from '../../shared/publish-approval.ts';
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
@@ -326,6 +323,7 @@ import {
 } from '../services/game-search-service.ts';
 import { ShelfGameSource } from '../services/shelf-game-source.ts';
 import { createExternalGameTool, type CreateOwnedGame, type ExternalGameProjectTool } from '../services/external-game-projects.ts';
+import { createExternalDesignTool } from '../services/external-design-projects.ts';
 import { gameShelf, type ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import {
   cloudRuntimeDirectory,
@@ -399,6 +397,7 @@ import {
   InMemoryMcpSessionStore,
   McpToolDispatcher,
   RedisMcpSessionStore,
+  createHttpPilotTvPort,
   createMcpHttpRoutes,
   createPgImportAssetsStore,
   type McpDomainPorts,
@@ -3986,6 +3985,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
         : undefined,
       mediaJobs,
     }), gamePublication: publication, motionPublication, designPublication, wechatPublish, publishApprovals,
+    ...(config.OPENTV_INTERNAL_BASE_URL && config.OPENTV_SUPERAGENT_SERVICE_TOKEN
+      ? {
+          pilotTv: createHttpPilotTvPort({
+            baseUrl: config.OPENTV_INTERNAL_BASE_URL,
+            serviceToken: config.OPENTV_SUPERAGENT_SERVICE_TOKEN,
+          }),
+        }
+      : {}),
     // The cloud Pilot Agent's game tools run in the bridge against the Shelf revision Pilot committed (OPEND-6188).
     ...(isCloudBridgeEnabled(config)
       ? {
@@ -4083,12 +4090,25 @@ export function createApiApp(deps: CreateApiAppDeps): {
     draftPolicy: 'owner-only',
   });
 
-  const externalGameTool = deps.externalGameTool ?? (shelfForGames && gameSearchProjects && publication ? createExternalGameTool({
-    projects: gameSearchProjects, shelf: shelfForGames, appOrigin: appOriginUrl.origin, publication,
-    createOwnedGame: async (owner, title, requestId, trackingActor) =>
-      (await loadCloudBridge(config, authStore)).createOwnedGame(owner, title, requestId, trackingActor),
-    refreshGameDelivery: async (owner, gameId, trackingActor) =>
-      (await loadCloudBridge(config, authStore)).refreshGameDelivery(owner, gameId, trackingActor),
+  const externalDesignHandler = externalOpenDesignClient
+    ? createExternalDesignTool({
+        client: externalOpenDesignClient,
+        publication: designPublication,
+        appOrigin: appOriginUrl.origin,
+      })
+    : undefined;
+  const externalGameTool = deps.externalGameTool ?? ((shelfForGames && gameSearchProjects && publication) || externalDesignHandler ? createExternalGameTool({
+    ...(shelfForGames && gameSearchProjects && publication ? {
+      projects: gameSearchProjects,
+      shelf: shelfForGames,
+      publication,
+      createOwnedGame: async (owner, title, requestId, trackingActor) =>
+        (await loadCloudBridge(config, authStore)).createOwnedGame(owner, title, requestId, trackingActor),
+      refreshGameDelivery: async (owner, gameId, trackingActor) =>
+        (await loadCloudBridge(config, authStore)).refreshGameDelivery(owner, gameId, trackingActor),
+    } : {}),
+    ...(externalDesignHandler ? { design: externalDesignHandler } : {}),
+    appOrigin: appOriginUrl.origin,
   }) : undefined);
 
   const services: ApiAppServices = {
@@ -4882,6 +4902,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/web/inline-video.css', handleStaticPath);
   app.get('/web/inline-video.js', handleStaticPath);
   app.get('/web/inline-video-notices.txt', handleStaticPath);
+  mountOpentvStaticApp(app, { runtimeRoot, documentHeaders: studioEmbeddedDocumentSecurityHeaders });
   app.get('/web/final-video-component.js', handleStaticPath);
   app.get('/mcp-ui/template-recommendations/*', handleStaticPath);
 

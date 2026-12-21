@@ -37,6 +37,7 @@ import {
   normalizeMotionKernelArgs,
   preparePilotMotionOperation,
 } from './pilot-motion-kernel.ts';
+import { dispatchPilotTvTool, type PilotTvPort } from './pilot-tv-kernel.ts';
 import { gameToolAnnotations } from '../../shared/game-tools.ts';
 import {
   finalVideoTool,
@@ -223,6 +224,8 @@ export interface McpDomainPorts {
       call: CloudAssetIndexCall,
     ): Promise<Record<string, unknown>>;
   };
+  /** In-repo OpenTV cloud bridge port (`studio === 'tv'`, Contract ② `/api/internal/opentv/*`). */
+  pilotTv?: PilotTvPort;
 }
 
 export interface McpDispatchContext {
@@ -511,7 +514,7 @@ export class McpToolDispatcher {
       const studioArg = typeof argsObj.studio === 'string' ? argsObj.studio : undefined;
       const isGameTool =
         isPilotGameCall ||
-        Boolean(ctx.externalGame && ctx.externalGame.definition.name === name) ||
+        Boolean(ctx.externalGame && ctx.externalGame.definition.name === name && studioArg !== 'design') ||
         name.startsWith('openmotion_game_') ||
         ((name === 'openmotion_assets_use' || name === 'openmotion_assets') &&
           (argsObj.action === 'search_game_props' ||
@@ -520,17 +523,21 @@ export class McpToolDispatcher {
       const studio: V2Studio =
         studioArg === 'game' || studioArg === 'motion' || studioArg === 'design' || studioArg === 'super_agent'
           ? studioArg
-          : isGameTool
-            ? 'game'
-            : name === 'openmotion_design_catalog' || webPublishInput?.targetKind === 'design'
-              ? 'design'
-              : 'motion';
+          : studioArg === 'tv'
+            ? 'super_agent'
+            : isGameTool
+              ? 'game'
+              : name === 'openmotion_design_catalog' || webPublishInput?.targetKind === 'design'
+                ? 'design'
+                : 'motion';
       const workType: V2WorkType = workId
         ? studio === 'game'
           ? 'game'
           : studio === 'design'
             ? 'design'
-            : 'motion'
+            : studioArg === 'tv'
+              ? 'other'
+              : 'motion'
         : 'none';
       const isProbe =
         Boolean(ctx.isInternalProbe) ||
@@ -704,6 +711,23 @@ export class McpToolDispatcher {
           validateInput(pilotToolDef.inputSchema, normalizeMotionKernelArgs(name, argsObj));
         }
 
+        if (argsObj.studio === 'tv' && name !== 'opendesign_publish') {
+          validateInput(pilotToolDef.inputSchema, argsObj);
+          accepted = true;
+          const { result: rawResult, workId } = await dispatchPilotTvTool(
+            name,
+            argsObj,
+            ctx.auth,
+            this.ports.pilotTv,
+          );
+          const result = publicToolResult(rawResult) as Record<string, unknown>;
+          emitToolFinished('success', workId ? { workId } : undefined);
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result) }],
+            structuredContent: result,
+          };
+        }
+
         if (argsObj.studio === 'motion' && name !== 'opendesign_publish') {
           const motionInput = normalizeMotionKernelArgs(name, argsObj) as Record<string, unknown>;
           validateInput(pilotToolDef.inputSchema, motionInput);
@@ -823,15 +847,29 @@ export class McpToolDispatcher {
         requireToolScopes(ctx.auth, []);
         requireExternalGameAccess(ctx.auth, definition.name, argsObj);
         validateInput(definition.inputSchema, rawArgs);
-        if (!call) throw new CloudError('SERVICE_UNAVAILABLE', 'Game storage is unavailable.', { applied: false });
+        if (!call) throw new CloudError('SERVICE_UNAVAILABLE', 'Project storage is unavailable.', { applied: false });
         accepted = true;
         let expectedPublication: string | undefined;
+        let expectedRevision: string | undefined;
         if (definition.name === 'opendesign_present' && argsObj.action !== 'status') {
           const project = String(argsObj.projectId);
-          const publication = this.ports.gamePublication;
-          const approval = await requireCloudPublishApproval(this.ports.publishApprovals, this.config.APP_PUBLIC_ORIGIN, ctx.auth,
-            'game', project, argsObj.action as 'publish' | 'resume' | 'stop', argsObj.versionId as string | undefined, argsObj.approvalId,
-            publication ? () => publication.approvalSelection(ctx.auth, project, argsObj.action as 'publish' | 'resume' | 'stop') : undefined);
+          const targetStudio = argsObj.studio === 'design' ? 'design' : 'game';
+          const action = argsObj.action as 'publish' | 'resume' | 'stop';
+          if (targetStudio === 'design' && action === 'publish' && call.verifyDesignPublishVersion) {
+            await call.verifyDesignPublishVersion(ctx.auth, project, String(argsObj.versionId));
+          }
+          const publication = targetStudio === 'design' ? this.ports.designPublication : this.ports.gamePublication;
+          const approval = await requireCloudPublishApproval(
+            this.ports.publishApprovals,
+            this.config.APP_PUBLIC_ORIGIN,
+            ctx.auth,
+            targetStudio,
+            project,
+            action,
+            targetStudio === 'design' ? undefined : (argsObj.versionId as string | undefined),
+            argsObj.approvalId,
+            publication ? () => publication.approvalSelection(ctx.auth, project, action) : undefined,
+          );
           const pending = publishApprovalMcpResult(approval.required, undefined);
           if (pending && 'content' in pending) {
             emitToolFinished('failure', {
@@ -842,6 +880,7 @@ export class McpToolDispatcher {
             return pending as McpToolCallResponse;
           }
           expectedPublication = approval.expectedPublication;
+          expectedRevision = approval.expectedRevision;
         }
         const explicitClientName =
           typeof ctx.clientName === 'string' && ctx.clientName.trim()
@@ -850,6 +889,7 @@ export class McpToolDispatcher {
         const result = await call(ctx.auth, definition.name, argsObj, expectedPublication, {
           clientName: resolveAuthClientAppRaw(ctx.auth, explicitClientName),
           traceId,
+          ...(expectedRevision ? { expectedRevision } : {}),
         });
         emitToolFinished('success', {
           replayed: result.replayed === true,

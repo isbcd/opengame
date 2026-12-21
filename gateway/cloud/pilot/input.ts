@@ -35,6 +35,21 @@ import {
   type TurnContextProject,
 } from '../../../shared/agent-turn-context.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
+import {
+  formatTvCanvasSummary,
+  formatTvCanvasTurnContext,
+  TV_CANVAS_CONTEXT_TAG,
+  TV_CANVAS_SUMMARY_MAX_BYTES,
+  type TvCanvasSummaryInput,
+} from './tv-canvas-summary.ts';
+
+export {
+  formatTvCanvasSummary,
+  formatTvCanvasTurnContext,
+  TV_CANVAS_CONTEXT_TAG,
+  TV_CANVAS_SUMMARY_MAX_BYTES,
+  type TvCanvasSummaryInput,
+};
 
 export const HISTORY_TAG = 'opendesign_compacted_history';
 export const PUBLISH_CONTEXT_TAG = 'opendesign_publish_context';
@@ -548,7 +563,7 @@ export function pilotDesignRuntimeGuidance(params: {
 
   const lines: string[] = [
     '- **Runtime precedence (cloud sandbox hard rule)**: This runtime guidance OVERRIDES Skill / Task Profile browser-screenshot verification loops. In this cloud sandbox, `prototype_verify` and headless `/usr/bin/chromium` routinely time out (`browserType.launch: Timeout 12000ms exceeded`) and waste 5–10 minutes.',
-    '- **Complete delivery, bounded writes & offline-first preview**: Never stop right after `opendesign_project_write(action="create")` with only the starter placeholder `index.html`. Keep each single `write` call bounded (~400–800 lines / ≤ 28 KB; split CSS/JS cleanly into `./assets/` files or append with `edit` so oversized single writes never truncate mid-call). In-app Cloud Preview runs offline (`connect-src \'none\'` — external CDN `<script>`, `<link rel="stylesheet">` such as `fonts.googleapis.com` / `unpkg.com`, and external image URLs are blocked by CSP): use crisp system font stacks, inline SVG icons, and local project files (`./assets/...`) only. When editing an existing project, preserve its existing entry file type (e.g. `.md` or `index.html`). For Design projects, `opendesign_project_write` ONLY supports `action="create"` (never call `update`, `update_meta`, or `set_status` — edit mounted files directly and call `opendesign_present`). Never print raw `/workspace/...` sandbox paths in user-facing replies.',
+    '- **Complete delivery, bounded writes & offline-first preview**: Never stop right after `opendesign_project_write(action="create")` with only the starter placeholder `index.html`. Keep each single `write` call bounded (~400–800 lines / ≤ 28 KB; split CSS/JS cleanly into `./assets/` files) and keep each `edit` patch small and targeted (≤ 12 KB; read exact lines first if unsure so `oldText` matches verbatim without truncating tool arguments). In-app Cloud Preview runs offline (`connect-src \'none\'`, `script-src \'unsafe-inline\' blob:` — external CDN `<script>`, `<link rel="stylesheet">` such as `fonts.googleapis.com` / `unpkg.com`, external image URLs, AND `eval()` / `new Function()` are all blocked by CSP): use crisp system font stacks, inline SVG icons, local project files (`./assets/...`), and zero-build vanilla JS/DOM rendering only (NEVER bundle runtime-compiled template frameworks like `vue.global*.js` with `template:` strings, Babel standalone, or Handlebars, which throw `EvalError` and blank the preview). When editing an existing project, preserve its existing entry file type (e.g. `.md` or `index.html`). For Design projects, `opendesign_project_write` ONLY supports `action="create"` (never call `update`, `update_meta`, or `set_status` — edit mounted files directly and call `opendesign_present`), and never pass the `_outputs` folder ID to `opendesign_project_read`. Never print raw `/workspace/...` sandbox paths in user-facing replies.',
   ];
   if (params.attachedTemplateIds.length > 0) {
     lines.push(
@@ -566,7 +581,7 @@ export function pilotDesignRuntimeGuidance(params: {
     );
   } else {
     lines.push(
-      '- **Fast static verification & sandbox hygiene (no Chromium/Playwright loops)**: Never call `write` or `read` on `/tmp/*` (read uploaded/library files inside `/workspace/refs/_attachments/`, read-only projects inside `/workspace/refs/<projectId>/`, and writable project files inside `/workspace/projects/<projectId>/`). Run ALL sandbox tools (`bash`, `read`, `write`, `edit`) sequentially — never invoke multiple sandbox fs/shell calls in parallel (the sandbox mutex rejects concurrent calls with `沙箱工作区正忙` or `Error code: unknown`). Shell is POSIX `/bin/sh` (no bash arrays/process substitution, no `curl`, no `file`); Python has no `PIL` or `numpy` (use `node -e` or `ffmpeg`). For `opendesign_capability_run`, use `parameters` (never `params`) matching `opendesign_discover(target="models", action="describe")`, and for standalone poster/image deliverables in multi-deliverable turns, index via `opendesign_asset_write(action="import", ...)` and call `opendesign_present(target="artifact", assetId=...)`. Batch polish edits instead of running 10+ sequential `python3`/`sed` bash loops; verify with **one** fast `node -e` static integrity check (<3s: every local `<script src>` / `<link href>` / `<img src>` exists on disk, balanced HTML/CSS braces, JS parses cleanly), call `opendesign_present`, and **finish immediately**. Do NOT call `prototype_verify` or launch `/usr/bin/chromium` / Playwright / `fc-list` loops.',
+      '- **Fast static verification & sandbox hygiene (no Chromium / jsdom / bash harness loops)**: Never call `write` or `read` on `/tmp/*` (read uploaded/library files inside `/workspace/refs/_attachments/`, read-only projects inside `/workspace/refs/<projectId>/`, and writable project files inside `/workspace/projects/<projectId>/`). Run ALL sandbox tools (`bash`, `read`, `write`, `edit`) strictly one at a time sequentially — never invoke `edit` + `bash` or any two sandbox fs/shell calls in parallel (the sandbox mutex rejects concurrent calls with `沙箱工作区正忙` or `Error code: unknown`). Shell is POSIX `/bin/sh` (no bash arrays/process substitution, no `curl`, no `file`); Python has no `PIL` or `numpy` (use `node -e` or `ffmpeg`, noting sandbox `ffmpeg` cannot decode `.svg` files). For `opendesign_capability_run`, use `parameters` (never `params`) matching `opendesign_discover(target="models", action="describe")`, NEVER pass a top-level `projectId` field (it is not in the schema — if ≥ 2 writable projects are mounted, qualify `filename` as `"projects/<projectId>/assets/<name>"` instead), NEVER pass both `size` and `output` together (choose one), avoid submitting multiple concurrent `image-edit` calls referencing the same newly-generated Design project image, and cap media waiting to **at most ONE** `opendesign_job_read(action="wait_all")` (~180s) per batch — if jobs (such as slow `gpt-image-2`) are still pending after one `wait_all`, cancel them via `opendesign_job_write(action="cancel")` and switch to a faster verified model (`seedream` / `flux` / `nano-banana`) or clean inline SVG/CSS artwork instead of looping `wait_all` for 10+ minutes. For standalone raster posters/covers, use `opendesign_capability_run(capabilityId="text-to-image")` or deliver editable HTML posters via `opendesign_present(target="artifact", studio="design", projectId=...)` — NEVER launch `/usr/bin/chromium` or `chromium` to render/screenshot PNGs or run multi-pass `_review/*.jpg` loops, and NEVER claim PNG/PDF/PPTX files were delivered unless you indexed them via `opendesign_asset_write(action="import", ...)` (path MUST start with `assets/`, e.g. `assets/poster.png`) AND presented them with `opendesign_present(target="artifact", assetId=...)`. Do NOT probe `jsdom`/`playwright`, do NOT download fonts over the network via `bash`, do NOT write `/tmp/harness.js` or fake-DOM click simulators, and do NOT run 5–20 sequential `bash` contrast/audit/sed loops — verify with **at most ONE** fast `node -e` static integrity check (<3s: every local `<script src>` / `<link href>` / `<img src>` exists on disk, balanced HTML/CSS braces, JS parses cleanly), call `opendesign_present`, and **finish immediately**. Do NOT call `prototype_verify` or launch `/usr/bin/chromium` / Playwright / `fc-list` loops.',
     );
   }
   if (params.isSlidesDeck || params.entryMode === 'slides') {
@@ -575,7 +590,7 @@ export function pilotDesignRuntimeGuidance(params: {
     );
   } else {
     lines.push(
-      '- **Initial visibility**: Keep above-the-fold and near-fold elements visible (`opacity: 1`) on initial load so scroll-reveal animations never leave visible cards faded out before scrolling.',
+      '- **Visibility, `[hidden]` & fixed-stage Deck/Poster safety**: Keep above-the-fold and near-fold elements visible (`opacity: 1`) on initial load, always include `[hidden] { display: none !important; }` when styling banners/modals/fallbacks with `display: flex` or `grid`, and for ANY fixed-pixel 16:9 slide deck (`1920×1080`) or fixed-pixel poster (`1080×1440`, `1080×1920`, etc.), NEVER wrap the `#stage`/`.stage` in `display: grid; place-items: center` with `transform: scale(...)` (it pushes the canvas halfway off-screen — use fluid `aspect-ratio` or `position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(...)`).',
     );
   }
   return lines.join('\n');
@@ -592,15 +607,19 @@ export type PilotInputParts = {
   designGuidance?: string;
   /** The turn's `<opendesign_turn_context>` block. */
   turnContext?: string;
+  /** Optional compact TV canvas summary (<= 250 UTF-8 bytes); fail-open when no TV canvas is attached. */
+  tvCanvas?: TvCanvasSummaryInput | string | null;
   /** Summary of the earlier conversation; only for a new Pilot session. */
   summary?: string;
 };
 
 /** The text sent as one Pilot input. */
-export function buildPilotInput({ text, attachments, turnContext, publishInstructions, designGuidance, summary }: PilotInputParts): string {
+export function buildPilotInput({ text, attachments, turnContext, tvCanvas, publishInstructions, designGuidance, summary }: PilotInputParts): string {
   const blocks = [stripNul(text)];
   if (attachments) blocks.push(stripNul(attachments));
   if (turnContext) blocks.push(stripNul(turnContext));
+  const tvBlock = formatTvCanvasTurnContext(tvCanvas);
+  if (tvBlock) blocks.push(tvBlock);
   const publish = stripNul(publishInstructions ?? '').trim();
   if (publish) {
     blocks.push(publish.startsWith(`<${PUBLISH_CONTEXT_TAG}>`) ? publish : wrap(PUBLISH_CONTEXT_TAG, publish));

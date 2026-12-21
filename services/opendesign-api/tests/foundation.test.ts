@@ -323,3 +323,30 @@ test('large batches upload identical content only once', async () => {
   await shelf.createProject({ ...create, files: Array.from({ length: 5 }, (_, i) => ({ path: String(i), data })) });
   assert.equal(uploads, 1);
 });
+
+test('ShelfClient retries transient 502/503/504 errors on idempotent GET/HEAD reads without retrying POST writes (OPEND-8139)', async () => {
+  let getAttempts = 0;
+  let postAttempts = 0;
+  const shelf = new ShelfClient({
+    baseUrl: 'http://retry.invalid',
+    fetch: async (_, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET') {
+        getAttempts += 1;
+        if (getAttempts < 3) return Response.json({ error: 'temporary' }, { status: 503 });
+        return Response.json({ revision: '2', files: [{ path: 'index.html', blobSha256: 'a'.repeat(64), sizeBytes: 12 }] });
+      }
+      postAttempts += 1;
+      return Response.json({ error: 'temporary' }, { status: 503 });
+    },
+  });
+  const listed = await shelf.listFiles({ projectId: 'p1', revision: '2' });
+  assert.equal(getAttempts, 3);
+  assert.equal(listed.files.length, 1);
+
+  await assert.rejects(
+    shelf.createProject({ ...create, files: [] }),
+    (err: unknown) => err instanceof ShelfError && err.status === 503,
+  );
+  assert.equal(postAttempts, 1, 'non-idempotent POST must not retry on 503');
+});

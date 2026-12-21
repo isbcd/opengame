@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CloudProjectContext } from '../../collab/cloud-project';
-import type { DesignManifestFile } from '../../providers/design-cloud-client';
+import type { DesignCloudClient, DesignManifestFile } from '../../providers/design-cloud-client';
 import { collectPreviewAssetPaths, rewriteInlinedCssAssetRefs } from '../file-viewer-preview-assets';
 import { collectLocalModulePaths } from './preview-stylesheets';
 
@@ -71,20 +71,73 @@ export function assetUrl(url?: string) {
   return url?.startsWith('blob:') ? url + '#' : url ?? 'about:blank';
 }
 
+export interface LoadedPreviewAssets {
+  key: string;
+  urls: Map<string, string>;
+  cssByUrl: Map<string, string>;
+  jsByPath: Map<string, string>;
+  dataByPath: Map<string, PreviewDataFile>;
+}
+
+const MAX_CLIENT_CACHE_ENTRIES = 12;
+const clientAssetCache = new WeakMap<DesignCloudClient, Map<string, LoadedPreviewAssets>>();
+
+function revokeBlobUrls(entry: Pick<LoadedPreviewAssets, 'urls'>): void {
+  for (const url of entry.urls.values()) {
+    if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+  }
+}
+
+function getCachedPreviewAssets(client: DesignCloudClient, key: string): LoadedPreviewAssets | undefined {
+  const bucket = clientAssetCache.get(client);
+  if (!bucket) return undefined;
+  const hit = bucket.get(key);
+  if (!hit) return undefined;
+  bucket.delete(key);
+  bucket.set(key, hit);
+  return hit;
+}
+
+function setCachedPreviewAssets(client: DesignCloudClient, entry: LoadedPreviewAssets): void {
+  let bucket = clientAssetCache.get(client);
+  if (!bucket) {
+    bucket = new Map();
+    clientAssetCache.set(client, bucket);
+  }
+  const existing = bucket.get(entry.key);
+  if (existing && existing !== entry) {
+    revokeBlobUrls(existing);
+    bucket.delete(entry.key);
+  }
+  bucket.set(entry.key, entry);
+  while (bucket.size > MAX_CLIENT_CACHE_ENTRIES) {
+    const oldestKey = bucket.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = bucket.get(oldestKey);
+    bucket.delete(oldestKey);
+    if (evicted) revokeBlobUrls(evicted);
+  }
+}
+
 export function usePreviewAssets({ client, project: { projectId } }: CloudProjectContext,
   versionId: string | undefined, manifest: DesignManifestFile[], names: string[],
   beforeCommit?: () => void) {
-  const key = JSON.stringify([projectId, versionId, names]);
-  const [loaded, setLoaded] = useState<{
-    key: string;
-    urls: Map<string, string>;
-    cssByUrl: Map<string, string>;
-    jsByPath: Map<string, string>;
-    dataByPath: Map<string, PreviewDataFile>;
-  }>();
+  const manifestSignature = useMemo(
+    () => manifest.map(file => `${file.path}:${file.blobSha256}:${file.sizeBytes}`).sort().join('\n'),
+    [manifest],
+  );
+  const key = JSON.stringify([projectId, versionId ?? '', names, manifestSignature]);
+  const cachedHit = names.length > 0 ? getCachedPreviewAssets(client, key) : undefined;
+  const [loaded, setLoaded] = useState<LoadedPreviewAssets | undefined>(() => cachedHit);
   const beforeCommitRef = useRef(beforeCommit);
   beforeCommitRef.current = beforeCommit;
   useEffect(() => {
+    if (names.length === 0) return;
+    const cached = getCachedPreviewAssets(client, key);
+    if (cached) {
+      setLoaded(prev => (prev === cached ? prev : cached));
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     const hints = new Map(manifest.map(file => [file.path, file.contentType?.split(';')[0]?.trim().toLowerCase()]));
@@ -97,6 +150,8 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
     const styles = new Map<string, { text: string; refs: string[] }>();
     const queue: string[] = JSON.parse(key)[2];
     const seen = new Set(queue);
+    let hadError = false;
+    let cachedByClient = false;
     const read = (name: string) => client.readPreviewFile(projectId, name, { versionId, signal });
     async function load(name: string) {
       const ext = name.split('.').pop()!.toLowerCase();
@@ -118,6 +173,19 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
           if (paths.has(dep) && !seen.has(dep)) {
             seen.add(dep);
             queue.push(dep);
+          }
+        }
+        // Also queue local image/SVG/media assets referenced dynamically from JS (e.g. img.src or innerHTML).
+        for (const candidate of paths) {
+          if (seen.has(candidate)) continue;
+          const candExt = candidate.split('.').pop()?.toLowerCase() ?? '';
+          if (candExt !== 'svg' && !Object.hasOwn(types, candExt)) continue;
+          const declaredSize = sizes.get(candidate);
+          if (typeof declaredSize === 'number' && declaredSize > MAX_INLINE_DATA_URL_BYTES) continue;
+          const baseName = candidate.slice(candidate.lastIndexOf('/') + 1);
+          if (baseName && (text.includes(baseName) || text.includes(candidate))) {
+            seen.add(candidate);
+            queue.push(candidate);
           }
         }
       } else if (Object.hasOwn(textDataTypes, ext)) {
@@ -148,7 +216,7 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
     async function worker() {
       while (!signal.aborted && queue.length) {
         const name = queue.shift()!;
-        try { await load(name); } catch { /* Unavailable files stay blocked by the frame CSP. */ }
+        try { await load(name); } catch { hadError = true; /* Unavailable files stay blocked by the frame CSP. */ }
       }
     }
     void Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker)).then(() => {
@@ -175,14 +243,20 @@ export function usePreviewAssets({ client, project: { projectId } }: CloudProjec
           }
         }
       }
+      const entry: LoadedPreviewAssets = { key, urls, cssByUrl, jsByPath, dataByPath };
+      if (!hadError) {
+        setCachedPreviewAssets(client, entry);
+        cachedByClient = true;
+      }
       // Only a commit that can change rendered asset URLs needs the caller to flush live edits.
       if (urls.size > 0 || jsByPath.size > 0 || dataByPath.size > 0) beforeCommitRef.current?.();
-      setLoaded({ key, urls, cssByUrl, jsByPath, dataByPath });
+      setLoaded(entry);
     });
     return () => {
       controller.abort();
-      for (const url of urls.values()) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+      if (!cachedByClient) revokeBlobUrls({ urls });
     };
-  }, [client, projectId, versionId, key, manifest]);
-  return loaded?.key === key ? loaded : undefined;
+  }, [client, projectId, versionId, key, manifest, names.length]);
+  if (names.length === 0) return undefined;
+  return loaded?.key === key ? loaded : cachedHit;
 }

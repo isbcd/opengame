@@ -1,0 +1,234 @@
+import type { Context } from 'hono';
+import {
+  HOST_SESSION_RESOLVE_PATH,
+  INTERNAL_SERVICE_TOKEN_HEADER,
+  type TvSessionResolveIdentity,
+} from '../../../../../packages/opentv-contracts/index.ts';
+import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
+import type { Amr } from './amr.ts';
+
+export type ResolvedIdentity = {
+  actor: WorkspaceActor;
+  authUserId?: string;
+  sessionSecret?: string;
+  projectId?: string;
+};
+
+export interface IdentityResolver {
+  readonly name: string;
+  resolve(c: Context, workspaceId?: string): Promise<ResolvedIdentity | null>;
+}
+
+export class IdentityResolutionError extends Error {
+  readonly status: 403 | 503;
+
+  constructor(status: 403 | 503, message: string) {
+    super(message);
+    this.name = 'IdentityResolutionError';
+    this.status = status;
+  }
+}
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const WRITABLE_LIFECYCLES = new Set(['active', 'billing_past_due']);
+const READONLY_LIFECYCLES = new Set(['locked', 'frozen']);
+const DEFAULT_RESOLVE_TIMEOUT_MS = 5_000;
+
+export function verifySameOriginCsrf(c: Context, allowedOrigins: readonly string[]): boolean {
+  if (SAFE_METHODS.has(c.req.method.toUpperCase())) return true;
+  const origin = c.req.header('origin');
+  if (origin) return allowedOrigins.includes(origin);
+  const referer = c.req.header('referer');
+  if (!referer) return false;
+  try {
+    return allowedOrigins.includes(new URL(referer).origin);
+  } catch {
+    return false;
+  }
+}
+
+interface NormalizedIdentityResult {
+  identity: TvSessionResolveIdentity;
+  rejectedWorkspaceIds: ReadonlySet<string>;
+}
+
+function normalizeResolvedIdentity(payload: unknown): NormalizedIdentityResult | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new IdentityResolutionError(503, 'Malformed session resolution response');
+  }
+  const root = payload as Record<string, unknown>;
+  const candidate = (root.identity && typeof root.identity === 'object' && !Array.isArray(root.identity) ? root.identity : root) as Record<string, unknown>;
+  if (candidate.authenticated === false) return null;
+  const user = candidate.user && typeof candidate.user === 'object' ? (candidate.user as Record<string, unknown>) : null;
+  const authUserId =
+    typeof candidate.authUserId === 'string' && candidate.authUserId
+      ? candidate.authUserId
+      : typeof user?.authUserId === 'string' && user.authUserId
+        ? user.authUserId
+        : typeof candidate.userId === 'string'
+          ? candidate.userId
+          : '';
+  const appUserId =
+    typeof candidate.appUserId === 'string' && candidate.appUserId
+      ? candidate.appUserId
+      : typeof user?.appUserId === 'string' && user.appUserId
+        ? user.appUserId
+        : authUserId;
+  if (!authUserId) {
+    throw new IdentityResolutionError(503, 'Malformed session resolution response');
+  }
+  const rawWorkspaces = Array.isArray(candidate.workspaces) ? candidate.workspaces : [];
+  const rejectedWorkspaceIds = new Set<string>();
+  const workspaces: TvSessionResolveIdentity['workspaces'] = [];
+  for (const item of rawWorkspaces) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const workspaceId = String(rec.workspaceId ?? rec.id ?? '');
+    if (!workspaceId) continue;
+    const rawLifecycle = typeof rec.lifecycleState === 'string' ? rec.lifecycleState.trim().toLowerCase() : undefined;
+    if (rawLifecycle !== undefined && !WRITABLE_LIFECYCLES.has(rawLifecycle) && !READONLY_LIFECYCLES.has(rawLifecycle)) {
+      rejectedWorkspaceIds.add(workspaceId);
+      continue;
+    }
+    const frozen = rec.frozen === true || (rawLifecycle !== undefined && !WRITABLE_LIFECYCLES.has(rawLifecycle));
+    const effectiveWritable =
+      typeof rec.effectiveWriteAccess === 'string'
+        ? rec.effectiveWriteAccess === 'writable'
+        : rec.writable !== false;
+    const memberId =
+      typeof rec.memberId === 'string'
+        ? rec.memberId
+        : typeof rec.workspaceMemberId === 'string'
+          ? rec.workspaceMemberId
+          : undefined;
+    workspaces.push({
+      workspaceId,
+      memberId,
+      role: typeof rec.role === 'string' ? rec.role : undefined,
+      writable: effectiveWritable && !frozen,
+      frozen,
+    });
+  }
+  return {
+    identity: {
+      authenticated: true,
+      authUserId,
+      appUserId,
+      activeWorkspaceId: typeof candidate.activeWorkspaceId === 'string' ? candidate.activeWorkspaceId : workspaces[0]?.workspaceId,
+      workspaces,
+      frozen: candidate.frozen === true,
+      sessionId: typeof candidate.sessionId === 'string' && candidate.sessionId.trim() ? candidate.sessionId.trim() : undefined,
+    },
+    rejectedWorkspaceIds,
+  };
+}
+
+/**
+ * Contract ① (`opentv-api` -> `opengame-api`):
+ * Resolves browser `om_session` via internal HTTP without touching the host DB.
+ */
+export function createOpengameSessionResolver(options: {
+  baseUrl: string;
+  serviceToken: string;
+  allowedOrigins: readonly string[];
+  amr?: Pick<Amr, 'membership'>;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): IdentityResolver {
+  const endpoint = options.baseUrl.replace(/\/+$/, '') + HOST_SESSION_RESOLVE_PATH;
+  const doFetch = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_RESOLVE_TIMEOUT_MS;
+
+  return {
+    name: 'opengame-session-resolve',
+    async resolve(c, requestedWorkspaceId) {
+      const cookie = c.req.header('cookie')?.trim() || undefined;
+      const authorization = c.req.header('authorization')?.trim() || undefined;
+      if (!authorization && !verifySameOriginCsrf(c, options.allowedOrigins)) return null;
+
+      let response: Response;
+      try {
+        response = await doFetch(endpoint, {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: {
+            'content-type': 'application/json',
+            [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
+            ...(cookie ? { cookie } : {}),
+          },
+          body: JSON.stringify({
+            ...(cookie ? { cookie } : {}),
+            ...(authorization ? { authorization } : {}),
+            ...(requestedWorkspaceId ? { workspaceId: requestedWorkspaceId } : {}),
+          }),
+        });
+      } catch {
+        throw new IdentityResolutionError(503, 'Session resolution service unavailable');
+      }
+      if (response.status === 401) {
+        await response.body?.cancel();
+        return null;
+      }
+      if (response.status === 403) {
+        await response.body?.cancel();
+        throw new IdentityResolutionError(403, 'Session resolution forbidden');
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new IdentityResolutionError(503, `Session resolution failed with HTTP ${response.status}`);
+      }
+
+      let rawPayload: unknown;
+      try {
+        rawPayload = await response.json();
+      } catch {
+        throw new IdentityResolutionError(503, 'Malformed session resolution response');
+      }
+      const normalized = normalizeResolvedIdentity(rawPayload);
+      if (!normalized) return null;
+      const { identity, rejectedWorkspaceIds } = normalized;
+
+      const targetWorkspaceId = requestedWorkspaceId || identity.activeWorkspaceId;
+      if (!targetWorkspaceId || !/^[\w-]+$/.test(targetWorkspaceId)) {
+        if (!requestedWorkspaceId && rejectedWorkspaceIds.size > 0) {
+          throw new IdentityResolutionError(403, 'Workspace lifecycle does not permit access');
+        }
+        return null;
+      }
+      if (rejectedWorkspaceIds.has(targetWorkspaceId)) {
+        throw new IdentityResolutionError(403, 'Workspace lifecycle does not permit access');
+      }
+
+      const matched = identity.workspaces.find(ws => ws.workspaceId === targetWorkspaceId);
+      const omCookieMatch = cookie ? /(?:^|;\s*)(?:om_session|om_sso_session(?:_[a-f0-9]{32})?)=([^;]+)/.exec(cookie) : null;
+      const sessionSeed = identity.sessionId || omCookieMatch?.[1];
+      const sessionSecret = sessionSeed ? `om-session:${sessionSeed}` : undefined;
+      if (matched) {
+        return {
+          actor: {
+            appUserId: identity.appUserId,
+            workspaceId: matched.workspaceId,
+            memberId: matched.memberId ?? identity.appUserId,
+            role: matched.role ?? 'member',
+            writable: matched.writable && !identity.frozen && !matched.frozen,
+          },
+          authUserId: identity.authUserId,
+          sessionSecret,
+        };
+      }
+
+      if (!options.amr) return null;
+      const actor = await options.amr.membership(identity.authUserId, targetWorkspaceId);
+      if (!actor || actor.workspaceId !== targetWorkspaceId) return null;
+      return {
+        actor: {
+          ...actor,
+          writable: actor.writable && !identity.frozen,
+        },
+        authUserId: identity.authUserId,
+        sessionSecret,
+      };
+    },
+  };
+}
