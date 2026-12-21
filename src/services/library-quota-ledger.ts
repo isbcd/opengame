@@ -532,7 +532,7 @@ export function createLibraryQuotaGuard(deps: {
     reserveUpload: (auth, uploadId, requiredBytes) =>
       guard.reserve(gatewayCallContextFromAuth(auth), `upload:${uploadId}`, requiredBytes),
     async gateUpload(auth, uploadId, upload) {
-      const copiedToLibrary = upload.purpose === 'project_asset' && /^(image|video|audio)\//.test(upload.mimeType);
+      const copiedToLibrary = upload.purpose === 'project_asset';
       if (upload.purpose !== 'library_asset' && !copiedToLibrary) return;
       if (copiedToLibrary) {
         const ctx = gatewayCallContextFromAuth(auth);
@@ -564,6 +564,24 @@ export async function settleLibraryCopyReservation(
   await db.execute(sql`
     UPDATE library_quota_reservations
     SET state = ${state}, updated_at = now()
+    WHERE workspace_id = ${workspaceId}
+      AND request_id = ${`project-upload:${sourceId}`}
+      AND state = 'active'
+  `);
+}
+
+/** Revalidates a project-media hold after probing and extends it across queue delay. */
+export async function refreshLibraryCopyReservation(
+  db: DbExecutor,
+  workspaceId: string,
+  sourceId: string,
+  sizeBytes: number,
+): Promise<void> {
+  await db.execute(sql`
+    UPDATE library_quota_reservations
+    SET reserved_bytes = ${sizeBytes},
+        expires_at = now() + make_interval(secs => ${DEFAULT_LIBRARY_QUOTA_SETTINGS.reservationTtlSec}::double precision),
+        updated_at = now()
     WHERE workspace_id = ${workspaceId}
       AND request_id = ${`project-upload:${sourceId}`}
       AND state = 'active'

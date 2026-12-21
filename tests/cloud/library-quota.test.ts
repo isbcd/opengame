@@ -201,10 +201,11 @@ test('upload gate covers library uploads and project media that is copied into t
     { purpose: 'project_asset', mimeType: 'image/png' },
     { purpose: 'project_asset', mimeType: 'video/mp4' },
     { purpose: 'project_asset', mimeType: 'audio/mpeg', instantCommit: true },
+    { purpose: 'project_asset', mimeType: 'application/octet-stream' },
   ]) {
     await assert.rejects(guard.gateUpload(ctx, 'u1', gateUploadInput(over) as never), TypeError, JSON.stringify(over));
   }
-  await guard.gateUpload(ctx, 'u1', gateUploadInput({ mimeType: 'text/plain' }) as never);
+  await assert.rejects(guard.gateUpload(ctx, 'u1', gateUploadInput({ mimeType: 'text/plain' }) as never), TypeError);
   await guard.gateUpload(ctx, 'u1', gateUploadInput({ purpose: 'font' }) as never);
 });
 

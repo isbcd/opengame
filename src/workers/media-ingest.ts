@@ -30,7 +30,7 @@ import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
 import { exportArchiveGeneration } from '../services/export-archive.ts';
 import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
-import { settleLibraryCopyReservation } from '../services/library-quota-ledger.ts';
+import { refreshLibraryCopyReservation, settleLibraryCopyReservation } from '../services/library-quota-ledger.ts';
 import { syncPrismGameTemplatesToS3, type SyncPrismGameS3Deps } from '../services/prism-game-s3-sync.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
 import {
@@ -1248,8 +1248,8 @@ async function promoteFileToLibraryOrProject(
     blobMetadata = toBlobMetadata(probed, normalized.normalized ? { sdrNormalized: true } : {});
   }
 
+  if (params.purpose === 'project_asset' && params.uploadId) { if (modality === 'font') await settleLibraryCopyReservation(deps.db, params.workspaceId, params.uploadId, 'released'); else await refreshLibraryCopyReservation(deps.db, params.workspaceId, params.uploadId, sizeBytes); }
   const blobKey = workspaceBlobKey(params.workspaceId, sha256);
-
   // Optional companion font license blob (e.g. uploaded alongside font/project asset).
   let licenseSha256: string | null = null;
   let licenseBlobKey: string | null = null;
@@ -3929,6 +3929,7 @@ export async function handleLibraryCopyJob(
       probed = await probe(localFile);
     } catch { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released'); return { status: 'skipped', reason: 'not_media' }; }
     if (!isLibraryModality(probed.modality)) { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released'); return { status: 'skipped', reason: 'not_media' }; }
+    await refreshLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, streamed.bytes);
 
     const assetId = deterministicUuid(`library-copy:${payload.sourceId}:asset`);
     const versionId = deterministicUuid(`library-copy:${payload.sourceId}:version`);

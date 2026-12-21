@@ -9,6 +9,7 @@ import {
   reserveLibraryCapacity,
   reconcileWorkspaceLibraryLedger,
   settleLibraryCopyReservation,
+  refreshLibraryCopyReservation,
 } from '../../src/services/library-quota-ledger.ts';
 
 const { env: testEnv } = await import('node:process');
@@ -166,6 +167,8 @@ test('with PostgreSQL, project-media holds survive ticket commit until library_c
     });
     await db.execute(sql`UPDATE upload_tickets SET state = 'committed' WHERE id = ${uploadId}`);
     assert.equal((await getLibraryUsage(db, workspaceId, 'free', enforcing)).reservedBytes, 60 * MIB);
+    await refreshLibraryCopyReservation(db, workspaceId, uploadId, 55 * MIB);
+    assert.equal((await getLibraryUsage(db, workspaceId, 'free', enforcing)).reservedBytes, 55 * MIB);
     await assert.rejects(
       reserveLibraryCapacity(db, {
         workspaceId, plan: 'free', requestId: `project-upload:${randomUUID()}`, sizeBytes: 50 * MIB, settings: enforcing,
