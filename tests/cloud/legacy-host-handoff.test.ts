@@ -1038,6 +1038,54 @@ describe('L17 passthrough top-level silent sign-in', () => {
     return { start, step, jar, request, f };
   }
 
+  it('ODSM-064 leaves no partial session after an interrupted legacy hop and signs in once on re-entry', async t => {
+    const { f, step, jar } = await sharedBrowser(false);
+    const account = await f.user();
+    const original = await createBrowserSession(f.store, account);
+    const created = t.mock.method(f.store, 'createSession');
+    const issueTicket = async (id: string) => {
+      const params = new URLSearchParams({ returnTo, attempt: id });
+      const old = await step('/studio/auth/legacy-handoff/start?' + params);
+      assert.equal(old.origin + old.pathname, APP + '/auth/legacy-handoff');
+      const page = await f.app.request(old.pathname + old.search, {
+        headers: { ...NAV, cookie: SESSION_COOKIE_NAME + '=' + original.token },
+      });
+      assert.equal(page.status, 302);
+      assert.equal(await page.text(), '');
+      const next = new URL(page.headers.get('location')!);
+      assert.equal(next.origin + next.pathname, SITE + '/studio/auth/legacy-handoff/complete');
+      assert.ok(next.searchParams.get('code'));
+      assert.ok(next.href.endsWith('#'));
+      return next;
+    };
+
+    // Close the tab after the old host issues the ticket, before requesting complete.
+    const abandoned = await issueTicket(attempt);
+    const probe = await f.app.request('/studio/auth/session', {
+      headers: { ...GATEWAY, cookie: [...jar].map(([key, value]) => key + '=' + value).join('; ') },
+    });
+    assert.equal(probe.status, 200);
+    assert.equal((await probe.json()).authenticated, false);
+    assert.equal(created.mock.callCount(), 0);
+
+    const retry = await issueTicket('b'.repeat(32));
+    assert.ok(retry.searchParams.get('code') !== abandoned.searchParams.get('code'));
+    assert.notEqual(retry.searchParams.get('sh'), abandoned.searchParams.get('sh'));
+    assert.equal((await step(retry.href)).href, SITE + returnTo + '#');
+    const token = jar.get(SESSION_COOKIE_NAME)!;
+    const session = await f.store.findActiveSessionByTokenHash(sha256Hex(token));
+    assert.equal(session?.userId, account.userId);
+    assert.equal(session?.workspaceId, account.workspaceId);
+    assert.equal(await signedIn(f, original.token), account.userId);
+    assert.equal(created.mock.callCount(), 1);
+
+    // Even a delayed delivery from the closed tab must leave the new session intact.
+    assert.equal((await step(abandoned.href)).href, SITE + returnTo + '#');
+    assert.ok(jar.get(SESSION_COOKIE_NAME) === token);
+    assert.equal(await signedIn(f, token), account.userId);
+    assert.equal(created.mock.callCount(), 1);
+  });
+
   for (const dual of [false, true]) {
     it(`reconciles independent starts before overlapping completions (dual=${dual})`, async t => {
       t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
