@@ -17,6 +17,9 @@ const mediaInput = z.object({
   durationSec: z.number().int().positive().optional(),
   aspectRatio: z.string().optional(),
   generateAudio: z.boolean().optional(),
+  prompt: z.string().max(16_000).optional(),
+  dialogueText: z.string().max(16_000).optional(),
+  text: z.string().max(16_000).optional(),
   batchCount: z.literal(1).optional(),
 });
 
@@ -59,7 +62,7 @@ function defaultClientStatusAndCode(status: number): { status: DeniedStatus; cod
     case 409:
       return { status: 409, code: 'MEDIA_CONFLICT', fallbackMessage: 'Media request conflicted with current state.' };
     case 422:
-      return { status: 422, code: 'MEDIA_UNPROCESSABLE', fallbackMessage: 'Media request could not be processed.' };
+      return { status: 422, code: 'MEDIA_REQUEST_INVALID', fallbackMessage: 'Media request parameters were rejected.' };
     case 429:
       return { status: 429, code: 'MEDIA_RATE_LIMITED', fallbackMessage: 'Media service rate limit exceeded. Please retry shortly.' };
     default:
@@ -309,14 +312,23 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
       if (modality === 'text') {
         return 0n;
       }
-      const resolution =
+      const rawResolution =
         spec.resolution ?? (modality === 'image' ? '1K' : modality === 'video' ? '720p' : undefined);
+      // MiniMax H3 standard-definition tier is 768p rather than 720p.
+      const resolution =
+        bareModel === 'minimax-h3' && (!rawResolution || rawResolution.toLowerCase() === '720p')
+          ? '768p'
+          : rawResolution;
       const duration =
         modality === 'video'
           ? (spec.durationSec ?? 5)
           : modality === 'audio' && /music/i.test(bareModel)
             ? (spec.durationSec ?? 5)
             : spec.durationSec;
+      const audioText =
+        modality === 'audio'
+          ? (spec.dialogueText ?? spec.prompt ?? spec.text)?.trim() || undefined
+          : undefined;
       const body: Record<string, unknown> = {
         mode: 'exact',
         model: bareModel,
@@ -327,9 +339,14 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
         ...(modality === 'video' && spec.generateAudio !== undefined
           ? { audio: spec.generateAudio ? 'on' : 'off' }
           : {}),
+        ...(audioText ? { prompt: audioText } : {}),
       };
       const price = await call(actor, 'pricing/estimate', body);
-      if (price?.exact !== true || price.range || !Number.isSafeInteger(price.credits) || price.credits < 0) {
+      // 0-credit waivers strictly require exact=true; positive single-point AMR estimates
+      // (exact=false, range=false, integer credits > 0) are accepted per media-estimate.ts.
+      const validZeroWaiver = price?.exact === true && !price.range && price.credits === 0;
+      const validPaidQuote = !price?.range && Number.isSafeInteger(price?.credits) && price.credits > 0;
+      if (!validZeroWaiver && !validPaidQuote) {
         throw new Denied(409, 'EXACT_PRICE_REQUIRED');
       }
       return BigInt(price.credits);

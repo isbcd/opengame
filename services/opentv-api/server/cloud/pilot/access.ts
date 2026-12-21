@@ -19,12 +19,16 @@ export class Denied extends Error {
   readonly detail?: string;
   readonly missingNodeIds?: string[];
   readonly unpricedNodeIds?: string[];
-  constructor(status: DeniedStatus, code: string, extra?: DeniedExtra) {
+  constructor(status: DeniedStatus, code: string, extra?: DeniedExtra | string) {
     super(code);
     this.status = status;
-    this.detail = extra?.detail;
-    this.missingNodeIds = extra?.missingNodeIds;
-    this.unpricedNodeIds = extra?.unpricedNodeIds;
+    if (typeof extra === 'string') {
+      this.detail = extra;
+    } else {
+      this.detail = extra?.detail;
+      this.missingNodeIds = extra?.missingNodeIds;
+      this.unpricedNodeIds = extra?.unpricedNodeIds;
+    }
   }
 }
 
