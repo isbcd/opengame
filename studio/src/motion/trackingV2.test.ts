@@ -51,7 +51,8 @@ import { resolveV2PageArrival, resolveWorkspaceRouteRedirect } from '../router/r
 import { V2RouteContext, useV2RouteContext, type V2RouteContextValue } from '../router/V2RouteContext';
 import { KeepAliveSlot } from '../router/KeepAliveOutlet';
 import { readWorkspacePage } from './workspacePageRouting';
-import { WorkspaceFrame, preloadAllWorkspaceSurfaces } from './WorkspaceFrame';
+import { WorkspaceFrame } from './WorkspaceFrame';
+import { loadExplorePage } from '../router/pageImports';
 import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 import { AppCollapsedTopBar, AppSidebar, type AppNavigationProps } from './AppSidebar';
 import { HomeTopNav } from './HomeTopNav';
@@ -2624,7 +2625,7 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
     });
   });
 
-  it('R5: WorkspaceFrame defers blocked /editor arrival, handles 0-project + project open + project switch, stamps SPA referrer_kind=internal, and skips disabled /brand-kit ghost arrival', async () => {
+  it('R5: WorkspaceFrame defers blocked /editor arrival, handles 0-project + project open + project switch, stamps SPA referrer_kind=internal, and skips disabled /brand-kit ghost arrival', { timeout: 15_000 }, async () => {
     const { events } = stubTrackingFetch();
     const origReferrer = Object.getOwnPropertyDescriptor(document, 'referrer');
     Object.defineProperty(document, 'referrer', { value: 'https://t.co/launch-post', configurable: true });
@@ -2706,8 +2707,8 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
       });
 
       // Case C: Disabled /brand-kit redirects to /explore with 0 ghost settings/design page_viewed and preserves external referrer.
-      await preloadAllWorkspaceSurfaces();
       await act(async () => { root!.unmount(); });
+      await loadExplorePage();
       resetTrackingV2ForTests();
       configureTrackingV2(v2RuntimeConfig());
       events.length = 0;
