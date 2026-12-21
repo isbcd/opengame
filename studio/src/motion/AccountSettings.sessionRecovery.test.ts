@@ -107,8 +107,12 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
       dispatchTabEvent('visibilitychange');
       dispatchTabEvent('focus');
     });
-    // The merged session and billing listeners can both refresh on return.
-    expect(summaryReads()).toBeGreaterThan(before);
+    // With merged-session revalidation, visibility and focus each start a summary and a billing refresh.
+    expect(hooks.request.mock.calls.map(([route]) => route).slice(before)).toEqual([
+      'account/summary', 'account/summary?refresh=true',
+      'account/summary', 'account/summary?refresh=true',
+    ]);
+    expect(summaryReads()).toBe(before + 4);
     expect(avatar()).not.toBe('B');
     expect(getPrivateSwrIdentity()).not.toBe('u2:default');
 
@@ -116,10 +120,10 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
     expect(avatar()).toBe('B');
     expect(getPrivateSwrIdentity()).toBe('u2:default');
 
+    expect(summaryReads()).toBe(before + 4);
     // A verified switch must settle even after the summary cache expires.
-    const settled = summaryReads();
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    expect(summaryReads()).toBe(settled);
+    expect(summaryReads()).toBe(before + 4);
     expect(avatar()).toBe('B');
     expect(getPrivateSwrIdentity()).toBe('u2:default');
 
