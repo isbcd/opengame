@@ -1,6 +1,8 @@
 export const enRemakeInput = {
   urlHint: 'Paste a video link or share text from Douyin, Bilibili, YouTube or Xiaohongshu',
   invalidUrl: 'No valid link found. Include http:// or https:// in the address.',
+  unsupportedExternalUrl: 'Cloud mode cannot parse external platform links (Douyin, Xiaohongshu, Bilibili, YouTube, etc.). Download the video and switch to Local video to upload an MP4.',
+  switchToUpload: 'Switch to Local video',
   clearUrl: 'Clear link',
   clearDraft: 'Clear draft', clearDraftHint: 'This cannot be undone. Drafts for other sources will be kept.',
   storyTitle: 'Story title', optionalTitle: 'Title (optional)', storyBody: 'Story text',
@@ -35,6 +37,8 @@ export const enRemakeInput = {
 export const zhRemakeInput = {
   urlHint: '粘贴抖音、B 站、YouTube、小红书链接或分享文案',
   invalidUrl: '未识别到有效链接，请粘贴包含 http:// 或 https:// 的地址。',
+  unsupportedExternalUrl: '云端暂不支持直接解析抖音、小红书、B 站、YouTube 等平台外链，请下载视频后切换到「本地视频」上传 MP4。',
+  switchToUpload: '切换到本地视频',
   clearUrl: '清空链接',
   clearDraft: '清空草稿', clearDraftHint: '清空后无法恢复，其他素材来源的草稿会保留。',
   storyTitle: '短篇标题', optionalTitle: '标题（可选）', storyBody: '短篇正文',

@@ -16,6 +16,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useNavigate } from 'react-router';
 import type { WorkflowTemplate } from '@shared/types';
 import { cloudEnabled } from '@/api/cloud';
+import { productMediaUrl } from '@/api/transport';
 import { buildWorkspacePath } from '@/router/paths';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
@@ -38,30 +39,30 @@ interface ToolSection {
 }
 
 function resolveTemplateCover(tpl: WorkflowTemplate): string {
-  if (tpl.coverImageUrl) return tpl.coverImageUrl;
+  if (tpl.coverImageUrl) return productMediaUrl(tpl.coverImageUrl);
   const hay = `${tpl.id} ${tpl.name} ${tpl.category}`.toLowerCase();
   if (hay.includes('changan') || hay.includes('comic') || hay.includes('漫剧')) {
-    return '/covers/cyber-changan.jpg';
+    return productMediaUrl('/covers/cyber-changan.jpg');
   }
   if (hay.includes('lipsync') || hay.includes('口型') || hay.includes('digital')) {
-    return '/covers/digital-lipsync.jpg';
+    return productMediaUrl('/covers/digital-lipsync.jpg');
   }
   if (hay.includes('mecha') || hay.includes('sci') || hay.includes('机甲')) {
-    return '/covers/mecha-wasteland.jpg';
+    return productMediaUrl('/covers/mecha-wasteland.jpg');
   }
   if (hay.includes('midnight') || hay.includes('call') || hay.includes('午夜')) {
-    return '/covers/midnight-call.jpg';
+    return productMediaUrl('/covers/midnight-call.jpg');
   }
   if (hay.includes('twist') || hay.includes('revenge') || hay.includes('反转')) {
-    return '/covers/twist-revenge.jpg';
+    return productMediaUrl('/covers/twist-revenge.jpg');
   }
   if (hay.includes('xianxia') || hay.includes('sword') || hay.includes('仙侠')) {
-    return '/covers/xianxia-sword.jpg';
+    return productMediaUrl('/covers/xianxia-sword.jpg');
   }
   if (hay.includes('3d') || hay.includes('stage') || hay.includes('ab')) {
-    return '/covers/ab-compare.jpg';
+    return productMediaUrl('/covers/ab-compare.jpg');
   }
-  return '/covers/neon-rain.jpg';
+  return productMediaUrl('/covers/neon-rain.jpg');
 }
 
 export const AllToolsDrawer: React.FC = () => {
@@ -588,7 +589,7 @@ export const AllToolsDrawer: React.FC = () => {
                           <div className="otv-template-cover-scrim" />
                           <div className="otv-template-cover-badges">
                             <span className="otv-badge">
-                              {tpl.aspectRatio} · {tpl.nodes.length} {isZh ? '节点' : 'nodes'}
+                              {tpl.aspectRatio} · {tpl.nodeCount ?? tpl.nodes.length} {isZh ? '节点' : 'nodes'}
                             </span>
                             {!tpl.builtin && (
                               <IconButton

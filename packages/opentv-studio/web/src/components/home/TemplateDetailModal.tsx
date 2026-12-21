@@ -32,6 +32,7 @@ import {
   formatModelLabel,
   normalizeCreationPrompt,
   resolveTemplateMode,
+  sanitizeTemplateNodeLabel,
   shouldShowWorkflowNodes,
   type ResolvedTemplateMode,
 } from './templateHelpers';
@@ -572,6 +573,8 @@ export function TemplateDetailModal({
     };
   }, []);
 
+  const [showAllNodes, setShowAllNodes] = useState(false);
+
   useEffect(() => {
     setActiveTab('primary');
     window.clearTimeout(promptTimerRef.current);
@@ -579,6 +582,7 @@ export function TemplateDetailModal({
     setCopiedPrompt(false);
     setCopiedShare(false);
     setModelsExpanded(false);
+    setShowAllNodes(false);
     setMediaDims(null);
     setFailedCoverSrc(null);
     setFailedVideoKey(null);
@@ -598,12 +602,17 @@ export function TemplateDetailModal({
   const hasWorkflow = mode === 'canvas' || mode === 'reference';
   const canOpenCanvas = mode === 'canvas';
 
-  const previewNodes = useMemo<CanvasNode[]>(() => {
+  const allPreviewNodes = useMemo<CanvasNode[]>(() => {
     if (!item) return [];
-    if (item.nodes && item.nodes.length > 0) return item.nodes.slice(0, 10);
-    if (item.buildGraph) return item.buildGraph().nodes.slice(0, 10);
+    if (item.nodes && item.nodes.length > 0) return item.nodes;
+    if (item.buildGraph) return item.buildGraph().nodes;
     return [];
   }, [item]);
+
+  const previewNodes = useMemo<CanvasNode[]>(
+    () => (showAllNodes ? allPreviewNodes : allPreviewNodes.slice(0, 10)),
+    [allPreviewNodes, showAllNodes],
+  );
 
   const resolvedModels = useMemo<string[]>(() => {
     if (!item) return [];
@@ -970,7 +979,7 @@ export function TemplateDetailModal({
                         {previewNodes.map((node, idx) => {
                           const data = node.data as { label?: string; nodeType?: string; model?: string } | undefined;
                           const typeTag = formatNodeTypeTag(data?.nodeType || node.type || 'node', zh);
-                          const nodeLabel = data?.label || `${typeTag} ${idx + 1}`;
+                          const nodeLabel = sanitizeTemplateNodeLabel(data?.label, typeTag, idx);
                           const nodeModel = data?.model ? formatModelLabel(data.model) : undefined;
                           return (
                             <div key={node.id || idx} className="otv-tpl-node-card">
@@ -983,6 +992,29 @@ export function TemplateDetailModal({
                           );
                         })}
                       </div>
+
+                      {allPreviewNodes.length > 10 && !showAllNodes && (
+                        <div>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => setShowAllNodes(true)}
+                          >
+                            {zh
+                              ? `展开全部 ${allPreviewNodes.length} 个预览节点`
+                              : `Show all ${allPreviewNodes.length} preview nodes`}
+                          </Button>
+                        </div>
+                      )}
+
+                      {item.nodeCount > previewNodes.length && (
+                        <p className="otv-tpl-workflow-note" style={{ marginBottom: 0 }}>
+                          {zh
+                            ? `当前展示前 ${previewNodes.length} 个核心节点（打开画布后包含完整 ${item.nodeCount} 个节点）。`
+                            : `Showing ${previewNodes.length} key preview nodes (${item.nodeCount} total in full canvas).`}
+                        </p>
+                      )}
 
                       <p className="otv-tpl-workflow-note">
                         {zh

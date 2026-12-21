@@ -3,6 +3,71 @@ import type { AssetKind } from '@shared/types';
 export const MAX_COMPOSER_FILES = 30;
 export const MAX_UPLOAD_FILE_BYTES = 50 * 1024 * 1024;
 
+const COMPOSER_ALLOWED_EXTENSIONS = new Set([
+  // Images
+  'png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'svg', 'bmp',
+  // Video
+  'mp4', 'mov', 'webm', 'm4v', 'mkv', 'avi',
+  // Audio
+  'mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'flac',
+  // Scripts, subtitles, and creative docs
+  'txt', 'md', 'markdown', 'csv', 'fountain', 'srt', 'vtt', 'lrc', 'ass', 'ssa',
+  'pdf', 'doc', 'docx', 'rtf', 'json', 'yaml', 'yml', 'xml',
+  // 3D assets
+  'glb', 'gltf', 'obj', 'stl', '3mf',
+]);
+
+const COMPOSER_BLOCKED_EXTENSIONS = new Set([
+  'exe', 'dll', 'bat', 'cmd', 'msi', 'com', 'scr', 'ps1', 'vbs', 'wsf',
+  'app', 'dmg', 'pkg', 'deb', 'rpm', 'sh', 'bash', 'zsh', 'bin', 'run',
+  'apk', 'ipa', 'so', 'dylib', 'jar', 'class', 'elf', 'sys', 'drv',
+]);
+
+export const COMPOSER_FILE_ACCEPT = [
+  'image/*',
+  'video/*',
+  'audio/*',
+  '.txt', '.md', '.markdown', '.csv', '.fountain', '.srt', '.vtt', '.lrc', '.ass', '.ssa',
+  '.pdf', '.doc', '.docx', '.rtf', '.json', '.yaml', '.yml', '.xml',
+  '.glb', '.gltf', '.obj', '.stl', '.3mf',
+].join(',');
+
+function extractFileExtension(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? name;
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot === base.length - 1) return '';
+  return base.slice(dot + 1).toLowerCase();
+}
+
+export function isSupportedComposerFile(file: { name: string; type?: string }): boolean {
+  const ext = extractFileExtension(file.name);
+  if (ext && COMPOSER_BLOCKED_EXTENSIONS.has(ext)) return false;
+  if (ext && COMPOSER_ALLOWED_EXTENSIONS.has(ext)) return true;
+  if (ext) return false;
+  const mime = (file.type || '').trim().toLowerCase();
+  if (!mime) return false;
+  if (mime.startsWith('image/') || mime.startsWith('video/') || mime.startsWith('audio/')) {
+    return true;
+  }
+  if (mime === 'application/pdf' || mime === 'application/json') return true;
+  if (mime.startsWith('text/') && !mime.includes('javascript') && !mime.includes('shell')) {
+    return true;
+  }
+  return false;
+}
+
+export function filterSupportedComposerFiles<T extends { name: string; type?: string }>(
+  files: readonly T[],
+): { accepted: T[]; rejected: T[] } {
+  const accepted: T[] = [];
+  const rejected: T[] = [];
+  for (const file of files) {
+    if (isSupportedComposerFile(file)) accepted.push(file);
+    else rejected.push(file);
+  }
+  return { accepted, rejected };
+}
+
 type MinimalFsEntry = {
   isFile: boolean;
   isDirectory: boolean;

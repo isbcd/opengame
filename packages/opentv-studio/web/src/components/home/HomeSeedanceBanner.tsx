@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
 import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
@@ -49,7 +49,13 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
   const setAgentDock = useAppStore((s) => s.setAgentDock);
   const saveActiveCanvas = useAppStore((s) => s.saveActiveCanvas);
   const refreshModels = useAppStore((s) => s.refreshModels);
+  const models = useAppStore((s) => s.models);
   const pushToast = useAppStore((s) => s.pushToast);
+  const resolvedBannerModel = useMemo(() => resolveSeedanceBannerModel(models), [models]);
+  const displayVersion =
+    resolvedBannerModel.tier === 'fallback-seedance' && /2\.5/i.test(resolvedBannerModel.model?.id ?? '')
+      ? '2.5'
+      : copy.wordmarkVersion;
 
   const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
   const [userPaused, setUserPaused] = useState(false);
@@ -217,7 +223,7 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
           </span>
           <span className="otv-sd26-wordmark">
             <span>{copy.wordmarkBrand}</span>
-            <span className="otv-sd26-ver">{copy.wordmarkVersion}</span>
+            <span className="otv-sd26-ver">{displayVersion}</span>
           </span>
           <span className="otv-sd26-tagline">{copy.tagline}</span>
           <span className="otv-sd26-actions">

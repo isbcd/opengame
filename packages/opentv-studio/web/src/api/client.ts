@@ -199,7 +199,7 @@ export function uploadBlobDirect(file: Blob, projectId?: string) {
 
 async function cloudDocs(projectId: string, rows: CanvasRow[]) {
   const signal = cloudSignal();
-  const docs = rows.map(row => canvasDocument(projectId, row));
+  const docs = rows.map((row, index) => canvasDocument(projectId, row, index));
   await signCanvases(request, docs);
   signal?.throwIfAborted();
   return docs;
@@ -245,7 +245,16 @@ export const api = {
     initialPrompt?: string; draftId?: string; source?: 'seedance_banner'; entryId?: string;
   }, includeDraftScope = false): Promise<{ project: ProjectMetadata; canvas?: CanvasDocument; draftScope?: string }> {
     if (isCloud()) {
-      return createdProject(await request('/projects', { method: 'POST', body: JSON.stringify({ name: input.name }) }));
+      return createdProject(
+        await request('/projects', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: input.name,
+            ...(input.kind ? { kind: input.kind } : {}),
+            ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
+          }),
+        }),
+      );
     }
     const { draftId, source, entryId, ...projectInput } = input;
     const data = await request<{ project?: ProjectMetadata; canvas?: CanvasDocument; draftScope?: string }>('/projects', {
@@ -348,9 +357,10 @@ export const api = {
   },
 
   async createCanvas(projectId: string, name?: string): Promise<CanvasDocument> {
+    const resolvedName = name?.trim() || 'Canvas 1';
     const data = await request<unknown>(`/projects/${encodeURIComponent(projectId)}/canvases`, {
       method: 'POST',
-      body: JSON.stringify(isCloud() ? { graph: { name, nodes: [], edges: [] } } : { name }),
+      body: JSON.stringify(isCloud() ? { graph: { name: resolvedName, nodes: [], edges: [] } } : { name: resolvedName }),
     });
     if (isCloud()) return canvasDocument(projectId, data as CanvasRow);
     return unwrap<CanvasDocument>(data, 'canvas');

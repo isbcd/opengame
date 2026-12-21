@@ -1110,10 +1110,13 @@ export function AdaptStudio() {
   }, [draft]);
 
   const scrape = cloudEnabled('YtDlpScrape');
+  const extractedUrl = useMemo(() => extractFirstUrl(videoUrl), [videoUrl]);
   const link = useMemo(() => {
-    const value = extractFirstUrl(videoUrl);
-    return scrape || (value && /^https?:.*\.(mp4|mov|webm)$/i.test(value.split(/[?#]/)[0])) ? value : null;
-  }, [videoUrl, scrape]);
+    if (!extractedUrl) return null;
+    return scrape || /^https?:.*\.(mp4|mov|webm)$/i.test(extractedUrl.split(/[?#]/)[0])
+      ? extractedUrl
+      : null;
+  }, [extractedUrl, scrape]);
   const allowPreview = !isApiMounted() && scrape;
   const videoLink = useLinkPreview(allowPreview && !analysis && sourceTab === 'link' ? link : null);
   const { pasted, prepare } = videoLink;
@@ -1239,7 +1242,8 @@ export function AdaptStudio() {
   const busy = analyzing || loadingHistoryId !== null;
   const storyLength = storyText.trim().length;
   const { min, max } = storyLimits;
-  const invalidLink = sourceTab === 'link' && Boolean(videoUrl.trim()) && !link;
+  const unsupportedExternalLink = sourceTab === 'link' && !scrape && Boolean(extractedUrl) && !link;
+  const invalidLink = sourceTab === 'link' && Boolean(videoUrl.trim()) && !extractedUrl;
   const storyHint = storyLength === 0 ? formatCopy(t.minLength, { min })
     : storyLength < min ? formatCopy(t.remaining, { count: storyLength, remaining: min - storyLength })
     : storyLength > max ? formatCopy(t.over, { count: storyLength - max, max })
@@ -1933,6 +1937,18 @@ export function AdaptStudio() {
                   <strong>{videoLink.preview.title}</strong>
                   <span>{sourceClock(videoLink.preview.durationSec)}</span>
                 </div>
+              )}
+              {unsupportedExternalLink && !reuseMatch && !analyzing && (
+                <Alert
+                  variant="warning"
+                  data-testid="adapt-unsupported-external-link"
+                  description={t.unsupportedExternalUrl}
+                  action={
+                    <Button type="button" variant="secondary" size="sm" onClick={() => changeSource('upload')}>
+                      {t.switchToUpload}
+                    </Button>
+                  }
+                />
               )}
               {videoLink.error && !reuseMatch && !videoLink.loading && !analyzing && (
                 <Alert variant="error"
