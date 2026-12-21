@@ -944,6 +944,7 @@ export function SuperAgentWorkspace({
   previewArtifactsRef.current = previewArtifacts;
   // A public trial is already on screen when its chat write or subscription echo arrives.
   const pendingPublicTrials = useRef(new Map<string, SuperAgentArtifact>());
+  const pendingDesignOpenRef = useRef<{ chatId: string; artifactId: string } | null>(null);
   const latestSnapshot = useRef<SuperAgentChat | null>(initialCachedChat);
   const previewArtifactIdsRef = useRef<Set<string>>(new Set());
   const localPreviewArtifactIds = useMemo(
@@ -1484,10 +1485,16 @@ export function SuperAgentWorkspace({
         : [...previewArtifactIdsRef.current].filter(id => !allIds.includes(id));
       const mergedOpenIds = [...allIds, ...localIds];
       setOpenTabIds(mergedOpenIds);
-      const initialActive = activeId && allIds.includes(activeId)
-        ? activeId
-        : allIds.at(-1) ?? localIds.at(-1) ?? NEW_VIEWER_TAB_ID;
-      setActiveTabId(current => (!switchedBetweenChats && previewArtifactIdsRef.current.has(current) ? current : initialActive));
+      const pendingDesignId = pendingDesignOpenRef.current?.chatId === next.id
+        && allIds.includes(pendingDesignOpenRef.current.artifactId)
+        ? pendingDesignOpenRef.current.artifactId
+        : undefined;
+      if (pendingDesignId) pendingDesignOpenRef.current = null;
+      const initialActive = pendingDesignId
+        ?? (activeId && allIds.includes(activeId)
+          ? activeId
+          : allIds.at(-1) ?? localIds.at(-1) ?? NEW_VIEWER_TAB_ID);
+      setActiveTabId(current => (!switchedBetweenChats && !pendingDesignId && previewArtifactIdsRef.current.has(current) ? current : initialActive));
       const initialArtifact = artifacts.find(item => item.id === initialActive);
       const key = viewerChoiceKey(superAgentCacheOwner(), next.id);
       let open = viewerChoices.current.get(key);
@@ -1504,12 +1511,18 @@ export function SuperAgentWorkspace({
         && (isCloudGameChat(next)
           ? initialArtifact.buildPhase === 'playable_preview' || initialArtifact.buildPhase === 'ready'
           : initialArtifact.buildPhase === 'building');
-      const autoOpen = Boolean(newMotion || newDesign || openRunningGame || isTvCanvasArtifact(initialArtifact));
+      const autoOpen = Boolean(pendingDesignId || newMotion || newDesign || openRunningGame || isTvCanvasArtifact(initialArtifact));
       if (newMotion && open !== false) setAutomaticallyOpenedMotionId(initialArtifact.id);
-      if (open !== undefined || switchedBetweenChats || autoOpen) {
-        setViewerOpen(open ?? autoOpen);
+      if (pendingDesignId || open !== undefined || switchedBetweenChats || autoOpen) {
+        setViewerOpen(pendingDesignId ? true : (open ?? autoOpen));
       }
       if (switchedBetweenChats) setViewerExpanded(false);
+    } else if (pendingDesignOpenRef.current?.chatId === next.id && allIds.includes(pendingDesignOpenRef.current.artifactId)) {
+      const pendingDesignId = pendingDesignOpenRef.current.artifactId;
+      pendingDesignOpenRef.current = null;
+      setOpenTabIds(current => (current.includes(pendingDesignId) ? current : [...current, pendingDesignId]));
+      setActiveTabId(pendingDesignId);
+      setViewerOpen(true);
     } else if (sig !== prev.sig || activeId !== prev.activeId) {
       const newIds = allIds.filter(id => !prev.artifactIds.includes(id) && !pendingPublicTrials.current.has(id));
       const activePresentedAt = activeId ? presentedById[activeId] : undefined;
@@ -1589,11 +1602,12 @@ export function SuperAgentWorkspace({
   const resetForOwnerChange = useEffectEvent((previousOwner: string, nextOwner: string) => {
     // On cold identity bootstrap, preserve only the layout choice, not the previous
     // snapshot or artifact content. Restore its selected tab after the new scoped read.
+    const currentTabId = activeTabIdRef.current;
     const canRestoreViewer = previousOwner.startsWith('cloud:|') && nextOwner.startsWith('cloud:') && !nextOwner.startsWith('cloud:|')
-      && !cloudGuest && active && chatId && latestSnapshot.current?.id === chatId && viewerOpen;
+      && !cloudGuest && active && chatId && (latestSnapshot.current?.id === chatId || pendingDesignOpenRef.current?.chatId === chatId) && viewerOpen;
     cancelPendingViewerRestore();
     pendingViewerRestore.current = canRestoreViewer
-      ? { owner: nextOwner, chatId, tabId: activeTabId, expanded: viewerExpanded }
+      ? { owner: nextOwner, chatId, tabId: currentTabId, expanded: viewerExpanded }
       : null;
     latestSnapshot.current = null;
     setActiveChat(null);
@@ -1695,8 +1709,12 @@ export function SuperAgentWorkspace({
         pendingViewerRestore.current = null;
         const { artifacts, replaced } = presentChatArtifacts(availableArtifacts(snapshot.artifacts));
         const tabId = replaced.get(restore.tabId) ?? restore.tabId;
-        if (tabId === NEW_VIEWER_TAB_ID || artifacts.some(artifact => artifact.id === tabId)) {
+        if (tabId !== NEW_VIEWER_TAB_ID && artifacts.some(artifact => artifact.id === tabId)) {
           setActiveTabId(tabId);
+          setViewerOpen(true);
+          setViewerExpanded(restore.expanded);
+        } else if (tabId === NEW_VIEWER_TAB_ID) {
+          if (artifacts.length === 0) setActiveTabId(NEW_VIEWER_TAB_ID);
           setViewerOpen(true);
           setViewerExpanded(restore.expanded);
         } else {
@@ -2462,6 +2480,7 @@ export function SuperAgentWorkspace({
       const linked = existing.conversations[0];
       if (linked) {
         const linkedArtifactId = `design:${projectId}`;
+        pendingDesignOpenRef.current = { chatId: linked.id, artifactId: linkedArtifactId };
         handedOffDesignProjectRef.current = projectId;
         setOpenTabIds(prev => (prev.includes(linkedArtifactId) ? prev : [...prev, linkedArtifactId]));
         setActiveTabId(linkedArtifactId);
@@ -2504,6 +2523,7 @@ export function SuperAgentWorkspace({
         supportsChoiceCard: false,
         requestId: `open-design:${projectId}`,
       });
+      pendingDesignOpenRef.current = { chatId: conversation.id, artifactId };
       applyChatSnapshot(conversation, true);
       setOpenTabIds(prev => (prev.includes(artifactId) ? prev : [...prev, artifactId]));
       setActiveTabId(artifactId);

@@ -175,7 +175,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_write',
-    'Create or update a Game, Design, Motion, or TV project. Game: create (requestId, prompt, title?, genre?, style?, orientation?, runtimeKits?; blank index.html default), duplicate, update_meta (title?, description?, controls?, genre?, orientation?, params?: {cover, gameplayScreenshots, ads, i18n}), set_status. Design: create (requestId, title, scenario, templateId, designSystemId); edit files in mount. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version. TV: create (requestId, title|prompt, aspectRatio?, templateId?), update_meta (title?, aspectRatio?).',
+    'Create/update a project. Game: create (requestId, prompt, title?, genre?, style?, orientation?, runtimeKits?; blank index.html default), duplicate, update_meta (title?, description?, controls?, genre?, orientation?, params?: {cover, gameplayScreenshots, ads, i18n: {"zh-CN": {title, description, controls}}}), set_status. Design: create (requestId, title, scenario, templateId, designSystemId); edit files in mount. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version. TV: create (requestId, title|prompt, aspectRatio?, templateId?), update_meta (title?, aspectRatio?).',
     [
       'canvasId',
       'requestId',

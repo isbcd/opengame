@@ -121,7 +121,13 @@ async function parseUpstreamClientError(response: Response): Promise<Denied> {
     || (typeof parsed?.detail === 'string' && parsed.detail)
     || (typeof parsed?.error === 'string' && parsed.error)
     || (!parsed && rawText && !isRawStructuredOrHtml ? rawText : '');
-  const code = normalizeUpstreamCode(rawCode, defaults.code);
+  const normalizedCode = normalizeUpstreamCode(rawCode, defaults.code);
+  const code =
+    response.status === 401
+      ? defaults.code
+      : response.status === 404 && (normalizedCode === 'MODEL_NOT_FOUND' || normalizedCode === 'NOT_FOUND')
+        ? defaults.code
+        : normalizedCode;
   const detail = sanitizeUpstreamText(rawMessage) || defaults.fallbackMessage;
   return new Denied(defaults.status, code, { detail });
 }
@@ -136,10 +142,21 @@ const CLOUD_MODEL_ALIASES: Record<string, string> = {
   'happywan-flf': 'happywan',
   'happywan-ref2v': 'happywan',
   'happywan-lite': 'happywan',
+  'alibaba/happywan/image-to-video': 'happywan',
+  'alibaba/happywan/text-to-video': 'happywan',
+  'minimax/h3/image-to-video': 'minimax-h3',
+  'minimax/h3/text-to-video': 'minimax-h3',
+  'minimax/h3-developer/image-to-video': 'minimax-h3',
+  'minimax/h3-developer/text-to-video': 'minimax-h3',
+  'sand-ai/magi-2/image-to-video': 'magi-2',
+  'sand-ai/magi-2/text-to-video': 'magi-2',
   'nano-banana-3-t2i': 'nano-banana-3',
   'nano-banana-3-edit': 'nano-banana-3',
   'google/nano-banana-3/text-to-image': 'nano-banana-3',
   'google/nano-banana-3/edit': 'nano-banana-3',
+  'openai/gpt-image-2.5-flare/text-to-image': 'gpt-image-2.6-flare',
+  'openai/gpt-image-2.5-flare/edit': 'gpt-image-2.6-flare',
+  'openai/gpt-image-2.6-flare/text-to-image': 'gpt-image-2.6-flare',
   'seedream-5.0-lite': 'seedream-5.0-flash',
   'doubao-seedance-2-5-flash': 'doubao-seedance-2-5-flash-261115',
 };

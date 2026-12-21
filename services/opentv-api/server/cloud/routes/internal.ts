@@ -303,9 +303,35 @@ function preprocessAuthorGraph(rawGraph: unknown): unknown {
   };
 }
 
+const AUTHOR_OP_ALIASES: Record<string, string> = {
+  patch_node: 'update_node',
+  edit_node: 'update_node',
+  modify_node: 'update_node',
+  set_node: 'update_node',
+  update: 'update_node',
+  create_node: 'add_node',
+  insert_node: 'add_node',
+  remove_node: 'delete_node',
+  add_edge: 'connect_nodes',
+  create_edge: 'connect_nodes',
+  link_nodes: 'connect_nodes',
+  connect: 'connect_nodes',
+  remove_edge: 'disconnect_nodes',
+  delete_edge: 'disconnect_nodes',
+  unlink_nodes: 'disconnect_nodes',
+  disconnect: 'disconnect_nodes',
+};
+
 function preprocessAuthorOperation(rawOp: unknown): unknown {
   if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) return rawOp;
-  const rec = rawOp as Record<string, unknown>;
+  const rawRec = rawOp as Record<string, unknown>;
+  const rawOpName = typeof rawRec.op === 'string'
+    ? rawRec.op.trim().toLowerCase()
+    : typeof rawRec.action === 'string'
+      ? rawRec.action.trim().toLowerCase()
+      : '';
+  const mappedOp = AUTHOR_OP_ALIASES[rawOpName] ?? rawRec.op;
+  const rec: Record<string, unknown> = mappedOp !== rawRec.op ? { ...rawRec, op: mappedOp } : rawRec;
   const op = rec.op;
   if (op === 'replace_graph' && rec.graph) {
     return { ...rec, graph: preprocessAuthorGraph(rec.graph) };

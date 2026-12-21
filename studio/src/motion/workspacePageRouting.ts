@@ -1,7 +1,7 @@
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { findTemplateCollection, type TemplateCollection } from './templateCollectionRoutes';
 import { skillCategories, type SkillCategory } from './skillCategories';
-import { isDesignScenario, type DesignScenarioId } from '../../../shared/design-project';
+import { isDesignScenario, normalizeDesignScenario, type DesignScenarioId } from '../../../shared/design-project';
 import { isSuperAgentDesignModule, type SuperAgentDesignModuleId } from '../../../shared/super-agent';
 import { editorProjectIdFromPath, gameBookmarkRedirect, isNotFoundSpaPath, isStandaloneSpaPath, isSpaRoutePath, spaPathnameToSearch } from '../../../shared/spa-routes';
 import { workspacePageName, type ProviderSetupEntry } from '../../../shared/workspace-url';
@@ -129,10 +129,11 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
   const settings = page === 'brand-kit' ? 'brand-kit' : page === 'mcp' ? 'mcp' : page === 'settings'
     ? settingsSections.find(value => value === section) ?? 'general' : null;
   const sceneId = query.get('scene'), model = query.get('model') || null;
+  const normalizedDesignScene = normalizeDesignScenario(sceneId);
   const rawDesignProject = page === 'design' ? query.get('designProject') || null : null;
-  const isDesignHtmlScene = page === 'design' && (!sceneId || isDesignScenario(sceneId) || sceneId === 'projects' || Boolean(rawDesignProject));
+  const isDesignHtmlScene = page === 'design' && (!sceneId || Boolean(normalizedDesignScene) || sceneId === 'projects' || Boolean(rawDesignProject));
   const designScene: DesignSceneTarget | null = !isDesignHtmlScene ? null
-    : isDesignScenario(sceneId) ? sceneId : sceneId === 'projects' || rawDesignProject ? 'projects' : defaultDesignScene;
+    : normalizedDesignScene ?? (sceneId === 'projects' || rawDesignProject ? 'projects' : defaultDesignScene);
   const designProject = isDesignHtmlScene ? rawDesignProject : null;
   const matchedScenario = page === 'scenario' ? findScenarioRouting(query.get('scenario')) : undefined;
   const scenario: ScenarioId | null = matchedScenario?.id ?? null;
