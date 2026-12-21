@@ -9,24 +9,14 @@ import {
   streamMedia,
   type Fetcher,
 } from '../../gateway/network.ts';
-import {
-  OPEN_DESIGN_MEDIA_MODELS_PATH,
-} from '../../gateway/opendesign.ts';
-import { parseSignupGrant } from '../../shared/signup-grant.ts';
+import { OPEN_DESIGN_MEDIA_MODELS_PATH } from '../../gateway/opendesign.ts';
+import { parseSignupGrant, parseSignupGrantOffer, parseSignupGrantUsage, type SignupGrantOffer } from '../../shared/signup-grant.ts';
 import { currentProductId, type ProductId } from '../../shared/product-identity.ts';
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
-import {
-  parseSignupGrantOffer,
-  parseSignupGrantUsage,
-  type SignupGrantOffer,
-} from '../../shared/signup-grant.ts';
-import {
-  generationOptions,
-  resolveGenerationParameters,
-  validateGenerationOptions,
-} from '../../shared/generation-options.ts';
+import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../../shared/generation-options.ts';
+import { normalizeImageParameters } from './image-profile-compat.ts';
 import { buildAudioSubmitRequest } from './opendesign-audio-routing.ts';
 import { featureDeferredP2 } from '../contracts/errors.ts';
 import {
@@ -707,7 +697,11 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     const hasInputs = input.inputs.length > 0;
     let resolved: Record<string, unknown>;
     try {
-      resolved = resolveGenerationParameters(modelForValidation, input.parameters, input.inputs);
+      resolved = resolveGenerationParameters(
+        modelForValidation,
+        normalizeImageParameters(modelForValidation, input.parameters, hasInputs),
+        input.inputs,
+      );
       validateGenerationOptions(modelForValidation, resolved, hasInputs);
     } catch (error) {
       if (error instanceof GatewayError) throw error;

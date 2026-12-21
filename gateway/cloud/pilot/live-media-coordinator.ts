@@ -31,6 +31,7 @@ export interface LiveMediaTurnState {
   pilotGrant?: unknown;
   liveMediaJobs?: Map<string, SuperAgentLiveMediaJob>;
   mediaJobAliases?: Map<string, string>;
+  lastMediaCompletionAt?: number;
   watchedGatewayJobIds?: Set<string>;
   liveMediaTimers?: Map<string, ReturnType<typeof setTimeout>>;
   pilotMediaObserver?: PilotMediaTurnObserver;
@@ -400,10 +401,14 @@ export function upsertLiveMediaJobOnTurn(input: {
     }
   }
   const existing = active.liveMediaJobs.get(key);
-  const merged = mergeLiveMediaJob(key, existing, patch, { source, nowMs: Date.now() });
+  const nowMs = Date.now();
+  const merged = mergeLiveMediaJob(key, existing, patch, { source, nowMs });
   if (!merged.changed) return merged;
 
   const nextJob = merged.job;
+  if (nextJob.state === 'completed' && existing?.state !== 'completed') {
+    active.lastMediaCompletionAt = nowMs;
+  }
   active.liveMediaJobs.set(key, nextJob);
   if (nextJob.stage !== 'submitting') {
     clearLiveMediaGraceTimerForKey(active, key);

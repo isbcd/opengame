@@ -1224,9 +1224,9 @@ it('opens the design workflow directly while preserving the OpenAds game context
     await waitForMount(() => container.querySelector('[data-studio-view="design-full-chain"]'), 'design workflow');
 
     expect(page()).toMatchObject({ scenario: 'design-full-chain', scenarioEntry: 'design', scenarioRun: null });
-    // Design Studio stays highlighted while OpenAds does not double-highlight.
+    // Design Studio stays highlighted while Marketing Studio does not double-highlight.
     expect(button('Design Studio').getAttribute('aria-current')).toBe('page');
-    expect(button('OpenAds').getAttribute('aria-current')).toBeNull();
+    expect(button('Marketing Studio').getAttribute('aria-current')).toBeNull();
     expect(container.querySelector('.om-scenario-host')?.classList.contains('om-route-surface')).toBe(false);
     expect(container.querySelector('.om-ads-cat-bar')).toBeNull();
     const setupCard = container.querySelector('.om-ads-workspace[data-layout="focus"] .om-ads-inspector--clean');
@@ -1680,7 +1680,7 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
   expect(topNav.querySelector('[data-studio="game"]')?.getAttribute('data-badge')).toBe('HOT');
-  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'OpenAds', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
+  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
   const externalDestinations = [...topNav.querySelectorAll('a[data-external-product]')].map(node => node.getAttribute('aria-label'));
   expect(externalDestinations).toEqual(['Nano Banana 3', 'HappyWan']);
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
@@ -1691,7 +1691,7 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   expect(button('Explore').querySelector('[data-brand="editor"]')?.getAttribute('aria-label')).toBe('OpenDesign');
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['Explore inspiration', 'Library', 'Game Studio', 'OpenAds', 'Motion Studio', 'Design Studio', 'Image', 'Video']);
+  expect(railDestinations).toEqual(['Explore inspiration', 'Library', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video']);
   expect([...railNav.querySelectorAll('[data-badge]')].map(node => [node.getAttribute('data-studio'), node.getAttribute('data-badge')]))
     .toEqual([['game', 'HOT']]);
   expect(railNav.querySelector('[data-studio="ads"] [data-variant="line"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-line');
@@ -1700,12 +1700,12 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   expect(createAction.querySelector('[data-variant="line"]')?.getAttribute('data-remix-icon')).toBe('sparkling-square-line');
   expect(createAction.querySelector('[data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('sparkling-square-fill');
 
-  // Switching to OpenAds from the workspace sidebar opens /studios/ads while keeping the sidebar docked.
-  await click('OpenAds');
+  // Switching to Marketing Studio from the workspace sidebar opens /studios/ads while keeping the sidebar docked.
+  await click('Marketing Studio');
   expect(location.pathname).toBe('/studios/ads');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
-  expect(button('OpenAds').getAttribute('aria-current')).toBe('page');
-  expect(button('OpenAds').querySelector('[data-filled="true"] [data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-fill');
+  expect(button('Marketing Studio').getAttribute('aria-current')).toBe('page');
+  expect(button('Marketing Studio').querySelector('[data-filled="true"] [data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-fill');
   expect(button('Game Studio').getAttribute('aria-current')).toBeNull();
   expect(button('Game Studio').querySelector('[data-filled="true"]')).toBeNull();
 
@@ -1816,7 +1816,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><MotionApp /></I18nProvider>));
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
-  expect(topDestinations).toEqual(['探索', '游戏工作室', '广告工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
+  expect(topDestinations).toEqual(['探索', '游戏工作室', '营销工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
   const externalDestinations = [...topNav.querySelectorAll('a[data-external-product]')].map(node => [node.getAttribute('aria-label'), node.getAttribute('href')]);
   expect(externalDestinations).toEqual([['Nano Banana 3', 'https://banana3.live/'], ['HappyWan', 'https://happywan4.live/zh']]);
   await click('游戏工作室');
@@ -1824,7 +1824,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railNav.querySelector('[role="group"][aria-label="素材生成"] h2')?.textContent).toBe('素材生成');
-  expect(railDestinations).toEqual(['灵感探索', '资产库', '游戏工作室', '广告工作室', 'Motion 工作室', '设计工作室', '图片', '视频']);
+  expect(railDestinations).toEqual(['灵感探索', '资产库', '游戏工作室', '营销工作室', 'Motion 工作室', '设计工作室', '图片', '视频']);
   expect(container.querySelector('.om-app-sidebar-tasks .om-sa-chat-empty')?.textContent).toBe('创作任务会记录在这里');
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('创作');
 });
@@ -2072,8 +2072,8 @@ it.each([
   expect(page()).toMatchObject({ studio: { landing: true, scene: { id: scene } }, specialty: null, skill: null });
   expect(location.pathname).toBe(`/create/${scene}`);
   expect(button(tab).getAttribute('aria-current')).toBe('page');
-  // The editor shows the top bar, which lists only the primary studios: nothing to double-highlight.
-  expect(button(title)).toBeUndefined();
+  // The editor top bar lists only primary studios, so the specialty studio is never double-highlighted.
+  expect([container.querySelector(`.om-home-topnav-links button[data-studio="${id}"]`), button(title)?.getAttribute('aria-current') ?? null]).toEqual([null, null]);
   await returnThroughBreadcrumb(title);
   expect(page()).toMatchObject({ specialty: { id }, studio: null, skill: null });
 });
@@ -3211,11 +3211,11 @@ it('keeps separate drafts across workspace destinations and direct visits to Ope
   const design = await fill(0);
   expect(new Set([home, game, motion, design]).size).toBe(4);
   await visitOpenAds();
-  const brief = () => container.querySelector<HTMLInputElement>('.om-fr-hero-command-bar input')!;
+  const brief = () => container.querySelector<HTMLTextAreaElement>('.om-fr-hero-command-bar textarea')!;
   await waitForMount(brief, 'OpenAds brief');
   expect(brief().value).toBe('');
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(brief(), 'Campaign for winter');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(brief(), 'Campaign for winter');
     brief().dispatchEvent(new Event('input', { bubbles: true }));
   });
   await click('Design Studio');

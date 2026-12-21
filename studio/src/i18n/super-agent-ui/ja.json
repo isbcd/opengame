@@ -1531,5 +1531,16 @@
   "Generate scenario media": "シナリオ素材生成の承認",
   "Submit transcription": "文字起こし送信の承認",
   "Run content batch (may generate paid media)": "コンテンツバッチ実行の承認（有料生成が発生する場合があります）",
-  "Run or enable automation (may generate paid media)": "自動化の実行・有効化の承認（有料生成が発生する場合があります）"
+  "Run or enable automation (may generate paid media)": "自動化の実行・有効化の承認（有料生成が発生する場合があります）",
+  "Full-kit deliverables": "フルキット成果物カード",
+  "Full kit ready": "フルキット完成",
+  "Full-channel kit": "全チャネルキット",
+  "{count} deliverables": "{count} 件の成果物",
+  "Kit visual previews": "キットビジュアルプレビュー",
+  "Previewing": "プレビュー中",
+  "Download full kit (ZIP)": "全キットを一括ダウンロード (ZIP)",
+  "Downloading…": "ダウンロード中…",
+  "Preview kit": "キットをプレビュー",
+  "Full kit · {count} items": "フルキット · {count} 件",
+  "Download ZIP": "ZIP を保存"
 }

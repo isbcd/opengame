@@ -59,19 +59,8 @@ import { identifyHost, type HostContext } from '../../tracking/host.ts';
 import type { MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
 import type { MediaJobSubmissionContext } from '../routes/models.ts';
 import { elapsedSecondsSince, recordMcpToolCall } from '../observability/metrics.ts';
-import {
-  canonicalV2TurnId,
-  normalizeToolName,
-  normalizeClientApp,
-  sanitizeV2EntityId,
-} from '../../tracking/v2/contract.ts';
-import type {
-  V2Caller,
-  V2FailureCategory,
-  V2Studio,
-  V2ToolFailureCode,
-  V2WorkType,
-} from '../../tracking/v2/enums.ts';
+import { canonicalV2TurnId, normalizeToolName, normalizeClientApp, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
+import type { V2Caller, V2FailureCategory, V2Studio, V2ToolFailureCode, V2WorkType } from '../../tracking/v2/enums.ts';
 import { mapGameChannelExportFormat } from '../routes/games/publication.ts';
 import {
   assertWorkspaceWritable,
@@ -88,12 +77,8 @@ import {
   isCloudError,
 } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
-import {
-  GatewayError,
-  buildGatewayStatus,
-  gatewayCallContextFromAuth,
-  type PlatformModelGateway,
-} from '../services/model-gateway.ts';
+import { GatewayError, buildGatewayStatus, gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
+import { clearMediaBalanceCircuit } from '../services/media-balance-circuit.ts';
 import type { CloudImportAssetsService } from './import-assets.ts';
 import {
   TEMPLATE_PRESENTATION_TOOL_NAME,
@@ -1310,6 +1295,9 @@ export class McpToolDispatcher {
           ? this.ports.gateway.getBillingSummary(callCtx)
           : Promise.resolve(null),
       ]);
+      if (billing && !billing.unavailable && billing.hasBalance === true) {
+        await clearMediaBalanceCircuit(auth.workspaceId);
+      }
       // The status builder evaluates the scoped gift, but exposes only advisory eligibility, never its amount.
       const safeBilling = billing
         ? {
@@ -1639,7 +1627,16 @@ export class McpToolDispatcher {
       ...(hostContext ? { hostContext } : {}),
     });
 
-    const job = action === 'status' ? result.job as GenerationJob | undefined : undefined;
+    const job = action === 'status' ? result.job as (GenerationJob & Record<string, unknown>) | undefined : undefined;
+    if (action === 'status' && job?.state === 'failed' && job.topup) {
+      return {
+        ...result,
+        retryable: false,
+        topupUrl: job.topupUrl,
+        topup: job.topup,
+        ...(typeof job.guidance === 'string' ? { guidance: job.guidance } : {}),
+      };
+    }
     if (!isMcp || job?.state !== 'completed' || job.modality !== 'image' || job.model?.provider !== 'opendesign') return result;
 
     const billing = await this.ports.gateway?.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
