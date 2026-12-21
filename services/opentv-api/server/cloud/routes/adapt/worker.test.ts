@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { shootingShots } from './workflow.ts';
-import { creativeRoute, parseCreativeResult } from './worker.ts';
+import { creativeRoute, parseCreativeResult, requestTimeoutMs } from './worker.ts';
+
+it('extends the deadline for video reads without changing text or media calls', () => {
+  assert.equal(requestTimeoutMs(true, true), 285_000);
+  assert.equal(requestTimeoutMs(true, false), 210_000);
+  assert.equal(requestTimeoutMs(false, false), 15_000);
+});
 
 it('sends video frames to the reader only and uses the configured text writer for story and script work', () => {
   const env = { OPENTV_ADAPT_MODEL: 'reader', OPENTV_ADAPT_TEXT_MODEL: 'writer' };

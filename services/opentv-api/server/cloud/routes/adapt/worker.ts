@@ -60,6 +60,12 @@ export function parseCreativeResult(content: string) {
   return z.record(z.string(), z.unknown()).parse(value);
 }
 
+export function requestTimeoutMs(link: boolean, videoInput: boolean) {
+  if (!link) return 15_000;
+  // A video can take minutes to transcribe. Keep its deadline below the five-minute header timeout.
+  return videoInput ? 285_000 : 210_000;
+}
+
 export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['media'], request = fetch): Services {
   const api = amr(env, request);
   const config = mediaConfig({ ...env, OPENTV_UPLOAD_MAX_BYTES: String(20 * 1024 ** 2) });
@@ -68,11 +74,11 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
     if (!result) throw new Error('Missing application storage');
     return result;
   }
-  async function call(actor: WorkspaceActor, ticket: Ticket, path: string, data?: object) {
+  async function call(actor: WorkspaceActor, ticket: Ticket, path: string, data?: object, videoInput = false) {
     const link = path.startsWith('/v1/');
     const base = new URL((link && env.AMR_LINK_INTERNAL_URL) || env.AMR_API_INTERNAL_URL!);
     if (!['https:', 'http:'].includes(base.protocol) || base.href !== base.origin + '/') throw new Error('Invalid AMR origin');
-    const signal = AbortSignal.timeout(link ? 210000 : 15000);
+    const signal = AbortSignal.timeout(requestTimeoutMs(link, videoInput));
     try {
       const response = await request(new URL(path, base), {
         method: data ? 'POST' : 'GET', redirect: 'error', body: JSON.stringify(data),
@@ -139,7 +145,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
             { role: 'system', content: 'Return JSON only. ' + language + ' Never include URLs. ' + system },
             { role: 'user', content },
           ],
-        });
+        }, Boolean(clip));
         if (['length', 'max_tokens'].includes(result.choices[0]?.finish_reason)) throw new Error('Adapt output truncated');
         return parseCreativeResult(result.choices[0].message.content);
       };
