@@ -703,7 +703,7 @@ it('applies Motion scene and starter settings to the composer alongside their pr
 
   expect(summary()).toBe('16:9 · 15s · 30fps');
   await click('Vertical short');
-  expect(composerText()).toContain('9:16 vertical short');
+  expect(composerText()).toBe('');
   expect(summary()).toBe('9:16 · 15s · 30fps');
 
   await click('Launch film');
@@ -1504,11 +1504,11 @@ it('rotates the home Agent hint while keeping home content cards still', async (
     .map(selector => home.querySelector<HTMLElement>(selector)!);
     await act(async () => { cards.forEach(card => observed.get(card)?.(true)); });
     const first = input.placeholder;
-    expect(first).toBe('Make a Mario-style 2D platformer');
+    expect(first).toBe('What can you build? Suggest a 2-minute starter idea');
     for (const card of cards) expect(card.querySelector('video[src]')).toBeNull();
     await act(async () => { vi.advanceTimersByTime(2800); });
-    expect(input.placeholder).toBe('A 15-second launch video for my product');
-    await act(async () => { vi.advanceTimersByTime(2800 * 5); });
+    expect(input.placeholder).toBe('Which casual games are earning the most right now?');
+    await act(async () => { vi.advanceTimersByTime(2800 * 8); });
     expect(input.placeholder).toBe(first);
     for (const card of cards) expect(card.querySelector('video[src]')).toBeNull();
   } finally { vi.useRealTimers(); }
@@ -2767,13 +2767,13 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   expect(new URLSearchParams(location.search).get('view')).toBe('templates');
   await traverse(-1);
 
-  // The Agent box opens with a game hint; sending it empty opens Super Agent in Game mode with that hint, unsent.
+  // The Agent box opens with the shared Super Agent rotating hint; sending it empty opens Super Agent with that hint, unsent.
   const input = feed.querySelector<HTMLTextAreaElement>('textarea[aria-label="Create anything"]')!;
-  expect(input.placeholder).toBe('Make a Mario-style 2D platformer');
+  expect(input.placeholder).toBe('What can you build? Suggest a 2-minute starter idea');
   await act(async () => feed.querySelector<HTMLButtonElement>('.om-home-agent button[aria-label="Send"]')!.click());
   expect(page().superAgent).toBe(true);
   expect(location.pathname).toBe('/agent');
-  await waitForMount(() => container.querySelector('.om-sa-stream[data-mode="game"]'), 'Game mode');
+  await waitForMount(() => container.querySelector('.om-sa-stream'), 'Super Agent stream');
   expect(fetcher.mock.calls.some(([url, init]) => /\/(runs|chat|messages)/.test(String(url)) && init?.method === 'POST')).toBe(false);
 });
 
@@ -2921,20 +2921,20 @@ it.each([
   await openNewTaskFromSidebar();
 });
 
-it('returns home from Image design selected inside Create and reflects module changes', async () => {
+it('returns home from Design Studio selected inside Create and reflects module changes', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="design"]')!.click());
-  expect(selectedDesignModule()).toBe('Image design');
+  expect(selectedDesignModule()).toBeUndefined();
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
     .find(card => card.textContent?.trim() === 'Slide deck')!.click());
   expect(selectedDesignModule()).toBe('Slide deck');
   const index = workspaceHistoryIndex()!;
   await openNewTaskFromSidebar();
   expect(workspaceHistoryIndex()).toBe(index + 1);
-  // Picking a module changes local controls. Back restores the route opened from Create.
+  // Picking a module changes local controls. Back restores the unselected Design Studio route opened from Create.
   await traverse(-1);
-  expect(selectedDesignModule()).toBe('Image design');
+  expect(selectedDesignModule()).toBeUndefined();
 });
 
 it('keeps Video selected in the workspace sidebar when opening HappyWan from Create', async () => {
