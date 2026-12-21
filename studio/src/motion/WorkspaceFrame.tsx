@@ -65,7 +65,6 @@ import { BlackFridayTopBanner } from './BlackFridayTopBanner';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { isMagi2ModalOpen, MAGI2_MODAL_OPEN_EVENT } from './magi2LaunchModalConfig';
 import { isMagi2ModalRouteSuppressed } from './magi2LaunchModalSuppression';
-import { isSignupGrantLanding } from './accountLogin';
 import { SidebarLoginBonusCard } from './SidebarLoginBonusCard';
 import { WorkspaceGoogleOneTap } from './WorkspaceGoogleOneTap';
 import { MonetizationGateModal } from './monetization/MonetizationGateModal';
@@ -1417,9 +1416,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         {bfBannerVisible && showHomeTopNav && desktopApp && (
           <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
         )}
-        {cloudWeb && isSignupGrantLanding(routerLocation) && !hostChrome && !presentation.embedded && <div className="om-app-floating-login-bonus">
-          <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
-        </div>}
         <div className="om-app-shell-body">
           {dockWorkspaceRail && (
             <div
@@ -1436,6 +1432,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 visible={appSidebarOpen}
                 onPricingCheckout={markPricingCheckout}
                 onCollapse={() => updateAppSidebarOpen(false)}
+                loginBonus={cloudWeb && !hostChrome && !presentation.embedded && !narrow && appSidebarOpen ? <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} /> : undefined}
               />
             </div>
           )}
@@ -1484,6 +1481,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 />
               )}
               <div className="motion-workspace">
+                {cloudWeb && !hostChrome && !presentation.embedded && (!dockWorkspaceRail || !appSidebarOpen || narrow) && <div className="om-app-floating-login-bonus">
+                  <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
+                </div>}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
       <Dialog.Portal>
         <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />

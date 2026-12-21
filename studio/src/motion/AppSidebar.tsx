@@ -511,7 +511,7 @@ export type AppNavigationProps = {
   onOpenModelHub?: (id: string) => void;
   onOpenBrandKit?: (kitId?: string | null) => void;
   onOpenMcp?: () => void;
-  onNotify?: (message: string, tone?: 'info' | 'error') => void;
+  onNotify?: (message: string, tone?: 'info' | 'error') => void; loginBonus?: ReactNode;
 };
 
 export function DesktopWindowControls({ floating = false }: { floating?: boolean } = {}) {
@@ -697,7 +697,7 @@ export function AppSidebar({
   scenarioActive,
   settings,
   trackingPage,
-  onNewTask,
+  onNewTask, loginBonus,
   onOpenAgentStart,
   onSelectChat,
   onOpenPage,
@@ -1893,17 +1893,9 @@ export function AppSidebar({
         </SectionErrorBoundary>
       </div>
 
-      <div
-        className="om-app-sidebar-upgrade"
-        data-monetization-safe-zone="sidebar"
-        onPointerEnter={() => scheduleCloseFlyout(70)}
-      >
-        <SidebarUpgradeCard
-          trackingPage={trackingPage}
-          onCheckout={onPricingCheckout}
-          visible={visible}
-          isCreatePage={isNewTaskActive}
-        />
+      {!inDrawer && loginBonus && <div className="om-app-sidebar-bonus" onPointerEnter={() => scheduleCloseFlyout(70)}>{loginBonus}</div>}
+      <div className="om-app-sidebar-upgrade" data-monetization-safe-zone="sidebar" onPointerEnter={() => scheduleCloseFlyout(70)}>
+        <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} visible={visible} isCreatePage={isNewTaskActive} />
       </div>
       <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
         {showFooterAccount && (

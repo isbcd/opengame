@@ -12,9 +12,7 @@ import { ApplicationAccountMenu } from './ApplicationChrome';
 import { TopBarRouterLink } from './AppsCornerEntries';
 import { PricingEntry } from './PricingEntry';
 import { BetaBadge } from './BetaBadge';
-import { isSignupGrantLanding, startSignupGrantLogin } from './accountLogin';
 import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
-import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import { mediaNavDestination, primaryStudioBadge } from './studioDestinations';
 import { send, slugField } from './reporting';
@@ -157,7 +155,6 @@ export function HomeTopNav({
   const onImage = activeNavKey === 'image';
   const onVideo = activeNavKey === 'video';
   const onExplore = activeNavKey === 'explore';
-  const guest = useIsKnownCloudGuest();
   const cloudWeb = useCloudWebMode();
   const hostedAccount = usesHostedStudioAccount(cloudWeb);
   const [imageMenuOpen, setImageMenuOpen] = useState(false);
@@ -374,11 +371,6 @@ export function HomeTopNav({
         />
         <TopBarRouterLink trackingPage={trackingPage} />
         <PricingEntry trackingPage={trackingPage} layout="header" />
-        {guest && isSignupGrantLanding(location) && defaultSignupGrantImageModel(signupOffer) && <Button variant="plain" type="button"
-          className="om-home-topnav-link" data-testid="header-signup-grant"
-          onClick={() => void startSignupGrantLogin('header_signin', trackingPage)}>
-          {t('Sign in for free images')}
-        </Button>}
         <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={trackingPage} />
         <DesktopWindowControls />
       </div>
