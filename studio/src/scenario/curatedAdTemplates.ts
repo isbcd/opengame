@@ -31,7 +31,9 @@ export type CuratedAdTemplate = {
   subZh: string;
   subEn: string;
   poster: string;
-  aspect: '3:4';
+  previewVideo?: string;
+  ugcTrack?: 'tiktok' | 'ugc';
+  aspect: '3:4' | '9:16' | '1:1' | '16:9';
   scenarioId?: ScenarioId;
   skillId?: string;
   createModality?: 'image' | 'video';

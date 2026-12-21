@@ -1243,6 +1243,7 @@
   "Building 3D scene…": "3B sahne oluşturuluyor…",
   "Downloading 3D model…": "3B model indiriliyor…",
   "Downloading asset…": "Varlık indiriliyor…",
+  "Generated · waiting to save…": "Üretildi · kaydedilmeyi bekliyor…",
   "Saving asset…": "Varlık kaydediliyor…",
   "Generating 3D model…": "3B model üretiliyor…",
   "Generating video…": "Video üretiliyor…",
@@ -1530,5 +1531,16 @@
   "Generate scenario media": "Senaryo medyası oluştur",
   "Submit transcription": "Transkripsiyonu gönder",
   "Run content batch (may generate paid media)": "İçerik grubunu çalıştır (ücretli medya oluşturabilir)",
-  "Run or enable automation (may generate paid media)": "Otomasyonu çalıştır veya etkinleştir (ücretli medya oluşturabilir)"
+  "Run or enable automation (may generate paid media)": "Otomasyonu çalıştır veya etkinleştir (ücretli medya oluşturabilir)",
+  "Full-kit deliverables": "Tam kit çıktıları",
+  "Full kit ready": "Tam kit hazır",
+  "Full-channel kit": "Çok kanallı kit",
+  "{count} deliverables": "{count} çıktı",
+  "Kit visual previews": "Kit görsel önizlemeleri",
+  "Previewing": "Önizleme",
+  "Download full kit (ZIP)": "Tüm kiti indir (ZIP)",
+  "Downloading…": "İndiriliyor…",
+  "Preview kit": "Kiti önizle",
+  "Full kit · {count} items": "Tam kit · {count} öğe",
+  "Download ZIP": "ZIP indir"
 }

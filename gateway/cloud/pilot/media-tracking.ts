@@ -31,6 +31,11 @@ import {
   extractPilotUpstreamErrorCode,
   readPilotRecordString as readString,
 } from './media-tracking-errors.ts';
+import {
+  resolvePilotMediaDurationMs,
+  type PilotObservedRemoteCompletion,
+} from './media-timing.ts';
+export type { PilotObservedRemoteCompletion };
 
 export interface PilotMediaBoundProject {
   readonly projectId: string;
@@ -63,6 +68,8 @@ export interface PilotMediaGenerationInput {
   readonly touchedDesignIds?: ReadonlySet<string>;
   /** Previously observed model IDs keyed by Pilot jobId / requestId so later poll reads preserve model identity. */
   readonly knownModelsByJobId?: ReadonlyMap<string, string>;
+  /** BFF-observed upstream AMR completion timestamps keyed strictly by `remoteTaskId` (OPEND-7941). */
+  readonly knownRemoteCompletedAtByTaskId?: ReadonlyMap<string, PilotObservedRemoteCompletion>;
 }
 
 const PILOT_BUILTIN_MEDIA_TOOLS = new Set([
@@ -644,12 +651,10 @@ export function extractPilotMediaGenerationEvents(
         : terminalState === 'cancelled'
           ? { outcome: 'cancelled' as const }
           : classifyPilotMediaFailure(job, rawErrorText);
-    const createdAt = typeof job.createdAt === 'number' && Number.isFinite(job.createdAt) ? job.createdAt : null;
-    const updatedAt = typeof job.updatedAt === 'number' && Number.isFinite(job.updatedAt) ? job.updatedAt : null;
-    const jobDurationMs =
-      createdAt !== null && updatedAt !== null && updatedAt >= createdAt
-        ? updatedAt - createdAt
-        : input.durationMs;
+    const jobDurationMs = resolvePilotMediaDurationMs({
+      job, outputObj, jobCount: jobRecords.length, fallbackDurationMs: input.durationMs,
+      failureStage: outcomeInfo.failureStage, knownRemoteCompletedAtByTaskId: input.knownRemoteCompletedAtByTaskId,
+    });
 
     const event = buildGenerationFinishedEvent(input, {
       generationKey,
