@@ -45,10 +45,20 @@ APP_REMOTE_STUDIO_ORIGIN=https://<your-dual-service-lane-host>
 npm run dev
 ```
 
-3. Open `http://127.0.0.1:5173/design/prototype`:
+   - Or override the target lane / local port directly from the CLI without editing `.env.local` (useful if port `5173` is already in use):
+
+```bash
+npm run dev -- --target=https://<your-dual-service-lane-host> --port=5174
+```
+
+3. Open `http://127.0.0.1:5173/design/prototype` (or your chosen `--port`) in a standard desktop browser:
    - Edits in both `studio/src/` and `packages/opendesign-studio/src/` hot-reload immediately.
-   - Sign in directly from the page (or open `/__dev-auth`) to use real OIDC sessions, SuperAgent (Pilot), AMR models, and `/api/design/*` on the target lane.
+   - Sign in directly from the page (or open `/__dev-auth`) to complete the loopback OIDC handoff (`/auth/desktop/start` -> `/__dev-auth/callback` -> `POST /auth/desktop/exchange`) and use real OIDC sessions, SuperAgent (Pilot), AMR models, and `/api/design/*` on the target lane.
    - Vite automatically syncs `<meta name="cloud-features">` (including `opendesignCloud`) and rewrites `Origin`/`Referer` so cookie-authenticated writes pass CSRF checks.
+   - **Quick verification**: after sign-in, confirm the model selector on `/design/prototype` is populated (or `GET /cloud-api/agent-runtimes` returns `status: "online"` with a non-empty `models` list).
+   - **Troubleshooting local sign-in**:
+     - Keep using `127.0.0.1` consistently (avoid mixing `localhost` and `127.0.0.1`), and sign in with a standard desktop browser (some sandboxed/automated browsers block cross-origin redirects from an HTTPS lane back to `127.0.0.1`).
+     - If you switch target lanes, the remote Redis cache resets, or `GET /cloud-api/agent-runtimes` shows Pilot `offline` / empty `models` after sign-in, open `http://127.0.0.1:<port>/__dev-auth`, click **Clear & Use Guest Mode**, then click **Sign in with Studio and return to the local preview** to mint a fresh session with AMR Pilot identity cached.
 
 ---
 

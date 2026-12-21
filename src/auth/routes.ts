@@ -2354,7 +2354,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   }
 
   mountDesktopHandoffRoutes(app, deps, {
-    oidcProvenanceStore: desktopOidcProvenanceStore, saveSessionProof: (hash, proof) => saveSessionProof(hash, proof, SESSION_PROOF_TTL_SEC),
+    oidcProvenanceStore: desktopOidcProvenanceStore,
+    saveSessionProof: (hash, proof) => saveSessionProof(hash, proof, SESSION_PROOF_TTL_SEC),
+    amrPilotAuth,
   });
 
   // -------------------------------------------------------------------------

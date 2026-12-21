@@ -21,12 +21,13 @@ import {
   exportProjectAsBrowserPdf,
   exportProjectAsBrowserPptx,
   exportProjectAsPrintPdf,
+  isExportAbortError,
   type CloudBrowserExportProgress,
 } from '../runtime/cloud-export';
 import { sourceLooksLikeExportableDeck } from '../runtime/speaker-notes';
 import { ShareTab } from './share/CloudSharePanel';
 import { CloudDocument, type CloudLocateRequest, type CloudSlideRequest } from './cloud/CloudDocument';
-import { CloudSpeakerNotes } from './cloud/CloudSpeakerNotes';
+import { CloudSpeakerNotes, type DirtySpeakerNotesMap } from './cloud/CloudSpeakerNotes';
 import { CloudStudio, type CloudPanel } from './cloud/CloudStudio';
 import { CloudVersionList } from './cloud/CloudVersionList';
 import { DeleteImportedCopy } from './cloud/DeleteImportedCopy';
@@ -46,6 +47,7 @@ export interface CloudEditorProps {
   comments: CloudCommentController;
   onReload: () => void;
   onLeaveRevoked?: () => void;
+  onUnsavedNotesChange?: (dirty: boolean) => void;
   agentBusy?: boolean;
   commentsOpen?: boolean;
   onCommentsOpenChange?: (open: boolean) => void;
@@ -130,6 +132,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
     fileName,
     onReload,
     onLeaveRevoked,
+    onUnsavedNotesChange,
     commentsOpen,
     onCommentsOpenChange,
     onSendBatchToAi,
@@ -158,12 +161,21 @@ export function CloudFileViewer(props: CloudEditorProps) {
   const [locateRequest, setLocateRequest] = useState<CloudLocateRequest | null>(null);
   const [slideRequest, setSlideRequest] = useState<CloudSlideRequest | null>(null);
   const slideSeqRef = useRef(0);
+  const [speakerNotesByKey, setSpeakerNotesByKey] = useState<
+    Record<string, { slideIndex: number; dirtyDrafts: DirtySpeakerNotesMap }>
+  >({});
   const [history, setHistory] = useState<DesignVersionRecord[]>();
   const [version, setVersion] = useState<DesignVersionRecord>();
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [exportProgress, setExportProgress] = useState<CloudBrowserExportProgress | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
   const [detectedDeck, setDetectedDeck] = useState<boolean | null>(null);
+
+  useEffect(() => () => {
+    exportAbortRef.current?.abort();
+    exportAbortRef.current = null;
+  }, []);
   const { source, onSourceChange: setSource, onSelectFile } = props;
   const manifest: DesignManifestFile[] = version?.files_manifest ?? filesManifest;
   const path =
@@ -182,8 +194,21 @@ export function CloudFileViewer(props: CloudEditorProps) {
     return () => controller.setViewingFile(undefined);
   }, [controller, path, project.visibility, revoked]);
 
-  const dirty = state.hasUnsavedChanges;
-  const ahead = !!state.conflict || (dirty && state.remoteHeadRevision !== headRevision);
+  const notesStateKey = path ? (version ? `${projectId}:${path}:hist:${version.version_id}` : `${projectId}:${path}`) : '';
+  const activeNotesState = (notesStateKey && speakerNotesByKey[notesStateKey]) || {
+    slideIndex: 0,
+    dirtyDrafts: {} as DirtySpeakerNotesMap,
+  };
+  const hasUnsavedNotes = !version && Object.keys(activeNotesState.dirtyDrafts).length > 0;
+  const onUnsavedNotesChangeRef = useRef(onUnsavedNotesChange);
+  onUnsavedNotesChangeRef.current = onUnsavedNotesChange;
+  useEffect(() => {
+    onUnsavedNotesChangeRef.current?.(hasUnsavedNotes);
+  }, [hasUnsavedNotes]);
+  useEffect(() => () => { onUnsavedNotesChangeRef.current?.(false); }, []);
+
+  const dirty = state.hasUnsavedChanges || hasUnsavedNotes;
+  const ahead = !!state.conflict || (state.hasUnsavedChanges && state.remoteHeadRevision !== headRevision);
   const versionId = version?.version_id ?? currentVersionId ?? undefined;
   const canAnnotateHtml = !archived && !version && Boolean(path && /\.html?$/i.test(path)) && capabilities.canComment;
 
@@ -202,8 +227,18 @@ export function CloudFileViewer(props: CloudEditorProps) {
   }, [source, canAnnotateHtml]);
 
   useEffect(() => {
-    if (panel !== 'notes') setSlideRequest(null);
-  }, [panel]);
+    if (panel !== 'notes') {
+      setSlideRequest(null);
+      return;
+    }
+    if (path && activeNotesState.slideIndex > 0) {
+      setSlideRequest({
+        filePath: path,
+        slideIndex: activeNotesState.slideIndex,
+        seq: ++slideSeqRef.current,
+      });
+    }
+  }, [panel, path]);
 
   useEffect(() => {
     setSlideRequest(null);
@@ -247,7 +282,14 @@ export function CloudFileViewer(props: CloudEditorProps) {
     if (revoked || pending || controller.mutating) return false;
     if (!dirty) return true;
     if (!window.confirm(discard)) return false;
-    controller.setDirty(false);
+    if (state.hasUnsavedChanges) controller.setDirty(false);
+    if (notesStateKey && hasUnsavedNotes) {
+      setSpeakerNotesByKey(prev => {
+        const entry = prev[notesStateKey];
+        if (!entry) return prev;
+        return { ...prev, [notesStateKey]: { ...entry, dirtyDrafts: {} } };
+      });
+    }
     return true;
   }
 
@@ -279,16 +321,29 @@ export function CloudFileViewer(props: CloudEditorProps) {
     setError('');
   }
 
-  async function run(action: () => Promise<unknown>, fallback: string) {
+  async function run(action: () => Promise<unknown>, fallback: string, opts?: { includeErrorDetail?: boolean }) {
     setPending(true);
     setError('');
     try {
       await action();
     } catch (cause) {
-      setError(cause instanceof DesignCloudApiError && cause.code === 'REVISION_GC_PURGED' ? purged : fallback);
+      if (isExportAbortError(cause)) return;
+      if (cause instanceof DesignCloudApiError && cause.code === 'REVISION_GC_PURGED') {
+        setError(purged);
+      } else if (opts?.includeErrorDetail && cause instanceof Error && cause.message.trim()) {
+        setError(`${fallback}: ${cause.message.trim().slice(0, 160)}`);
+      } else {
+        setError(fallback);
+      }
     } finally {
       setPending(false);
     }
+  }
+
+  function cancelBrowserExport() {
+    exportAbortRef.current?.abort();
+    exportAbortRef.current = null;
+    setExportProgress(null);
   }
 
   function download(format: CloudExportFormat) {
@@ -325,6 +380,9 @@ export function CloudFileViewer(props: CloudEditorProps) {
       return;
     }
     void run(async () => {
+      exportAbortRef.current?.abort();
+      const abortController = new AbortController();
+      exportAbortRef.current = abortController;
       setExportProgress({ done: 0, total: 1, phase: 'loading' });
       try {
         if (format === 'pdf') {
@@ -334,6 +392,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
             filePath,
             versionId,
             fallbackTitle: project.title,
+            signal: abortController.signal,
             onProgress: setExportProgress,
           });
         } else {
@@ -343,13 +402,17 @@ export function CloudFileViewer(props: CloudEditorProps) {
             filePath,
             versionId,
             fallbackTitle: project.title,
+            signal: abortController.signal,
             onProgress: setExportProgress,
           });
         }
       } finally {
+        if (exportAbortRef.current === abortController) {
+          exportAbortRef.current = null;
+        }
         setExportProgress(null);
       }
-    }, t('fileViewer.exportFailedTitle'));
+    }, t('fileViewer.exportFailedTitle'), { includeErrorDetail: true });
   }
 
   useEffect(() => {
@@ -536,6 +599,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
           versionId={versionId}
           historical={!!version}
           inspect={!archived && panel === 'inspect'}
+          staticPreview={panel === 'notes' || panel === 'comments' || Boolean(locateRequest)}
           annotate={canAnnotateHtml && annotateMode}
           focusedCommentId={focusedCommentId}
           locateRequest={locateRequest}
@@ -632,7 +696,26 @@ export function CloudFileViewer(props: CloudEditorProps) {
               filePath={path}
               headRevision={headRevision}
               versionId={versionId}
+              historical={!!version}
               readOnly={revoked || !!version || !capabilities.canWrite || Boolean(props.cloud.workspaceReadOnly)}
+              slideIndex={activeNotesState.slideIndex}
+              onSlideIndexChange={nextIndex => {
+                if (!notesStateKey) return;
+                setSpeakerNotesByKey(prev => {
+                  const cur = prev[notesStateKey] ?? { slideIndex: 0, dirtyDrafts: {} };
+                  if (cur.slideIndex === nextIndex) return prev;
+                  return { ...prev, [notesStateKey]: { ...cur, slideIndex: nextIndex } };
+                });
+              }}
+              dirtyDrafts={activeNotesState.dirtyDrafts}
+              onDirtyDraftsChange={updater => {
+                if (!notesStateKey) return;
+                setSpeakerNotesByKey(prev => {
+                  const cur = prev[notesStateKey] ?? { slideIndex: 0, dirtyDrafts: {} };
+                  const nextDrafts = typeof updater === 'function' ? updater(cur.dirtyDrafts) : updater;
+                  return { ...prev, [notesStateKey]: { ...cur, dirtyDrafts: nextDrafts } };
+                });
+              }}
               onSlideChange={slideIndex => {
                 setSlideRequest({
                   filePath: path,
@@ -659,16 +742,27 @@ export function CloudFileViewer(props: CloudEditorProps) {
           {panel === 'export' && (
             <div className={editorStyles.exportList} data-testid="cloud-export-panel">
               {exportProgress && (
-                <div role="status" className={editorStyles.exportHint} data-testid="cloud-export-progress">
-                  {exportProgress.phase === 'loading'
-                    ? (isZh ? '正在准备页面资源…' : 'Preparing export assets…')
-                    : exportProgress.phase === 'packaging'
-                      ? (isZh ? '正在打包导出文件…' : 'Packaging export file…')
-                      : exportProgress.total > 1
-                        ? (isZh
-                          ? `正在渲染第 ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total} 页…`
-                          : `Rendering page ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total}…`)
-                        : (isZh ? '正在渲染页面…' : 'Rendering page…')}
+                <div role="status" className={`${editorStyles.row} ${editorStyles.exportHint}`} data-testid="cloud-export-progress">
+                  <span>
+                    {exportProgress.phase === 'loading'
+                      ? (isZh ? '正在准备页面资源…' : 'Preparing export assets…')
+                      : exportProgress.phase === 'packaging'
+                        ? (isZh ? '正在打包导出文件…' : 'Packaging export file…')
+                        : exportProgress.total > 1
+                          ? (isZh
+                            ? `正在渲染第 ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total} 页…`
+                            : `Rendering page ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total}…`)
+                          : (isZh ? '正在渲染页面…' : 'Rendering page…')}
+                  </span>
+                  <StudioButton
+                    size="xs"
+                    variant="ghost"
+                    type="button"
+                    data-testid="cloud-export-cancel"
+                    onClick={cancelBrowserExport}
+                  >
+                    {isZh ? '取消' : 'Cancel'}
+                  </StudioButton>
                 </div>
               )}
               {cloudExportMenuItems(capabilities, {

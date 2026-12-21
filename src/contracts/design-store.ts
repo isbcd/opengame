@@ -10,6 +10,8 @@ export type StoredDesignProject = Omit<DesignProject, 'revision' | 'versionId' |
   shelfProjectId?: string;
   /** The Shelf project that holds the project's saved exports, created with its first export (OPEND-6489). */
   exportsShelfProjectId?: string;
+  /** Whether the requesting actor may edit this project in-place (false for non-owner team shared projects). */
+  writable?: boolean;
 };
 export type DesignVersionLog = { currentVersionId: string | null; versions: DesignVersion[] };
 export type DesignReceipt = { inputHash: string; result: unknown };

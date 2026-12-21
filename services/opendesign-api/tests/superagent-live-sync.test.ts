@@ -128,7 +128,7 @@ async function startFixture(t: TestContext) {
 }
 
 test('OPEND-7989: Contract 2 snapshot/read/versions sync direct Pilot Shelf edits into preview, reload, and history', async t => {
-  const { shelf, req, callInternal } = await startFixture(t);
+  const { db, shelf, req, callInternal } = await startFixture(t);
   const projectId = randomUUID();
 
   // Step 1: SuperAgent creates the blank Design project (Shelf rev 1).
@@ -370,4 +370,67 @@ test('OPEND-7989: Contract 2 snapshot/read/versions sync direct Pilot Shelf edit
   const shareSrc = await callInternal('projects/share-source', { actor: ACTOR, projectId });
   assert.equal(shareSrc.status, 200);
   assert.equal((shareSrc.json.project as { revision: string }).revision, '7');
+
+  // Step 6 (OPEND-7996 + read-only SSOT): Team workspace members can read/mount `visibility='team'`
+  // projects read-only (`writable: false`) via Contract 2, while writes/commits/versions/delete stay
+  // strictly owner-only and `visibility='private'` remains invisible to non-owners.
+  await db.query("UPDATE design_projects SET visibility = 'team' WHERE project_id = $1", [projectId]);
+  const TEAMMATE = {
+    workspaceId: ACTOR.workspaceId,
+    userId: 'user_teammate_2',
+    appUserId: 'usr_teammate_2',
+    workspaceMemberId: 'mem_teammate_2',
+    workspaceType: 'team' as const,
+    effectiveWriteAccess: 'writable' as const,
+    displayName: 'Teammate Two',
+  };
+
+  const teammateGet = await callInternal('projects/get', { actor: TEAMMATE, projectId });
+  assert.equal(teammateGet.status, 200);
+  assert.equal((teammateGet.json.project as { id: string; shelfProjectId: string; writable?: boolean } | null)?.id, projectId);
+  assert.equal((teammateGet.json.project as { shelfProjectId: string } | null)?.shelfProjectId, shelfProjectId);
+  assert.equal((teammateGet.json.project as { writable?: boolean } | null)?.writable, false);
+
+  const teammateSnap = await callInternal('projects/files/snapshot', { actor: TEAMMATE, projectId });
+  assert.equal(teammateSnap.status, 200);
+  assert.equal(teammateSnap.json.revision, '7');
+
+  // Non-owner team members MUST NOT overwrite or mutate another member's team project via Contract 2.
+  const teammateCommit = await callInternal('projects/commit', {
+    actor: TEAMMATE,
+    projectId,
+    basis: '7',
+    puts: [{ path: 'index.html', contentBase64: Buffer.from('<h1>Hacked by teammate</h1>').toString('base64') }],
+    deletes: [],
+    requestKey: 'teammate-illegal-commit',
+  });
+  assert.equal(teammateCommit.status, 403);
+
+  const teammateAddVersion = await callInternal('projects/versions/add', {
+    actor: TEAMMATE,
+    projectId,
+    version: {
+      id: randomUUID(),
+      number: 8,
+      label: 'v8',
+      source: 'agent',
+      createdAt: Date.now(),
+      summary: 'Illegal version write',
+      prompt: null,
+      restoredFrom: null,
+      revision: '7',
+      files: [],
+    },
+  });
+  assert.equal(teammateAddVersion.status, 403);
+
+  // Hard delete stays strictly owner-only even for team projects.
+  const teammateDelete = await callInternal('projects/delete', { actor: TEAMMATE, projectId });
+  assert.equal(teammateDelete.status, 403);
+
+  // Switching visibility back to private immediately blocks teammate access.
+  await db.query("UPDATE design_projects SET visibility = 'private' WHERE project_id = $1", [projectId]);
+  const privateGet = await callInternal('projects/get', { actor: TEAMMATE, projectId });
+  assert.equal(privateGet.status, 200);
+  assert.equal(privateGet.json.project, null);
 });

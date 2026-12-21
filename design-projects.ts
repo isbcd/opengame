@@ -1370,7 +1370,7 @@ function starterFiles(scenario: DesignScenarioId, title: string, hasTokensCss: b
   <main>
     <span class="badge">${scenario === 'web-clone' ? 'Website Clone' : scenario === 'mobile-app' ? 'Mobile App' : 'Prototype'}</span>
     <h1>${safeTitle}</h1>
-    <p>This design project is ready for your coding Agent. Use Copy to Agent in Design Studio so Codex or Claude Code can author and iterate on this page through OpenMotion MCP.</p>
+    <p>This design project is ready for your coding Agent. Use Copy to Agent in Design Studio so Codex or Claude Code can author and iterate on this page through OpenDesign MCP.</p>
   </main>
 </body>
 </html>`,
@@ -1905,6 +1905,15 @@ export class DesignProjects {
     return (await this.stored(id, { trashed: false })).shelfProjectId;
   }
 
+  /** Locate a design project's Shelf mount and whether the current actor may edit it in-place. */
+  async locateForAgent(id: string): Promise<{ shelfProjectId?: string; writable: boolean }> {
+    const project = await this.stored(id, { trashed: false });
+    return {
+      ...(project.shelfProjectId ? { shelfProjectId: project.shelfProjectId } : {}),
+      writable: project.writable !== false,
+    };
+  }
+
   /**
    * Records the files an Agent committed to the project's files directly, from a mounted cloud session (OPEND-6489),
    * as an Agent version; `version` is null when the latest version already has these files.
@@ -1969,9 +1978,17 @@ export class DesignProjects {
     return this.lock(() => this.idempotent('create', input.requestId, { scenario: receiptScenario, title: input.title, templateId: input.templateId, designSystemId: input.designSystemId }, async () => {
       const cat = designCatalog();
       const template = input.templateId ? cat.template(input.templateId) : null;
-      if (input.templateId && !template) throw new DesignError('NOT_FOUND', `Design template ${input.templateId} not found`);
+      if (input.templateId && !template) {
+        const asSystem = cat.system(input.templateId);
+        const hint = asSystem ? ` ("${input.templateId}" is a Design System — pass designSystemId instead of templateId)` : '';
+        throw new DesignError('NOT_FOUND', `Design template ${input.templateId} not found${hint}`);
+      }
       const system = input.designSystemId ? cat.system(input.designSystemId) : null;
-      if (input.designSystemId && !system) throw new DesignError('NOT_FOUND', `Design system ${input.designSystemId} not found`);
+      if (input.designSystemId && !system) {
+        const asTemplate = cat.template(input.designSystemId);
+        const hint = asTemplate ? ` ("${input.designSystemId}" is a Design Template — pass templateId instead of designSystemId)` : '';
+        throw new DesignError('NOT_FOUND', `Design system ${input.designSystemId} not found${hint}`);
+      }
 
       const scenario: DesignScenarioId = template ? template.scenario : normalizedInputScenario ?? 'prototype';
       const defaultTitle = template ? template.title : `Untitled ${findDesignScenario(scenario)!.label}`;
