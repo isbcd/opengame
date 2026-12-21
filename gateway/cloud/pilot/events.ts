@@ -381,6 +381,153 @@ function isStructuredProgressText(text: string): boolean {
 }
 
 const SHELL_PROGRESS_TOOLS = new Set(['bash', 'shell', 'exec', 'run_command', 'commandexecution', 'command_execution']);
+const FILE_WRITE_TOOLS = new Set(['write', 'edit', 'write_file', 'edit_file', 'create_file', 'patch_file', 'apply_patch', 'opendesign_file_write']);
+const SYNTHESIS_SCRIPT_EXT_RE = /\.(?:py|js|mjs|cjs|ts|tsx|sh|bash|zsh|html?|svg)$/i;
+const VIDEO_SYNTHESIS_CONTENT_RE = /\b(?:ffmpeg|ffprobe|moviepy|opencv|cv2|imageio|mediarecorder|puppeteer|playwright|drawtext|libavcodec|libx264|x264)\b/i;
+const INSUFFICIENT_BALANCE_CODE_RE = /^(?:insufficient_(?:balance|credits|funds)|payment_required)$/i;
+const INSUFFICIENT_BALANCE_TEXT_RE = /\binsufficient[_ ]balance\b|\binsufficient[_ ]credits\b|\binsufficient[_ ]funds\b|\bpayment[_ ]required\b|\bhttp\s*402\b|\bstatus(?:\s*code)?\s*[:=]?\s*402\b|余额不足/i;
+
+function normalizePilotToolName(name: string): string {
+  return name.trim().toLowerCase().replace(/^mcp__[^_]+__/, '');
+}
+
+/** True when a settled tool call mutated a TV Studio project or canvas (`studio="tv"`). */
+export function isTvWriteToolCall(
+  toolName: string,
+  args?: Record<string, unknown>,
+  output?: unknown,
+): boolean {
+  const clean = normalizePilotToolName(toolName);
+  const outRec = asRecord(output);
+  const studio = nonEmptyString(args?.studio) ?? nonEmptyString(outRec?.studio);
+  if (studio !== 'tv') return false;
+  if (clean === 'opendesign_project_write') return true;
+  if (clean !== 'opendesign_studio_action') return false;
+  const action = (nonEmptyString(args?.action) ?? nonEmptyString(outRec?.action) ?? '').toLowerCase();
+  const params = asRecord(args?.params);
+  const sub = (nonEmptyString(params?.subAction) ?? nonEmptyString(outRec?.subAction) ?? '').toLowerCase();
+  if (action === 'canvas_author') return true;
+  if (action === 'stage_produce') {
+    const isDryRun = params?.dryRun === true || outRec?.dryRun === true || sub === 'quote' || sub === 'preview_quote' || sub === 'status';
+    return !isDryRun;
+  }
+  if (action === 'interactive_story' || action === 'adapt_drama') {
+    return sub !== 'get' && sub !== 'list';
+  }
+  if (action === 'sculta_3d') {
+    return sub !== 'health';
+  }
+  return false;
+}
+
+function hasInsufficientBalanceSignal(value: unknown, depth = 0): boolean {
+  if (depth > 4 || value === null || value === undefined) return false;
+  if (typeof value === 'string') {
+    return INSUFFICIENT_BALANCE_CODE_RE.test(value.trim()) || INSUFFICIENT_BALANCE_TEXT_RE.test(value);
+  }
+  if (Array.isArray(value)) {
+    return value.some(item => hasInsufficientBalanceSignal(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    if (rec.status === 402 || rec.statusCode === 402 || rec.httpStatus === 402) return true;
+    for (const key of ['code', 'errorCode', 'legacyCode', 'category', 'errorCategory', 'error', 'message', 'detail', 'reason']) {
+      if (hasInsufficientBalanceSignal(rec[key], depth + 1)) return true;
+    }
+    if (Array.isArray(rec.jobs) && rec.jobs.some(item => hasInsufficientBalanceSignal(item, depth + 1))) return true;
+    if (rec.job && hasInsufficientBalanceSignal(rec.job, depth + 1)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when `opendesign_capability_run`, `generate_media`, or TV `stage_produce` failed with
+ * `insufficient_balance` / HTTP 402.
+ */
+export function isInsufficientBalanceToolFailure(
+  toolName: string,
+  ok: boolean,
+  args?: Record<string, unknown>,
+  output?: unknown,
+  rawText?: string,
+): boolean {
+  const clean = normalizePilotToolName(toolName);
+  const outRec = asRecord(output);
+  const isWatchedTool =
+    clean === 'opendesign_capability_run'
+    || clean === 'generate_media'
+    || (clean === 'opendesign_studio_action'
+      && ((nonEmptyString(args?.action) ?? nonEmptyString(outRec?.action) ?? '').toLowerCase() === 'stage_produce'));
+  if (!isWatchedTool) return false;
+  const failed = !ok || outRec?.ok === false || (Array.isArray(outRec?.jobs) && outRec.jobs.some(j => asRecord(j)?.state === 'failed'));
+  if (!failed && !hasInsufficientBalanceSignal(output)) return false;
+  return hasInsufficientBalanceSignal(output) || (typeof rawText === 'string' && INSUFFICIENT_BALANCE_TEXT_RE.test(rawText));
+}
+
+/**
+ * Post-402 circuit-breaker classifier for TV Studio conversations:
+ * - Whitelists billing/top-up presentation (`opendesign_present(target="workspace_surface", surface="providers")`),
+ *   read-only inspection, and non-billed `canvas_author` / dryRun quote actions.
+ * - Flags follow-up paid media calls, `bash`/shell executions, and programmatic video-synthesis script writes
+ *   (`.py`/`.js`/`.ts`/`.sh`/`.html` or ffmpeg/canvas render scripts) so the gateway cancels the runaway turn immediately.
+ */
+export function isForbiddenPost402TvToolCall(
+  toolName: string,
+  args?: Record<string, unknown>,
+): { forbidden: boolean; reason?: string } {
+  const clean = normalizePilotToolName(toolName);
+  if (clean === 'opendesign_present') {
+    return { forbidden: false };
+  }
+  if (clean === 'opendesign_capability_run') {
+    if (args?.dryRun === true) return { forbidden: false };
+    return { forbidden: true, reason: 'paid_media_retry_after_402' };
+  }
+  if (clean === 'generate_media') {
+    return { forbidden: true, reason: 'paid_media_retry_after_402' };
+  }
+  if (clean === 'opendesign_studio_action') {
+    const action = (nonEmptyString(args?.action) ?? '').toLowerCase();
+    if (action === 'stage_produce') {
+      const params = asRecord(args?.params);
+      const sub = (nonEmptyString(params?.subAction) ?? '').toLowerCase();
+      const isReadOnly = params?.dryRun === true || sub === 'quote' || sub === 'preview_quote' || sub === 'status';
+      if (!isReadOnly) return { forbidden: true, reason: 'paid_stage_produce_after_402' };
+    }
+    return { forbidden: false };
+  }
+  if (SHELL_PROGRESS_TOOLS.has(clean)) {
+    return { forbidden: true, reason: 'shell_execution_after_402' };
+  }
+  if (FILE_WRITE_TOOLS.has(clean)) {
+    const paths: string[] = [];
+    const contents: string[] = [];
+    for (const key of ['path', 'file_path', 'filePath', 'target_file', 'filename']) {
+      const val = nonEmptyString(args?.[key]);
+      if (val) paths.push(val);
+    }
+    for (const key of ['content', 'newText', 'new_string', 'text', 'patch']) {
+      const val = nonEmptyString(args?.[key]);
+      if (val) contents.push(val);
+    }
+    if (Array.isArray(args?.files)) {
+      for (const entry of args.files) {
+        const rec = asRecord(entry);
+        const p = nonEmptyString(rec?.path);
+        const c = nonEmptyString(rec?.content);
+        if (p) paths.push(p);
+        if (c) contents.push(c);
+      }
+    }
+    if (
+      paths.some(p => SYNTHESIS_SCRIPT_EXT_RE.test(p))
+      || contents.some(c => VIDEO_SYNTHESIS_CONTENT_RE.test(c))
+    ) {
+      return { forbidden: true, reason: 'script_synthesis_write_after_402' };
+    }
+  }
+  return { forbidden: false };
+}
 
 /**
  * True when Pilot's draft ToolProgress.text is safe to show as a temporary single-line title.
@@ -656,6 +803,12 @@ export type PilotTranslatorContext = {
   outputsFileUrl?: PilotOutputsFileUrl;
   /** Called whenever Pilot emits live media job creation, progress, or completion updates. */
   onMediaJobs?: (jobs: readonly PilotMediaJobUpdate[], source: 'started' | 'progress' | 'finished') => Promise<void> | void;
+  /** Dynamically reports whether this conversation is a TV Studio conversation. */
+  isTvConversation?: () => boolean;
+  /** Called immediately when any `studio="tv"` write tool succeeds so the conversation persists `hasTvProject`. */
+  onTvProjectTouched?: () => Promise<void> | void;
+  /** Called when a TV conversation attempts paid media or programmatic synthesis after an HTTP 402 balance failure. */
+  onTvBalanceCircuitBreak?: (detail: { tool: string; reason: string }) => Promise<void> | void;
 };
 
 /** The conversation message that shows a turn's reply number `index`. */
@@ -691,11 +844,28 @@ export function createPilotEventTranslator(
   const lastMediaProgressSig = new Map<string, string>();
   /** Dynamically discovered gameId when a turn creates or duplicates a game mid-turn. */
   let discoveredGameId: string | undefined;
+  let touchedTvProject = false;
+  let tvBalanceExhausted = false;
+  let tvBalanceCircuitBroken = false;
   const mountedGames = new Set<string>();
   const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
   const resolveGameId = (): string | undefined =>
     context.getGameId?.() ?? discoveredGameId ?? context.gameId;
+
+  const isTvConversation = (): boolean =>
+    touchedTvProject || Boolean(context.isTvConversation?.());
+
+  const enforcePost402TvGuard = async (toolName: string, args?: Record<string, unknown>) => {
+    if (!tvBalanceExhausted || tvBalanceCircuitBroken || !isTvConversation()) return;
+    const verdict = isForbiddenPost402TvToolCall(toolName, args);
+    if (!verdict.forbidden) return;
+    tvBalanceCircuitBroken = true;
+    await context.onTvBalanceCircuitBreak?.({
+      tool: toolName,
+      reason: verdict.reason ?? 'forbidden_post_402_tool',
+    });
+  };
 
   const nextMessage = () => {
     messageIndex += 1;
@@ -763,6 +933,10 @@ export function createPilotEventTranslator(
     for (const tool of tools) {
       const safeTitle = tool.text && isSafeDraftToolTitle(tool.name, tool.text) ? clip(tool.text) : undefined;
       await startTool(tool.callId, tool.name, safeTitle);
+      const draftToolLower = normalizePilotToolName(tool.name);
+      if (SHELL_PROGRESS_TOOLS.has(draftToolLower) || draftToolLower === 'generate_media') {
+        await enforcePost402TvGuard(tool.name, callArgs.get(tool.callId));
+      }
       if (PILOT_MEDIA_TOOLS.has(tool.name)) {
         const updates = extractMediaProgressUpdates(tool, gameId, callArgs.get(tool.callId), context.outputsFileUrl);
         if (updates.length > 0) {
@@ -787,6 +961,7 @@ export function createPilotEventTranslator(
     for (const call of event.calls) {
       callArgs.set(call.id, call.arguments);
       await startTool(call.id, call.name, undefined, call.arguments);
+      await enforcePost402TvGuard(call.name, call.arguments);
       if (context.onMediaJobs) {
         const initial = initialMediaJobFromCallArgs(call.name, call.id, call.arguments);
         if (initial) {
@@ -821,6 +996,17 @@ export function createPilotEventTranslator(
       if ((args.action === 'create' || args.action === 'duplicate') && outRec?.studio === 'game'
         && createdId && isMountableProjectId(createdId) && mount?.writable === true && mount.path === projectMountPath(createdId, 'rw')) {
         mountedGames.add(createdId);
+      }
+    }
+    if (ok && isTvWriteToolCall(event.name, args, output)) {
+      touchedTvProject = true;
+      await context.onTvProjectTouched?.();
+    }
+    if (isTvConversation()) {
+      if (isInsufficientBalanceToolFailure(event.name, ok, args, output, event.text)) {
+        tvBalanceExhausted = true;
+      } else if (tvBalanceExhausted) {
+        await enforcePost402TvGuard(event.name, args);
       }
     }
     const gameId = resolveGameId();

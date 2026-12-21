@@ -107,3 +107,73 @@ export function isRemoteWebArtifact(
 ): boolean {
   return Boolean(artifact?.kind === 'web' && !isTvCanvasArtifact(artifact));
 }
+
+export type TvSuperAgentExecutionMode = 'auto' | 'plan' | 'canvas';
+export type TvSuperAgentPermissionMode = 'on-request' | 'auto';
+
+export type TvSuperAgentLaunchPayload = {
+  prompt: string;
+  projectId?: string;
+  canvasId?: string;
+  files?: File[];
+  aspectRatio?: string;
+  executionMode?: TvSuperAgentExecutionMode;
+  permissionMode?: TvSuperAgentPermissionMode;
+};
+
+function isFileLike(value: unknown): value is File {
+  if (!value || typeof value !== 'object') return false;
+  if (typeof File !== 'undefined' && value instanceof File) return true;
+  // Cross-realm structured-cloned File objects from a same-origin iframe may fail `instanceof File`.
+  const candidate = value as Partial<File>;
+  return (
+    typeof candidate.name === 'string'
+    && typeof candidate.size === 'number'
+    && typeof candidate.type === 'string'
+    && typeof candidate.arrayBuffer === 'function'
+  );
+}
+
+/**
+ * Validates and normalizes an incoming `opentv:super-agent` postMessage payload.
+ * Supports both 0->1 home launches (no projectId/canvasId, optional File[]) and
+ * canvas/storyboard follow-up launches (projectId + canvasId).
+ */
+export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunchPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const payload = raw as Record<string, unknown>;
+  if (payload.type !== 'opentv:super-agent' || typeof payload.prompt !== 'string') return null;
+  const prompt = payload.prompt.trim();
+  if (!prompt) return null;
+
+  const projectId = typeof payload.projectId === 'string' && payload.projectId.trim()
+    ? payload.projectId.trim()
+    : undefined;
+  const canvasId = typeof payload.canvasId === 'string' && payload.canvasId.trim()
+    ? payload.canvasId.trim()
+    : undefined;
+  const aspectRatio = typeof payload.aspectRatio === 'string' && payload.aspectRatio.trim()
+    ? payload.aspectRatio.trim()
+    : undefined;
+  const executionMode =
+    payload.executionMode === 'auto' || payload.executionMode === 'plan' || payload.executionMode === 'canvas'
+      ? payload.executionMode
+      : undefined;
+  const permissionMode =
+    payload.permissionMode === 'on-request' || payload.permissionMode === 'auto'
+      ? payload.permissionMode
+      : undefined;
+  const files = Array.isArray(payload.files)
+    ? payload.files.filter(isFileLike)
+    : undefined;
+
+  return {
+    prompt,
+    ...(projectId ? { projectId } : {}),
+    ...(canvasId ? { canvasId } : {}),
+    ...(files && files.length > 0 ? { files } : {}),
+    ...(aspectRatio ? { aspectRatio } : {}),
+    ...(executionMode ? { executionMode } : {}),
+    ...(permissionMode ? { permissionMode } : {}),
+  };
+}

@@ -36,9 +36,11 @@ import type { AuthContext } from '../../src/contracts/auth.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import {
   LEGACY_CHATTY_TV_TOOL_NAMES,
+  canonicalQuoteNodeScope,
   computeTvQuoteFingerprint,
   createHttpPilotTvPort,
   dispatchPilotTvTool,
+  parseQuoteNodeScopeIds,
   type PilotTvActor,
   type PilotTvPort,
 } from '../../src/mcp/pilot-tv-kernel.ts';
@@ -105,6 +107,8 @@ function sampleCanvasGraph(): TvCanvasGraphDocument {
 function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGraph()) {
   const calls = {
     createProject: 0,
+    updateProjectMeta: 0,
+    listTemplates: 0,
     authorCanvas: 0,
     previewQuote: 0,
     getQuoteStatus: 0,
@@ -117,6 +121,7 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
     cancelJob: 0,
   };
   let lastCreateInput: Record<string, unknown> | undefined;
+  let lastUpdateMetaInput: Record<string, unknown> | undefined;
   let lastGetCanvasInput: { projectId: string; canvasId?: string } | undefined;
   let lastProduceInput: TvInternalProduceRequest | undefined;
   let canvas: TvInternalCanvasRecord = {
@@ -176,6 +181,48 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
         embedPath: '/opentv-app/projects/tv-proj-new/canvas/canvas-new?cloud=1&embed=studio',
       };
     },
+    async updateProjectMeta(_actor, input) {
+      calls.updateProjectMeta += 1;
+      lastUpdateMetaInput = structuredClone(input);
+      if (input.title) canvas.name = input.title;
+      if (input.aspectRatio) canvas.aspectRatio = input.aspectRatio;
+      return {
+        projectId: input.projectId,
+        name: canvas.name,
+        aspectRatio: canvas.aspectRatio,
+      };
+    },
+    async listTemplates(_actor, query) {
+      calls.listTemplates += 1;
+      const all = [
+        {
+          id: 'tpl-short-drama-9x16',
+          kind: 'workflow' as const,
+          name: 'Urban Suspense Short Drama',
+          description: '9:16 vertical short drama starter workflow',
+          category: 'short-drama',
+          aspectRatio: '9:16',
+          tags: ['short-drama', 'vertical'],
+          nodeCount: 12,
+        },
+        {
+          id: 'tpl-comic-changan-16x9',
+          kind: 'workflow' as const,
+          name: 'Changan Motion Comic',
+          description: '16:9 stylized guofeng motion comic workflow',
+          category: 'comic-drama',
+          aspectRatio: '16:9',
+          tags: ['comic', 'guofeng'],
+          nodeCount: 10,
+        },
+      ];
+      const q = query?.query?.trim().toLowerCase();
+      return {
+        templates: q
+          ? all.filter(item => `${item.id} ${item.name} ${item.description} ${item.category}`.toLowerCase().includes(q))
+          : all,
+      };
+    },
     async authorCanvas(_actor, input) {
       calls.authorCanvas += 1;
       if (input.graph) {
@@ -203,13 +250,22 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
     },
     async previewQuote(_actor, input: TvInternalQuotePreviewRequest) {
       calls.previewQuote += 1;
+      const allPricedIds = canvas.graph.nodes
+        .filter(n => ['image', 'video', 'audio'].includes(String(n.type ?? '').toLowerCase()))
+        .map(n => n.id);
+      const effectiveNodeScope = canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
+      const pricedNodeIds = input.nodeId
+        ? [input.nodeId]
+        : input.nodeIds?.length
+          ? [...new Set(input.nodeIds)].sort()
+          : allPricedIds;
       const baseline = input.stage === 'retake' && input.nodeId === 'vid-shot1' ? 15n : 100n;
       const fp = computeTvQuoteFingerprint({
         projectId: input.projectId,
         canvasId: input.canvasId,
         expectedRevision: input.expectedRevision,
         batchId: input.batchId,
-        nodeId: input.nodeId,
+        nodeId: effectiveNodeScope,
         graph: canvas.graph,
         ...(typeof canvas.rawGraphText === 'string' ? { rawGraphText: canvas.rawGraphText } : {}),
       });
@@ -223,8 +279,8 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
         canvasId: input.canvasId,
         expectedRevision: input.expectedRevision,
         batchId: input.batchId,
-        ...(input.nodeId ? { nodeId: input.nodeId } : {}),
-        pricedNodeIds: input.nodeId ? [input.nodeId] : ['img-hero', 'vid-shot1'],
+        ...(effectiveNodeScope ? { nodeId: effectiveNodeScope } : {}),
+        pricedNodeIds,
       };
       return card;
     },
@@ -294,6 +350,9 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
     },
     getLastCreateInput() {
       return lastCreateInput;
+    },
+    getLastUpdateMetaInput() {
+      return lastUpdateMetaInput;
     },
     getLastGetCanvasInput() {
       return lastGetCanvasInput;
@@ -381,9 +440,9 @@ describe('TV Studio 15-Core Kernel Contract, Registry & Coupled Feature Flag', (
     assert.equal(tvSpec.verifiers.interactive_audit.readOnly, true);
     assert.deepEqual(tvSpec.projectWriteActions, ['create', 'update_meta']);
 
-    // TV createConfigSchema excludes templateId and interactive_story aspectRatio excludes 1:1
+    // TV createConfigSchema advertises templateId and interactive_story aspectRatio excludes 1:1
     const tvCreateProps = (tvSpec.createConfigSchema.properties as Record<string, unknown>);
-    assert.equal('templateId' in tvCreateProps, false, 'TV createConfigSchema must not advertise unsupported templateId');
+    assert.equal('templateId' in tvCreateProps, true, 'TV createConfigSchema must advertise supported templateId');
     const interactiveArEnum = (
       (tvSpec.actions.interactive_story.inputSchema.properties as Record<string, { enum?: string[] }>).aspectRatio
     )?.enum;
@@ -629,12 +688,13 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
         action: 'create',
         studio: 'tv',
         requestId: 'req-create-tpl',
-        title: 'Should Reject Template',
-        templateId: 'tpl-123',
+        title: 'Short Drama From Template',
+        templateId: 'tpl-short-drama-9x16',
       },
       { auth, supportsMcpAppsUi: false },
     );
-    assert.equal(createWithTemplate.isError, true);
+    assert.notEqual(createWithTemplate.isError, true, JSON.stringify(createWithTemplate.structuredContent));
+    assert.equal(mock.getLastCreateInput()?.templateId, 'tpl-short-drama-9x16');
 
     for (const unsupportedAction of ['duplicate', 'archive', 'restore', 'set_status', 'restore_version']) {
       const badActionRes = await dispatcher.dispatch(
@@ -1331,5 +1391,281 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.notEqual(inferredCreate.isError, true, JSON.stringify(inferredCreate.structuredContent));
     assert.equal((inferredCreate.structuredContent as { subAction?: string }).subAction, 'create');
     assert.equal(mock.calls.interactiveStory, 2);
+  });
+
+  it('T1-04 / T1-07: supports subset stage_produce with canonicalQuoteNodeScope, redacts internal env vars, scans prompts for social URLs, and forwards update_meta(aspectRatio) + HTTP templates', async () => {
+    // 1. canonicalQuoteNodeScope & parseQuoteNodeScopeIds parity (byte-aligned with services/opentv-api pilot/quotes.ts)
+    assert.equal(canonicalQuoteNodeScope(undefined, undefined, ['a', 'b', 'c']), undefined);
+    assert.equal(canonicalQuoteNodeScope(undefined, ['a', 'b', 'c'], ['a', 'b', 'c']), undefined);
+    assert.equal(canonicalQuoteNodeScope(undefined, ['b'], ['a', 'b', 'c']), 'b');
+    assert.equal(canonicalQuoteNodeScope('a', undefined, ['a', 'b', 'c']), 'a');
+    assert.equal(canonicalQuoteNodeScope('a', ['a'], ['a', 'b', 'c']), 'a');
+    assert.throws(() => canonicalQuoteNodeScope('a', ['b', 'c'], ['a', 'b', 'c']), /INVALID_BATCH/);
+    assert.equal(canonicalQuoteNodeScope(undefined, ['c', 'a', 'c'], ['a', 'b', 'c']), 'subset:a,c');
+    assert.deepEqual(parseQuoteNodeScopeIds('subset:a,c'), ['a', 'c']);
+    assert.deepEqual(parseQuoteNodeScopeIds('vid-1'), ['vid-1']);
+    assert.equal(parseQuoteNodeScopeIds(undefined), undefined);
+
+    // 2. Subset stage_produce: dryRun -> confirm -> execute with nodeIds (never sends subset:... as nodeId)
+    const threePricedGraph: TvCanvasGraphDocument = {
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'img-hero', type: 'image', data: { label: 'Hero', aspectRatio: '9:16', prompt: 'Hero', model: 'nano-banana-3' } },
+        { id: 'img-scene', type: 'image', data: { label: 'Scene', aspectRatio: '9:16', prompt: 'Scene', model: 'nano-banana-3' } },
+        { id: 'vid-shot1', type: 'video', data: { label: 'Shot 1', mode: 'image-to-video', aspectRatio: '9:16', durationSec: 5, prompt: 'Push', model: 'happywan-i2v' } },
+      ],
+      edges: [{ id: 'e1', source: 'img-hero', target: 'vid-shot1', targetHandle: 'first_frame' }],
+    };
+    const mock = createMockTvPort(threePricedGraph);
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: mock.port });
+    const auth = makePilotAuth();
+
+    // Direct "subset:..." in params.nodeId is rejected with 0 backend calls
+    const rawSubsetNodeId = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        params: { dryRun: true, nodeId: 'subset:img-hero,vid-shot1' },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(rawSubsetNodeId.isError, true);
+    assert.equal(mock.calls.previewQuote, 0);
+    assert.equal(mock.calls.executeStageProduce, 0);
+
+    // Subset dryRun preview
+    const subsetDryRun = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'stage_produce',
+        params: {
+          dryRun: true,
+          batchId: 'batch-sub-1',
+          nodeIds: ['vid-shot1', 'img-hero'],
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(subsetDryRun.isError, true, JSON.stringify(subsetDryRun.structuredContent));
+    const quoteCard = (subsetDryRun.structuredContent as { quote: TvInternalQuoteCard }).quote;
+    assert.equal(quoteCard.nodeId, 'subset:img-hero,vid-shot1');
+    assert.equal(mock.calls.executeStageProduce, 0);
+
+    // Confirm quote and execute subset
+    mock.quotes.set(quoteCard.quoteId, { ...quoteCard, confirmed: true });
+    const subsetExec = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        action: 'stage_produce',
+        requestId: 'req-sub-exec-1',
+        params: {
+          subAction: 'execute',
+          quoteId: quoteCard.quoteId,
+          batchId: 'batch-sub-1',
+          expectedRevision: '3',
+          nodeIds: ['img-hero', 'vid-shot1'],
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(subsetExec.isError, true, JSON.stringify(subsetExec.structuredContent));
+    assert.equal(mock.calls.executeStageProduce, 1);
+    assert.deepEqual(mock.getLastProduceInput()?.nodeIds, ['img-hero', 'vid-shot1']);
+    assert.equal(mock.getLastProduceInput()?.nodeId, undefined, 'external produce request must never send subset:... in nodeId');
+
+    // Tampered subset fails with 409 QUOTE_FINGERPRINT_MISMATCH and 0 additional paid calls
+    const tamperedSubset = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        action: 'stage_produce',
+        requestId: 'req-sub-tamper-1',
+        params: {
+          subAction: 'execute',
+          quoteId: quoteCard.quoteId,
+          batchId: 'batch-sub-1',
+          expectedRevision: '3',
+          nodeIds: ['img-hero', 'img-scene'],
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(tamperedSubset.isError, true);
+    assert.equal((tamperedSubset.structuredContent?.error as { status?: number })?.status, 409);
+    assert.equal(mock.calls.executeStageProduce, 1);
+
+    // Retake inside subset succeeds; retake outside subset fails with 0 additional paid calls
+    const retakeInside = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        action: 'stage_produce',
+        requestId: 'req-sub-retake-ok',
+        params: {
+          subAction: 'execute',
+          stage: 'retake',
+          quoteId: quoteCard.quoteId,
+          batchId: 'batch-sub-1',
+          expectedRevision: '3',
+          nodeId: 'vid-shot1',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(retakeInside.isError, true, JSON.stringify(retakeInside.structuredContent));
+    assert.equal(mock.calls.executeStageProduce, 2);
+
+    const retakeOutside = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        action: 'stage_produce',
+        requestId: 'req-sub-retake-bad',
+        params: {
+          subAction: 'execute',
+          stage: 'retake',
+          quoteId: quoteCard.quoteId,
+          batchId: 'batch-sub-1',
+          expectedRevision: '3',
+          nodeId: 'img-scene',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(retakeOutside.isError, true);
+    assert.equal(
+      (retakeOutside.structuredContent?.error as { details?: { legacyCode?: string } })?.details?.legacyCode,
+      'INVALID_RETAKE',
+    );
+    assert.equal(mock.calls.executeStageProduce, 2);
+
+    // 3. TV_ADVANCED_ACTION_DISABLED redacts APP_TV_ADVANCED_ACTIONS and gives Sculta fallback hint
+    const scultaDisabled = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'sculta_3d',
+        params: { subAction: 'compile' },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(scultaDisabled.isError, true);
+    const serializedDisabled = JSON.stringify(scultaDisabled.structuredContent);
+    assert.equal(serializedDisabled.includes('APP_TV_ADVANCED_ACTIONS'), false, `internal env var leaked: ${serializedDisabled}`);
+    assert.match(serializedDisabled, /multi-angle/i);
+
+    // 4. Anti-scrape 0ms scan catches social links embedded in create.prompt & adapt_drama.storyText without false-matching plain brand words
+    const callsBeforeSocial = mock.calls.createProject + mock.calls.adaptDrama;
+    const blockedPrompt = await dispatcher.dispatch(
+      'opendesign_project_write',
+      {
+        action: 'create',
+        studio: 'tv',
+        requestId: 'req-social-prompt',
+        prompt: '请帮我二创这个抖音视频 https://v.douyin.com/iR123456/ 做成都市悬疑短剧',
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(blockedPrompt.isError, true);
+    assert.equal(
+      (blockedPrompt.structuredContent?.error as { details?: { legacyCode?: string } })?.details?.legacyCode,
+      'SOCIAL_VIDEO_URL_UNSUPPORTED',
+    );
+
+    const blockedStory = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'adapt_drama',
+        params: { subAction: 'analyze', storyText: '参考视频在 b23.tv/abc987 请拆解分镜' },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(blockedStory.isError, true);
+    assert.equal(
+      (blockedStory.structuredContent?.error as { details?: { legacyCode?: string } })?.details?.legacyCode,
+      'SOCIAL_VIDEO_URL_UNSUPPORTED',
+    );
+    assert.equal(mock.calls.createProject + mock.calls.adaptDrama, callsBeforeSocial, 'blocked social links must execute 0 backend calls');
+
+    // Plain Chinese brand mention without a URL must NOT trigger false positive
+    const plainPromptOk = await dispatcher.dispatch(
+      'opendesign_project_write',
+      {
+        action: 'create',
+        studio: 'tv',
+        requestId: 'req-plain-brand',
+        prompt: '帮我制作一个抖音风格的竖屏悬疑短剧前3秒钩子',
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(plainPromptOk.isError, true, JSON.stringify(plainPromptOk.structuredContent));
+
+    // 5. update_meta forwards aspectRatio and rejects unsupported aspect ratios
+    const metaOk = await dispatcher.dispatch(
+      'opendesign_project_write',
+      {
+        action: 'update_meta',
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        title: 'Renamed Drama',
+        aspectRatio: '16:9',
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(metaOk.isError, true, JSON.stringify(metaOk.structuredContent));
+    assert.equal(mock.getLastUpdateMetaInput()?.aspectRatio, '16:9');
+
+    const metaBadAr = await dispatcher.dispatch(
+      'opendesign_project_write',
+      {
+        action: 'update_meta',
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        aspectRatio: '21:9',
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(metaBadAr.isError, true);
+
+    // 6. createHttpPilotTvPort sends GET /templates, templateId on create, and PATCH aspectRatio on updateProjectMeta
+    const recordedRequests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+    const httpPort = createHttpPilotTvPort({
+      baseUrl: 'http://127.0.0.1:4999',
+      serviceToken: 'secret-test',
+      fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+        const method = init?.method ?? 'GET';
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+        recordedRequests.push({ url: String(url), method, body });
+        if (String(url).includes('/templates')) {
+          return new Response(JSON.stringify({ templates: [{ id: 'tpl-1', kind: 'workflow', name: 'Starter' }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ projectId: 'p1', canvasId: 'c1', name: 'T', revision: '1', embedPath: '/tv' }), { status: 200 });
+      }) as typeof fetch,
+    });
+    const actor: PilotTvActor = { workspaceId: 'ws-1', memberId: 'u-1', role: 'editor', writable: true };
+    const tplRes = await httpPort.listTemplates!(actor, { query: 'drama', locale: 'zh-CN' });
+    assert.equal(tplRes.templates.length, 1);
+    assert.match(recordedRequests[0].url, /\/api\/internal\/opentv\/templates\?workspaceId=ws-1&locale=zh-CN&query=drama$/);
+    await httpPort.createProject(actor, { requestId: 'r-http-1', name: 'Drama', templateId: 'tpl-1' });
+    assert.equal(recordedRequests[1].body?.templateId, 'tpl-1');
+    await httpPort.updateProjectMeta!(actor, { projectId: 'p1', title: 'New Title', aspectRatio: '9:16' });
+    assert.equal(recordedRequests[2].method, 'PATCH');
+    assert.equal(recordedRequests[2].body?.aspectRatio, '9:16');
   });
 });

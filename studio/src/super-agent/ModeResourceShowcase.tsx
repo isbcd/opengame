@@ -1739,6 +1739,8 @@ export function ModeResourceShowcase({
           { id: 'asset', label: 'Workspace Audio' },
         ];
       }
+      case 'tv':
+        return [];
     }
   }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, libraryCount, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionPurposes, isZh, locale]);
 

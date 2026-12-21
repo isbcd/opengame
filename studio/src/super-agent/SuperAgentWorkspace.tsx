@@ -347,6 +347,7 @@ function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentInten
   if (mode === 'design') return 'design';
   if (mode === 'research') return 'research';
   if (mode === 'visualization') return 'visualization';
+  if (mode === 'tv') return 'tv';
   if (mode === 'motion' || mode === 'media') return 'video';
   return undefined;
 }
@@ -1797,6 +1798,7 @@ export function SuperAgentWorkspace({
     initialArtifact?: Partial<SuperAgentArtifact>;
     interactionTrack?: SuperAgentInteractionTrack;
     supportsChoiceCard?: boolean;
+    permissionMode?: SuperAgentPermissionMode;
     /** Creating again with the same ID returns the same conversation. */
     requestId?: string;
     turn?: SuperAgentTurnInput;
@@ -1809,7 +1811,7 @@ export function SuperAgentWorkspace({
       ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
       engine: selection.engine,
       model: selection.model !== 'default' ? selection.model : undefined,
-      permissionMode,
+      permissionMode: init?.permissionMode ?? permissionMode,
       ...(init?.intent ? { intent: init.intent } : {}),
       ...(init?.title ? { title: init.title } : {}),
       ...(init?.initialArtifact ? { initialArtifact: init.initialArtifact } : {}),
@@ -1891,6 +1893,7 @@ export function SuperAgentWorkspace({
       void createChat({
         ...(intent ? { intent } : {}),
         ...(payload.title ? { title: payload.title } : {}),
+        ...(payload.permissionMode ? { permissionMode: payload.permissionMode } : {}),
         initialArtifact: payload.initialArtifact,
       }).catch(() => { /* composer still holds draft + attachments */ });
     }
@@ -3888,6 +3891,7 @@ export function SuperAgentWorkspace({
         const requestId = payload.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+        const effectiveHandoffPermissionMode = payload.permissionMode ?? permissionMode;
         const turn: SuperAgentTurnInput = {
           requestId,
           text: payload.prompt,
@@ -3904,7 +3908,7 @@ export function SuperAgentWorkspace({
             engine: selection.engine,
             model: turnModel,
             reasoning: selection.reasoning,
-            permissionMode,
+            permissionMode: effectiveHandoffPermissionMode,
           }),
           attachments: handoffAttachments,
           interactionTrack: handoffTrack,
@@ -3928,6 +3932,7 @@ export function SuperAgentWorkspace({
             ...(intent ? { intent } : {}),
             ...(payload.title ? { title: payload.title } : {}),
             ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
+            ...(payload.permissionMode ? { permissionMode: payload.permissionMode } : {}),
             interactionTrack: handoffTrack,
             supportsChoiceCard: handoffSupportsChoiceCard,
             ...(payload.requestId ? { requestId } : {}),

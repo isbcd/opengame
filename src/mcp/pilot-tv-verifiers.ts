@@ -84,6 +84,50 @@ export interface TvInteractiveAuditReport {
 
 const DEFAULT_MAX_SHOT_DURATION_SEC = 60;
 
+export const CANONICAL_TV_NODE_TYPES: ReadonlySet<string> = new Set([
+  'text',
+  'script',
+  'image',
+  'video',
+  'audio',
+  'director',
+  'editor',
+  'stage3d',
+]);
+
+const BGM_OR_SFX_TRACK_KINDS = new Set([
+  'bgm',
+  'music',
+  'sfx',
+  'sound-effects',
+  'sound_effects',
+  'sound-effect',
+  'ambience',
+  'ambient',
+  'foley',
+  'score',
+]);
+
+const BGM_OR_SFX_MODES = new Set([
+  'text-to-music',
+  'music',
+  'bgm',
+  'text-to-sfx',
+  'sfx',
+  'sound-effects',
+  'sound_effects',
+  'sound-effect',
+]);
+
+const VOICEOVER_TRACK_KINDS = new Set(['voiceover', 'dialogue', 'tts', 'speech', 'narration']);
+const VOICEOVER_MODES = new Set(['text-to-speech', 'tts', 'voiceover', 'speech']);
+const BGM_OR_SFX_MODEL_RE = /(?:suno|udio|music|sfx|sound[-_]?effect)/i;
+const VOICEOVER_MODEL_RE = /(?:tts|speech|cosyvoice|f5[-_]?tts|elevenlabs|fish[-_]?audio)/i;
+const HAN_CHAR_RE = /\p{Script=Han}/u;
+const ENGLISH_STAGE_DIRECTIVE_RE = /(?:\[|\()\s*[a-zA-Z][a-zA-Z\s,.:;'"!?-]{1,}\s*(?:\]|\))/;
+const ENGLISH_TTS_INSTRUCTION_RE = /\b(?:voiceover|narrator|dialogue|speak|read|whisper|tone|emotion|style|speed|pause|calm|angry|sad|excited)\s*[:：]/i;
+const ENGLISH_MULTIWORD_PROSE_RE = /\b(?:[a-z]{2,}|[A-Z][a-z]+|[A-Z]{4,})(?:['’][a-z]+)?(?:\s+[a-zA-Z]{2,}(?:['’][a-z]+)?){1,}\b/;
+
 const IMAGE_MODEL_RE = /(?:nano[-_ ]?banana|gpt[-_ ]?image|seedream|imagen|ideogram|midjourney|recraft|flux[-_ ]?(?:pro|dev|schnell|kontext|2)|sdxl|dall[-_ ]?e|qwen[-_ ]?image)/i;
 const VIDEO_MODEL_RE = /(?:happywan|wan[-_ ]?2|kling|runway|gen[-_ ]?[34]|sora|veo|hailuo|magi[-_ ]?2|seedance|vidu|luma|pika|minimax[-_ ]?(?:video|h3)|flux[-_ ]?3[-_ ]?(?:flf|first|video)|pixverse)/i;
 const AUDIO_MODEL_RE = /(?:suno|udio|elevenlabs|minimax[-_ ]?(?:speech|audio|music)|tts|whisper|fish[-_ ]?audio|cosyvoice|f5[-_ ]?tts)/i;
@@ -225,7 +269,7 @@ export function runTvCanvasAudit(
     modelHints.set(hint.id.toLowerCase(), hint);
   }
 
-  // 1. Index nodes and flag duplicate IDs.
+  // 1. Index nodes, flag duplicate IDs, check empty canvas and canonical node types.
   const nodeById = new Map<string, TvCanvasGraphNode>();
   for (const node of nodes) {
     if (!node || typeof node.id !== 'string' || !node.id.trim()) {
@@ -248,7 +292,45 @@ export function runTvCanvasAudit(
       continue;
     }
     nodeById.set(node.id, node);
+    const resolvedType = nodeTypeOf(node);
+    if (!CANONICAL_TV_NODE_TYPES.has(resolvedType)) {
+      issues.push({
+        code: 'invalid_node_type',
+        severity: 'error',
+        nodeId: node.id,
+        message: `Node "${node.id}" has unsupported type "${resolvedType}".`,
+        fixHint: 'Use one of the 8 canonical OpenTV node types: text, script, image, video, audio, director, editor, stage3d.',
+      });
+    }
   }
+
+  if (nodes.length === 0) {
+    issues.push({
+      code: 'empty_canvas',
+      severity: 'error',
+      message: 'Canvas graph is empty (0 nodes).',
+      fixHint: 'Author canvas nodes (script, image, video, audio, editor) via canvas_author before auditing or quoting.',
+    });
+  }
+
+  const productionMediaNodeCount = [...nodeById.values()].filter(n => {
+    const t = nodeTypeOf(n);
+    return t === 'image' || t === 'video';
+  }).length;
+  if (nodeById.size > 0 && productionMediaNodeCount === 0) {
+    issues.push({
+      code: 'no_production_media_nodes',
+      severity: 'warning',
+      message: 'Canvas contains no image or video production nodes (text/planning-only canvas).',
+      fixHint: 'Add image and/or video nodes with valid models before quoting paid production, or keep as a planning storyboard.',
+    });
+  }
+
+  const hasChineseCanvasContext = [...nodeById.values()].some(n => {
+    const d = (n.data && typeof n.data === 'object' ? n.data : {}) as Record<string, unknown>;
+    return [d.label, d.prompt, d.text, d.dialogueText, d.dialogue, d.script]
+      .some(v => typeof v === 'string' && HAN_CHAR_RE.test(v));
+  });
 
   // 2. Validate edges (dangling endpoints, self-loops, duplicates) and build incoming/outgoing adjacency.
   const incomingByTarget = new Map<string, Array<{ edge: TvCanvasGraphEdge; sourceNode: TvCanvasGraphNode }>>();
@@ -689,6 +771,54 @@ export function runTvCanvasAudit(
           message: `Audio node "${node.id}" is missing text/dialogue/prompt input.`,
           fixHint: `Set data.dialogueText or data.prompt on "${node.id}", or connect an upstream script node.`,
         });
+      }
+
+      // Chinese voiceover purity check (BC_007): strictly scoped to voiceover/TTS nodes, never BGM/SFX prompts.
+      const trackKind = (
+        str(data.audioTrackKind)
+        || str(data.trackKind)
+        || str(data.kind)
+        || str(data.role)
+      ).toLowerCase();
+      const audioModelLower = str(data.model).toLowerCase();
+      const isBgmOrSfx =
+        BGM_OR_SFX_TRACK_KINDS.has(trackKind)
+        || BGM_OR_SFX_MODES.has(mode)
+        || (
+          !VOICEOVER_TRACK_KINDS.has(trackKind)
+          && !VOICEOVER_MODES.has(mode)
+          && !str(data.dialogueText)
+          && !str(data.dialogue)
+          && BGM_OR_SFX_MODEL_RE.test(audioModelLower)
+        );
+      const isVoiceoverNode =
+        !isBgmOrSfx
+        && (
+          VOICEOVER_TRACK_KINDS.has(trackKind)
+          || VOICEOVER_MODES.has(mode)
+          || Boolean(str(data.dialogueText) || str(data.dialogue))
+          || VOICEOVER_MODEL_RE.test(audioModelLower)
+        );
+      if (isVoiceoverNode) {
+        const spokenText = str(data.dialogueText) || str(data.dialogue) || str(data.text) || str(data.prompt);
+        const isChineseContext = hasChineseCanvasContext || HAN_CHAR_RE.test(spokenText);
+        if (
+          isChineseContext
+          && spokenText
+          && (
+            ENGLISH_STAGE_DIRECTIVE_RE.test(spokenText)
+            || ENGLISH_TTS_INSTRUCTION_RE.test(spokenText)
+            || ENGLISH_MULTIWORD_PROSE_RE.test(spokenText)
+          )
+        ) {
+          issues.push({
+            code: 'voiceover_language_mixed',
+            severity: 'warning',
+            nodeId: node.id,
+            message: `Voiceover/TTS node "${node.id}" mixes English dialogue or stage directions into a Chinese voiceover context.`,
+            fixHint: `Keep spoken text on "${node.id}" (data.dialogueText/data.prompt) in pure Chinese without English directives or mixed English lines.`,
+          });
+        }
       }
     } else if (type === 'editor' || type === 'stitch') {
       const clipRefs = asArray(data.clipNodeIds).filter(id => typeof id === 'string' && nodeById.has(id));

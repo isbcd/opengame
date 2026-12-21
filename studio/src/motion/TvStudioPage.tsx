@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { bindTvHostSync, readTvHostTheme, readValidTvWorkspaceId, toTvLocale } from '../../../shared/tv-studio-host';
+import {
+  bindTvHostSync,
+  parseTvSuperAgentLaunchMessage,
+  readTvHostTheme,
+  readValidTvWorkspaceId,
+  toTvLocale,
+  type TvSuperAgentLaunchPayload,
+} from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from './AccountSettings';
 import './tvStudio.css';
 
-type TvSuperAgentLaunch = {
-  prompt: string;
-  projectId: string;
-  canvasId: string;
-};
+export type TvSuperAgentLaunch = TvSuperAgentLaunchPayload;
 
 type TvStudioPageProps = {
   active: boolean;
@@ -97,18 +100,10 @@ export function TvStudioPage({
         }
         return;
       }
-      if (
-        payload.type === 'opentv:super-agent'
-        && typeof payload.prompt === 'string'
-        && typeof payload.projectId === 'string'
-        && typeof payload.canvasId === 'string'
-      ) {
+      const launch = parseTvSuperAgentLaunchMessage(payload);
+      if (launch) {
         if (activeRef.current) {
-          onOpenSuperAgentRef.current?.({
-            prompt: payload.prompt,
-            projectId: payload.projectId,
-            canvasId: payload.canvasId,
-          });
+          onOpenSuperAgentRef.current?.(launch);
         }
         return;
       }

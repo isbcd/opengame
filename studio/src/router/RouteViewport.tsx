@@ -20,7 +20,12 @@ import { SettingsSurfaceBoundary } from '../motion/SettingsSurfaceBoundary';
 import type { SkillParameters } from '../motion/skillCatalog';
 import type { SoundTabId } from '../motion/soundTabs';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
-import { buildTvCanvasArtifactUrl } from '../../../shared/tv-studio-host';
+import { buildTvCanvasArtifactUrl, readValidTvWorkspaceId } from '../../../shared/tv-studio-host';
+import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { useAccountSummary } from '../motion/AccountSettings';
+import { uploadSuperAgentFile } from '../super-agent/superAgentClient';
+import { useToast } from '../hooks/useToast';
+import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
 import { WorkspaceBreadcrumb } from '../motion/WorkspaceBreadcrumb';
 import type { WorkspaceChrome } from '../motion/WorkspaceChromeContext';
@@ -172,6 +177,11 @@ export function RouteViewport({
   const opendesignCloudEnabled = cloudDiskless && useCloudFeatureEnabled('opendesignCloud');
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const { t, locale } = useI18n();
+  const { account } = useAccountSummary();
+  const activeTvWorkspaceId = readValidTvWorkspaceId(
+    account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
+  );
+  const { toasts, showToast, dismissToast } = useToast();
   const isZh = locale.toLowerCase().startsWith('zh');
   const exploreClarityActive = Boolean(page.explore && !templatesPage && !page.settings && !connectionsOpen);
   useExploreClarity(exploreClarityActive, {
@@ -748,22 +758,85 @@ export function RouteViewport({
             active={tvStudioActive}
             subPath={page.tvPath ?? null}
             onSubPathChange={nextPath => navigatePage({ tvPath: nextPath }, true)}
-            onOpenSuperAgent={({ prompt, projectId: tvProjectId, canvasId: tvCanvasId }) => {
-              const title = prompt.trim().slice(0, 48) || t('TV Studio');
-              queueSuperAgentHandoff({
-                prompt,
-                title,
-                newChat: true,
-                autoSend: true,
-                hiddenInstructions: `Active TV Studio canvas context: projectId=${tvProjectId}, canvasId=${tvCanvasId}.`,
-                initialArtifact: {
-                  id: `tv:${tvProjectId}:${tvCanvasId}`,
-                  kind: 'web',
+            onOpenSuperAgent={launch => {
+              void (async () => {
+                const prompt = launch.prompt.trim();
+                const files = launch.files ?? [];
+                if (!prompt && files.length === 0) return;
+
+                const tvProjectId = launch.projectId?.trim() || undefined;
+                const tvCanvasId = launch.canvasId?.trim() || undefined;
+                const uploadedAttachments: SuperAgentResourceAttachment[] = [];
+                if (files.length > 0) {
+                  let uploadFailed = false;
+                  for (const file of files) {
+                    try {
+                      uploadedAttachments.push(await uploadSuperAgentFile(file));
+                    } catch (error) {
+                      uploadFailed = true;
+                      const detail = error instanceof Error && error.message ? error.message : t('Upload failed');
+                      showToast(t('Could not upload {name}: {error}', { name: file.name || t('file'), error: detail }), 'error');
+                    }
+                  }
+                  // Never silently drop staged files and launch without the user's attachments.
+                  if (uploadFailed) return;
+                }
+
+                const title = prompt.slice(0, 48) || t('TV Studio');
+                const attachments: SuperAgentResourceAttachment[] = [...uploadedAttachments];
+                const hasTvCanvas = Boolean(tvProjectId && tvCanvasId);
+                if (tvProjectId) {
+                  attachments.push({
+                    id: tvProjectId,
+                    kind: 'tv-project',
+                    title,
+                    subtitle: 'TV Studio',
+                  });
+                }
+
+                const contextTags: SuperAgentContextTag[] = [];
+                if (launch.aspectRatio) {
+                  contextTags.push({
+                    kind: 'param',
+                    optionKey: 'tvAspectRatio',
+                    label: launch.aspectRatio,
+                    source: 'explicit',
+                  });
+                }
+                if (launch.executionMode && launch.executionMode !== 'auto') {
+                  contextTags.push({
+                    kind: 'param',
+                    optionKey: 'tvExecutionMode',
+                    label: launch.executionMode,
+                    source: 'explicit',
+                  });
+                }
+
+                const isZeroToOneWithoutAttachments = !tvProjectId && attachments.length === 0;
+                queueSuperAgentHandoff({
+                  prompt: prompt || t('Create a video from the attached reference'),
                   title,
-                  url: buildTvCanvasArtifactUrl(tvProjectId, tvCanvasId),
-                },
-              });
-              navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: null, templates: false });
+                  mode: 'tv',
+                  newChat: true,
+                  autoSend: true,
+                  ...(attachments.length > 0 ? { attachments } : {}),
+                  ...(contextTags.length > 0 ? { contextTags } : {}),
+                  ...(launch.permissionMode ? { permissionMode: launch.permissionMode } : {}),
+                  interactionTrack: isZeroToOneWithoutAttachments ? 'creative-align' : 'direct',
+                  supportsChoiceCard: isZeroToOneWithoutAttachments,
+                  ...(hasTvCanvas
+                    ? {
+                        initialArtifact: {
+                          id: `tv:${tvProjectId}:${tvCanvasId}`,
+                          kind: 'web',
+                          title,
+                          url: buildTvCanvasArtifactUrl(tvProjectId!, tvCanvasId!, activeTvWorkspaceId),
+                        },
+                      }
+                    : {}),
+                });
+                navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: null, templates: false });
+              })();
             }}
           />
         </RouteSurface>
@@ -846,6 +919,7 @@ export function RouteViewport({
       viewingChatId={superAgentActive ? page.superAgentChat ?? null : null}
       onOpenChat={chat => navigatePage({ superAgent: true, superAgentChat: chat, superAgentMode: 'game', templates: false })}
     />}
+    <StudioToastViewport toasts={toasts} dismissToast={dismissToast} />
     </>
   );
 }

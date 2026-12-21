@@ -11,6 +11,8 @@ import {
   useState,
 } from 'react';
 import { designRoutes } from '../../../shared/design-project';
+import { isTvCanvasArtifact, parseTvCanvasArtifactUrl } from '../../../shared/tv-studio-host';
+import { fetchTvReferenceProjects } from './useComposerResources';
 import {
   formatAttachmentBytes,
   type SuperAgentArtifact,
@@ -163,6 +165,17 @@ function artifactToMentionItem(artifact: SuperAgentArtifact): SuperAgentResource
       subtitle: artifact.subtitle,
     };
   }
+  if (isTvCanvasArtifact(artifact)) {
+    const parsed = parseTvCanvasArtifactUrl(artifact.url);
+    if (parsed?.projectId) {
+      return {
+        id: parsed.projectId,
+        kind: 'tv-project',
+        title: artifact.title,
+        subtitle: artifact.subtitle || 'TV Studio',
+      };
+    }
+  }
   return null;
 }
 
@@ -248,7 +261,7 @@ async function enrichCloudMentionCatalog(
   const wantTemplates = embeddedEditors && (category === 'all' || category === 'template');
   const wantProjects = embeddedEditors && !guest && (category === 'all' || category === 'projects');
 
-  const [assetsRes, motionTemplatesRes, designTemplatesRes, designProjectsRes, motionProjectsRes] = await Promise.allSettled([
+  const [assetsRes, motionTemplatesRes, designTemplatesRes, designProjectsRes, motionProjectsRes, tvProjectsRes] = await Promise.allSettled([
     wantAssets
       ? listAssetsCached({ ...(query ? { query } : {}), limit: category === 'asset' ? 60 : 24 })
       : Promise.resolve(null),
@@ -263,6 +276,9 @@ async function enrichCloudMentionCatalog(
       : Promise.resolve(null),
     wantProjects || (embeddedEditors && !guest && category === 'motion-project')
       ? motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true })
+      : Promise.resolve(null),
+    !guest && (category === 'all' || category === 'projects')
+      ? fetchTvReferenceProjects()
       : Promise.resolve(null),
   ]);
 
@@ -301,6 +317,10 @@ async function enrichCloudMentionCatalog(
         subtitle: project.templateId ? `Template · ${project.templateId}` : 'Motion project',
       });
     }
+  }
+
+  if (tvProjectsRes.status === 'fulfilled' && Array.isArray(tvProjectsRes.value)) {
+    tvProjectsRes.value.forEach(pushUnique);
   }
 
   if (assetsRes.status === 'fulfilled' && assetsRes.value?.assets) {
@@ -816,7 +836,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
         item =>
           (wantAssets && item.kind === 'asset')
           || (wantProjects
-            && (item.kind === 'design-project' || item.kind === 'motion-project' || item.kind === 'game-project')),
+            && (item.kind === 'design-project' || item.kind === 'motion-project' || item.kind === 'game-project' || item.kind === 'tv-project')),
       );
       const sec = toResourceSection(
         'assets-projects',

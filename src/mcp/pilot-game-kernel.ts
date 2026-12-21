@@ -133,14 +133,14 @@ export const PILOT_RESERVED_MEDIA_TOOL_NAMES: ReadonlySet<string> = new Set([
 export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   buildScopedKernelTool(
     'opendesign_catalog',
-    'Search or read templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, and Motion studios. Filter by studio, query, scenario, or category; action=get returns compact metadata/summaries by default (pass referencePath to inspect a specific file, or referencePath="original" for original-game evidence).',
+    'Search or read templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, Motion, and TV studios. Filter by studio, query, scenario, or category; action=get returns compact metadata/summaries by default (pass referencePath to inspect a specific file, or referencePath="original" for original-game evidence).',
     ['id', 'query', 'scenario', 'category', 'referencePath', 'limit', 'cursor'],
     {
       kind: ['templates', 'skills', 'design_systems', 'scenarios', 'craft', 'models_2d', 'models_3d', 'textures', 'audio'],
       action: ['list', 'search', 'get'],
     },
     {
-      studios: ['game', 'design', 'motion'],
+      studios: ['game', 'design', 'motion', 'tv'],
       includeProjectId: false,
       requiredExtra: ['studio_optional'],
     },
@@ -175,7 +175,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_write',
-    'Create or update a Game, Design, Motion, or TV project. Game: create (requestId, prompt, title?, genre?, style?, orientation?, runtimeKits?; blank index.html default), duplicate, update_meta (title?, description?, controls?, genre?, orientation?, params?: {cover, gameplayScreenshots, ads, i18n: {"zh-CN": {title, description, controls}}}), set_status. Design: create (requestId, title, scenario, templateId, designSystemId); edit files in mount. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version. TV: create (requestId, title, prompt?, aspectRatio?), update_meta.',
+    'Create or update a Game, Design, Motion, or TV project. Game: create (requestId, prompt, title?, genre?, style?, orientation?, runtimeKits?; blank index.html default), duplicate, update_meta (title?, description?, controls?, genre?, orientation?, params?: {cover, gameplayScreenshots, ads, i18n}), set_status. Design: create (requestId, title, scenario, templateId, designSystemId); edit files in mount. Motion: create (projectType, title, requirements, templateId, requestId), update_meta, duplicate, archive, restore, restore_version. TV: create (requestId, title|prompt, aspectRatio?, templateId?), update_meta (title?, aspectRatio?).',
     [
       'canvasId',
       'requestId',
@@ -228,7 +228,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_studio_action',
-    'Run studio actions. Game: capture_cover; tune (subAction: get|apply_draft|propose_presets|commit|reset); customize (subAction: get|save—write <=4 MiB PNG/JPEG/WebP under assets/remix/, get new shelfRevision, save relative paths); search_game_props; import_game_prop (catalogId, palette?); trailer (subAction: start|status, mode?). Motion: export (request|record_review|cancel), canvas (ratio/fit), work_round (begin|complete_generation|record_display|record_review|open). TV: canvas_author, stage_produce (dryRun quote or confirmed quoteId), adapt_drama, sculta_3d, interactive_story.',
+    'Run studio actions. Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel), canvas (ratio/fit), work_round. TV: canvas_author (requestId+params.{expectedRevision,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), stage_produce (dryRun quote or confirmed quoteId; nodeId/nodeIds), adapt_drama (list|get|build_workflow), sculta_3d, interactive_story.',
     ['canvasId', 'requestId'],
     {
       action: [

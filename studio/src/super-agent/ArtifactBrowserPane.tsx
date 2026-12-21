@@ -3828,7 +3828,7 @@ export function ArtifactBrowserPane({
   const quickOpenItems = useMemo(
     () =>
       workspaceItems
-        .filter(item => ['design-project', 'motion-project', 'game-project', 'asset', 'brand-kit'].includes(item.kind)),
+        .filter(item => ['design-project', 'motion-project', 'game-project', 'tv-project', 'asset', 'brand-kit'].includes(item.kind)),
     [workspaceItems],
   );
   const displaySubtitle = (item: SuperAgentArtifact | SuperAgentResourceAttachment) =>
