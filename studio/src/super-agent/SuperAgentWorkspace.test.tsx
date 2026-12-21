@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentArtifact, SuperAgentChat, SuperAgentChatSummary, SuperAgentResourceCatalog } from '../../../shared/super-agent';
+import { createSampleResources } from './fixtures/workspaceResources';
 import { watchGameHeroCovers } from './fixtures/gameHeroCovers';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
@@ -31,6 +32,7 @@ import { gamePublishActions, gamePublishSessionFor, resetGamePublishStore } from
 import { clearSuperAgentCache, peekCachedSuperAgentChat } from './superAgentClient';
 import { designClient } from '../design/designClient';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
+import { notifyRuntimesChanged } from '../motion/useAgentRuntimes';
 import { subscribeEntitlementModal } from '../motion/entitlementModalBus';
 import { dispatchCloudSignOutAccountChanged, setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setFollowUpBehavior } from '../utils/superAgentPreferences';
@@ -133,48 +135,7 @@ class MockEventSource {
 }
 
 const CHAT_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
-
-const sampleResources: SuperAgentResourceCatalog = {
-  counts: {
-    assets: 2,
-    brandKits: 1,
-    officialBrandKits: 152,
-    motionTemplates: 10,
-    designTemplates: 20,
-    skills: 5,
-    designSkills: 4,
-    designProjects: 1,
-    motionProjects: 1,
-    mediaProvidersAvailable: 1,
-  },
-  generatedAt: Date.now(),
-  items: [
-    {
-      id: 'dproj-1',
-      kind: 'design-project',
-      title: 'Neon Arcade',
-      subtitle: 'prototype',
-      scenario: 'prototype',
-      previewUrl: '/motion-api/design/raw/dproj-1/index.html',
-    },
-    {
-      id: 'asset-img-1',
-      kind: 'asset',
-      title: 'Hero Backdrop',
-      subtitle: 'image',
-      modality: 'image',
-      versionId: 'v1',
-      previewUrl: '/motion-api/assets/asset-img-1/versions/v1/media',
-    },
-    {
-      id: 'catalog:vercel',
-      kind: 'brand-kit',
-      title: 'Vercel',
-      subtitle: 'Developer Tools · Official Brand Kit',
-      swatches: ['#000000', '#ffffff'],
-    },
-  ],
-};
+const sampleResources = createSampleResources(['#000000', '#ffffff']);
 
 const sampleChat: SuperAgentChat = {
   id: CHAT_ID,
@@ -353,25 +314,18 @@ beforeEach(() => {
       const next: SuperAgentChat = { ...sampleChat, state: 'running', approvals: [] };
       return json({ conversation: next });
     }
+    const projectSummary = {
+      id: 'dproj-1', title: 'Neon Arcade', scenario: 'prototype', entry: 'index.html',
+      designSystemId: null, templateId: null, source: 'blank', createdAt: 1000, updatedAt: 2000,
+      trashedAt: null, revision: 'rev-1', versionId: null, versionLabel: null,
+    };
     if (url === '/motion-api/design/projects') {
-      return json({ projects: [{ id: 'dproj-1', title: 'Neon Arcade', scenario: 'prototype', entry: 'index.html', updatedAt: 2000 }] });
+      return json({ projects: [projectSummary] });
     }
     if (url === '/motion-api/design/projects/dproj-1') {
       return json({
         project: {
-          id: 'dproj-1',
-          title: 'Neon Arcade',
-          scenario: 'prototype',
-          entry: 'index.html',
-          designSystemId: null,
-          templateId: null,
-          source: 'blank',
-          createdAt: 1000,
-          updatedAt: 2000,
-          trashedAt: null,
-          revision: 'rev-1',
-          versionId: null,
-          versionLabel: null,
+          ...projectSummary,
           files: [{ path: 'index.html', size: 120, sha256: 'abc', kind: 'html' }],
           path: '/tmp/dproj-1',
           previewUrl: '/motion-api/design/raw/dproj-1/index.html',
@@ -643,6 +597,37 @@ async function renderNewConversation(chatId: string | null, changeChat: (...args
   });
   await flush();
 }
+
+it('keeps the Agent composer interactive when the conversation list fails', async () => {
+  const sidebar = vi.spyOn(await import('./ConversationSidebar'), 'ConversationSidebar')
+    .mockImplementation(() => { throw new Error('sidebar'); });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await renderNewConversation(null, vi.fn());
+  const editor = getComposerEditor(container);
+  sidebar.mockImplementation(() => <aside>Recovered conversations</aside>);
+  await act(async () => container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+  expect(container.textContent).toContain('Recovered conversations');
+  expect(getComposerEditor(container)).toBe(editor);
+});
+
+it('recovers the Agent preview independently of the open conversation', async () => {
+  await renderNewConversation(CHAT_ID, vi.fn());
+  const editor = getComposerEditor(container);
+  const readPreference = vi.spyOn(await import('../motion/game/gameAudioPref'), 'readGameAudioPref')
+    .mockImplementation(() => { throw new Error('viewer initialization'); });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Artifact Viewer"]')!.click());
+  const retry = '.om-sa-viewer-slot [role="alert"] button';
+  await vi.waitFor(async () => {
+    await flush();
+    expect(container.querySelector(retry)).toBeTruthy();
+  });
+  expect(getComposerEditor(container)).toBe(editor);
+  readPreference.mockRestore();
+  await act(async () => container.querySelector<HTMLButtonElement>(retry)!.click());
+  expect(container.querySelector('.om-sa-viewer')).toBeTruthy();
+  expect(getComposerEditor(container)).toBe(editor);
+});
 
 it('keeps unedited starter prompt, parked studio drafts, and guest draft across embedded/popup/stale-scope auth hydration', async () => {
   setCachedCloudDisklessMode(true);
@@ -1112,9 +1097,9 @@ it('renders Super Agent empty home with the Design Studio attachment menu and ad
   expect(container.querySelector('.om-sa-stream > .om-sa-composer-placement')).toBeNull();
   expect(container.querySelector('.om-sa-home canvas')).toBeNull();
   expect(container.querySelector('.om-sa-home')?.textContent).not.toContain('My creations');
-  expect([...container.querySelectorAll('.om-sa-starter-card strong')].map(node => node.textContent)).toEqual([
-    'One sentence.\nOne mini-game.', 'Design Studio', 'Interactive Prototype', 'HappyWan',
-    'Motion Studio', 'Product launch film', 'Video reproduction',
+  expect([...container.querySelectorAll('.om-sa-starter-card')].map(node => node.querySelector('strong')?.textContent ?? node.getAttribute('aria-label'))).toEqual([
+    'One sentence.\nOne mini-game.', 'Video reproduction', 'Design Studio', 'HappyWan',
+    'Motion Studio', 'Seedance 2.6', 'Interactive Prototype',
   ]);
 
   // No standalone Resources entry button in the stream header
@@ -3108,31 +3093,27 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
   onTurn?: (body: unknown) => void;
   gameMode?: boolean;
   runtimesAfterChat?: boolean;
+  preview?: () => boolean;
   extraModel?: { id: string; label: string };
 } = {}) {
-  const shell = document.createElement('meta');
-  shell.name = 'openmotion-runtime';
-  shell.content = 'cloud-diskless';
+  const shell = Object.assign(document.createElement('meta'), { name: 'openmotion-runtime', content: 'cloud-diskless' });
   document.head.append(shell);
   onTestFinished(() => shell.remove());
   clearSuperAgentCache();
-  const models = [
-    { id: 'provider/a', label: 'Model A', default: true },
-    { id: 'provider/b', label: 'Model B' },
-    { id: 'provider/c', label: 'Model C' },
-    ...(options.extraModel ? [options.extraModel] : []),
-  ];
-  const agent = { id: 'pilot', label: 'Pilot', installed: true, auth: 'signed-in', models };
+  const agent = (preview = options.preview?.()) => ({
+    id: 'pilot', label: 'Pilot', installed: true, auth: 'signed-in',
+    models: [{ id: 'provider/a', label: 'Model A', default: true }, { id: 'provider/b', label: 'Model B' },
+      ...(preview ? [] : [{ id: 'provider/c', label: 'Model C' }]), ...(options.extraModel ? [options.extraModel] : [])],
+    previewModels: preview ? [{ provider: 'provider', id: 'c', label: 'Model C', minPlan: 'pro' }] : [],
+  });
   const saved = vi.fn();
   let preferenceReads = 0;
-  let chatServed = () => {};
-  const chatLoaded = new Promise<void>(resolve => { chatServed = resolve; });
+  const { promise: chatLoaded, resolve: chatServed } = Promise.withResolvers<void>();
   const fallback = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = String(input);
-    if (url.startsWith('/cloud-api/games?')) return Response.json({ games: [], counts: {}, total: 0, nextOffset: null });
-    if (url === '/cloud-api/games') return Response.json({ games: [] });
-    if (url.startsWith('/cloud-api/settings/agents')) return Response.json({ agents: [agent] });
+    if (url.split('?')[0] === '/cloud-api/games') return Response.json({ games: [], counts: {}, total: 0, nextOffset: null });
+    if (url.startsWith('/cloud-api/settings/agents')) return Response.json({ agents: [agent()] });
     // Optionally answer the runtime directory only after the routed chat has been applied.
     if (url.startsWith('/cloud-api/agent-runtimes') && options.runtimesAfterChat) {
       await chatLoaded;
@@ -3140,7 +3121,8 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
     }
     if (url.startsWith('/cloud-api/agent-runtimes')) return Response.json({
       deploymentMode: 'cloud', localDirectAvailable: false, defaultRuntimeId: 'service:pilot',
-      runtimes: [{ id: 'service:pilot', kind: 'remote-service', name: 'Cloud', status: 'online', agents: [agent], runnableAgentIds: ['pilot'] }],
+      runtimes: [{ id: 'service:pilot', kind: 'remote-service', name: 'Cloud', status: 'online', runnableAgentIds: ['pilot'],
+        agents: [agent()] }],
     });
     if (url === `${SUPER_AGENT_API}/preferences`) {
       if (init?.method === 'PATCH') {
@@ -3172,18 +3154,20 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
   return { saved, triggerName, preferenceReads: () => preferenceReads };
 }
 
-it('preselects the cloud model the user picked last time and saves a new pick', async () => {
-  const { saved, triggerName } = await renderCloudModelPicker('provider/b');
+it('keeps the last cloud pick through an upgrade and saves the newly unlocked pick', async () => {
+  let preview = true;
+  const { saved, triggerName } = await renderCloudModelPicker('provider/b', { preview: () => preview });
   await vi.waitFor(() => expect(triggerName()).toBe('Model B'));
+  const open = () => act(async () => container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
+  await open();
+  await vi.waitFor(() => expect(document.querySelector('[data-locked] strong')?.textContent).toBe('Model C'));
+  preview = false;
+  await act(async () => notifyRuntimesChanged());
+  if (!document.querySelector('.om-sa-model-list')) await open();
+  const matches = () => [...document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row [role="option"]')].filter(el => el.textContent?.includes('Model C'));
+  await vi.waitFor(() => expect(matches().map(el => el.closest('[data-locked]'))).toEqual([null]));
   expect(saved).not.toHaveBeenCalled();
-
-  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
-  const option = await vi.waitFor(() => {
-    const found = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(item => item.textContent?.includes('Model C'));
-    expect(found).toBeTruthy();
-    return found!;
-  });
-  await act(async () => option.click());
+  await act(async () => matches()[0].click());
   await vi.waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith({ cloudModel: 'provider/c' }));
   expect(triggerName()).toBe('Model C');
 });
@@ -3293,11 +3277,9 @@ it.each(['composer', 'existing-chat handoff'])('refreshes the draft model and se
 
 it('keeps the standalone TapTap preview and manual downloads with the new cloud conversation', async () => {
   (globalThis as { __OM_IP_COUNTRY__?: string }).__OM_IP_COUNTRY__ = 'CN';
-  const shell = document.createElement('meta');
-  shell.name = 'openmotion-runtime';
-  shell.content = 'cloud-diskless';
-  document.head.append(shell);
-  onTestFinished(() => shell.remove());
+  const shell = document.head.appendChild(Object.assign(document.createElement('meta'), { name: 'openmotion-runtime', content: 'cloud-diskless' }));
+  setCloudAuthHint('authenticated');
+  onTestFinished(() => { shell.remove(); setCloudAuthHint(null); });
   resetGamePublishStore();
   clearSuperAgentCache();
   const game = {
@@ -5714,7 +5696,7 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   expect(communityCover.closest('.om-sa-game-tile')?.querySelector(`a[href="${sampleCommunity.external!.postUrl}"]`)).toBeNull();
   const origin = new URL(sampleCommunity.external!.url).origin;
   await act(async () => communityCover.focus());
-  expect(document.head.querySelector(`link[rel="preconnect"][href="${origin}"]`)).toBeTruthy();
+  await vi.waitFor(() => expect(document.head.querySelector(`link[rel="preconnect"][href="${origin}"]`)).toBeTruthy());
 
   await act(async () => communityCover.click());
   const gameFrame = () => container.querySelector<HTMLIFrameElement>(`iframe[title="${sampleCommunity.title}"]`);
@@ -7668,15 +7650,7 @@ function setupDesignStudioMocks({ assetLoadFailures = 0, extraVideoAssets = 0, a
       previewUrl: '/motion-api/design/raw/dproj-custom-1/index.html',
     },
   ];
-  const brandKits = [
-    {
-      id: 'catalog:vercel',
-      kind: 'brand-kit',
-      title: 'Vercel',
-      subtitle: 'Developer Tools · Official Brand Kit',
-      swatches: ['#000000', '#ffffff'],
-    },
-  ];
+  const brandKits = sampleResources.items.filter(item => item.kind === 'brand-kit');
   const designSkills = [
     {
       id: 'design-editorial',

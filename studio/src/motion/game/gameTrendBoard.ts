@@ -14,7 +14,7 @@ import {
   type ProductTrendBoardTier,
 } from '../../../../shared/trend-board-feed';
 import { getExternalPlayableMetaById } from './externalPlayableGames';
-import { isMarketGame } from './gameCatalog';
+import { isMarketGame } from './gameCatalogRuntime';
 import { LEADERBOARD_IP_EXCLUDED } from './gameLeaderboardData';
 import {
   bundledMarketTrendsSnapshot,

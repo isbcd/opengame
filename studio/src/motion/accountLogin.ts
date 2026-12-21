@@ -3,6 +3,7 @@ import { resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
 import { clearGuestStudioAutoSubmit, currentReturnToPath } from './authRecoveryStore';
 import type { EntryAttribution } from './entitlementAttribution';
+import { newTrackingId, send, type Fields } from './reporting';
 import { gatewayRequest } from './gatewayClient';
 import { isOdSilentSignInOptedOut } from './odSilentSignIn';
 import { isBrowserTrackingSuppressed } from './tracking';
@@ -56,4 +57,25 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
     return;
   }
   window.location.assign(publicUrl(loginUrl));
+}
+
+/** Create is the default workspace. Keep the offer off existing chats and editor modes. */
+export function isSignupGrantLanding({ pathname, search }: Pick<Location, 'pathname' | 'search'>) {
+  const path = pathname.replace(/\/$/, '');
+  return path === '/explore' || (path === '/agent' && !new URLSearchParams(search).has('mode'));
+}
+
+export function startSignupGrantLogin(
+  hookId: 'header_signin' | 'studio_generate' | 'explore_grant_float_card',
+  page: Fields<'ui_click'>['page_name'],
+  entryId = newTrackingId(),
+) {
+  send('ui_click', {
+    page_name: page,
+    area: hookId === 'header_signin' ? 'header' : 'entitlement_gate',
+    element: 'start_sign_in',
+    hook_id: hookId,
+    entry_id: entryId,
+  });
+  return startAccountLogin({ hookId, entryId });
 }

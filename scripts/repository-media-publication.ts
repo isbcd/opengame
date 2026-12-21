@@ -4,8 +4,9 @@ import { promisify } from 'node:util';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { lfsPointer } from '../shared/repository-template-catalog.ts';
-import { mediaDigest, mediaKey, mediaOrigin, skillPreviewMedia, maxMediaBytes, downloadMedia, validateMediaLock, validateMediaManifest, type MediaLock } from '../shared/repository-media.ts';
+import { mediaDigest, mediaKey, mediaOrigin, skillPreviewMedia, maxMediaBytes, downloadMedia, downloadVerifiedBytes, validateMediaLock, validateMediaManifest, type MediaLock } from '../shared/repository-media.ts';
 
 export type CleanupChange = { path: string; content: string | null };
 export type CleanupPlan = { schemaVersion: 1; sourceSHA: string; changes: CleanupChange[]; media: MediaLock[] };
@@ -155,8 +156,53 @@ export async function prepareMediaCleanup(inputs: Inputs, read: (file: TreeFile)
   return { schemaVersion: 1, sourceSHA: inputs.sourceSHA, changes, media: locks };
 }
 
+let verifyProbeNonce = 0;
+
+function isNotFoundStatusError(error: unknown): boolean {
+  const match = (candidate: unknown) =>
+    Boolean(
+      candidate &&
+        typeof candidate === 'object' &&
+        (candidate as { code?: unknown }).code === 'ERR_ASSERTION' &&
+        (candidate as { actual?: unknown }).actual === 404 &&
+        (candidate as { expected?: unknown }).expected === 200,
+    );
+  return match(error) || (error instanceof Error && match(error.cause));
+}
+
+async function verifyPublishedMedia(
+  lock: MediaLock,
+  fetcher: typeof fetch,
+  retryDelaysMs: readonly number[] = [0, 500, 1500],
+): Promise<void> {
+  try {
+    await downloadMedia(lock, fetcher);
+    return;
+  } catch (error) {
+    if (!isNotFoundStatusError(error)) throw error;
+    // CDN edge/tiered caches can serve a negative-cached 404 on the bare URL even though HEAD
+    // bypassed cache or put-object just succeeded. Re-verify exact bytes via a cache-busted query.
+    let lastError: unknown = error;
+    for (const delay of retryDelaysMs) {
+      if (delay > 0) await setTimeout(delay);
+      const probe = new URL(lock.url);
+      probe.searchParams.set('verify', `${Date.now()}-${++verifyProbeNonce}`);
+      try {
+        await downloadVerifiedBytes(probe.href, { bytes: lock.bytes, sha256: lock.sha256, fetcher, redirect: 'error' });
+        return;
+      } catch (probeError) {
+        if (!isNotFoundStatusError(probeError)) {
+          throw new Error(`Media download failed for ${lock.path}: ${probeError instanceof Error ? probeError.message : String(probeError)}`, { cause: probeError });
+        }
+        lastError = probeError;
+      }
+    }
+    throw new Error(`Media download failed for ${lock.path}: ${lastError instanceof Error ? lastError.message : String(lastError)}`, { cause: lastError });
+  }
+}
+
 /** Conditional immutable writes and public byte verification; never overwrite an existing key. */
-export async function publishMedia(lock: MediaLock, source: Buffer | (() => Promise<Buffer>), options: { endpoint: string; bucket: string; run?: (args: string[]) => Promise<void>; fetcher?: typeof fetch }) {
+export async function publishMedia(lock: MediaLock, source: Buffer | (() => Promise<Buffer>), options: { endpoint: string; bucket: string; run?: (args: string[]) => Promise<void>; fetcher?: typeof fetch; verifyRetryDelaysMs?: readonly number[] }) {
   const verifySource = (bytes: Buffer) => {
     assert.equal(bytes.length, lock.bytes, `Media size mismatch: ${lock.path}`);
     assert.equal(mediaDigest(bytes), lock.sha256, `Media SHA-256 mismatch: ${lock.path}`);
@@ -172,7 +218,7 @@ export async function publishMedia(lock: MediaLock, source: Buffer | (() => Prom
   const response = await fetcher(lock.url, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(30_000) });
   if (response.status !== 404) {
     assert.equal(response.status, 200, 'Cannot determine whether immutable media already exists');
-    await downloadMedia(lock, fetcher); return;
+    await verifyPublishedMedia(lock, fetcher, options.verifyRetryDelaysMs); return;
   }
   const bytes = Buffer.isBuffer(source) ? source : await source();
   if (!Buffer.isBuffer(source)) verifySource(bytes);
@@ -185,7 +231,7 @@ export async function publishMedia(lock: MediaLock, source: Buffer | (() => Prom
       if (options.run) await options.run(args);
       else await execute('aws', args, { timeout: 180_000, env: { ...process.env, AWS_PAGER: '', AWS_EC2_METADATA_DISABLED: 'true' } });
     } catch (error) { if (!/PreconditionFailed|\(412\)/.test(String(error))) throw error; }
-    await downloadMedia(lock, fetcher);
+    await verifyPublishedMedia(lock, fetcher, options.verifyRetryDelaysMs);
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 

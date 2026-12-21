@@ -104,15 +104,17 @@ function attachPromoVideo(video: HTMLVideoElement | null) {
   };
 }
 
-export function PromoClip({ src, slot, playable, priority = 'auto', tier, staggerRank = 0 }: {
+export function PromoClip({ src, poster: posterSrc, slot, playable, priority = 'auto', tier, staggerRank = 0 }: {
   src: string;
+  /** Poster image; defaults to the clip's sibling `-poster.webp`. */
+  poster?: string;
   slot: string;
   playable: boolean;
   priority?: 'high' | 'auto' | 'low';
   tier?: 'high' | 'auto' | 'low';
   staggerRank?: number;
 }) {
-  const poster = src.replace(/\.(mp4|webm)$/, '-poster.webp');
+  const poster = posterSrc ?? src.replace(/\.(mp4|webm)$/, '-poster.webp');
   const image = useRef<HTMLImageElement>(null);
   const [painted, setPainted] = useState(false);
   const [failed, setFailed] = useState(false);

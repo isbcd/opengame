@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { I18nProvider } from '../i18n/I18n';
-import { getRemixState, remixTemplateFor, resetGameSkinsForTest } from '../motion/game/gameSkins';
+import { getRemixState, resetGameSkinsForTest } from '../motion/game/gameSkins';
+import { remixTemplateFor } from '../motion/game/gameSkinTemplates';
 
 const tracking = vi.hoisted(() => ({ clicks: [] as unknown[][], results: [] as unknown[][] }));
 vi.mock('../motion/game/gameTracking', () => ({

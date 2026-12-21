@@ -51,8 +51,8 @@ import {
 } from '@hyperframes/core/compiler/html-document';
 import {
   injectDeterministicFontFaces,
-  type InjectDeterministicFontFacesOptions,
 } from '@hyperframes/core/fonts/embed';
+import { trackFontCacheWrites } from '../../infra/font-cache-activity.ts';
 import {
   GSAP_BASE_URL_META,
   gsapCdnDist,
@@ -593,7 +593,8 @@ export function createPreviewBuildBusyHtml(projectId: string, retryAfterSeconds:
 
 /**
  * Create a Redis-cached Google Fonts `fetchImpl` so `injectDeterministicFontFaces` runs with
- * `allowSystemFontCapture: false` and zero local filesystem cache writes.
+ * `allowSystemFontCapture: false`. The font library still caches downloaded woff2 files on local disk;
+ * the API bounds that cache in `src/observability/scratch-disk.ts`.
  */
 export function createCachedFontFetch(
   fontCssCache?: FontCssCachePort,
@@ -645,13 +646,12 @@ export function createCachedFontFetch(
 async function applyDeterministicFonts(html: string, options: BundlePreviewOptions): Promise<string> {
   if (options.skipDeterministicFonts) return html;
   const fetchImpl = createCachedFontFetch(options.fontCssCache, options.fetchImpl);
-  const embedOptions: InjectDeterministicFontFacesOptions = {
-    allowSystemFontCapture: false,
-    failClosedFontFetch: false,
-    fetchImpl,
-  };
   try {
-    return await injectDeterministicFontFaces(html, embedOptions);
+    return await trackFontCacheWrites(({ logger, wrapFetch }) => injectDeterministicFontFaces(html, {
+      allowSystemFontCapture: false, failClosedFontFetch: false,
+      fetchImpl: wrapFetch(fetchImpl),
+      logger,
+    }));
   } catch {
     return html;
   }
