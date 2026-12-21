@@ -46,10 +46,9 @@ COPY packages/opentv-contracts/package.json packages/opentv-contracts/
 COPY packages/opentv-shared/package.json packages/opentv-shared/
 COPY packages/opentv-studio/package.json packages/opentv-studio/package-lock.json packages/opentv-studio/
 WORKDIR /workspace/packages/opentv-studio
-RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true \
-    --mount=type=cache,target=/root/.npm \
-    --mount=type=bind,source=scripts/cloud-npm-ci.sh,target=/cloud-npm-ci.sh \
-    sh /cloud-npm-ci.sh
+# This static frontend has its own public lockfile and no server SDKs.
+RUN --mount=type=cache,target=/root/.npm \
+    OPENTV_SKIP_YTDLP_DOWNLOAD=1 npm ci --no-audit --no-fund
 WORKDIR /workspace
 COPY packages/opentv-contracts packages/opentv-contracts
 COPY packages/opentv-shared packages/opentv-shared
