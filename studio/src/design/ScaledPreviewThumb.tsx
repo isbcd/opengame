@@ -187,18 +187,18 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
       setLoaded(false);
       return () => { ro?.disconnect(); };
     }
-    if (typeof IntersectionObserver === 'undefined') {
-      inViewRef.current = true;
-      measureDistance.current = () => 0;
-      setVisible(true);
-      return () => { ro?.disconnect(); };
-    }
     const scrollHost = findScrollContainer(el);
+    const observerRoot = scrollHost && scrollHost !== document.documentElement && scrollHost !== document.body
+      ? scrollHost
+      : null;
+    const withoutObserver = typeof IntersectionObserver === 'undefined';
     const reveal = () => {
       setVisible(true);
       retryThumbSlot(instanceId);
     };
-    const scrollActivity = observeScrollActivity(scrollHost, () => {
+    const scrollTarget = withoutObserver ? observerRoot ?? window : scrollHost;
+    const scrollActivity = observeScrollActivity(scrollTarget, () => {
+      if (withoutObserver && offscreenDistance(el, observerRoot) > 0) return;
       if (!inViewRef.current) {
         cancelSettledThumb(instanceId);
         setVisible(false);
@@ -216,11 +216,8 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
         }
       });
     });
-    const observerRoot = scrollHost && scrollHost !== document.documentElement && scrollHost !== document.body
-      ? scrollHost
-      : null;
     measureDistance.current = () => scrollActivity.isScrolling() ? null : offscreenDistance(el, observerRoot);
-    const io = new IntersectionObserver(entries => {
+    const io = withoutObserver ? null : new IntersectionObserver(entries => {
       const inView = entries.at(-1)?.isIntersecting ?? false;
       inViewRef.current = inView;
       if (scrollActivity.isScrolling()) return;
@@ -231,11 +228,17 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
         setLoaded(false);
       }
     }, { root: observerRoot, rootMargin: '0px' });
-    io.observe(el);
+    if (io) {
+      io.observe(el);
+    } else {
+      // Keep cards eligible for hover and scroll retries. Slot grants check their current bounds.
+      inViewRef.current = true;
+      reveal();
+    }
     return () => {
       cancelSettledThumb(instanceId);
       scrollActivity.disconnect();
-      io.disconnect();
+      io?.disconnect();
       ro?.disconnect();
     };
   }, [active, pageVisible, instanceId, shownWidth]);
