@@ -50,7 +50,7 @@ import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { configuredMergedSiteBase, MERGED_SITE_ORIGIN_HEADER } from '../../src/infra/merged-site.ts';
 import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
 import { LEGACY_HANDOFF_CARRY_MAX_CHARS } from '../../src/auth/legacy-handoff-carry.ts';
-import { DRAFT_CARRY_COLLECTOR_SOURCE, decodeDraftCarry } from '../../shared/draft-carry.ts';
+import { DRAFT_CARRY_COLLECTOR_SOURCE, STUDIO_DRAFT_OWNER_KEY, decodeDraftCarry } from '../../shared/draft-carry.ts';
 import { sessionLineageRoot } from '../../src/auth/session-lineage-store.ts';
 import {
   captureResponse,
@@ -699,8 +699,8 @@ describe('legacy host hand-off page hooks', () => {
       collectProducts: function collect() { return [{ id: 'p1' }]; },
     });
     const navigated = runPage(await response.text(), {
-      'motion.home.draft.v1': '你好 draft',
-      'om:swr:v1:private-scope': 'u1:w1',
+      'motion.home.draft.v1:u1%3Aw1': '你好 draft',
+      'om:swr:v1:private-scope': 'u1:w1', [STUDIO_DRAFT_OWNER_KEY]: JSON.stringify(['u1:w1', 'u1:w1', null]),
       'om:sa-guest-send-draft': JSON.stringify({ text: 'game idea', savedAt: 1, preview: 'data:image/png;base64,AAAA' }),
     });
     assert.ok(navigated.startsWith(`${COMPLETE}?code=abc#og_carry=`));

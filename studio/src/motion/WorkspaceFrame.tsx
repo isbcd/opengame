@@ -1,4 +1,5 @@
-import { useStudioDraftBoundary } from './useStudioDraftBoundary';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from './swrCache';
+import { useWorkspaceOwner, useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
@@ -128,15 +129,11 @@ type WorkspaceFrameProps = {
 };
 
 export function WorkspaceFrame(props: WorkspaceFrameProps) {
+  const owner = useWorkspaceOwner(props.projectId);
   const inRouter = useInRouterContext();
-  if (!inRouter) {
-    return (
-      <StudioRouterProvider>
-        <WorkspaceFrameInner {...props} />
-      </StudioRouterProvider>
-    );
-  }
-  return <WorkspaceFrameInner {...props} />;
+  if (owner === null) return null;
+  const frame = <WorkspaceFrameInner key={owner} {...props} />;
+  return inRouter ? frame : <StudioRouterProvider>{frame}</StudioRouterProvider>;
 }
 
 function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blocked = false, message = '', saveState = '', onLibraryClose, onNavigate, onInvalidProject }: WorkspaceFrameProps) {
@@ -516,7 +513,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     // Opening existing work is not generation; only creation actions report `studio_generate`.
     const hookId: EntitlementHookId = intent.hookId
       ?? (intent.action === 'use_template' ? 'template_use' : intent.action === 'open_editor' ? 'other_hook' : 'studio_generate');
-    const persistDraft = () => saveAuthPendingDraft({
+    const epoch = getPrivateStorageEpoch();
+    const persistDraft = () => isCurrentPrivateStorageEpoch(epoch) && saveAuthPendingDraft({
       action: intent.action,
       templateId: intent.templateId,
       instruction: intent.instruction,
@@ -649,7 +647,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     autoResumeRef.current = attempt;
     // A finished chain must not block a later sign-in that re-saves the same intent and key.
     const release = () => { if (autoResumeRef.current === attempt) autoResumeRef.current = null; };
+    const epoch = getPrivateStorageEpoch();
     void resumePendingDraft(pending).then(ok => {
+      if (!isCurrentPrivateStorageEpoch(epoch)) return release();
       const latest = readAuthPendingDraft();
       if (!latest || latest.idempotencyKey !== pending.idempotencyKey) {
         release();
