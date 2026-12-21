@@ -91,6 +91,23 @@ async function getMetricValue(
   return match?.value;
 }
 
+function priorityFixture(jobs: { priority: number; timestamp: number }[]) {
+  const scores = jobs.map(({ priority }, index) => priority * 2 ** 32 + index + 1);
+  const bounds: number[] = [];
+  const client = Promise.resolve({
+    defineCommand() {},
+    async runCommand(_name: string, [, min]: [string, number]) {
+      bounds.push(min);
+      const index = scores.findIndex((score) => score >= min);
+      return index < 0 ? [] : [String(index), String(scores[index])];
+    },
+    async hget(key: string) {
+      return String(jobs[Number(key)].timestamp);
+    },
+  });
+  return { client, toKey: (key: string) => key, bounds };
+}
+
 describe('OPEND-6492 Prometheus observability metrics', () => {
   const tempDirs: string[] = [];
 
@@ -528,9 +545,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       async getWaiting() {
         return [{ timestamp: nowMs - 15_000 }];
       },
-      async getPrioritized() {
-        return [{ timestamp: nowMs - 20_000 }];
-      },
+      ...priorityFixture([{ priority: 1, timestamp: nowMs - 20_000 }]),
     };
     const stallingQueue: BullMqQueueCollectorTarget = {
       name: QUEUE_NAMES.blobGc,
@@ -617,7 +632,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
           name: QUEUE_NAMES.mediaGenerate,
           getJobCounts: async () => ({ waiting: 1, active: 0, delayed: 0, failed: 0 }),
           getWaiting: async () => [{ timestamp: 1_000_000 }],
-          getPrioritized: async () => [{ timestamp: 999_000 }],
+          ...priorityFixture([{ priority: 1, timestamp: 999_000 }]),
         },
         {
           name: QUEUE_NAMES.blobGc,
@@ -632,6 +647,25 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     } finally {
       await handle.close();
     }
+  });
+
+  it('finds an older priority 10 job behind 17 priority 1 jobs', async () => {
+    const jobs = [
+      ...Array.from({ length: 17 }, () => ({ priority: 1, timestamp: 990_000 })),
+      { priority: 10, timestamp: 900_000 },
+    ];
+    const fixture = priorityFixture(jobs);
+    await collectBullMqQueueMetrics([{
+      name: QUEUE_NAMES.renderExport,
+      getJobCounts: async () => ({ prioritized: jobs.length }),
+      getWaiting: async () => [],
+      ...fixture,
+    }], { nowMs: 1_000_000 });
+    assert.deepEqual(fixture.bounds, [0, 2 * 2 ** 32, 11 * 2 ** 32]);
+    assert.equal(
+      await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'render-export' }),
+      100,
+    );
   });
 
   it('records a per-queue BullMQ job wait histogram from enqueue (+delay) to first worker claim', async () => {
