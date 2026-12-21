@@ -1,7 +1,6 @@
 import { normalizeGatewayErrorCode } from '../services/model-gateway.ts';
 import type { V2FailureCategory, V2GenerationFailureCode, V2GenerationFailureStage } from '../../tracking/v2/enums.ts';
 import { policyRejectionFailure, type PolicyRejectionPhase } from '../../tracking/v2/policy-rejection.ts';
-import { tripMediaBalanceCircuit } from '../services/media-balance-circuit.ts';
 
 /**
  * Maps a media generation failure (gateway code, job stage, upstream code) onto the closed
@@ -11,7 +10,7 @@ export function classifyMediaGenerationFailure(
   rawCode?: string,
   stage?: string,
   savePending = false,
-  options?: { upstreamCode?: string; policyPhase?: PolicyRejectionPhase; workspaceId?: string },
+  options?: { upstreamCode?: string; policyPhase?: PolicyRejectionPhase },
 ): {
   failureStage: V2GenerationFailureStage;
   failureCode: V2GenerationFailureCode;
@@ -39,10 +38,9 @@ export function classifyMediaGenerationFailure(
   });
   if (policyCode) return { failureStage: mappedStage, failureCode: policyCode, failureCategory: 'policy' };
   if (code.includes('MODEL_NOT_FOUND') || code.includes('INVALID_MODEL') || code.includes('UNKNOWN_MODEL')) {
-    return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'user' };
+    return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
   }
   if (code === 'QUOTA_EXCEEDED' || code === 'BILLING_PAST_DUE' || code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
-    if (options?.workspaceId) tripMediaBalanceCircuit(options.workspaceId);
     return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
   }
   if (
