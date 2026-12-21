@@ -3,6 +3,8 @@ export interface AmrSessionTarget {
   readonly sessionId: string;
 }
 
+export type StudioSignoutOwner = Pick<AmrSessionTarget, 'appUserId'> & Partial<Pick<AmrSessionTarget, 'sessionId'>>;
+
 interface AmrSessionResponse {
   readonly current?: unknown;
   readonly appUserId?: unknown;
@@ -48,12 +50,12 @@ export async function resolveAmrSession(fetcher: typeof fetch, origin: string): 
 export async function postAmrSessionAction(
   fetcher: typeof fetch,
   origin: string,
-  target: AmrSessionTarget,
+  owner: StudioSignoutOwner,
 ): Promise<Response> {
   return fetchWithTimeout(fetcher, `${origin}/api/auth/sign-out`, {
     method: 'POST', credentials: 'include', cache: 'no-store',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     keepalive: true,
-    body: JSON.stringify({ expectedAppUserId: target.appUserId, expectedSessionId: target.sessionId }),
+    body: JSON.stringify({ expectedAppUserId: owner.appUserId, expectedSessionId: owner.sessionId }),
   }, AMR_SIGNOUT_TIMEOUT_MS);
 }

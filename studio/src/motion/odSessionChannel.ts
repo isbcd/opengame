@@ -1,7 +1,7 @@
 import { readPublicBase } from '../../../shared/public-base';
 import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch, setPrivateSwrIdentity } from './swrCache';
 import { safeLocalStorage } from '../utils/safeStorage';
-import { postAmrSessionAction, resolveAmrSession } from '../api/amrSession';
+import { postAmrSessionAction, resolveAmrSession, type StudioSignoutOwner } from '../api/amrSession';
 
 interface MetaDocument {
   querySelector(selectors: string): { getAttribute(name: string): string | null } | null;
@@ -182,24 +182,49 @@ function broadcastAmrAuthSession(message: AmrAuthSessionMessage, state?: AmrSign
   }
 }
 
+// Keep only the first matching AMR session observed for this signed-in Studio account.
+// A later console login must not replace this tab's binding during a summary refresh.
+let binding: StudioSignoutOwner | null = null;
+
+export function bindStudioSignoutOwner(appUserId: string | null | undefined, fetcher: typeof fetch = fetch): void {
+  if (!appUserId) {
+    binding = null;
+    return;
+  }
+  const config = readAmrSignoutConfig();
+  if (!config || binding?.appUserId === appUserId) return;
+  const entry: StudioSignoutOwner = { appUserId };
+  binding = entry;
+  void resolveAmrSession(fetcher, config.origin).then(({ target }) => {
+    if (binding === entry && target?.appUserId === appUserId) binding = { appUserId, sessionId: target.sessionId };
+  });
+}
+
+/** Snapshot Studio's verified owner before local logout clears the account store. */
+export function studioSignoutOwner(appUserId?: string | null): StudioSignoutOwner | null {
+  if (!appUserId) return null;
+  return binding?.appUserId === appUserId ? { ...binding } : { appUserId };
+}
+
 /** Ends the AMR browser session after local Studio logout, when enabled for a trusted merged-site page. */
 async function signOutMergedSiteAmrSessionInternal(
+  owner: StudioSignoutOwner | null,
   fetcher: typeof fetch,
   state?: AmrSignoutNotificationState,
 ): Promise<void> {
   const config = readAmrSignoutConfig();
-  if (!config) return;
+  if (!config || !owner?.appUserId) return;
   const resolved = await resolveAmrSession(fetcher, config.origin);
   if (resolved.failed) {
     broadcastAmrAuthSession('changed', state);
     return;
   }
-  if (!resolved.target) return;
-  const target = resolved.target;
+  if (resolved.target?.appUserId !== owner.appUserId) return;
+  if (owner.sessionId && resolved.target.sessionId !== owner.sessionId) return;
   let transientFailure = false;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await postAmrSessionAction(fetcher, config.origin, target);
+      const response = await postAmrSessionAction(fetcher, config.origin, owner);
       if (response.status >= 200 && response.status < 300) {
         broadcastAmrAuthSession({ type: 'signed_out', confirmedAtMs: Date.now() }, state);
         return;
@@ -225,8 +250,8 @@ async function signOutMergedSiteAmrSessionInternal(
   broadcastAmrAuthSession('changed', state);
 }
 
-export async function signOutMergedSiteAmrSession(fetcher: typeof fetch = fetch): Promise<void> {
-  await signOutMergedSiteAmrSessionInternal(fetcher);
+export async function signOutMergedSiteAmrSession(owner: StudioSignoutOwner | null, fetcher: typeof fetch = fetch): Promise<void> {
+  await signOutMergedSiteAmrSessionInternal(owner, fetcher);
 }
 
 function isMergedSiteAmrSignoutEnabled(): boolean {
@@ -235,10 +260,11 @@ function isMergedSiteAmrSignoutEnabled(): boolean {
 
 /** Wait for the AMR sign-out briefly so page navigation does not abort the browser request. */
 export async function signOutMergedSiteAmrSessionBeforeNavigation(
+  owner: StudioSignoutOwner | null,
   fetcher: typeof fetch = fetch,
   timeoutMs = AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS,
 ): Promise<void> {
-  if (!isMergedSiteAmrSignoutEnabled()) return;
+  if (!owner || !isMergedSiteAmrSignoutEnabled()) return;
   const state: AmrSignoutNotificationState = { notified: false, timedOut: false };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>(resolve => {
@@ -250,7 +276,7 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
     }, timeoutMs);
   });
   try {
-    await Promise.race([signOutMergedSiteAmrSessionInternal(fetcher, state), timeout]);
+    await Promise.race([signOutMergedSiteAmrSessionInternal(owner, fetcher, state), timeout]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
@@ -309,6 +335,7 @@ export function subscribeMergedSessionChanges(
 
 /** Test hook: close the channel between isolated tests. */
 export function resetOdSessionChannelForTest(): void {
+  binding = null;
   channel?.close();
   channel = null;
   amrChannel?.close();

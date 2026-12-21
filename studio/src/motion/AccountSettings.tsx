@@ -16,7 +16,7 @@ import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
-import { announceOdSessionChange, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource } from './odSessionChannel';
+import { announceOdSessionChange, bindStudioSignoutOwner, studioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -315,9 +315,9 @@ let settledMergedSessionSignOutGeneration = 0;
 const hostedAccountListeners = new Set<() => void>();
 function publishHostedAccount(value: CloudAccountSummary | null) {
   if (value !== null) pendingMergedSessionSignOut = null;
+  if (value !== null) bindStudioSignoutOwner(value.state === 'signed-in' ? value.appUserId : null);
   if (value?.state === 'signed-in') {
     markOdSilentSignInResolved();
-    // A cached summary or focus refresh cannot undo a lane logout.
     if (!motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
     noteOdSessionAccount(value.userId);
   }
@@ -673,6 +673,7 @@ subscribeRemoteAccountChange(change => {
  * session, One Tap / silent sign-in, SWR cache, and tracking identity state.
  */
 export async function signOutHostedAccount(options?: { skipProviderRefresh?: boolean }): Promise<CloudAccountSummary> {
+  const owner = studioSignoutOwner(hostedAccountSummary?.appUserId);
   const pending = beginLaneLogout(hostedAccountSummary?.userId);
   const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
   if (!response.ok) throw new Error('Could not sign out');
@@ -689,10 +690,9 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
   resetMotionTrackingIdentity();
   if (!options?.skipProviderRefresh) notifyProvidersChanged();
   dispatchCloudSignOutAccountChanged();
-  await signOutMergedSiteAmrSessionBeforeNavigation().catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
+  await signOutMergedSiteAmrSessionBeforeNavigation(owner).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
   announceOdSessionChange('logout');
-  // The hosted web root is the existing guest landing. Replace the private
-  // page only after the session and client-side account state are retired.
+  // Replace the private page only after retiring local account state.
   if (!isDesktopApp()) redirectAfterLogout();
   return DEFAULT_CLOUD_GUEST_ACCOUNT;
 }

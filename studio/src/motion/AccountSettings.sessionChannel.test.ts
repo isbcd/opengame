@@ -92,6 +92,8 @@ it('re-reads the account summary when the OpenDesign site announces a session ch
       await settle();
     });
     const beforePairedLogout = summaryReads();
+    // Both channels are enabled. Model the confirmed sign-out so the second notice sees a guest.
+    hooks.request.mockResolvedValue({ authenticated: false });
     const auth = new BroadcastChannel('od-auth-session');
     await act(async () => {
       site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
