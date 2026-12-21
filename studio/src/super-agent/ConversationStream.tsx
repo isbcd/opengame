@@ -239,18 +239,12 @@ export function resolveCreationModeEntry(
 ): { modeId: SuperAgentCreationModeId | null; optionsPatch?: Partial<ModeComposerOptions> } {
   if (mode === 'design') {
     if (designModule && isDesignScenario(designModule)) {
-      return {
-        modeId: 'design',
-        optionsPatch: {
-          ...designScenarioOptionsPatch(designModule),
-          ...(designModule !== 'prototype' ? { designSceneExplicit: true } : {}),
-        },
-      };
+      return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch(designModule), designSceneExplicit: true } };
     }
-    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };
+    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image', designSceneExplicit: designModule === 'image' } };
   }
   if (mode === 'website') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('prototype') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('prototype'), designSceneExplicit: true } };
   }
   if (mode === 'deck') {
     return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('deck'), designSceneExplicit: true } };
@@ -262,7 +256,7 @@ export function resolveCreationModeEntry(
     return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('poster'), designSceneExplicit: true } };
   }
   if (mode === 'image') {
-    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };
+    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image', designSceneExplicit: true } };
   }
   if (mode === 'motion') {
     return { modeId: 'motion', optionsPatch: { motionEngine: DEFAULT_MODE_COMPOSER_OPTIONS.motionEngine } };
@@ -3150,7 +3144,7 @@ export function ConversationStream({
   const motionIntegratedComposer = activeMode?.id === 'motion' && !isExternalHandoffReady;
   const integratedComposer = designIntegratedComposer || motionIntegratedComposer || activeMode?.id === 'game';
   const compactAgentPicker = integratedComposer || isGameStudioRoute || isHomeComposer;
-  const examplePrompt = hasCreationLanding && showRotatingPlaceholder && !modeOptions.gameTemplate && !homeTemplate
+  const examplePrompt = hasCreationLanding && showRotatingPlaceholder && !cloneUrl && !modeOptions.gameTemplate && !homeTemplate
     && !remixBorderGlow && !scaffoldingGame && starterPlaceholderIndex >= 0 && placeholderPrompts.length > 0
     ? placeholderPrompts[starterPlaceholderIndex % placeholderPrompts.length]
     : undefined;

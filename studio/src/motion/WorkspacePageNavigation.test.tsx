@@ -10,6 +10,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { StudioCreation } from './CreativeWorkspace';
 import { MotionApp } from './MotionApp';
 import { I18nProvider } from '../i18n/I18n';
+import { HOME_PLACEHOLDER_PROMPTS } from '../super-agent/homePlaceholderPrompts';
 import { preloadAllWorkspaceSurfaces, useWorkspaceChrome } from './WorkspaceFrame';
 import { readWorkspacePage, settingsSections, workspacePageHref } from './workspacePageRouting';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
@@ -703,7 +704,13 @@ it('applies Motion scene and starter settings to the composer alongside their pr
 
   expect(summary()).toBe('16:9 · 15s · 30fps');
   await click('Vertical short');
-  expect(composerText()).toContain('9:16 vertical short');
+  expect(button('Vertical short').getAttribute('aria-pressed')).toBe('true');
+  const editor = container.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+  const hint = editor.getAttribute('data-placeholder');
+  expect(hint).toContain('9:16 vertical short');
+  expect(composerText()).toBe('');
+  await act(async () => { editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })); });
+  expect(composerText()).toBe(hint);
   expect(summary()).toBe('9:16 · 15s · 30fps');
 
   await click('Launch film');
@@ -1491,9 +1498,8 @@ it('rotates the home Agent hint while keeping home content cards still', async (
     unobserve() {}
     disconnect() {}
   });
-  // Only Date + intervals are faked (pinned before Year-End Hero takeover) so mounting still uses real timeouts.
-  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-  vi.setSystemTime(Date.parse('2026-12-09T12:00:00+08:00'));
+  // Keep the regular Explore clock from beforeEach and let mounting use real timeouts.
+  vi.useFakeTimers({ now: Date.now(), toFake: ['Date', 'setInterval', 'clearInterval'] });
   try {
   await mount(); await click('Explore');
   const home = container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
@@ -1504,11 +1510,13 @@ it('rotates the home Agent hint while keeping home content cards still', async (
     .map(selector => home.querySelector<HTMLElement>(selector)!);
     await act(async () => { cards.forEach(card => observed.get(card)?.(true)); });
     const first = input.placeholder;
-    expect(first).toBe('Make a Mario-style 2D platformer');
+    expect(first).toBe(HOME_PLACEHOLDER_PROMPTS[0]);
     for (const card of cards) expect(card.querySelector('video[src]')).toBeNull();
+    for (const next of HOME_PLACEHOLDER_PROMPTS.slice(1)) {
+      await act(async () => { vi.advanceTimersByTime(2800); });
+      expect(input.placeholder).toBe(next);
+    }
     await act(async () => { vi.advanceTimersByTime(2800); });
-    expect(input.placeholder).toBe('A 15-second launch video for my product');
-    await act(async () => { vi.advanceTimersByTime(2800 * 5); });
     expect(input.placeholder).toBe(first);
     for (const card of cards) expect(card.querySelector('video[src]')).toBeNull();
   } finally { vi.useRealTimers(); }
@@ -2720,6 +2728,7 @@ it('opens workspace search in place when neither side of the Game Studio menu fi
 });
 
 it('surfaces Game Studio on home through the top bar, the deduplicated game shelf and the Agent box', async () => {
+  vi.useFakeTimers({ now: Date.now(), toFake: ['Date', 'setInterval', 'clearInterval'] });
   const listedCommunityGames = communityGames.filter(game => isMarketGame(game) && coverUrl(game) && !LEADERBOARD_IP_EXCLUDED.has(game.id));
   const [communityGame] = listedCommunityGames;
   const upstreamGame = { ...communityGame, id: 'upstream-game-fixture' };
@@ -2767,13 +2776,16 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   expect(new URLSearchParams(location.search).get('view')).toBe('templates');
   await traverse(-1);
 
-  // The Agent box opens with a game hint; sending it empty opens Super Agent in Game mode with that hint, unsent.
+  // Rotate from the general hint to the game hint before opening an unsent draft.
   const input = feed.querySelector<HTMLTextAreaElement>('textarea[aria-label="Create anything"]')!;
-  expect(input.placeholder).toBe('Make a Mario-style 2D platformer');
+  expect(input.placeholder).toBe(HOME_PLACEHOLDER_PROMPTS[0]);
+  await act(async () => { vi.advanceTimersByTime(2800); });
+  expect(input.placeholder).toBe(HOME_PLACEHOLDER_PROMPTS[1]);
   await act(async () => feed.querySelector<HTMLButtonElement>('.om-home-agent button[aria-label="Send"]')!.click());
   expect(page().superAgent).toBe(true);
   expect(location.pathname).toBe('/agent');
   await waitForMount(() => container.querySelector('.om-sa-stream[data-mode="game"]'), 'Game mode');
+  expect(container.querySelector('.om-sa-composer-editor')?.textContent).toBe(HOME_PLACEHOLDER_PROMPTS[1]);
   expect(fetcher.mock.calls.some(([url, init]) => /\/(runs|chat|messages)/.test(String(url)) && init?.method === 'POST')).toBe(false);
 });
 
@@ -2921,20 +2933,26 @@ it.each([
   await openNewTaskFromSidebar();
 });
 
-it('returns home from Image design selected inside Create and reflects module changes', async () => {
+it('returns to the general Design entry after selecting modules inside Create', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="design"]')!.click());
-  expect(selectedDesignModule()).toBe('Image design');
-  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
-    .find(card => card.textContent?.trim() === 'Slide deck')!.click());
-  expect(selectedDesignModule()).toBe('Slide deck');
+  const expectGeneralDesign = () => {
+    expect(container.querySelector('.om-sa-design-footer-controls')?.textContent).toContain('Text to image');
+    expect(selectedDesignModule()).toBeUndefined();
+  };
+  expectGeneralDesign();
+  for (const label of ['Image design', 'Slide deck']) {
+    await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
+      .find(card => card.textContent?.trim() === label)!.click());
+    expect(selectedDesignModule()).toBe(label);
+  }
   const index = workspaceHistoryIndex()!;
   await openNewTaskFromSidebar();
   expect(workspaceHistoryIndex()).toBe(index + 1);
   // Picking a module changes local controls. Back restores the route opened from Create.
   await traverse(-1);
-  expect(selectedDesignModule()).toBe('Image design');
+  expectGeneralDesign();
 });
 
 it('keeps Video selected in the workspace sidebar when opening HappyWan from Create', async () => {

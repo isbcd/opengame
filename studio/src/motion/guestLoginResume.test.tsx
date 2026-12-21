@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
+import { HOME_PLACEHOLDER_PROMPTS } from '../super-agent/homePlaceholderPrompts';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
@@ -288,14 +289,15 @@ it('rotates cross-modality examples on hosted Home and opens the selected exampl
   history.replaceState(null, '', '/explore');
   await mountApp();
   const input = host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')!;
-  const first = input.placeholder;
-  expect(first).toBe('Make a Mario-style 2D platformer');
+  expect(input.placeholder).toBe(HOME_PLACEHOLDER_PROMPTS[0]);
   await act(async () => { vi.advanceTimersByTime(2800); });
-  const second = input.placeholder;
-  expect(second).toBe('A 15-second launch video for my product');
+  expect(input.placeholder).toBe(HOME_PLACEHOLDER_PROMPTS[1]);
+  await act(async () => { vi.advanceTimersByTime(2800); });
+  const motionPrompt = input.placeholder;
+  expect(motionPrompt).toBe(HOME_PLACEHOLDER_PROMPTS[2]);
   await act(async () => host.querySelector<HTMLButtonElement>('.om-home-agent button')!.click());
   await settle(() => Boolean(host.querySelector('.om-sa-stream[data-mode="motion"] .om-sa-composer-editor')?.textContent));
-  expect(host.querySelector('.om-sa-composer-editor')?.textContent).toBe(second);
+  expect(host.querySelector('.om-sa-stream[data-mode="motion"] .om-sa-composer-editor')?.textContent).toBe(motionPrompt);
   expect(writes).toEqual([]);
 });
 
