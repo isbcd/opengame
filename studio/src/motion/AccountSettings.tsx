@@ -11,7 +11,7 @@ import {
   resolvePendingCloudDisklessMode, setCloudAuthHint, useCloudDisklessMode, useIsKnownCloudGuest,
 } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
+import { beginLaneLogout, finishLaneLogout, subscribeSilentSignInChanges, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
 import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
@@ -19,7 +19,7 @@ import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
-import { announceOdSessionChange, bindStudioSignoutOwner, studioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, subscribeMergedSessionReturn, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
+import { announceOdSessionChange, bindStudioSignoutOwner, studioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionReturn, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -593,7 +593,7 @@ function checkMergedSession(state: MergedSessionState, source: MergedSessionSour
   rereadHostedAccount();
   dispatchPrivateAccountChanged(false, true);
 }
-subscribeMergedSessionChanges(checkMergedSession, {
+subscribeSilentSignInChanges(checkMergedSession, {
   isSignedOut: () => getHostedAccountState() === 'signed-out' && !hadAuthenticatedSession(),
 });
 subscribeMergedSessionReturn(() => checkMergedSession('changed', 'resume'), hadAuthenticatedSession);
