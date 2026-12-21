@@ -356,8 +356,18 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     [429, 'rate_limited', 'Too many requests'],
     [503, 'service_unavailable', 'Service unavailable'],
   ] as const)('ODSM-202 handles game creation HTTP %i without confusing service failures with low balance', async (status, code, error) => {
-    const create = vi.fn(() => jsonResponse({ error, code }, status));
-    customFetchHandler = (url, method) => url === '/cloud-api/games' && method === 'POST' ? create() : null;
+    const create = vi.fn((_body: unknown) => jsonResponse({ error, code }, status));
+    const transactions: string[] = [];
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const initialUrl = window.location.href;
+    customFetchHandler = (url, method, init) => {
+      if (url === '/cloud-api/games' && method === 'POST') return create(JSON.parse(String(init?.body)));
+      if (/upgrade-handoff|checkout|recharge|payment|purchase|top-?up|orders/i.test(url)) {
+        transactions.push(url);
+        return jsonResponse({ error: 'Unexpected transaction' }, 400);
+      }
+      return null;
+    };
     await act(async () => {
       root.render(
         <I18nProvider initialLocale="en">
@@ -369,11 +379,22 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
       );
     });
     await flushUi();
+    const draft = 'Build a moon rover with a folding solar panel';
+    const prompt = container.querySelector<HTMLTextAreaElement>('.om-game-hero textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(prompt, draft);
+      prompt.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     const send = container.querySelector<HTMLButtonElement>('.om-game-hero .om-game-send')!;
     await act(async () => send.click());
     await flushUi();
 
     expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ prompt: draft }));
+    expect(container.querySelector<HTMLTextAreaElement>('.om-game-hero textarea')?.value).toBe(draft);
+    expect(transactions).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
+    expect(window.location.href).toBe(initialUrl);
     const dialog = document.querySelector('[data-testid="balance-gate-dialog"]');
     const retry = 'Action not completed. Please try again.';
     if (status === 402) {
