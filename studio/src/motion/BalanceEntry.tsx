@@ -1,3 +1,4 @@
+import { Avatar } from 'open-design-ui/avatar';
 import { useState, type MouseEvent } from 'react';
 import { MenuItem } from '../components/ui/Menu';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -55,7 +56,7 @@ export function BalanceRing({ share }: { share: number }) {
 export function AccountAvatar({ initial, share }: { initial?: string; share: number | null }) {
   return <>
     {share !== null && <BalanceRing share={share} />}
-    <span className={styles.face}>{initial}</span>
+    <Avatar size="xs" variant="accent" className={styles.face} fallback={initial} aria-hidden="true" />
   </>;
 }
 

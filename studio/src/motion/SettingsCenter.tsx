@@ -5,6 +5,8 @@ import { readTrackingRuntimeConfigFromDocument } from '../../../shared/tracking-
 import '../../../packages/design-system/studio/mcp.css';
 import '../../../packages/design-system/studio/discovery.css';
 import { Button } from 'open-design-ui/button';
+import { Divider } from 'open-design-ui/divider';
+import { Input } from 'open-design-ui/input';
 import * as tracking from './pageTracking';
 import type { McpEntry } from './pageTracking';
 import { trackV2ElementClicked } from './trackingV2';
@@ -67,8 +69,16 @@ export function SettingsCenter({ openFreeImages, section: requestedSection, onSe
           : <h1 className="om-navigation-title">{t('Settings')}</h1>}
         <div className="om-settings-mobile-navigation"><Select label={t('Settings')} value={section} onCommit={value => onSection(value as SettingsSection)} options={sections.map(item => ({ value: item.id, label: t(item.label), icon: <RemixIcon name={item.icon} size={16} /> }))} /></div>
       </div>
-      <label className="om-field"><RemixIcon name="search-line" size={16} /><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder={t('Search settings…')} aria-label={t('Search settings')} /></label>
-      <nav aria-label={t('Settings')} className="om-settings-sections">{filtered.map((item, index) => <div key={item.id}>{filtered[index - 1]?.group !== item.group && <p className="om-eyebrow">{t(item.group)}</p>}<Button variant="plain" className="om-nav-item" aria-current={section === item.id ? 'page' : undefined} onClick={event => { if (item.id === 'privacy' && section !== 'privacy') trackStudioClick('settings', 'privacy_settings', undefined, clickMethod(event)); onSection(item.id); }}><RemixIcon name={item.icon} size={16} /><span>{t(item.label)}</span></Button></div>)}{!filtered.length && <p className="om-muted">{t('No matching settings')}</p>}</nav>
+      <Input
+        size="default"
+        type="search"
+        prefix={<RemixIcon name="search-line" size={15} className="text-text-muted" />}
+        value={search}
+        onValueChange={setSearch}
+        placeholder={t('Search settings…')}
+        aria-label={t('Search settings')}
+      />
+      <nav aria-label={t('Settings')} className="om-settings-sections">{filtered.map((item, index) => <div key={item.id}>{index > 0 && filtered[index - 1]?.group !== item.group && <Divider hairline="faint" className="my-1" />}{filtered[index - 1]?.group !== item.group && <p className="om-eyebrow">{t(item.group)}</p>}<Button variant="plain" className="om-nav-item" aria-current={section === item.id ? 'page' : undefined} onClick={event => { if (item.id === 'privacy' && section !== 'privacy') trackStudioClick('settings', 'privacy_settings', undefined, clickMethod(event)); onSection(item.id); }}><RemixIcon name={item.icon} size={16} /><span>{t(item.label)}</span></Button></div>)}{!filtered.length && <p className="om-muted">{t('No matching settings')}</p>}</nav>
     </aside></div></div>
     <main key={section} className="om-settings-main" aria-label={t(settingsSectionLabel(section, localAgentsEnabled, modelProvidersEnabled, cloudDiskless))}>
       <SettingsSurfaceBoundary>

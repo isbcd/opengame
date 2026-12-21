@@ -1,4 +1,6 @@
 import { Button } from 'open-design-ui/button';
+import { Divider } from 'open-design-ui/divider';
+import { Input } from 'open-design-ui/input';
 import { Menu, MenuRadioGroup, MenuRadioItem } from '../components/ui/Menu';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -43,7 +45,7 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
           </Button>
         )}
       </nav>
-      {!games && !brandKits && <><span className="om-divider om-asset-toolbar-divider" aria-hidden="true" />
+      {!games && !brandKits && <><Divider orientation="vertical" className="om-asset-toolbar-divider h-4" aria-hidden="true" />
       <div className="om-asset-gallery-options">
         <Menu modal={false} aria-label={t('Source')} trigger={<Button variant="plain" className="om-nav-item" data-compact aria-label={t('Source')}>{sources.find(item => item.value === source)?.label}<RemixIcon name="arrow-down-s-line" size={14} /></Button>}>
           <MenuRadioGroup value={source} onValueChange={value => setSource(String(value))}>{sources.map(item => <MenuRadioItem key={item.value} value={item.value} closeOnClick>{item.label}</MenuRadioItem>)}</MenuRadioGroup>
@@ -54,12 +56,15 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
       </div></>}
     </div>
     <div className="om-asset-gallery-tools">
-      <label className="om-field om-asset-search"><RemixIcon name="search-line" size={16} /><input
+      <Input
+        size="default"
         type="search"
+        className="om-asset-search"
+        prefix={<RemixIcon name="search-line" size={15} className="text-text-muted" />}
         aria-label={t(games ? 'Search games' : 'Search library assets')}
         placeholder={t(games ? 'Search games' : 'Search library assets')}
         value={query}
-        onChange={event => setQuery(event.currentTarget.value)}
+        onValueChange={setQuery}
         onBlur={event => setQuery(event.currentTarget.value)}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -68,7 +73,7 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
           }
         }}
         maxLength={200}
-      /></label>
+      />
       <Tooltip label={t('Trash')}><IconButton size="sm" variant={kind === 'trash' && !games && !brandKits ? 'secondary' : 'ghost'} aria-label={t('Trash')} aria-pressed={kind === 'trash' && !games && !brandKits} icon={<RemixIcon name="delete-bin-line" size={16} />} onClick={() => onKindChange('trash')} /></Tooltip>
     </div>
     {(query || (source !== 'all' && !games && !brandKits)) && <div className="om-asset-gallery-clear"><Button variant="plain" className="om-nav-item" onClick={() => { setQuery(''); setSource('all'); }}>{t('Clear filters')}</Button></div>}

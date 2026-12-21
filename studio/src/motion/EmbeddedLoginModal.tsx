@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
@@ -175,7 +176,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         {redirecting && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
         {!redirecting && !configuration && !failed && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
         {failed && !redirecting && <>
-          <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>
+          <Alert variant="error" compact className="w-full">{t('Sign-in failed. Please try again or choose another sign-in method.')}</Alert>
           <Button size="sm" variant="primary" type="button" onClick={hosted}>{t('Continue on OpenDesign')}</Button>
         </>}
         {configuration && !redirecting && <EmbeddedAuthForm key={attemptVersion} locale={locale} providers={{
@@ -193,7 +194,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           renderGoogle={!emailStarted && supportsFedCM && <>
             {!googleError && <div className="om-embedded-auth-google" ref={setGoogleNode} />}
             {googleReady && !googleError && <p className="sr-only">{t('Google may open an account selection or provider window.')}</p>}
-            {googleError && <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>}
+            {googleError && <Alert variant="error" compact className="w-full">{t('Sign-in failed. Please try again or choose another sign-in method.')}</Alert>}
           </>} />}
         {configuration?.providers.includes('google') && googleNode && supportsFedCM && !googleError && !emailStarted && !redirecting && <MotionGoogleOneTap
           account={account} accountError={accountError} bfBannerVisible={false} stayOnPage explicitButton={googleNode}
