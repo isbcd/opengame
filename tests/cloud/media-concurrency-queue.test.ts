@@ -825,6 +825,9 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
     assert.equal(resolveQueuedCapPerWorkspace({}), 80);
     assert.equal(resolveRunningCapPerWorkspace({}), 12);
     assert.equal(defaultMaxBusyQueueWindowMs('video', {}), 30 * 60_000);
+    assert.equal(defaultMaxBusyQueueWindowMs('image', {}), 5 * 60_000);
+    assert.equal(defaultMaxBusyQueueWindowMs('audio', { APP_MEDIA_BUSY_QUEUE_WINDOW_MS: '1800000' }), 5 * 60_000);
+    assert.equal(defaultMaxBusyQueueWindowMs('audio', { APP_MEDIA_BUSY_QUEUE_WINDOW_MS: '120000' }), 120_000);
     assert.equal(resolveQueuedCapPerWorkspace({ APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: '96' }), 96);
     assert.equal(resolveRunningCapPerWorkspace({ APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: '16' }), 16);
     assert.equal(defaultMaxBusyQueueWindowMs('video', { APP_MEDIA_BUSY_QUEUE_WINDOW_MS: '2400000' }), 2_400_000);

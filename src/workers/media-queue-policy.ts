@@ -26,7 +26,7 @@ import {
 export const DEFAULT_QUEUED_CAP_PER_WORKSPACE = 80;
 export const DEFAULT_RUNNING_CAP_PER_WORKSPACE = 12;
 export const DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS = 30 * 60_000;
-export const DEFAULT_NON_VIDEO_BUSY_QUEUE_WINDOW_MS = 10 * 60_000;
+export const DEFAULT_NON_VIDEO_BUSY_QUEUE_WINDOW_MS = 5 * 60_000;
 export const MAX_SINGLE_STEP_RETRY_AFTER_MS = 60_000;
 const BUSY_JITTER_RATIO = 0.2;
 
@@ -90,15 +90,15 @@ export function defaultMaxBusyQueueWindowMs(
   env?: NodeJS.ProcessEnv,
   configuredVideoOverride?: number,
 ): number {
+  const configured = configuredVideoOverride ?? (env ? runtimeEnv.with(env) : runtimeEnv).number('mediaBusyQueueWindowMs');
   if (modality === 'video') {
-    return resolveBoundedInt(
-      configuredVideoOverride ?? (env ? runtimeEnv.with(env) : runtimeEnv).number('mediaBusyQueueWindowMs'),
-      DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS,
-      1000,
-      24 * 60 * 60_000,
-    );
+    return resolveBoundedInt(configured, DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS, 1000, 24 * 60 * 60_000);
   }
-  return DEFAULT_NON_VIDEO_BUSY_QUEUE_WINDOW_MS;
+  // The env setting may tighten every modality, while non-video work remains capped at 5m.
+  return Math.min(
+    resolveBoundedInt(configured, DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS, 1000, 24 * 60 * 60_000),
+    DEFAULT_NON_VIDEO_BUSY_QUEUE_WINDOW_MS,
+  );
 }
 
 export function defaultMaxBusyRequeues(modality: AssetModality): number {

@@ -189,3 +189,21 @@ test('OPEND-7848: routes elevenlabs-v3 with text-to-audio or omitted mode to /au
   assert.equal(calls[0].body?.model, 'elevenlabs-v3');
   assert.equal(typeof calls[0].body?.voice, 'string');
 });
+
+test('OPEND-7848: catalog miss keeps voice-music models on /audio/music', async () => {
+  const calls: string[] = [];
+  const adapter = new OpenDesignModelGateway({
+    apiUrl: 'https://api.example.test', linkUrl: 'https://link.example.test', internalToken: 'test-internal-token',
+    fetcher: async (input, init) => {
+      const url = String(input);
+      if (init?.method !== 'POST' && url.includes('/media/models')) return new Response('catalog unavailable', { status: 503 });
+      calls.push(url);
+      return Response.json({ task_id: 'task-music-miss' });
+    },
+  });
+  await adapter.submitTask(testCtx, {
+    jobId: 'job-music-catalog-miss', modality: 'audio', mode: 'text-to-audio',
+    modelId: 'acme/voice-music-box', prompt: 'Warm melody', parameters: {}, inputs: [],
+  });
+  assert.equal(calls[0], 'https://api.example.test/api/v1/media/audio/music');
+});

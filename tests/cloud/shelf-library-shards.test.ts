@@ -327,6 +327,22 @@ describe('Shelf workspace library sharding & streaming putFile (OPEND-7848)', ()
     assert.equal(commitAttempts, 2);
   });
 
+  it('maps active-project resolution failures without attempting rollover', async () => {
+    const { db } = createWorkspaceShardDb({ id: WS, libraryShelfProjectId: 'p-shard-0', libraryShelfShardProjectIds: ['p-shard-0'] });
+    let cloudMappings = 0;
+    await assert.rejects(commitWithShardRollover({
+      db,
+      shelf: { createProject: async () => ({ projectId: 'unexpected' }) } as never,
+      workspaceId: WS,
+      cache: new Map(),
+      getActiveProjectId: async () => { throw new Error('database unavailable'); },
+      getShelfErrorInfo: () => ({ code: 'unavailable' }),
+      toCloudFailure: error => { cloudMappings += 1; return new Error('cloud: ' + (error as Error).message); },
+      commitFn: async () => { throw new Error('must not commit'); },
+    }), /cloud: database unavailable/);
+    assert.equal(cloudMappings, 1);
+  });
+
   it('validates shard ownership on remove() across shard 0 and active shards while blocking external projects', async () => {
     const { db } = createWorkspaceShardDb({
       id: WS,

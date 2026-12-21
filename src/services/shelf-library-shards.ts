@@ -192,10 +192,14 @@ export async function commitWithShardRollover<T>(params: {
   toCloudFailure: (error: unknown) => Error;
   commitFn: (projectId: string) => Promise<T>;
 }): Promise<T> {
-  const projectId = await params.getActiveProjectId();
+  let projectId: string | undefined;
   try {
+    projectId = await params.getActiveProjectId();
     return await params.commitFn(projectId);
   } catch (error) {
+    // Resolve failures belong to the same stable CloudError boundary, but cannot
+    // trigger rollover because no write-quota rejection has occurred.
+    if (!projectId) throw params.toCloudFailure(error);
     const info = params.getShelfErrorInfo(error);
     if (info.code !== 'too_large' || !isRolloverQuotaReason(info.quotaReason)) {
       throw params.toCloudFailure(error);
