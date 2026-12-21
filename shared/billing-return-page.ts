@@ -1,9 +1,8 @@
+import { authSegment } from './billing-return-segment.ts';
 import { parseLocalizedModelHubPath } from './localized-model-hub.ts';
 import { isSpaRoutePath } from './spa-routes.ts';
 
 const navigationKeys = ['game', 'id', 'project', 'task', 'chat', 'model', 'template', 'view', 'section', 'tab', 'scene', 'skill', 'mode'];
-// Keep the Studio routes within AMR's business-only return contract.
-export const authSegment = /^(?:auth|api|login|log-in|signin|sign-in|signup|sign-up|logout|log-out|signout|sign-out|oauth2?|oidc|callback|handoff|register|registration|reset-password|forgot-password|verify-email|sso)(?:$|[-_.])/i;
 export const BILLING_RETURN_MARKER = 'billingReturn';
 
 export function billingReturnPage(path: string | undefined): string | undefined {

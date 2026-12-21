@@ -1,6 +1,6 @@
 import type { Handler } from 'hono';
 import { z } from 'zod';
-import { authSegment } from '../../shared/billing-return-page.ts';
+import { authSegment } from '../../shared/billing-return-segment.ts';
 import { isAmrOneTapError, type AmrIdentityClient } from '../auth/amr-identity.ts';
 import { parseCookies, readBrowserSessionToken, resolveBrowserSession, verifyCsrfOrigin } from '../auth/session.ts';
 import type { AuthStore } from '../auth/store.ts';
