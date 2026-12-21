@@ -1166,7 +1166,7 @@ export function AdaptStudio() {
     }
     return null;
   }, [sourceTab, link, videoHash, platform]);
-  const lookupKey = lookupTarget?.key ?? null;
+  const lookupKey = lookupTarget?.key ?? (platform && sourceTab === 'link' && link ? `link:${link}` : null);
   const inHub = !analysis;
 
   // Quietly asks whether this exact source was broken down before. A hit only shows a hint;
@@ -1333,6 +1333,15 @@ export function AdaptStudio() {
       }
       const res = result.analysis;
       if (result.reused) {
+        // Hosted links skip lookup on paste. Offer the same reuse or fresh
+        // analysis choice only after the explicit submission hits the cache.
+        if (platform && sourceTab === 'link' && link && lookupKey && !force) {
+          const hit = await remakeApi.lookupAdaptSource({ videoUrl: link }).catch(() => null);
+          if (hit?.match?.analysisId === res.id) {
+            setLookup({ key: lookupKey, match: hit.match });
+            return;
+          }
+        }
         pushToast(t.reusedToast, 'info');
         // A reused source may already have adaptations; the full record brings them along.
         const outcome = await openSession(res.id, { landing: 'source', silent: true });

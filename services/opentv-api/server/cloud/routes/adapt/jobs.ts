@@ -88,8 +88,16 @@ async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, u
   const { doc, detail } = state;
   if (kind === 'adapt_analyze' || kind === 'adapt_regenerate_suggestions') {
     if (!Array.isArray(result.suggestions)) throw new Error('Invalid suggestions');
-    doc.analysis = kind === 'adapt_analyze' ? { ...result, ...doc.analysis, suggestions: result.suggestions }
-      : { ...doc.analysis, suggestions: result.suggestions, modelUsed: result.modelUsed };
+    // The source owns its identity and aspect ratio. Its initial empty fields
+    // are placeholders, not overrides for the reader's evidence.
+    if (kind === 'adapt_analyze') {
+      for (const field of ['logline', 'viralFormula', 'characters', 'relationships', 'beats',
+        'durationSec', 'coverageMode', 'evidence']) {
+        if (result[field] != null) doc.analysis[field] = result[field];
+      }
+    }
+    doc.analysis.suggestions = result.suggestions;
+    doc.analysis.modelUsed = result.modelUsed;
     if (doc.media['contact.jpg']) doc.analysis.contactSheetUrl = mediaUrl(analysisId!, 'contact.jpg');
   } else {
     if ((detail.draft?.revision ?? 0) !== revision) throw new Error('Draft changed during generation');
