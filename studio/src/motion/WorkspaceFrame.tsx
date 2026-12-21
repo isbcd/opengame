@@ -382,7 +382,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const [bfBannerShown, setBfBannerShown] = useMinuteCondition(shouldShowBlackFridayBanner);
   const exploreCampaign = useExploreCampaign(lastExplore.current);
   const exploreShowsHero = exploreCampaign.showHero && page.explore && !templatesPage && !settings;
-  const onExploreHome = page.explore && !templatesPage && !settings && !page.community && !page.medium;
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
@@ -586,7 +585,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       if (draft.action === 'game_reaction' && draft.reactionValue === undefined) return true;
       if (draft.action === 'game_favorite' && draft.favoriteValue === undefined) return true;
       try {
-        const { gameApi } = await import('./game/gameCatalog');
+        const { gameApi } = await import('./game/gameCatalogRuntime');
         if (draft.action === 'game_reaction') {
           await gameApi.react(draft.gameId, draft.reactionValue!, draft.gameSource, { suppressAuthRecovery: true });
         } else {
@@ -1383,7 +1382,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     onNotify: (msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback'),
   };
 
-  const magi2Suppressed = hostChrome || presentation.embedded || !onExploreHome || isMagi2ModalRouteSuppressed(page, !isWorkspacePageOpen(page, false));
+  const magi2Suppressed = hostChrome || presentation.embedded || isMagi2ModalRouteSuppressed(page);
   const magi2SeenParam = typeof location !== 'undefined' && /[?&]od_bf_seen=/.test(location.search);
   const [magi2Activated, setMagi2Activated] = useState(!magi2Suppressed || magi2SeenParam);
   useEffect(() => {

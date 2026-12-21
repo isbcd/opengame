@@ -67,6 +67,12 @@ function scenarioAccessFor(directory: string): CloudScenarioAccess | undefined {
   return registered.get(directory);
 }
 
+/** Reports whether cloud Design Studio is enabled for this workspace when scenario access is configured. */
+export function cloudScenarioDesignStudioEnabled(directory: string): boolean | undefined {
+  const access = scenarioAccessFor(directory);
+  return access ? access.designStudioEnabled : undefined;
+}
+
 export function validateWorkflowAttachments(attachments: readonly SuperAgentResourceAttachment[] | undefined): void {
   for (const attachment of attachments ?? []) {
     if (attachment.runId !== undefined && (attachment.kind !== 'workflow' || !isUuid(attachment.runId))) {
