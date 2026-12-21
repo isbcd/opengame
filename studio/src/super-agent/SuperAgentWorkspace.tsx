@@ -3802,7 +3802,7 @@ export function SuperAgentWorkspace({
         const handoffStudioId = payload.sourceStudio ?? (payload.requestId?.startsWith('ads-hub-') ? 'ads' : payload.mode === 'game' || payload.mode === 'motion' || payload.mode === 'design' ? payload.mode : handoffAttachments.some(item => item.kind === 'workflow') ? 'ads' : undefined);
         const gateHandled = handleMonetizationGateError(error, {
           provider: selection.runtimeId === PILOT_RUNTIME_ID ? 'opendesign' : undefined, pageName: 'creative_studio',
-          ...(handoffStudioId ? { studioId: handoffStudioId } : {}), ...(activeRunning > 0 ? { activeCount: activeRunning } : {}),
+          ...(handoffStudioId ? { studioId: handoffStudioId } : {}), workType: payload.mode === 'game' || payload.mode === 'motion' || payload.mode === 'design' || payload.mode === 'website' ? payload.mode : payload.mode === 'deck' ? 'ppt' : undefined, ...(activeRunning > 0 ? { activeCount: activeRunning } : {}),
         });
         if (!existingChatId) {
           setAttachments(handoffAttachments);

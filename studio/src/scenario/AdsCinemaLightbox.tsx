@@ -79,40 +79,61 @@ export function AdsCinemaLightbox({
   useEffect(() => {
     if (!state) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      const currentItem = state.items[state.index];
+      const currentModality = currentItem?.isVideo ? 'video' : 'image';
       if (event.key === 'Escape') {
-        reportAdsDismiss('modal', 'escape_key');
+        reportAdsDismiss('modal', 'escape_key', { modality: currentModality });
         onChange(null);
       } else if (event.key === 'ArrowLeft' && state.items.length > 1) {
         event.preventDefault();
-        onChange({
-          ...state,
-          index: (state.index - 1 + state.items.length) % state.items.length,
+        const nextIndex = (state.index - 1 + state.items.length) % state.items.length;
+        const nextItem = state.items[nextIndex];
+        reportAdsClick('ads_workbench', 'detail_previous', {
+          sceneId: scenarioId,
+          modality: nextItem?.isVideo ? 'video' : 'image',
+          position: nextIndex,
         });
+        onChange({ ...state, index: nextIndex });
       } else if (event.key === 'ArrowRight' && state.items.length > 1) {
         event.preventDefault();
-        onChange({
-          ...state,
-          index: (state.index + 1) % state.items.length,
+        const nextIndex = (state.index + 1) % state.items.length;
+        const nextItem = state.items[nextIndex];
+        reportAdsClick('ads_workbench', 'detail_next', {
+          sceneId: scenarioId,
+          modality: nextItem?.isVideo ? 'video' : 'image',
+          position: nextIndex,
         });
+        onChange({ ...state, index: nextIndex });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [state, onChange]);
+  }, [state, scenarioId, onChange]);
 
   if (!state) return null;
   const activeMedia = state.items[state.index];
   if (!activeMedia) return null;
   const total = state.items.length;
+  const activeModality = activeMedia.isVideo ? 'video' : 'image';
 
   const goPrev = () => {
     const nextIndex = (state.index - 1 + total) % total;
-    reportAdsClick('ads_workbench', 'detail_previous', { sceneId: scenarioId, position: nextIndex });
+    const nextItem = state.items[nextIndex];
+    reportAdsClick('ads_workbench', 'detail_previous', {
+      sceneId: scenarioId,
+      modality: nextItem?.isVideo ? 'video' : 'image',
+      position: nextIndex,
+    });
     onChange({ ...state, index: nextIndex });
   };
   const goNext = () => {
     const nextIndex = (state.index + 1) % total;
-    reportAdsClick('ads_workbench', 'detail_next', { sceneId: scenarioId, position: nextIndex });
+    const nextItem = state.items[nextIndex];
+    reportAdsClick('ads_workbench', 'detail_next', {
+      sceneId: scenarioId,
+      modality: nextItem?.isVideo ? 'video' : 'image',
+      position: nextIndex,
+    });
     onChange({ ...state, index: nextIndex });
   };
 
@@ -123,7 +144,7 @@ export function AdsCinemaLightbox({
       aria-modal="true"
       aria-label={activeMedia.channel}
       onClick={() => {
-        reportAdsDismiss('modal', 'backdrop');
+        reportAdsDismiss('modal', 'backdrop', { modality: activeModality });
         onChange(null);
       }}
     >
@@ -186,7 +207,7 @@ export function AdsCinemaLightbox({
             className="om-ads-cinema-icon-btn om-ads-cinema-close"
             aria-label={t('Close')}
             onClick={() => {
-              reportAdsDismiss('modal', 'close_button');
+              reportAdsDismiss('modal', 'close_button', { modality: activeModality });
               onChange(null);
             }}
           >
@@ -267,7 +288,11 @@ export function AdsCinemaLightbox({
                 aria-current={isCurrent ? 'true' : undefined}
                 title={`${item.channel} · ${item.size}`}
                 onClick={() => {
-                  reportAdsClick('ads_workbench', 'select_work', { sceneId: scenarioId, position: idx });
+                  reportAdsClick('ads_workbench', 'select_work', {
+                    sceneId: scenarioId,
+                    modality: item.isVideo ? 'video' : 'image',
+                    position: idx,
+                  });
                   onChange({ ...state, index: idx });
                 }}
               >

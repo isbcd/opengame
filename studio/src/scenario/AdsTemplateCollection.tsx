@@ -130,12 +130,8 @@ export function AdsTemplateCollection({
 
   const [industry, setIndustry] = useState<KitIndustryCategoryId>('all');
   const [query, setQuery] = useState('');
-  const searchStartedAtRef = useRef<number>(Date.now());
-  const lastTrackedSearchRef = useRef<string>('');
-  const handleQueryChange = useCallback((next: string) => {
-    searchStartedAtRef.current = Date.now();
-    setQuery(next);
-  }, []);
+  const lastTrackedQueryRef = useRef<string>('');
+  const currentItemCountRef = useRef<number>(0);
   const [recreateTarget, setRecreateTarget] = useState<{
     template: CuratedAdTemplate;
     aspect: string;
@@ -270,20 +266,23 @@ export function AdsTemplateCollection({
   const activeIndustryOption =
     KIT_INDUSTRY_OPTIONS.find(opt => opt.id === industry) ?? KIT_INDUSTRY_OPTIONS[0];
 
+  currentItemCountRef.current = currentItems.length;
+
   useEffect(() => {
     if (!normalizedQuery) {
-      lastTrackedSearchRef.current = '';
+      lastTrackedQueryRef.current = '';
       return;
     }
     if (!active) return;
-    const key = `${tab}::${industry}::${normalizedQuery}::${currentItems.length}`;
-    if (lastTrackedSearchRef.current === key) return;
+    if (lastTrackedQueryRef.current === normalizedQuery) return;
+    const trimmedQuery = query.trim();
     const timer = window.setTimeout(() => {
-      lastTrackedSearchRef.current = key;
-      reportAdsTemplateSearch(query.trim(), currentItems.length, Math.max(0, Date.now() - searchStartedAtRef.current));
+      lastTrackedQueryRef.current = normalizedQuery;
+      // Local synchronous catalog filtering settles immediately; avoid counting debounce or idle time.
+      reportAdsTemplateSearch(trimmedQuery, currentItemCountRef.current, 0);
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [active, currentItems.length, industry, normalizedQuery, query, tab]);
+  }, [active, normalizedQuery, query]);
 
   const justifiedRows = useMemo(() => {
     const formatted: FormattedItem[] = currentItems.map(item => ({
@@ -469,7 +468,7 @@ export function AdsTemplateCollection({
               className="om-ads-template-search"
               label={t('Search templates or category…')}
               value={query}
-              onChange={handleQueryChange}
+              onChange={setQuery}
             />
           </div>
         </div>

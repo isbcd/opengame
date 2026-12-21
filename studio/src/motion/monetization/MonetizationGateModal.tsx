@@ -256,7 +256,7 @@ export function MonetizationGateModal() {
         entry_id: resolvedEntryIdRef.current,
         ...templateTrackingIds(),
       },
-      { studio: gate.studioId, viewKey },
+      { studio: gate.studioId, ...(gate.workType ? { workType: gate.workType } : {}), viewKey },
     );
     const effectiveEntryId =
       v2Result.status === 'duplicate' && v2Result.entryId ? v2Result.entryId : resolvedEntryIdRef.current;
@@ -492,7 +492,7 @@ export function MonetizationGateModal() {
         hook_id: normalizeHookId(hookId),
         entry_id: activeEntryId,
       },
-      { studio: gate?.studioId },
+      { studio: gate?.studioId, ...(gate?.workType ? { workType: gate.workType } : {}) },
     );
     setPolling(false);
     closeMonetizationGate();
@@ -511,7 +511,7 @@ export function MonetizationGateModal() {
         hook_id: normalizeHookId(hookId),
         entry_id: activeEntryId,
       },
-      { studio: gate?.studioId },
+      { studio: gate?.studioId, ...(gate?.workType ? { workType: gate.workType } : {}) },
     );
     if (isMediaTopUp) {
       if (useHostedRechargeHandoff) {

@@ -8,6 +8,7 @@ import {
   trackV2SearchFinished,
 } from '../motion/trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
+import type { V2WorkType } from '../../../tracking/v2/enums';
 
 type Click = Fields<'ui_click'>;
 export type AdsArea = Extract<
@@ -16,7 +17,24 @@ export type AdsArea = Extract<
 >;
 
 const ADS_PAGE = { page_name: 'creative_studio', studio_id: 'ads' } as const;
-const ADS_V2_CTX = { studio: 'motion', workType: 'motion' } as const;
+
+function resolveAdsV2WorkType(options?: {
+  modality?: Click['modality'] | 'all' | string;
+  workType?: V2WorkType;
+}): V2WorkType {
+  if (options?.workType) return options.workType;
+  if (options?.modality === 'video') return 'motion';
+  if (options?.modality === 'image') return 'design';
+  if (options?.modality === 'audio') return 'other';
+  return 'none';
+}
+
+function adsV2Context(options?: {
+  modality?: Click['modality'] | 'all' | string;
+  workType?: V2WorkType;
+}): { studio: 'motion'; workType: V2WorkType } {
+  return { studio: 'motion', workType: resolveAdsV2WorkType(options) };
+}
 
 /** One page_view per Ads Studio hub activation (v2 page_viewed is centralized in WorkspaceFrame.tsx). */
 export function reportAdsHubPageView(hasProject: boolean): void {
@@ -77,7 +95,7 @@ export type AdsDismissReason = 'close_button' | 'backdrop' | 'escape_key';
 export function reportAdsDismiss(
   area: 'template_detail' | 'modal',
   reason: AdsDismissReason,
-  fields: { templateId?: string } = {},
+  fields: { templateId?: string; modality?: Click['modality'] | 'all'; workType?: V2WorkType } = {},
 ): void {
   const templateId = sanitizeV2EntityId(fields.templateId);
   trackV2ElementClicked({
@@ -86,11 +104,11 @@ export function reportAdsDismiss(
     element: 'dismiss',
     option_value: reason,
     ...(templateId ? { template_id: templateId } : {}),
-  }, ADS_V2_CTX);
+  }, adsV2Context(fields));
 }
 
 /** Pure OpenDesign 2.0 local template search settlement for Marketing Studio. */
-export function reportAdsTemplateSearch(queryText: string, resultCount: number, durationMs: number): void {
+export function reportAdsTemplateSearch(queryText: string, resultCount: number, durationMs = 0): void {
   trackV2SearchFinished({
     search_id: newTrackingId(),
     search_scope: 'template',
@@ -98,7 +116,7 @@ export function reportAdsTemplateSearch(queryText: string, resultCount: number, 
     result_count: resultCount,
     filter_category: 'marketing',
     duration_ms: durationMs,
-  }, ADS_V2_CTX);
+  }, adsV2Context());
 }
 
 /** Pure OpenDesign 2.0 filter clear event for Marketing Studio template collection. */
@@ -107,11 +125,14 @@ export function reportAdsTemplateFilterClear(): void {
     page: 'studio',
     area: 'template_library',
     element: 'filter_clear',
-  }, ADS_V2_CTX);
+  }, adsV2Context());
 }
 
 /** One surface_view when the "Recreate this template" modal opens for a curated template slug. */
-export function reportAdsRecreateModalShown(templateId: string): void {
+export function reportAdsRecreateModalShown(
+  templateId: string,
+  options: { modality?: Click['modality'] | 'all'; workType?: V2WorkType } = {},
+): void {
   send('surface_view', {
     ...ADS_PAGE,
     area: 'ads_recreate',
@@ -126,7 +147,7 @@ export function reportAdsRecreateModalShown(templateId: string): void {
     ...(validTemplateId ? { template_id: validTemplateId } : {}),
   }, {
     viewKey: `ads_recreate:${validTemplateId ?? 'default'}`,
-    ...ADS_V2_CTX,
+    ...adsV2Context(options),
   });
 }
 
@@ -135,6 +156,7 @@ export function reportAdsWorkbenchSurfaceShown(
   element: 'modal' | 'detail',
   filterValue?: string,
   sceneId?: string,
+  options: { modality?: Click['modality'] | 'all'; workType?: V2WorkType } = {},
 ): void {
   send('surface_view', {
     ...ADS_PAGE,
@@ -143,13 +165,14 @@ export function reportAdsWorkbenchSurfaceShown(
     ...slugField('scene_id', sceneId),
     ...(filterValue === undefined ? {} : optionId(filterValue)),
   });
+  const inferredModality = options.modality ?? (filterValue === 'video' || filterValue === 'image' ? filterValue : undefined);
   trackV2ElementViewed({
     page: 'studio',
     area: 'modal',
     element: element === 'detail' ? 'detail' : 'open',
   }, {
     viewKey: `ads_workbench:${element}:${sanitizeSnakeEnum(filterValue) ?? sanitizeSnakeEnum(sceneId) ?? 'default'}`,
-    ...ADS_V2_CTX,
+    ...adsV2Context({ modality: inferredModality, workType: options.workType }),
   });
 }
 
@@ -161,6 +184,7 @@ export type AdsClickFields = {
   position?: number;
   chapterIndex?: number;
   modality?: Click['modality'];
+  workType?: V2WorkType;
   templateAction?: Click['template_action'];
   promptEdited?: boolean;
 };
@@ -179,6 +203,7 @@ export function reportAdsClick(
     position,
     chapterIndex,
     modality,
+    workType,
     templateAction,
     promptEdited,
   } = fields;
@@ -215,7 +240,7 @@ export function reportAdsClick(
     ...(validTemplateId ? { template_id: validTemplateId } : {}),
     ...(optionValue ? { option_value: optionValue } : {}),
     ...(v2Position !== undefined ? { position: v2Position } : {}),
-  }, ADS_V2_CTX);
+  }, adsV2Context({ modality, workType }));
 }
 
 /** Observed reference upload outcome in Ads Studio recreate modal or 3-step workbench. */

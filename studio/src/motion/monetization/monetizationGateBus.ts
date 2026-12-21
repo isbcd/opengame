@@ -14,6 +14,7 @@ import {
   type MonetizationGateReason,
 } from '../../../../shared/monetization-gate';
 import type { EntitlementHookId } from '../../../../tracking/events.ts';
+import type { V2WorkType } from '../../../../tracking/v2/enums.ts';
 import type { Fields } from '../reporting';
 import * as trackingV2 from '../trackingV2';
 import { notifyProvidersChanged } from '../useProviderDirectory';
@@ -24,6 +25,7 @@ export interface MonetizationGateRequest {
   kind: MonetizationGateKind;
   pageName?: NonNullable<Fields<'surface_view'>['page_name']>;
   studioId?: string;
+  workType?: V2WorkType;
   modality?: 'image' | 'video' | 'audio' | 'all';
   /** Optional attribution carried from the triggering card/touchpoint so entry_id and hook_id stay unbroken. */
   entryId?: string;
@@ -44,7 +46,7 @@ export interface MonetizationGateRequest {
 
 export type MonetizationGateContext = Pick<
   MonetizationGateRequest,
-  'pageName' | 'studioId' | 'modality' | 'entryId' | 'hookId' | 'activeCount' | 'limitCount' | 'onRecovered'
+  'pageName' | 'studioId' | 'workType' | 'modality' | 'entryId' | 'hookId' | 'activeCount' | 'limitCount' | 'onRecovered'
 > & {
   /** Route provider ID (e.g. `account`, `opendesign`, `fal`). Non-OpenDesign BYOK providers never open an OpenDesign paywall. */
   provider?: string | null;
@@ -155,6 +157,7 @@ export function detectMonetizationGateFromError(
     pageName: context.pageName ?? 'creative_studio',
     studioId: context.studioId ?? resolveDefaultGateStudioId(),
     ...(classified.kind === 'plan' ? { hookId: defaultGateHookId('plan') } : {}),
+    ...(context.workType !== undefined ? { workType: context.workType } : {}),
     ...(context.modality !== undefined ? { modality: context.modality } : {}),
     ...(context.entryId !== undefined ? { entryId: context.entryId } : {}),
     ...(context.hookId !== undefined ? { hookId: context.hookId } : {}),
