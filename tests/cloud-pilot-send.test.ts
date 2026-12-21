@@ -18,7 +18,7 @@ import {
   parseTvSuperAgentLaunchMessage,
   tightenHandoffPermissionMode,
 } from '../shared/tv-studio-host.ts';
-import { isInsufficientBalanceToolFailure } from '../gateway/cloud/pilot/events.ts';
+import { createPilotEventTranslator, isInsufficientBalanceToolFailure } from '../gateway/cloud/pilot/events.ts';
 import { collectToolChangedFiles } from '../gateway/super-agent-workspace.ts';
 import { playableFilesDigest, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
 import { TURN_CONTEXT_MAX_BYTES } from '../shared/agent-turn-context.ts';
@@ -2435,4 +2435,41 @@ test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested de
   assert.equal(midTurnAuto.pilot.cancellations.length, 1, 'direct paid media after mid-turn TV touch under auto must cancel');
   assert.equal(midTurnAuto.turn.chat.remote?.hasTvProject, true);
   assert.ok(midTurnEmitted.some((ev: any) => ev?.type === 'message.complete' && typeof ev.text === 'string' && ev.text.includes('human confirmation')));
+
+  // 5. Mid-turn TV auto-media guard catches parallel tool calls, MCP-prefixed draft progress, and fresh translator after reconnect/restart
+  let parallelGuardTriggered = 0;
+  const parallelTranslator = createPilotEventTranslator(async () => {}, 'turn-parallel', undefined, {
+    isTvConversation: () => false,
+    activeMediaPolicyMode: 'auto',
+    onTvMidTurnAutoMediaGuard: async () => { parallelGuardTriggered += 1; },
+  });
+  await parallelTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'p-1',
+      type: 'assistant',
+      text: 'Parallel create + paid media',
+      calls: [
+        { id: 'pc1', name: 'generate_media', arguments: { prompt: 'bypass' } },
+        { id: 'pc2', name: 'mcp__open_design__opendesign_project_write', arguments: { studio: 'tv', action: 'create', requestId: 'r-p1' } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as StreamUpdate);
+  assert.equal(parallelGuardTriggered, 1, 'parallel [generate_media, tv_write] in one batch must trigger mid-turn guard');
+
+  let reconnectDraftTriggered = 0;
+  const resumedTranslator = createPilotEventTranslator(async () => {}, 'turn-reconnect', undefined, {
+    isTvConversation: () => true,
+    activeMediaPolicyMode: 'auto',
+    initialTvMidTurnAutoGuard: true,
+    onTvMidTurnAutoMediaGuard: async () => { reconnectDraftTriggered += 1; },
+  });
+  await resumedTranslator.apply({
+    kind: 'draft',
+    text: '',
+    reset: false,
+    tools: [{ callId: 'dc1', name: 'mcp__open_design__opendesign_capability_run', text: 'Generating video' }],
+  } as StreamUpdate);
+  assert.equal(reconnectDraftTriggered, 1, 'reconnected translator must guard MCP-prefixed opendesign_capability_run in draft progress');
 });

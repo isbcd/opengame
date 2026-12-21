@@ -241,6 +241,7 @@ export async function createCanvas(
   project: string,
   template?: WorkflowTemplate,
   extracted?: ExtractedBundle,
+  options?: { aspectRatio?: '9:16' | '16:9' | '1:1'; kind?: string },
 ) {
   if (extracted && extracted.canvases.length > 0) {
     const persistedAssets: Array<{ assetId: string; kind: string }> = [];
@@ -298,7 +299,11 @@ export async function createCanvas(
         edges: template.edges,
         templateId: template.id,
       }
-    : { name: 'Canvas 1' };
+    : {
+        name: 'Canvas 1',
+        ...(options?.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
+        ...(options?.kind ? { projectKind: options.kind } : {}),
+      };
   const { rows } = await client.query(
     `INSERT INTO tv_canvases(workspace_id, project_id, canvas_id, graph, node_positions)
      VALUES ($1, $2, $3, $4, $5) RETURNING ${canvasFields}`,

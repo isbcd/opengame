@@ -85,11 +85,19 @@ async function resolveFailedAdaptDiagnosticsBatch(
 
   const targetSet = new Set(uncached);
   try {
-    // Single bounded scan per request instead of N+1 queries per failed job row.
+    // Single bounded scan per request ordered by most recent adapt run so recent failures are never truncated.
     const { rows } = await db.query<{ source_text: string | null }>(
-      `SELECT source_text FROM tv_adapt_sources
-       WHERE workspace_id = $1 AND source_text IS NOT NULL
-         AND EXISTS (SELECT 1 FROM unnest($2::text[]) AS jid WHERE strpos(source_text, jid) > 0)
+      `SELECT s.source_text
+       FROM tv_adapt_sources s
+       LEFT JOIN (
+         SELECT workspace_id, source_id, MAX(created_at) AS latest_at
+         FROM tv_adapt_runs
+         WHERE workspace_id = $1
+         GROUP BY workspace_id, source_id
+       ) r ON r.workspace_id = s.workspace_id AND r.source_id = s.source_id
+       WHERE s.workspace_id = $1 AND s.source_text IS NOT NULL
+         AND EXISTS (SELECT 1 FROM unnest($2::text[]) AS jid WHERE strpos(s.source_text, jid) > 0)
+       ORDER BY r.latest_at DESC NULLS LAST, s.source_id DESC
        LIMIT $3`,
       [workspaceId, uncached, MAX_ADAPT_DIAGNOSTIC_DOCS],
     );

@@ -101,6 +101,14 @@ export function requestSuperAgentHandoff(
       });
     }, timeoutMs);
     window.addEventListener('message', onMessage);
-    window.parent.postMessage(buildSuperAgentMessage({ ...payload, handoffId }), window.location.origin);
+    try {
+      window.parent.postMessage(buildSuperAgentMessage({ ...payload, handoffId }), window.location.origin);
+    } catch (error) {
+      finish({
+        handedOff: false,
+        ok: false,
+        error: error instanceof Error && error.message ? error.message : 'Failed to post Super Agent handoff message.',
+      });
+    }
   });
 }

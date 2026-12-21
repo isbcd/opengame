@@ -7,8 +7,19 @@ import { createCanvas, createProject, projectFields, templates } from './templat
 
 const internalProjectId = 'adapt-studio';
 const aspectRatio = z.enum(['9:16', '16:9', '1:1']);
-const title = z.object({ title: name }).transform(input => input.title)
-  .or(z.object({ name }).transform(input => input.name));
+const projectKind = z.enum(['short-drama', 'comic-drama', 'video', 'commercial', 'music-video', 'custom']);
+const projectCreate = z.object({
+  title: name.optional(),
+  name: name.optional(),
+  aspectRatio: aspectRatio.optional(),
+  kind: projectKind.optional(),
+}).refine(input => Boolean(input.title || input.name), {
+  message: 'title or name is required',
+}).transform(input => ({
+  title: (input.title ?? input.name)!,
+  aspectRatio: input.aspectRatio,
+  kind: input.kind,
+}));
 const projectPatch = z.object({
   title: name.optional(),
   name: name.optional(),
@@ -33,11 +44,21 @@ export function projects(db: Pool, fetchTemplates = fetch) {
 
   app.post('/', async c => {
     const { workspaceId, memberId } = c.get('actor');
-    const value = await body(c, title);
+    const value = await body(c, projectCreate);
     return transaction(db, async client => {
-      const project = await createProject(client, workspaceId, memberId, value);
-      const { canvas } = await createCanvas(client, workspaceId, project.id);
-      return c.json({ project, canvas }, 201);
+      const project = await createProject(client, workspaceId, memberId, value.title);
+      const { canvas } = await createCanvas(client, workspaceId, project.id, undefined, undefined, {
+        aspectRatio: value.aspectRatio,
+        kind: value.kind,
+      });
+      return c.json({
+        project: {
+          ...project,
+          ...(value.aspectRatio ? { aspectRatio: value.aspectRatio } : {}),
+          ...(value.kind ? { kind: value.kind } : {}),
+        },
+        canvas,
+      }, 201);
     });
   });
 
@@ -56,6 +77,13 @@ export function projects(db: Pool, fetchTemplates = fetch) {
     const nextTitle = patch.title ?? patch.name;
     const workspaceId = c.get('actor').workspaceId;
     return transaction(db, async client => {
+      if (patch.aspectRatio && patch.canvasId) {
+        const targetCanvas = await client.query(
+          `SELECT 1 FROM tv_canvases WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
+          [workspaceId, projectId, patch.canvasId],
+        );
+        if (!targetCanvas.rowCount) return c.notFound();
+      }
       const { rows } = nextTitle
         ? await client.query(`UPDATE tv_projects SET title = $3
             WHERE workspace_id = $1 AND project_id = $2 RETURNING ${projectFields}`,

@@ -774,14 +774,18 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.equal(generic.code, 'ADAPT_JOB_FAILED');
     assert.doesNotMatch(generic.message, /tv_secret_table|postgres/);
 
-    // 2. pilot/media.ts maps upstream 401 -> 503 MEDIA_UPSTREAM_AUTH_FAILED and drops truncated JSON fragments
+    // 2. pilot/media.ts maps upstream 401 -> 503 MEDIA_UPSTREAM_AUTH_FAILED with static fallback detail (never raw upstream code/message) and drops truncated JSON fragments
     const amrEnv = { AMR_API_INTERNAL_URL: 'https://amr.internal.test', AMR_INTERNAL_TOKEN: 'tok' };
     const media401 = pilotMedia(amrEnv, async () =>
-      new Response(JSON.stringify({ message: 'bad internal token' }), { status: 401, headers: { 'content-type': 'application/json' } }),
+      new Response(JSON.stringify({ code: 'INVALID_INTERNAL_SECRET', message: 'bad internal token xyz' }), { status: 401, headers: { 'content-type': 'application/json' } }),
     );
     await assert.rejects(
       () => media401.estimate(TEST_ACTOR, { model: 'happywan-i2v' }),
-      (err: unknown) => err instanceof Denied && err.status === 503 && err.message === 'MEDIA_UPSTREAM_AUTH_FAILED',
+      (err: unknown) =>
+        err instanceof Denied
+        && err.status === 503
+        && err.message === 'MEDIA_UPSTREAM_AUTH_FAILED'
+        && !String(err.detail ?? '').includes('bad internal token'),
     );
     const truncatedJson = '{"error":{"message":"' + 'x'.repeat(5000);
     const mediaTrunc = pilotMedia(amrEnv, async () =>
@@ -872,8 +876,9 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.equal(cacheWrittenBeforeTx1Commit, false, 'memory cache must not be written before TX1 commits');
     assert.ok(readRecordedJobFailure('ws-1', 'job-tx-split'));
 
-    // 6. GET /generation/jobs uses at most 1 batched tv_adapt_sources query, GET /:id skips adapt scan for normal jobs, and 503 hides raw errors
+    // 6. GET /generation/jobs uses at most 1 batched tv_adapt_sources query ordered by latest run, GET /:id skips adapt scan for normal jobs, and 503 hides raw errors
     let adaptSourceScans = 0;
+    let lastAdaptSourceSql = '';
     const batchDoc = JSON.stringify({
       version: 1,
       analysis: { id: 'an-b', sourceTitle: 'S', sourceKind: 'story', aspectRatio: '9:16' },
@@ -900,6 +905,7 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
         }
         if (sql.includes('FROM tv_adapt_sources')) {
           adaptSourceScans += 1;
+          lastAdaptSourceSql = sql;
           return { rows: [{ source_text: batchDoc }], rowCount: 1 };
         }
         if (sql.includes('LEFT JOIN tv_dag_runs r')) {
@@ -918,6 +924,7 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.equal(listRes.status, 200);
     const listed = (await listRes.json()) as Array<{ id: string; errorCode?: string }>;
     assert.equal(adaptSourceScans, 1, 'GET /jobs must batch adapt lookups into at most 1 query');
+    assert.match(lastAdaptSourceSql, /ORDER BY r\.latest_at DESC NULLS LAST, s\.source_id DESC/);
     assert.equal(listed.find(j => j.id === 'job-adapt-1')?.errorCode, 'RATE_LIMITED');
     assert.equal(listed.find(j => j.id === 'job-adapt-2')?.errorCode, 'ADAPT_JOB_TIMEOUT');
     assert.equal(listed.find(j => j.id === 'job-normal-1')?.errorCode, 'JOB_EXECUTION_FAILED');
@@ -934,5 +941,56 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.equal(fail503.status, 503);
     const body503 = (await fail503.json()) as { message?: string };
     assert.doesNotMatch(body503.message ?? '', /ECONNREFUSED|postgres|secret/);
+
+    // 7. POST /projects preserves aspectRatio & kind in initial canvas graph; PATCH /projects returns 404 atomically on unknown canvasId
+    let insertedCanvasGraph: Record<string, unknown> | null = null;
+    let projectTitleMutated = false;
+    const projectTxClient = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('INSERT INTO tv_projects')) {
+          return { rows: [{ id: 'p-16x9', title: params[3], name: params[3], createdAt: '2026-01-01T00:00:00Z' }], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO tv_canvases')) {
+          insertedCanvasGraph = params[3] as Record<string, unknown>;
+          return { rows: [{ id: 'c-16x9', revision: '1', graph: insertedCanvasGraph, nodePositions: {} }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT 1 FROM tv_canvases WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3')) {
+          return params[2] === 'c-missing' ? { rows: [], rowCount: 0 } : { rows: [{ '?column?': 1 }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_projects SET title')) {
+          projectTitleMutated = true;
+          return { rows: [{ id: params[1], title: params[2], name: params[2], createdAt: '2026-01-01T00:00:00Z' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      release() {},
+    };
+    const projDb = {
+      connect: async () => projectTxClient,
+      query: projectTxClient.query.bind(projectTxClient),
+    } as unknown as Pool;
+    const projApp = withActor(new Hono<CloudEnv>());
+    projApp.route('/projects', projects(projDb));
+
+    const create16x9 = await projApp.request('/projects', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Seedance Widescreen', aspectRatio: '16:9', kind: 'video' }),
+    });
+    assert.equal(create16x9.status, 201);
+    const created16x9 = (await create16x9.json()) as { project: { aspectRatio?: string; kind?: string }; canvas: { graph?: { aspectRatio?: string; projectKind?: string } } };
+    assert.equal(created16x9.project.aspectRatio, '16:9');
+    assert.equal(created16x9.project.kind, 'video');
+    assert.equal((insertedCanvasGraph as { aspectRatio?: string } | null)?.aspectRatio, '16:9');
+    assert.equal((insertedCanvasGraph as { projectKind?: string } | null)?.projectKind, 'video');
+
+    const patchMissingCanvas = await projApp.request('/projects/p-16x9', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'Should Not Commit', aspectRatio: '1:1', canvasId: 'c-missing' }),
+    });
+    assert.equal(patchMissingCanvas.status, 404);
+    assert.equal(projectTitleMutated, false, 'unknown canvasId must abort PATCH atomically before mutating project title');
   });
 });

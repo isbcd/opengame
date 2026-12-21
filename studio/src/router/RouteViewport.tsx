@@ -1,5 +1,5 @@
 import type { ExploreCampaign } from '../motion/campaignAttribution';
-import { Suspense, useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { DeferredHomeTemplateGallery } from './DeferredHomeTemplateGallery';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
 import { useCloudDisklessMode, usePrivateCacheEpoch } from '../utils/cloudRuntime';
@@ -25,6 +25,8 @@ import {
   isAllowedTvHandoffFile,
   readValidTvWorkspaceId,
   TV_HANDOFF_MAX_FILES,
+  TV_HANDOFF_MAX_TOTAL_BYTES,
+  TV_HANDOFF_UPLOAD_TIMEOUT_MS,
 } from '../../../shared/tv-studio-host';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { useAccountSummary } from '../motion/AccountSettings';
@@ -206,6 +208,8 @@ export function RouteViewport({
   } | null>(null);
   const remixSeedSeqRef = useRef(0);
   const tvHandoffInFlightRef = useRef(false);
+  const tvHandoffAbortRef = useRef<AbortController | null>(null);
+  const tvStudioActiveRef = useRef(false);
   const openGameStudioDetail = (gameId?: string, view?: 'templates' | 'news') => {
     const gameStudio = creativeStudios.find(
       (s): s is TechniqueStudio => s.surface === 'techniques' && s.id === 'game',
@@ -242,6 +246,17 @@ export function RouteViewport({
     designStudioEnabled && opendesignCloudEnabled && page.designScene && !templatesPage && !settings,
   );
   const tvStudioActive = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage;
+  tvStudioActiveRef.current = tvStudioActive;
+  useEffect(() => {
+    if (!tvStudioActive && tvHandoffAbortRef.current) {
+      tvHandoffAbortRef.current.abort();
+      tvHandoffAbortRef.current = null;
+    }
+  }, [tvStudioActive]);
+  useEffect(() => () => {
+    tvHandoffAbortRef.current?.abort();
+    tvHandoffAbortRef.current = null;
+  }, []);
   const keepAliveRouteId = activeRoute.id === 'game' || designStudioCloudActive ? 'agent' : activeRoute.id;
   const keepAliveVisited = useKeepAliveVisited(keepAliveRouteId, [
     ...(page.explore ? (['explore'] as const) : []),
@@ -781,6 +796,7 @@ export function RouteViewport({
                 showToast(msg, 'error');
                 return { ok: false, error: msg };
               }
+              let totalBytes = 0;
               for (const file of files) {
                 const verdict = isAllowedTvHandoffFile(file);
                 if (!verdict.ok) {
@@ -794,16 +810,45 @@ export function RouteViewport({
                   showToast(msg, 'error');
                   return { ok: false, error: msg };
                 }
+                totalBytes += file.size;
+              }
+              if (totalBytes > TV_HANDOFF_MAX_TOTAL_BYTES) {
+                const msg = t('Total attachment size exceeds maximum limit (100 MB)');
+                showToast(msg, 'error');
+                return { ok: false, error: msg };
               }
 
+              const uploadController = new AbortController();
+              let timedOut = false;
+              const uploadTimeoutId = window.setTimeout(() => {
+                timedOut = true;
+                uploadController.abort();
+              }, TV_HANDOFF_UPLOAD_TIMEOUT_MS);
+              tvHandoffAbortRef.current = uploadController;
               tvHandoffInFlightRef.current = true;
               try {
                 const uploadedAttachments: SuperAgentResourceAttachment[] = [];
                 if (files.length > 0) {
                   for (const file of files) {
+                    if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
+                      const msg = timedOut
+                        ? t('Upload timed out. Please retry with fewer or smaller files.')
+                        : t('Upload cancelled after leaving TV Studio');
+                      if (timedOut) showToast(msg, 'error');
+                      return { ok: false, error: msg };
+                    }
                     try {
-                      uploadedAttachments.push(await uploadSuperAgentFile(file));
+                      uploadedAttachments.push(
+                        await uploadSuperAgentFile(file, undefined, { signal: uploadController.signal }),
+                      );
                     } catch (error) {
+                      if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
+                        const msg = timedOut
+                          ? t('Upload timed out. Please retry with fewer or smaller files.')
+                          : t('Upload cancelled after leaving TV Studio');
+                        if (timedOut) showToast(msg, 'error');
+                        return { ok: false, error: msg };
+                      }
                       const detail = error instanceof Error && error.message ? error.message : t('Upload failed');
                       const msg = t('Could not upload {name}: {error}', { name: file.name || t('file'), error: detail });
                       showToast(msg, 'error');
@@ -811,6 +856,13 @@ export function RouteViewport({
                       return { ok: false, error: msg };
                     }
                   }
+                }
+                if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
+                  const msg = timedOut
+                    ? t('Upload timed out. Please retry with fewer or smaller files.')
+                    : t('Upload cancelled after leaving TV Studio');
+                  if (timedOut) showToast(msg, 'error');
+                  return { ok: false, error: msg };
                 }
 
                 const title = prompt.slice(0, 48) || t('TV Studio');
@@ -869,6 +921,10 @@ export function RouteViewport({
                 navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: null, templates: false });
                 return { ok: true };
               } finally {
+                window.clearTimeout(uploadTimeoutId);
+                if (tvHandoffAbortRef.current === uploadController) {
+                  tvHandoffAbortRef.current = null;
+                }
                 tvHandoffInFlightRef.current = false;
               }
             }}

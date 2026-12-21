@@ -73,13 +73,25 @@ function resolveCanvasDisplayName(rawName: unknown, rowId: string, order?: numbe
   return typeof order === 'number' ? `Canvas ${order + 1}` : 'Canvas 1';
 }
 
+function inferProjectKindFromDocs(docs: CanvasDocument[]): ProjectKind | undefined {
+  for (const doc of docs) {
+    const raw = (doc as Partial<CanvasDocument> & { projectKind?: unknown }).projectKind;
+    if (typeof raw === 'string' && VALID_PROJECT_KINDS.has(raw as ProjectKind)) {
+      return raw as ProjectKind;
+    }
+  }
+  return undefined;
+}
+
 export function projectDocument(row: ProjectRow, docs: CanvasDocument[] = []): ProjectMetadata {
   const aspectRatio: AspectRatio =
     row.aspectRatio && VALID_ASPECT_RATIOS.has(row.aspectRatio)
       ? row.aspectRatio
       : inferAspectRatioFromDocs(docs) ?? '9:16';
   const kind: ProjectKind =
-    row.kind && VALID_PROJECT_KINDS.has(row.kind) ? row.kind : 'short-drama';
+    row.kind && VALID_PROJECT_KINDS.has(row.kind)
+      ? row.kind
+      : inferProjectKindFromDocs(docs) ?? 'short-drama';
   return {
     rootDir: '',
     totalCostUsd: 0,

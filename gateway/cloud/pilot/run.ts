@@ -550,6 +550,7 @@ export async function followPilotTurn(input: {
   onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
   isTvConversation?: PilotTranslatorContext['isTvConversation'];
   activeMediaPolicyMode?: PilotTranslatorContext['activeMediaPolicyMode'];
+  initialTvMidTurnAutoGuard?: PilotTranslatorContext['initialTvMidTurnAutoGuard'];
   onTvProjectTouched?: PilotTranslatorContext['onTvProjectTouched'];
   onTvBalanceCircuitBreak?: PilotTranslatorContext['onTvBalanceCircuitBreak'];
   onTvMidTurnAutoMediaGuard?: PilotTranslatorContext['onTvMidTurnAutoMediaGuard'];
@@ -580,6 +581,7 @@ export async function followPilotTurn(input: {
         ...(input.outputsFileUrl ? { outputsFileUrl: input.outputsFileUrl } : {}),
         ...(input.isTvConversation ? { isTvConversation: input.isTvConversation } : {}),
         ...(input.activeMediaPolicyMode ? { activeMediaPolicyMode: input.activeMediaPolicyMode } : {}),
+        ...(input.initialTvMidTurnAutoGuard ? { initialTvMidTurnAutoGuard: input.initialTvMidTurnAutoGuard } : {}),
         ...(input.onTvProjectTouched ? { onTvProjectTouched: input.onTvProjectTouched } : {}),
         ...(input.onTvBalanceCircuitBreak ? { onTvBalanceCircuitBreak: input.onTvBalanceCircuitBreak } : {}),
         ...(input.onTvMidTurnAutoMediaGuard ? { onTvMidTurnAutoMediaGuard: input.onTvMidTurnAutoMediaGuard } : {}),
@@ -776,10 +778,18 @@ async function followToEnd(input: {
       ...(deps.outputsFileUrl ? { outputsFileUrl: deps.outputsFileUrl } : {}),
       isTvConversation: () => isTvPilotConversation(chat),
       activeMediaPolicyMode: record.mediaPolicy?.mode,
+      initialTvMidTurnAutoGuard: Boolean(record.tvTouchedMidTurnInAuto),
       onTvProjectTouched: async () => {
-        if (chat.remote?.hasTvProject) return;
-        chat.remote = { ...chat.remote, hasTvProject: true };
-        await deps.persist();
+        let changed = false;
+        if (!chat.remote?.hasTvProject) {
+          chat.remote = { ...chat.remote, hasTvProject: true };
+          changed = true;
+        }
+        if (record.mediaPolicy?.mode === 'auto' && !record.tvTouchedMidTurnInAuto) {
+          record.tvTouchedMidTurnInAuto = true;
+          changed = true;
+        }
+        if (changed) await deps.persist();
       },
       onTvBalanceCircuitBreak: async ({ tool, reason }) => {
         if (tvGuardCircuitBroken) return;

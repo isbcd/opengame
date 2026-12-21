@@ -92,6 +92,11 @@ async function readBoundedErrorBody(response: Response): Promise<string> {
 
 async function parseUpstreamClientError(response: Response): Promise<Denied> {
   const defaults = defaultClientStatusAndCode(response.status);
+  if (response.status === 401) {
+    // Upstream 401 on an internal-token call is a backend auth failure; never expose raw upstream auth text/code.
+    await response.body?.cancel();
+    return new Denied(defaults.status, defaults.code, { detail: defaults.fallbackMessage });
+  }
   const rawText = await readBoundedErrorBody(response);
   let parsed: Record<string, unknown> | null = null;
   if (rawText.trim().startsWith('{')) {
@@ -123,11 +128,9 @@ async function parseUpstreamClientError(response: Response): Promise<Denied> {
     || (!parsed && rawText && !isRawStructuredOrHtml ? rawText : '');
   const normalizedCode = normalizeUpstreamCode(rawCode, defaults.code);
   const code =
-    response.status === 401
+    response.status === 404 && (normalizedCode === 'MODEL_NOT_FOUND' || normalizedCode === 'NOT_FOUND')
       ? defaults.code
-      : response.status === 404 && (normalizedCode === 'MODEL_NOT_FOUND' || normalizedCode === 'NOT_FOUND')
-        ? defaults.code
-        : normalizedCode;
+      : normalizedCode;
   const detail = sanitizeUpstreamText(rawMessage) || defaults.fallbackMessage;
   return new Denied(defaults.status, code, { detail });
 }

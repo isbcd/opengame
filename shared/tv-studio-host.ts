@@ -110,6 +110,8 @@ export function isRemoteWebArtifact(
 
 export const TV_HANDOFF_MAX_FILES = 30;
 export const TV_HANDOFF_MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const TV_HANDOFF_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+export const TV_HANDOFF_UPLOAD_TIMEOUT_MS = 55_000;
 
 const TV_HANDOFF_BLOCKED_EXTENSIONS = new Set([
   'svg', 'svgz', 'xml', 'xhtml', 'htm', 'html', 'mhtml',
@@ -137,7 +139,22 @@ const TV_HANDOFF_BLOCKED_MIMES = new Set([
   'text/javascript',
   'application/javascript',
   'application/x-javascript',
+  'text/ecmascript',
+  'application/ecmascript',
+  'application/x-sh',
+  'application/x-shellscript',
+  'text/x-shellscript',
 ]);
+
+function isBlockedTvHandoffMime(mime: string): boolean {
+  if (!mime) return false;
+  if (TV_HANDOFF_BLOCKED_MIMES.has(mime)) return true;
+  if (mime.endsWith('+xml')) return true;
+  if (mime.includes('svg') || mime.includes('html') || mime.includes('javascript') || mime.includes('ecmascript')) {
+    return true;
+  }
+  return /(?:^|[/-])x-?(?:sh|bash|zsh|shell|shellscript)$/.test(mime);
+}
 
 const TV_HANDOFF_SAFE_EXTENSIONLESS_TEXT_MIMES = new Set([
   'text/plain',
@@ -174,7 +191,7 @@ export function isAllowedTvHandoffFile(file: { name: string; size?: number; type
     if (file.size > TV_HANDOFF_MAX_FILE_BYTES) return { ok: false, reason: 'too_large' };
   }
   const mime = (file.type || '').split(';')[0].trim().toLowerCase();
-  if (mime && (TV_HANDOFF_BLOCKED_MIMES.has(mime) || mime.includes('svg') || mime.includes('html') || mime.includes('xml') || mime.includes('javascript') || mime.includes('shell'))) {
+  if (isBlockedTvHandoffMime(mime)) {
     return { ok: false, reason: 'unsupported_type' };
   }
   const ext = extractHandoffFileExtension(file.name || '');

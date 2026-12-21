@@ -23,6 +23,7 @@ import {
 import { productMediaUrl } from '../web/src/api/transport.ts';
 import {
   buildSeedanceBannerNodeData,
+  isSeedance25FallbackModel,
   resolveSeedanceBannerModel,
 } from '../web/src/components/home/seedanceBannerHelper.ts';
 import {
@@ -129,6 +130,14 @@ describe('T1-03: Home composer file allowlist & RT-B2 SuperAgent handoff contrac
     assert.equal(isSupportedComposerFile({ name: 'clip.mp4', type: 'video/mp4' }), true);
     assert.equal(isSupportedComposerFile({ name: 'bgm.mp3', type: 'audio/mpeg' }), true);
     assert.equal(isSupportedComposerFile({ name: 'episode1.md', type: 'text/markdown' }), true);
+    assert.equal(
+      isSupportedComposerFile({
+        name: 'script.docx',
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      }),
+      true,
+      'standard .docx openxml MIME must be accepted',
+    );
     assert.equal(isSupportedComposerFile({ name: 'stage.glb', type: '' }), true);
 
     const { accepted, rejected } = filterSupportedComposerFiles([
@@ -217,6 +226,24 @@ describe('T1-09: Seedance banner, cloud project metadata, and archive error copy
     });
     assert.equal(fallbackData.aspectRatio, '16:9');
     assert.equal(fallbackData.resolution, '1080p');
+
+    // Hyphenated cloud Seedance 2.5 model IDs (e.g. doubao-seedance-2-5-flash-261115) must be recognized as 2.5 fallback
+    const hyphenatedCatalog = [
+      {
+        id: 'opendesign:doubao-seedance-2-5-flash-261115',
+        name: 'Seedance Flash',
+        displayName: 'Seedance Flash',
+        providerId: 'opendesign-account',
+        providerKind: 'opendesign-account' as const,
+        modality: 'video' as const,
+        categories: ['VIDEO'],
+        description: '',
+        supportedModes: ['text-to-video'],
+      },
+    ];
+    const hyphenMatch = resolveSeedanceBannerModel(hyphenatedCatalog as never);
+    assert.equal(hyphenMatch.tier, 'fallback-seedance');
+    assert.equal(isSeedance25FallbackModel(hyphenMatch), true, 'hyphenated 2-5 cloud model ID must map to 2.5 display version');
   });
 
   it('reads real project aspectRatio and kind instead of unconditionally hardcoding short-drama 9:16', () => {

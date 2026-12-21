@@ -17,6 +17,7 @@ import { useElementViewed } from '../../tracking/useElementViewed';
 import bannerCss from './home-seedance-banner.css?inline';
 import {
   buildSeedanceBannerNodeData,
+  isSeedance25FallbackModel,
   resolveSeedanceBannerModel,
   SEEDANCE_BANNER_CASE_ID,
   SEEDANCE_BANNER_MEDIA,
@@ -52,10 +53,9 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
   const models = useAppStore((s) => s.models);
   const pushToast = useAppStore((s) => s.pushToast);
   const resolvedBannerModel = useMemo(() => resolveSeedanceBannerModel(models), [models]);
-  const displayVersion =
-    resolvedBannerModel.tier === 'fallback-seedance' && /2\.5/i.test(resolvedBannerModel.model?.id ?? '')
-      ? '2.5'
-      : copy.wordmarkVersion;
+  const displayVersion = isSeedance25FallbackModel(resolvedBannerModel)
+    ? '2.5'
+    : copy.wordmarkVersion;
 
   const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
   const [userPaused, setUserPaused] = useState(false);
@@ -133,10 +133,9 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
       }
       const latestModels = useAppStore.getState().models;
       const match = resolveSeedanceBannerModel(latestModels);
-      const resolvedProjectName =
-        match.tier === 'fallback-seedance' && /2\.5/i.test(match.model?.id ?? '')
-          ? copy.projectName.replace(copy.wordmarkVersion, '2.5')
-          : copy.projectName;
+      const resolvedProjectName = isSeedance25FallbackModel(match)
+        ? copy.projectName.replace(copy.wordmarkVersion, '2.5')
+        : copy.projectName;
       const created = await createProject({
         name: resolvedProjectName,
         kind: 'short-drama',

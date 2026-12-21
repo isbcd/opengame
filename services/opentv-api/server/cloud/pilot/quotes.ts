@@ -506,9 +506,9 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?
         }
         const inserted = await client.query(
           `INSERT INTO tv_quote_confirmations
-          (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id)
-          VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
-          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, nodeScope ?? null],
+          (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id,session_sha256)
+          VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
+          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, nodeScope ?? null, sessionHash],
         );
         const confirmed = await client.query(
           `SELECT 1 FROM tv_quote_confirmations WHERE workspace_id=$1

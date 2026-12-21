@@ -1865,8 +1865,11 @@ export function internalSuperAgentRoutes(
         baseline_cost: string;
         reserved_cost: string;
         execution_id: string;
+        auth_user_id?: string | null;
+        session_sha256?: string | null;
       }>(
-        `SELECT quote_id, node_id, input_fingerprint, baseline_cost::text, reserved_cost::text, execution_id
+        `SELECT quote_id, node_id, input_fingerprint, baseline_cost::text, reserved_cost::text, execution_id,
+                auth_user_id, session_sha256
          FROM tv_quote_confirmations
          WHERE workspace_id = $1 AND project_id = $2 AND (quote_id = $3 OR quote_id = $5) AND member_id = $4
            AND revoked_at IS NULL AND expires_at > clock_timestamp()
@@ -1906,6 +1909,35 @@ export function internalSuperAgentRoutes(
       if (quoteRow.input_fingerprint !== expectedFingerprint) {
         return { status: 409 as const, body: { error: 'QUOTE_FINGERPRINT_MISMATCH' } };
       }
+
+      const resolveConfirmedSessionHash = async (): Promise<string> => {
+        if (typeof quoteRow.session_sha256 === 'string' && quoteRow.session_sha256.length > 0) {
+          const direct = await client.query<{ session_sha256: string }>(
+            `SELECT session_sha256 FROM tv_auth_sessions
+             WHERE workspace_id = $1 AND session_sha256 = $2
+               AND revoked_at IS NULL AND expires_at > clock_timestamp()
+             LIMIT 1`,
+            [input.workspaceId, quoteRow.session_sha256],
+          );
+          if (direct.rows[0]?.session_sha256) {
+            return direct.rows[0].session_sha256;
+          }
+        }
+        if (typeof quoteRow.auth_user_id === 'string' && quoteRow.auth_user_id.length > 0) {
+          const fallback = await client.query<{ session_sha256: string }>(
+            `SELECT session_sha256 FROM tv_auth_sessions
+             WHERE workspace_id = $1 AND auth_user_id = $2
+               AND revoked_at IS NULL AND expires_at > clock_timestamp()
+             ORDER BY expires_at DESC
+             LIMIT 1`,
+            [input.workspaceId, quoteRow.auth_user_id],
+          );
+          if (fallback.rows[0]?.session_sha256) {
+            return fallback.rows[0].session_sha256;
+          }
+        }
+        throw new Denied(403, 'SESSION_REVOKED');
+      };
 
       const buildNodeBody = (node: { id: string; type?: string; data?: Record<string, unknown> }) =>
         JSON.stringify({
@@ -1956,6 +1988,7 @@ export function internalSuperAgentRoutes(
         );
         const jobIds: string[] = [];
         if (created.rowCount) {
+          const confirmedSessionHash = await resolveConfirmedSessionHash();
           const reserved = await client.query(
             `UPDATE tv_quote_confirmations SET reserved_cost = reserved_cost + $5
              WHERE workspace_id = $1 AND project_id = $2 AND quote_id = $3 AND member_id = $4
@@ -1995,7 +2028,7 @@ export function internalSuperAgentRoutes(
           jobIds.push(jobId);
           dispatchRef.current = {
             runId,
-            sessionHash: digest(dbQuoteId),
+            sessionHash: confirmedSessionHash,
             steps: [{ nodeId: targetNodeId, parents: [], body: stepBody }],
             enqueueJobs: [{ id: jobId, nodeId: targetNodeId }],
           };
@@ -2046,6 +2079,7 @@ export function internalSuperAgentRoutes(
       if (jobIds.length === 0) {
         const selectedNodes = selectQuotedNodes(graphNodes, fingerprintNodeScope);
         if (selectedNodes.length > 0) {
+          const confirmedSessionHash = await resolveConfirmedSessionHash();
           await client.query(
             `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
              VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
@@ -2088,7 +2122,7 @@ export function internalSuperAgentRoutes(
           }
           dispatchRef.current = {
             runId: quoteRow.execution_id,
-            sessionHash: digest(dbQuoteId),
+            sessionHash: confirmedSessionHash,
             steps,
             enqueueJobs,
           };
@@ -2100,6 +2134,7 @@ export function internalSuperAgentRoutes(
             typeof r.node_id === 'string' && r.node_id.length > 0 && r.has_order === false,
         );
         if (undispatched.length > 0) {
+          const confirmedSessionHash = await resolveConfirmedSessionHash();
           const nodeById = new Map(graphNodes.map(n => [n.id, n]));
           const selectedSet = new Set(undispatched.map(r => r.node_id));
           const parentsByNode = computeTransitiveParents(graphEdges, selectedSet);
@@ -2132,7 +2167,7 @@ export function internalSuperAgentRoutes(
           }
           dispatchRef.current = {
             runId: quoteRow.execution_id,
-            sessionHash: digest(dbQuoteId),
+            sessionHash: confirmedSessionHash,
             steps,
             enqueueJobs,
           };

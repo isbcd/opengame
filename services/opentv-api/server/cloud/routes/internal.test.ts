@@ -17,6 +17,8 @@ import { media as pilotMedia } from '../pilot/media.ts';
 import { pilot as openTvPilotRouter } from '../pilot/index.ts';
 import { storySchema } from './interactive/schema.ts';
 import type { Transport } from '../workers/gen/queue.ts';
+import { dispatch as dispatchVideoOrder } from '../workers/gen/orders.ts';
+import type { Amr } from '../auth/amr.ts';
 
 describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
   it('enforces auth, single-write canvas create, author normalization, quote/retake parity with 0 jobs on failure, honest sculta/adapt, canonical interactive stories, and legacy deprecation', async () => {
@@ -212,9 +214,14 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
               baseline_cost: String(confirmedBaseline),
               reserved_cost: String(reservedCost),
               execution_id: confirmedQuoteFp,
+              auth_user_id: 'auth-u-1',
+              session_sha256: 'a'.repeat(64),
             }],
             rowCount: 1,
           };
+        }
+        if (sql.includes('SELECT session_sha256 FROM tv_auth_sessions')) {
+          return { rows: [{ session_sha256: 'a'.repeat(64) }], rowCount: 1 };
         }
         if (sql.includes('INSERT INTO tv_dag_runs')) {
           return { rows: [], rowCount: 1 };
@@ -1288,9 +1295,14 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
               baseline_cost: String(confirmedBaseline),
               reserved_cost: String(reservedCost),
               execution_id: confirmedFp,
+              auth_user_id: 'auth-u-1',
+              session_sha256: 'b'.repeat(64),
             }],
             rowCount: 1,
           };
+        }
+        if (sql.includes('SELECT session_sha256 FROM tv_auth_sessions')) {
+          return { rows: [{ session_sha256: 'b'.repeat(64) }], rowCount: 1 };
         }
         if (sql.includes('SELECT COALESCE(max(o.order_seq)')) {
           return { rows: [{ seq: String(dispatchedJobs.length) }], rowCount: 1 };
@@ -1691,5 +1703,215 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     });
     assert.equal(replayRes.status, 200);
     assert.equal(templateFetchCount, 0, 'idempotent POST /canvases replay must skip remote template fetches');
+
+    // 9. Round-2 hardening: POST /produce uses real confirming session_sha256 so workers/gen/orders.dispatch claims the job,
+    //    and fails closed with 403 SESSION_REVOKED when no live tv_auth_sessions row exists.
+    const realSessionHash = 'c'.repeat(64);
+    let sessionRevoked = false;
+    const savedPlans = new Map<string, { sessionHash: string; steps: Array<{ nodeId: string; parents: string[]; body: string }> }>();
+    const enqueuedJobIds: string[] = [];
+    const stagedOrders = new Map<string, {
+      workspace_id: string;
+      job_id: string;
+      run_id: string;
+      project_id: string;
+      canvas_id: string;
+      node_id: string;
+      order_seq: string;
+      idempotency_key: string;
+      request_body_sha256: string;
+      status: string;
+      task_id: string | null;
+      memberId: string;
+      role: string;
+      wait: number;
+    }>();
+    const jobStatuses = new Map<string, string>();
+    const workerGraph: TvCanvasGraphDocument = {
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'shot-1', type: 'video', data: { label: 'Shot 1', prompt: 'Hero walks in rain', durationSec: 5, model: 'happywan-i2v', estimatedCredits: 50 } },
+      ],
+      edges: [],
+    };
+    const workerGraphText = JSON.stringify(workerGraph);
+    const workerFp = pilotQuoteFingerprint('p-w1', { canvasId: 'c-w1', expectedRevision: '1', batchId: 'b-w1' }, workerGraphText);
+    const workerQuoteId = createHash('sha256').update('worker-quote').digest('hex');
+    const workerClient = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('FROM tv_canvases')) {
+          return { rows: [{ graph: workerGraph, graph_text: workerGraphText, revision: '1' }], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_quote_confirmations') && sql.includes('FOR UPDATE')) {
+          return {
+            rows: [{
+              quote_id: workerQuoteId,
+              node_id: null,
+              input_fingerprint: workerFp,
+              baseline_cost: '50',
+              reserved_cost: '0',
+              execution_id: workerFp,
+              auth_user_id: 'auth-worker-1',
+              session_sha256: realSessionHash,
+            }],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes('SELECT session_sha256 FROM tv_auth_sessions')) {
+          if (sessionRevoked) return { rows: [], rowCount: 0 };
+          return { rows: [{ session_sha256: realSessionHash }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT auth_user_id,app_user_id FROM tv_auth_sessions')) {
+          if (sessionRevoked || params[0] !== realSessionHash) return { rows: [], rowCount: 0 };
+          return { rows: [{ auth_user_id: 'auth-worker-1', app_user_id: 'app-worker-1' }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT COALESCE(max(o.order_seq)')) {
+          return { rows: [{ seq: '0' }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT j.job_id')) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes('INSERT INTO tv_dag_runs')) {
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO tv_jobs')) {
+          const jid = String(params[1]);
+          jobStatuses.set(jid, 'queued');
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO tv_video_orders')) {
+          const jid = String(params[1]);
+          stagedOrders.set(jid, {
+            workspace_id: String(params[0]),
+            job_id: jid,
+            run_id: String(params[9]),
+            project_id: String(params[2]),
+            canvas_id: String(params[3]),
+            node_id: String(params[4]),
+            order_seq: String(params[5]),
+            idempotency_key: String(params[6]),
+            request_body_sha256: String(params[7]),
+            status: 'queued',
+            task_id: null,
+            memberId: 'm-worker-1',
+            role: 'editor',
+            wait: 0,
+          });
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) {
+          const ord = stagedOrders.get(String(params[1]));
+          return ord ? { rows: [ord], rowCount: 1 } : { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("AND status='succeeded'")) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("UPDATE tv_jobs SET status='submitting'")) {
+          if (sessionRevoked || params[2] !== realSessionHash) return { rows: [], rowCount: 0 };
+          jobStatuses.set(String(params[1]), 'submitting');
+          return { rows: [{ job_id: String(params[1]) }], rowCount: 1 };
+        }
+        if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) {
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_video_orders SET') || sql.includes('UPDATE tv_jobs SET')) {
+          return { rows: [], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      release() {},
+    };
+    const workerPool = {
+      connect: async () => workerClient,
+      query: workerClient.query.bind(workerClient),
+    } as unknown as Pool;
+    const workerBus = {
+      async save(ws: string, runId: string, plan: { sessionHash: string; steps: Array<{ nodeId: string; parents: string[]; body: string }> }) {
+        savedPlans.set(`${ws}:${runId}`, plan);
+      },
+      async load(ws: string, runId: string) {
+        return savedPlans.get(`${ws}:${runId}`) ?? null;
+      },
+      async enqueue(_ws: string, jobId: string) {
+        enqueuedJobIds.push(jobId);
+      },
+      async reserve() { return true; },
+      async release() {},
+      client: { async publish() {} },
+    } as unknown as Transport;
+    const workerApp = internalSuperAgentRoutes(workerPool, token, {
+      bus: workerBus,
+    });
+
+    const produceOkRes = await workerApp.request('/projects/p-w1/produce', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-worker-1',
+        workspaceId: 'ws-w1',
+        memberId: 'm-worker-1',
+        role: 'editor',
+        projectId: 'p-w1',
+        canvasId: 'c-w1',
+        expectedRevision: '1',
+        batchId: 'b-w1',
+        quoteId: workerQuoteId,
+      }),
+    });
+    assert.equal(produceOkRes.status, 202);
+    const producedBody = (await produceOkRes.json()) as { executedRunId: string; jobIds: string[] };
+    assert.equal(producedBody.jobIds.length, 1);
+    const plan = savedPlans.get(`ws-w1:${producedBody.executedRunId}`);
+    assert.equal(plan?.sessionHash, realSessionHash, 'dispatch plan must carry confirming user real session_sha256, never digest(quoteId)');
+
+    let amrSubmitted = 0;
+    const amrStub = {
+      async membership(authUserId: string, wsId: string) {
+        assert.equal(authUserId, 'auth-worker-1');
+        return { workspaceId: wsId, memberId: 'm-worker-1', appUserId: 'app-worker-1', role: 'editor', writable: true };
+      },
+      async submit() {
+        amrSubmitted += 1;
+        return new Response(JSON.stringify({ id: 'task-1', status: 'running' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+      async status() {
+        return new Response('{}', { status: 200 });
+      },
+      async cancel() {
+        return new Response('{}', { status: 200 });
+      },
+    } as unknown as Amr;
+    await dispatchVideoOrder(
+      workerPool,
+      amrStub,
+      { bus: workerBus, publish: async () => {} } as unknown as Parameters<typeof dispatchVideoOrder>[2],
+      { workspaceId: 'ws-w1', jobId: producedBody.jobIds[0] },
+    );
+    assert.equal(jobStatuses.get(producedBody.jobIds[0]), 'submitting', 'worker must claim job with real session_sha256');
+    assert.equal(amrSubmitted, 1, 'worker must submit claimed order to AMR');
+
+    // When session is revoked, POST /produce fails closed with 403 SESSION_REVOKED and stages 0 jobs.
+    sessionRevoked = true;
+    const produceRevokedRes = await workerApp.request('/projects/p-w1/produce', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-worker-revoked',
+        workspaceId: 'ws-w1',
+        memberId: 'm-worker-1',
+        role: 'editor',
+        projectId: 'p-w1',
+        canvasId: 'c-w1',
+        expectedRevision: '1',
+        batchId: 'b-w1',
+        quoteId: workerQuoteId,
+      }),
+    });
+    assert.equal(produceRevokedRes.status, 403);
+    assert.equal(((await produceRevokedRes.json()) as { error?: string }).error, 'SESSION_REVOKED');
   });
 });

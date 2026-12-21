@@ -2,6 +2,7 @@ import type { AssetKind } from '@shared/types';
 
 export const MAX_COMPOSER_FILES = 30;
 export const MAX_UPLOAD_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_COMPOSER_TOTAL_BYTES = 100 * 1024 * 1024;
 
 const COMPOSER_ALLOWED_EXTENSIONS = new Set([
   // Images (SVG intentionally excluded to prevent XSS)
@@ -34,7 +35,22 @@ const COMPOSER_BLOCKED_MIMES = new Set([
   'text/javascript',
   'application/javascript',
   'application/x-javascript',
+  'text/ecmascript',
+  'application/ecmascript',
+  'application/x-sh',
+  'application/x-shellscript',
+  'text/x-shellscript',
 ]);
+
+function isBlockedComposerMime(mime: string): boolean {
+  if (!mime) return false;
+  if (COMPOSER_BLOCKED_MIMES.has(mime)) return true;
+  if (mime.endsWith('+xml')) return true;
+  if (mime.includes('svg') || mime.includes('html') || mime.includes('javascript') || mime.includes('ecmascript')) {
+    return true;
+  }
+  return /(?:^|[/-])x-?(?:sh|bash|zsh|shell|shellscript)$/.test(mime);
+}
 
 const COMPOSER_SAFE_IMAGE_MIMES = new Set([
   'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp',
@@ -62,15 +78,7 @@ function extractFileExtension(name: string): string {
 
 export function isSupportedComposerFile(file: { name: string; type?: string }): boolean {
   const mime = (file.type || '').split(';')[0].trim().toLowerCase();
-  if (
-    mime
-    && (COMPOSER_BLOCKED_MIMES.has(mime)
-      || mime.includes('svg')
-      || mime.includes('html')
-      || mime.includes('xml')
-      || mime.includes('javascript')
-      || mime.includes('shell'))
-  ) {
+  if (isBlockedComposerMime(mime)) {
     return false;
   }
   const ext = extractFileExtension(file.name);

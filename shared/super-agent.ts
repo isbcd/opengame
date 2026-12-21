@@ -998,6 +998,8 @@ export type SuperAgentPilotInput = {
   stopRequested?: boolean;
   /** Persisted reason for a non-replayable gateway stop so restart recovery never replays a blocked turn. */
   stopReason?: 'tv_balance_circuit_break' | 'tv_mid_turn_auto_media_guard';
+  /** Persisted when a neutral 'auto' turn creates/mutates a TV project mid-turn so reconnect/restart keeps the guard armed. */
+  tvTouchedMidTurnInAuto?: boolean;
   /** How many of this input's replies have settled; after a restart the next reply's message is numbered from it. */
   settledReplies?: number;
 };

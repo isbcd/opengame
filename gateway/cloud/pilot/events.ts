@@ -859,6 +859,8 @@ export type PilotTranslatorContext = {
   isTvConversation?: () => boolean;
   /** Immutable paid-media policy mode sent to Pilot for the active turn (`'auto' | 'ask' | 'forbid'`). */
   activeMediaPolicyMode?: 'auto' | 'ask' | 'forbid';
+  /** Restored across reconnect/restart when this `'auto'` turn already touched a TV project mid-turn. */
+  initialTvMidTurnAutoGuard?: boolean;
   /** Called immediately when any `studio="tv"` write tool succeeds so the conversation persists `hasTvProject`. */
   onTvProjectTouched?: () => Promise<void> | void;
   /** Called when a TV conversation attempts paid media or programmatic synthesis after an HTTP 402 balance failure. */
@@ -905,7 +907,12 @@ export function createPilotEventTranslator(
   let discoveredGameId: string | undefined;
   const startedAsTvConversation = Boolean(context.isTvConversation?.());
   let touchedTvProject = false;
-  let touchedTvProjectMidTurnInAuto = false;
+  // A TV conversation can only run under activeMediaPolicyMode === 'auto' if a neutral 'auto' turn touched
+  // TV mid-turn (before or across a reconnect/restart). Arm the guard immediately on resume/reconnect too.
+  let touchedTvProjectMidTurnInAuto = Boolean(
+    context.activeMediaPolicyMode === 'auto'
+    && (context.initialTvMidTurnAutoGuard || startedAsTvConversation),
+  );
   let tvBalanceExhausted = false;
   let tvBalanceCircuitBroken = false;
   let tvMidTurnAutoMediaBroken = false;
@@ -1017,14 +1024,19 @@ export function createPilotEventTranslator(
       const safeTitle = tool.text && isSafeDraftToolTitle(tool.name, tool.text) ? clip(tool.text) : undefined;
       await startTool(tool.callId, tool.name, safeTitle);
       const draftToolLower = normalizePilotToolName(tool.name);
-      if (SHELL_PROGRESS_TOOLS.has(draftToolLower) || draftToolLower === 'generate_media') {
-        await enforcePost402TvGuard(tool.name, callArgs.get(tool.callId));
+      const draftArgs = callArgs.get(tool.callId);
+      if (
+        SHELL_PROGRESS_TOOLS.has(draftToolLower)
+        || draftToolLower === 'generate_media'
+        || draftToolLower === 'opendesign_capability_run'
+      ) {
+        await enforcePost402TvGuard(tool.name, draftArgs);
       }
-      if (draftToolLower === 'generate_media') {
-        await enforceMidTurnTvAutoMediaGuard(tool.name, callArgs.get(tool.callId));
+      if (draftToolLower === 'generate_media' || draftToolLower === 'opendesign_capability_run') {
+        await enforceMidTurnTvAutoMediaGuard(tool.name, draftArgs);
       }
-      if (PILOT_MEDIA_TOOLS.has(tool.name)) {
-        const updates = extractMediaProgressUpdates(tool, gameId, callArgs.get(tool.callId), context.outputsFileUrl);
+      if (PILOT_MEDIA_TOOLS.has(draftToolLower)) {
+        const updates = extractMediaProgressUpdates(tool, gameId, draftArgs, context.outputsFileUrl);
         if (updates.length > 0) {
           await emitMediaProgress(tool.callId, updates);
         }
@@ -1044,6 +1056,17 @@ export function createPilotEventTranslator(
       });
     }
     nextMessage();
+    // Pre-scan parallel tool calls so `[tv_write, generate_media]` or `[generate_media, tv_write]` in the same
+    // assistant batch arms the mid-turn TV auto-media guard before any direct paid media call is evaluated.
+    if (
+      context.activeMediaPolicyMode === 'auto'
+      && !touchedTvProjectMidTurnInAuto
+      && event.calls.some(call => isTvWriteToolCall(call.name, call.arguments))
+    ) {
+      touchedTvProject = true;
+      touchedTvProjectMidTurnInAuto = true;
+      await context.onTvProjectTouched?.();
+    }
     for (const call of event.calls) {
       callArgs.set(call.id, call.arguments);
       await startTool(call.id, call.name, undefined, call.arguments);
@@ -1088,11 +1111,12 @@ export function createPilotEventTranslator(
     const tvScoped = isTvScopedToolCall(event.name, args, output);
     if (ok && isTvWriteToolCall(event.name, args, output)) {
       touchedTvProject = true;
-      if (!startedAsTvConversation && context.activeMediaPolicyMode === 'auto') {
+      if (context.activeMediaPolicyMode === 'auto') {
         touchedTvProjectMidTurnInAuto = true;
       }
       await context.onTvProjectTouched?.();
     }
+    await enforceMidTurnTvAutoMediaGuard(event.name, args);
     if (isTvConversation() || tvScoped) {
       if (isInsufficientBalanceToolFailure(event.name, ok, args, output, event.text)) {
         if (tvScoped && !touchedTvProject) {

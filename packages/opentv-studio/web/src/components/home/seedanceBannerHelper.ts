@@ -94,6 +94,15 @@ export function resolveSeedanceBannerModel(
   };
 }
 
+/**
+ * True when the resolved banner model fell back to a Seedance 2.5 variant
+ * (matching both dotted `2.5` and hyphenated cloud IDs like `doubao-seedance-2-5-flash-261115`).
+ */
+export function isSeedance25FallbackModel(match: SeedanceBannerModelMatch): boolean {
+  if (match.tier !== 'fallback-seedance' || !match.model) return false;
+  return SEEDANCE_2_5_RE.test(modelSearchText(match.model));
+}
+
 export function buildSeedanceBannerNodeData(input: {
   readonly label: string;
   readonly prompt: string;

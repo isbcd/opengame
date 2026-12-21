@@ -1761,6 +1761,7 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     for (const safePrompt of [
       'Make a documentary about youtube.community creators',
       'Brand story for tiktok.company design system',
+      'Compare youtube.com.evil.org domain spoofing',
     ]) {
       const allowed = await dispatcher.dispatch(
         'opendesign_project_write',
@@ -1768,6 +1769,21 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
         { auth, supportsMcpAppsUi: false },
       );
       assert.notEqual(allowed.isError, true, `must NOT false-match lookalike domain: ${safePrompt}`);
+    }
+
+    // Sentence-ending ASCII punctuation after bare social domain must still be blocked
+    for (const punctuated of [
+      'Please adapt youtube.com.',
+      'Check tiktok.com! Then remake it',
+      'Reference bilibili.com?',
+    ]) {
+      const blocked = await dispatcher.dispatch(
+        'opendesign_project_write',
+        { action: 'create', studio: 'tv', requestId: `req-punct-${punctuated.length}`, prompt: punctuated },
+        { auth, supportsMcpAppsUi: false },
+      );
+      assert.equal(blocked.isError, true, `must block punctuated social URL: ${punctuated}`);
+      assert.equal((blocked.structuredContent?.error as Record<string, unknown> | undefined)?.code, 'SOCIAL_VIDEO_URL_UNSUPPORTED');
     }
   });
 
