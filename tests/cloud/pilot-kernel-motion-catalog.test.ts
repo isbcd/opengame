@@ -476,13 +476,35 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
     assert.notEqual(searchByKeyword.isError, true, JSON.stringify(searchByKeyword.structuredContent));
     assert.ok((searchByKeyword.structuredContent as any).scenarios.some((s: any) => s.id === 'deck'));
 
-    // 2. Reject top-level vs params conflict, unknown params keys, and dual aliases
+    const templatesByScenarioId = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'templates', action: 'list', scenarioId: 'deck', limit: 5 },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(templatesByScenarioId.isError, true, JSON.stringify(templatesByScenarioId.structuredContent));
+    const deckItems = (templatesByScenarioId.structuredContent as any).items as Array<{ scenario?: string }>;
+    assert.ok(deckItems.length > 0 && deckItems.every(item => item.scenario === 'deck'));
+
+    const searchByScenarioIdAlias = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'templates', action: 'search', scenarioId: 'slides', limit: 5 },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(searchByScenarioIdAlias.isError, true, JSON.stringify(searchByScenarioIdAlias.structuredContent));
+    const slidesItems = (searchByScenarioIdAlias.structuredContent as any).items as Array<{ scenario?: string }>;
+    assert.ok(slidesItems.length > 0 && slidesItems.every(item => item.scenario === 'deck'));
+
+    // 2. Reject top-level vs params conflict, unknown params keys, dual aliases, and unused action-specific aliases
     for (const badCatalogArgs of [
       { studio: 'design', kind: 'scenarios', action: 'get', id: 'deck', params: { id: 'poster' } },
       { studio: 'design', kind: 'scenarios', action: 'get', id: 'deck', scenarioId: 'poster' },
       { studio: 'design', kind: 'skills', action: 'get', skillId: 'a', templateId: 'b' },
       { studio: 'design', kind: 'scenarios', action: 'search', q: 'deck', search: 'poster' },
       { studio: 'design', kind: 'scenarios', action: 'list', params: { unknownKey: 'bad' } },
+      { studio: 'design', kind: 'templates', action: 'list', templateId: 'some-template' },
+      { studio: 'design', kind: 'templates', action: 'list', scenario: 'poster', scenarioId: 'deck' },
+      { studio: 'design', kind: 'design_systems', action: 'list', scenarioId: 'deck' },
+      { studio: 'design', kind: 'scenarios', action: 'get', id: 'deck', q: 'deck' },
     ]) {
       const res = await dispatcher.dispatch('opendesign_catalog', badCatalogArgs, { auth, supportsMcpAppsUi: false });
       assert.equal(res.isError, true, `Expected error for ${JSON.stringify(badCatalogArgs)}`);

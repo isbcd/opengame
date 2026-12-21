@@ -350,8 +350,20 @@ describe('Cloud Pilot Kernel argument tolerance and conflict guards (OPEND-7937)
     assert.equal(motionCalls.at(-1)?.name, 'restoreVersion');
     assert.equal(motionCalls.at(-1)?.args.presentation, 'background');
 
+    const motionPresentAlias = await invoke('opendesign_present', {
+      target: 'artifact',
+      studio: 'motion',
+      id: 'proj-m1',
+    }, null);
+    assert.notEqual(motionPresentAlias.result.isError, true, JSON.stringify(motionPresentAlias));
+    assert.equal(motionCalls.at(-1)?.name, 'openPreview');
+    assert.equal(motionCalls.at(-1)?.args.action, 'open');
+    assert.equal(motionCalls.at(-1)?.args.projectId, 'proj-m1');
+
     const countBeforeBad = motionCalls.length;
     for (const [toolName, badArgs] of [
+      ['opendesign_present', { target: 'artifact', studio: 'motion', projectId: 'proj-m1', id: 'proj-m2' }],
+      ['opendesign_present', { target: 'workspace_surface', studio: 'motion', surface: 'templates', id: 'proj-m1' }],
       ['opendesign_studio_action', { studio: 'motion', projectId: 'proj-m1', action: 'export', requestId: 'req-a', params: { requestId: 'req-b', subAction: 'request' } }],
       ['opendesign_studio_action', { studio: 'motion', projectId: 'proj-m1', action: 'canvas', requestId: 'req-c', expectedRevision: rev, params: { expectedRevision: 'b'.repeat(64), expectedVersionId: 'v1', compositionPath: 'index.html', ratio: '9:16', fit: 'contain' } }],
       ['opendesign_studio_action', { studio: 'motion', projectId: 'proj-m1', action: 'work_round', projectId2: 'x' }],

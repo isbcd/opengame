@@ -3,7 +3,7 @@ import { isDesignCatalogId } from '../../shared/design-catalog.ts';
 import { designRoutes } from '../../shared/design-project.ts';
 import { resolveAcquireGameKitRequest } from '../../shared/game-runtime-kit.ts';
 import { normalizeGameKernelArgs } from '../../shared/opendesign-kernel-tools.ts';
-import { normalizePilotAssetReadArgs, normalizePilotAssetWriteArgs } from './pilot-kernel-arg-normalization.ts';
+import { normalizeMotionKernelArgs, normalizePilotAssetReadArgs, normalizePilotAssetWriteArgs } from './pilot-kernel-arg-normalization.ts';
 import { validateInput } from '../../shared/phase1-tools.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import {
@@ -119,7 +119,7 @@ export async function handlePilotPresent(
   mapGameError: (error: unknown) => unknown,
 ): Promise<{ result: Args; workId?: string }> {
   const def = pilotTurnToolsByName.get('opendesign_present')!;
-  const input = normalizeGameKernelArgs('opendesign_present', rawArgs) as Args;
+  const input = (rawArgs.studio === 'motion' ? normalizeMotionKernelArgs : normalizeGameKernelArgs)('opendesign_present', rawArgs) as Args;
   validateInput(def.inputSchema, input);
 
   const origin = publicOrigin.replace(/\/+$/, '');

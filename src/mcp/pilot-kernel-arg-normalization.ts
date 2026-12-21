@@ -36,28 +36,43 @@ export function deriveFallbackMotionTitle(requirements: string): string | undefi
   return sanitized.length > 80 ? sanitized.slice(0, 80).trim() : sanitized;
 }
 
-/** Normalize `opendesign_catalog` aliases and nested `params` without hiding conflicts or dual aliases. */
+/** Normalize `opendesign_catalog` aliases and nested `params` action-aware without silently dropping filters. */
 export function normalizeCloudCatalogArgs(rawArgs: unknown): unknown {
   if (!isPlainRecord(rawArgs)) return rawArgs;
   const out: Args = { ...rawArgs };
   extractParamsToTopLevel(out, CATALOG_PARAM_KEYS, { dropEmptyParams: true });
-  if (out.id === undefined) {
-    for (const alias of CATALOG_ID_ALIASES) {
-      const candidate = out[alias];
-      if (typeof candidate === 'string' && candidate.trim()) {
-        out.id = candidate.trim();
-        delete out[alias];
-        break;
+  if (out.action === 'get') {
+    if (out.id === undefined) {
+      for (const alias of CATALOG_ID_ALIASES) {
+        const candidate = out[alias];
+        if (typeof candidate === 'string' && candidate.trim()) {
+          out.id = candidate.trim();
+          delete out[alias];
+          break;
+        }
       }
     }
-  }
-  if (out.query === undefined) {
-    for (const alias of CATALOG_QUERY_ALIASES) {
-      const candidate = out[alias];
-      if (typeof candidate === 'string') {
-        out.query = candidate;
-        delete out[alias];
-        break;
+  } else if (out.action === 'list' || out.action === 'search') {
+    const supportsScenarioFilter =
+      (out.kind === 'templates' || out.kind === 'skills')
+      && (out.studio === undefined || out.studio === 'design');
+    if (supportsScenarioFilter && typeof out.scenarioId === 'string' && out.scenarioId.trim()) {
+      const normalized = out.scenarioId.trim();
+      if (out.scenario === undefined) {
+        out.scenario = normalized;
+        delete out.scenarioId;
+      } else if (out.scenario === normalized) {
+        delete out.scenarioId;
+      }
+    }
+    if (out.query === undefined) {
+      for (const alias of CATALOG_QUERY_ALIASES) {
+        const candidate = out[alias];
+        if (typeof candidate === 'string') {
+          out.query = candidate;
+          delete out[alias];
+          break;
+        }
       }
     }
   }
@@ -77,7 +92,8 @@ export function normalizeMotionKernelArgs(name: string, rawArgs: unknown): unkno
     || name === 'opendesign_file_write'
     || (name === 'opendesign_project_write' && action !== 'create')
     || name === 'opendesign_verify'
-    || name === 'opendesign_studio_action';
+    || name === 'opendesign_studio_action'
+    || (name === 'opendesign_present' && out.target === 'artifact');
   if (
     acceptsProjectIdAlias
     && out.projectId === undefined
