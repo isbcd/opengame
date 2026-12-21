@@ -18,6 +18,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { gameSharePlayCounts } from '../components/webPublishStats';
+import { createDesignCloudClient } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { MotionEditorLink } from '../motion/MotionEditorLink';
@@ -820,7 +821,7 @@ export function buildCinemaCardsByCategory(
   return dedupe([...cinema, ...seedance, ...videoScenes]);
 }
 
-type ShowcaseResource = SuperAgentResourceAttachment & { prompt?: string };
+type ShowcaseResource = SuperAgentResourceAttachment & { prompt?: string; previewVideoUrl?: string };
 
 function motionTemplatePromptCard(tpl: GalleryTemplate): ShowcaseResource {
   return {
@@ -829,6 +830,7 @@ function motionTemplatePromptCard(tpl: GalleryTemplate): ShowcaseResource {
     title: tpl.title,
     subtitle: tpl.brand || tpl.subtitle || tpl.collection || 'Motion',
     previewUrl: tpl.posterUrl,
+    previewVideoUrl: tpl.previewUrl,
     tags: tpl.tags,
     prompt: [tpl.description?.trim(), tpl.styleDescription?.trim()].filter(Boolean).join('\n\n') || tpl.title,
   };
@@ -856,7 +858,85 @@ function ShowcaseActionCue({ label, selected = false }: { label: string; selecte
 
 type FilterOption = { id: string; label: string; count?: number };
 
-function ResourceShowcaseThumb({ item, active = true, children }: { item: SuperAgentResourceAttachment; active?: boolean; children?: ReactNode }) {
+function MotionHoverPreviewVideo({
+  poster,
+  src,
+  active,
+  onPosterError,
+}: {
+  poster?: string;
+  src: string;
+  active: boolean;
+  onPosterError: () => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+    setPlaying(false);
+  }, [src]);
+
+  useEffect(() => {
+    const element = videoRef.current;
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!element || !active || !src || failed || reduced) return;
+    let cancelled = false;
+    element.src = src;
+    void element.play().catch(() => {
+      if (!cancelled) setPlaying(false);
+    });
+    return () => {
+      cancelled = true;
+      element.pause();
+      element.removeAttribute('src');
+      element.load();
+      setPlaying(false);
+    };
+  }, [active, src, failed]);
+
+  return (
+    <>
+      {poster && <img src={poster} alt="" loading="lazy" decoding="async" onError={onPosterError} />}
+      <video
+        ref={videoRef}
+        muted
+        playsInline
+        loop
+        preload="none"
+        aria-hidden="true"
+        onPlaying={() => setPlaying(true)}
+        onError={() => {
+          setFailed(true);
+          setPlaying(false);
+        }}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          opacity: active && playing ? 1 : 0,
+          transition: 'opacity 0.18s ease',
+          pointerEvents: 'none',
+        }}
+      />
+    </>
+  );
+}
+
+function ResourceShowcaseThumb({
+  item,
+  active = true,
+  hovering = false,
+  children,
+}: {
+  item: ShowcaseResource;
+  active?: boolean;
+  hovering?: boolean;
+  children?: ReactNode;
+}) {
   const { t } = useI18n();
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -873,6 +953,20 @@ function ResourceShowcaseThumb({ item, active = true, children }: { item: SuperA
     return (
       <div className="om-sa-showcase-thumb" data-modality="video" aria-hidden="true">
         <VideoFrameThumbnail key={item.previewUrl} src={item.previewUrl} fallbackLabel={t('Preview unavailable')} />
+        {children}
+      </div>
+    );
+  }
+
+  if (item.kind === 'motion-template' && item.previewVideoUrl && (!imgFailed || Boolean(item.previewVideoUrl))) {
+    return (
+      <div className="om-sa-showcase-thumb" aria-hidden="true">
+        <MotionHoverPreviewVideo
+          poster={imgFailed ? undefined : item.previewUrl}
+          src={item.previewVideoUrl}
+          active={active && hovering}
+          onPosterError={() => setImgFailed(true)}
+        />
         {children}
       </div>
     );
@@ -1185,6 +1279,102 @@ const LazyOpenDesignCatalogSurface = lazyWithChunkReload(
   () => import('../opendesign/OpenDesignStudioSurface'),
 );
 
+function DesignEditorLink({
+  opendesignCloudEnabled,
+  onOpenDesignProject,
+}: {
+  opendesignCloudEnabled: boolean;
+  onOpenDesignProject?: (projectId: string) => void;
+}) {
+  const { locale } = useI18n();
+  const chrome = useOptionalWorkspaceChrome();
+  const knownCloudGuest = useIsKnownCloudGuest();
+  const [opening, setOpening] = useState(false);
+  const isZh = locale.toLowerCase().startsWith('zh');
+  const label = isZh ? '打开设计工作室编辑器' : 'Open Design Editor';
+  const isGuest = Boolean(chrome?.guestMode || knownCloudGuest);
+
+  const handleOpen = async () => {
+    if (opening) return;
+    if (isGuest) {
+      trackV2ElementClicked(
+        {
+          page: 'studio',
+          scene: 'design',
+          area: 'studio_bar',
+          element: 'open_in_editor',
+          hook_id: 'header_signin',
+          nav_target: 'account',
+        },
+        { studio: 'design' },
+      );
+      void startDirectAccountSignIn('header_signin', chrome?.openAccountSettings);
+      return;
+    }
+
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'studio_bar',
+        element: 'open_in_editor',
+        nav_target: 'work_detail',
+      },
+      { studio: 'design' },
+    );
+
+    setOpening(true);
+    try {
+      if (opendesignCloudEnabled) {
+        const res = await fetch('/api/design/session', { credentials: 'include', cache: 'no-store' });
+        const payload = res.ok
+          ? (await res.json()) as {
+              authenticated?: boolean;
+              activeWorkspaceId?: string | null;
+              workspaces?: Array<{ workspaceId: string; workspaceMemberId: string }>;
+            }
+          : null;
+        if (!payload?.authenticated) {
+          void startDirectAccountSignIn('header_signin', chrome?.openAccountSettings);
+          return;
+        }
+        const ws =
+          payload.workspaces?.find(item => item.workspaceId === payload.activeWorkspaceId)
+          ?? payload.workspaces?.[0];
+        if (!ws) return;
+        const client = createDesignCloudClient(ws.workspaceId, undefined, ws.workspaceMemberId);
+        const created = await client.createTemplateProject({
+          templateId: 'blank',
+          requestId: crypto.randomUUID(),
+        });
+        onOpenDesignProject?.(created.projectId);
+      } else {
+        const created = await designClient.createProject({ scenario: 'prototype' });
+        onOpenDesignProject?.(created.project.id);
+      }
+    } catch {
+      // Keep studio responsive if blank creation fails transiently.
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  return (
+    <div className="om-sa-motion-landing-actions">
+      <Button
+        variant="plain"
+        type="button"
+        className="om-sa-motion-landing-link max-w-full"
+        disabled={opening}
+        onClick={() => void handleOpen()}
+      >
+        <span className="truncate">{label}</span>
+        <RemixIcon name="arrow-right-line" size={14} />
+      </Button>
+    </div>
+  );
+}
+
 export function ModeResourceShowcase({
   active = true,
   browseGameTemplates = false,
@@ -1300,12 +1490,18 @@ export function ModeResourceShowcase({
   // A request that has been answered must not steer the next visit (e.g. Explore → "View all" a few seconds later).
   useEffect(() => { if (!active || mode.id !== 'game') clearCommunityTabRequest(); }, [active, mode.id]);
   const [activeSkillCategory, setActiveSkillCategory] = useState<SkillCategory | 'all'>('all');
-  const activeMotionSceneId = useMemo<MotionSceneId | null>(() => {
-    const trimmed = composerText.trim();
-    if (!trimmed) return null;
-    return MOTION_SCENES.find(scene => t(scene.prompt).trim() === trimmed)?.id ?? null;
-  }, [composerText, t]);
+  const activeMotionSceneId: MotionSceneId | null = modeOptions?.motionScene ?? null;
+  const handleCloudNavigateDesign = useCallback(({ projectId: nextProjectId }: { projectId: string | null }) => {
+    if (nextProjectId) onOpenInDesignStudio?.(nextProjectId);
+  }, [onOpenInDesignStudio]);
+  const handleCloudAttachResource = useCallback((item: SuperAgentResourceAttachment) => {
+    if (onToggleAttachment(item)) {
+      onApplyTemplate();
+      onFocusComposer?.();
+    }
+  }, [onToggleAttachment, onApplyTemplate, onFocusComposer]);
   const [designQuery, setDesignQuery] = useState('');
+  const [hoveredResourceId, setHoveredResourceId] = useState<string | null>(null);
   const [gameQuery, setGameQuery] = useState('');
   const [committedGameQuery, setCommittedGameQuery] = useState('');
   const [gameSearchComposing, setGameSearchComposing] = useState(false);
@@ -2469,15 +2665,20 @@ export function ModeResourceShowcase({
       <div className="om-sa-mode-composer-group">
         {mode.id === 'design' && (
           <DesignModuleDeck
+            explicitSelection={Boolean(modeOptions?.designSceneExplicit)}
             isHtml={modeOptions?.designFormat !== 'image'}
             activeScenario={modeOptions?.designScenario ?? 'prototype'}
             onSelectImage={() => {
-              onChangeModeOptions?.({ designFormat: 'image' });
+              onChangeModeOptions?.({ designSceneExplicit: true, designFormat: 'image' }, ['designFormat']);
               setActiveFilter('all-image');
             }}
             onSelectScenario={scenario => {
-              onChangeModeOptions?.(designScenarioOptionsPatch(scenario), ['designScenario']);
+              onChangeModeOptions?.({ ...designScenarioOptionsPatch(scenario), designSceneExplicit: true }, ['designScenario']);
               setActiveFilter(scenario);
+            }}
+            onClearSelection={() => {
+              onChangeModeOptions?.({ designSceneExplicit: false, designFormat: 'html', designScenario: 'prototype' }, []);
+              setActiveFilter('all');
             }}
           />
         )}
@@ -2486,13 +2687,38 @@ export function ModeResourceShowcase({
             selectedSceneId={activeMotionSceneId}
             onSelectScene={scene => {
               reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: scene.id });
-              onPickPrompt(t(scene.prompt), { optionsPatch: scene.motionOptions, referenceImage: null });
+              if (activeMotionSceneId === scene.id) {
+                onChangeModeOptions?.({ motionScene: null });
+                setActiveFilter('all');
+                return;
+              }
+              onChangeModeOptions?.({ ...(scene.motionOptions ?? {}), motionScene: scene.id });
+              const sceneFilterMap: Record<MotionSceneId, readonly string[]> = {
+                launch: ['Product launch', 'Launch', 'Product'],
+                explainer: ['Explainer', 'Product demo', 'Tutorial'],
+                logo: ['Logo', 'Brand', 'Intro'],
+                promo: ['Promo', 'Sale', 'Ad', 'Marketing'],
+                typography: ['Typography', 'Kinetic', 'Title'],
+                social: ['Social', 'Short', 'Vertical'],
+              };
+              const needles = sceneFilterMap[scene.id];
+              const matchedFilter = filters.find(f =>
+                f.id.startsWith('purpose:')
+                && needles.some(n => f.label.toLowerCase().includes(n.toLowerCase())),
+              );
+              setActiveFilter(matchedFilter ? matchedFilter.id : 'all');
             }}
           />
         )}
         {composer}
         {mode.id === 'motion' && onOpenMotionEditor && (
           <MotionEditorLink onOpen={onOpenMotionEditor} disabled={motionEditorDisabled} />
+        )}
+        {mode.id === 'design' && onOpenInDesignStudio && (
+          <DesignEditorLink
+            opendesignCloudEnabled={opendesignCloudEnabled}
+            onOpenDesignProject={onOpenInDesignStudio}
+          />
         )}
         {mode.id === 'design' && (
           <div className="om-sa-prompt-starters" data-composer-source role="group" aria-label={t('Quick start prompts')}>
@@ -2544,35 +2770,31 @@ export function ModeResourceShowcase({
         className="om-sa-showcase-panel"
         aria-labelledby={useOpenDesignCloudCatalog ? undefined : templateHeadingId}
       >
-        {useOpenDesignCloudCatalog ? (
-          <Suspense
-            fallback={
-              <div className="om-sa-showcase-grid" aria-busy="true">
-                {[0, 1, 2, 3, 4].map(slot => (
-                  <div key={slot} className="om-sa-showcase-skeleton">
-                    <Skeleton style={{ aspectRatio: '16 / 10' }} />
-                  </div>
-                ))}
-              </div>
-            }
-          >
-            <LazyOpenDesignCatalogSurface
-              scene="prototype"
-              projectId={null}
-              catalogOnly
-              activeScenario={modeOptions?.designScenario ?? 'prototype'}
-              onNavigateDesign={({ projectId: nextProjectId }) => {
-                if (nextProjectId) onOpenInDesignStudio?.(nextProjectId);
-              }}
-              onAttachResource={item => {
-                if (onToggleAttachment(item)) {
-                  onApplyTemplate();
-                  onFocusComposer?.();
-                }
-              }}
-            />
-          </Suspense>
-        ) : (<>
+        {mode.id === 'design' && opendesignCloudEnabled && (
+          <div hidden={!useOpenDesignCloudCatalog}>
+            <Suspense
+              fallback={
+                <div className="om-sa-showcase-grid" aria-busy="true">
+                  {[0, 1, 2, 3, 4].map(slot => (
+                    <div key={slot} className="om-sa-showcase-skeleton">
+                      <Skeleton style={{ aspectRatio: '16 / 10' }} />
+                    </div>
+                  ))}
+                </div>
+              }
+            >
+              <LazyOpenDesignCatalogSurface
+                scene="prototype"
+                projectId={null}
+                catalogOnly
+                activeScenario={modeOptions?.designSceneExplicit ? (modeOptions.designScenario ?? 'prototype') : 'all'}
+                onNavigateDesign={handleCloudNavigateDesign}
+                onAttachResource={handleCloudAttachResource}
+              />
+            </Suspense>
+          </div>
+        )}
+        {!useOpenDesignCloudCatalog && (<>
         <h3 id={templateHeadingId} className={mode.id === 'game' ? 'sr-only' : 'om-sa-showcase-heading'}>{t('Discover templates')}</h3>
         {renderShowcaseTabs(<>
         {mode.id === 'game' && (
@@ -2948,9 +3170,11 @@ export function ModeResourceShowcase({
               const mediaTemplate = showPromptCue && (item.kind === 'motion-template' || item.kind === 'design-template');
               const actionLabel = item.prompt ? t('Use this prompt') : isSelected ? t('Selected') : t('Attach');
               const subtitle = resourceDisplaySubtitle(item, t);
+              const itemKey = resourceKey(item);
+              const isHovered = hoveredResourceId === itemKey;
               return (
                 <Button
-                  key={resourceKey(item)}
+                  key={itemKey}
                   variant="plain"
                   type="button"
                   className="om-sa-showcase-card"
@@ -2958,6 +3182,10 @@ export function ModeResourceShowcase({
                   aria-pressed={item.prompt ? undefined : isSelected}
                   aria-label={mediaTemplate ? `${actionLabel}: ${resourceDisplayTitle(item, t)}` : undefined}
                   data-selected={isSelected || undefined}
+                  onMouseEnter={() => setHoveredResourceId(itemKey)}
+                  onMouseLeave={() => setHoveredResourceId(prev => (prev === itemKey ? null : prev))}
+                  onFocus={() => setHoveredResourceId(itemKey)}
+                  onBlur={() => setHoveredResourceId(prev => (prev === itemKey ? null : prev))}
                   onClick={() => {
                     if (item.prompt) {
                       onPickPrompt(item.prompt, { referenceImage: null });
@@ -2968,7 +3196,7 @@ export function ModeResourceShowcase({
                     }
                   }}
                 >
-                  <ResourceShowcaseThumb item={item} active={active}>
+                  <ResourceShowcaseThumb item={item} active={active} hovering={isHovered}>
                     {mediaTemplate && <ShowcaseActionCue label={actionLabel} selected={isSelected} />}
                   </ResourceShowcaseThumb>
                   {!mediaTemplate && (

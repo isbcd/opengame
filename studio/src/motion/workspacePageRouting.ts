@@ -413,6 +413,8 @@ export function workspacePageHref(
     if (page.designProject) {
       url.pathname = `/design/projects/${encodeURIComponent(page.designProject)}`;
       if (page.designScene !== 'projects') url.searchParams.set('scene', page.designScene);
+    } else if (page.designScene === defaultDesignScene) {
+      url.pathname = '/design';
     } else {
       url.pathname = `/design/${encodeURIComponent(page.designScene)}`;
     }

@@ -3,6 +3,9 @@ import { Button } from 'open-design-ui/button';
 import type { SuperAgentDesignModuleId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { useI18n as useHostI18n } from '../i18n/I18n';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
+import { startDirectAccountSignIn } from '../motion/directSignIn';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import type { DesignSceneTarget } from '../motion/workspacePageRouting';
 import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
 import { useCloudWorkspaceSession } from '../../../packages/opendesign-studio/src/components/cloud/useCloudWorkspaceSession';
@@ -198,14 +201,36 @@ export default function OpenDesignStudioSurface({
       },
       setLeaveGuard: () => {},
       fetch: (input, init) => fetch(input, { credentials: 'include', ...init }),
-      track: () => {},
+      track: (event, properties) => {
+        if (event !== 'element_clicked') return;
+        const area = typeof properties.area === 'string' ? properties.area : 'design_studio';
+        const element = typeof properties.element === 'string' ? properties.element : 'other';
+        const page = properties.page === 'template_detail' ? 'template_detail' : 'studio';
+        const workId = typeof properties.work_id === 'string' ? sanitizeV2EntityId(properties.work_id) : undefined;
+        const optionValue = typeof properties.option_value === 'string' ? sanitizeSnakeEnum(properties.option_value) : undefined;
+        const hookId = typeof properties.hook_id === 'string' ? properties.hook_id : undefined;
+        trackV2ElementClicked(
+          {
+            page,
+            ...(page === 'studio' ? { scene: 'design' } : {}),
+            area,
+            element,
+            ...(workId ? { work_id: workId } : {}),
+            ...(optionValue ? { option_value: optionValue } : {}),
+            ...(hookId ? { hook_id: hookId as Parameters<typeof trackV2ElementClicked>[0]['hook_id'] } : {}),
+          },
+          { studio: 'design' },
+        );
+      },
       setLocale: () => {},
       openSettings: () => {},
       signIn: () => {
         if (onRequestSignIn) onRequestSignIn();
         else {
-          const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}` || '/design/prototype';
-          window.location.assign(`/auth/login?returnTo=${encodeURIComponent(returnTo)}`);
+          const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}` || '/design';
+          void startDirectAccountSignIn('header_signin', () => {
+            window.location.assign(`/auth/login?returnTo=${encodeURIComponent(returnTo)}`);
+          });
         }
       },
       onCompanionEvent: handleCompanionEvent,
@@ -325,9 +350,11 @@ export default function OpenDesignStudioSurface({
           <OpenDesignRouterProvider route={route} onNavigate={handleRouteNavigate}>
             <CloudWorkspace
               context={activeContext}
+              authenticated={authenticated}
               workspaceMemberId={authenticated ? (activeContext.workspaceMemberId ?? undefined) : undefined}
               pilotEnabled={false}
               catalogOnly={catalogOnly}
+              hideWorkspaceControls
               activeScenario={activeScenario}
               externalRevision={externalRevision}
               externalReloadKey={externalReloadKey}

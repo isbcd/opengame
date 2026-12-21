@@ -8058,8 +8058,8 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     expect(footerControls.textContent).not.toContain('Options');
     const examples = container.querySelector('.om-sa-prompt-starters')!;
     expect(examples.querySelectorAll('.om-sa-prompt-starter-thumb')).toHaveLength(3);
-    expect(examples.lastElementChild?.textContent).toBe('Random inspiration');
-    expect(container.querySelector('.om-sa-composer .om-sa-inspire-btn')).toBeNull();
+    expect(examples.querySelector('.om-sa-inspire-btn')).toBeNull();
+    expect(container.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')?.textContent).toBe('Random inspiration');
     expect(container.querySelector('.om-sa-showcase-tabs')?.textContent).toContain('All image scenes');
 
     const draft = getComposerEditor();

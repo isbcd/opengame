@@ -374,6 +374,11 @@
 
 .om-sa-creation-settings .om-picker-search {
   grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--motion-raised);
+  margin-bottom: var(--motion-space-4);
 }
 
 .om-sa-creation-settings .om-sa-mode-menu-head {

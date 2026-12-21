@@ -2449,6 +2449,10 @@ export function SuperAgentWorkspace({
       const existing = await listSuperAgentChats(projectId).catch(() => ({ conversations: [], externalTasks: [] }));
       const linked = existing.conversations[0];
       if (linked) {
+        openedDesignProjectRef.current = null;
+        setActiveTabId(`design:${projectId}`);
+        setViewerWidth(prev => prev ?? 720);
+        setViewerOpen(true);
         onChatIdChange(linked.id, replace);
         return;
       }
@@ -2496,6 +2500,7 @@ export function SuperAgentWorkspace({
         title: resolvedTitle,
       }]);
       markMaterializedInPlace(conversation.id);
+      openedDesignProjectRef.current = null;
       onChatIdChange(conversation.id, replace);
     } catch {
       // Fallback to local split preview when unauthenticated or chat creation is unavailable.

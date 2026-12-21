@@ -1,6 +1,6 @@
 import { Dialog, DialogTitle, Input } from '../../shims/components';
 import {
-  ArrowLeft, Check, Copy, ExternalLink, Monitor, Palette, Smartphone, X,
+  ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Monitor, Palette, Smartphone, X,
 } from '../../shims/lucide-icons';
 import { Button } from 'open-design-ui-tabs';
 import { useEffect, useId, useMemo, useState } from 'react';
@@ -21,6 +21,7 @@ export function CloudTemplateGalleryModal({
   initialTemplateId,
   creating,
   workspaceReadOnly,
+  isGuest = false,
   onAttachTemplate,
   onSelectTemplate,
   onClose,
@@ -30,6 +31,7 @@ export function CloudTemplateGalleryModal({
   initialTemplateId?: string;
   creating?: string;
   workspaceReadOnly?: boolean;
+  isGuest?: boolean;
   onAttachTemplate?: (item: DesignTemplate) => void;
   onSelectTemplate: (templateId: string) => void;
   onClose: () => void;
@@ -41,6 +43,7 @@ export function CloudTemplateGalleryModal({
   const [category, setCategory] = useState('__all__');
   const [selectedId, setSelectedId] = useState<string | null>(initialTemplateId ?? null);
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const writeBlocked = Boolean(workspaceReadOnly && !isGuest);
 
   const categories = useMemo(() => {
     const counts = new Map<string, number>();
@@ -63,51 +66,54 @@ export function CloudTemplateGalleryModal({
     });
   }, [templates, query, category]);
 
-  const selected = useMemo(
-    () => (selectedId ? templates.find(item => item.templateId === selectedId) ?? null : null),
+  const selectedIndex = useMemo(
+    () => (selectedId ? templates.findIndex(item => item.templateId === selectedId) : -1),
     [templates, selectedId],
   );
+  const selected = selectedIndex >= 0 ? templates[selectedIndex] ?? null : null;
   const previewUrl = selected ? hostedPreviewUrl(client.buildTemplatePreviewUrl(selected.templateId)) : undefined;
 
-  return (
-    <Dialog className={styles.modal} ariaLabelledBy={titleId} inertBackground closeOnEscape onClose={onClose}>
-      <div className={styles.modalHeader}>
-        <div className={styles.modalHeaderLeft}>
-          {selected && (
-            <Button size="sm" variant="ghost" icon={<ArrowLeft size={16} />} onClick={() => setSelectedId(null)}>
-              {copy.backToGrid}
-            </Button>
-          )}
-          <DialogTitle id={titleId}>
-            {selected ? selected.title : copy.officialTemplatesTitle}
-          </DialogTitle>
-          {!selected && <span className={styles.countBadge}>{templates.length}</span>}
-          {selected?.category && <span className={styles.pill}>{selected.category}</span>}
-        </div>
-        <div className={styles.modalHeaderRight}>
-          {selected && onAttachTemplate && (
-            <Button size="sm" variant="secondary" disabled={!!creating || workspaceReadOnly}
-              onClick={() => onAttachTemplate(selected)}>
-              {t('pluginCard.use')}
-            </Button>
-          )}
-          {selected && (
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!!creating || workspaceReadOnly}
-              loading={creating === selected.templateId}
-              onClick={() => onSelectTemplate(selected.templateId)}
-            >
-              {t('pluginCard.duplicate')}
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" icon={<X size={16} />} aria-label={t('common.close')} onClick={onClose} />
-        </div>
-      </div>
+  useEffect(() => {
+    if (!selected) return;
+    setViewport(selected.scenario === 'mobile-app' ? 'mobile' : 'desktop');
+  }, [selected?.templateId]);
 
+  useEffect(() => {
+    if (!selected || templates.length < 2) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      if (event.key === 'ArrowLeft') {
+        const next = templates[(selectedIndex - 1 + templates.length) % templates.length];
+        if (next) setSelectedId(next.templateId);
+      } else if (event.key === 'ArrowRight') {
+        const next = templates[(selectedIndex + 1) % templates.length];
+        if (next) setSelectedId(next.templateId);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selected, selectedIndex, templates]);
+
+  return (
+    <Dialog
+      className={selected ? `${styles.modal} ${styles.detailModal}` : styles.modal}
+      ariaLabelledBy={titleId}
+      inertBackground
+      closeOnEscape
+      onClose={onClose}
+    >
       {!selected ? (
         <>
+          <div className={styles.modalHeader}>
+            <div className={styles.modalHeaderLeft}>
+              <DialogTitle id={titleId}>{copy.officialTemplatesTitle}</DialogTitle>
+              <span className={styles.countBadge}>{templates.length}</span>
+            </div>
+            <div className={styles.modalHeaderRight}>
+              <Button size="sm" variant="ghost" icon={<X size={16} />} aria-label={t('common.close')} onClick={onClose} />
+            </div>
+          </div>
+
           <div className={styles.toolbar}>
             <div className={styles.searchRow}>
               <Input
@@ -160,49 +166,136 @@ export function CloudTemplateGalleryModal({
           </div>
         </>
       ) : (
-        <div className={styles.detailBody}>
-          <div className={styles.detailBar}>
-            <div className={styles.detailTabs}>
-              <Button
-                size="xs"
-                variant={viewport === 'desktop' ? 'secondary' : 'ghost'}
-                icon={<Monitor size={14} />}
-                onClick={() => setViewport('desktop')}
-              >
-                {copy.desktopViewport}
-              </Button>
-              <Button
-                size="xs"
-                variant={viewport === 'mobile' ? 'secondary' : 'ghost'}
-                icon={<Smartphone size={14} />}
-                onClick={() => setViewport('mobile')}
-              >
-                {copy.mobileViewport}
-              </Button>
+        <div className={styles.detailSplit}>
+          <div className={styles.detailStageColumn}>
+            <div className={styles.detailBar}>
+              <div className={styles.detailSegmented} role="group" aria-label={copy.desktopViewport}>
+                <Button
+                  size="xs"
+                  variant={viewport === 'desktop' ? 'secondary' : 'ghost'}
+                  icon={<Monitor size={14} />}
+                  onClick={() => setViewport('desktop')}
+                >
+                  {copy.desktopViewport}
+                </Button>
+                <Button
+                  size="xs"
+                  variant={viewport === 'mobile' ? 'secondary' : 'ghost'}
+                  icon={<Smartphone size={14} />}
+                  onClick={() => setViewport('mobile')}
+                >
+                  {copy.mobileViewport}
+                </Button>
+              </div>
+              {previewUrl && (
+                <a
+                  className={styles.previewLink}
+                  href={previewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <ExternalLink size={13} />
+                  <span>{copy.openPreviewTab}</span>
+                </a>
+              )}
             </div>
-            <div className={styles.modalHeaderRight}>
-              <span className={styles.note}>{copy.currentWorkspaceNote}</span>
-              <a
-                className={styles.pill}
-                href={previewUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <ExternalLink size={12} /> {copy.openPreviewTab}
-              </a>
+            <div className={styles.stage}>
+              <iframe
+                key={selected.templateId}
+                className={styles.previewFrame}
+                data-viewport={viewport}
+                sandbox="allow-scripts"
+                title={selected.title}
+                src={previewUrl}
+              />
             </div>
           </div>
-          {selected.description && <div className={styles.note}>{selected.description}</div>}
-          <div className={styles.stage}>
-            <iframe
-              key={selected.templateId}
-              className={styles.previewFrame}
-              data-viewport={viewport}
-              sandbox="allow-scripts"
-              title={selected.title}
-              src={previewUrl}
-            />
-          </div>
+
+          <aside className={styles.detailSidebar}>
+            <div className={styles.detailSidebarNav}>
+              <Button size="xs" variant="ghost" icon={<ArrowLeft size={14} />} onClick={() => setSelectedId(null)}>
+                {copy.backToGrid}
+              </Button>
+              <div className={styles.detailNavControls}>
+                {templates.length > 1 && (
+                  <>
+                    <span className={styles.detailCounter}>{selectedIndex + 1} / {templates.length}</span>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      icon={<ChevronLeft size={14} />}
+                      aria-label={copy.backToGrid}
+                      onClick={() => {
+                        const prev = templates[(selectedIndex - 1 + templates.length) % templates.length];
+                        if (prev) setSelectedId(prev.templateId);
+                      }}
+                    />
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      icon={<ChevronRight size={14} />}
+                      aria-label={t('common.next')}
+                      onClick={() => {
+                        const next = templates[(selectedIndex + 1) % templates.length];
+                        if (next) setSelectedId(next.templateId);
+                      }}
+                    />
+                  </>
+                )}
+                <Button size="xs" variant="ghost" icon={<X size={16} />} aria-label={t('common.close')} onClick={onClose} />
+              </div>
+            </div>
+
+            <div className={styles.detailSidebarBody}>
+              <div className={styles.detailHeadingGroup}>
+                <DialogTitle id={titleId} className={styles.detailTitle}>{selected.title}</DialogTitle>
+                {selected.description && <p className={styles.detailDesc}>{selected.description}</p>}
+                <div className={styles.detailBadges}>
+                  {selected.category && <span className={styles.pill}>{selected.category}</span>}
+                  {selected.scenario && selected.scenario !== selected.category && (
+                    <span className={styles.pill}>{selected.scenario}</span>
+                  )}
+                </div>
+              </div>
+
+              {selected.tags && selected.tags.length > 0 && (
+                <div className={styles.detailMetaCard}>
+                  <span className={styles.detailMetaLabel}>Tags</span>
+                  <div className={styles.detailBadges}>
+                    {selected.tags.slice(0, 8).map(tag => (
+                      <span key={tag} className={styles.pill}>{tag}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <p className={styles.note}>{copy.currentWorkspaceNote}</p>
+            </div>
+
+            <div className={styles.detailSidebarFooter}>
+              <Button
+                size="md"
+                variant="primary"
+                className={styles.detailActionBtn}
+                disabled={!!creating || writeBlocked}
+                loading={creating === selected.templateId}
+                onClick={() => onSelectTemplate(selected.templateId)}
+              >
+                {t('pluginCard.duplicate')}
+              </Button>
+              {onAttachTemplate && (
+                <Button
+                  size="md"
+                  variant="secondary"
+                  className={styles.detailActionBtn}
+                  disabled={!!creating}
+                  onClick={() => onAttachTemplate(selected)}
+                >
+                  {t('pluginCard.use')}
+                </Button>
+              )}
+            </div>
+          </aside>
         </div>
       )}
     </Dialog>
@@ -215,6 +308,7 @@ export function CloudDesignSystemsModal({
   initialSystemId,
   creating,
   workspaceReadOnly,
+  isGuest = false,
   onAttachSystem,
   onCreateWithSystem,
   onClose,
@@ -224,6 +318,7 @@ export function CloudDesignSystemsModal({
   initialSystemId?: string;
   creating?: string;
   workspaceReadOnly?: boolean;
+  isGuest?: boolean;
   onAttachSystem?: (item: DesignSystemSummary) => void;
   onCreateWithSystem: (system: DesignSystemSummary) => void;
   onClose: () => void;
@@ -237,6 +332,7 @@ export function CloudDesignSystemsModal({
   const [activeTab, setActiveTab] = useState<string>('colors.html');
   const [detail, setDetail] = useState<DesignSystemDetail | null>(null);
   const [copied, setCopied] = useState(false);
+  const writeBlocked = Boolean(workspaceReadOnly && !isGuest);
 
   const categories = useMemo(() => {
     const counts = new Map<string, number>();
@@ -309,7 +405,7 @@ export function CloudDesignSystemsModal({
         </div>
         <div className={styles.modalHeaderRight}>
           {selected && onAttachSystem && (
-            <Button size="sm" variant="secondary" disabled={!!creating || workspaceReadOnly}
+            <Button size="sm" variant="secondary" disabled={!!creating}
               onClick={() => onAttachSystem(selected)}>
               {t('pluginCard.use')}
             </Button>
@@ -318,7 +414,7 @@ export function CloudDesignSystemsModal({
             <Button
               size="sm"
               variant="primary"
-              disabled={!!creating || workspaceReadOnly}
+              disabled={!!creating || writeBlocked}
               loading={creating === `ds:${selected.id}`}
               onClick={() => onCreateWithSystem(selected)}
             >

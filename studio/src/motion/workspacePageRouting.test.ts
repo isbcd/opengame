@@ -555,6 +555,8 @@ it('round-trips ?mode=design and ?scene=<module> on /agent, preserves legacy mod
     designScene: 'prototype',
     superAgent: false,
   });
+  expect(workspacePageHref('http://localhost/explore', { designScene: 'prototype' })).toBe('/design');
+  expect(workspacePageHref('http://localhost/explore', { designScene: 'deck' })).toBe('/design/deck');
 });
 
 it.each(['/studios/game', '/agent?mode=game'])('round-trips News with overlays and clears the view when leaving %s', base => {
