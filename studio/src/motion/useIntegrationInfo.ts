@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { isIntegrationInfo, type IntegrationInfo } from '../../../shared/integration';
+import { apiPath, readPublicBase } from '../../../shared/public-base';
+import { isIntegrationInfo, isStreamableHttpTransport, type IntegrationInfo } from '../../../shared/integration';
 import { isKnownCloudGuest, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
@@ -44,7 +45,12 @@ async function fetchIntegration(signal: AbortSignal): Promise<IntegrationInfo> {
       if (!response.ok) continue;
       const value = await response.json() as IntegrationInfo;
       assertCurrent();
-      if (isIntegrationInfo(value)) return value;
+      if (!isIntegrationInfo(value)) continue;
+      const base = readPublicBase();
+      if (base && value.deployment?.type === 'cloud' && isStreamableHttpTransport(value.transport)) {
+        return { ...value, transport: { ...value.transport, url: base.origin + apiPath('/mcp', base) } };
+      }
+      return value;
     } catch {
       assertCurrent();
       requestSignal.throwIfAborted();

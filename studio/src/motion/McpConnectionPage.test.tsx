@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import englishReadme from '../../../README.md?raw';
 import chineseReadme from '../../../README.zh-CN.md?raw';
 import { I18nProvider, languages, translate, type Locale } from '../i18n/I18n';
@@ -329,6 +330,30 @@ describe('hosted OpenGame MCP onboarding', () => {
       ? Response.json(cloud) : new Response('', { status: 404 })));
   });
   afterEach(() => setCachedCloudDisklessMode(null));
+
+  it.each(['', '/studio', '/studio/_api/site'])('uses the public MCP endpoint and OpenDesign heading with prefix "%s"', async prefix => {
+    const publicOrigin = 'https://design.example.test';
+    if (prefix) {
+      document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+        origin: publicOrigin, pagePrefix: '/studio', apiPrefix: prefix, authPrefix: '/studio', assetPrefix: '/assets',
+      }));
+    }
+    resetPublicBaseCache();
+    try {
+      const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+      await mount('en', 'project');
+      const endpoint = prefix ? publicOrigin + prefix + '/mcp' : origin + '/mcp';
+      expect(document.querySelector('#mcp-title')?.textContent).toMatch(/OpenDesign\s*MCP/);
+      expect(document.querySelector('[data-mcp-endpoint]')?.textContent).toContain('Streamable HTTP · ' + endpoint);
+      await act(async () => tab('Claude Code').click());
+      await act(async () => button('Manual setup').click());
+      await act(async () => button('Copy configuration').click());
+      expect(copy).toHaveBeenLastCalledWith(expect.stringContaining(endpoint));
+    } finally {
+      document.head.querySelector('meta[name="od-public-base"]')?.remove();
+      resetPublicBaseCache();
+    }
+  });
 
   it('guides the selected Agent through game and media creation, play link access, and conflict recovery', async () => {
     const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
