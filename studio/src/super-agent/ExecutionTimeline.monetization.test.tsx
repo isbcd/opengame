@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider, type Locale } from '../i18n/I18n';
 import { resetAccountSummaryCacheForTest } from '../motion/AccountSettings';
+import { setHostedSubscriptionAccount } from '../motion/accountOffer';
 import * as gatewayClient from '../motion/gatewayClient';
-import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import { MonetizationGateModal } from '../motion/monetization/MonetizationGateModal';
+import { closeMonetizationGate, getMonetizationGateSnapshot, openBalanceGate } from '../motion/monetization/monetizationGateBus';
 import { classifyBalanceGateAudience } from '../../../shared/plan-audience';
 import * as trackingV2 from '../motion/trackingV2';
 import { V2RouteContext } from '../router/V2RouteContext';
@@ -23,6 +25,7 @@ let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
 afterEach(async () => {
+  vi.useRealTimers();
   if (root) {
     await act(async () => {
       root!.unmount();
@@ -32,8 +35,10 @@ afterEach(async () => {
   container?.remove();
   container = null;
   closeMonetizationGate();
+  setHostedSubscriptionAccount(null);
   setCachedCloudDisklessMode(false);
   resetAccountSummaryCacheForTest();
+  vi.unstubAllGlobals();
   vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.00' });
   vi.restoreAllMocks();
 });
@@ -441,5 +446,133 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
       'cloud_web__balance_gate__super_agent__all__e07_more_plans',
     );
     setHostedSubscriptionAccount(null);
+  });
+
+  it('wires onResumeAfterAccount into pilotFailure guidance=top_up card for Cloud Web auto-resume', async () => {
+    setCachedCloudDisklessMode(true);
+    setHostedSubscriptionAccount({ state: 'signed-in', plan: 'free', balance: '0.02', consoleUrl: 'https://open-design.ai/console' });
+    const mockGateway = vi.mocked(gatewayClient.gatewayRequest);
+    mockGateway.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.02' });
+    const onResumeAfterAccount = vi.fn(async () => {});
+    const chat: SuperAgentChat = {
+      id: 'chat-pilot-resume',
+      title: 'Pilot top-up auto-resume',
+      state: 'failed',
+      error: 'Not enough credits to continue.',
+      pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' },
+      createdAt: 100,
+      updatedAt: 201,
+      artifacts: [],
+      approvals: [],
+      messages: [{ id: 'u1', role: 'user', text: 'Render scene', createdAt: 100 }],
+    };
+
+    await render(
+      <ExecutionTimeline
+        chat={chat}
+        busy={false}
+        sending={false}
+        onContinue={vi.fn()}
+        onOpenArtifactId={vi.fn()}
+        onPreviewAttachment={vi.fn()}
+        onCopyText={vi.fn()}
+        onApprove={vi.fn()}
+        onResumeAfterAccount={onResumeAfterAccount}
+      />,
+    );
+
+    vi.useFakeTimers();
+    const windowListeners = vi.spyOn(window, 'addEventListener');
+    const topUpLink = container!.querySelector<HTMLAnchorElement>('[data-cta="top_up_credits"]')!;
+    expect(topUpLink).not.toBeNull();
+    topUpLink.addEventListener('click', event => event.preventDefault());
+
+    await act(async () => {
+      topUpLink.click();
+    });
+
+    mockGateway.mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '10.02' });
+    const focusEntry = windowListeners.mock.calls.find(([name]) => name === 'focus');
+    expect(focusEntry).toBeDefined();
+    const focusListener = focusEntry![1];
+    await act(async () => {
+      if (typeof focusListener === 'function') focusListener(new Event('focus'));
+      else focusListener.handleEvent(new Event('focus'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(onResumeAfterAccount).toHaveBeenCalledTimes(1);
+    expect(onResumeAfterAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'pilot-quota', kind: 'top_up' }),
+      { key: 'pilot-quota:chat-pilot-resume:201' },
+    );
+    expect(container!.querySelector('[data-recovered="true"]')).not.toBeNull();
+  });
+
+  it.each([
+    { plan: 'plus', expectedTarget: 'pro', expectedTag: 'Pro or above' },
+    { plan: 'pro', expectedTarget: 'max', expectedTag: 'Max' },
+    { plan: 'max', expectedTarget: 'ultra', expectedTag: 'Ultra' },
+    { plan: 'ultra', expectedTarget: undefined, expectedTag: 'Upgrade plan' },
+  ] as const)(
+    'carries next tier into upgrade_tier gate and keeps paid $plan modal off Plus copy',
+    async ({ plan, expectedTarget, expectedTag }) => {
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true })));
+      vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan, balance: '5.00' });
+
+      await render(
+        <>
+          <GateActionCard
+            card={{ id: `tier-${plan}`, kind: 'upgrade_tier', entry: 'agent_tier_upgrade', currentPlan: plan }}
+            handoffKey={`chat-tier:${plan}`}
+          />
+          <MonetizationGateModal />
+        </>,
+      );
+
+      const ctaBtn = container!.querySelector<HTMLButtonElement>('.om-sa-action-card[data-kind="upgrade_tier"] [data-primary]')!;
+      expect(ctaBtn).not.toBeNull();
+      await act(async () => {
+        ctaBtn.click();
+      });
+
+      const snapshot = getMonetizationGateSnapshot();
+      expect(snapshot).toMatchObject({ reason: 'plan_not_included' });
+      expect(snapshot?.requiredPlan).toBe(expectedTarget);
+      expect(snapshot?.recommendedPlan).toBe(expectedTarget);
+
+      const dialog = document.querySelector<HTMLElement>('[data-testid="balance-gate-dialog"]')!;
+      expect(dialog).not.toBeNull();
+      expect(dialog.querySelector('.om-mg-tag')?.textContent).toBe(expectedTag);
+      expect(dialog.textContent).not.toContain('Upgrade to Plus');
+      expect(dialog.textContent).not.toContain('Plus or above');
+      expect(dialog.textContent).not.toContain('Plus and above');
+
+      const modalCta = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      const ctaUrl = new URL(modalCta.href);
+      expect(ctaUrl.searchParams.get('plan')).toBe(expectedTarget ?? null);
+      expect(ctaUrl.searchParams.get('plan_id')).toBe(expectedTarget ?? null);
+    },
+  );
+
+  it('never renders Plus copy on direct plan_not_included gate for paid Team accounts', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true })));
+    vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'team', balance: '5.00' });
+
+    await render(<MonetizationGateModal />);
+    await act(async () => {
+      openBalanceGate({ reason: 'plan_not_included', pageName: 'creative_studio', studioId: 'super_agent' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[data-testid="balance-gate-dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.textContent).not.toContain('Upgrade to Plus');
+    expect(dialog.textContent).not.toContain('Plus or above');
+    expect(dialog.textContent).not.toContain('Required plan');
+    const modalCta = dialog.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+    expect(new URL(modalCta.href).searchParams.get('plan')).toBeNull();
   });
 });

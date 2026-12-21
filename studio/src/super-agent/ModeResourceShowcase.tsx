@@ -57,21 +57,11 @@ import { readRemixSpec, requestRemixPanelOpen } from '../motion/game/gameSkins';
 import { GameSkinStrip } from './GameRemixPanel';
 import { GameMasonry, interleavePortrait } from '../motion/game/GameMasonry';
 import {
-  bundledGames,
-  communityGames,
-  coverUrl,
-  formatPlays,
-  gameApi,
-  genreCovers,
-  genreFigures,
-  genreLabels,
-  isMarketGame,
-  isTopEarningGame,
-} from '../motion/game/gameCatalog';
-import {
-  localizedGameTitle,
-  toGameResourceAttachment,
-} from '../motion/game/gameSuperAgent';
+  communityGames, coverUrl, formatPlays, gameApi, genreCovers, genreFigures,
+  genreLabels, isMarketGame, isTopEarningGame, loadBundledGames,
+} from '../motion/game/gameCatalogRuntime';
+import { starterBundledGames } from '../motion/game/starterBundledGames';
+import { localizedGameTitle, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
 import {
   buildGameSearchCreatePrompt,
   popularGameSearchTopics,
@@ -1254,7 +1244,7 @@ export function ModeResourceShowcase({
   const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
-  const [gameCatalog, setGameCatalog] = useState<GameCard[]>(() => cloud ? communityGames : [...communityGames, ...bundledGames]);
+  const [gameCatalog, setGameCatalog] = useState<GameCard[]>(() => (cloud ? communityGames : [...communityGames, ...starterBundledGames]));
   // External H5 single games stay isolated from Explore's template grid and only feed the dedicated leaderboard column.
   const externalPlayableGames = useExternalPlayableGames(mode.id === 'game');
   const [pickingTrial, setPickingTrial] = useState(false);
@@ -1714,13 +1704,21 @@ export function ModeResourceShowcase({
       }
       void ensure('design-skill');
     } else if (mode.id === 'game' && (!pagedGames || needsGameCatalog)) {
+      const applyBundledFallback = () => {
+        if (cloud) return;
+        void loadBundledGames().then(
+          bundled => { if (!cancelled) setGameCatalog([...communityGames, ...bundled]); },
+          () => { /* fail-open: offline bundled catalog failure keeps communityGames */ },
+        );
+      };
       void gameApi.catalog().then(res => {
-        if (!cancelled && Array.isArray(res?.games)) {
-          setGameCatalog([...communityGames, ...(pagedGames || res.games.length || res.templateSource === 'prism' ? res.games : bundledGames)]);
+        if (cancelled || !Array.isArray(res?.games)) return;
+        if (pagedGames || res.games.length || res.templateSource === 'prism') {
+          setGameCatalog([...communityGames, ...res.games]);
+        } else {
+          applyBundledFallback();
         }
-      }).catch(() => {
-        // Fallback keeps bundled + community games.
-      });
+      }).catch(() => applyBundledFallback());
     } else if (mode.id === 'image' && activeFilter === 'design-template') {
       void ensure('design-template');
     }
@@ -1728,7 +1726,7 @@ export function ModeResourceShowcase({
     return () => {
       cancelled = true;
     };
-  }, [mode.id, modeOptions?.designFormat, activeFilter, needsGameCatalog, designTemplates, designProjects, designSkills, pagedGames, cloudGuest, cacheOwner, designStudioEnabled]);
+  }, [mode.id, modeOptions?.designFormat, activeFilter, needsGameCatalog, designTemplates, designProjects, designSkills, pagedGames, cloud, cloudGuest, cacheOwner, designStudioEnabled]);
 
   // Resolve active curated cards (Image / Cinema / Audio / AI Video).
   const curatedCards = useMemo<CuratedShowcaseCard[] | null>(() => {

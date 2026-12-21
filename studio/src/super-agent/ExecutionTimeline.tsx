@@ -1,8 +1,10 @@
+import { resolveLiveMediaStudioId } from './chatStudioId';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE, isPilotModelAuthFailedMessage } from '../../../shared/pilot-errors';
+import { stripWorkflowSummaryForDisplay } from '../../../shared/workflow-summary';
 import {
   APPROVAL_CONNECTION_MESSAGE,
   describeSuperAgentApproval,
@@ -1262,7 +1264,7 @@ function ProgressNoteStepRow({
   onOpenFilePath?: (filePath: string, label?: string) => void;
 }) {
   const { t } = useI18n();
-  const cleaned = normalizeInternalJargon(stripStreamingChoiceCardFence(message.text).trim(), t);
+  const cleaned = normalizeInternalJargon(stripWorkflowSummaryForDisplay(stripStreamingChoiceCardFence(message.text), true).trim(), t);
   if (!cleaned) return null;
   return (
     <div className="om-sa-progress-note-row">
@@ -1654,7 +1656,7 @@ function WorkLogSection({
           {consumerDigest.blocks.map(block => {
             if (block.kind === 'commentary') {
               const msg = block.message;
-              const commentaryContent = normalizeInternalJargon(stripStreamingChoiceCardFence(msg.text).trim(), t);
+              const commentaryContent = normalizeInternalJargon(stripWorkflowSummaryForDisplay(stripStreamingChoiceCardFence(msg.text), true).trim(), t);
               if (!commentaryContent) return null;
               return (
                 <article
@@ -1945,25 +1947,6 @@ function WorkLogSection({
       )}
     </div>
   );
-}
-
-export function resolveLiveMediaStudioId(
-  chat: Pick<SuperAgentChat, 'projectKind' | 'intent'>,
-): 'game' | 'motion' | 'design' | 'super_agent' {
-  if (chat.projectKind === 'game' || chat.intent === 'game') return 'game';
-  if (chat.projectKind === 'motion' || chat.intent === 'video' || chat.intent === 'audio') return 'motion';
-  if (
-    chat.projectKind === 'design'
-    || chat.intent === 'design'
-    || chat.intent === 'website'
-    || chat.intent === 'slides'
-    || chat.intent === 'poster'
-    || chat.intent === 'brand'
-    || chat.intent === 'image'
-  ) {
-    return 'design';
-  }
-  return 'super_agent';
 }
 
 function LivePlanCard({ plan }: { plan: NonNullable<SuperAgentChat['turnActivity']>['plan'] }) {
@@ -2907,13 +2890,10 @@ export function ExecutionTimeline({
                     const translatedNotice = msg.text === 'Delivery failed: no playable or previewable project card was created this turn. Ask the Agent to create a new project and deliver again.'
                       ? t(msg.text)
                       : msg.text;
-                    const withoutChoiceFence = stripStreamingChoiceCardFence(translatedNotice);
-                    const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(
-                      withoutChoiceFence, [...deliverableArtifacts, ...presentations],
-                    );
-                    const cleanedContent = normalizeInternalJargon(
-                      stripRedundantMotionEditorLinks(withoutDuplicateLinks, primaryArtifacts), t,
-                    );
+                    const withoutChoiceFence = stripWorkflowSummaryForDisplay(stripStreamingChoiceCardFence(translatedNotice), msg.status === 'streaming');
+                    const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(withoutChoiceFence, [...deliverableArtifacts, ...presentations]);
+                    const cleanedContent = normalizeInternalJargon(stripRedundantMotionEditorLinks(withoutDuplicateLinks, primaryArtifacts), t);
+                    if (!cleanedContent.trim() && !msg.choiceCard) return null;
                     return (
                       <article key={msg.id} className="om-sa-message" data-role="assistant">
                         <div className="om-sa-message-body">
@@ -3219,6 +3199,7 @@ export function ExecutionTimeline({
           handoffKey={`pilot-quota:${chat.id}:${chat.updatedAt}`}
           studioId={resolvedChatStudio}
           onTrigger={onTriggerActionCard}
+          onResume={onResumeAfterAccount}
           onOpenSettings={onOpenActionCardSettings}
         />
       )}
@@ -3771,8 +3752,17 @@ export function GateActionCard({
     }
     if (isTierUpgrade) {
       const clickedId = entryId;
+      const tierPlan = card.currentPlan ?? normalizedPlan;
+      const targetTier = isUltraPlanTier(tierPlan)
+        ? undefined
+        : isMaxPlanTier(tierPlan)
+          ? 'ultra' as const
+          : isProPlanTier(tierPlan)
+            ? 'max' as const
+            : 'pro' as const;
       openBalanceGate({
         reason: 'plan_not_included',
+        ...(targetTier ? { requiredPlan: targetTier, recommendedPlan: targetTier } : {}),
         pageName: 'creative_studio',
         studioId: resolvedStudio,
         entryId: clickedId,
