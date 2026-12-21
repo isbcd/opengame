@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS "library_quota_reservations" (
   "request_id" varchar(160) NOT NULL,
   "job_id" uuid,
   "reserved_bytes" bigint NOT NULL,
+  "quota_limit_bytes" bigint,
   "state" varchar(16) DEFAULT 'active' NOT NULL,
   "expires_at" timestamp with time zone NOT NULL,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -36,6 +37,8 @@ CREATE TABLE IF NOT EXISTS "library_quota_reservations" (
   CONSTRAINT "chk_library_quota_reservations_state" CHECK ("state" IN ('active', 'committed', 'released', 'expired')),
   CONSTRAINT "chk_library_quota_reservations_size_nonneg" CHECK ("reserved_bytes" >= 0)
 );
+--> statement-breakpoint
+ALTER TABLE "library_quota_reservations" ADD COLUMN IF NOT EXISTS "quota_limit_bytes" bigint;
 --> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "uq_library_quota_reservations_request" ON "library_quota_reservations" ("workspace_id", "request_id");
 --> statement-breakpoint

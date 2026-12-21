@@ -65,6 +65,7 @@ export const libraryQuotaReservations = pgTable('library_quota_reservations', {
   workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
   requestId: varchar('request_id', { length: 160 }).notNull(),
   reservedBytes: bigint('reserved_bytes', { mode: 'number' }).notNull(),
+  quotaLimitBytes: bigint('quota_limit_bytes', { mode: 'number' }),
   jobId: uuid('job_id'),
   state: varchar('state', { length: 16 }).$type<LibraryQuotaReservationState>().notNull().default('active'),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),

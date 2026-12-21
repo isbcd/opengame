@@ -183,6 +183,33 @@ test('with PostgreSQL, project-media holds survive ticket commit until library_c
   }
 });
 
+test('with PostgreSQL, observe-only library copies tolerate a missing reservation', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  try {
+    assert.equal(await refreshLibraryCopyReservation(handle.db, workspaceId, randomUUID(), MIB, 1_800, undefined), true);
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
+
+test('with PostgreSQL, expired holds are rejected after another hold fills the persisted limit', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  const { db } = handle;
+  try {
+    const oldId = randomUUID();
+    await reserveLibraryCapacity(db, { workspaceId, plan: 'free', requestId: `project-upload:${oldId}`, sizeBytes: 60 * MIB, settings: enforcing });
+    await db.execute(sql`UPDATE library_quota_reservations SET state = 'expired' WHERE request_id = ${`project-upload:${oldId}`}`);
+    await reserveLibraryCapacity(db, { workspaceId, plan: 'free', requestId: `upload:${randomUUID()}`, sizeBytes: 50 * MIB, settings: enforcing });
+    assert.equal(await refreshLibraryCopyReservation(db, workspaceId, oldId, 60 * MIB, 1_800, 100 * MIB), false);
+    const state = await db.execute(sql`SELECT state FROM library_quota_reservations WHERE request_id = ${`project-upload:${oldId}`}`);
+    assert.equal(state.rows[0]?.state, 'released');
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
+
 test('with PostgreSQL, reconcile reads one snapshot while triggers write concurrently', { skip: !connectionString }, async () => {
   const { handle, workspaceId } = await setup();
   const { db } = handle;

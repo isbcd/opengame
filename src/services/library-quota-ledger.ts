@@ -246,15 +246,17 @@ export async function reserveLibraryCapacity(db: Database, input: ReserveLibrary
     });
     const exceeded = quotaDecision(usage, input.sizeBytes, input.settings.hardBlockEnabled);
     if (exceeded) throw libraryQuotaExceededError(exceeded);
+    const quotaLimitBytes = quotaForPlan(input.plan, input.settings, input.workspaceId);
     // expires_at is computed on the database clock so it agrees with the `now()` used by every expiry check.
     const result = await tx.execute(sql`
       INSERT INTO library_quota_reservations
-        (workspace_id, request_id, reserved_bytes, job_id, state, expires_at)
+        (workspace_id, request_id, reserved_bytes, quota_limit_bytes, job_id, state, expires_at)
       VALUES
-        (${input.workspaceId}, ${input.requestId}, ${input.sizeBytes}, ${input.jobId ?? null}, 'active',
+        (${input.workspaceId}, ${input.requestId}, ${input.sizeBytes}, ${quotaLimitBytes}, ${input.jobId ?? null}, 'active',
          now() + make_interval(secs => ${input.settings.reservationTtlSec}::double precision))
       ON CONFLICT (workspace_id, request_id) DO UPDATE SET
         reserved_bytes = EXCLUDED.reserved_bytes,
+        quota_limit_bytes = EXCLUDED.quota_limit_bytes,
         job_id = EXCLUDED.job_id,
         state = 'active',
         expires_at = EXCLUDED.expires_at,
@@ -581,6 +583,7 @@ export async function refreshLibraryCopyReservation(
   quotaLimitBytes?: number,
 ): Promise<boolean> {
   if (typeof db.execute !== 'function') return true;
+  const fallbackQuotaLimitBytes = quotaLimitBytes ?? quotaForPlan('free', DEFAULT_LIBRARY_QUOTA_SETTINGS, workspaceId);
   const result = await db.execute(sql`
     WITH usage AS (
       SELECT coalesce(sum(CASE WHEN state IN ('active', 'trash') THEN size_bytes ELSE 0 END), 0) AS used_bytes
@@ -599,14 +602,18 @@ export async function refreshLibraryCopyReservation(
     WHERE workspace_id = ${workspaceId}
       AND request_id = ${`project-upload:${sourceId}`}
       AND state IN ('active', 'expired')
-      AND (${quotaLimitBytes ?? null}::bigint IS NULL OR
-        (SELECT used_bytes FROM usage) + (SELECT held_bytes FROM held) + ${sizeBytes} <= ${quotaLimitBytes ?? null})
+      AND ((SELECT coalesce(quota_limit_bytes, ${fallbackQuotaLimitBytes}) FROM library_quota_reservations
+            WHERE workspace_id = ${workspaceId} AND request_id = ${`project-upload:${sourceId}`} LIMIT 1) IS NULL OR
+        (SELECT used_bytes FROM usage) + (SELECT held_bytes FROM held) + ${sizeBytes} <=
+        (SELECT coalesce(quota_limit_bytes, ${fallbackQuotaLimitBytes}) FROM library_quota_reservations
+         WHERE workspace_id = ${workspaceId} AND request_id = ${`project-upload:${sourceId}`} LIMIT 1))
     RETURNING id
   `);
   if (Array.isArray(result)) return result.length > 0;
   const updated = (result as { rowCount?: number; rows?: unknown[] }).rowCount !== undefined
     ? (result as { rowCount: number }).rowCount > 0
     : Boolean((result as { rows?: unknown[] }).rows?.length);
+  if (!updated && quotaLimitBytes === undefined) return true;
   if (!updated && quotaLimitBytes !== undefined) {
     await db.execute(sql`
       UPDATE library_quota_reservations SET state = 'released', updated_at = now()
