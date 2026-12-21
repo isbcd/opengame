@@ -219,6 +219,8 @@ export interface DesktopHandoffOptions {
   ttlSec?: number;
   /** Shared single-use OIDC provenance store linking `/auth/callback` to `/auth/desktop/start`. */
   oidcProvenanceStore?: DesktopOidcProvenanceStore;
+  /** Stores the verified AMR session proof on the exchanged browser session so billing can use it. */
+  saveSessionProof?: (tokenHash: string, proof: string) => Promise<void>;
 }
 
 class DesktopHandoffCodeStore {
@@ -535,14 +537,16 @@ export function mountDesktopHandoffRoutes(
       const provenance = await oidcProvenanceStore.consume(sha256Hex(rawDesktopOidcCtx));
       if (
         provenance &&
-        provenance.oneTapVerified === true &&
         timingSafeStringEqual(provenance.userId, userId) &&
         timingSafeStringEqual(provenance.codeChallenge, validated.codeChallenge) &&
         timingSafeStringEqual(provenance.redirectUri, validated.redirectUri)
       ) {
-        oneTapVerified = true;
-        interactiveLogin = true;
+        // Any bound OIDC login may carry a proof for the exchanged session; One Tap stays separately gated.
         sessionProof = provenance.sessionProof ?? null;
+        if (provenance.oneTapVerified === true) {
+          oneTapVerified = true;
+          interactiveLogin = true;
+        }
       }
     }
 
@@ -652,6 +656,10 @@ export function mountDesktopHandoffRoutes(
     if (record.idToken) {
       await deps.cache?.set(oidcIdTokenCacheKey(session.token), record.idToken, DEFAULT_SESSION_TTL_SEC).catch(() => {});
       await deps.cache?.set(oidcEndSessionOnLogoutCacheKey(session.token), '1', DEFAULT_SESSION_TTL_SEC).catch(() => {});
+    }
+    if (record.sessionProof && options.saveSessionProof) {
+      // fail-open: like the id_token above, billing recovers a missing proof through the upgrade handoff.
+      await options.saveSessionProof(session.tokenHash, record.sessionProof).catch(() => {});
     }
 
     let planTier: DesktopHandoffPlanTier = 'unknown';

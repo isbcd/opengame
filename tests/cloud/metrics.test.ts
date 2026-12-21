@@ -523,10 +523,13 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     const fakeQueue: BullMqQueueCollectorTarget = {
       name: QUEUE_NAMES.mediaIngest,
       async getJobCounts() {
-        return { waiting: 3, active: 2, delayed: 1, failed: 4 };
+        return { waiting: 3, active: 2, delayed: 1, failed: 4, prioritized: 2 };
       },
       async getWaiting() {
         return [{ timestamp: nowMs - 15_000 }];
+      },
+      async getPrioritized() {
+        return [{ timestamp: nowMs - 20_000 }];
       },
     };
     const stallingQueue: BullMqQueueCollectorTarget = {
@@ -599,6 +602,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="active"} 2'));
       assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="delayed"} 1'));
       assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="failed"} 4'));
+      assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="prioritized"} 2'));
       assert.ok(metricsText.includes('opengame_bullmq_oldest_waiting_seconds{queue="media-ingest"}'));
       assert.ok(metricsText.includes('opengame_bullmq_jobs_completed_total{queue="media-ingest"} 1'));
       assert.ok(metricsText.includes('opengame_bullmq_jobs_failed_total{queue="media-ingest"} 1'));
@@ -613,6 +617,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
           name: QUEUE_NAMES.mediaGenerate,
           getJobCounts: async () => ({ waiting: 1, active: 0, delayed: 0, failed: 0 }),
           getWaiting: async () => [{ timestamp: 1_000_000 }],
+          getPrioritized: async () => [{ timestamp: 999_000 }],
         },
         {
           name: QUEUE_NAMES.blobGc,
@@ -622,7 +627,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       ], { nowMs: 1_042_000, timeoutMs: 20 });
       assert.equal(
         await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'media-generate' }),
-        42,
+        43,
       );
     } finally {
       await handle.close();

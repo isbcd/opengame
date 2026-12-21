@@ -25,7 +25,7 @@ import { StudioFreeGateCard } from './StudioFreeGateCard';
 import { V2RouteContext } from '../../router/V2RouteContext';
 import { trackMotion } from '../tracking';
 import { clearActiveTemplateAttribution, rememberActiveTemplateAttribution } from '../entitlementAttribution';
-import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../trackingV2';
+import { clearV2ActivePageContext, configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests, syncV2ActivePageContext } from '../trackingV2';
 import { buildBrowserTrackingRuntimeConfig } from '../../../../shared/tracking-runtime-config.ts';
 
 vi.mock('../tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
@@ -46,6 +46,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
 
   beforeEach(() => {
     vi.mocked(trackMotion).mockClear();
+    clearV2ActivePageContext();
     closeMonetizationGate();
     container = document.createElement('div');
     document.body.append(container);
@@ -56,6 +57,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     act(() => root.unmount());
     container.remove();
     closeMonetizationGate();
+    clearV2ActivePageContext();
   });
 
   it('carries 4D od_* OpenGame attribution on checkout links without utm_* params while keeping raw click entry_id', () => {
@@ -70,30 +72,37 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(url.searchParams.has('utm_campaign')).toBe(false);
   });
 
-  it('matches gateway balance-too-low and concurrency errors without hardcoding studioId=game while ignoring 503 outages', () => {
+  it('matches gateway balance-too-low and concurrency errors with active studio attribution while ignoring 503 outages', () => {
     const balance402 = detectMonetizationGateFromError({ status: 402 });
-    expect(balance402).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });
-    expect(balance402?.studioId).toBeUndefined();
+    expect(balance402).toMatchObject({ kind: 'balance', reason: 'insufficient_balance', studioId: 'game' });
 
     const balanceCode = detectMonetizationGateFromError({ code: 'BALANCE_LOW' });
-    expect(balanceCode).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });
-    expect(balanceCode?.studioId).toBeUndefined();
+    expect(balanceCode).toMatchObject({ kind: 'balance', reason: 'insufficient_balance', studioId: 'game' });
 
     const balanceMsg = detectMonetizationGateFromError({ message: 'Your OpenDesign balance is too low for this request. Top up, then try again.' });
-    expect(balanceMsg).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });
-    expect(balanceMsg?.studioId).toBeUndefined();
+    expect(balanceMsg).toMatchObject({ kind: 'balance', reason: 'insufficient_balance', studioId: 'game' });
 
     const quota = detectMonetizationGateFromError({ code: 'quota_exceeded' });
-    expect(quota).toMatchObject({ kind: 'balance', reason: 'quota_exceeded' });
-    expect(quota?.studioId).toBeUndefined();
+    expect(quota).toMatchObject({ kind: 'balance', reason: 'quota_exceeded', studioId: 'game' });
 
     const concurrency = detectMonetizationGateFromError({ code: 'concurrency_limit' });
-    expect(concurrency).toMatchObject({ kind: 'concurrency', reason: 'concurrency_limit' });
-    expect(concurrency?.studioId).toBeUndefined();
+    expect(concurrency).toMatchObject({ kind: 'concurrency', reason: 'concurrency_limit', studioId: 'game' });
 
     const videoConcurrency = detectMonetizationGateFromError({ code: 'video_concurrency_limit_exceeded' });
-    expect(videoConcurrency).toMatchObject({ kind: 'concurrency', reason: 'concurrency_limit' });
-    expect(videoConcurrency?.studioId).toBeUndefined();
+    expect(videoConcurrency).toMatchObject({ kind: 'concurrency', reason: 'concurrency_limit', studioId: 'game' });
+
+    syncV2ActivePageContext({ page: 'studio', studio: 'motion', workType: 'motion' });
+    expect(detectMonetizationGateFromError({ status: 402 })).toMatchObject({
+      kind: 'balance',
+      reason: 'insufficient_balance',
+      studioId: 'motion',
+    });
+    expect(detectMonetizationGateFromError({ status: 402 }, { studioId: 'video' })).toMatchObject({
+      kind: 'balance',
+      reason: 'insufficient_balance',
+      studioId: 'video',
+    });
+    clearV2ActivePageContext();
 
     const exploreConcurrency = detectMonetizationGateFromError(
       { code: 'concurrency_limit_exceeded' },

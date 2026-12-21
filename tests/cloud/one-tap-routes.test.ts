@@ -1,3 +1,4 @@
+import { createPosthogSink, makeBrowserEvent } from './one-tap-tracking-fixtures.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -86,30 +87,6 @@ const TRACKING_TEST_ENV: NodeJS.ProcessEnv = {
   APP_TRACKING_ENV: 'test',
   APP_TRACKING_TEST_RUN_ID: '44444444-4444-4444-8444-444444444444',
 };
-
-/** Captures what the cloud tracking pipeline sends to PostHog. */
-function createPosthogSink() {
-  const events: Array<{ event: string; uuid: string; properties: Record<string, unknown> }> = [];
-  const posthogFetch: typeof fetch = async (_input, init) => {
-    const parsed = JSON.parse(String(init?.body ?? '{}')) as { batch?: typeof events };
-    events.push(...(parsed.batch ?? []));
-    return Response.json({ status: 1 });
-  };
-  return { events, posthogFetch, propertiesById: () => new Map(events.map((item) => [item.uuid, item.properties])) };
-}
-
-function makeBrowserEvent(event: string, properties: Record<string, unknown>, extra: Record<string, unknown> = {}) {
-  return {
-    event,
-    event_id: crypto.randomUUID(),
-    occurred_at: new Date().toISOString(),
-    entrypoint: 'studio',
-    device_timezone: 'UTC',
-    utc_offset_minutes: 0,
-    properties,
-    ...extra,
-  };
-}
 
 const UPGRADE_NOTICE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'";
 
@@ -589,6 +566,17 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(guestZhDest.pathname, '/zh/pricing');
     assert.equal(guestZhDest.searchParams.get('od_entry_id'), 'guest-zh-1');
 
+    for (const localePath of ['/ja/pricing', '/pt-br/pricing']) {
+      const guestLocalePricing = await app.request(
+        `/auth/upgrade-handoff?targetPath=${encodeURIComponent(localePath)}&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&od_entry_id=guest-loc-1`,
+      );
+      assert.equal(guestLocalePricing.status, 302);
+      const guestLocaleDest = new URL(guestLocalePricing.headers.get('location')!);
+      assert.equal(guestLocaleDest.origin, 'https://open-design.ai');
+      assert.equal(guestLocaleDest.pathname, localePath);
+      assert.equal(guestLocaleDest.searchParams.get('od_entry_id'), 'guest-loc-1');
+    }
+
     // 2. Non-session PAT Bearer -> 403
     const pat = await createPat(store, {
       userId: projected.user.id,
@@ -632,6 +620,16 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(okZhPricing.status, 302);
     assert.equal(okZhPricing.headers.get('location'), `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=ht_valid_123`);
     assert.match(String(capturedTicketBodies.at(-1)?.targetPath), /^\/zh\/pricing\?.*utm_medium=header/);
+
+    for (const localePath of ['/ja/pricing', '/pt-br/pricing']) {
+      const okLocalePricing = await app.request(
+        `/auth/upgrade-handoff?targetPath=${encodeURIComponent(localePath)}&od_origin=openmotion&od_entry_source=openmotion_manage_subscription&utm_medium=header`,
+        { headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` } },
+      );
+      assert.equal(okLocalePricing.status, 302);
+      assert.equal(okLocalePricing.headers.get('location'), `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=ht_valid_123`);
+      assert.ok(String(capturedTicketBodies.at(-1)?.targetPath).startsWith(`${localePath}?`));
+    }
 
     // 4. AMR handoff-ticket unavailable -> same-origin 303 to session-bound 503 retryable HTML (never unbound Pricing!)
     ticketMode = 'unavailable';
@@ -901,11 +899,10 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       assert.equal(loginBody.code, 'REAUTH_REQUIRED');
       const loginUrl = new URL(loginBody.loginUrl, PUBLIC_ORIGIN);
       const resume = new URL(loginUrl.searchParams.get('returnTo')!, PUBLIC_ORIGIN);
-      assert.equal(resume.pathname, '/settings/subscription');
-      assert.equal(resume.search, '');
+      assert.deepEqual([resume.pathname, resume.searchParams.get('targetPath'), resume.searchParams.get('expectedExternalWorkspaceId')], ['/auth/upgrade-handoff', '/dashboard', 'ws_selected']);
       const reauthNotice = await app.request(request, { headers: { ...headers, Accept: 'text/html' } });
       assert.equal(reauthNotice.status, 401);
-      assert.match(await reauthNotice.text(), /select the intended workspace and reopen subscription management/);
+      assert.doesNotMatch(await reauthNotice.text(), /select the intended workspace and reopen subscription management/);
       assert.equal(targets.length, expectedTicketCount);
 
       const fallback = createAuthRoutes({ config, store, cache });
@@ -1278,14 +1275,14 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       await assertReauthJson(await requestUpgrade(rejected));
       assert.equal(ticketProofs.length, ticketCallsAfterRejection);
 
-      //    Browser navigations go to a fresh sign-in that returns to the bound upgrade URL.
+      //    Browser navigations first fetch a new proof silently and return to the upgrade URL.
       const rejectedBrowser = await signInWithOneTap('otsp_rejected_browser', new Date(Date.now() + 60 * 60_000).toISOString());
       const reauthRedirect = await requestUpgrade(rejectedBrowser, { html: true });
       assert.equal(reauthRedirect.status, 302);
       const reauthLocation = reauthRedirect.headers.get('location')!;
-      assert.match(reauthLocation, /^\/auth\/login\?prompt=login&returnTo=/);
+      assert.match(reauthLocation, /^\/auth\/login\?prompt=none&returnTo=/);
       const reauthReturnTo = new URL(reauthLocation, PUBLIC_ORIGIN).searchParams.get('returnTo')!;
-      assert.match(reauthReturnTo, /reauth=1/);
+      assert.match(reauthReturnTo, /reproof=silent/);
       assert.doesNotMatch(reauthReturnTo, /unavailable=1/);
       assert.equal(await cache.get(proofKey(rejectedBrowser)), null);
 
@@ -2740,22 +2737,23 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(apiNoProofBody.code, 'REAUTH_REQUIRED');
     assert.match(apiNoProofBody.loginUrl ?? '', /^\/auth\/login\?prompt=login&returnTo=/);
 
-    //    b) Browser HTML navigation redirects once to /auth/login?prompt=login&returnTo=...&reauth=1
+    //    b) Browser HTML navigation first tries prompt=none, then one hosted sign-in (prompt=login).
     const browserNoProof = await app.request('/auth/upgrade-handoff?targetPath=%2Fpricing&requireAuth=1', {
       headers: {
         Accept: 'text/html,application/xhtml+xml',
         Cookie: `${SESSION_COOKIE_NAME}=${legacySession.token}`,
       },
     });
-    assert.equal(browserNoProof.status, 302);
-    const reauthLocation = browserNoProof.headers.get('location')!;
+    assert.match(browserNoProof.headers.get('location')!, /^\/auth\/login\?prompt=none&returnTo=.*reproof%3Dsilent/);
+    const silentReturnTo = new URL(browserNoProof.headers.get('location')!, PUBLIC_ORIGIN).searchParams.get('returnTo')!;
+    const browserSilentMiss = await app.request(`${silentReturnTo}&od_sso=miss`, { headers: { Accept: 'text/html', Cookie: `${SESSION_COOKIE_NAME}=${legacySession.token}` } });
+    const reauthLocation = browserSilentMiss.headers.get('location')!;
     assert.match(reauthLocation, /^\/auth\/login\?prompt=login&returnTo=/);
     const reauthReturnTo = new URL(reauthLocation, PUBLIC_ORIGIN).searchParams.get('returnTo')!;
-    assert.match(reauthReturnTo, /reauth=1/);
-    assert.doesNotMatch(reauthReturnTo, /unavailable=1/);
-    assert.doesNotMatch(reauthReturnTo, /expectedSession=/);
+    assert.match(reauthReturnTo, /reproof=login/);
+    assert.doesNotMatch(reauthReturnTo, /unavailable=1|expectedSession=|od_sso=/);
 
-    //    c) If reauth=1 returns and proof is STILL absent (IdP omits claim), render terminal 401 HTML notice (no loop, no 503, no guest Pricing).
+    //    c) If the hosted sign-in returns and proof is STILL absent (IdP omits claim), render terminal 401 HTML notice (no loop, no 503, no guest Pricing).
     const browserStillNoProof = await app.request(reauthReturnTo, {
       headers: {
         Accept: 'text/html,application/xhtml+xml',

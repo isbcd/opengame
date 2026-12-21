@@ -12,7 +12,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -34,7 +34,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -56,7 +56,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -78,7 +78,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -99,7 +99,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -120,7 +120,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -142,7 +142,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -166,7 +166,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -190,7 +190,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -212,7 +212,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -234,7 +234,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -256,7 +256,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -277,7 +277,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -298,7 +298,7 @@
       "permissions-policy": "identity-credentials-get=(self \"https://accounts.google.com\")",
       "referrer-policy": "strict-origin-when-cross-origin",
       "reporting-endpoints": "studio-csp=\"https://apps.example.test/api/security/csp-report\"",
-      "vary": "Cookie, Authorization, Accept-Language, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code",
+      "vary": "Cookie, Authorization, Accept-Encoding, CF-IPCountry, X-Vercel-IP-Country, CloudFront-Viewer-Country, X-Country-Code, Accept-Language",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY"
@@ -453,6 +453,7 @@
       "cache-control": "public, max-age=31536000, immutable",
       "content-length": "23",
       "content-type": "text/javascript; charset=utf-8",
+      "vary": "Accept-Encoding",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff"
     },
@@ -466,6 +467,7 @@
       "cache-control": "public, max-age=31536000, immutable",
       "content-length": "23",
       "content-type": "text/javascript; charset=utf-8",
+      "vary": "Accept-Encoding",
       "x-app-generation": "opengame-cloud",
       "x-content-type-options": "nosniff"
     },

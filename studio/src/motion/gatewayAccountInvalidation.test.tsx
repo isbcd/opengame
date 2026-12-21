@@ -8,7 +8,7 @@ import { setPrivateSwrIdentity } from './swrCache';
 import { getGatewayCacheGeneration, peekCachedMediaGateway, saveCachedGateway } from './gatewayCache';
 import { resolveCapabilityCatalog } from '../../../shared/capability-registry';
 import { readWorkspacePage } from './workspacePageRouting';
-import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -51,16 +51,18 @@ beforeEach(() => {
   setClientCacheOverrideForTest(true);
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), location.origin).pathname;
-    if (path.endsWith('/models/catalog')) {
+    if (path.endsWith('/models/catalog') || path.endsWith('/models')) {
       gatewayRequests.push('catalog');
       return catalogResponse();
     }
-    if (path.endsWith('/models/status')) {
+    if (path.endsWith('/models/status') || path.endsWith('/models/capabilities')) {
       gatewayRequests.push('status');
       return statusResponse();
     }
+    if (path.endsWith('/capabilities')) return Response.json({ capabilities: [] });
     if (path.endsWith('/settings/account')) {
       gatewayRequests.push('billing');
+      if (getCachedCloudDisklessMode()) return new Response(null, { status: 404 });
       billingRead = true;
       return Response.json({ state: 'signed-in', plan: 'plus', billing: { plan: 'plus', mediaEntitlement: 'included' } });
     }
@@ -134,6 +136,7 @@ it('reloads an open media catalog when the account changes in place', async () =
 
   expect(gatewayRequests.length).toBeGreaterThan(requestsBeforeSignIn);
   expect(probe().dataset.gatewayModels).toBe('model-plus');
+  expect(gatewayRequests).not.toContain('billing');
 });
 
 it('persists sessionStorage Frame-0 prefill scoped by auth state and clears it on account change', async () => {
@@ -151,7 +154,26 @@ it('persists sessionStorage Frame-0 prefill scoped by auth state and clears it o
   expect(window.sessionStorage.getItem('om_gateway_cache_v1')).toBeNull();
 });
 
-it('resolves the new account billing before publishing its available account models', async () => {
+it('uses cloud status with unknown entitlement without probing the local account endpoint on startup', async () => {
+  signedIn = true;
+  setCloudAuthHint('authenticated');
+  function CatalogProbe() {
+    const { catalog, failed } = useMediaCatalog(true, true);
+    return <div data-failed={failed}>{catalog?.models[0]?.id}</div>;
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<CatalogProbe />));
+  await flush();
+  expect(gatewayRequests).toContain('status');
+  expect(gatewayRequests).not.toContain('billing');
+  expect(host.textContent).toBe('model-plus');
+  expect(host.firstElementChild?.getAttribute('data-failed')).toBe('false');
+});
+
+it('resolves local account billing before publishing its available account models', async () => {
+  setCachedCloudDisklessMode(false);
   // The sign-in and upgrade guidance is rendered from the catalog and owns the plan resolution of
   // an account that signed in in place. Publishing the reloaded catalog while the account provider
   // is available but its media entitlement is still unknown removes that guidance, so the panel
@@ -287,11 +309,16 @@ it('falls back to the loaded catalog if account plan refresh stalls (OPEND-6700)
   vi.useFakeTimers();
   try {
     signedIn = true;
+    setCachedCloudDisklessMode(false);
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const path = new URL(String(input), location.origin).pathname;
-      if (path.endsWith('/models/catalog')) return Promise.resolve(catalogResponse());
-      if (path.endsWith('/models/status')) return Promise.resolve(statusResponse());
-      if (path.endsWith('/settings/account')) return new Promise(() => {});
+      if (path.endsWith('/models')) return Promise.resolve(catalogResponse());
+      if (path.endsWith('/models/capabilities')) return Promise.resolve(statusResponse());
+      if (path.endsWith('/capabilities')) return Promise.resolve(Response.json({ capabilities: [] }));
+      if (path.endsWith('/settings/account')) {
+        gatewayRequests.push('billing');
+        return new Promise(() => {});
+      }
       throw new Error(`Unexpected fetch: ${path}`);
     });
 
@@ -306,6 +333,7 @@ it('falls back to the loaded catalog if account plan refresh stalls (OPEND-6700)
     await act(async () => root!.render(<CatalogProbe />));
     await act(async () => { await vi.advanceTimersByTimeAsync(8_500); });
 
+    expect(gatewayRequests).toContain('billing');
     expect(host.firstElementChild?.getAttribute('data-model-count')).toBe('1');
     expect(host.firstElementChild?.getAttribute('data-failed')).toBe('false');
   } finally {

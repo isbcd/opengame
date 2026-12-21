@@ -10,6 +10,7 @@ import {
 import { armGuestStudioAutoSubmit, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 import { clearPrivateAccountStorage, PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
 import { getHostedAccountState, signOutHostedAccount } from './AccountSettings';
+import { loadCoveredTemplates } from './useCoveredTemplates';
 import { motionApi } from './useWorkspace';
 import { loadGateway, peekCachedGateway } from './gatewayClient';
 import {
@@ -129,6 +130,33 @@ describe('private account cache invalidation', () => {
 
     setCachedCloudDisklessMode(true);
     expect(peekCachedSuperAgentExternalTasks()).toBeUndefined();
+  });
+
+  it.each(['anonymous', 'first binding', 'workspace switch'])('keeps the public template page during %s', async transition => {
+    if (transition !== 'workspace switch') setPrivateSwrIdentity(null);
+    const epoch = getPrivateCacheEpoch();
+    const items = [{ id: 'public-template', title: 'Public template', tags: [] }];
+    fetchMock.mockResolvedValueOnce(Response.json({ items, next: 60, total: 349 }));
+    const display = vi.fn();
+    const pending = loadCoveredTemplates('en', newSignal(), display, { firstPageOnly: true });
+    if (transition !== 'anonymous') {
+      setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-b' });
+      expect(getPrivateCacheEpoch()).toBeGreaterThan(epoch);
+    }
+    await expect(pending).resolves.toMatchObject({ items });
+    expect(display).toHaveBeenCalledWith(expect.objectContaining({ items }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refetches private assets for the same user in a different workspace', async () => {
+    const next = { ...list, total: 0 };
+    const load = vi.fn().mockResolvedValueOnce(list).mockResolvedValueOnce(next);
+    await runCachedAssetList({}, load);
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-b' });
+    expect(peekCachedAssetList({})).toBeUndefined();
+    await runCachedAssetList({}, load);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(peekCachedAssetList({})).toEqual(next);
   });
 
   it('rejects late workspace failures and mutations without clearing or writing the new owner', async () => {
