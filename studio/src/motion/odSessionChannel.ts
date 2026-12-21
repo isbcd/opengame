@@ -312,6 +312,9 @@ export function subscribeMergedSessionChanges(
     apply(message === 'changed' ? 'changed' : 'signed_out', 'od-auth-session');
   });
   const revalidate = () => apply('changed', 'od-session');
+  const onFocus = () => {
+    if (getPrivateSwrIdentity()) revalidate();
+  };
   const onRestore = (event: PageTransitionEvent) => {
     if (event.persisted) revalidate();
   };
@@ -320,11 +323,13 @@ export function subscribeMergedSessionChanges(
   };
   const enabled = typeof window !== 'undefined' && readAmrSignoutConfig() !== null;
   if (enabled) {
+    window.addEventListener('focus', onFocus);
     window.addEventListener('pageshow', onRestore);
     document.addEventListener('visibilitychange', onVisible);
   }
   return () => {
     if (enabled) {
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('pageshow', onRestore);
       document.removeEventListener('visibilitychange', onVisible);
     }

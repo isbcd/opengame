@@ -15,7 +15,7 @@ const hooks = vi.hoisted(() => {
   meta.dataset.amrSignoutEnabled = '1';
   meta.dataset.amrSignoutOrigin = 'https://vela-api.example.test';
   document.head.appendChild(meta);
-  return { request: vi.fn() };
+  return { request: vi.fn(), listeners: vi.spyOn(window, 'addEventListener') };
 });
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
@@ -30,7 +30,7 @@ import { readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore'
 import { getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
 import { OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from './odSessionChannel';
 
-afterAll(() => resetOdSessionChannelForTest());
+afterAll(() => { hooks.listeners.mockRestore(); resetOdSessionChannelForTest(); });
 
 const signedIn = { authenticated: true, user: { id: 'u1', email: 'a@example.test', displayName: 'A' } };
 const summaryReads = () => hooks.request.mock.calls.filter(([route]) => String(route).startsWith('settings/account') || String(route).startsWith('account/summary')).length;
@@ -180,5 +180,39 @@ it('retires private drafts before the console account reread completes', async (
     expect(readAuthPendingDraft()).toBeNull();
   } finally {
     consolePage.close();
+  }
+});
+
+it.each(['signed_out', 'focus'])('clears the mounted account name and balance after a console logout via %s', async signal => {
+  setCachedCloudDisklessMode(true);
+  setPrivateSwrIdentity(null);
+  hooks.request.mockReset().mockResolvedValue({ ...signedIn, billing: { balanceUsd: 42 } });
+  const Consumer = () => {
+    const { account } = useAccountSummary();
+    return account?.state === 'signed-in' ? [account.user?.name, account.balance].join(' ') : null;
+  };
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const consoleTab = new BroadcastChannel('od-auth-session');
+  try {
+    await act(async () => { root.render(createElement(Consumer)); await settle(); });
+    expect(host.textContent).toContain('A');
+    expect(host.textContent).toContain('42');
+    const before = summaryReads();
+    hooks.request.mockResolvedValue({ authenticated: false });
+    await act(async () => {
+      if (signal === 'focus') {
+        const focus = hooks.listeners.mock.calls.find(([name, fn]) => name === 'focus' && typeof fn === 'function' && fn.name === 'onFocus')?.[1] as EventListener;
+        focus(new Event('focus'));
+      }
+      else consoleTab.postMessage({ type: 'signed_out', confirmedAtMs: Date.now() });
+      await settle();
+    });
+    expect(summaryReads()).toBeGreaterThan(before);
+    expect(host.textContent).toBe('');
+    expect(getPrivateSwrIdentity()).toBeNull();
+  } finally {
+    consoleTab.close();
+    act(() => root.unmount());
   }
 });

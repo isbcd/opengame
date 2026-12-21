@@ -1,4 +1,4 @@
-import { usePrivateAccountLeaveEpoch, useStudioDraftBoundary } from './useStudioDraftBoundary';
+import { useWorkspaceOwner, useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
@@ -128,8 +128,11 @@ type WorkspaceFrameProps = {
 };
 
 export function WorkspaceFrame(props: WorkspaceFrameProps) {
-  const frame = <WorkspaceFrameInner key={usePrivateAccountLeaveEpoch()} {...props} />;
-  return useInRouterContext() ? frame : <StudioRouterProvider>{frame}</StudioRouterProvider>;
+  const owner = useWorkspaceOwner(props.projectId);
+  const inRouter = useInRouterContext();
+  if (owner === null) return null;
+  const frame = <WorkspaceFrameInner key={owner} {...props} />;
+  return inRouter ? frame : <StudioRouterProvider>{frame}</StudioRouterProvider>;
 }
 
 function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blocked = false, message = '', saveState = '', onLibraryClose, onNavigate, onInvalidProject }: WorkspaceFrameProps) {
