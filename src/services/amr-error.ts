@@ -7,6 +7,7 @@ export function parseErrorBody(rawText: string): Record<string, unknown> {
     const parsed: unknown = JSON.parse(rawText);
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
   } catch {
+    // fail-open: Non-JSON error pages still use HTTP status classification without exposing the raw body.
     return {};
   }
 }
