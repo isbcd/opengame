@@ -17,7 +17,8 @@ export function pilot(
   monitor?: CloudMonitor,
   request: typeof fetch = fetch,
 ) {
-  const pricing = media(env, request, monitor, 'internal_pilot');
+  const pilotPricing = media(env, request, monitor, 'internal_pilot');
+  const webPricing = media(env, request, monitor, 'web');
   const sessions = router()
     .use('*', async (c, next) => {
       c.set('callerSource', 'internal_pilot');
@@ -64,7 +65,7 @@ export function pilot(
           c.req.raw.headers,
           amr,
           actor,
-          (check) => kernel(db, pricing, actor, check).execute(turn.name, turn.arguments),
+          (check) => kernel(db, pilotPricing, actor, check).execute(turn.name, turn.arguments),
           request,
         );
         recordOutcome('ok', 'none');
@@ -82,5 +83,5 @@ export function pilot(
     });
   return router()
     .route('/pilot', sessions)
-    .route('/', quotes(db, amr, pricing, env.SESSION_SECRET!, getBus));
+    .route('/', quotes(db, amr, webPricing, env.SESSION_SECRET!, getBus));
 }

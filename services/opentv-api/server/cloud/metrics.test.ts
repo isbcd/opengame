@@ -6,8 +6,14 @@ import { z } from 'zod';
 import { API_ENDPOINTS } from '../../../../packages/opentv-shared/api-environment.ts';
 import { amrHeaders, setActiveTraceContextProvider, withTraceSampling } from '../providers/amr-request.ts';
 import { amr } from './auth/amr.ts';
-import { getActiveTraceCarrier, mapStatusToFailureCode, metrics } from './metrics.ts';
+import {
+  getActiveTraceCarrier,
+  mapStatusToFailureCode,
+  metrics,
+  normalizeLensPathname,
+} from './metrics.ts';
 import { router } from './pilot/access.ts';
+import { pilot } from './pilot/index.ts';
 import { media } from './pilot/media.ts';
 import { cloudApp } from './routes/index.ts';
 import { storage } from './storage/index.ts';
@@ -289,7 +295,8 @@ test('cloudApp propagates W3C traceparent to session resolve, AMR, and worker in
 
 test('MCP accounts for pre-auth rejections, SDK protocol validation errors, and synthetic isolation', async t => {
   const logs: StructuredLogEntry[] = [];
-  const monitor = metrics(baseEnv, {
+  const syntheticProbeToken = ['opentv', 'synthetic', 'probe', 'unit', 'fixture'].join('-');
+  const monitor = metrics({ ...baseEnv, OPENTV_SYNTHETIC_PROBE_TOKEN: syntheticProbeToken }, {
     role: 'api',
     listen: false,
     collectDefaultMetrics: false,
@@ -372,10 +379,15 @@ test('MCP accounts for pre-auth rejections, SDK protocol validation errors, and 
   assert.equal(invalidLog?.failure_code, 'invalid_input');
   assert.equal(invalidLog?.rejected_field, 'canvasId');
 
-  // 4. Synthetic MCP call must not pollute counters.
+  // 4. Authenticated synthetic MCP call must not pollute counters.
   await app.request('/api/opentv/mcp', {
     method: 'POST',
-    headers: { ...hostHeaders, 'content-type': 'application/json', 'x-od-synthetic': '1' },
+    headers: {
+      ...hostHeaders,
+      'content-type': 'application/json',
+      'x-od-synthetic': '1',
+      'x-od-synthetic-token': syntheticProbeToken,
+    },
     body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
   });
 
@@ -576,4 +588,261 @@ test('pilot sub-router, malformed AMR responses, synthetic multimodal suppressio
   assert.doesNotMatch(prom, /opentv_multimodal_requests_total\{[^}]*modality="catalog",outcome="ok"/);
   assert.match(prom, /opentv_service_errors_total\{product="opentv",surface="cloud"\} 1\b/);
   assert.doesNotMatch(prom, /rejected_field/);
+});
+
+
+test('failure code mapping classifies HTTP status before fuzzy raw codes', () => {
+  assert.equal(mapStatusToFailureCode(403, 'INVALID_GRANT'), 'forbidden');
+  assert.equal(mapStatusToFailureCode(503, 'MEDIA_UPSTREAM_INVALID'), 'upstream_error');
+  assert.equal(mapStatusToFailureCode(503, 'INVALID_AMR'), 'service_unavailable');
+  assert.equal(mapStatusToFailureCode(402, 'QUOTE_REQUIRED'), 'quote_required');
+  assert.equal(mapStatusToFailureCode(402, 'INSUFFICIENT_BALANCE'), 'insufficient_balance');
+  assert.equal(mapStatusToFailureCode(402, 'INVALID_PAYMENT'), 'insufficient_balance');
+  assert.equal(mapStatusToFailureCode(415, 'UNSUPPORTED_MEDIA'), 'invalid_input');
+  assert.equal(mapStatusToFailureCode(408, 'HTTP_TIMEOUT'), 'timeout');
+  assert.equal(mapStatusToFailureCode(410, 'quote_required'), 'quote_required');
+  assert.equal(mapStatusToFailureCode(410, 'GONE'), 'other');
+});
+
+test('spoofed synthetic markers cannot suppress non-health counters without a valid probe token', async t => {
+  const probeToken = ['opentv', 'synthetic', 'probe', 'auth', 'fixture'].join('-');
+  const monitor = metrics({ ...baseEnv, OPENTV_SYNTHETIC_PROBE_TOKEN: probeToken }, {
+    role: 'api',
+    listen: false,
+    collectDefaultMetrics: false,
+    logSink: () => {},
+  });
+  t.after(() => monitor.close());
+
+  const app = router();
+  app.use('*', monitor.honoMiddleware());
+  app.get('/api/health/live', c => c.text('ok'));
+  app.post('/probe', c => {
+    monitor.recordMcpRequest({ callerSource: 'external_mcp', outcome: 'ok' });
+    monitor.recordMultimodal({ callerSource: 'web', modality: 'video', outcome: 'ok' });
+    monitor.captureError(new Error('spoofed synthetic test failure'), { area: 'test' });
+    return c.json({ ok: true });
+  });
+
+  // Unauthenticated marker header on a non-health route must NOT suppress counters.
+  const headerSpoof = await app.request('/probe', { method: 'POST', headers: { 'x-od-synthetic': '1' } });
+  assert.equal(headerSpoof.status, 200);
+  // Spoofed query marker with a wrong probe token must NOT suppress counters.
+  const querySpoof = await app.request('/probe?is_synthetic=1', {
+    method: 'POST',
+    headers: { 'x-od-synthetic-token': 'wrong-probe-token-value' },
+  });
+  assert.equal(querySpoof.status, 200);
+  // Matching probe token allows synthetic suppression on any route.
+  const authenticated = await app.request('/probe', {
+    method: 'POST',
+    headers: { 'x-od-synthetic': '1', 'x-od-synthetic-token': probeToken },
+  });
+  assert.equal(authenticated.status, 200);
+  // Dedicated health probe routes may be synthetic without a probe token.
+  const healthHeader = await app.request('/api/health/live', { headers: { 'x-od-synthetic': '1' } });
+  assert.equal(healthHeader.status, 200);
+  const healthQuery = await app.request('/api/health/live?is_synthetic=1');
+  assert.equal(healthQuery.status, 200);
+
+  const prom = await monitor.renderMetrics();
+  assert.match(prom, /opentv_http_requests_total\{method="POST",route="\/probe",status="200",product="opentv",surface="cloud"\} 2\b/);
+  assert.match(prom, /opentv_mcp_requests_total\{product="opentv",surface="cloud",caller_source="external_mcp",outcome="ok",failure_code="none"\} 2\b/);
+  assert.match(prom, /opentv_multimodal_requests_total\{product="opentv",surface="cloud",caller_source="web",modality="video",outcome="ok",failure_code="none"\} 2\b/);
+  assert.match(prom, /opentv_service_errors_total\{product="opentv",surface="cloud"\} 2\b/);
+  assert.doesNotMatch(prom, /route="\/api\/health\/live"/);
+});
+
+test('web quote estimates attribute caller_source=web while pilot turns attribute internal_pilot', async t => {
+  const monitor = metrics(baseEnv, {
+    role: 'api',
+    listen: false,
+    collectDefaultMetrics: false,
+    logSink: () => {},
+  });
+  t.after(() => monitor.close());
+
+  const pilotServiceToken = ['opentv', 'pilot', 'service', 'unit', 'fixture'].join('-');
+  const pilotSealSecret = ['pilot', 'seal', 'secret', 'unit', 'fixture', 'value', 'for', 'tests'].join('-');
+  const sessionSecret = ['session', 'secret', 'unit', 'fixture', 'value', 'for', 'pilot', 'tests'].join('-');
+  const env: NodeJS.ProcessEnv = {
+    ...baseEnv,
+    SESSION_SECRET: sessionSecret,
+    OPENTV_PILOT_SERVICE_TOKEN: pilotServiceToken,
+    TV_PILOT_SEAL_SECRET: pilotSealSecret,
+  };
+  const actor = { appUserId: 'app-u1', workspaceId: 'ws-1', memberId: 'mem-1', role: 'owner', writable: true };
+  const grant = {
+    id: 'otv_pilot_authorization_1',
+    actor: actor.appUserId,
+    workspace: actor.workspaceId,
+    expires: new Date(Date.now() + 60_000).toISOString(),
+    token: 'amr-grant-' + 'a'.repeat(43),
+  };
+  const amrStub = {
+    async pilot() { return grant; },
+    async membership() { return { ...actor }; },
+  } as unknown as ReturnType<typeof amr>;
+  const db = {
+    async query(sql: string) {
+      if (sql.includes('FROM tv_mcp_credentials m')) {
+        return {
+          rows: [{
+            credential_id: 'pilot-1',
+            credential_revision: '1',
+            auth_user_id: 'auth-u1',
+            project_id: 'p1',
+            can_write: true,
+          }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes('SELECT graph::text, revision::text FROM tv_canvases')) {
+        return {
+          rows: [{
+            graph: JSON.stringify({
+              nodes: [{ id: 'n1', type: 'video', data: { model: 'happywan-i2v', prompt: 'hi', durationSec: 5 } }],
+              edges: [],
+            }),
+            revision: '1',
+          }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+  const upstreamFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('/api/internal/pilot/authorizations')) {
+      if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+      return new Response(JSON.stringify(grant), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (url.includes('/api/v1/media/pricing/estimate')) {
+      return new Response(JSON.stringify({ exact: true, range: false, credits: 5 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (url.includes('/api/v1/media/models')) {
+      return new Response(JSON.stringify({ models: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(null, { status: 404 });
+  };
+
+  const app = router();
+  app.use('*', monitor.honoMiddleware());
+  app.use('*', async (c, next) => {
+    c.set('actor', actor);
+    c.set('sessionSecret', sessionSecret);
+    await next();
+  });
+  app.route('/', pilot(db, amrStub, env, undefined, monitor, upstreamFetch));
+
+  const quoteRes = await app.request('/projects/p1/quote-confirmations', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'b1' }),
+  });
+  assert.equal(quoteRes.status, 200);
+
+  const turnRes = await app.request('/pilot/sessions/pilot-1/turns', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-opentv-pilot-service-token': pilotServiceToken,
+    },
+    body: JSON.stringify({ name: 'tv_list_models', arguments: {} }),
+  });
+  assert.equal(turnRes.status, 200);
+
+  const prom = await monitor.renderMetrics();
+  assert.match(
+    prom,
+    /opentv_multimodal_requests_total\{product="opentv",surface="cloud",caller_source="web",modality="estimate",outcome="ok",failure_code="none"\} 1\b/,
+  );
+  assert.match(
+    prom,
+    /opentv_multimodal_requests_total\{product="opentv",surface="cloud",caller_source="internal_pilot",modality="catalog",outcome="ok",failure_code="none"\} 1\b/,
+  );
+  assert.doesNotMatch(prom, /opentv_multimodal_requests_total\{[^}]*caller_source="internal_pilot"[^}]*modality="estimate"/);
+  assert.doesNotMatch(prom, /opentv_multimodal_requests_total\{[^}]*caller_source="web"[^}]*modality="catalog"/);
+});
+
+test('Lens OTLP spans normalize dynamic routes and strip query strings', async t => {
+  const otlpPayloads: OtlpExportTraceServiceRequest[] = [];
+  const monitor = metrics({ ...baseEnv, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://127.0.0.1:4318/v1/traces' }, {
+    role: 'api',
+    listen: false,
+    collectDefaultMetrics: false,
+    logSink: () => {},
+    otlpOverrides: {
+      flushIntervalMs: 0,
+      fetchImpl: async (_input, init) => {
+        if (typeof init?.body === 'string') {
+          otlpPayloads.push(JSON.parse(init.body) as OtlpExportTraceServiceRequest);
+        }
+        return new Response('{}', { status: 200 });
+      },
+    },
+  });
+  const db = { async query() { return { rows: [], rowCount: 0 }; } } as unknown as Pool;
+  const store = storage(baseEnv);
+  t.after(async () => {
+    store.client.destroy();
+    await monitor.close();
+  });
+  const upstreamFetch: typeof fetch = async () =>
+    new Response(JSON.stringify({ authenticated: false }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  const app = cloudApp(db, amr(baseEnv), store, baseEnv, undefined, undefined, monitor, upstreamFetch);
+
+  const projectRes = await app.request(
+    'https://app.example.org/api/opentv/projects/proj_secret_98765/jobs/job_abc123?email=alice%40example.com&ref=xyz',
+    { headers: hostHeaders },
+  );
+  assert.equal(projectRes.status, 403);
+  const previewRes = await app.request('https://preview.example.org/r/private-slug-42?foo=bar', {
+    headers: { host: 'preview.example.org' },
+  });
+  assert.equal(previewRes.status, 404);
+
+  assert.equal(
+    normalizeLensPathname('/api/opentv/projects/proj_secret_98765/jobs/job_abc123'),
+    '/api/opentv/projects/:projectId/jobs/:jobId',
+  );
+  assert.equal(normalizeLensPathname('/r/private-slug-42'), '/r/:slug');
+  assert.equal(
+    normalizeLensPathname('/api/internal/opentv/projects/proj_secret_98765/quotes/preview'),
+    '/api/internal/opentv/projects/:projectId/quotes/preview',
+  );
+  assert.equal(
+    normalizeLensPathname('/api/opentv/assets/uploads/upload_secret_123/commit'),
+    '/api/opentv/assets/uploads/:uploadId/commit',
+  );
+  assert.equal(normalizeLensPathname('/api/opentv/unknown/secret-id'), '/api/opentv/:unmatched');
+
+  await monitor.lens.flush({ timeoutMs: 1000 });
+  const spans = otlpPayloads.flatMap(payload =>
+    payload.resourceSpans.flatMap(resource => resource.scopeSpans.flatMap(scope => scope.spans)),
+  );
+  const serverSpanNames = spans.filter(span => span.kind === 2).map(span => span.name);
+  assert.ok(
+    serverSpanNames.includes('GET /api/opentv/projects/:projectId/jobs/:jobId'),
+    `expected normalized project job span name, got ${serverSpanNames.join(', ')}`,
+  );
+  assert.ok(
+    serverSpanNames.includes('GET /r/:slug'),
+    `expected normalized preview slug span name, got ${serverSpanNames.join(', ')}`,
+  );
+  const serialized = JSON.stringify(otlpPayloads);
+  assert.doesNotMatch(serialized, /proj_secret_98765|job_abc123|private-slug-42|alice|foo=bar/);
 });

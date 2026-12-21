@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { Context, MiddlewareHandler } from 'hono';
 import { matchedRoutes } from 'hono/route';
@@ -49,6 +50,7 @@ const CLOUD_SEGMENTS = new Set([
 const OTLP_IGNORE_PATHS = [
   '/metrics', '/api/health/live', '/api/health/ready',
   `${cloudPrefix}/health/live`, `${cloudPrefix}/health/ready`,
+  `${OPENTV_INTERNAL_PREFIX}/health`,
 ] as const;
 const HEALTH_SILENT_ROUTES = new Set<string>(OTLP_IGNORE_PATHS);
 const DEFAULT_OTLP_ERROR_LOG_INTERVAL_MS = 60_000;
@@ -147,6 +149,8 @@ export function normalizeFailureCode(raw?: string | null): OpenTvFailureCode {
   if (!raw) return 'other';
   const normalized = raw.trim().toLowerCase();
   if (ALLOWED_FAILURE_CODES.has(normalized)) return normalized as OpenTvFailureCode;
+  if (normalized.includes('timeout')) return 'timeout';
+  if (normalized.includes('upstream')) return 'upstream_error';
   if (normalized.includes('invalid') || normalized.includes('bad_request')) return 'invalid_input';
   if (normalized.includes('quote')) return 'quote_required';
   if (normalized.includes('balance')) return 'insufficient_balance';
@@ -155,28 +159,33 @@ export function normalizeFailureCode(raw?: string | null): OpenTvFailureCode {
   if (normalized.includes('not_found')) return 'not_found';
   if (normalized.includes('conflict') || normalized.includes('duplicate') || normalized.includes('stale')) return 'conflict';
   if (normalized.includes('rate') || normalized.includes('limit')) return 'rate_limited';
-  if (normalized.includes('timeout')) return 'timeout';
-  if (normalized.includes('upstream')) return 'upstream_error';
   if (normalized.includes('unavailable')) return 'service_unavailable';
   return 'other';
 }
 
 export function mapStatusToFailureCode(status: number, rawCode?: string): OpenTvFailureCode {
   if (status < 400) return 'none';
-  if (rawCode) {
-    const explicit = normalizeFailureCode(rawCode);
-    if (explicit !== 'other') return explicit;
-  }
-  if (status === 402) return 'insufficient_balance';
-  if (status === 400 || status === 422) return 'invalid_input';
+  if (status === 400 || status === 415 || status === 422) return 'invalid_input';
   if (status === 401) return 'unauthorized';
+  if (status === 402) {
+    const lowered = rawCode?.trim().toLowerCase() ?? '';
+    if (lowered === 'quote_required' || lowered.includes('quote')) return 'quote_required';
+    return 'insufficient_balance';
+  }
   if (status === 403 || status === 423) return 'forbidden';
   if (status === 404) return 'not_found';
+  if (status === 408 || status === 504) return 'timeout';
   if (status === 409) return 'conflict';
   if (status === 429) return 'rate_limited';
-  if (status === 504) return 'timeout';
   if (status === 502) return 'upstream_error';
-  if (status === 503) return 'service_unavailable';
+  if (status >= 500) {
+    const lowered = rawCode?.trim().toLowerCase() ?? '';
+    if (lowered.includes('timeout')) return 'timeout';
+    if (lowered.includes('upstream')) return 'upstream_error';
+    return 'service_unavailable';
+  }
+  const lowered = rawCode?.trim().toLowerCase();
+  if (lowered && ALLOWED_FAILURE_CODES.has(lowered)) return lowered as OpenTvFailureCode;
   return 'other';
 }
 
@@ -206,8 +215,314 @@ export function normalizeHttpRoute(matchedPattern: string | undefined, requestPa
   return status === 404 ? 'unmatched' : '/other';
 }
 
-export function isSyntheticRequest(c: Pick<Context, 'req'>): boolean {
-  return c.req.header('x-od-synthetic') === '1' || c.req.query('is_synthetic') === '1';
+function safeTokenEqual(provided: string, expected: string): boolean {
+  const providedDigest = createHash('sha256').update(provided).digest();
+  const expectedDigest = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(providedDigest, expectedDigest);
+}
+
+const LENS_STATIC_ROUTES = new Set<string>([
+  '/',
+  '/metrics',
+  '/api/health/live',
+  '/api/health/ready',
+  `${cloudPrefix}/health/live`,
+  `${cloudPrefix}/health/ready`,
+  `${OPENTV_INTERNAL_PREFIX}/health`,
+  `${cloudPrefix}/features`,
+  `${cloudPrefix}/pilot/sessions`,
+  `${cloudPrefix}/pilot/status`,
+  `${cloudPrefix}/models`,
+  `${cloudPrefix}/account/status`,
+  `${cloudPrefix}/mcp`,
+  `${cloudPrefix}/catalog`,
+  `${cloudPrefix}/skills`,
+  `${cloudPrefix}/templates`,
+  `${cloudPrefix}/assets`,
+  `${cloudPrefix}/materials`,
+  `${cloudPrefix}/quotes`,
+  `${cloudPrefix}/jobs`,
+  `${cloudPrefix}/generation/events`,
+  `${cloudPrefix}/generation/jobs`,
+  `${cloudPrefix}/interactive/templates`,
+  `${cloudPrefix}/interactive/stories`,
+  `${cloudPrefix}/interactive/stories/import-canvas`,
+  `${cloudPrefix}/interactive/stories/import-manifest`,
+  `${cloudPrefix}/3d/sculta/health`,
+  `${cloudPrefix}/projects`,
+  `${cloudPrefix}/projects/import`,
+  `${cloudPrefix}/projects/templates`,
+  `${cloudPrefix}/projects/from-template`,
+]);
+const LENS_AUTH_STATIC = new Set(['login', 'callback', 'logout', 'session', 'me']);
+const PROJECT_STATIC_SUBRESOURCES = new Set([
+  '/canvases', '/canvas', '/jobs', '/assets', '/quote-confirmations', '/quotes',
+  '/releases', '/interactive', '/stories', '/episodes', '/nodes', '/export',
+  '/snapshot', '/state', '/members', '/share',
+]);
+const ADAPT_STATIC_SUBROUTES = new Set([
+  '/capabilities', '/samples', '/library', '/sessions', '/lookup', '/analyze',
+  '/cast/generate', '/draft-script', '/replan', '/revise-shot', '/build-workflow',
+]);
+const INTERNAL_STATIC_SUBROUTES = new Set([
+  '/projects', '/canvases', '/adapt', '/jobs', '/sculta/health',
+]);
+
+/**
+ * Normalizes any OpenTV request pathname into a bounded, low-cardinality route
+ * template for Lens OTLP SERVER span names, span attributes, and error tags.
+ * Never emits dynamic IDs, slugs, or query strings into traces or logs.
+ */
+export function normalizeLensPathname(rawPath: string): string {
+  const raw = (rawPath.split(/[?#]/, 1)[0] || '/').replace(/\/{2,}/g, '/');
+  const path = raw.length > 1 && raw.endsWith('/') ? raw.slice(0, -1) : raw;
+  if (!path || path === '/') return '/';
+  if (LENS_STATIC_ROUTES.has(path)) return path;
+
+  if (path === OPENTV_PREVIEW_PREFIX || path.startsWith(`${OPENTV_PREVIEW_PREFIX}/`)) {
+    return `${OPENTV_PREVIEW_PREFIX}/:slug`;
+  }
+
+  if (path.startsWith(`${cloudPrefix}/auth/`)) {
+    const rest = path.slice(`${cloudPrefix}/auth/`.length);
+    return LENS_AUTH_STATIC.has(rest) ? `${cloudPrefix}/auth/${rest}` : `${cloudPrefix}/auth/:unmatched`;
+  }
+  if (path.startsWith('/auth/')) {
+    const rest = path.slice('/auth/'.length);
+    return LENS_AUTH_STATIC.has(rest) ? `/auth/${rest}` : '/auth/:unmatched';
+  }
+
+  if (path === `${cloudPrefix}/pilot/sessions`) return path;
+  if (path.startsWith(`${cloudPrefix}/pilot/`)) {
+    if (/^\/api\/opentv\/pilot\/sessions\/[^/]+\/turns$/.test(path)) {
+      return `${cloudPrefix}/pilot/sessions/:session/turns`;
+    }
+    if (/^\/api\/opentv\/pilot\/sessions\/[^/]+$/.test(path)) {
+      return `${cloudPrefix}/pilot/sessions/:session`;
+    }
+    return `${cloudPrefix}/pilot/:unmatched`;
+  }
+
+  if (path.startsWith(`${cloudPrefix}/projects/`)) {
+    const rest = path.slice(`${cloudPrefix}/projects/`.length);
+    if (rest === 'import' || rest === 'templates' || rest === 'from-template') {
+      return `${cloudPrefix}/projects/${rest}`;
+    }
+    const segments = rest.split('/');
+    if (segments.length === 1) return `${cloudPrefix}/projects/:projectId`;
+    const sub = segments.slice(1);
+    const subPath = '/' + sub.join('/');
+    if (sub.length === 1) {
+      if (PROJECT_STATIC_SUBRESOURCES.has(subPath)) {
+        return `${cloudPrefix}/projects/:projectId${subPath}`;
+      }
+      return `${cloudPrefix}/projects/:projectId/:unmatched`;
+    }
+    if (sub[0] === 'canvases') {
+      if (sub.length === 2 && sub[1] === 'from-template') {
+        return `${cloudPrefix}/projects/:projectId/canvases/from-template`;
+      }
+      if (sub.length === 2) return `${cloudPrefix}/projects/:projectId/canvases/:canvas`;
+      if (sub.length === 3 && (sub[2] === 'duplicate' || sub[2] === 'positions')) {
+        return `${cloudPrefix}/projects/:projectId/canvases/:canvas/${sub[2]}`;
+      }
+    }
+    if (sub[0] === 'assets') {
+      if (sub.length === 1) return `${cloudPrefix}/projects/:projectId/assets`;
+      if (sub.length === 2 && sub[1] === 'copy') {
+        return `${cloudPrefix}/projects/:projectId/assets/copy`;
+      }
+      if (sub.length === 2 && (sub[1] === 'file' || sub[1] === 'thumb')) {
+        return `${cloudPrefix}/projects/:projectId/assets/${sub[1]}`;
+      }
+      if (sub.length === 2) return `${cloudPrefix}/projects/:projectId/assets/:assetId`;
+      if (sub.length === 3 && (sub[2] === 'file' || sub[2] === 'thumb')) {
+        return `${cloudPrefix}/projects/:projectId/assets/:assetId/${sub[2]}`;
+      }
+    }
+    if (sub[0] === 'quote-confirmations') {
+      if (sub.length === 1) return `${cloudPrefix}/projects/:projectId/quote-confirmations`;
+      if (sub.length === 3) {
+        return `${cloudPrefix}/projects/:projectId/quote-confirmations/:quote/:action`;
+      }
+    }
+    if (sub[0] === 'mcp-tokens') {
+      if (sub.length === 1) return `${cloudPrefix}/projects/:projectId/mcp-tokens`;
+      if (sub.length === 2) return `${cloudPrefix}/projects/:projectId/mcp-tokens/:credentialId`;
+    }
+    if (sub[0] === 'quotes') {
+      if (sub.length === 2 && sub[1] === 'preview') {
+        return `${cloudPrefix}/projects/:projectId/quotes/preview`;
+      }
+      if (sub.length === 2) return `${cloudPrefix}/projects/:projectId/quotes/:quoteId`;
+    }
+    if (sub[0] === 'stories' && sub.length === 2) {
+      return `${cloudPrefix}/projects/:projectId/stories/:storyId`;
+    }
+    if (sub[0] === 'releases' && sub.length === 2) {
+      return `${cloudPrefix}/projects/:projectId/releases/:releaseId`;
+    }
+    if (sub[0] === 'jobs' && sub.length === 2) {
+      return `${cloudPrefix}/projects/:projectId/jobs/:jobId`;
+    }
+    if (sub[0] === 'nodes' && sub.length === 2) {
+      return `${cloudPrefix}/projects/:projectId/nodes/:nodeId`;
+    }
+    return `${cloudPrefix}/projects/:projectId/:unmatched`;
+  }
+
+  if (path === `${cloudPrefix}/assets` || path.startsWith(`${cloudPrefix}/assets/`)) {
+    const rest = path.slice(`${cloudPrefix}/assets`.length);
+    if (!rest) return `${cloudPrefix}/assets`;
+    if (rest === '/uploads/init') return `${cloudPrefix}/assets/uploads/init`;
+    if (/^\/uploads\/[^/]+\/commit$/.test(rest)) {
+      return `${cloudPrefix}/assets/uploads/:uploadId/commit`;
+    }
+    if (rest === '/sign' || rest === '/adapt-sources') return `${cloudPrefix}/assets${rest}`;
+    const seg = rest.split('/').filter(Boolean);
+    if (seg.length === 2) return `${cloudPrefix}/assets/:projectId/:assetId`;
+    if (seg.length === 3 && (seg[2] === 'file' || seg[2] === 'thumb')) {
+      return `${cloudPrefix}/assets/:projectId/:assetId/${seg[2]}`;
+    }
+    return `${cloudPrefix}/assets/:unmatched`;
+  }
+
+  if (path === `${cloudPrefix}/materials` || path.startsWith(`${cloudPrefix}/materials/`)) {
+    const rest = path.slice(`${cloudPrefix}/materials`.length);
+    if (!rest) return `${cloudPrefix}/materials`;
+    if (/^\/[^/]+$/.test(rest)) return `${cloudPrefix}/materials/:id`;
+    if (/^\/[^/]+\/file$/.test(rest)) return `${cloudPrefix}/materials/:id/file`;
+    return `${cloudPrefix}/materials/:unmatched`;
+  }
+
+  if (path === `${cloudPrefix}/interactive` || path.startsWith(`${cloudPrefix}/interactive/`)) {
+    const rest = path.slice(`${cloudPrefix}/interactive`.length);
+    if (!rest) return `${cloudPrefix}/interactive/:unmatched`;
+    if (rest === '/templates' || rest === '/stories') return `${cloudPrefix}/interactive${rest}`;
+    if (/^\/stories\/(import-canvas|import-manifest)$/.test(rest)) {
+      return `${cloudPrefix}/interactive${rest}`;
+    }
+    const projectMatch = /^\/projects\/[^/]+\/stories(\/.*)?$/.exec(rest);
+    if (projectMatch) {
+      const tail = projectMatch[1] ?? '';
+      if (!tail) return `${cloudPrefix}/interactive/projects/:projectId/stories`;
+      const parts = tail.split('/').filter(Boolean);
+      if (parts.length === 1) return `${cloudPrefix}/interactive/projects/:projectId/stories/:storyId`;
+      if (parts.length === 2) {
+        return `${cloudPrefix}/interactive/projects/:projectId/stories/:storyId/:action`;
+      }
+      if (parts.length === 3) {
+        return `${cloudPrefix}/interactive/projects/:projectId/stories/:storyId/:action/:itemId`;
+      }
+      if (parts.length === 4) {
+        return `${cloudPrefix}/interactive/projects/:projectId/stories/:storyId/:action/:itemId/:subAction`;
+      }
+      return `${cloudPrefix}/interactive/projects/:projectId/stories/:storyId/:unmatched`;
+    }
+    const seg = rest.split('/').filter(Boolean);
+    if (seg.length === 1) return `${cloudPrefix}/interactive/:canvasId`;
+    if (seg.length === 2) return `${cloudPrefix}/interactive/:canvasId/:action`;
+    if (seg.length === 3) return `${cloudPrefix}/interactive/:canvasId/:action/:itemId`;
+    if (seg.length === 4) return `${cloudPrefix}/interactive/:canvasId/:action/:itemId/:subAction`;
+    return `${cloudPrefix}/interactive/:canvasId/:unmatched`;
+  }
+
+  if (path === `${cloudPrefix}/generation` || path.startsWith(`${cloudPrefix}/generation/`)) {
+    if (path === `${cloudPrefix}/generation/events` || path === `${cloudPrefix}/generation/jobs`) return path;
+    if (/^\/api\/opentv\/generation\/jobs\/[^/]+\/cancel$/.test(path)) {
+      return `${cloudPrefix}/generation/jobs/:jobId/cancel`;
+    }
+    if (/^\/api\/opentv\/generation\/jobs\/[^/]+$/.test(path)) {
+      return `${cloudPrefix}/generation/jobs/:jobId`;
+    }
+    if (/^\/api\/opentv\/generation\/projects\/[^/]+\/canvases\/[^/]+\/nodes\/[^/]+\/run$/.test(path)) {
+      return `${cloudPrefix}/generation/projects/:projectId/canvases/:canvasId/nodes/:nodeId/run`;
+    }
+    if (/^\/api\/opentv\/generation\/projects\/[^/]+\/canvases\/[^/]+\/run$/.test(path)) {
+      return `${cloudPrefix}/generation/projects/:projectId/canvases/:canvasId/run`;
+    }
+    if (/^\/api\/opentv\/generation\/[^/]+$/.test(path)) return `${cloudPrefix}/generation/:jobId`;
+    return `${cloudPrefix}/generation/:unmatched`;
+  }
+
+  for (const prefix of [`${cloudPrefix}/adapt`, `${cloudPrefix}/remake`]) {
+    if (path === prefix || path.startsWith(`${prefix}/`)) {
+      const rest = path.slice(prefix.length);
+      if (!rest) return prefix;
+      if (ADAPT_STATIC_SUBROUTES.has(rest)) return `${prefix}${rest}`;
+      if (/^\/library\/[^/]+\/image$/.test(rest)) return `${prefix}/library/:itemId/image`;
+      if (/^\/sample-media\/[^/]+\/[^/]+$/.test(rest)) return `${prefix}/sample-media/:id/:kind`;
+      if (/^\/[^/]+$/.test(rest)) return `${prefix}/:action`;
+      if (/^\/[^/]+\/(draft|upload-cast|regenerate-suggestions)$/.test(rest)) {
+        return `${prefix}/:action/${rest.slice(rest.lastIndexOf('/') + 1)}`;
+      }
+      if (/^\/[^/]+\/runs\/[^/]+\/duplicate$/.test(rest)) {
+        return `${prefix}/:action/runs/:runId/duplicate`;
+      }
+      if (/^\/[^/]+\/media\/[^/]+$/.test(rest)) return `${prefix}/:action/media/:filename`;
+      return `${prefix}/:unmatched`;
+    }
+  }
+
+  if (path === `${cloudPrefix}/quotes` || path.startsWith(`${cloudPrefix}/quotes/`)) {
+    const rest = path.slice(`${cloudPrefix}/quotes`.length);
+    if (!rest) return `${cloudPrefix}/quotes`;
+    if (/^\/[^/]+$/.test(rest)) return `${cloudPrefix}/quotes/:quoteId`;
+    return `${cloudPrefix}/quotes/:unmatched`;
+  }
+
+  if (/^\/api\/opentv\/(?:stills|covers)\/[^/]+$/.test(path)) {
+    return path.replace(/^(\/api\/opentv\/(?:stills|covers))\/[^/]+$/, '$1/:file');
+  }
+
+  if (path === `${cloudPrefix}/3d/sculta/health`) return path;
+  if (path.startsWith(`${cloudPrefix}/3d/sculta/`)) return `${cloudPrefix}/3d/sculta/:unmatched`;
+
+  if (path === `${cloudPrefix}/jobs` || path.startsWith(`${cloudPrefix}/jobs/`)) {
+    const rest = path.slice(`${cloudPrefix}/jobs`.length);
+    if (!rest) return `${cloudPrefix}/jobs`;
+    if (/^\/[^/]+$/.test(rest)) return `${cloudPrefix}/jobs/:jobId`;
+    return `${cloudPrefix}/jobs/:unmatched`;
+  }
+
+  if (path === OPENTV_INTERNAL_PREFIX || path.startsWith(`${OPENTV_INTERNAL_PREFIX}/`)) {
+    const rest = path.slice(OPENTV_INTERNAL_PREFIX.length);
+    if (!rest) return `${OPENTV_INTERNAL_PREFIX}/:unmatched`;
+    if (INTERNAL_STATIC_SUBROUTES.has(rest)) return `${OPENTV_INTERNAL_PREFIX}${rest}`;
+    if (/^\/projects\/[^/]+$/.test(rest)) return `${OPENTV_INTERNAL_PREFIX}/projects/:projectId`;
+    if (/^\/projects\/[^/]+\/(canvas|produce|adapt|sculta|interactive)$/.test(rest)) {
+      return `${OPENTV_INTERNAL_PREFIX}/projects/:projectId/${rest.slice(rest.lastIndexOf('/') + 1)}`;
+    }
+    if (/^\/projects\/[^/]+\/canvas\/author$/.test(rest)) {
+      return `${OPENTV_INTERNAL_PREFIX}/projects/:projectId/canvas/author`;
+    }
+    if (/^\/projects\/[^/]+\/quotes\/preview$/.test(rest)) {
+      return `${OPENTV_INTERNAL_PREFIX}/projects/:projectId/quotes/preview`;
+    }
+    if (/^\/projects\/[^/]+\/quotes\/[^/]+$/.test(rest)) {
+      return `${OPENTV_INTERNAL_PREFIX}/projects/:projectId/quotes/:quoteId`;
+    }
+    if (/^\/jobs\/[^/]+\/cancel$/.test(rest)) return `${OPENTV_INTERNAL_PREFIX}/jobs/:jobId/cancel`;
+    if (/^\/jobs\/[^/]+$/.test(rest)) return `${OPENTV_INTERNAL_PREFIX}/jobs/:jobId`;
+    return `${OPENTV_INTERNAL_PREFIX}/:unmatched`;
+  }
+
+  if (path === cloudPrefix || path.startsWith(`${cloudPrefix}/`)) return `${cloudPrefix}/:unmatched`;
+  if (path === '/api' || path.startsWith('/api/')) return '/api/:unmatched';
+  return '/unmatched';
+}
+
+export function isSyntheticRequest(c: Pick<Context, 'req'>, env?: NodeJS.ProcessEnv): boolean {
+  const marked =
+    c.req.header('x-od-synthetic') === '1' || c.req.query('is_synthetic') === '1';
+  if (!marked) return false;
+  const pathname = (c.req.path || '/').split(/[?#]/, 1)[0]!.replace(/\/{2,}/g, '/');
+  const configuredToken = env?.OPENTV_SYNTHETIC_PROBE_TOKEN?.trim() || env?.SYNTHETIC_PROBE_TOKEN?.trim();
+  if (configuredToken) {
+    const providedToken = c.req.header('x-od-synthetic-token')?.trim();
+    if (providedToken && safeTokenEqual(providedToken, configuredToken)) return true;
+  }
+  return HEALTH_SILENT_ROUTES.has(pathname);
 }
 
 export function extractRejectedField(error: ZodError): string | undefined {
@@ -260,11 +575,19 @@ function toSafeError(error: unknown): Error {
 }
 
 function createSanitizedLensContext(c: Context): HonoContextLike {
+  const normalizedPath = normalizeLensPathname(c.req.path);
+  let origin = 'http://localhost';
+  try {
+    origin = new URL(c.req.url).origin;
+  } catch {
+    // fall back to a local origin when the raw URL is not parseable
+  }
+  const sanitizedUrl = `${origin}${normalizedPath}`;
   return {
     req: {
       method: c.req.method,
-      path: c.req.path,
-      url: c.req.url,
+      path: normalizedPath,
+      url: sanitizedUrl,
       header(name: string): string | undefined {
         const raw = c.req.header(name);
         if (!raw) return undefined;
@@ -477,7 +800,7 @@ export function metrics(env: NodeJS.ProcessEnv, options: MetricsOptions = {}) {
     const synthetic = isSyntheticContext();
     if (!synthetic) serviceErrorsTotal.inc({ product, surface });
     const safe = toSafeError(error);
-    const normalizedRoute = context.route ? normalizeHttpRoute(undefined, context.route, 500) : undefined;
+    const normalizedRoute = context.route ? normalizeLensPathname(context.route) : undefined;
     lens.captureError(safe, {
       area: context.area,
       ...(context.feature ? { feature: context.feature } : {}),
@@ -497,7 +820,7 @@ export function metrics(env: NodeJS.ProcessEnv, options: MetricsOptions = {}) {
     const lensHono = lens.honoMiddleware();
     return async (c, next) => {
       c.set('monitor', monitor);
-      const synthetic = isSyntheticRequest(c);
+      const synthetic = isSyntheticRequest(c, env);
       const sanitizedCtx = createSanitizedLensContext(c);
       await activeExecutionStorage.run(
         {
