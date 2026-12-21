@@ -41,9 +41,9 @@ it.each([
 ] as const)('maps locale %s to %s prefix for /updates/ and /help/ on merged and standalone hosts', (locale, prefix) => {
   expect(openDesignLocalizedUrl(locale, '/updates/')).toBe(`https://open-design.ai${prefix}/updates/`);
   expect(openDesignLocalizedUrl(locale, '/help/')).toBe(`https://open-design.ai${prefix}/help/`);
-  mount('https://open-design.powerformer.net');
-  expect(openDesignLocalizedUrl(locale, '/updates/')).toBe(`https://open-design.powerformer.net${prefix}/updates/`);
-  expect(openDesignLocalizedUrl(locale, '/help/')).toBe(`https://open-design.powerformer.net${prefix}/help/`);
+  mount('https://merged.example.test');
+  expect(openDesignLocalizedUrl(locale, '/updates/')).toBe(`https://merged.example.test${prefix}/updates/`);
+  expect(openDesignLocalizedUrl(locale, '/help/')).toBe(`https://merged.example.test${prefix}/help/`);
 });
 
 it('uses the configured Router origin on Test and hides an unconfigured entry', () => {

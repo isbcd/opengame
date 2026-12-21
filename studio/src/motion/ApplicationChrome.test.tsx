@@ -158,7 +158,7 @@ it.each([
   'routes %s account menu What\'s new and Help to same-origin merged-site paths for %s (OPEND-8210)',
   async (variant, locale, updatesPath, helpPath) => {
     await ensureLocaleNamespaces(locale as Locale, ['core']);
-    const mergedOrigin = 'https://open-design.powerformer.net';
+    const mergedOrigin = 'https://merged.example.test';
     document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
       origin: mergedOrigin,
       pagePrefix: '/studio',
