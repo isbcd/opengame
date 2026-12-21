@@ -14,12 +14,24 @@ export interface McpRecoveryEvent {
 export interface McpRecoveryRedis {
   get(key: string): Promise<string | null>;
   eval(script: string, numkeys: number, ...args: (string | number)[]): Promise<unknown>;
+  lpush?(key: string, ...elements: string[]): Promise<number>;
+  ltrim?(key: string, start: number, stop: number): Promise<unknown>;
+  expire?(key: string, seconds: number): Promise<number>;
+  rpop?(key: string): Promise<string | null>;
+}
+
+export interface McpRecoveryEventBus {
+  publish?(channel: string, payload: unknown): Promise<number>;
+  subscribe?(channel: string, listener: (payload: unknown, channel: string) => void): Promise<() => Promise<void>>;
 }
 
 export interface McpRecoveryReporterOptions {
-  readonly baseUrl: string;
-  readonly serviceToken: string;
+  readonly baseUrl?: string;
+  readonly serviceToken?: string;
+  /** Relay claimed transitions to Redis outbox instead of calling AMR directly (used by worker-media). */
+  readonly relayOnly?: boolean;
   readonly redis?: McpRecoveryRedis | null;
+  readonly eventBus?: McpRecoveryEventBus | null;
   readonly fetcher?: typeof fetch;
   readonly logger?: Pick<Logger, 'warn'>;
   readonly now?: () => number;
@@ -51,7 +63,13 @@ const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_RETRY_DELAYS_MS = [150, 400, 900] as const;
 const DEFAULT_MAX_REPORT_AGE_MS = 58_000;
 const KEY_PREFIX = 'om:mcp:recovery:v1:';
+export const MCP_RECOVERY_OUTBOX_KEY = 'om:mcp:recovery:outbox:v1';
+export const MCP_RECOVERY_OUTBOX_CHANNEL = 'om:mcp:recovery:outbox';
+const OUTBOX_MAX_ITEMS = 1_000;
+const OUTBOX_TTL_SEC = 120;
+const DEFAULT_OUTBOX_POLL_INTERVAL_MS = 5_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VALID_OUTCOMES = new Set<McpRecoveryOutcome>(['blocked', 'cleared', 'still_402']);
 
 // Single-key atomic round transition shared across API and media-worker pods.
 // Ensures one recoveryId per workspace blocking incident, filters stale async jobs created
@@ -72,8 +90,11 @@ local state = raw and cjson.decode(raw) or nil
 
 if event == 'blocked' then
   if state then
-    if jobCreatedAt > 0 and (jobCreatedAt < state.blockedAtMs or (state.clearedAtMs and jobCreatedAt < state.clearedAtMs)) then
+    if jobCreatedAt > 0 and ((jobCreatedAt + skewMs) < state.blockedAtMs or (state.clearedAtMs and (jobCreatedAt + skewMs) < state.clearedAtMs)) then
       return {'noop', state.id, '0'}
+    end
+    if state.clearedAtMs and at <= state.clearedAtMs then
+      return {'noop', state.id, tostring(state.clearedAtMs)}
     end
     if not state.clearedAtMs and (at - state.blockedAtMs) <= roundTtl * 1000 then
       return {'noop', state.id, tostring(state.blockedAtMs)}
@@ -101,7 +122,7 @@ if event == 'cleared' then
 end
 
 if event == 'still_402' then
-  if jobCreatedAt > 0 and jobCreatedAt < state.blockedAtMs then
+  if jobCreatedAt > 0 and (jobCreatedAt + skewMs) < state.blockedAtMs then
     return {'noop', state.id, '0'}
   end
   if state.still402AtMs or (at + skewMs) < state.blockedAtMs then
@@ -150,10 +171,41 @@ function parseRoundState(raw: string | null): RecoveryRoundState | null {
   }
 }
 
+function parseOutboxEvent(raw: string): McpRecoveryEvent | null {
+  try {
+    const parsed = JSON.parse(raw) as Partial<McpRecoveryEvent>;
+    if (
+      typeof parsed.workspaceId !== 'string'
+      || typeof parsed.recoveryId !== 'string'
+      || typeof parsed.observedAtMs !== 'number'
+      || typeof parsed.outcome !== 'string'
+      || !VALID_OUTCOMES.has(parsed.outcome as McpRecoveryOutcome)
+    ) {
+      return null;
+    }
+    const workspaceId = parsed.workspaceId.trim();
+    const recoveryId = parsed.recoveryId.trim();
+    const observedAtMs = Math.floor(parsed.observedAtMs);
+    if (!workspaceId || workspaceId.length > 128 || !UUID_RE.test(recoveryId) || !Number.isInteger(observedAtMs) || observedAtMs <= 0) {
+      return null;
+    }
+    return {
+      workspaceId,
+      recoveryId,
+      observedAtMs,
+      outcome: parsed.outcome as McpRecoveryOutcome,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export class McpRecoveryReporter {
   private readonly endpoint: string;
   private readonly serviceToken: string;
+  private readonly relayOnly: boolean;
   private readonly redis: McpRecoveryRedis | null;
+  private readonly eventBus: McpRecoveryEventBus | null;
   private readonly fetcher: typeof fetch;
   private readonly logger?: Pick<Logger, 'warn'>;
   private readonly now: () => number;
@@ -163,11 +215,15 @@ export class McpRecoveryReporter {
   private readonly maxReportAgeMs: number;
   private readonly localRounds = new Map<string, { state: RecoveryRoundState; expiresAtMs: number }>();
   private readonly inFlight = new Set<Promise<boolean>>();
+  private drainingOutbox = false;
 
   constructor(options: McpRecoveryReporterOptions) {
-    this.endpoint = `${options.baseUrl.replace(/\/+$/, '')}/api/internal/billing/mcp-recovery`;
-    this.serviceToken = options.serviceToken.trim();
+    const baseUrl = options.baseUrl?.trim() ?? '';
+    this.endpoint = baseUrl ? `${baseUrl.replace(/\/+$/, '')}/api/internal/billing/mcp-recovery` : '';
+    this.serviceToken = options.serviceToken?.trim() ?? '';
+    this.relayOnly = Boolean(options.relayOnly);
     this.redis = options.redis ?? null;
+    this.eventBus = options.eventBus ?? null;
     this.fetcher = options.fetcher ?? fetch;
     this.logger = options.logger;
     this.now = options.now ?? (() => Date.now());
@@ -204,7 +260,7 @@ export class McpRecoveryReporter {
     return Boolean(state && state.clearedAtMs === undefined && currentMs - state.blockedAtMs <= ROUND_TTL_SEC * 1000);
   }
 
-  /** True when an async job predates the active round's block or clearance timestamp and must not mutate recovery state. */
+  /** True when an async job predates the active round's block or clearance timestamp beyond NTP skew tolerance. */
   async isStaleJobForRound(
     workspaceId: string | null | undefined,
     jobCreatedAtMs: number,
@@ -214,7 +270,10 @@ export class McpRecoveryReporter {
     if (!trimmed || !Number.isFinite(jobCreatedAtMs) || jobCreatedAtMs <= 0) return false;
     const state = await this.readRoundState(trimmed, pool);
     if (!state) return false;
-    return jobCreatedAtMs < state.blockedAtMs || (state.clearedAtMs !== undefined && jobCreatedAtMs < state.clearedAtMs);
+    return (
+      jobCreatedAtMs + CLOCK_SKEW_TOLERANCE_MS < state.blockedAtMs
+      || (state.clearedAtMs !== undefined && jobCreatedAtMs + CLOCK_SKEW_TOLERANCE_MS < state.clearedAtMs)
+    );
   }
 
   /** Record an initial wallet balance refusal and report `blocked` once per round. */
@@ -271,7 +330,8 @@ export class McpRecoveryReporter {
   }
 
   /**
-   * Deliver an exact 4-field MCP recovery event to AMR using `x-opengame-service-token`.
+   * Deliver an exact 4-field MCP recovery event to AMR using `x-opengame-service-token`,
+   * or enqueue into the Redis outbox when running in `relayOnly` mode (media workers).
    * Fails fast on 4xx, retries transiently on 503/network failures (bounded by `retryDelaysMs`
    * and AMR's 60s report age window) while preserving the exact recoveryId and observedAtMs.
    */
@@ -280,8 +340,7 @@ export class McpRecoveryReporter {
     const recoveryId = event.recoveryId.trim();
     const observedAtMs = Math.floor(event.observedAtMs);
     if (
-      !this.serviceToken
-      || !workspaceId
+      !workspaceId
       || workspaceId.length > 128
       || !UUID_RE.test(recoveryId)
       || !Number.isInteger(observedAtMs)
@@ -297,6 +356,27 @@ export class McpRecoveryReporter {
       observedAtMs,
       outcome: event.outcome,
     });
+
+    if (this.relayOnly) {
+      if (!this.redis?.lpush) return false;
+      try {
+        await this.redis.lpush(MCP_RECOVERY_OUTBOX_KEY, body);
+        await this.redis.ltrim?.(MCP_RECOVERY_OUTBOX_KEY, 0, OUTBOX_MAX_ITEMS - 1);
+        await this.redis.expire?.(MCP_RECOVERY_OUTBOX_KEY, OUTBOX_TTL_SEC);
+        await this.eventBus?.publish?.(MCP_RECOVERY_OUTBOX_CHANNEL, { t: observedAtMs }).catch(() => {});
+        return true;
+      } catch (error) {
+        this.logger?.warn('Failed to relay MCP recovery event via Redis outbox', {
+          outcome: event.outcome,
+          errorName: error instanceof Error ? error.name : 'unknown',
+        });
+        return false;
+      }
+    }
+
+    if (!this.endpoint || !this.serviceToken) {
+      return false;
+    }
 
     const maxAttempts = 1 + this.retryDelaysMs.length;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -354,6 +434,78 @@ export class McpRecoveryReporter {
       }
     }
     return false;
+  }
+
+  /**
+   * Atomically pop and deliver queued worker-media MCP recovery events from Redis via API pods.
+   * Each `RPOP` elects strictly one API replica to POST the claimed 4-field event to AMR.
+   */
+  async drainOutboxOnce(limit = 50): Promise<number> {
+    if (this.relayOnly || !this.redis?.rpop || !this.endpoint || !this.serviceToken) return 0;
+    if (this.drainingOutbox) return 0;
+    this.drainingOutbox = true;
+    let dispatched = 0;
+    try {
+      for (let i = 0; i < limit; i += 1) {
+        let raw: string | null = null;
+        try {
+          raw = await this.redis.rpop(MCP_RECOVERY_OUTBOX_KEY);
+        } catch {
+          break;
+        }
+        if (!raw) break;
+        const event = parseOutboxEvent(raw);
+        if (!event) continue;
+        if (this.now() - event.observedAtMs > this.maxReportAgeMs) continue;
+        const delivery = this.sendEvent(event).finally(() => {
+          this.inFlight.delete(delivery);
+        });
+        this.inFlight.add(delivery);
+        dispatched += 1;
+      }
+    } finally {
+      this.drainingOutbox = false;
+    }
+    return dispatched;
+  }
+
+  /**
+   * Start draining worker-media relayed MCP recovery events on API pods (pubsub wake-up + bounded sweep).
+   * Returns an idempotent stop function for clean shutdown.
+   */
+  async startOutboxDrainer(options: {
+    readonly eventBus?: McpRecoveryEventBus | null;
+    readonly pollIntervalMs?: number;
+  } = {}): Promise<() => Promise<void>> {
+    if (this.relayOnly || !this.redis?.rpop || !this.endpoint || !this.serviceToken) {
+      return async () => {};
+    }
+    const bus = options.eventBus ?? this.eventBus;
+    const triggerDrain = () => {
+      void this.drainOutboxOnce().catch(() => {});
+    };
+    let unsubscribe: (() => Promise<void>) | undefined;
+    if (bus?.subscribe) {
+      try {
+        unsubscribe = await bus.subscribe(MCP_RECOVERY_OUTBOX_CHANNEL, triggerDrain);
+      } catch (error) {
+        this.logger?.warn('Failed to subscribe to MCP recovery outbox channel; using sweep fallback', {
+          errorName: error instanceof Error ? error.name : 'unknown',
+        });
+      }
+    }
+    const intervalMs = options.pollIntervalMs ?? DEFAULT_OUTBOX_POLL_INTERVAL_MS;
+    const timer = intervalMs > 0 ? setInterval(triggerDrain, intervalMs) : undefined;
+    timer?.unref?.();
+    triggerDrain();
+
+    let stopped = false;
+    return async () => {
+      if (stopped) return;
+      stopped = true;
+      if (timer) clearInterval(timer);
+      if (unsubscribe) await unsubscribe().catch(() => {});
+    };
   }
 
   private async transitionAndReport(
@@ -441,7 +593,16 @@ export class McpRecoveryReporter {
 
     if (outcome === 'blocked') {
       if (state) {
-        if (jobCreatedAtMs > 0 && (jobCreatedAtMs < state.blockedAtMs || (state.clearedAtMs !== undefined && jobCreatedAtMs < state.clearedAtMs))) {
+        if (
+          jobCreatedAtMs > 0
+          && (
+            jobCreatedAtMs + CLOCK_SKEW_TOLERANCE_MS < state.blockedAtMs
+            || (state.clearedAtMs !== undefined && jobCreatedAtMs + CLOCK_SKEW_TOLERANCE_MS < state.clearedAtMs)
+          )
+        ) {
+          return null;
+        }
+        if (state.clearedAtMs !== undefined && observedAtMs <= state.clearedAtMs) {
           return null;
         }
         if (state.clearedAtMs === undefined && observedAtMs - state.blockedAtMs <= ROUND_TTL_SEC * 1000) {
@@ -468,7 +629,7 @@ export class McpRecoveryReporter {
       return { recoveryId: state.id, observedAtMs: emittedAt };
     }
 
-    if (jobCreatedAtMs > 0 && jobCreatedAtMs < state.blockedAtMs) return null;
+    if (jobCreatedAtMs > 0 && jobCreatedAtMs + CLOCK_SKEW_TOLERANCE_MS < state.blockedAtMs) return null;
     if (state.still402AtMs !== undefined || observedAtMs + CLOCK_SKEW_TOLERANCE_MS < state.blockedAtMs) return null;
     if (state.clearedAtMs !== undefined && observedAtMs > state.clearedAtMs) return null;
     const emittedAt = Math.max(observedAtMs, state.blockedAtMs);
@@ -481,6 +642,7 @@ export function mcpRecoveryReporterFromConfig(
   config: Pick<AppConfig, 'AMR_API_INTERNAL_URL' | 'OPENGAME_INTERNAL_API_TOKEN'>,
   options: {
     readonly redis?: McpRecoveryRedis | null;
+    readonly eventBus?: McpRecoveryEventBus | null;
     readonly fetcher?: typeof fetch;
     readonly logger?: Pick<Logger, 'warn'>;
   } = {},
@@ -492,7 +654,31 @@ export function mcpRecoveryReporterFromConfig(
     baseUrl,
     serviceToken: token,
     redis: options.redis,
+    eventBus: options.eventBus,
     fetcher: options.fetcher,
     logger: options.logger,
+  });
+}
+
+/**
+ * Create a token-free relay reporter for worker-media pods. Transitions are still claimed
+ * atomically in shared Redis, while HTTP delivery to AMR is relayed through API pods via
+ * `MCP_RECOVERY_OUTBOX_KEY` so worker-media never holds `OPENGAME_INTERNAL_API_TOKEN`
+ * or opens Kubernetes egress to `amr-api:18080`.
+ */
+export function mcpRecoveryRelayReporter(options: {
+  readonly redis: McpRecoveryRedis;
+  readonly eventBus?: McpRecoveryEventBus | null;
+  readonly logger?: Pick<Logger, 'warn'>;
+  readonly now?: () => number;
+  readonly randomId?: () => string;
+}): McpRecoveryReporter {
+  return new McpRecoveryReporter({
+    relayOnly: true,
+    redis: options.redis,
+    eventBus: options.eventBus,
+    logger: options.logger,
+    now: options.now,
+    randomId: options.randomId,
   });
 }

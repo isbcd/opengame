@@ -4,7 +4,10 @@ import { afterEach, describe, it } from 'node:test';
 import { CloudError } from '../../src/contracts/errors.ts';
 import { balanceStopResult, isBalanceRefusal, isFailedBalanceJob } from '../../src/mcp/media-balance-result.ts';
 import {
+  MCP_RECOVERY_OUTBOX_CHANNEL,
+  MCP_RECOVERY_OUTBOX_KEY,
   McpRecoveryReporter,
+  mcpRecoveryRelayReporter,
   mcpRecoveryReporterFromConfig,
   type McpRecoveryEvent,
   type McpRecoveryRedis,
@@ -50,8 +53,14 @@ function createSharedRecoveryRedis(): McpRecoveryRedis {
 
       if (event === 'blocked') {
         if (state) {
-          if (jobCreatedAt > 0 && (jobCreatedAt < state.blockedAtMs || (state.clearedAtMs !== undefined && jobCreatedAt < state.clearedAtMs))) {
+          if (
+            jobCreatedAt > 0
+            && (jobCreatedAt + skewMs < state.blockedAtMs || (state.clearedAtMs !== undefined && jobCreatedAt + skewMs < state.clearedAtMs))
+          ) {
             return ['noop', state.id, '0'];
+          }
+          if (state.clearedAtMs !== undefined && at <= state.clearedAtMs) {
+            return ['noop', state.id, String(state.clearedAtMs)];
           }
           if (state.clearedAtMs === undefined && at - state.blockedAtMs <= roundTtl * 1000) {
             return ['noop', state.id, String(state.blockedAtMs)];
@@ -71,7 +80,7 @@ function createSharedRecoveryRedis(): McpRecoveryRedis {
         return ['emit', state.id, String(emittedAt)];
       }
       if (event === 'still_402') {
-        if (jobCreatedAt > 0 && jobCreatedAt < state.blockedAtMs) {
+        if (jobCreatedAt > 0 && jobCreatedAt + skewMs < state.blockedAtMs) {
           return ['noop', state.id, '0'];
         }
         if (state.still402AtMs !== undefined || at + skewMs < state.blockedAtMs) {
@@ -395,8 +404,8 @@ describe('OPEND-8250 MCP 402 guidance, balance circuit, and AMR recovery reporti
     assert.ok(cleared);
     assert.equal(cleared.observedAtMs, clockMs);
     await reporter.drain(1_000);
-    // Stale job created before clearedAtMs cannot reopen a new blocked round.
-    assert.equal(await reporter.reportBlocked('ws_skew', clockMs + 2_000, { jobCreatedAtMs: clockMs - 1_000 }), null);
+    // Stale job created before clearedAtMs (beyond <=1s NTP skew tolerance) cannot reopen a new blocked round.
+    assert.equal(await reporter.reportBlocked('ws_skew', clockMs + 2_000, { jobCreatedAtMs: clockMs - 2_000 }), null);
     assert.deepEqual(sent.map((e) => e.outcome), ['blocked', 'cleared']);
   });
 
@@ -480,8 +489,8 @@ describe('OPEND-8250 MCP 402 guidance, balance circuit, and AMR recovery reporti
             {
               db,
               storage,
-              eventBus: { publish: async () => {}, subscribe: async () => async () => {} },
-              logger: createLogger({ level: 'silent' }),
+              eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+              logger: createLogger({ level: 'error' }),
               workerId: 'worker-test-1',
               gateway,
               mcpRecovery,
@@ -530,5 +539,158 @@ describe('OPEND-8250 MCP 402 guidance, balance circuit, and AMR recovery reporti
     clockMs += 1_000;
     await runWorkerRejection({ hasBalanceAfterCheck: true, createdAtMs: clockMs });
     assert.equal(reported.length, 2);
+  });
+
+  it('applies clock-skew tolerance to stale-job checks and rejects pre-clear blocked events after clear', async () => {
+    const sent: McpRecoveryEvent[] = [];
+    let nowMs = 1_750_000_000_000;
+    let idSeq = 0;
+    const ids = [
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+      'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2',
+    ];
+    const reporter = new McpRecoveryReporter({
+      baseUrl: 'http://amr-api.internal.svc.cluster.local:18080',
+      serviceToken: 'svc-token',
+      now: () => nowMs,
+      randomId: () => ids[idSeq++] ?? 'cccccccc-cccc-4ccc-8ccc-ccccccccccc3',
+      fetcher: async (_url, init) => {
+        sent.push(JSON.parse(String(init?.body)) as McpRecoveryEvent);
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    const blocked = await reporter.reportBlocked('ws_skew_1', nowMs);
+    assert.equal(blocked?.recoveryId, ids[0]);
+
+    // A job created 500ms before blockedAtMs (within 1s NTP skew tolerance) is NOT treated as stale.
+    assert.equal(await reporter.isStaleJobForRound('ws_skew_1', nowMs - 500), false);
+    // A job created 1,500ms before blockedAtMs (beyond 1s skew tolerance) IS stale and ignored.
+    assert.equal(await reporter.isStaleJobForRound('ws_skew_1', nowMs - 1_500), true);
+    assert.equal(await reporter.reportStill402('ws_skew_1', nowMs + 200, { jobCreatedAtMs: nowMs - 1_500 }), null);
+    assert.equal(sent.length, 1);
+
+    // Within-skew job can still report still_402 once.
+    const still = await reporter.reportStill402('ws_skew_1', nowMs + 300, { jobCreatedAtMs: nowMs - 500 });
+    assert.equal(still?.outcome, 'still_402');
+    assert.equal(sent.length, 2);
+
+    // Clear the round at T + 2000ms.
+    const clearedAt = nowMs + 2_000;
+    nowMs = clearedAt;
+    const cleared = await reporter.reportCleared('ws_skew_1', clearedAt);
+    assert.equal(cleared?.outcome, 'cleared');
+    assert.equal(sent.length, 3);
+
+    // Delayed pre-clear blocked events (both >1s before clear and <1s before clear) must NOT reopen a round.
+    assert.equal(await reporter.reportBlocked('ws_skew_1', clearedAt - 1_500), null);
+    assert.equal(await reporter.reportBlocked('ws_skew_1', clearedAt - 200), null);
+    assert.equal(await reporter.reportBlocked('ws_skew_1', clearedAt), null);
+    assert.equal(sent.length, 3);
+
+    // A brand-new post-clear balance refusal opens a fresh recoveryId.
+    nowMs = clearedAt + 1_500;
+    const nextRound = await reporter.reportBlocked('ws_skew_1', nowMs);
+    assert.ok(nextRound);
+    assert.notEqual(nextRound.recoveryId, blocked?.recoveryId);
+    assert.equal(sent.length, 4);
+  });
+
+  it('relays worker-media recovery events through Redis outbox to API pods without worker AMR token', async () => {
+    const kv = new Map<string, string>();
+    const outbox: string[] = [];
+    const subscribers = new Map<string, Set<(payload: unknown, channel: string) => void>>();
+
+    const sharedRedis: McpRecoveryRedis = {
+      get: async (key) => kv.get(key) ?? null,
+      eval: async (_script, _numkeys, ...args) => {
+        // Minimal JS mirror of TRANSITION_LUA blocked transition for relay end-to-end verification.
+        const [key, event, newId, atRaw] = args as [string, string, string, number];
+        if (event === 'blocked' && !kv.has(key)) {
+          kv.set(key, JSON.stringify({ id: newId, blockedAtMs: Number(atRaw) }));
+          return ['emit', newId, String(atRaw)];
+        }
+        return ['noop', '', '0'];
+      },
+      lpush: async (key, ...elements) => {
+        assert.equal(key, MCP_RECOVERY_OUTBOX_KEY);
+        outbox.unshift(...elements);
+        return outbox.length;
+      },
+      ltrim: async (_key, start, stop) => {
+        outbox.splice(stop + 1);
+        if (start > 0) outbox.splice(0, start);
+        return 'OK';
+      },
+      expire: async () => 1,
+      rpop: async (key) => {
+        assert.equal(key, MCP_RECOVERY_OUTBOX_KEY);
+        return outbox.pop() ?? null;
+      },
+    };
+    const sharedEventBus = {
+      publish: async (channel: string, payload: unknown) => {
+        const listeners = subscribers.get(channel);
+        if (listeners) {
+          for (const fn of listeners) fn(payload, channel);
+        }
+        return listeners?.size ?? 0;
+      },
+      subscribe: async (channel: string, listener: (payload: unknown, channel: string) => void) => {
+        const set = subscribers.get(channel) ?? new Set();
+        set.add(listener);
+        subscribers.set(channel, set);
+        return async () => {
+          set.delete(listener);
+        };
+      },
+    };
+
+    const delivered: Array<{ url: string; token: string | null; body: McpRecoveryEvent }> = [];
+    const nowMs = Date.now();
+    const apiReporter = new McpRecoveryReporter({
+      baseUrl: 'http://amr-api.internal.svc.cluster.local:18080',
+      serviceToken: 'api-only-service-token',
+      redis: sharedRedis,
+      eventBus: sharedEventBus,
+      now: () => nowMs,
+      fetcher: async (url, init) => {
+        const headers = new Headers(init?.headers);
+        delivered.push({
+          url: String(url),
+          token: headers.get('x-opengame-service-token'),
+          body: JSON.parse(String(init?.body)) as McpRecoveryEvent,
+        });
+        return new Response(null, { status: 204 });
+      },
+    });
+    const workerRelay = mcpRecoveryRelayReporter({
+      redis: sharedRedis,
+      eventBus: sharedEventBus,
+      now: () => nowMs,
+      randomId: () => 'dddddddd-dddd-4ddd-8ddd-ddddddddddd4',
+    });
+
+    const stopDrainer = await apiReporter.startOutboxDrainer({ eventBus: sharedEventBus, pollIntervalMs: 0 });
+    try {
+      assert.equal(subscribers.get(MCP_RECOVERY_OUTBOX_CHANNEL)?.size, 1);
+      const emitted = await workerRelay.reportBlocked('ws_relay_1', nowMs);
+      assert.equal(emitted?.recoveryId, 'dddddddd-dddd-4ddd-8ddd-ddddddddddd4');
+      // Wait for async outbox drainer delivery triggered by eventBus wake-up.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await apiReporter.drain(2_000);
+      assert.equal(delivered.length, 1);
+      assert.equal(delivered[0]!.url, 'http://amr-api.internal.svc.cluster.local:18080/api/internal/billing/mcp-recovery');
+      assert.equal(delivered[0]!.token, 'api-only-service-token');
+      assert.deepEqual(delivered[0]!.body, {
+        workspaceId: 'ws_relay_1',
+        recoveryId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd4',
+        observedAtMs: nowMs,
+        outcome: 'blocked',
+      });
+      assert.equal(outbox.length, 0);
+    } finally {
+      await stopDrainer();
+    }
   });
 });

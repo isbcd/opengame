@@ -6857,7 +6857,10 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;
-  const mcpRecovery = mcpRecoveryReporterFromConfig(config, { redis: redisCmd, logger });
+  const mcpRecovery = mcpRecoveryReporterFromConfig(config, { redis: redisCmd, eventBus, logger });
+  const stopMcpRecoveryOutbox = mcpRecovery
+    ? await mcpRecovery.startOutboxDrainer({ eventBus })
+    : undefined;
   const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge } = createApiApp({
     trailerRuntime,
     config,
@@ -6889,7 +6892,10 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   });
   shutdown.register('cloud-tracking', () => cloudTracking.shutdown({ timeoutMs: 3000 }));
   if (mcpRecovery) {
-    shutdown.register('mcp-recovery-reporter', () => mcpRecovery.drain(3000));
+    shutdown.register('mcp-recovery-reporter', async () => {
+      await stopMcpRecoveryOutbox?.();
+      await mcpRecovery.drain(3000);
+    });
   }
 
   // In AUTH_MODE=dev, eagerly provision the dev tenant & welcome project (non-fatal if catalog isn't synced yet).

@@ -56,7 +56,7 @@ export function balanceStopResult(
         topupLink: guidance!.topupLink,
         topup: guidance!.topup,
       };
-  const topupUrl = typeof details.topupUrl === 'string' ? details.topupUrl : undefined;
+  const topupUrl = typeof details?.topupUrl === 'string' ? details.topupUrl : undefined;
   const message = topupUrl
     ? `Insufficient balance for this generation. Stop submitting this batch and do not retry automatically. Ask the user to top up at ${topupUrl} and wait for their confirmation before resuming.`
     : 'Insufficient balance for this generation. Stop submitting this batch and do not retry automatically. Tell the user to check available credits for this model in OpenDesign Console. Wait for their confirmation before resuming.';
