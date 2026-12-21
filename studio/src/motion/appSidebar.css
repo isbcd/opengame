@@ -710,6 +710,14 @@
   background: transparent;
 }
 
+/* Continue the Design Studio glow above the stream without moving the header. */
+.om-app-collapsed-bar[data-sidebar-collapsed][data-variant='bar']:has(
+  + .motion-workspace > .om-super-agent-host:not([hidden]) .om-sa-stream[data-mode='design'] .om-sa-mode-showcase
+) {
+  background-image: radial-gradient(ellipse 52% 28svh at 50% 100%,
+    color-mix(in srgb, var(--motion-accent) 6%, transparent), transparent 64%);
+}
+
 .om-app-collapsed-bar[data-variant='overlay'] {
   position: absolute;
   top: 0;

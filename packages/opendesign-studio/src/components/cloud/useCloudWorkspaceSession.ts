@@ -35,6 +35,7 @@ interface DesignSessionPayload {
 
 type Runtime = { session: Session; context: WorkspaceCollabContext | null };
 type Selection = Pick<WorkspaceDirectoryItem, 'workspaceId' | 'workspaceMemberId'>;
+const ACCOUNT_CHANGED = 'motion:account-changed';
 
 async function fetchDesignSession(signal?: AbortSignal): Promise<DesignSessionPayload> {
   const host = workbenchHost();
@@ -104,6 +105,7 @@ function toCollabContext(
     workspaceType: ws.workspaceType,
     workspaceMemberId: ws.workspaceMemberId,
     appUserId: payload.user?.appUserId ?? null,
+    selfAvatarUrl: payload.user?.avatarUrl ?? null,
     role: ws.role,
     memberStatus: 'active',
     lifecycleState: ws.lifecycleState,
@@ -137,6 +139,7 @@ export function useCloudWorkspaceSession(options: { shouldHoldRevokedWorkspace?:
   const [recovering, setRecovering] = useState(false);
   const current = useRef<Runtime | null | undefined>(undefined);
   const epoch = useRef(0);
+  const selectionEvent = useRef<Event | null>(null);
   const shouldHold = useRef(options.shouldHoldRevokedWorkspace);
   shouldHold.current = options.shouldHoldRevokedWorkspace;
 
@@ -205,13 +208,13 @@ export function useCloudWorkspaceSession(options: { shouldHoldRevokedWorkspace?:
 
   useEffect(() => {
     void refresh();
-    const onAccountChange = () => {
-      void refresh();
+    const onAccountChange = (event: Event) => {
+      if (event !== selectionEvent.current) void refresh();
     };
-    window.addEventListener('motion:account-changed', onAccountChange);
+    window.addEventListener(ACCOUNT_CHANGED, onAccountChange);
     window.addEventListener('focus', onAccountChange);
     return () => {
-      window.removeEventListener('motion:account-changed', onAccountChange);
+      window.removeEventListener(ACCOUNT_CHANGED, onAccountChange);
       window.removeEventListener('focus', onAccountChange);
     };
   }, [refresh]);
@@ -232,6 +235,11 @@ export function useCloudWorkspaceSession(options: { shouldHoldRevokedWorkspace?:
       if (!response.ok) {
         throw new DesignCloudApiError(response.status, 'WORKSPACE_SELECT_FAILED', path, false, false);
       }
+      // The shared session has changed. Invalidate the shell's task list immediately,
+      // but let this switcher await its own refresh without duplicating the request.
+      selectionEvent.current = new Event(ACCOUNT_CHANGED);
+      window.dispatchEvent(selectionEvent.current);
+      selectionEvent.current = null;
       await refresh();
     },
     [refresh],

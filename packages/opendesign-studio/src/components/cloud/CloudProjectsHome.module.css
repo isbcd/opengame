@@ -12,7 +12,7 @@
   all: revert-layer;
 }
 
-.bar, .identity, .tools, .row, .notice, .state, .empty {
+.bar, .identity, .tools, .catalogTools, .row, .notice, .state, .empty {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -32,6 +32,7 @@
 .identity { min-width: 0; gap: 12px; }
 .identity strong { font-size: 17px; letter-spacing: -.5px; }
 .tools { margin-inline-start: auto; gap: 4px; }
+.catalogTools { justify-content: flex-end; }
 .switcher {
   max-width: min(44vw, 260px);
   min-height: 32px;
@@ -48,7 +49,12 @@
   white-space: nowrap;
 }
 .switcher svg { flex: none; }
-.directory { max-width: min(90vw, 320px); max-height: min(dvh, 420px); overflow: auto; }
+.directory {
+  max-width: min(90vw, 320px);
+  max-height: min(420px, var(--available-height, 100dvh));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
 .directory bdi, .directory a { white-space: normal; overflow-wrap: anywhere; }
 .directory a { text-decoration: none; }
 

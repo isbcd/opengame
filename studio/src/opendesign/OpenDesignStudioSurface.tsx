@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Button } from 'open-design-ui/button';
+import { OpenDesignToolbarProvider } from './openDesignToolbar';
 import type { SuperAgentDesignModuleId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { useI18n as useHostI18n } from '../i18n/I18n';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
@@ -48,6 +49,7 @@ export interface OpenDesignStudioSurfaceProps {
   projectId: string | null;
   embedded?: boolean;
   catalogOnly?: boolean;
+  catalogToolsHost?: HTMLElement | null;
   activeScenario?: string;
   externalRevision?: string;
   externalReloadKey?: number;
@@ -105,6 +107,7 @@ export default function OpenDesignStudioSurface({
   projectId,
   embedded = false,
   catalogOnly = false,
+  catalogToolsHost,
   activeScenario,
   externalRevision,
   externalReloadKey,
@@ -350,26 +353,29 @@ export default function OpenDesignStudioSurface({
       )}
       {runtime !== undefined ? (
         <OpenDesignLocaleProvider locale={locale}>
-          <OpenDesignRouterProvider route={route} onNavigate={handleRouteNavigate}>
-            <CloudWorkspace
-              context={activeContext}
-              authenticated={authenticated}
-              workspaceMemberId={authenticated ? (activeContext.workspaceMemberId ?? undefined) : undefined}
-              pilotEnabled={false}
-              catalogOnly={catalogOnly}
-              hideWorkspaceControls
-              activeScenario={activeScenario}
-              externalRevision={externalRevision}
-              externalReloadKey={externalReloadKey}
-              onAttachTemplate={onAttachResource ? handleAttachTemplate : undefined}
-              onAttachSystem={onAttachResource ? handleAttachSystem : undefined}
-              workspaceRevoked={workspaceRevoked}
-              onUnsavedDraftChange={setHasUnsavedDraft}
-              select={select}
-              logout={logout}
-              refreshSession={refresh}
-            />
-          </OpenDesignRouterProvider>
+          <OpenDesignToolbarProvider>
+            <OpenDesignRouterProvider route={route} onNavigate={handleRouteNavigate}>
+              <CloudWorkspace
+                context={activeContext}
+                authenticated={authenticated}
+                hideWorkspaceControls
+                workspaceMemberId={authenticated ? (activeContext.workspaceMemberId ?? undefined) : undefined}
+                pilotEnabled={false}
+                catalogOnly={catalogOnly}
+                catalogToolsHost={catalogToolsHost}
+                activeScenario={activeScenario}
+                externalRevision={externalRevision}
+                externalReloadKey={externalReloadKey}
+                onAttachTemplate={onAttachResource ? handleAttachTemplate : undefined}
+                onAttachSystem={onAttachResource ? handleAttachSystem : undefined}
+                workspaceRevoked={workspaceRevoked}
+                onUnsavedDraftChange={setHasUnsavedDraft}
+                select={select}
+                logout={logout}
+                refreshSession={refresh}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignToolbarProvider>
         </OpenDesignLocaleProvider>
       ) : null}
     </div>

@@ -22,6 +22,7 @@ export function CloudWorkspaceSwitcher({ context, select, disabled }: {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const switching = useRef<AbortController | undefined>(undefined);
+  const currentItem = useRef<HTMLDivElement>(null);
   useEffect(() => () => switching.current?.abort(), []);
   useEffect(() => {
     const abort = new AbortController();
@@ -54,14 +55,19 @@ export function CloudWorkspaceSwitcher({ context, select, disabled }: {
   }
 
   return <>
-    <Dropdown>
+    <Dropdown onOpenChangeComplete={open => {
+      if (!open || !currentItem.current) return;
+      currentItem.current.focus({ preventScroll: true });
+      currentItem.current.scrollIntoView({ block: 'nearest' });
+    }}>
       <DropdownTrigger className={styles.switcher} aria-label={t('workspaceSwitcher.title') + ' · ' + name}
         disabled={pending || disabled || !current}>
         <bdi>{name}</bdi><ChevronDown size={14} />
       </DropdownTrigger>
       <DropdownContent className={styles.directory}>
         <DropdownRadioGroup value={context.workspaceId} onValueChange={switchTo}>
-          {items.map(row => <DropdownRadioItem key={row.workspaceId} value={row.workspaceId}>
+          {items.map(row => <DropdownRadioItem key={row.workspaceId} value={row.workspaceId}
+            ref={row.workspaceId === context.workspaceId ? currentItem : undefined}>
             <bdi>{workspaceLabel(row.workspaceName)}</bdi>
           </DropdownRadioItem>)}
         </DropdownRadioGroup>

@@ -3,6 +3,7 @@ import { isCompanion, workbenchHost } from '../../platform/hosted-runtime';
 import { isBrowserWorkspace } from '../../collab/workspace-identity';
 import { CloudMemberConsole } from './CloudMemberConsole';
 import { CloudWorkspaceSwitcher } from './CloudWorkspaceSwitcher';
+import { CommentAvatarProvider } from '../../comments/CommentAvatar';
 import { cloudDirectory, type useCloudWorkspaceSession } from './useCloudWorkspaceSession';
 import { CloudPilotSession, setInitialPrompt, useCloudPilotActions } from './CloudPilot';
 import { DesktopMigrationModal } from './DesktopMigrationModal';
@@ -13,6 +14,7 @@ import { CloudProjectActions } from './CloudProjectActions';
 import { migrationCopy } from './migration-copy';
 import { workspaceReadOnlyCopy, workspaceReadOnlyMessage, workspaceReadOnlyState } from './workspace-readonly-copy';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useI18n } from '../../i18n';
 import { navigate, registerNavigationGuard, useRoute } from '../../router';
 import {
@@ -46,6 +48,7 @@ export function CloudWorkspace({
   workspaceRevoked = false,
   catalogOnly = false,
   hideWorkspaceControls = false,
+  catalogToolsHost,
   activeScenario,
   externalRevision,
   externalReloadKey,
@@ -60,6 +63,7 @@ export function CloudWorkspace({
   workspaceRevoked?: boolean;
   catalogOnly?: boolean;
   hideWorkspaceControls?: boolean;
+  catalogToolsHost?: HTMLElement | null;
   activeScenario?: string;
   externalRevision?: string;
   externalReloadKey?: number;
@@ -84,6 +88,7 @@ export function CloudWorkspace({
         pilotEnabled={pilotEnabled && !isCompanion(host)}
         catalogOnly={catalogOnly}
         hideWorkspaceControls={hideWorkspaceControls}
+        catalogToolsHost={catalogToolsHost}
         activeScenario={activeScenario}
         onAttachTemplate={onAttachTemplate}
         onAttachSystem={onAttachSystem}
@@ -111,6 +116,7 @@ function Projects({
   pilotEnabled,
   catalogOnly = false,
   hideWorkspaceControls = false,
+  catalogToolsHost,
   activeScenario,
   onAttachTemplate,
   onAttachSystem,
@@ -120,6 +126,7 @@ function Projects({
   pilotEnabled: boolean;
   catalogOnly?: boolean;
   hideWorkspaceControls?: boolean;
+  catalogToolsHost?: HTMLElement | null;
   activeScenario?: string;
   onAttachTemplate?: (item: DesignTemplate) => void;
   onAttachSystem?: (item: DesignSystemSummary) => void;
@@ -231,6 +238,12 @@ function Projects({
   ) : undefined;
 
   return <main className={styles.home}>
+    {catalogToolsHost && catalogHeaderTools && createPortal(
+      <div className="od-cloud-surface" data-catalog-only="true" data-theme="dark">
+        <div className={styles.catalogTools}>{catalogHeaderTools}</div>
+      </div>,
+      catalogToolsHost,
+    )}
     {!catalogOnly && <header className={styles.bar} data-hosted={hosted}>
       <div className={styles.identity}>
         {!hosted && <>
@@ -275,7 +288,7 @@ function Projects({
       </div>}
       <CloudDesignLanding hosted={hosted} pilotEnabled={pilotEnabled} client={client} templates={templates} systems={designSystems}
         projects={projects} workspaceReadOnly={workspaceReadOnly} isGuest={authenticated === false || context.workspaceId === 'guest'} creating={creating}
-        catalogOnly={catalogOnly} activeScenario={activeScenario} headerTools={catalogHeaderTools}
+        catalogOnly={catalogOnly} activeScenario={activeScenario} headerTools={catalogToolsHost === undefined ? catalogHeaderTools : undefined}
         onAttachTemplate={onAttachTemplate} onAttachSystem={onAttachSystem}
         create={create} renderProject={project => {
           const matchedTemplate = project.templateId ? templates.find(item => item.templateId === project.templateId) : undefined;
@@ -473,7 +486,7 @@ function ProjectSession({
   const readOnlyState = workspaceReadOnlyState(context, { authenticated });
   const current = { ...project, visibility: visibility ?? project.visibility, capabilities: state.capabilities ?? project.capabilities,
     projectMode: state.projectMode ?? project.projectMode };
-  return <CloudPilotSession enabled={pilotEnabled && !readOnlyState.readOnly} client={client} project={current}
+  const editor = <CloudPilotSession enabled={pilotEnabled && !readOnlyState.readOnly} client={client} project={current}
     hasUnsavedChanges={state.hasUnsavedChanges}
     onDiscardUnsaved={() => controller.setDirty(false)}
     onRunCompleted={() => { void controller.pollNow(); }}>
@@ -501,4 +514,5 @@ function ProjectSession({
         workspaceBillingUrl: readOnlyState.billingUrl,
       }} />
   </CloudPilotSession>;
+  return <CommentAvatarProvider context={context} viewers={state.activeViewers}>{editor}</CommentAvatarProvider>;
 }
