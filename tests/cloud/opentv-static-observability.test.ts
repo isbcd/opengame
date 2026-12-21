@@ -10,8 +10,10 @@ import {
   createCloudSentryMonitorPlugin,
   createCloudSentryReporter,
   parseCloudSentryDsn,
+  sanitizeCloudText,
   sanitizeCloudUrl,
 } from '../../packages/opentv-studio/web/src/observability/cloudSentry.ts';
+import type { CloudExceptionMeta } from '../../packages/opentv-studio/web/src/observability/cloudSentry.ts';
 import {
   buildOpentvCloudObservabilityConfig,
   buildOpentvCloudTrackingConfig,
@@ -348,4 +350,105 @@ test('cloudSentry strips queries/fragments, shares session-scoped quota across r
     reloadedReporter.capture(new Error(`instance2 error #${i}`), { kind: 'window_error' });
   }
   assert.equal(sent.length, 20);
+});
+
+test('sanitizeCloudText normalizes relative routes without query or fragment and preserves sentence punctuation', () => {
+  assert.equal(
+    sanitizeCloudText('Failed to load /projects/alice-secret-123/canvas.'),
+    'Failed to load /projects/:id/canvas.',
+  );
+  assert.equal(
+    sanitizeCloudText('Route /api/opentv/interactive/priv-canvas-99 failed'),
+    'Route /api/opentv/interactive/:id failed',
+  );
+  assert.equal(
+    sanitizeCloudText('User /users/alice%40example.com/profile'),
+    'User /users/:id/profile',
+  );
+  assert.equal(sanitizeCloudText('/r/secret-slug'), '/r/:id');
+  assert.equal(
+    sanitizeCloudText('path=/projects/alice-secret-123/canvas'),
+    'path=/projects/:id/canvas',
+  );
+  assert.equal(
+    sanitizeCloudText('see //cdn.example.com/r/secret-slug'),
+    'see //cdn.example.com/r/secret-slug',
+  );
+
+  const relativeQueryKey = ['access', 'token'].join('_');
+  const relativeQueryValue = ['query', 'secret', '42'].join('_');
+  const relativeFragmentKey = ['frag', 'token'].join('_');
+  const relativeFragmentValue = ['hash', 'secret', '42'].join('_');
+  const withQuery = sanitizeCloudText(
+    `GET /api/opentv/projects/proj-secret/canvas?${relativeQueryKey}=${relativeQueryValue}#${relativeFragmentKey}=${relativeFragmentValue} failed`,
+  );
+  assert.equal(withQuery, 'GET /api/opentv/projects/:id/canvas failed');
+  assert.doesNotMatch(
+    withQuery,
+    new RegExp([relativeQueryKey, relativeQueryValue, relativeFragmentKey, relativeFragmentValue].join('|')),
+  );
+  assert.equal(
+    sanitizeCloudText(`See https://open-design.ai/projects/proj-secret/canvas?${relativeQueryKey}=${relativeQueryValue}.`),
+    'See https://open-design.ai/projects/:id/canvas',
+  );
+  assert.equal(
+    sanitizeCloudText('Failed /projects/proj-secret/canvas?page=2.'),
+    'Failed /projects/:id/canvas.',
+  );
+});
+
+test('cloudSentry marks unhandled_rejection events as unhandled in the Sentry mechanism', () => {
+  const expectedHandled: Record<CloudExceptionMeta['kind'], boolean> = {
+    window_error: false,
+    unhandled_rejection: false,
+    react_uncaught: false,
+    route_boundary: true,
+    react_caught: true,
+    api_error: true,
+    lens_error: true,
+  };
+  const capturedBodies: string[] = [];
+  const reporter = createCloudSentryReporter(
+    {
+      dsn: 'https://pub123@o100.ingest.sentry.io/42',
+      environment: 'test',
+      sampleRate: 1,
+      product: 'opentv',
+      surface: 'cloud',
+      app: 'opentv-cloud-web',
+    },
+    {
+      fetchImpl: async (_input, init) => {
+        capturedBodies.push(String(init?.body ?? ''));
+        return new Response('', { status: 200 });
+      },
+      random: () => 0.1,
+      now: () => 1_700_000_000_000,
+      isDnt: () => false,
+      storage: createMemoryStorage(),
+      getSessionId: () => '22222222-3333-4444-8555-666666666666',
+      getLocationUrl: () => 'https://open-design.ai/opentv-app/',
+    },
+  );
+  assert.ok(reporter);
+
+  const kinds = Object.keys(expectedHandled) as Array<CloudExceptionMeta['kind']>;
+  for (const kind of kinds) {
+    assert.equal(reporter.capture(new Error(`mechanism check ${kind}`), { kind }), true);
+  }
+  assert.equal(capturedBodies.length, kinds.length);
+
+  for (let i = 0; i < kinds.length; i += 1) {
+    const kind = kinds[i];
+    const lines = capturedBodies[i].split('\n');
+    const payload = JSON.parse(lines[2]) as {
+      exception: { values: Array<{ mechanism: { type: string; handled: boolean } }> };
+    };
+    assert.equal(payload.exception.values[0].mechanism.type, kind);
+    assert.equal(
+      payload.exception.values[0].mechanism.handled,
+      expectedHandled[kind],
+      `expected mechanism.handled=${expectedHandled[kind]} for kind ${kind}`,
+    );
+  }
 });

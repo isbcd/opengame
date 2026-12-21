@@ -60,6 +60,13 @@ export interface CloudExceptionMeta {
   readonly extra?: Record<string, unknown>;
 }
 
+const HANDLED_EXCEPTION_KINDS = new Set<CloudExceptionMeta['kind']>([
+  'route_boundary',
+  'react_caught',
+  'api_error',
+  'lens_error',
+]);
+
 export interface ParsedSentryDsn {
   readonly dsn: string;
   readonly envelopeUrl: string;
@@ -225,7 +232,15 @@ export function sanitizeCloudText(value: string): string {
       '[redacted-token]',
     )
     .replace(/https?:\/\/[^\s<>"')]+/gi, (match) => sanitizeCloudUrl(match))
-    .replace(/(^|[\s"'(\[])(\/[^\s<>"')?#]+)(?:[?#][^\s<>"')]+)/g, (_m, lead: string, pathPart: string) => `${lead}${sanitizeCloudUrl(pathPart)}`)
+    .replace(
+      /(^|[\s"'(\[=])(\/(?!\/)[^\s<>"')?#]+)(?:[?#][^\s<>"')]+)?/g,
+      (match, lead: string, pathPart: string) => {
+        const trailing = /[.,;:]+$/.exec(match)?.[0] ?? '';
+        const pathWithoutTrailing =
+          trailing && pathPart.endsWith(trailing) ? pathPart.slice(0, -trailing.length) : pathPart;
+        return `${lead}${sanitizeCloudUrl(pathWithoutTrailing)}${trailing}`;
+      },
+    )
     .replace(/\b[A-Z0-9._%+-]+(?:@|%40)[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[redacted-email]')
     .slice(0, 1024);
 }
@@ -576,7 +591,7 @@ export function createCloudSentryReporter(
             type: safeName,
             value: safeMessage,
             ...(frames ? { stacktrace: { frames } } : {}),
-            mechanism: { type: meta.kind, handled: meta.kind !== 'window_error' && meta.kind !== 'react_uncaught' },
+            mechanism: { type: meta.kind, handled: HANDLED_EXCEPTION_KINDS.has(meta.kind) },
           },
         ],
       },
