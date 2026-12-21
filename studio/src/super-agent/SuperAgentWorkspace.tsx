@@ -50,6 +50,7 @@ import {
 } from '../../../shared/super-agent';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
+import { cloudModelStatus } from './cloudModelStatus';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { RouteSurfaceFallback } from '../motion/RouteSurfaceFallback';
@@ -3589,24 +3590,12 @@ export function SuperAgentWorkspace({
   }, [onOpenAgentSettings]);
 
   const agentStatus = useMemo(() => {
-    const cloudStatus = (pilotRuntime?: AgentRuntimeInfo) => {
-      const readyAgents = pilotRuntime && pilotRuntime.status === 'online'
-        ? pilotRuntime.agents.filter(item => item.installed && item.auth !== 'signed-out')
-        : [];
-      const modelCount = readyAgents.reduce((total, agent) => total + agent.models.length, 0);
-      if (pilotRuntime?.emptyModelGrant) {
-        return { label: t('Cloud models'), detail: t('No cloud models on your current plan.'), ready: false, count: 0, loading: false };
-      }
-      return modelCount > 0
-        ? { label: t('Cloud models'), detail: t('{count} models available', { count: modelCount }), ready: true, count: readyAgents.length, loading: false }
-        : { label: t('Cloud models'), detail: t('Cloud models are temporarily unavailable.'), ready: false, count: 0, loading: false };
-    };
     if (isCloudOnly) {
       if (runtimesLoading && !runtimesDir) {
         return { label: t('Cloud models'), detail: t('Loading cloud models…'), ready: false, count: 0, loading: true };
       }
       const pilotRuntime = availableRuntimes.find(rt => rt.id === PILOT_RUNTIME_ID);
-      return cloudStatus(pilotRuntime);
+      return cloudModelStatus(pilotRuntime, t);
     }
     if (!agentsLoaded) {
       return { label: t('Local Agents'), detail: t('Checking Agent runtimes…'), ready: false, count: 0, loading: true };
@@ -3619,7 +3608,7 @@ export function SuperAgentWorkspace({
       : [];
 
     if (targetRuntime?.id === PILOT_RUNTIME_ID || runtimesDir?.deploymentMode === 'cloud') {
-      return cloudStatus(targetRuntime);
+      return cloudModelStatus(targetRuntime, t);
     }
     if (readyOnlineRuntimes.length > 0 && readyAgents.length > 0) {
       const activeFirst = [

@@ -13,9 +13,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { formatReasoningLabel, matchSupportedReasoning, resolveReasoningForModel } from './agentModelReasoning';
 import { chatModelPreviews } from './chatModelPreviews';
 import './chatModelPreviews.css';
-import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
-import { trackV2ElementClicked } from '../motion/trackingV2';
-import { useV2RouteContext } from '../router/V2RouteContext';
+import { useCloudModelGate } from './useCloudModelGate';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
@@ -193,22 +191,9 @@ export function AgentModelPicker({
   // The cloud offers one runtime with one Agent, so only its models are shown (OPEND-5964).
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const cloud = activeRuntime?.id === PILOT_RUNTIME_ID || !externalAgentSetup;
-  const route = useV2RouteContext({ page: 'chat', studio: studioId });
+  const openGate = useCloudModelGate({ studioId, onGuestPick, onOpenChange, onRefreshRuntimes });
   const locked = activeRuntime?.id === PILOT_RUNTIME_ID ? chatModelPreviews(activeAgent, Boolean(onGuestPick)) : [];
   const emptyGrant = activeRuntime?.emptyModelGrant && !locked.length;
-  const openGate = (plan?: 'go' | 'plus' | 'pro') => {
-    const entryId = newCampaignEntryId();
-    trackV2ElementClicked({
-      page: route.page, scene: route.scene, area: 'entitlement_gate',
-      element: onGuestPick ? 'sign_in' : 'upgrade', hook_id: 'model_switcher_gate', entry_id: entryId,
-    }, { studio: studioId });
-    onOpenChange(false);
-    if (onGuestPick) return onGuestPick(entryId);
-    openBalanceGate({
-      reason: 'plan_not_included', requiredPlan: plan, hookId: 'model_picker_upgrade',
-      studioId, entryId, modality: 'all', onRecovered: onRefreshRuntimes,
-    });
-  };
   const cloudHasResolvedModel = Boolean(selectedModelMeta || (selection.model && selection.model !== 'default'));
   const activeProviderRef = { id: activeAgent?.icon ?? (cloud ? 'cloud' : selection.engine), custom: false };
   const triggerPrimaryLabel = selectedModelMeta?.label
