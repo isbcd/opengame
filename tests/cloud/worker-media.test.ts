@@ -121,10 +121,8 @@ import {
 } from '../../src/workers/media-ingest.ts';
 import { createFakeDb, InMemoryStorage, JID_A, PID_A, UID_A, WID_A } from './worker-media-fixtures.ts';
 const execFileAsync = promisify(execFile);
-
 const JID_B = '55555555-5555-4555-8555-555555555555';
 const SHA_A = 'a'.repeat(64);
-
 const SILENT_LOGGER = createLogger({ level: 'error', sink: () => {} });
 
 function crc32(buf: Buffer): number {
@@ -3431,6 +3429,9 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
       assert.equal(enqueued[0].name, 'upload_commit');
       assert.equal(enqueued[1].name, 'upload_commit');
       assert.equal(enqueued[2].name, 'url_fetch'); assert.equal(quotaGates.length, 3, 'MCP URL project imports reserve through the quota gate'); assert.equal(quotaGates[2], (enqueued[2].payload as { jobId: string }).jobId);
+      const blockedImport = new CloudImportAssetsService({ store, storage, queues: { enqueueMediaIngest: async () => ({}) as never }, config: { S3_PRESIGN_PUT_TTL_SEC: 900, ALLOW_DOH_FAKEIP_FALLBACK: false }, libraryQuota: { gateUpload: async () => { throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'full', { status: 413 }); } } as never, urlValidation: { resolveDns: true, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }] } });
+      const blocked = await blockedImport.importItems(auth, { projectId: PID_A, requestId: 'req-hard-block-url', items: [{ itemId: 'url-blocked', source: { kind: 'url', url: 'https://cdn.example.com/full.png' } }] });
+      assert.equal(blocked.status, 'failed'); assert.equal(blocked.items[0]?.error?.code, 'LIBRARY_QUOTA_EXCEEDED');
 
       const workerDeps = {
         db: statefulDb,

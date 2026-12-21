@@ -598,13 +598,13 @@ export async function refreshLibraryCopyReservation(
       ), held AS (
         SELECT coalesce(sum(reserved_bytes), 0) AS held_bytes
         FROM library_quota_reservations
-        WHERE workspace_id = ${workspaceId} AND state = 'active'
+        WHERE workspace_id = ${workspaceId} AND state = 'active' AND expires_at > now()
       )
       SELECT (SELECT used_bytes FROM usage) + (SELECT held_bytes FROM held) + ${sizeBytes} <= ${effectiveLimit} AS available
     `);
     const available = Array.isArray(capacity)
       ? (capacity[0] as { available?: boolean | string | number } | undefined)?.available
-      : (capacity as { rows?: Array<{ available?: boolean | string | number }> }).rows?.[0]?.available;
+      : (capacity as unknown as { rows?: Array<{ available?: boolean | string | number }> }).rows?.[0]?.available;
     return available === true || available === 't' || available === 1;
   }
   const result = await db.execute(sql`
