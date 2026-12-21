@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import type { Context } from 'hono';
 import {
   HOST_SESSION_RESOLVE_PATH,
@@ -67,34 +68,51 @@ function normalizeResolvedIdentity(payload: unknown): TvSessionResolveIdentity |
 
 /**
  * Contract ① (`opentv-api` -> `opengame-api`):
- * Resolves browser `om_session` via internal HTTP without touching the host DB.
+ * Resolves browser `om_session` cookies (with strict same-origin CSRF enforcement) or
+ * Personal Access Tokens (`Authorization: Bearer`) via internal HTTP without touching the host DB.
  */
 export function createOpengameSessionResolver(options: {
   baseUrl: string;
   serviceToken: string;
   allowedOrigins: readonly string[];
+  sessionSecretKey?: string;
   amr?: Pick<Amr, 'membership'>;
   fetchImpl?: typeof fetch;
 }): IdentityResolver {
   const endpoint = options.baseUrl.replace(/\/+$/, '') + HOST_SESSION_RESOLVE_PATH;
   const doFetch = options.fetchImpl ?? fetch;
+  // Server-only HMAC key so PAT-backed session secrets are never derivable from public PatSummary.id.
+  const patSessionHmacKey = options.sessionSecretKey?.trim() || randomBytes(32).toString('hex');
 
   return {
     name: 'opengame-session-resolve',
     async resolve(c, requestedWorkspaceId) {
       const cookie = c.req.header('cookie');
-      if (!cookie || !cookie.includes('om_session=')) return null;
-      if (!verifySameOriginCsrf(c, options.allowedOrigins)) return null;
+      const hasOmCookie = Boolean(cookie && cookie.includes('om_session='));
+      const authorization = c.req.header('authorization')?.trim();
+      const bearerMatch = !hasOmCookie && authorization ? /^Bearer\s+(\S+)$/i.exec(authorization) : null;
+
+      if (hasOmCookie) {
+        if (!verifySameOriginCsrf(c, options.allowedOrigins)) return null;
+      } else if (!bearerMatch) {
+        return null;
+      }
+
+      const forwardHeaders: Record<string, string> = {
+        'content-type': 'application/json',
+        [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
+      };
+      if (hasOmCookie && cookie) {
+        forwardHeaders.cookie = cookie;
+      } else if (authorization) {
+        forwardHeaders.authorization = authorization;
+      }
 
       let response: Response;
       try {
         response = await doFetch(endpoint, {
           method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
-            cookie,
-          },
+          headers: forwardHeaders,
           body: JSON.stringify({
             ...(requestedWorkspaceId ? { workspaceId: requestedWorkspaceId } : {}),
           }),
@@ -111,33 +129,48 @@ export function createOpengameSessionResolver(options: {
       if (!targetWorkspaceId || !/^[\w-]+$/.test(targetWorkspaceId)) return null;
 
       const matched = identity.workspaces.find(ws => ws.workspaceId === targetWorkspaceId);
-      const omCookieMatch = /(?:^|;\s*)om_session=([^;]+)/.exec(cookie);
-      const sessionSeed = identity.sessionId || omCookieMatch?.[1];
-      const sessionSecret = sessionSeed ? `om-session:${sessionSeed}` : undefined;
+      const deriveCookieSessionSecret = (): string | undefined => {
+        if (!hasOmCookie || !cookie) return undefined;
+        const omCookieMatch = /(?:^|;\s*)om_session=([^;]+)/.exec(cookie);
+        const sessionSeed = identity.sessionId || omCookieMatch?.[1];
+        return sessionSeed ? `om-session:${sessionSeed}` : undefined;
+      };
+
       if (matched) {
+        const writable = matched.writable && !identity.frozen && !matched.frozen;
+        // Read-only PATs never receive a sessionSecret so they cannot seed a fallback cookie row in tv_auth_sessions.
+        const sessionSecret = hasOmCookie
+          ? deriveCookieSessionSecret()
+          : writable && bearerMatch?.[1]
+            ? `om-pat:${createHmac('sha256', patSessionHmacKey)
+                .update(JSON.stringify(['om-pat-v1', matched.workspaceId, bearerMatch[1]]))
+                .digest('hex')}`
+            : undefined;
         return {
           actor: {
             appUserId: identity.appUserId,
             workspaceId: matched.workspaceId,
             memberId: matched.memberId ?? identity.appUserId,
             role: matched.role ?? 'member',
-            writable: matched.writable && !identity.frozen && !matched.frozen,
+            writable,
           },
           authUserId: identity.authUserId,
-          sessionSecret,
+          ...(sessionSecret ? { sessionSecret } : {}),
         };
       }
 
-      if (!options.amr) return null;
+      // Never widen a workspace-scoped Bearer PAT to another workspace via AMR fallback.
+      if (!hasOmCookie || !options.amr) return null;
       const actor = await options.amr.membership(identity.authUserId, targetWorkspaceId);
       if (!actor || actor.workspaceId !== targetWorkspaceId) return null;
+      const sessionSecret = deriveCookieSessionSecret();
       return {
         actor: {
           ...actor,
           writable: actor.writable && !identity.frozen,
         },
         authUserId: identity.authUserId,
-        sessionSecret,
+        ...(sessionSecret ? { sessionSecret } : {}),
       };
     },
   };
