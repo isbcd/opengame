@@ -783,7 +783,7 @@ for (const [path, target] of [
 test("without a host API prefix the packaged mount keeps every gateway request on the product default", async (t) => {
   // src/host/api/prefix-mount.test.mjs covers a host prefix in its own process.
   const prefix = productApiPrefix(manifest.name);
-  const window = browser(t, productBasePath(manifest.name) + "/editor/trial?templatePublicationId=release");
+  const window = browser(t, productBasePath(manifest.name) + "/?templatePublicationId=release&game=trial");
   const element = window.document.body.appendChild(window.document.createElement("div"));
   const host = createFakeHost({ product: manifest.name, state: { account: { state: "signed-out" } } });
   const context = host.context();
