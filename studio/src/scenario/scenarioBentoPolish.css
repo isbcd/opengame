@@ -19,11 +19,10 @@
 }
 
 .om-ads-lightbox .om-hub-lightbox-prompt,
-.om-ads-lightbox .om-hub-lightbox-prompt:focus,
-.om-ads-lightbox .om-hub-lightbox-prompt:focus-visible {
-  border: 0 !important;
-  outline: none !important;
-  box-shadow: none !important;
+.om-ads-lightbox .om-hub-lightbox-prompt:focus {
+  border: 0;
+  outline: none;
+  box-shadow: none;
 }
 
 .om-ads-lightbox-actions {

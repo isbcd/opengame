@@ -372,10 +372,8 @@
   max-width: calc(100vw - 32px) !important;
   padding: 6px !important;
   border-radius: 16px !important;
-  background: color-mix(in srgb, var(--motion-panel, var(--motion-mcp-gallery-panel)) 88%, transparent) !important;
-  backdrop-filter: blur(28px) saturate(1.3) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(1.3) !important;
-  border: 0 !important;
+  background: var(--motion-panel, var(--motion-mcp-gallery-panel)) !important;
+  border: 1px solid var(--motion-border) !important;
   outline: none !important;
   box-shadow: 0 14px 36px -10px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 42%, transparent) !important;
   overflow: hidden !important;

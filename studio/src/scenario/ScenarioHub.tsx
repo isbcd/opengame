@@ -236,7 +236,7 @@ export function ScenarioHub({
           : prev,
       );
     } catch {
-      setHeroPhoto(prev => (prev && prev.previewUrl === previewUrl ? { ...prev, uploading: false } : prev));
+      setHeroPhoto(prev => (prev && prev.previewUrl === previewUrl ? null : prev));
       toast.showToast(t('Could not upload {name}', { name: displayName }), 'error', 'feedback');
     }
   };
@@ -282,15 +282,19 @@ export function ScenarioHub({
 
   const handleHeroStart = async (overrideBrief?: string) => {
     if (heroSubmitting) return;
+    if (heroPhoto?.uploading) {
+      toast.showToast(t('Uploading product image, please wait a moment'), 'info', 'feedback');
+      return;
+    }
+    if (heroPhoto && !heroPhoto.uploaded) {
+      toast.showToast(t('Could not upload {name}', { name: heroPhoto.name }), 'error', 'feedback');
+      return;
+    }
     const raw = overrideBrief ?? heroUrl;
-    const hasPhoto = Boolean(heroPhoto);
+    const hasPhoto = Boolean(heroPhoto?.uploaded);
     if (overrideBrief === undefined && raw.trim().length === 0 && !hasPhoto) {
       toast.showToast(t('Please enter a product link or brief first'), 'error', 'feedback');
       heroInputRef.current?.focus();
-      return;
-    }
-    if (overrideBrief === undefined && heroPhoto?.uploading) {
-      toast.showToast(t('Uploading product image, please wait a moment'), 'info', 'feedback');
       return;
     }
     const trimmed = raw.trim();
@@ -350,8 +354,13 @@ export function ScenarioHub({
               locale,
             });
             ensuredRun = created.run;
+          } catch (err) {
+            console.warn('[marketing-studio] scenarioClient.create failed; launching Super Agent without bound run', err);
+            ensuredRun = null;
+          }
 
-            if (heroPhoto?.uploaded && ensuredRun) {
+          if (heroPhoto?.uploaded && ensuredRun) {
+            try {
               const added = await scenarioClient.addPool({
                 runId: ensuredRun.id,
                 expectedRevision: ensuredRun.revision,
@@ -368,10 +377,14 @@ export function ScenarioHub({
                 }],
               });
               ensuredRun = added.run;
+            } catch (err) {
+              console.warn('[marketing-studio] scenarioClient.addPool failed; keeping created run', err);
             }
+          }
 
-            for (const stepId of skippedSteps) {
-              if (!ensuredRun || !ensuredRun.steps[stepId]) continue;
+          for (const stepId of skippedSteps) {
+            if (!ensuredRun || !ensuredRun.steps[stepId]) continue;
+            try {
               const updated = await scenarioClient.updateStep({
                 runId: ensuredRun.id,
                 expectedRevision: ensuredRun.revision,
@@ -380,14 +393,13 @@ export function ScenarioHub({
                 status: 'skipped',
               });
               ensuredRun = updated.run;
+            } catch (err) {
+              console.warn(`[marketing-studio] scenarioClient.updateStep(${stepId}) failed; keeping created run`, err);
             }
+          }
 
-            if (ensuredRun) {
-              writeSavedOutputsPanelPref(ensuredRun.id, true);
-            }
-          } catch {
-            // fail-open: Never block launching Super Agent if background run persistence is unavailable.
-            ensuredRun = null;
+          if (ensuredRun) {
+            writeSavedOutputsPanelPref(ensuredRun.id, true);
           }
         }
 
@@ -406,7 +418,9 @@ export function ScenarioHub({
         }
 
         const styleRefTitle = heroStyleTemplate ? t(heroStyleTemplate.titleEn) : null;
-        const styleRefPrompt = heroStyleTemplate ? heroStyleTemplate.promptEn : null;
+        const styleRefPrompt = heroStyleTemplate
+          ? (locale === 'zh-CN' ? (heroStyleTemplate.promptZh || heroStyleTemplate.promptEn) : (heroStyleTemplate.promptEn || heroStyleTemplate.promptZh))
+          : null;
 
         const contextTags: SuperAgentContextTag[] = [
           {
@@ -523,12 +537,15 @@ export function ScenarioHub({
   };
 
   const handleHeroCreateSingle = (payload: RecreateSinglePayload) => {
+    const resolvedPrompt = locale === 'zh-CN'
+      ? (payload.template.promptZh || payload.template.promptEn)
+      : (payload.template.promptEn || payload.template.promptZh);
     const customLines = [
       t('Brand / Product: {brand}', { brand: payload.brand }),
       payload.sellingPoint ? t('Selling point: {text}', { text: payload.sellingPoint }) : '',
       payload.priceTag ? t('Offer badge: {text}', { text: payload.priceTag }) : '',
       t('Aspect ratio: {aspect}', { aspect: payload.aspect }),
-      payload.template.promptEn,
+      resolvedPrompt,
     ].filter(Boolean).join('\n');
     setHeroRecreateTarget(null);
     if (onCreate) {

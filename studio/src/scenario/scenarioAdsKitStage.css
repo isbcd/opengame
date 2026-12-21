@@ -79,21 +79,19 @@
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-fr-hero-command-bar.om-sume-composer-panel,
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-sume-composer-panel {
   position: relative;
-  background: color-mix(in srgb, var(--motion-entitlement-surface-card) 88%, transparent);
+  background: var(--motion-entitlement-surface-card);
   border: 1px solid color-mix(in srgb, var(--motion-neutral-n0) 8%, transparent);
   box-shadow: none;
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
 }
 
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-sume-composer-panel:hover {
-  background: color-mix(in srgb, var(--motion-entitlement-surface-card) 92%, transparent);
+  background: color-mix(in srgb, var(--motion-neutral-n0) 3%, var(--motion-entitlement-surface-card));
   border-color: color-mix(in srgb, var(--motion-neutral-n0) 12%, transparent);
   box-shadow: none;
 }
 
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-sume-composer-panel:focus-within {
-  background: color-mix(in srgb, var(--motion-entitlement-surface-card) 95%, transparent);
+  background: color-mix(in srgb, var(--motion-neutral-n0) 5%, var(--motion-entitlement-surface-card));
   border-color: color-mix(in srgb, var(--motion-neutral-n0) 18%, transparent);
   box-shadow: none;
 }
@@ -330,12 +328,10 @@
   padding: 6px !important;
   border-radius: 16px !important;
   border: 1px solid color-mix(in srgb, var(--motion-neutral-n0) 8%, transparent) !important;
-  background: color-mix(in srgb, var(--motion-mcp-page-bg) 93%, transparent) !important;
+  background: var(--motion-panel, var(--motion-mcp-page-bg)) !important;
   box-shadow:
     0 28px 64px -16px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 88%, transparent),
     0 1px 0 color-mix(in srgb, var(--motion-neutral-n0) 5%, transparent) inset !important;
-  backdrop-filter: blur(28px) saturate(1.35) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(1.35) !important;
   outline: none !important;
 }
 

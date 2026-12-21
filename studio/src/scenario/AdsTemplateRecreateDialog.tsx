@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import type { AssetReference } from '../../../shared/asset-library';
 import type { ScenarioId } from '../../../shared/scenarios';
+import { useDialogBehavior } from '../components/ui/useDialogBehavior';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import '../motion/sceneDiscovery.css';
@@ -66,7 +67,9 @@ export function AdsTemplateRecreateDialog({
 }) {
   const { t, locale } = useI18n();
   const isZh = locale.toLowerCase().startsWith('zh');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const shownTemplateRef = useRef<string | null>(null);
+  useDialogBehavior({ open: true, containerRef: dialogRef, onClose });
   const isVideoTemplate = Boolean(template.previewVideo);
   const localizedTitle = t(template.titleEn);
   const kitStyleTitle = (isVideoTemplate || MARKETPLACE_TEMPLATE_IDS.has(template.id))
@@ -93,15 +96,11 @@ export function AdsTemplateRecreateDialog({
   const canCycle = Boolean(onStep && totalCount && totalCount > 1);
 
   useEffect(() => {
+    if (!canCycle) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const isEditing = target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT';
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-      if (!canCycle || isEditing) return;
+      if (isEditing) return;
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
         onStep?.(-1);
@@ -112,7 +111,7 @@ export function AdsTemplateRecreateDialog({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canCycle, onClose, onStep]);
+  }, [canCycle, onStep]);
 
   const handleCopyPrompt = () => {
     if (!promptText.trim()) return;
@@ -138,10 +137,15 @@ export function AdsTemplateRecreateDialog({
       : sourceChip;
 
   const targetScenarioId: ScenarioId = template.scenarioId ?? 'black-friday';
+  const promptWasEdited = promptText !== defaultPrompt;
   const styleOnlyPayload: RecreateSinglePayload = {
     template: {
       ...template,
-      ...(isZh ? { promptZh: promptText } : { promptEn: promptText }),
+      ...(promptWasEdited
+        ? { promptZh: promptText, promptEn: promptText }
+        : isZh
+          ? { promptZh: promptText }
+          : { promptEn: promptText }),
     },
     brand: '',
     sellingPoint: '',
@@ -151,6 +155,8 @@ export function AdsTemplateRecreateDialog({
 
   const modal = (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="om-hub-lightbox-backdrop om-ads-lightbox-backdrop"
       role="dialog"
       aria-modal="true"
@@ -266,13 +272,23 @@ export function AdsTemplateRecreateDialog({
                   <span>{copied ? t('Copied') : t('Copy')}</span>
                 </Button>
               </div>
-              <textarea
-                className="om-hub-lightbox-prompt"
-                value={promptText}
-                onChange={event => setPromptText(event.target.value)}
-                rows={6}
-                aria-label={t('Prompt')}
-              />
+              <div
+                className="om-hub-lightbox-prompt-field"
+                onMouseDown={event => {
+                  if (event.target === event.currentTarget) {
+                    event.preventDefault();
+                    event.currentTarget.querySelector('textarea')?.focus();
+                  }
+                }}
+              >
+                <textarea
+                  className="om-hub-lightbox-prompt"
+                  value={promptText}
+                  onChange={event => setPromptText(event.target.value)}
+                  rows={6}
+                  aria-label={t('Prompt')}
+                />
+              </div>
             </div>
 
             <div className="om-hub-lightbox-actions om-ads-lightbox-actions">
@@ -286,10 +302,7 @@ export function AdsTemplateRecreateDialog({
                     sceneId: targetScenarioId,
                   });
                   if (draft) draft.current = null;
-                  onUpgradeToKit(targetScenarioId, {
-                    ...styleOnlyPayload,
-                    template,
-                  });
+                  onUpgradeToKit(targetScenarioId, styleOnlyPayload);
                 }}
               >
                 <span>{t('Remix this look')}</span>

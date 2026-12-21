@@ -49,6 +49,7 @@ export type AdsVerticalTrack = 'game' | 'commerce';
 
 export function AdsTemplateCollection({
   templateDraft,
+  active = true,
   onSelectSkill,
   onOpenScenario,
   onApplyStyleTemplate,
@@ -308,12 +309,15 @@ export function AdsTemplateCollection({
   };
 
   const handleCreateSingleFromModal = (payload: RecreateSinglePayload) => {
+    const resolvedPrompt = locale === 'zh-CN'
+      ? (payload.template.promptZh || payload.template.promptEn)
+      : (payload.template.promptEn || payload.template.promptZh);
     const customLines = [
       t('Brand / Product: {brand}', { brand: payload.brand }),
       payload.sellingPoint ? t('Selling point: {text}', { text: payload.sellingPoint }) : '',
       payload.priceTag ? t('Offer badge: {text}', { text: payload.priceTag }) : '',
       t('Aspect ratio: {aspect}', { aspect: payload.aspect }),
-      payload.template.promptEn,
+      resolvedPrompt,
     ].filter(Boolean).join('\n');
     setRecreateTarget(null);
     if (onCreate) {
@@ -341,7 +345,7 @@ export function AdsTemplateCollection({
       onApplyStyleTemplate(payload.template, scenarioId);
       return;
     }
-    seedAdsStudioFromTemplate(scenarioId, payload, false);
+    seedAdsStudioFromTemplate(scenarioId, payload, locale === 'zh-CN');
     onOpenScenario?.(scenarioId);
   };
 
@@ -488,6 +492,7 @@ export function AdsTemplateCollection({
                           item={item.curated}
                           format={format}
                           eager={eagerRow}
+                          active={active}
                           onSelect={() => handleOpenCurated(item.curated, format, position)}
                         />
                       );
