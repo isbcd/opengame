@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { GameCard } from '../../../shared/game-contract';
 import { useI18n } from '../i18n/I18n';
 import { GameCommunityFeed } from './game/GameCommunityFeed';
-import { communityGames } from './game/gameCatalog';
+import { communityGames } from './game/gameCatalogRuntime';
 import { localizedGameTitle } from './game/gameSuperAgent';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { getMotionSignedIn } from './trackingContext';

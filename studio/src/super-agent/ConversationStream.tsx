@@ -81,7 +81,6 @@ import {
 } from './studioPromptStarters';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import {
-  bundledGames,
   communityRemixPrompt,
   composeBrief,
   gameApi,
@@ -93,7 +92,8 @@ import {
   rememberInstruction,
   settingLabels,
   styleLabels,
-} from '../motion/game/gameCatalog';
+} from '../motion/game/gameCatalogRuntime';
+import { findStarterBundledGame } from '../motion/game/starterBundledGames';
 import {
   buildGameContextTags,
   buildGameHiddenInstructions,
@@ -113,6 +113,7 @@ import { inspectBridgeAgent, notifyRuntimesChanged } from '../motion/useAgentRun
 import { notifyAgentsChanged } from '../motion/useLocalAgents';
 import { AgentLaunchDialog } from '../motion/AgentSettings';
 import { WorkspaceBack } from '../motion/WorkspaceBack';
+import { resolvePickerStudioId } from './chatStudioId';
 import { AgentModelPicker } from './AgentModelPicker';
 import { PromptStarterCard } from './PromptStarterCard';
 import { ExternalHandoffReadyPanel, ExternalMcpHandoffPanel } from './ExternalMcpHandoffPanel';
@@ -153,12 +154,7 @@ import {
   resourceKey,
   type ResourceCategoryTab,
 } from './ResourcePickerDialog';
-import {
-  findSuperAgentMode,
-  ModeResourceShowcase,
-  type PickPromptMeta,
-  type SuperAgentCreationModeId,
-} from './ModeResourceShowcase';
+import { findSuperAgentMode, ModeResourceShowcase, type PickPromptMeta, type SuperAgentCreationModeId } from './ModeResourceShowcase';
 import {
   applyModeOptionPatch,
   canChoosePlayableAd,
@@ -283,7 +279,7 @@ function keepLatestDesignTemplate(items: SuperAgentResourceAttachment[]) {
 
 function gameStarterOptions(card: StudioPromptStarter) {
   if (!card.gameTemplateId) return null;
-  const game = bundledGames.find(item => item.id === card.gameTemplateId && !item.multiplayer);
+  const game = findStarterBundledGame(card.gameTemplateId);
   if (!game) return null;
   return {
     gameTemplate: { ...game, cover: card.coverUrl || game.cover },
@@ -567,7 +563,7 @@ export function ConversationStream({
   latestRemixedGame?: GameCard | null;
   onSurpriseMe?: () => void;
   onGameLibraryCount?: (count: number | undefined) => void;
-  onPreloadGameFeed?: () => void;
+  onPreloadGameFeed?: (target?: 'surprise') => void;
   onRetryLoad: () => void;
   onOpenSidebar: () => void;
   onToggleViewer: () => void;
@@ -3188,6 +3184,7 @@ export function ConversationStream({
   );
   const agentModelPicker = (
     <AgentModelPicker
+      studioId={resolvePickerStudioId(requestedMode, chat)}
       open={modelMenuOpen}
       onOpenChange={setModelMenuOpen}
       disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}

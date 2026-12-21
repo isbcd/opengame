@@ -132,7 +132,7 @@ describe('private account cache invalidation', () => {
   it.each(['anonymous', 'first binding', 'workspace switch'])('keeps the public template page during %s', async transition => {
     if (transition !== 'workspace switch') setPrivateSwrIdentity(null);
     const epoch = getPrivateCacheEpoch();
-    const items = [{ id: 'public-template' }];
+    const items = [{ id: 'public-template', title: 'Public template', tags: [] }];
     fetchMock.mockResolvedValueOnce(Response.json({ items, next: 60, total: 349 }));
     const display = vi.fn();
     const pending = loadCoveredTemplates('en', newSignal(), display, { firstPageOnly: true });
