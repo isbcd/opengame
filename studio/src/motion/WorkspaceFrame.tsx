@@ -586,7 +586,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       if (draft.action === 'game_reaction' && draft.reactionValue === undefined) return true;
       if (draft.action === 'game_favorite' && draft.favoriteValue === undefined) return true;
       try {
-        const { gameApi } = await import('./game/gameCatalog');
+        const { gameApi } = await import('./game/gameCatalogRuntime');
         if (draft.action === 'game_reaction') {
           await gameApi.react(draft.gameId, draft.reactionValue!, draft.gameSource, { suppressAuthRecovery: true });
         } else {

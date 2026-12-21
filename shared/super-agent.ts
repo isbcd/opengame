@@ -1,10 +1,9 @@
-import { CLOUD_API_PREFIX } from './api-paths.ts';
 import type { SuperAgentLiveMediaRemoteEndpoint, SuperAgentLiveMediaRemoteFields } from './live-media-types.ts';
 import type { AudioKind } from './audio-kind.ts';
 export type { SuperAgentLiveMediaRemoteEndpoint };
 import type { CatalogDimension } from './model-catalog.ts';
 import type { BrowserPickedElement, BrowserRect } from './browser.ts';
-import { designScenarios, findDesignScenario, isDesignScenario, type DesignScenarioId } from './design-project.ts';
+import { designScenarios, findDesignScenario, type DesignScenarioId } from './design-project.ts';
 import type { ExternalMcpOrigin, SuperAgentExternalHandoff, SuperAgentExternalTaskSummary } from './external-mcp-origin.ts';
 import { isGameCatalogListId } from './game-tools.ts';
 import type { SuperAgentTuningCard } from './game-tuning.ts';
@@ -74,18 +73,17 @@ export {
   summarizeChoiceCardSelections,
 };
 
-export const SUPER_AGENT_API = `${CLOUD_API_PREFIX}/super-agent`;
+export {
+  DEFAULT_SUPER_AGENT_PREFERENCES,
+  SUPER_AGENT_API,
+  superAgentIntentMeta,
+  type SuperAgentDesignModuleId,
+} from './super-agent-shell.ts';
 
-export type SuperAgentDesignModuleId = DesignScenarioId | 'image';
-
-export const SUPER_AGENT_DESIGN_MODULES: readonly SuperAgentDesignModuleId[] = [
+export const SUPER_AGENT_DESIGN_MODULES: readonly (DesignScenarioId | 'image')[] = [
   'image',
   ...designScenarios.map(scenario => scenario.id),
 ];
-
-export function isSuperAgentDesignModule(value: unknown): value is SuperAgentDesignModuleId {
-  return value === 'image' || isDesignScenario(value);
-}
 
 /**
  * Strip host-specific MCP prefixes from an OpenMotion tool name so every engine
@@ -241,10 +239,6 @@ export type SuperAgentPreferences = {
   failFastOnApproval?: boolean;
   /** The cloud model (`<provider>/<id>`) the user last picked, preselected when they come back. Absent until they pick one. */
   cloudModel?: string;
-};
-
-export const DEFAULT_SUPER_AGENT_PREFERENCES: SuperAgentPreferences = {
-  autoMultimodalGeneration: true,
 };
 
 export function resolvePaidGenerationPolicy(
@@ -3096,58 +3090,6 @@ export function generateSuperAgentTitle(input: {
     return normalizeSuperAgentTitle(current);
   }
   return 'New conversation';
-}
-
-export function superAgentIntentMeta(
-  intent?: SuperAgentIntent,
-  { designScenario, isGeneratedVideo }: Pick<SuperAgentChatSummary, 'designScenario' | 'isGeneratedVideo'> = {},
-): {
-  icon: string;
-  tone: 'neutral' | 'coding' | 'image' | 'video' | 'audio' | 'agent';
-  label: string;
-} {
-  const scenario = findDesignScenario(designScenario);
-  if (scenario) {
-    const tone = scenario.id === 'deck' || scenario.id === 'document'
-      ? 'audio'
-      : (scenario.id as string) === 'poster'
-        ? 'image'
-        : 'agent';
-    return { icon: scenario.icon, tone, label: scenario.label };
-  }
-  switch (intent) {
-    case 'coding':
-      return { icon: 'code-s-slash-line', tone: 'coding', label: 'Coding' };
-    case 'design':
-      return { icon: 'palette-line', tone: 'image', label: 'Design Studio' };
-    case 'research':
-      return { icon: 'book-open-line', tone: 'agent', label: 'Research' };
-    case 'visualization':
-      return { icon: 'bar-chart-box-line', tone: 'coding', label: 'Visualization' };
-    case 'image':
-      return { icon: 'image-line', tone: 'image', label: 'Image' };
-    case 'video':
-      return isGeneratedVideo
-        ? { icon: 'clapperboard-line', tone: 'video', label: 'Make a video' }
-        : { icon: 'movie-line', tone: 'video', label: 'Video' };
-    case 'audio':
-      return { icon: 'music-2-line', tone: 'audio', label: 'Audio' };
-    case 'game':
-      return { icon: 'gamepad-line', tone: 'agent', label: 'Game' };
-    case 'website':
-      return { icon: 'layout-line', tone: 'agent', label: 'Website & App' };
-    case 'slides':
-      return { icon: 'slideshow-line', tone: 'audio', label: 'Slides & Docs' };
-    case 'document':
-      return { icon: 'file-text-line', tone: 'audio', label: 'Document' };
-    case 'poster':
-      return { icon: 'file-image-line', tone: 'image', label: 'Poster' };
-    case 'brand':
-      return { icon: 'brush-line', tone: 'image', label: 'Brand Kit' };
-    case 'chat':
-    default:
-      return { icon: 'chat-1-line', tone: 'neutral', label: 'Chat' };
-  }
 }
 
 function tryParseApprovalJson(detail: string): Record<string, unknown> | null {
