@@ -428,3 +428,30 @@ test('HTML export hoists inlined classic <script defer src> tags to before </bod
   assert.ok(dataIdx > rootIdx, 'first deferred script hoisted after body content');
   assert.ok(appIdx > dataIdx && appIdx < bodyCloseIdx, 'deferred scripts preserve document order before </body>');
 });
+
+test('HTML export strips local preload links and inlines inline style url(), srcset, and SVG <image> assets', async t => {
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: [
+        '<!doctype html><html><head>',
+        '<link rel="preload" as="image" href="./assets/hero.png" />',
+        '<link rel="preload" as="image" href="https://example.com/keep.png" />',
+        '</head><body>',
+        '<div id="bg" style="background-image: url(\'./assets/hero.png\')"></div>',
+        '<img src="./assets/hero.png" srcset="./assets/hero.png 1x, ./assets/hero.png 2x" />',
+        '<svg><image href="./assets/hero.png" width="10" height="10" /></svg>',
+        '</body></html>',
+      ].join(''),
+    },
+    { path: 'assets/hero.png', data: png },
+  ]);
+  const html = await (await f.get('format=html')).text();
+  const dataUri = 'data:image/png;base64,' + png.toString('base64');
+  assert.ok(!html.includes('href="./assets/hero.png"'), 'local preload link stripped');
+  assert.ok(html.includes('href="https://example.com/keep.png"'), 'external preload link preserved untouched');
+  assert.ok(html.includes(`style="background-image: url(&quot;${dataUri}&quot;)"`), 'inline style url() inlined');
+  assert.ok(html.includes(`srcset="${dataUri} 1x, ${dataUri} 2x"`), 'srcset local candidates inlined');
+  assert.ok(html.includes(`<image href="${dataUri}"`), 'SVG <image> href inlined');
+});

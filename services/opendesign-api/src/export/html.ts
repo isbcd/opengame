@@ -228,11 +228,57 @@ export async function inlineHtml(
         continue;
       }
     }
+    if (rel?.some(token => token === 'preload' || token === 'prefetch' || token === 'modulepreload')) {
+      const href = attribute(tag, 'href');
+      if (href && resolve(entry, href.value)) {
+        // Local project assets are already inlined into the standalone HTML; drop local preload hints
+        // so strict offline CSP (`img-src data: blob:`) never fires violations or duplicates base64 bytes.
+        continue;
+      }
+    }
+    let nextTag = tag;
     const key = name === 'img' || name === 'source' ? 'src' : name === 'video' ? 'poster'
+      : name === 'image' ? (attribute(nextTag, 'href') ? 'href' : attribute(nextTag, 'xlink:href') ? 'xlink:href' : undefined)
       : rel?.some(token => token === 'icon' || token.endsWith('-icon')) ? 'href' : undefined;
-    const attr = key && attribute(tag, key);
+    const attr = key && attribute(nextTag, key);
     const uri = attr && await dataUri(entry, attr.value);
-    output += attr && uri ? attr.change(' ' + key + '="' + uri + '"') : tag;
+    if (attr && uri) {
+      nextTag = attr.change(' ' + key + '="' + uri + '"');
+    }
+    if (name === 'img' || name === 'source') {
+      const srcset = attribute(nextTag, 'srcset');
+      if (srcset && srcset.value.trim()) {
+        const parts = srcset.value.split(',');
+        let changed = false;
+        const rewritten: string[] = [];
+        for (const candidate of parts) {
+          const trimmed = candidate.trim();
+          if (!trimmed) {
+            rewritten.push(candidate);
+            continue;
+          }
+          const [rawUrl = '', ...descriptors] = trimmed.split(/\s+/);
+          const resolvedUri = await dataUri(entry, rawUrl);
+          if (resolvedUri) {
+            changed = true;
+            rewritten.push([resolvedUri, ...descriptors].join(' '));
+          } else {
+            rewritten.push(candidate);
+          }
+        }
+        if (changed) {
+          nextTag = srcset.change(' srcset="' + rewritten.join(', ').replaceAll('"', '&quot;') + '"');
+        }
+      }
+    }
+    const inlineStyle = attribute(nextTag, 'style');
+    if (inlineStyle && /\burl\s*\(/i.test(inlineStyle.value)) {
+      const rewrittenStyle = await css(inlineStyle.value, entry);
+      if (rewrittenStyle !== inlineStyle.value) {
+        nextTag = inlineStyle.change(' style="' + rewrittenStyle.replaceAll('"', '&quot;') + '"');
+      }
+    }
+    output += nextTag;
   }
   let finalOutput = output + html.slice(start);
   if (deferredScripts.length > 0) {
