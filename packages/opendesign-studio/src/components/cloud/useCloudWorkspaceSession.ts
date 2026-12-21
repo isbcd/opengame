@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { DraftRecoveryContext } from './draftRecovery';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { workbenchHost } from '../../platform/hosted-runtime';
 import {
   DesignCloudApiError,
@@ -44,6 +45,20 @@ async function fetchDesignSession(signal?: AbortSignal): Promise<DesignSessionPa
     throw new DesignCloudApiError(response.status, 'SESSION_REQUEST_FAILED', path, false, false);
   }
   return (await response.json()) as DesignSessionPayload;
+}
+
+export function useRevokedDraft(text: string | undefined, user: string | null | undefined, workspace: string | undefined) {
+  const register = useContext(DraftRecoveryContext);
+  useLayoutEffect(() => {
+    if (!register || !user || !workspace || !text) return;
+    return register(async () => {
+      const next = await fetchDesignSession();
+      if (!next.authenticated || next.user?.appUserId !== user || !next.workspaces?.length) return null;
+      if (next.workspaces.some(item => item.workspaceId === workspace)) return null;
+      return next.workspaces.some(item => item.workspaceId === next.activeWorkspaceId && item.workspaceType === 'personal')
+        ? text : null;
+    });
+  }, [register, text, user, workspace]);
 }
 
 function toDirectoryItem(
