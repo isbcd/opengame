@@ -1,6 +1,6 @@
 import { Dialog, DialogDescription, DialogFooter, DialogTitle, Input, Select } from '../../shims/components';
 import type { WorkspaceDirectoryItem, WorkspaceType } from '../../shims/contracts';
-import { ArrowRightLeft, Ellipsis, Pencil, Trash2 } from '../../shims/lucide-icons';
+import { ArrowRightLeft, Copy, Ellipsis, Pencil, Trash2 } from '../../shims/lucide-icons';
 import { Button, Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui-tabs';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
@@ -26,7 +26,9 @@ export function CloudProjectActions({
   client, project, workspaceId, workspaceType, oidc = false, workspaceReadOnly = false, onChanged,
 }: Props) {
   const { t, locale } = useI18n();
-  const [action, setAction] = useState<'rename' | 'move' | 'delete'>();
+  const [action, setAction] = useState<'rename' | 'move' | 'fork' | 'delete'>();
+  const [forking, setForking] = useState(false);
+  const [forkMessage, setForkMessage] = useState('');
   const [name, setName] = useState('');
   const [targets, setTargets] = useState<WorkspaceDirectoryItem[]>();
   const [targetId, setTargetId] = useState('');
@@ -34,28 +36,39 @@ export function CloudProjectActions({
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const moveRequestId = useRef('');
+  const forkRequestId = useRef('');
   const label = useId();
   const description = useId();
   const selectId = useId();
 
   useEffect(() => {
-    if (action !== 'move') return;
+    if (action !== 'move' && action !== 'fork') return;
     const controller = new AbortController();
     setLoadingTargets(true);
     setTargets(undefined);
     setTargetId('');
     setFailed(false);
-    moveRequestId.current = crypto.randomUUID();
+    if (action === 'move') moveRequestId.current = crypto.randomUUID();
+    else forkRequestId.current = crypto.randomUUID();
     void cloudDirectory(controller.signal).then(rows => {
       if (controller.signal.aborted) return;
-      const eligible = rows.filter(row =>
-        row.workspaceId !== workspaceId
-        && row.workspaceType !== workspaceType
-        && row.lifecycleState === 'active'
-        && row.effectiveWriteAccess !== 'read_only',
-      );
+      const eligible = action === 'move'
+        ? rows.filter(row =>
+            row.workspaceId !== workspaceId
+            && row.workspaceType !== workspaceType
+            && row.lifecycleState === 'active'
+            && row.effectiveWriteAccess !== 'read_only',
+          )
+        : rows.filter(row =>
+            row.lifecycleState === 'active'
+            && row.effectiveWriteAccess !== 'read_only',
+          );
       setTargets(eligible);
-      setTargetId(eligible[0]?.workspaceId ?? '');
+      setTargetId(
+        action === 'fork' && workspaceId && eligible.some(row => row.workspaceId === workspaceId)
+          ? workspaceId
+          : (eligible[0]?.workspaceId ?? ''),
+      );
       setLoadingTargets(false);
     }).catch(() => {
       if (controller.signal.aborted) return;
@@ -66,24 +79,74 @@ export function CloudProjectActions({
     return () => controller.abort();
   }, [action, workspaceId, workspaceType]);
 
-  if (!project.isOwner || !project.capabilities.canManageProject) return null;
-
-  const rename = project.projectMode === 'editable' && project.capabilities.canWrite && !workspaceReadOnly;
+  const isOwner = Boolean(project.isOwner && project.capabilities.canManageProject);
+  const rename = isOwner && project.projectMode === 'editable' && project.capabilities.canWrite && !workspaceReadOnly;
+  const canFork = !workspaceReadOnly && (project.capabilities.canFork || rename);
   const canMove = oidc && !!workspaceId && !!workspaceType && rename;
-  const imported = canDeleteImportedCopy(project);
+  const imported = isOwner && canDeleteImportedCopy(project);
   // Only the browser session carries the verified membership required by /trash.
-  const canDelete = imported || !!client.workspaceMemberId;
-  if (!rename && !canMove && !canDelete) return null;
+  const canDelete = isOwner && (imported || !!client.workspaceMemberId);
+  if (!rename && !canFork && !canMove && !canDelete) return null;
+  const isZh = locale === 'zh-CN';
   const copy = migrationCopy[locale];
   const moveCopy = projectMoveCopy(locale);
   const editing = action === 'rename';
   const moving = action === 'move';
+  const forkingDialog = action === 'fork';
   const title = name.trim();
   const invalid = editing
     ? !rename || !title || title === project.title || title.length > 200
     : moving
       ? !canMove || loadingTargets || !targetId
-      : !canDelete;
+      : forkingDialog
+        ? !canFork || loadingTargets || !targetId
+        : !canDelete;
+
+  async function runFork(destinationWorkspaceId?: string) {
+    if (forking || pending || !canFork) return;
+    setForking(true);
+    setForkMessage('');
+    try {
+      await client.forkProject(project.projectId, {
+        sourceVersionId: project.currentVersionId ?? undefined,
+        title: `${project.title} (${isZh ? '副本' : 'Copy'})`,
+        ...(destinationWorkspaceId && destinationWorkspaceId !== workspaceId ? { destinationWorkspaceId } : {}),
+        requestId: forkRequestId.current || crypto.randomUUID(),
+      });
+      setForkMessage(
+        destinationWorkspaceId && destinationWorkspaceId !== workspaceId
+          ? (isZh ? '已复制到目标空间' : 'Duplicated to target workspace')
+          : (isZh ? '已复制到当前空间' : 'Duplicated to workspace'),
+      );
+      onChanged();
+      window.setTimeout(() => setForkMessage(''), 2600);
+    } catch {
+      setForkMessage(t('designs.status.failed'));
+      window.setTimeout(() => setForkMessage(''), 3000);
+      throw new Error('fork_failed');
+    } finally {
+      setForking(false);
+    }
+  }
+
+  async function handleForkClick() {
+    if (forking || pending || !canFork) return;
+    if (!oidc || !workspaceId) {
+      await runFork().catch(() => {});
+      return;
+    }
+    try {
+      const rows = await cloudDirectory();
+      const writable = rows.filter(row => row.lifecycleState === 'active' && row.effectiveWriteAccess !== 'read_only');
+      if (writable.length >= 2) {
+        setAction('fork');
+        return;
+      }
+    } catch {
+      // Fall back to direct fork in current workspace if directory lookup is unavailable.
+    }
+    await runFork().catch(() => {});
+  }
 
   function close() {
     setAction(undefined);
@@ -100,10 +163,11 @@ export function CloudProjectActions({
         destinationWorkspaceId: targetId,
         requestId: moveRequestId.current || crypto.randomUUID(),
       });
+      else if (forkingDialog) await runFork(targetId);
       else if (imported) await client.deleteImportedCloudProject(project.projectId);
       else await client.trashProject(project.projectId);
       close();
-      onChanged();
+      if (!forkingDialog) onChanged();
     } catch {
       setFailed(true);
     } finally {
@@ -121,6 +185,9 @@ export function CloudProjectActions({
           setName(project.title);
           setAction('rename');
         }}>{t('common.rename')}</DropdownItem>}
+        {canFork && <DropdownItem icon={<Copy />} disabled={forking} onClick={() => void handleForkClick()}>
+          {isZh ? '复制到空间…' : 'Duplicate to workspace…'}
+        </DropdownItem>}
         {canMove && <DropdownItem icon={<ArrowRightLeft />} onClick={() => setAction('move')}>
           {workspaceType === 'personal' ? moveCopy.moveToTeam : moveCopy.moveToPersonal}
         </DropdownItem>}
@@ -129,19 +196,32 @@ export function CloudProjectActions({
         </DropdownItem>}
       </DropdownContent>
     </Dropdown>
-    {action && <Dialog as="form" role={editing || moving ? 'dialog' : 'alertdialog'} className={styles.dialog}
+    {forkMessage && <span role="status" className={styles.moveEmpty}>{forkMessage}</span>}
+    {action && <Dialog as="form" role={editing || moving || forkingDialog ? 'dialog' : 'alertdialog'} className={styles.dialog}
       ariaLabelledBy={label} ariaDescribedBy={editing ? undefined : description}
       inertBackground closeOnEscape onClose={pending ? undefined : close}
       onSubmit={event => { event.preventDefault(); void submit(); }}>
       <DialogTitle id={label}>
-        {editing ? t('designs.renameTitle') : moving ? moveCopy.moveTitle : t('designs.deleteTitle')}
+        {editing
+          ? t('designs.renameTitle')
+          : moving
+            ? moveCopy.moveTitle
+            : forkingDialog
+              ? (isZh ? '复制项目到空间' : 'Duplicate project to workspace')
+              : t('designs.deleteTitle')}
       </DialogTitle>
       {editing && <Input autoFocus dir="auto" aria-labelledby={label} value={name} maxLength={200}
         disabled={pending} onFocus={event => event.target.select()} onChange={event => setName(event.target.value)} />}
-      {moving && <>
+      {(moving || forkingDialog) && <>
         <DialogDescription id={description}>
           <bdi>{project.title}</bdi>
-          <span>{moveCopy.moveHint}</span>
+          <span>
+            {moving
+              ? moveCopy.moveHint
+              : (isZh
+                ? '复制到当前空间将保留原可见性；复制到其他空间将按目标空间默认可见性创建，且不继承原分享链接。'
+                : 'Copying to the current workspace preserves visibility; copying to another workspace uses the target workspace default visibility and does not carry over share links.')}
+          </span>
         </DialogDescription>
         {loadingTargets ? <p className={styles.moveEmpty} role="status">{t('common.loading')}</p>
           : targets && targets.length > 0 ? <label className={styles.moveField} htmlFor={selectId}>
@@ -150,19 +230,26 @@ export function CloudProjectActions({
               onChange={event => setTargetId(event.target.value)}>
               {targets.map(row => <option key={row.workspaceId} value={row.workspaceId}>
                 {workspaceLabel(row.workspaceName || row.workspaceId)}
+                {row.workspaceId === workspaceId ? (isZh ? '（当前空间）' : ' (Current)') : ''}
               </option>)}
             </Select>
           </label>
           : !failed && <p className={styles.moveEmpty}>{moveCopy.noDestination}</p>}
       </>}
-      {!editing && !moving && <DialogDescription id={description}>
+      {!editing && !moving && !forkingDialog && <DialogDescription id={description}>
         <bdi>{project.title}</bdi>{imported && <span>{copy.preserved}</span>}
       </DialogDescription>}
       {failed && <span role="alert">{t('designs.status.failed')}</span>}
       <DialogFooter>
         <Button type="button" disabled={pending} onClick={close}>{t('common.cancel')}</Button>
-        <Button type="submit" loading={pending} disabled={invalid} variant={editing || moving ? 'primary' : 'danger'}>
-          {editing ? t('common.save') : moving ? moveCopy.confirmMove : imported ? copy.remove : t('common.delete')}
+        <Button type="submit" loading={pending} disabled={invalid} variant={editing || moving || forkingDialog ? 'primary' : 'danger'}>
+          {editing
+            ? t('common.save')
+            : moving
+              ? moveCopy.confirmMove
+              : forkingDialog
+                ? (isZh ? '确认复制' : 'Duplicate')
+                : imported ? copy.remove : t('common.delete')}
         </Button>
       </DialogFooter>
     </Dialog>}

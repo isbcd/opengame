@@ -21,6 +21,7 @@ import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
 import { Tooltip } from '../components/ui/Tooltip';
 import { PlayableAdPreview } from './PlayableAdPreview';
+import { DesignSystemPalettePopover } from './DesignSystemPalettePopover';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -88,6 +89,8 @@ export type ModeComposerOptions = {
   designViewport: DesignViewportTarget;
   designStyle: HtmlDesignStyle;
   designTheme: HtmlDesignTheme;
+  designSystemId: string | null;
+  designSystemName: string | null;
   designMotion: HtmlDesignMotion;
   deckSpeakerNotes: boolean;
   docPaper: DocPaperFormat;
@@ -236,6 +239,8 @@ export const DEFAULT_MODE_COMPOSER_OPTIONS: ModeComposerOptions = {
   designViewport: 'responsive',
   designStyle: 'auto',
   designTheme: 'auto',
+  designSystemId: null,
+  designSystemName: null,
   designMotion: 'subtle',
   deckSpeakerNotes: true,
   docPaper: 'a4',
@@ -653,6 +658,7 @@ export function buildDesignHiddenDirective(
   const detailNotes: string[] = [];
   if (options.designStyle !== 'auto') detailNotes.push(`style=${HTML_DESIGN_STYLE_LABELS[options.designStyle]}`);
   if (options.designTheme !== 'auto') detailNotes.push(`theme=${HTML_DESIGN_THEME_LABELS[options.designTheme]}`);
+  if (options.designSystemId) detailNotes.push(`designSystemId="${options.designSystemId}"`);
   if (hasDesignMotion(options.designScenario)) {
     detailNotes.push(`motion=${HTML_DESIGN_MOTION_LABELS[options.designMotion]}`);
   } else if (options.designScenario === 'deck') {
@@ -1165,6 +1171,7 @@ export function buildModeContextTags(
     }
     addChoice('designStyle', HTML_DESIGN_STYLE_LABELS[options.designStyle]);
     addChoice('designTheme', HTML_DESIGN_THEME_LABELS[options.designTheme]);
+    if (options.designSystemId) add('designSystemId', options.designSystemName || options.designSystemId);
     add('webReferenceUrl', designReferenceUrl(options));
   } else if (mode.id === 'design' || mode.id === 'image') {
     if (mode.id === 'design') add('designFormat', t('Image design'));
@@ -1276,6 +1283,7 @@ export function ModeComposerTopBar({
     | 'design-viewport'
     | 'design-deck'
     | 'design-style'
+    | 'design-system-palette'
     | 'design-image-scene'
     | 'design-image-style'
     | 'research-format'
@@ -2095,6 +2103,14 @@ export function ModeComposerTopBar({
           ) : renderViewportMenu()}
 
           {renderStyleMenu()}
+          <DesignSystemPalettePopover
+            selectedId={options.designSystemId}
+            selectedName={options.designSystemName}
+            disabled={disabled}
+            open={openMenu === 'design-system-palette'}
+            onOpenChange={next => setOpenMenu(next ? 'design-system-palette' : null)}
+            onSelect={sys => onChange({ designSystemId: sys?.id ?? null, designSystemName: sys?.name ?? null })}
+          />
         </div>
       );
     }
@@ -2370,6 +2386,14 @@ export function ModeComposerTopBar({
 
             {/* Pill 4: Visual style & Theme */}
             {renderStyleMenu()}
+            <DesignSystemPalettePopover
+              selectedId={options.designSystemId}
+              selectedName={options.designSystemName}
+              disabled={disabled}
+              open={openMenu === 'design-system-palette'}
+              onOpenChange={next => setOpenMenu(next ? 'design-system-palette' : null)}
+              onSelect={sys => onChange({ designSystemId: sys?.id ?? null, designSystemName: sys?.name ?? null })}
+            />
           </>
         ) : (
           <>

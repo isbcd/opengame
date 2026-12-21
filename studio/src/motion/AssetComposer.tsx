@@ -35,7 +35,7 @@ import {
 import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
-import { useAccountSummary } from './AccountSettings';
+import { exceedsResolutionCap, imageResolutionCap, useAccountSummary } from './AccountSettings';
 import { startSignupGrantLogin } from './accountLogin';
 import { AssetConversation } from './AssetConversation';
 import { AssetGenerationCard, creationKinds } from './AssetCreationVisuals';
@@ -263,7 +263,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     selected?.provider === 'account'
       && (accountNotIncluded || (accountPlan && !['pro', 'max', 'ultra', 'team', 'enterprise'].includes(accountPlan))),
   );
-  const isLockedHighRes = (value: string) => highResLockedForPlan && /^(2k|4k|2160p|1440p)$/i.test(value.trim());
+  const imageCap = draft.modality === 'image' ? imageResolutionCap(account, selected?.id) : undefined;
+  const isLockedHighRes = (value: string) => (
+    exceedsResolutionCap(value, imageCap)
+    || (highResLockedForPlan && /^(2k|4k|2160p|1440p)$/i.test(value.trim()))
+  );
   const capabilityMaxReferences = scene?.id === 'text-to-video' ? undefined : activeCapability?.input.maxReferences;
   const maximumReferences = selected
     ? Math.min(modelReferenceLimit(selected), featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity)

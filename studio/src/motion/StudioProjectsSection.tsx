@@ -75,7 +75,7 @@ export function formatRelativeTime(timestamp: number | string | undefined, isZh:
 }
 
 export function openDesignProject(id: string) {
-  const target = new URL(workspacePageHref(location.href, { designProject: id }), location.href);
+  const target = new URL(workspacePageHref(location.href, { designScene: 'projects', designProject: id, assets: false }), location.href);
   initializeWorkspaceHistory();
   const index = workspaceHistoryIndex();
   writeWorkspaceHistory(target, false, { page: index === null ? null : { href: location.href, index }, settings: null });
@@ -311,6 +311,197 @@ export function DesignProjectsGrid({
         );
       })}
     </div>
+  );
+}
+
+export function useTrashedDesignProjects(active: boolean) {
+  const [projects, setProjects] = useState<DesignProject[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!active || isKnownCloudGuest()) {
+      setProjects([]);
+      return;
+    }
+    let cancelled = false;
+    void designClient.listProjects({ trashed: true })
+      .then(res => {
+        if (!cancelled) setProjects(Array.isArray(res.projects) ? res.projects : []);
+      })
+      .catch(() => {
+        // Silent fallback so Design trash errors never block the main Assets trash list.
+        if (!cancelled) setProjects([]);
+      });
+    return () => { cancelled = true; };
+  }, [active, attempt]);
+  return {
+    projects,
+    refresh: useCallback(() => setAttempt(v => v + 1), []),
+  };
+}
+
+export function TrashedDesignProjectsSection({
+  projects,
+  readOnly = false,
+  onRestore,
+  onDeletePermanently,
+}: {
+  projects: DesignProject[];
+  readOnly?: boolean;
+  onRestore: (project: DesignProject) => void;
+  onDeletePermanently: (project: DesignProject) => void;
+}) {
+  const { locale } = useI18n();
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  if (!projects.length) return null;
+  return (
+    <section className="om-trashed-design-section" aria-label={isZh ? '已删除的设计项目' : 'Deleted design projects'}>
+      <h2 className="om-subtitle">{isZh ? `已删除的设计项目 (${projects.length})` : `Deleted design projects (${projects.length})`}</h2>
+      <div className="om-asset-list" role="list">
+        {projects.map(project => {
+          const timeLabel = formatRelativeTime(project.trashedAt ?? project.updatedAt ?? project.createdAt, isZh);
+          const typeLabel = designScenarioLabel(project.scenario, isZh);
+          return (
+            <div key={project.id} className="om-asset-list-row om-card" role="listitem">
+              <div className="om-asset-list-open">
+                <span className="om-asset-list-thumb om-media-surface">
+                  <RemixIcon name="layout-2-line" size={18} />
+                </span>
+                <span className="om-asset-list-main">
+                  <strong title={project.title}>{project.title}</strong>
+                  <span className="om-muted">{`${isZh ? '设计工作室' : 'Design Studio'}${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
+                </span>
+                <span className="om-asset-type-pill">{`# ${typeLabel}`}</span>
+              </div>
+              {!readOnly && (
+                <div className="om-trashed-design-actions">
+                  <Button size="sm" variant="secondary" onClick={() => onRestore(project)}>
+                    <RemixIcon name="arrow-go-back-line" size={14} />
+                    {isZh ? '恢复' : 'Restore'}
+                  </Button>
+                  <Button size="sm" variant="danger" onClick={() => onDeletePermanently(project)}>
+                    <RemixIcon name="delete-bin-line" size={14} />
+                    {isZh ? '彻底删除' : 'Delete permanently'}
+                  </Button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+export function MotionProjectsRow({
+  data,
+  onViewAll,
+}: {
+  data: MyMotionProjects;
+  onViewAll: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  const items = useMemo(
+    () => [...(data.projects ?? [])]
+      .sort((a, b) => (b.openedAt ?? b.createdAt ?? 0) - (a.openedAt ?? a.createdAt ?? 0))
+      .slice(0, 5),
+    [data.projects],
+  );
+  if (!items.length) return null;
+  const heading = isZh ? 'Motion 项目' : 'Motion projects';
+  const badge = isZh ? '# Motion 动效' : '# Motion';
+  return (
+    <section className="om-asset-games" aria-label={heading}>
+      <header className="om-asset-games-heading">
+        <h2 className="om-subtitle">{heading}</h2>
+        <Button variant="plain" className="om-nav-item" data-compact onClick={onViewAll}>
+          {t('View all')}
+          <RemixIcon name="arrow-right-s-line" size={14} />
+        </Button>
+      </header>
+      <div className="om-asset-grid">
+        {items.map(project => {
+          const timeLabel = formatRelativeTime(project.openedAt ?? project.createdAt, isZh);
+          return (
+            <div key={project.id} className="om-asset-tile om-card">
+              <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => openMotionProject(project.id)}>
+                <span className="om-asset-preview om-media-surface" data-kind="motion">
+                  <RemixIcon name="film-line" size={30} />
+                </span>
+                <span className="om-asset-tile-caption">
+                  <strong title={project.title}>{project.title}</strong>
+                  <span className="om-muted">{`Motion Studio${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
+                  <span className="om-asset-tile-meta">
+                    <span className="om-asset-type-pill">{badge}</span>
+                  </span>
+                </span>
+              </Button>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+export function DesignProjectsRow({
+  data,
+  isTeamWorkspace = false,
+  onViewAll,
+}: {
+  data: MyDesignProjects;
+  isTeamWorkspace?: boolean;
+  onViewAll: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  const items = useMemo(
+    () => [...(data.projects ?? [])]
+      .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))
+      .slice(0, 5),
+    [data.projects],
+  );
+  if (!items.length) return null;
+  const heading = isZh ? '设计项目' : 'Design projects';
+  return (
+    <section className="om-asset-games" aria-label={heading}>
+      <header className="om-asset-games-heading">
+        <h2 className="om-subtitle">{heading}</h2>
+        <Button variant="plain" className="om-nav-item" data-compact onClick={onViewAll}>
+          {t('View all')}
+          <RemixIcon name="arrow-right-s-line" size={14} />
+        </Button>
+      </header>
+      <div className="om-asset-grid">
+        {items.map(project => {
+          const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, isZh);
+          const typeLabel = designScenarioLabel(project.scenario, isZh);
+          const isTeamItem = (project as DesignProject & { visibility?: string }).visibility === 'team';
+          return (
+            <div key={project.id} className="om-asset-tile om-card">
+              <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => openDesignProject(project.id)}>
+                <span className="om-asset-preview om-media-surface" data-kind="design">
+                  <RemixIcon name="layout-2-line" size={30} />
+                </span>
+                <span className="om-asset-tile-caption">
+                  <strong title={project.title}>{project.title}</strong>
+                  <span className="om-muted">{`${isZh ? '设计工作室' : 'Design Studio'}${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
+                  <span className="om-asset-tile-meta">
+                    <span className="om-asset-type-pill">{`# ${typeLabel}`}</span>
+                    {isTeamWorkspace && (
+                      <span className="om-asset-visibility-pill">
+                        <RemixIcon name={isTeamItem ? 'group-line' : 'lock-line'} size={11} />
+                        {isTeamItem ? (isZh ? '团队' : 'Team') : (isZh ? '私有' : 'Private')}
+                      </span>
+                    )}
+                  </span>
+                </span>
+              </Button>
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 

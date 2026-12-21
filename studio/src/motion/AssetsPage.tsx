@@ -24,12 +24,18 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { GameAssetsGrid, GameAssetsRow, openGameStudio, useMyGames } from './game/GameAssetsSection';
 import {
   DesignProjectsGrid,
+  DesignProjectsRow,
   MotionProjectsGrid,
+  MotionProjectsRow,
+  TrashedDesignProjectsSection,
   useMyDesignProjects,
   useMyMotionProjects,
+  useTrashedDesignProjects,
   type AssetLibraryViewMode,
   type AssetVisibilityFilter,
 } from './StudioProjectsSection';
+import { designClient } from '../design/designClient';
+import type { DesignProject } from '../../../shared/design-project';
 import { AssetTaskMenu } from './AssetTaskHistory';
 import { assetTasks, hasSavedGeneration, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
@@ -1049,6 +1055,22 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   };
   const [designView, setDesignView] = useState(false);
   const [motionView, setMotionView] = useState(false);
+  useEffect(() => {
+    if (studio || !active || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get('tab');
+    if (tab === 'design') {
+      setDesignView(true);
+      setMotionView(false);
+      setGamesView(false);
+      setKind(current => (current === 'trash' ? 'all' : current));
+    } else if (tab === 'motion') {
+      setMotionView(true);
+      setDesignView(false);
+      setGamesView(false);
+      setKind(current => (current === 'trash' ? 'all' : current));
+    }
+  }, [studio, active]);
   const [designScenarioFilter, setDesignScenarioFilter] = useState<string | null>(null);
   const [visibilityFilter, setVisibilityFilter] = useState<AssetVisibilityFilter>('all');
   const [viewMode, setViewMode] = useState<AssetLibraryViewMode>('grid');
@@ -1103,8 +1125,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     }
     window.open(rawBase, '_blank', 'noopener,noreferrer');
   }, [account?.consoleUrl, activeWorkspace?.externalWorkspaceId]);
-  const myDesignProjects = useMyDesignProjects(!studio && active && designView);
-  const myMotionProjects = useMyMotionProjects(!studio && active && motionView);
+  const myDesignProjects = useMyDesignProjects(!studio && active && (designView || (kind === 'all' && !motionView && !gamesView)));
+  const myMotionProjects = useMyMotionProjects(!studio && active && (motionView || (kind === 'all' && !designView && !gamesView)));
+  const trashedDesignProjects = useTrashedDesignProjects(!studio && active && kind === 'trash');
+  const [deletingDesignProject, setDeletingDesignProject] = useState<DesignProject | null>(null);
+  const [deletingDesignBusy, setDeletingDesignBusy] = useState(false);
   const [renamingAsset, setRenamingAsset] = useState<LibraryAsset | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [deletingAsset, setDeletingAsset] = useState<LibraryAsset | null>(null);
@@ -1277,6 +1302,29 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       onError((error as Error).message);
     } finally {
       setTrashingBusy(false);
+    }
+  };
+  const handleRestoreDesignProject = async (project: DesignProject) => {
+    try {
+      await designClient.restoreProject(project.id);
+      toast.showToast(isZh ? `已恢复设计项目「${project.title}」` : `Restored "${project.title}"`, 'info');
+      trashedDesignProjects.refresh();
+    } catch (error) {
+      onError((error as Error).message || (isZh ? '恢复设计项目失败' : 'Failed to restore design project.'));
+    }
+  };
+  const confirmDeleteDesignProject = async () => {
+    if (!deletingDesignProject || deletingDesignBusy) return;
+    setDeletingDesignBusy(true);
+    try {
+      await designClient.deleteProject(deletingDesignProject.id);
+      toast.showToast(isZh ? '已彻底删除设计项目' : 'Design project deleted permanently', 'info');
+      setDeletingDesignProject(null);
+      trashedDesignProjects.refresh();
+    } catch (error) {
+      onError((error as Error).message || (isZh ? '删除设计项目失败' : 'Failed to delete design project.'));
+    } finally {
+      setDeletingDesignBusy(false);
     }
   };
   const confirmPermanentDelete = async () => {
@@ -1859,7 +1907,27 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
             </Button>
           )}
         </div>
-      </div>}{gameStudioEnabled && kind === 'all' && !browser.query && browser.source === 'all' && <GameAssetsRow data={myGames} onViewAll={() => setGamesView(true)} />}</>} onOpen={asset => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset); }} onOpenGame={studio ? undefined : game => openGameStudio(game.id)} onCreate={studio ? undefined : modality => { tracking.reportAssetsClick('assets_library', 'create_asset', { modality }); startDraft({ modality, prompt: '', references: [] }); }} /></>}
+      </div>}{kind === 'trash' && trashedDesignProjects.projects.length > 0 && (
+        <TrashedDesignProjectsSection
+          projects={trashedDesignProjects.projects}
+          readOnly={workspaceReadOnly}
+          onRestore={project => void handleRestoreDesignProject(project)}
+          onDeletePermanently={project => setDeletingDesignProject(project)}
+        />
+      )}{kind === 'all' && !browser.query && browser.source === 'all' && (
+        <>
+          <DesignProjectsRow
+            data={myDesignProjects}
+            isTeamWorkspace={isTeamWorkspace}
+            onViewAll={() => { setDesignView(true); setMotionView(false); setGamesView(false); setDesignScenarioFilter(null); }}
+          />
+          <MotionProjectsRow
+            data={myMotionProjects}
+            onViewAll={() => { setMotionView(true); setDesignView(false); setGamesView(false); setDesignScenarioFilter(null); }}
+          />
+          {gameStudioEnabled && <GameAssetsRow data={myGames} onViewAll={() => setGamesView(true)} />}
+        </>
+      )}</>} onOpen={asset => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset); }} onOpenGame={studio ? undefined : game => openGameStudio(game.id)} onCreate={studio ? undefined : modality => { tracking.reportAssetsClick('assets_library', 'create_asset', { modality }); startDraft({ modality, prompt: '', references: [] }); }} /></>}
       {renamingAsset && <SettingsDialog onClose={() => setRenamingAsset(null)} title={isZh ? '重命名素材' : 'Rename asset'}>
         <form
           className="om-asset-action-dialog"
@@ -1913,6 +1981,21 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
               void runBulkTrashOrRestore(true);
             }}>
               {isZh ? '确认删除' : 'Move to Trash'}
+            </Button>
+          </div>
+        </div>
+      </SettingsDialog>}
+      {deletingDesignProject && <SettingsDialog onClose={() => { if (!deletingDesignBusy) setDeletingDesignProject(null); }} title={isZh ? '彻底删除设计项目' : 'Delete design project permanently'}>
+        <div className="om-asset-action-dialog">
+          <p className="om-muted">
+            {isZh
+              ? `确定要彻底删除设计项目「${deletingDesignProject.title}」吗？此操作无法撤销。`
+              : `Permanently delete design project "${deletingDesignProject.title}"? This action cannot be undone.`}
+          </p>
+          <div className="om-asset-action-dialog-foot">
+            <Button type="button" variant="ghost" disabled={deletingDesignBusy} onClick={() => setDeletingDesignProject(null)}>{t('Cancel')}</Button>
+            <Button type="button" variant="danger" loading={deletingDesignBusy} onClick={() => void confirmDeleteDesignProject()}>
+              {isZh ? '彻底删除' : 'Delete permanently'}
             </Button>
           </div>
         </div>

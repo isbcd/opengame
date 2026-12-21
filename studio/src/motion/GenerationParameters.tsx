@@ -332,6 +332,12 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
   };
   const lockedChoice = (field: GenerationOption, value: unknown) => typeof value === 'string'
     && (isLockedParameter?.(field.key, value) || (field.key === 'resolution' && isLockedResolution?.(value)));
+  const lockedTierLabel = (field: GenerationOption, val: unknown): string | null => {
+    if (field.key !== 'resolution' || typeof val !== 'string') return null;
+    if (/^(4k|2160p)$/i.test(val.trim())) return 'Max';
+    if (/^(2k|1440p)$/i.test(val.trim())) return 'Pro';
+    return null;
+  };
   const choicesFor = (field: GenerationOption) => {
     const choices = field.choices ?? [];
     if (field.key !== 'resolution' || !allowedResolutions) return choices;
@@ -491,7 +497,12 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
                 onClick={() => set(field, option.value, true)}
               >
                 <span className="om-vertical-option-label">{displayLabel}</span>
-                {locked ? <RemixIcon name="lock-line" size={13} /> : active ? <RemixIcon name="check-line" size={14} /> : null}
+                {locked ? (
+                  <span className="om-locked-tier-badge">
+                    {lockedTierLabel(field, option.value)}
+                    <RemixIcon name="lock-line" size={12} />
+                  </span>
+                ) : active ? <RemixIcon name="check-line" size={14} /> : null}
               </Button>
             );
           })}
@@ -523,7 +534,12 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
                 onClick={() => set(field, option.value, closeOnPick)}
               >
                 {t(combined && field.key === 'background' && option.value === 'auto' ? 'Smart' : field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label)}
-                {locked && <RemixIcon name="lock-line" size={12} />}
+                {locked && (
+                  <span className="om-locked-tier-badge">
+                    {lockedTierLabel(field, option.value)}
+                    <RemixIcon name="lock-line" size={11} />
+                  </span>
+                )}
               </Button>
             );
           })}
