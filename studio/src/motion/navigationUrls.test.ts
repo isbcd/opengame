@@ -22,6 +22,28 @@ it.each(['https://test.example', 'https://open-design.ai'])('keeps site links ou
   expect(siteOrigin()).toBe(origin);
   expect(openDesignLocalizedUrl('zh-CN', '/help/')).toBe(origin + '/zh/help/');
   expect(openDesignLocalizedUrl('en', '/affiliates/')).toBe(origin + '/affiliates/');
+  expect(openDesignLocalizedUrl('en', '/updates/')).toBe(origin + '/updates/');
+  expect(openDesignLocalizedUrl('zh-CN', '/updates/')).toBe(origin + '/zh/updates/');
+});
+
+it.each([
+  ['en', ''],
+  ['zh-CN', '/zh'],
+  ['ja', '/ja'],
+  ['ko', '/ko'],
+  ['de', '/de'],
+  ['fr', '/fr'],
+  ['ru', '/ru'],
+  ['es', '/es'],
+  ['pt-BR', '/pt-br'],
+  ['it', '/it'],
+  ['tr', '/tr'],
+] as const)('maps locale %s to %s prefix for /updates/ and /help/ on merged and standalone hosts', (locale, prefix) => {
+  expect(openDesignLocalizedUrl(locale, '/updates/')).toBe(`https://open-design.ai${prefix}/updates/`);
+  expect(openDesignLocalizedUrl(locale, '/help/')).toBe(`https://open-design.ai${prefix}/help/`);
+  mount('https://merged.example.test');
+  expect(openDesignLocalizedUrl(locale, '/updates/')).toBe(`https://merged.example.test${prefix}/updates/`);
+  expect(openDesignLocalizedUrl(locale, '/help/')).toBe(`https://merged.example.test${prefix}/help/`);
 });
 
 it('uses the configured Router origin on Test and hides an unconfigured entry', () => {
