@@ -132,3 +132,47 @@ it('keeps safe adaptation error codes on terminal job failures without forwardin
     });
   }
 });
+
+it('reads a generated portrait by the accepted material ID, never by display name or list order', async () => {
+  const cast = { jobId: 'job', kind: 'adapt_cast_generate', itemId: 'cast-job', description: 'Actor', modelUsed: 'image' };
+  const item = { name: 'Alex', kind: 'character', source: 'user', id: cast.itemId, materialId: cast.itemId, imageUrl: '/portrait' };
+  const unrelated = { ...item, id: 'cast-other', materialId: 'cast-other' };
+  const read = (items: unknown[]) => async <T>(path: string, init?: RequestInit) => {
+    assert.equal(init?.cache, 'no-store');
+    if (path === '/generation/jobs/job') return success as T;
+    assert.equal(path, '/remake/library?itemId=cast-job');
+    return { items } as T;
+  };
+  const result = await pollCloudResult<{ item: unknown; member: { createdAt: string }; modelUsed: string }>(
+    read([unrelated, item]), cast, signal);
+  assert.deepEqual(result.item, { ...item, prompt: 'Actor' });
+  assert.equal(result.modelUsed, 'image');
+  assert.deepEqual(result.member, { id: 'cast-job', libraryItemId: 'cast-job', description: 'Actor', name: 'Alex',
+    source: 'generated', photoUrl: '/portrait', createdAt: result.member.createdAt });
+  for (const invalid of [unrelated, { ...item, materialId: 'other' }, { ...item, imageUrl: null }]) {
+    await assert.rejects(pollCloudResult(read([invalid]), cast, signal), /Missing job result/);
+  }
+  await assert.rejects(pollCloudResult(read([item]), { ...cast, itemId: 'cast-other' }, signal), /Missing job result/);
+});
+
+it('reads only the submitted shot proposal and discards either kind of result after a workspace switch', async () => {
+  const revision = { ...ticket, kind: 'adapt_revise_shot' };
+  const proposal = { summary: 'Look up', action: 'Nod', prompt: 'Close-up: Nod' };
+  const read = (data: object) => async <T>(path: string) => {
+    if (path === '/generation/jobs/job') return success as T;
+    assert.equal(path, '/remake/adapt/source/runs/run/proposals/job');
+    return { ...revision, proposal, ...data } as T;
+  };
+  assert.deepEqual(await pollCloudResult(read({}), revision, signal), { proposal });
+  for (const invalid of [{ analysisId: 'other' }, { runId: 'other' }, { jobId: 'other' }, { proposal: {} }]) {
+    await assert.rejects(pollCloudResult(read(invalid), revision, signal), /Missing job result/);
+  }
+  for (const job of [revision, { kind: 'adapt_cast_generate', itemId: 'cast-job', jobId: 'job' }]) {
+    const change = new AbortController();
+    await assert.rejects(pollCloudResult(async <T>(path: string) => {
+      if (path.startsWith('/generation')) return success as T;
+      change.abort();
+      return {} as T;
+    }, job, change.signal), { name: 'AbortError' });
+  }
+});

@@ -1,4 +1,4 @@
-import type { AdaptSessionDetail } from '../../../../../packages/opentv-shared/remake-types.ts';
+import type { AdaptSessionDetail, RemakeLibraryItem } from '../../../../../packages/opentv-shared/remake-types.ts';
 import type { JobStatus } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
 import { ApiError, JobCancelledError } from './job-poll.ts';
@@ -19,11 +19,40 @@ export function workflowJob(row: JobRow): WorkflowJob {
   };
 }
 
-export type Submission = { jobId: string; kind?: string; analysisId?: string; runId?: string };
+export type Submission = {
+  jobId: string; kind?: string; analysisId?: string; runId?: string;
+  itemId?: string; modelUsed?: string; description?: string;
+};
 
-// Cloud job snapshots carry status only. Adaptation results are committed to
-// the submitted session and run, which may no longer be the most recent run.
-async function readAdaptResult(read: CloudRequest, { kind, analysisId, runId }: Submission, signal: AbortSignal) {
+// A status-only snapshot must be resolved against the exact submitted material,
+// proposal or run, even if a different one is already the most recent.
+async function readAdaptResult(read: CloudRequest, submission: Submission, signal: AbortSignal) {
+  const { kind, jobId, itemId, analysisId, runId } = submission;
+  if (kind === 'adapt_cast_generate') {
+    if (!itemId || itemId !== 'cast-' + jobId) return;
+    const { items } = await read<{ items: RemakeLibraryItem[] }>('/remake/library?itemId=' + encodeURIComponent(itemId),
+      { signal, cache: 'no-store' });
+    signal.throwIfAborted();
+    const item = items?.find(i => i.id === itemId && i.materialId === itemId);
+    if (!item?.imageUrl) return;
+    const description = submission.description ?? '';
+    return {
+      item: { ...item, prompt: description }, modelUsed: submission.modelUsed ?? '',
+      member: { id: itemId, libraryItemId: itemId, name: item.name, description, photoUrl: item.imageUrl,
+        source: 'generated', createdAt: new Date().toISOString() },
+    };
+  }
+  if (kind === 'adapt_revise_shot' && analysisId && runId) {
+    const path = '/remake/adapt/' + encodeURIComponent(analysisId) + '/runs/' + encodeURIComponent(runId)
+      + '/proposals/' + encodeURIComponent(jobId);
+    const result = await read<Submission & { proposal: { summary: string; action: string; prompt: string } }>(
+      path, { signal, cache: 'no-store' });
+    signal.throwIfAborted();
+    if (result.jobId !== jobId || result.analysisId !== analysisId || result.runId !== runId) return;
+    const { proposal } = result;
+    if (proposal?.summary && proposal.action && proposal.prompt) return { proposal };
+    return;
+  }
   if (!analysisId || !runId || !kind || ![
     'adapt_analyze', 'adapt_regenerate_suggestions', 'adapt_draft_script', 'adapt_replan',
   ].includes(kind)) return;

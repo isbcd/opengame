@@ -66,12 +66,14 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
     return accepted(c, ticket);
   }
 
-  function accepted(c: Context<CloudEnv>, ticket: Pick<Ticket, 'jobId' | 'analysisId' | 'runId' | 'kind'>) {
+  function accepted(c: Context<CloudEnv>, ticket: Pick<Ticket, 'jobId' | 'analysisId' | 'runId' | 'kind'> & { input?: Ticket['input'] }) {
     const { jobId, analysisId, runId, kind } = ticket;
     const statusUrl = cloudPrefix + '/generation/jobs/' + jobId;
     c.header('Location', statusUrl);
     return c.json({ jobId, dagRunId: jobId, statusUrl, status: 'queued', kind, analysisId, runId,
-      itemId: kind === 'adapt_cast_generate' ? 'cast-' + jobId : undefined }, 202);
+      ...(kind === 'adapt_cast_generate' && {
+        itemId: 'cast-' + jobId, modelUsed: ticket.input?.imageModel, description: ticket.input?.description,
+      }) }, 202);
   }
 
   app.get('/capabilities', c => {
@@ -87,9 +89,10 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
   });
   app.get('/library', async c => {
     const { rows } = await db.query(`SELECT material_id AS id,name FROM tv_materials
-      WHERE workspace_id=$1 AND material_id LIKE 'cast-%' AND strpos(lower(name),lower($2))>0 ORDER BY name,material_id`,
-      [ws(c), c.req.query('q') ?? '']);
-    const items = rows.map(item => ({ ...item, kind: 'cast', source: 'user', materialId: item.id,
+      WHERE workspace_id=$1 AND material_id LIKE 'cast-%' AND strpos(lower(name),lower($2))>0
+        AND ($3::text IS NULL OR material_id=$3) ORDER BY name,material_id`,
+      [ws(c), c.req.query('q') ?? '', c.req.query('itemId') ?? null]);
+    const items = rows.map(item => ({ ...item, kind: 'character', source: 'user', prompt: '', materialId: item.id,
       imageUrl: cloudPrefix + '/remake/library/' + encodeURIComponent(item.id) + '/image' }));
     return c.json({ items, total: items.length });
   });
@@ -157,6 +160,13 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
   studio.get('/:analysisId', async c => {
     const state = await session(db, ws(c), c.req.param('analysisId'), c.req.query('runId'));
     return state ? c.json({ ...state.detail, analysis: { ...state.detail.analysis, directorAvailable } }) : c.notFound();
+  });
+  studio.get('/:analysisId/runs/:runId/proposals/:jobId', async c => {
+    const { analysisId, runId, jobId } = c.req.param();
+    const state = await session(db, ws(c), analysisId, runId);
+    const result = state?.doc.runs[runId]?.proposals?.find(p => p.jobId === jobId);
+    c.header('Cache-Control', 'private, no-store');
+    return result ? c.json({ analysisId, runId, ...result }) : c.notFound();
   });
   studio.post('/:analysisId/runs/:runId/duplicate', async c => transaction(db, async tx => {
     const { analysisId, runId } = c.req.param();
@@ -226,7 +236,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
           if (!await validDraft(tx, ws(c), doc, runId, input.draft)) return;
           if (input.draft.revision !== undefined && input.draft.revision !== detail.draft?.revision) return 'conflict';
         }
-        if (detail.workflow && kind !== 'adapt_regenerate_suggestions' &&
+        if (detail.workflow && kind !== 'adapt_regenerate_suggestions' && kind !== 'adapt_revise_shot' &&
             !(kind === 'adapt_draft_script' && !input.runId)) return 'conflict';
         if (kind === 'adapt_revise_shot' && (!('index' in input) || !detail.draft?.shots?.some(s => s.index === input.index))) return;
         if (kind === 'adapt_draft_script' && !input.runId && detail.draft) runId = await addRun(tx, ws(c), doc);

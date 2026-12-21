@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { z } from 'zod';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { adaptErrorCode, adaptErrorKey, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
 import { register, type Output } from '../../workers/media/db.ts';
 import { transaction } from '../projects/common.ts';
 import { draftSchema, mediaUrl, save, session, validDraft, type Reference } from './store.ts';
+import { takePrompt } from './workflow.ts';
 
 export type Kind = 'adapt_analyze' | 'adapt_regenerate_suggestions' | 'adapt_draft_script'
   | 'adapt_replan' | 'adapt_revise_shot' | 'adapt_cast_generate';
@@ -81,6 +83,14 @@ async function attachMedia(tx: PoolClient, ticket: Ticket, outputs: Record<strin
   return manifest;
 }
 
+// The writer returns a shot. Only the proposed staging may change, never the
+// original dialogue, timing, cast, or handoff to the previous take.
+const staging = z.object({
+  index: z.int().positive(), title: z.string().trim().min(1).max(512),
+  motionPrompt: z.string().trim().min(1).max(8192),
+  visualPrompt: z.string().max(8192).optional(), camera: z.string().max(1024).optional(),
+});
+
 async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, unknown>) {
   const { workspaceId: ws, analysisId, runId, kind, revision } = ticket;
   const state = await session(tx, ws, analysisId!, runId, true);
@@ -101,15 +111,23 @@ async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, u
     if (doc.media['contact.jpg']) doc.analysis.contactSheetUrl = mediaUrl(analysisId!, 'contact.jpg');
   } else {
     if ((detail.draft?.revision ?? 0) !== revision) throw new Error('Draft changed during generation');
-    if (detail.workflow) throw new Error('Workflow already built');
-    let value = result;
     if (kind === 'adapt_revise_shot') {
-      const shots = detail.draft?.shots;
-      if (!shots?.some(s => s.index === ticket.input.index)) throw new Error('Shot missing');
-      value = { ...detail.draft, shots: shots.map(s => s.index === ticket.input.index
-        ? { ...s, ...result, index: s.index } : s) };
+      const edit = staging.parse(result);
+      const shots = detail.draft?.shots ?? [];
+      const index = shots.findIndex(s => s.index === ticket.input.index);
+      if (index < 0 || edit.index !== ticket.input.index) throw new Error('Shot mismatch');
+      const takes = shots.map((s, i) => i === index ? { ...s, ...edit } : s);
+      const prompt = takePrompt(takes, index, detail.draft?.characters);
+      const run = doc.runs[runId];
+      // Keep concurrent previews distinct and bounded. Approval happens on
+      // the canvas; completing a preview must not alter draft or run status.
+      const proposal = { summary: edit.title, action: edit.motionPrompt, prompt };
+      run.proposals = [...(run.proposals ?? []).slice(-7), { jobId: ticket.jobId, proposal }];
+      await save(tx, ws, doc);
+      return;
     }
-    const draft = draftSchema.parse({ ...value, analysisId, runId, revision: (revision ?? 0) + 1 });
+    if (detail.workflow) throw new Error('Workflow already built');
+    const draft = draftSchema.parse({ ...result, analysisId, runId, revision: (revision ?? 0) + 1 });
     if (!draft.shots?.length || !await validDraft(tx, ws, doc, runId, draft)) throw new Error('Invalid generated draft');
     doc.runs[runId] = { draft };
   }

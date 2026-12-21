@@ -73,6 +73,7 @@ export type Draft = z.infer<typeof draftSchema>;
 type Run = {
   draft?: Draft;
   workflow?: Record<string, unknown>;
+  proposals?: { jobId: string; proposal: { summary: string; action: string; prompt: string } }[];
   filmCheck?: { asset: string; started: number; result?: import('./direction/film-review.ts').FilmReview };
 };
 
