@@ -5,9 +5,10 @@ import { z } from 'zod';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { digest, type Amr } from '../auth/amr.ts';
 import { resolveSessionSecret, type CloudEnv } from '../auth/session.ts';
+import { extractRejectedField, mapStatusToFailureCode } from '../metrics.ts';
 
 export class Denied extends Error {
-  readonly status: 400 | 401 | 403 | 404 | 409 | 422 | 423 | 503;
+  readonly status: 400 | 401 | 402 | 403 | 404 | 409 | 422 | 423 | 503;
   readonly detail?: string;
   constructor(status: Denied['status'], code: string, detail?: string) {
     super(code);
@@ -18,8 +19,38 @@ export class Denied extends Error {
 
 export function router() {
   return new Hono<CloudEnv>().onError((error, c) => {
-    if (error instanceof Denied) return c.json({ error: error.message }, error.status);
-    if (error instanceof z.ZodError || error instanceof SyntaxError) return c.json({ error: 'INVALID_INPUT' }, 400);
+    const monitor = c.get('monitor');
+    const callerSource = c.get('callerSource');
+    if (error instanceof Denied) {
+      const failureCode = mapStatusToFailureCode(error.status, error.message);
+      c.set('failureCode', failureCode);
+      if (error.status >= 500) {
+        monitor?.captureError(error, {
+          area: 'pilot_router',
+          method: c.req.method,
+          route: c.req.path,
+          callerSource,
+          failureCode,
+        });
+      }
+      return c.json({ error: error.message }, error.status);
+    }
+    if (error instanceof z.ZodError || error instanceof SyntaxError) {
+      c.set('failureCode', 'invalid_input');
+      if (error instanceof z.ZodError) {
+        const rejectedField = extractRejectedField(error);
+        if (rejectedField) c.set('rejectedField', rejectedField);
+      }
+      return c.json({ error: 'INVALID_INPUT' }, 400);
+    }
+    c.set('failureCode', 'service_unavailable');
+    monitor?.captureError(error, {
+      area: 'pilot_router',
+      method: c.req.method,
+      route: c.req.path,
+      callerSource,
+      failureCode: 'service_unavailable',
+    });
     return c.json({ error: 'SERVICE_UNAVAILABLE' }, 503);
   });
 }

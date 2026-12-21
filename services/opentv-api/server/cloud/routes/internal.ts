@@ -1298,7 +1298,7 @@ export function internalSuperAgentRoutes(
     return c.json(authored.body, authored.status);
   });
 
-  function mapRouteError(error: unknown): { status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 423 | 503; body: Record<string, unknown> } | null {
+  function mapRouteError(error: unknown): { status: 400 | 401 | 402 | 403 | 404 | 409 | 413 | 422 | 423 | 503; body: Record<string, unknown> } | null {
     if (error instanceof z.ZodError) {
       return { status: 400, body: invalidInputBody(error) };
     }
@@ -1309,7 +1309,7 @@ export function internalSuperAgentRoutes(
     if (error && typeof error === 'object') {
       const detail = error as { status?: number; statusCode?: number; code?: string; message?: string };
       const status = detail.status ?? detail.statusCode;
-      if (status === 400 || status === 401 || status === 403 || status === 404 || status === 409 || status === 413 || status === 422 || status === 423 || status === 503) {
+      if (status === 400 || status === 401 || status === 402 || status === 403 || status === 404 || status === 409 || status === 413 || status === 422 || status === 423 || status === 503) {
         const code = typeof detail.code === 'string' && detail.code ? detail.code : detail.message || 'ERROR';
         return { status, body: { error: code, code } };
       }
@@ -1392,7 +1392,7 @@ export function internalSuperAgentRoutes(
     const QUOTE_CONCURRENCY = 6;
     const orderedResults: Array<
       | { ok: true; nodeId: string; cost: bigint }
-      | { ok: false; status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 423 | 503; body: Record<string, unknown> }
+      | { ok: false; status: 400 | 401 | 402 | 403 | 404 | 409 | 413 | 422 | 423 | 503; body: Record<string, unknown> }
     > = new Array(selected.length);
     try {
       for (let start = 0; start < selected.length; start += QUOTE_CONCURRENCY) {

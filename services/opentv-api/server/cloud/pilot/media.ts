@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-prefix.ts';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { mapStatusToFailureCode, type CloudMonitor, type OpenTvCallerSource, type OpenTvModality } from '../metrics.ts';
 import { Denied, id } from './access.ts';
 
 export const node = z.looseObject({ id, type: z.string().optional(), data: z.record(z.string(), z.unknown()) });
@@ -74,7 +75,8 @@ function inferModality(spec: z.infer<typeof mediaInput>, bareModel: string): 'im
 }
 
 function normalizeCloudCatalogRow(row: Record<string, unknown>) {
-  const rawModel = String(row.model ?? row.id ?? '').trim();
+  const rawCandidate = typeof row.model === 'string' ? row.model : typeof row.id === 'string' ? row.id : '';
+  const rawModel = rawCandidate.trim();
   if (!rawModel) return null;
   const bare = rawModel.replace(/^opendesign:/, '');
   const kind = String(row.kind ?? row.modality ?? '').toLowerCase();
@@ -143,8 +145,19 @@ const DEFAULT_CLOUD_TEXT_MODELS = [
   },
 ];
 
-export function media(env: NodeJS.ProcessEnv, request = fetch) {
-  async function call(actor: WorkspaceActor, path: string, body?: object) {
+export function media(
+  env: NodeJS.ProcessEnv,
+  request = fetch,
+  monitor?: Pick<CloudMonitor, 'recordMultimodal'>,
+  callerSource: OpenTvCallerSource = 'web',
+) {
+  async function call<T>(
+    actor: WorkspaceActor,
+    path: string,
+    body: object | undefined,
+    modality: OpenTvModality,
+    parse: (raw: unknown) => T,
+  ): Promise<T> {
     const origin = new URL(env.AMR_API_INTERNAL_URL!);
     if (
       origin.href !== origin.origin + '/' ||
@@ -152,19 +165,31 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
       !['https:', 'http:'].includes(origin.protocol)
     )
       throw new Denied(503, 'INVALID_AMR');
-    const response = await request(new URL(standaloneApiPrefix + '/v1/media/' + path, origin), {
-      method: body ? 'POST' : 'GET',
-      body: body ? JSON.stringify(body) : undefined,
-      redirect: 'error',
-      signal: AbortSignal.timeout(5000),
-      headers: {
-        'x-internal-token': env.AMR_INTERNAL_TOKEN,
-        'x-workspace-team-id': actor.workspaceId,
-        'x-workspace-member-id': actor.memberId,
-        'x-workspace-role': actor.role,
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-      },
-    });
+    let response: Response;
+    try {
+      response = await request(new URL(standaloneApiPrefix + '/v1/media/' + path, origin), {
+        method: body ? 'POST' : 'GET',
+        body: body ? JSON.stringify(body) : undefined,
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+        headers: {
+          'x-internal-token': env.AMR_INTERNAL_TOKEN,
+          'x-workspace-team-id': actor.workspaceId,
+          'x-workspace-member-id': actor.memberId,
+          'x-workspace-role': actor.role,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+      });
+    } catch (error) {
+      const isTimeout = error instanceof Error && error.name === 'TimeoutError';
+      monitor?.recordMultimodal({
+        callerSource,
+        modality,
+        outcome: 'error',
+        failureCode: isTimeout ? 'timeout' : 'upstream_error',
+      });
+      throw error;
+    }
     if (response.status !== 200) {
       let detail: string | undefined;
       try {
@@ -187,26 +212,80 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
       } catch {
         // ignore body read failures
       }
+      monitor?.recordMultimodal({
+        callerSource,
+        modality,
+        outcome: 'error',
+        failureCode: mapStatusToFailureCode(response.status),
+      });
       if (response.status === 400) throw new Denied(400, 'MEDIA_REQUEST_INVALID', detail);
       if (response.status === 401) throw new Denied(401, 'MEDIA_UNAUTHORIZED', detail);
+      if (response.status === 402) throw new Denied(402, 'INSUFFICIENT_BALANCE', detail);
       if (response.status === 403) throw new Denied(403, 'MEDIA_FORBIDDEN', detail);
       if (response.status === 404) throw new Denied(404, 'MEDIA_MODEL_NOT_FOUND', detail);
       if (response.status === 409) throw new Denied(409, 'MEDIA_CONFLICT', detail);
       if (response.status === 422) throw new Denied(422, 'MEDIA_REQUEST_INVALID', detail);
       throw new Denied(503, 'MEDIA_UNAVAILABLE', detail);
     }
-    return response.json();
+    let raw: unknown;
+    try {
+      raw = await response.json();
+    } catch {
+      monitor?.recordMultimodal({
+        callerSource,
+        modality,
+        outcome: 'error',
+        failureCode: 'upstream_error',
+      });
+      throw new Denied(503, 'MEDIA_UPSTREAM_INVALID');
+    }
+    let parsed: T;
+    try {
+      parsed = parse(raw);
+    } catch (error) {
+      if (error instanceof Denied) {
+        monitor?.recordMultimodal({
+          callerSource,
+          modality,
+          outcome: 'error',
+          failureCode: mapStatusToFailureCode(error.status, error.message),
+        });
+        throw error;
+      }
+      monitor?.recordMultimodal({
+        callerSource,
+        modality,
+        outcome: 'error',
+        failureCode: 'upstream_error',
+      });
+      throw new Denied(503, 'MEDIA_UPSTREAM_INVALID');
+    }
+    monitor?.recordMultimodal({ callerSource, modality, outcome: 'ok', failureCode: 'none' });
+    return parsed;
   }
   return {
     async models(actor: WorkspaceActor) {
-      const result = await call(actor, 'models?include_audio=true');
-      return z.array(z.object({ model: z.string(), kind: z.string() })).parse(result.models);
+      return call(actor, 'models?include_audio=true', undefined, 'catalog', (raw) => {
+        const record = (raw && typeof raw === 'object' ? raw : {}) as { models?: unknown };
+        return z.array(z.object({ model: z.string(), kind: z.string() })).parse(record.models);
+      });
     },
     async catalog(actor: WorkspaceActor) {
-      const result = await call(actor, 'models?include_audio=true');
-      const rawRows = Array.isArray(result?.models) ? (result.models as Record<string, unknown>[]) : [];
-      const mediaModels = rawRows.map(normalizeCloudCatalogRow).filter((m): m is NonNullable<typeof m> => m !== null);
-      return [...DEFAULT_CLOUD_TEXT_MODELS, ...mediaModels];
+      return call(actor, 'models?include_audio=true', undefined, 'catalog', (raw) => {
+        const record = (raw && typeof raw === 'object' ? raw : null) as { models?: unknown } | null;
+        if (!record || !Array.isArray(record.models)) {
+          throw new Error('Malformed AMR catalog payload');
+        }
+        const mediaModels = record.models.map((item) => {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            throw new Error('Malformed AMR catalog row');
+          }
+          const normalized = normalizeCloudCatalogRow(item as Record<string, unknown>);
+          if (!normalized) throw new Error('Malformed AMR catalog row');
+          return normalized;
+        });
+        return [...DEFAULT_CLOUD_TEXT_MODELS, ...mediaModels];
+      });
     },
     async estimate(actor: WorkspaceActor, data: unknown) {
       const spec = mediaInput.parse(data);
@@ -249,15 +328,21 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
           : {}),
         ...(inputCharacters ? { input_characters: inputCharacters } : {}),
       };
-      const price = await call(actor, 'pricing/estimate', body);
-      // 0-credit waivers strictly require exact=true; positive single-point AMR estimates
-      // (exact=false, range=false, integer credits > 0) are accepted per media-estimate.ts.
-      const validZeroWaiver = price?.exact === true && !price.range && price.credits === 0;
-      const validPaidQuote = !price?.range && Number.isSafeInteger(price?.credits) && price.credits > 0;
-      if (!validZeroWaiver && !validPaidQuote) {
-        throw new Denied(409, 'EXACT_PRICE_REQUIRED');
-      }
-      return BigInt(price.credits);
+      return call(actor, 'pricing/estimate', body, 'estimate', (raw) => {
+        const price = (raw && typeof raw === 'object' ? raw : null) as
+          | { exact?: unknown; range?: unknown; credits?: unknown }
+          | null;
+        // 0-credit waivers strictly require exact=true; positive single-point AMR estimates
+        // (exact=false, range=false, integer credits > 0) are accepted per media-estimate.ts.
+        const validZeroWaiver = Boolean(price && price.exact === true && !price.range && price.credits === 0);
+        const validPaidQuote = Boolean(
+          price && !price.range && typeof price.credits === 'number' && Number.isSafeInteger(price.credits) && price.credits > 0,
+        );
+        if (!validZeroWaiver && !validPaidQuote) {
+          throw new Denied(409, 'EXACT_PRICE_REQUIRED');
+        }
+        return BigInt(price!.credits as number);
+      });
     },
   };
 }

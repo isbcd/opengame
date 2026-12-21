@@ -2,6 +2,7 @@ import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { Pool } from 'pg';
 import type { JobStatus } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { getActiveTraceCarrier, type OpenTvTraceCarrier } from '../../metrics.ts';
 import { redis } from '../../runtime.ts';
 import { digest } from '../../auth/amr.ts';
 import { transaction, type Plan } from './plan.ts';
@@ -9,6 +10,11 @@ import { transaction, type Plan } from './plan.ts';
 export interface Ticket {
   workspaceId: string;
   jobId: string;
+  _trace?: OpenTvTraceCarrier;
+}
+
+export interface StoredPlan extends Plan {
+  _trace?: OpenTvTraceCarrier;
 }
 
 export const queueName = 'tv-worker-gen';
@@ -17,21 +23,31 @@ const planKey = (ws: string, run: string) => 'tv:gen:plan:' + ws + ':' + run;
 const slots = (ws: string) => 'tv:video-slots:' + ws;
 const ticketKey = (ws: string, id: string) => digest(JSON.stringify([ws, id]));
 
-export function transport(env: NodeJS.ProcessEnv, prefix = 'bull') {
+export function transport(
+  env: NodeJS.ProcessEnv,
+  prefix = 'bull',
+  getTrace: () => OpenTvTraceCarrier | undefined = getActiveTraceCarrier,
+) {
   const connection = redis(env);
   const client = new Redis(connection.url, { password: connection.password, maxRetriesPerRequest: 1 });
   const queue = new Queue<Ticket>(queueName, { prefix, connection: { ...connection, maxRetriesPerRequest: 1 } });
   const limit = Number(env.OPENTV_VIDEO_CONCURRENCY || 4);
+  const currentTrace = (): OpenTvTraceCarrier | undefined => {
+    const carrier = getTrace?.();
+    return carrier && Object.keys(carrier).length > 0 ? carrier : undefined;
+  };
   return {
     client, queue,
     async close() {
       await queue.close();
       client.disconnect();
     },
-    async save(ws: string, run: string, plan: Plan) {
-      await client.set(planKey(ws, run), JSON.stringify(plan), 'EX', 7 * 86400);
+    async save(ws: string, run: string, plan: StoredPlan) {
+      const trace = plan._trace ?? currentTrace();
+      const stored: StoredPlan = trace ? { ...plan, _trace: trace } : plan;
+      await client.set(planKey(ws, run), JSON.stringify(stored), 'EX', 7 * 86400);
     },
-    async load(ws: string, run: string): Promise<Plan | null> {
+    async load(ws: string, run: string): Promise<StoredPlan | null> {
       const raw = await client.get(planKey(ws, run));
       return raw && JSON.parse(raw);
     },
@@ -48,8 +64,10 @@ export function transport(env: NodeJS.ProcessEnv, prefix = 'bull') {
     release(ws: string, job: string) {
       return client.zrem(slots(ws), job);
     },
-    async enqueue(workspaceId: string, jobId: string, delay = 0) {
-      await queue.add('video', { workspaceId, jobId }, {
+    async enqueue(workspaceId: string, jobId: string, delay = 0, traceOverride?: OpenTvTraceCarrier) {
+      const trace = traceOverride && Object.keys(traceOverride).length > 0 ? traceOverride : currentTrace();
+      const payload: Ticket = trace ? { workspaceId, jobId, _trace: trace } : { workspaceId, jobId };
+      await queue.add('video', payload, {
         jobId: ticketKey(workspaceId, jobId), delay, removeOnComplete: true, removeOnFail: true,
       });
     },
@@ -118,7 +136,7 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
     return rows;
   });
   for (const job of jobs) {
-    if (ready.has(job.id)) await bus.enqueue(ws, job.id);
+    if (ready.has(job.id)) await bus.enqueue(ws, job.id, 0, plan?._trace);
     if (job.status === 'cancelled' || job.status === 'skipped_upstream_failed') {
       await bus.queue.remove(ticketKey(ws, job.id));
     }

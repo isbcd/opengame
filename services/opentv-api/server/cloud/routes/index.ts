@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import type * as oidc from 'openid-client';
 import type { Pool } from 'pg';
 import { OPENTV_INTERNAL_PREFIX, OPENTV_PREVIEW_PREFIX } from '../../../../../packages/opentv-contracts/index.ts';
@@ -13,6 +13,7 @@ import type { Amr } from '../auth/amr.ts';
 import { createOpengameSessionResolver, type IdentityResolver } from '../auth/identityResolver.ts';
 import { registerOidc } from '../auth/oidc.ts';
 import { requireWorkspace, type CloudEnv } from '../auth/session.ts';
+import { mapStatusToFailureCode, metrics, type CloudMonitor, type OpenTvMcpCallerSource } from '../metrics.ts';
 import { pilot } from '../pilot/index.ts';
 import { media } from '../pilot/media.ts';
 import type { Storage } from '../storage/index.ts';
@@ -47,8 +48,16 @@ export function cloudApp(
   env: NodeJS.ProcessEnv,
   oidcOptions?: oidc.DiscoveryRequestOptions,
   redisProbe?: { ping(): Promise<string> },
+  monitor?: CloudMonitor,
+  upstreamFetch?: typeof fetch,
 ) {
   const app = new Hono<CloudEnv>();
+  const activeMonitor =
+    monitor ?? metrics(env, { role: 'api', listen: false, collectDefaultMetrics: false });
+  const tracedFetch = activeMonitor.createFetch({
+    spanNamePrefix: 'opentv-upstream',
+    ...(upstreamFetch ? { fetchImpl: upstreamFetch } : {}),
+  });
   const publicUrl = new URL(env.APP_PUBLIC_ORIGIN!);
   const previewUrl = new URL(env.INTERACTIVE_PREVIEW_PUBLIC_ORIGIN!);
   const previewHost = hostname(previewUrl);
@@ -70,11 +79,23 @@ export function cloudApp(
         allowedOrigins: [publicUrl.origin],
         sessionSecretKey: env.SESSION_SECRET,
         amr,
+        fetchImpl: tracedFetch,
       }),
     );
   }
 
-  app.onError((_error, c) => c.json({ error: 'Service unavailable' }, 503));
+  app.use('*', activeMonitor.honoMiddleware());
+  app.onError((error, c) => {
+    c.set('failureCode', 'service_unavailable');
+    activeMonitor.captureError(error, {
+      area: 'cloud_api',
+      method: c.req.method,
+      route: c.req.path,
+      callerSource: c.get('callerSource'),
+      failureCode: 'service_unavailable',
+    });
+    return c.json({ error: 'Service unavailable' }, 503);
+  });
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store');
     const host = c.req.header('host');
@@ -104,9 +125,42 @@ export function cloudApp(
   app.get('/api/health/live', liveHandler);
   app.get('/api/health/ready', readyHandler);
 
+  const accountMcp = (
+    callerSource: OpenTvMcpCallerSource,
+    shouldAccount: (c: { req: { method: string; path: string } }) => boolean,
+  ): MiddlewareHandler<CloudEnv> => async (c, next) => {
+    if (!shouldAccount(c)) {
+      await next();
+      return;
+    }
+    c.set('callerSource', callerSource);
+    c.set('mcpAccounted', true);
+    try {
+      await next();
+    } finally {
+      const override = c.get('mcpOutcome');
+      const status = c.res?.status ?? 500;
+      const explicitFailure = c.get('failureCode');
+      const outcome = override?.outcome ?? (status < 400 ? 'ok' : 'error');
+      const failureCode = override?.failureCode ??
+        (outcome === 'ok'
+          ? 'none'
+          : explicitFailure && explicitFailure !== 'none'
+            ? explicitFailure
+            : mapStatusToFailureCode(status));
+      activeMonitor.recordMcpRequest({ callerSource, outcome, failureCode });
+    }
+  };
+
   // Contract ②: Internal SuperAgent -> opentv-api routes (isolated from browser CSRF/session middleware).
   if (env.OPENTV_SUPERAGENT_SERVICE_TOKEN) {
-    const pricing = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN ? media(env) : undefined;
+    const pricing = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN
+      ? media(env, tracedFetch, activeMonitor, 'internal_pilot')
+      : undefined;
+    app.use(
+      `${OPENTV_INTERNAL_PREFIX}/*`,
+      accountMcp('internal_pilot', (c) => c.req.path !== `${OPENTV_INTERNAL_PREFIX}/health`),
+    );
     app.route(
       OPENTV_INTERNAL_PREFIX,
       internalSuperAgentRoutes(db, env.OPENTV_SUPERAGENT_SERVICE_TOKEN, {
@@ -133,6 +187,8 @@ export function cloudApp(
     );
   }
 
+  app.use(`${cloudPrefix}/mcp`, accountMcp('external_mcp', (c) => c.req.method === 'POST'));
+  app.use(`${cloudPrefix}/pilot/sessions/:session/turns`, accountMcp('internal_pilot', (c) => c.req.method === 'POST'));
   app.use(standaloneApiPrefix + '/*', guardApiRequests(true, [publicUrl.origin]));
   app.get(cloudPrefix + '/health/live', liveHandler);
   app.get(cloudPrefix + '/health/ready', readyHandler);
@@ -160,13 +216,15 @@ export function cloudApp(
   app.get(cloudPrefix + '/pilot/status', c =>
     c.json({ ok: true, workspaceId: c.get('actor').workspaceId, issuer: 'opentv' }));
 
-  const cloudMedia = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN ? media(env) : undefined;
+  const cloudMedia = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN
+    ? media(env, tracedFetch, activeMonitor, 'web')
+    : undefined;
   let sharedGenBus: Transport | undefined;
   const getGenBus = (): Transport | null => {
     if (sharedGenBus) return sharedGenBus;
     if (!env.REDIS_URL) return null;
     try {
-      sharedGenBus = transport(env);
+      sharedGenBus = transport(env, 'bull', () => activeMonitor.exportContext());
       const opened = sharedGenBus;
       process.once('SIGTERM', () => {
         void opened.close();
@@ -215,7 +273,7 @@ export function cloudApp(
   app.route(cloudPrefix + '/3d/sculta', sculta(db));
   app.route(cloudPrefix + '/quotes', quoteStatus(db));
   app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin));
-  app.route(cloudPrefix, mcp(db, env));
-  app.route(cloudPrefix, pilot(db, amr, env, getGenBus));
+  app.route(cloudPrefix, mcp(db, env, activeMonitor, tracedFetch));
+  app.route(cloudPrefix, pilot(db, amr, env, getGenBus, activeMonitor, tracedFetch));
   return app;
 }

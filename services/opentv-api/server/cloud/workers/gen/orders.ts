@@ -1,8 +1,9 @@
 import type { Pool } from 'pg';
 import { digest, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
+import type { OpenTvTraceCarrier } from '../../metrics.ts';
 import { writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction } from './plan.ts';
-import { advance, channel, type Ticket, type Transport } from './queue.ts';
+import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
   job_id: string;
@@ -18,6 +19,8 @@ interface Order extends Attribution {
 export interface Services {
   bus: Transport;
   media: Media;
+  withTrace?: <T>(carrier: OpenTvTraceCarrier | undefined, fn: () => Promise<T>, spanName: string) => Promise<T>;
+  onError?: (error: unknown, feature: string) => void;
 }
 
 const columns = `o.*, o.workspace_id AS "workspaceId", j.run_id, j.node_id,
@@ -31,14 +34,12 @@ interface FinishArtifact {
   outputText?: string;
 }
 
-async function resolveOrderModality(order: Order, services?: Services): Promise<AmrMediaModality> {
-  if (!services || !order.node_id) return 'video';
+async function loadOrderPlan(order: Order, services?: Services): Promise<StoredPlan | null> {
+  if (!services) return null;
   try {
-    const plan = await services.bus.load(order.workspaceId, order.run_id);
-    const step = plan?.steps.find(s => s.nodeId === order.node_id);
-    return step?.modality ?? 'video';
+    return await services.bus.load(order.workspaceId, order.run_id);
   } catch {
-    return 'video';
+    return null;
   }
 }
 
@@ -428,20 +429,40 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
     FROM due,tv_jobs j WHERE o.idempotency_key=due.idempotency_key
       AND j.workspace_id=o.workspace_id AND j.job_id=o.job_id RETURNING ${columns}`);
   const results = await Promise.allSettled(rows.map(async order => {
-    const modality = await resolveOrderModality(order, services);
-    if (services) await services.bus.reserve(order.workspaceId, order.job_id);
-    if (order.task_id && order.status === 'cancelling' && services) {
-      // A cancellation transport error must not hide an already paid result.
+    const plan = await loadOrderPlan(order, services);
+    const modality: AmrMediaModality =
+      (order.node_id ? plan?.steps.find(s => s.nodeId === order.node_id)?.modality : undefined) ?? 'video';
+    const inspectOrder = async () => {
+      if (services) await services.bus.reserve(order.workspaceId, order.job_id);
+      if (order.task_id && order.status === 'cancelling' && services) {
+        // A cancellation transport error must not hide an already paid result.
+        try {
+          await services.media.cancel(order, order.task_id);
+        } catch (error) {
+          await persist(db, order, await api.inspect(order, order.task_id, modality), services, modality);
+          throw error;
+        }
+      }
+      const response = order.task_id ? await api.inspect(order, order.task_id, modality)
+        : await api.receipt(order, order.idempotency_key, order.request_body_sha256, modality);
+      await persist(db, order, response, services, modality);
+    };
+    const runTracked = async () => {
       try {
-        await services.media.cancel(order, order.task_id);
+        await inspectOrder();
       } catch (error) {
-        await persist(db, order, await api.inspect(order, order.task_id, modality), services, modality);
+        if (services?.onError) {
+          services.onError(error, 'inspect');
+          return;
+        }
         throw error;
       }
+    };
+    if (services?.withTrace && plan?._trace) {
+      await services.withTrace(plan._trace, runTracked, 'tv-worker-gen.inspect');
+    } else {
+      await runTracked();
     }
-    const response = order.task_id ? await api.inspect(order, order.task_id, modality)
-      : await api.receipt(order, order.idempotency_key, order.request_body_sha256, modality);
-    await persist(db, order, response, services, modality);
   }));
   const failed = results.find(result => result.status === 'rejected');
   if (failed) throw failed.reason;
