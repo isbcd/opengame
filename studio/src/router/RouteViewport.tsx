@@ -28,32 +28,17 @@ import type { ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
 import { restoreWorkspaceSource, type WorkspaceSource } from '../utils/workspaceHistory';
 import {
-  LazyAssetsPage,
-  LazyBrandKitPage,
-  LazyChannelSettings,
-  LazyCinemaStudioPage,
-  LazyCreativeWorkspace,
-  LazyDesignProjectEditor,
-  LazyDesignScenePage,
-  LazyExploreStudios,
-  LazySuperAgentWorkspace,
-  LazyMcpConnectionPage,
-  LazyModelHub,
-  LazyModelOverview,
-  LazyMotionStudioPage,
-  LazyNotFoundPage,
-  LazyPluginsPage,
-  LazyScenarioHub,
-  LazyScenarioWorkspace,
-  LazySettingsCenter,
-  LazySkillsPage,
+  LazyAssetsPage, LazyBrandKitPage, LazyCinemaStudioPage, LazyCreativeWorkspace, LazyDesignProjectEditor,
+  LazyDesignScenePage, LazyExploreStudios, LazySuperAgentWorkspace, LazyMcpConnectionPage, LazyModelHub,
+  LazyModelOverview, LazyMotionStudioPage, LazyNotFoundPage, LazyPluginsPage, LazyScenarioHub,
+  LazyScenarioWorkspace, LazySettingsCenter, LazySkillsPage,
 } from './lazyPages';
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
-import { DEFAULT_PERSONAL_AGENT_NAME } from '../../../shared/personal-agent';
+import { OdiRouteSurface } from './OdiRouteSurface';
 
 function RouteLoadingFallback() {
   return (
@@ -816,20 +801,7 @@ export function RouteViewport({
       )}
 
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
-
-      {page.odi && !templatesPage && !visibleSettings && (
-        <SettingsSurfaceBoundary key="odi">
-          <main className="om-channels-standalone-main" aria-label={DEFAULT_PERSONAL_AGENT_NAME}>
-            <LazyChannelSettings
-              view="personal-agent"
-              onNavigateView={(nextView) => {
-                if (nextView === 'channels') openSettings('channels');
-                else navigatePage({ odi: true, settings: null, assets: false, skills: false, templates: false, template: null });
-              }}
-            />
-          </main>
-        </SettingsSurfaceBoundary>
-      )}
+      {page.odi && !templatesPage && !visibleSettings && <OdiRouteSurface openSettings={openSettings} navigatePage={navigatePage} />}
 
       {visibleSettings === 'brand-kit' && brandKitEnabled ? (
         <SettingsSurfaceBoundary key="brand-kit">

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import {
@@ -8,15 +8,26 @@ import {
   type PersonalAgentMessage,
   type PersonalAgentMessageReaction,
 } from '../../../../shared/personal-agent';
+import { RESERVED_BACKEND_PREFIXES } from '../../../../shared/spa-routes';
 import { Menu, MenuItem } from '../../components/ui/Menu';
 import { Popover } from '../../components/ui/Popover';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
-import { SimpleMarkdown } from '../../super-agent/SimpleMarkdown';
 import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
 import { OdiMiniIcon } from '../PersonalAgentAvatar';
 import { PersonalAgentArtifacts } from './PersonalAgentArtifacts';
+
+const LazySimpleMarkdown = lazy(() =>
+  import('../../super-agent/SimpleMarkdown').then((mod) => ({ default: mod.SimpleMarkdown })),
+);
+
+function isInternalNavigationPath(url: string): boolean {
+  if (!url.startsWith('/') || url.startsWith('//')) return false;
+  return !RESERVED_BACKEND_PREFIXES.some(
+    (prefix) => url === prefix || url.startsWith(`${prefix}/`),
+  );
+}
 
 function ReactionFaceIcon({ size = 15 }: { size?: number }) {
   return (
@@ -218,24 +229,20 @@ export function PersonalAgentMessageBubble({
               <p className="om-pa-msg-text">{msg.text}</p>
             ) : (
               <div className="om-pa-msg-body">
-                <SimpleMarkdown
-                  content={msg.text}
-                  compact
-                  onCopyCode={onCopyCode}
-                  onOpenWebUrl={(url) => {
-                    if (
-                      url.startsWith('/')
-                      && !url.startsWith('//')
-                      && !url.startsWith('/motion-api/')
-                      && !url.startsWith('/api/')
-                      && !url.startsWith('/cloud-api/')
-                    ) {
-                      onNavigateInternal(url);
-                      return;
-                    }
-                    window.open(url, '_blank', 'noopener,noreferrer');
-                  }}
-                />
+                <Suspense fallback={<p className="om-pa-msg-text">{msg.text}</p>}>
+                  <LazySimpleMarkdown
+                    content={msg.text}
+                    compact
+                    onCopyCode={onCopyCode}
+                    onOpenWebUrl={(url) => {
+                      if (isInternalNavigationPath(url)) {
+                        onNavigateInternal(url);
+                        return;
+                      }
+                      window.open(url, '_blank', 'noopener,noreferrer');
+                    }}
+                  />
+                </Suspense>
               </div>
             )}
 

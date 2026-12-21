@@ -1,0 +1,315 @@
+import type { Dispatch, FormEvent, SetStateAction } from 'react';
+import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
+import type {
+  ChannelAccessPolicy,
+  ChannelSummary,
+  ChannelTestResult,
+} from '../../../../shared/channels';
+import { Select } from '../../components/ui/Select';
+import { useI18n } from '../../i18n/I18n';
+import { RemixIcon } from '../../icons/RemixIcons';
+import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
+import { Toggle } from '../settingsPrimitives';
+import {
+  extractFeishuCredentials,
+  FEISHU_PERMISSIONS_JSON,
+  type ChannelFormState,
+  type CloudPlatformConfig,
+} from './channelSettingsConfig';
+
+export type ChannelEditorFormProps = {
+  form: ChannelFormState;
+  setForm: Dispatch<SetStateAction<ChannelFormState>>;
+  activeSpec: CloudPlatformConfig;
+  editingChannel: ChannelSummary | null;
+  revealedSecrets: Record<string, boolean>;
+  setRevealedSecrets: Dispatch<SetStateAction<Record<string, boolean>>>;
+  testingDraft: boolean;
+  testResult: ChannelTestResult | null;
+  setTestResult: Dispatch<SetStateAction<ChannelTestResult | null>>;
+  saving: boolean;
+  formError: string | null;
+  setFormError: Dispatch<SetStateAction<string | null>>;
+  onClose: () => void;
+  onSave: (event: FormEvent) => Promise<void>;
+  onTestDraft: () => Promise<void>;
+  onCopyText: (text: string, feedback: string) => Promise<void>;
+};
+
+export function ChannelEditorForm({
+  form,
+  setForm,
+  activeSpec,
+  editingChannel,
+  revealedSecrets,
+  setRevealedSecrets,
+  testingDraft,
+  testResult,
+  setTestResult,
+  saving,
+  formError,
+  setFormError,
+  onClose,
+  onSave,
+  onTestDraft,
+  onCopyText,
+}: ChannelEditorFormProps) {
+  const { t } = useI18n();
+
+  return (
+    <section className="om-channel-editor" aria-label={form.editingId ? t('Edit channel') : t('Connect channel')}>
+      <div className="om-channel-editor-head">
+        <div className="om-channel-editor-title">
+          <ChannelPlatformIcon platform={form.platform} size={20} badge badgeSize={34} />
+          <div>
+            <h2 className="om-subtitle">
+              {form.editingId
+                ? t('Edit {name}', { name: activeSpec.name })
+                : t('Connect {name}', { name: activeSpec.name })}
+            </h2>
+            <span className="om-channel-transport-pill">{t(activeSpec.transportLabel)}</span>
+          </div>
+        </div>
+        <IconButton
+          type="button"
+          size="sm"
+          aria-label={t('Close')}
+          icon={<RemixIcon name="close-line" size={16} />}
+          onClick={onClose}
+        />
+      </div>
+
+      <form className="om-channel-form" onSubmit={(event) => void onSave(event)}>
+        <div className="om-channel-form-grid">
+          <label className="om-channel-field">
+            <span>{t('Channel name')}</span>
+            <input
+              type="text"
+              value={form.name}
+              placeholder={activeSpec.name}
+              onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
+            />
+          </label>
+
+          {form.platform === 'feishu' && (
+            <div className="om-channel-field">
+              <span>{t('Region')}</span>
+              <Select
+                label={t('Region')}
+                value={form.feishuDomain}
+                onCommit={(value) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    feishuDomain: value === 'lark' ? 'lark' : 'feishu',
+                  }))
+                }
+                options={[
+                  { value: 'feishu', label: t('Feishu (China)') },
+                  { value: 'lark', label: t('Lark (International)') },
+                ]}
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="om-channel-helper-row">
+          <a
+            href={activeSpec.consoleUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="om-channel-external-link"
+          >
+            <RemixIcon name="external-link-line" size={13} />
+            <span>{t(activeSpec.consoleLabel)}</span>
+          </a>
+          {form.platform === 'feishu' && (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-channels-tonal-btn"
+              onClick={() => void onCopyText(FEISHU_PERMISSIONS_JSON, t('Permissions JSON copied'))}
+            >
+              <RemixIcon name="file-copy-line" size={13} />
+              <span>{t('Copy permissions JSON')}</span>
+            </Button>
+          )}
+        </div>
+
+        <ol className="om-channel-steps">
+          {activeSpec.setupSteps.map((step) => (
+            <li key={step}>{t(step)}</li>
+          ))}
+        </ol>
+
+        <div className="om-channel-fields-stack">
+          {activeSpec.fields.map((field) => {
+            const configured = Boolean(editingChannel?.credentials.configuredFields.includes(field.key));
+            const hint = editingChannel?.credentials.hints?.[field.key];
+            const revealed = Boolean(revealedSecrets[field.key]);
+            const inputValue = form.credentials[field.key] ?? '';
+            return (
+              <div key={field.key} className="om-channel-field">
+                <div className="om-channel-field-label-row">
+                  <label htmlFor={`om-ch-${form.platform}-${field.key}`}>{t(field.label)}</label>
+                  {configured && (
+                    <span className="om-channel-configured-pill">
+                      <RemixIcon name="check-line" size={12} />
+                      <span>{hint ? `${t('Configured')} · ${hint}` : t('Configured')}</span>
+                    </span>
+                  )}
+                </div>
+                <div className="om-channel-secret-wrap">
+                  <input
+                    id={`om-ch-${form.platform}-${field.key}`}
+                    name={field.key}
+                    type={field.secret && !revealed ? 'password' : 'text'}
+                    autoComplete="off"
+                    value={inputValue}
+                    placeholder={
+                      configured
+                        ? (hint ? `${hint} · ${t('Leave blank to keep saved credential')}` : t('Leave blank to keep saved credential'))
+                        : t(field.placeholder)
+                    }
+                    onChange={(event) => {
+                      const raw = event.target.value;
+                      setTestResult(null);
+                      setFormError(null);
+                      if (form.platform === 'feishu' && raw.length > 32 && /\s/.test(raw)) {
+                        const parsed = extractFeishuCredentials(raw);
+                        if (parsed.appId || parsed.appSecret) {
+                          setForm((prev) => ({
+                            ...prev,
+                            credentials: {
+                              ...prev.credentials,
+                              ...(parsed.appId ? { appId: parsed.appId } : {}),
+                              ...(parsed.appSecret ? { appSecret: parsed.appSecret } : {}),
+                            },
+                          }));
+                          return;
+                        }
+                      }
+                      setForm((prev) => ({
+                        ...prev,
+                        credentials: { ...prev.credentials, [field.key]: raw },
+                      }));
+                    }}
+                  />
+                  {field.secret && (
+                    <IconButton
+                      type="button"
+                      size="sm"
+                      className="om-channel-secret-toggle"
+                      aria-label={revealed ? t('Hide value') : t('Show value')}
+                      icon={<RemixIcon name={revealed ? 'eye-off-line' : 'eye-line'} size={14} />}
+                      onClick={() =>
+                        setRevealedSecrets((prev) => ({ ...prev, [field.key]: !prev[field.key] }))
+                      }
+                    />
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="om-channel-policy-box">
+          <div className="om-channel-policy-row">
+            <div>
+              <strong>{t('Direct message access')}</strong>
+              <p>{t('Approve new users with a pairing code')}</p>
+            </div>
+            <Select
+              label={t('Direct message access')}
+              value={form.accessPolicy}
+              onCommit={(value) => setForm((prev) => ({ ...prev, accessPolicy: value as ChannelAccessPolicy }))}
+              options={[
+                { value: 'pairing', label: t('Pairing code (/claim)') },
+                { value: 'allowlist', label: t('Allowlist only') },
+                { value: 'open', label: t('Any user') },
+              ]}
+            />
+          </div>
+
+          <div className="om-channel-policy-row">
+            <div>
+              <strong>{t('Require @Bot mention in groups')}</strong>
+              <p>{t('Keep group conversations quiet until someone mentions the bot or uses a slash command.')}</p>
+            </div>
+            <Toggle
+              label={t('Require @Bot mention in groups')}
+              checked={form.groupRequireMention}
+              onChange={(checked) => setForm((prev) => ({ ...prev, groupRequireMention: checked }))}
+            />
+          </div>
+
+          <div className="om-channel-policy-row">
+            <div>
+              <strong>{t('Allow publishing live links from chat')}</strong>
+              <p>{t('Let the bot share hosted preview URLs directly back to chat.')}</p>
+            </div>
+            <Toggle
+              label={t('Allow publishing live links from chat')}
+              checked={form.allowWebDeploy}
+              onChange={(checked) => setForm((prev) => ({ ...prev, allowWebDeploy: checked }))}
+            />
+          </div>
+        </div>
+
+        {testResult && (
+          <div
+            className="om-channel-feedback"
+            role={testResult.ok ? 'status' : 'alert'}
+            data-tone={testResult.ok ? 'success' : 'error'}
+          >
+            <RemixIcon name={testResult.ok ? 'check-line' : 'error-warning-line'} size={15} />
+            <div>
+              <strong>{testResult.ok ? t('Connection verified') : t('Connection test failed.')}</strong>
+              {(testResult.message || testResult.error) && <p>{testResult.message || testResult.error}</p>}
+              {(testResult.botIdentity?.botName || testResult.botIdentity?.botUsername) && (
+                <p>
+                  {t('Bot identity: {name}', {
+                    name: testResult.botIdentity.botName || testResult.botIdentity.botUsername || '',
+                  })}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {formError && (
+          <div className="om-channel-feedback" role="alert" data-tone="error">
+            <RemixIcon name="error-warning-line" size={15} />
+            <p>{formError}</p>
+          </div>
+        )}
+
+        <div className="om-channel-form-actions">
+          <Button
+            variant="plain"
+            type="button"
+            className="om-channels-tonal-btn"
+            disabled={testingDraft || saving}
+            onClick={() => void onTestDraft()}
+          >
+            <RemixIcon name="wifi-line" size={14} />
+            <span>{testingDraft ? t('Testing…') : t('Test connection')}</span>
+          </Button>
+          <div className="om-channel-form-actions-right">
+            <Button variant="plain" type="button" className="om-channels-tonal-btn" onClick={onClose}>
+              {t('Cancel')}
+            </Button>
+            <Button
+              variant="plain"
+              type="submit"
+              className="om-channels-primary-btn"
+              disabled={saving}
+            >
+              {saving ? t('Saving…') : form.editingId ? t('Save changes') : t('Save & connect')}
+            </Button>
+          </div>
+        </div>
+      </form>
+    </section>
+  );
+}

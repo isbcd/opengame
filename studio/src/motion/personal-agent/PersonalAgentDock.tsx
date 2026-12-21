@@ -1,0 +1,459 @@
+import type { Dispatch, RefObject, SetStateAction } from 'react';
+import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
+import { CHANNEL_PLATFORM_CATALOG, type ChannelPlatform } from '../../../../shared/channels';
+import type {
+  ManagedSessionSummary,
+  PersonalAgentMessageReplyRef,
+} from '../../../../shared/personal-agent';
+import { Popover } from '../../components/ui/Popover';
+import { Tooltip } from '../../components/ui/Tooltip';
+import { useI18n } from '../../i18n/I18n';
+import { RemixIcon } from '../../icons/RemixIcons';
+import { ChannelPlatformIcon, ChannelsHubIcon } from '../ChannelPlatformIcon';
+import { PersonalAgentCommandPalette } from './PersonalAgentCommandPalette';
+import type { DrawerTab } from './PersonalAgentDrawer';
+import type { PaletteGroup, PaletteItem, PaletteTrigger } from './commandPalette';
+import { navigateInternal, type AttachedTarget } from './personalAgentHelpers';
+
+type PersonalAgentDockProps = {
+  composerRef: RefObject<HTMLTextAreaElement | null>;
+  showChannelBanner: boolean;
+  onDismissBanner: () => void;
+  activeWorkerChatId: string | null;
+  activeSession: ManagedSessionSummary | null;
+  onClearFocus: () => void;
+  activeTrigger: PaletteTrigger | null;
+  paletteResult: { groups: PaletteGroup[]; flat: PaletteItem[] } | null;
+  paletteIndex: number;
+  setPaletteIndex: Dispatch<SetStateAction<number>>;
+  setPaletteDismissed: (dismissed: boolean) => void;
+  replyTarget: PersonalAgentMessageReplyRef | null;
+  onClearReply: () => void;
+  displayName: string;
+  attachedTarget: AttachedTarget | null;
+  onClearAttached: () => void;
+  composerText: string;
+  onComposerChange: (nextText: string, cursor: number) => void;
+  onComposerCursor: (cursor: number) => void;
+  onComposerFocus: () => void;
+  onComposerBlur: () => void;
+  onOpenTriggerButton: (symbol: '/' | '@') => void;
+  channelMenuOpen: boolean;
+  onChannelMenuOpenChange: (open: boolean) => void;
+  enabledChannelCount: number;
+  connectedPlatforms: Map<ChannelPlatform, number>;
+  onPickPlatform: (platform: ChannelPlatform) => void;
+  onManageChannels: () => void;
+  drawerOpen: boolean;
+  drawerTab: DrawerTab;
+  onOpenDrawerTo: (tab: DrawerTab) => void;
+  pendingActivityCount: number;
+  memoryCount: number;
+  sending: boolean;
+  onSend: () => void;
+};
+
+export function PersonalAgentDock({
+  composerRef,
+  showChannelBanner,
+  onDismissBanner,
+  activeWorkerChatId,
+  activeSession,
+  onClearFocus,
+  activeTrigger,
+  paletteResult,
+  paletteIndex,
+  setPaletteIndex,
+  setPaletteDismissed,
+  replyTarget,
+  onClearReply,
+  displayName,
+  attachedTarget,
+  onClearAttached,
+  composerText,
+  onComposerChange,
+  onComposerCursor,
+  onComposerFocus,
+  onComposerBlur,
+  onOpenTriggerButton,
+  channelMenuOpen,
+  onChannelMenuOpenChange,
+  enabledChannelCount,
+  connectedPlatforms,
+  onPickPlatform,
+  onManageChannels,
+  drawerOpen,
+  drawerTab,
+  onOpenDrawerTo,
+  pendingActivityCount,
+  memoryCount,
+  sending,
+  onSend,
+}: PersonalAgentDockProps) {
+  const { t } = useI18n();
+
+  return (
+    <div className="om-pa-dock">
+      {showChannelBanner && (
+        <div className="om-pa-channel-banner">
+          <div className="om-pa-channel-banner-lead">
+            <ChannelsHubIcon size={24} />
+            <div className="om-pa-channel-banner-copy">
+              <span className="om-pa-channel-banner-title">{t('Chat from your favorite messaging apps')}</span>
+              <span className="om-pa-channel-banner-sub">{t('Connect Feishu, Discord, or Slack')}</span>
+            </div>
+          </div>
+          <div className="om-pa-channel-banner-actions">
+            <Tooltip
+              label={t('Set up channels')}
+              description={t('Connect Feishu, Discord, or Slack bots')}
+              side="top"
+            >
+              <Button variant="plain" type="button" className="om-pa-banner-cta" onClick={onManageChannels}>
+                {t('Set up channels')}
+              </Button>
+            </Tooltip>
+            <Tooltip label={t('Dismiss card')} side="top">
+              <IconButton
+                icon={<RemixIcon name="close-line" size={14} />}
+                aria-label={t('Dismiss card')}
+                onClick={onDismissBanner}
+              />
+            </Tooltip>
+          </div>
+        </div>
+      )}
+
+      {activeWorkerChatId && (
+        <div className="om-pa-status-pill">
+          <Tooltip
+            label={t('Current active task')}
+            description={t('Your next messages here will continue this task. Click × above the input box to clear.')}
+            side="top"
+          >
+            <span className="om-pa-status-pill-lead">
+              <span className="om-pa-state-dot" data-state={activeSession?.state ?? 'connected'} aria-hidden="true" />
+              <span className="om-pa-status-pill-prefix">{t('Continuing')}:</span>
+              <span className="om-pa-status-pill-title">
+                {activeSession?.title ?? activeWorkerChatId.slice(0, 12)}
+              </span>
+            </span>
+          </Tooltip>
+          <Tooltip
+            label={t('Open full task view')}
+            description={t('Jump to the dedicated Work Agent workspace for this task')}
+            side="top"
+          >
+            <Button
+              variant="plain"
+              type="button"
+              className="om-pa-status-pill-open"
+              onClick={() => navigateInternal(`/agent/${encodeURIComponent(activeWorkerChatId)}`)}
+            >
+              <RemixIcon name="arrow-right-up-line" size={11} />
+              {t('Open')}
+            </Button>
+          </Tooltip>
+          <Tooltip
+            label={t('Clear active task')}
+            description={t('Stop targeting this task so new messages start fresh')}
+            side="top"
+          >
+            <IconButton
+              className="om-pa-status-pill-close"
+              icon={<RemixIcon name="close-line" size={12} />}
+              aria-label={t('Clear focus')}
+              onClick={onClearFocus}
+            />
+          </Tooltip>
+        </div>
+      )}
+
+      <div className="om-pa-composer-anchor">
+        {activeTrigger && paletteResult && (
+          <PersonalAgentCommandPalette
+            trigger={activeTrigger.trigger}
+            groups={paletteResult.groups}
+            flat={paletteResult.flat}
+            activeIndex={paletteIndex}
+            onHoverIndex={setPaletteIndex}
+            onSelect={(item) => item.onSelect()}
+          />
+        )}
+
+        <div className="om-pa-composer">
+          {replyTarget && (
+            <div className="om-pa-reply-bar">
+              <span className="om-pa-reply-bar-accent" aria-hidden="true" />
+              <div className="om-pa-reply-bar-copy">
+                <span className="om-pa-reply-bar-label">
+                  {replyTarget.role === 'user'
+                    ? t('Replying to yourself')
+                    : t('Replying to {name}', { name: displayName })}
+                </span>
+                <span className="om-pa-reply-bar-preview">{replyTarget.preview}</span>
+              </div>
+              <Tooltip label={t('Cancel reply')} side="top">
+                <IconButton
+                  className="om-pa-reply-bar-close"
+                  icon={<RemixIcon name="close-line" size={13} />}
+                  aria-label={t('Cancel reply')}
+                  onClick={onClearReply}
+                />
+              </Tooltip>
+            </div>
+          )}
+
+          {attachedTarget && (
+            <div className="om-pa-attached-bar">
+              <span className="om-pa-attached-chip">
+                {attachedTarget.platform ? (
+                  <ChannelPlatformIcon platform={attachedTarget.platform} size={13} />
+                ) : (
+                  <RemixIcon
+                    name={
+                      attachedTarget.kind === 'schedule'
+                        ? 'time-line'
+                        : attachedTarget.kind === 'memory'
+                          ? 'brain-line'
+                          : attachedTarget.kind === 'studio'
+                            ? 'sparkling-line'
+                            : 'chat-1-line'
+                    }
+                    size={12}
+                  />
+                )}
+                <span className="om-pa-attached-label">@{attachedTarget.label}</span>
+                {attachedTarget.kind === 'channel' && attachedTarget.platform && (
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="om-pa-attached-action"
+                    onClick={() => onPickPlatform(attachedTarget.platform!)}
+                  >
+                    {t('Open')}
+                  </Button>
+                )}
+                {attachedTarget.kind === 'session' && attachedTarget.chatId && (
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="om-pa-attached-action"
+                    onClick={() => navigateInternal(`/agent/${encodeURIComponent(attachedTarget.chatId!)}`)}
+                  >
+                    {t('Open')}
+                  </Button>
+                )}
+                <IconButton
+                  className="om-pa-attached-close"
+                  icon={<RemixIcon name="close-line" size={11} />}
+                  aria-label={t('Close')}
+                  onClick={onClearAttached}
+                />
+              </span>
+            </div>
+          )}
+
+          <textarea
+            ref={composerRef}
+            rows={1}
+            value={composerText}
+            placeholder={t('Type / for commands & views, or @ to mention sessions and channels…')}
+            onFocus={onComposerFocus}
+            onBlur={onComposerBlur}
+            onClick={(e) => onComposerCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+            onKeyUp={(e) => {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === 'Escape') return;
+              onComposerCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+            }}
+            onChange={(e) => {
+              onComposerChange(e.target.value, e.currentTarget.selectionStart ?? e.target.value.length);
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              const isPaletteOpen = Boolean(activeTrigger && paletteResult);
+              if (isPaletteOpen && paletteResult && paletteResult.flat.length > 0) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setPaletteIndex((prev) => (prev + 1) % paletteResult.flat.length);
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setPaletteIndex((prev) => (prev - 1 + paletteResult.flat.length) % paletteResult.flat.length);
+                  return;
+                }
+                if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                  e.preventDefault();
+                  const safeIdx = Math.max(0, Math.min(paletteIndex, paletteResult.flat.length - 1));
+                  paletteResult.flat[safeIdx]?.onSelect();
+                  return;
+                }
+              }
+              if (e.key === 'Escape' && isPaletteOpen) {
+                e.preventDefault();
+                setPaletteDismissed(true);
+                return;
+              }
+              if (e.key === 'Escape' && replyTarget) {
+                e.preventDefault();
+                onClearReply();
+                return;
+              }
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                onSend();
+              }
+            }}
+          />
+          <div className="om-pa-composer-bar">
+            <div className="om-pa-composer-left">
+              <Tooltip
+                label={t('Commands & views')}
+                description={t('Search shortcuts, actions, and panel views')}
+                side="top"
+              >
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-pa-trigger-key"
+                  aria-label={t('Insert / command')}
+                  onClick={() => onOpenTriggerButton('/')}
+                >
+                  /
+                </Button>
+              </Tooltip>
+              <Tooltip
+                label={t('Mention context')}
+                description={t('Reference a task, schedule, memory, or channel')}
+                side="top"
+              >
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-pa-trigger-key"
+                  aria-label={t('Mention @ target')}
+                  onClick={() => onOpenTriggerButton('@')}
+                >
+                  @
+                </Button>
+              </Tooltip>
+              <Popover
+                open={channelMenuOpen}
+                onOpenChange={onChannelMenuOpenChange}
+                side="top"
+                align="start"
+                className="p-0"
+                initialFocus={false}
+                aria-label={t('Connect a messaging app')}
+                tooltip={t('Connect a messaging app')}
+                data-tooltip-description={t('Quick-pick Feishu, Discord, or Slack')}
+                trigger={
+                  <Button variant="plain" type="button" className="om-pa-composer-action-btn">
+                    <ChannelsHubIcon size={14} />
+                    <span>
+                      {enabledChannelCount > 0
+                        ? t('Channels ({count})', { count: enabledChannelCount })
+                        : t('Connect channel')}
+                    </span>
+                    <RemixIcon name="arrow-down-s-line" size={13} />
+                  </Button>
+                }
+              >
+                <div className="om-pa-ch-popover">
+                  <div className="om-pa-ch-popover-title">{t('Connect a messaging app')}</div>
+                  {CHANNEL_PLATFORM_CATALOG.map((spec) => {
+                    const count = connectedPlatforms.get(spec.id) ?? 0;
+                    return (
+                      <Button
+                        key={spec.id}
+                        variant="plain"
+                        type="button"
+                        className="om-pa-ch-row"
+                        onClick={() => onPickPlatform(spec.id)}
+                      >
+                        <span className="om-pa-ch-row-lead">
+                          <ChannelPlatformIcon platform={spec.id} size={18} badge />
+                          <span>{spec.name}</span>
+                        </span>
+                        <span className="om-pa-ch-row-meta" data-connected={count > 0 ? 'true' : undefined}>
+                          {count > 0 ? (
+                            <>
+                              <span className="om-pa-state-dot" data-state="connected" aria-hidden="true" />
+                              <span>{t('Connected')}</span>
+                            </>
+                          ) : (
+                            <span>{t('+ Connect')}</span>
+                          )}
+                        </span>
+                      </Button>
+                    );
+                  })}
+                  <div className="om-pa-ch-popover-foot">
+                    <Button variant="plain" type="button" className="om-pa-ch-manage-btn" onClick={onManageChannels}>
+                      <span>{t('Manage all channels')}</span>
+                      <RemixIcon name="arrow-right-s-line" size={14} />
+                    </Button>
+                  </div>
+                </div>
+              </Popover>
+
+              <Tooltip
+                label={t('Activity')}
+                description={t('View running and recent background tasks')}
+                side="top"
+              >
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-pa-composer-pill"
+                  data-active={drawerOpen && drawerTab === 'activity' ? 'true' : undefined}
+                  onClick={() => onOpenDrawerTo('activity')}
+                >
+                  <RemixIcon name="sparkling-line" size={13} />
+                  <span>{t('Activity')}</span>
+                  {pendingActivityCount > 0 && <span className="om-pa-pill-count">{pendingActivityCount}</span>}
+                </Button>
+              </Tooltip>
+              <Tooltip
+                label={t('Memory')}
+                description={t('View and edit saved preferences and notes')}
+                side="top"
+              >
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-pa-composer-pill"
+                  data-active={drawerOpen && drawerTab === 'memory' ? 'true' : undefined}
+                  onClick={() => onOpenDrawerTo('memory')}
+                >
+                  <RemixIcon name="brain-line" size={13} />
+                  <span>{t('Memory')}</span>
+                  {memoryCount > 0 && <span className="om-pa-pill-count">{memoryCount}</span>}
+                </Button>
+              </Tooltip>
+            </div>
+
+            <Tooltip
+              label={t('Send')}
+              description={t('Enter to send · Shift+Enter for new line')}
+              side="top"
+            >
+              <Button
+                variant="plain"
+                type="button"
+                className="om-pa-send-circle"
+                aria-label={t('Send')}
+                disabled={sending || !composerText.trim()}
+                onClick={onSend}
+              >
+                <RemixIcon name="arrow-up-line" size={16} />
+              </Button>
+            </Tooltip>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

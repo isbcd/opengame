@@ -91,6 +91,123 @@ export type PersonalAgentArtifactsProps = {
   onCopyLink?: (url: string) => void;
 };
 
+type ArtifactActionButtonsProps = {
+  openHref?: string;
+  onOpenInternal?: () => void;
+  copyUrl?: string | null;
+  downloadHref?: string;
+  downloadName?: string;
+  onCopyLink?: (url: string) => void;
+  t: (key: string) => string;
+};
+
+function ArtifactActionButtons({
+  openHref,
+  onOpenInternal,
+  copyUrl,
+  downloadHref,
+  downloadName,
+  onCopyLink,
+  t,
+}: ArtifactActionButtonsProps) {
+  return (
+    <span className="om-pa-art-actions">
+      {openHref && (
+        <a
+          className="om-pa-art-btn"
+          href={openHref}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <RemixIcon name="external-link-line" size={12} />
+          <span>{t('Open')}</span>
+        </a>
+      )}
+      {onCopyLink && copyUrl && (
+        <Button
+          variant="plain"
+          type="button"
+          className="om-pa-art-btn"
+          onClick={() => onCopyLink(resolveCopyUrl(copyUrl))}
+        >
+          <RemixIcon name="link" size={12} />
+          <span>{t('Copy link')}</span>
+        </Button>
+      )}
+      {onOpenInternal && (
+        <Button
+          variant="plain"
+          type="button"
+          className="om-pa-art-btn"
+          onClick={onOpenInternal}
+        >
+          <RemixIcon name="arrow-right-up-line" size={12} />
+          <span>{t('Open')}</span>
+        </Button>
+      )}
+      {downloadHref && (
+        <a
+          className="om-pa-art-btn"
+          href={downloadHref}
+          download={downloadName || ''}
+        >
+          <RemixIcon name="download-2-line" size={12} />
+          <span>{t('Download')}</span>
+        </a>
+      )}
+    </span>
+  );
+}
+
+type ArtifactMediaFooterProps = {
+  as?: 'div' | 'figcaption';
+  tone: 'image' | 'video' | 'audio';
+  icon: 'image-line' | 'file-video-line' | 'music-2-line';
+  title: string;
+  dims?: string | null;
+  openHref?: string;
+  copyUrl: string;
+  downloadHref?: string;
+  downloadName?: string;
+  onCopyLink?: (url: string) => void;
+  t: (key: string) => string;
+};
+
+function ArtifactMediaFooter({
+  as = 'div',
+  tone,
+  icon,
+  title,
+  dims,
+  openHref,
+  copyUrl,
+  downloadHref,
+  downloadName,
+  onCopyLink,
+  t,
+}: ArtifactMediaFooterProps) {
+  const Tag = as;
+  return (
+    <Tag className="om-pa-art-foot">
+      <span className="om-pa-art-meta">
+        <span className="om-pa-art-meta-icon" data-tone={tone} aria-hidden="true">
+          <RemixIcon name={icon} size={13} />
+        </span>
+        <span className="om-pa-art-title">{title}</span>
+        {dims && <span className="om-pa-art-dim">{dims}</span>}
+      </span>
+      <ArtifactActionButtons
+        openHref={openHref}
+        copyUrl={copyUrl}
+        downloadHref={downloadHref}
+        downloadName={downloadName}
+        onCopyLink={onCopyLink}
+        t={t}
+      />
+    </Tag>
+  );
+}
+
 export function PersonalAgentArtifacts({
   artifacts,
   fallbackText,
@@ -143,47 +260,19 @@ export function PersonalAgentArtifacts({
                   loading="lazy"
                 />
               </a>
-              <figcaption className="om-pa-art-foot">
-                <span className="om-pa-art-meta">
-                  <span className="om-pa-art-meta-icon" data-tone="image" aria-hidden="true">
-                    <RemixIcon name="image-line" size={13} />
-                  </span>
-                  <span className="om-pa-art-title">{item.title || t('Generated image')}</span>
-                  {dims && <span className="om-pa-art-dim">{dims}</span>}
-                </span>
-                <span className="om-pa-art-actions">
-                  <a
-                    className="om-pa-art-btn"
-                    href={mediaSrc}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    <RemixIcon name="external-link-line" size={12} />
-                    <span>{t('Open')}</span>
-                  </a>
-                  {onCopyLink && (
-                    <Button
-                      variant="plain"
-                      type="button"
-                      className="om-pa-art-btn"
-                      onClick={() => onCopyLink(resolveCopyUrl(mediaSrc))}
-                    >
-                      <RemixIcon name="link" size={12} />
-                      <span>{t('Copy link')}</span>
-                    </Button>
-                  )}
-                  {downloadHref && (
-                    <a
-                      className="om-pa-art-btn"
-                      href={downloadHref}
-                      download={item.title || ''}
-                    >
-                      <RemixIcon name="download-2-line" size={12} />
-                      <span>{t('Download')}</span>
-                    </a>
-                  )}
-                </span>
-              </figcaption>
+              <ArtifactMediaFooter
+                as="figcaption"
+                tone="image"
+                icon="image-line"
+                title={item.title || t('Generated image')}
+                dims={dims}
+                openHref={mediaSrc}
+                copyUrl={mediaSrc}
+                downloadHref={downloadHref}
+                downloadName={item.title}
+                onCopyLink={onCopyLink}
+                t={t}
+              />
             </figure>
           );
         }
@@ -198,37 +287,16 @@ export function PersonalAgentArtifacts({
                 playsInline
                 preload="metadata"
               />
-              <div className="om-pa-art-foot">
-                <span className="om-pa-art-meta">
-                  <span className="om-pa-art-meta-icon" data-tone="video" aria-hidden="true">
-                    <RemixIcon name="file-video-line" size={13} />
-                  </span>
-                  <span className="om-pa-art-title">{item.title || t('Video')}</span>
-                </span>
-                <span className="om-pa-art-actions">
-                  {onCopyLink && (
-                    <Button
-                      variant="plain"
-                      type="button"
-                      className="om-pa-art-btn"
-                      onClick={() => onCopyLink(resolveCopyUrl(mediaSrc))}
-                    >
-                      <RemixIcon name="link" size={12} />
-                      <span>{t('Copy link')}</span>
-                    </Button>
-                  )}
-                  {downloadHref && (
-                    <a
-                      className="om-pa-art-btn"
-                      href={downloadHref}
-                      download={item.title || ''}
-                    >
-                      <RemixIcon name="download-2-line" size={12} />
-                      <span>{t('Download')}</span>
-                    </a>
-                  )}
-                </span>
-              </div>
+              <ArtifactMediaFooter
+                tone="video"
+                icon="file-video-line"
+                title={item.title || t('Video')}
+                copyUrl={mediaSrc}
+                downloadHref={downloadHref}
+                downloadName={item.title}
+                onCopyLink={onCopyLink}
+                t={t}
+              />
             </div>
           );
         }
@@ -236,37 +304,16 @@ export function PersonalAgentArtifacts({
         if (isAudioArtifact(item) && mediaSrc) {
           return (
             <div key={item.id} className="om-pa-art-audio-card">
-              <div className="om-pa-art-foot">
-                <span className="om-pa-art-meta">
-                  <span className="om-pa-art-meta-icon" data-tone="audio" aria-hidden="true">
-                    <RemixIcon name="music-2-line" size={13} />
-                  </span>
-                  <span className="om-pa-art-title">{item.title || t('Audio')}</span>
-                </span>
-                <span className="om-pa-art-actions">
-                  {onCopyLink && (
-                    <Button
-                      variant="plain"
-                      type="button"
-                      className="om-pa-art-btn"
-                      onClick={() => onCopyLink(resolveCopyUrl(mediaSrc))}
-                    >
-                      <RemixIcon name="link" size={12} />
-                      <span>{t('Copy link')}</span>
-                    </Button>
-                  )}
-                  {downloadHref && (
-                    <a
-                      className="om-pa-art-btn"
-                      href={downloadHref}
-                      download={item.title || ''}
-                    >
-                      <RemixIcon name="download-2-line" size={12} />
-                      <span>{t('Download')}</span>
-                    </a>
-                  )}
-                </span>
-              </div>
+              <ArtifactMediaFooter
+                tone="audio"
+                icon="music-2-line"
+                title={item.title || t('Audio')}
+                copyUrl={mediaSrc}
+                downloadHref={downloadHref}
+                downloadName={item.title}
+                onCopyLink={onCopyLink}
+                t={t}
+              />
               <audio className="om-pa-art-audio" src={mediaSrc} controls preload="metadata" />
             </div>
           );
@@ -284,30 +331,12 @@ export function PersonalAgentArtifacts({
                 <span className="om-pa-art-title">{item.title || projectSubtitle(item, t)}</span>
                 <span className="om-pa-art-sub">{projectSubtitle(item, t)}</span>
               </div>
-              <span className="om-pa-art-actions">
-                {onCopyLink && shareUrl && (
-                  <Button
-                    variant="plain"
-                    type="button"
-                    className="om-pa-art-btn"
-                    onClick={() => onCopyLink(resolveCopyUrl(shareUrl))}
-                  >
-                    <RemixIcon name="link" size={12} />
-                    <span>{t('Copy link')}</span>
-                  </Button>
-                )}
-                {internalPath && (
-                  <Button
-                    variant="plain"
-                    type="button"
-                    className="om-pa-art-btn"
-                    onClick={() => onOpenInternal(internalPath)}
-                  >
-                    <RemixIcon name="arrow-right-up-line" size={12} />
-                    <span>{t('Open')}</span>
-                  </Button>
-                )}
-              </span>
+              <ArtifactActionButtons
+                copyUrl={shareUrl}
+                onOpenInternal={internalPath ? () => onOpenInternal(internalPath) : undefined}
+                onCopyLink={onCopyLink}
+                t={t}
+              />
             </div>
           );
         }
@@ -324,38 +353,14 @@ export function PersonalAgentArtifacts({
                 <span className="om-pa-art-title">{item.title || (isDeck ? t('Presentation / Deck') : t('Saved file'))}</span>
                 <span className="om-pa-art-sub">{isDeck ? t('Presentation / Deck') : t('Saved file')}</span>
               </div>
-              <span className="om-pa-art-actions">
-                {onCopyLink && (
-                  <Button
-                    variant="plain"
-                    type="button"
-                    className="om-pa-art-btn"
-                    onClick={() => onCopyLink(resolveCopyUrl(genericHref))}
-                  >
-                    <RemixIcon name="link" size={12} />
-                    <span>{t('Copy link')}</span>
-                  </Button>
-                )}
-                <a
-                  className="om-pa-art-btn"
-                  href={genericHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <RemixIcon name="external-link-line" size={12} />
-                  <span>{t('Open')}</span>
-                </a>
-                {item.downloadUrl && (
-                  <a
-                    className="om-pa-art-btn"
-                    href={item.downloadUrl}
-                    download={item.title || ''}
-                  >
-                    <RemixIcon name="download-2-line" size={12} />
-                    <span>{t('Download')}</span>
-                  </a>
-                )}
-              </span>
+              <ArtifactActionButtons
+                openHref={genericHref}
+                copyUrl={genericHref}
+                downloadHref={item.downloadUrl}
+                downloadName={item.title}
+                onCopyLink={onCopyLink}
+                t={t}
+              />
             </div>
           );
         }

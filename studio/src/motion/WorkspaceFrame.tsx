@@ -77,7 +77,7 @@ import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, us
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { reportSignInClick, type McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
-import { DEFAULT_PERSONAL_AGENT_NAME } from '../../../shared/personal-agent';
+import { resolveCollapsedPageTitle, resolveWorkspaceActivePage } from './workspaceFrameTitles';
 import { Skeleton } from '../components/ui/Skeleton';
 import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
 import { peekCachedGateway } from './gatewayClient';
@@ -386,37 +386,12 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
   useEffect(() => {
-    const activePage = settings
-      ? `settings:${settings}`
-      : page.odi
-        ? 'odi'
-        : assetsOpen
-        ? 'assets'
-        : skillsOpen
-          ? 'skills'
-          : templatesPage
-            ? 'templates'
-            : page.notFound
-              ? 'not_found'
-              : page.motion
-              ? 'motion'
-              : page.explore
-                ? 'explore'
-                : page.modelOverview
-                  ? 'model_overview'
-                  : page.modelHub
-                    ? 'model_hub'
-                    : page.designScene
-                      ? 'design_scene'
-                      : page.studio
-                        ? 'creative_studio'
-                        : 'editor';
     setObservabilityContext({
       projectId: projectId ?? null,
       sessionId: sessionId ?? null,
-      page: activePage,
+      page: resolveWorkspaceActivePage(page, settings, assetsOpen, skillsOpen, templatesPage),
     });
-  }, [projectId, sessionId, settings, page.odi, assetsOpen, skillsOpen, templatesPage, page.notFound, page.motion, page.explore, page.modelOverview, page.modelHub, page.designScene, page.studio]);
+  }, [projectId, sessionId, settings, page, assetsOpen, skillsOpen, templatesPage]);
   const editorActive = editorRoute && !connectionsOpen;
   const mobileEditorGate = phone && mobileViewport && editorRoute && !hostChrome;
   const desktopEditorVisible = editorRoute && !mobileEditorGate;
@@ -1219,35 +1194,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [navigatePage]);
 
   const navDesignWorkflow = navPage.scenarioEntry === 'design';
-  const collapsedPageTitle = (() => {
-    if (navSettings === 'brand-kit') return t('Library');
-    if (navSettings) return t('Settings');
-    if (navPage.odi && !navSettings && !navTemplatesPage) return DEFAULT_PERSONAL_AGENT_NAME;
-    if (navPage.assets && !navSettings && !navTemplatesPage) return t('Library');
-    if (navPage.modelHub) return t('Model Hub');
-    if (navPage.modelOverview) return t('Models');
-    if (navCurrentPage === 'explore') return t('Explore');
-    if (navCurrentPage === 'mcp') return 'MCP';
-    if (navCurrentPage === 'plugins') return t('Plugins');
-    if (navDesignWorkflow) return t('Design Studio');
-    if (navPage.scenario || navPage.scenarioHub) return t('Marketing Studio');
-    if (navPage.specialty) return t(navPage.specialty.title);
-    if (navPage.motion || navEditorActive) return t('Motion Studio');
-    if (navPage.designScene) return t('Design Studio');
-    if (navPage.cinemaLanding) return t('Cinema Studio');
-    if (navPage.studio) {
-      const modality = navPage.studio.scene.modality;
-      return t(modality === 'image' ? 'Image' : modality === 'video' ? 'Video' : 'Audio');
-    }
-    if (navCurrentPage === 'agent') {
-      if (navPage.superAgentChat) return undefined;
-      if (navPage.superAgentMode === 'game') return t('Game Studio');
-      if (navPage.superAgentMode === 'motion') return t('Motion Studio');
-      if (navPage.superAgentMode === 'design') return t('Design Studio');
-      return null;
-    }
-    return undefined;
-  })();
+  const collapsedPageTitle = resolveCollapsedPageTitle({
+    navPage, navSettings, navTemplatesPage, navCurrentPage, navDesignWorkflow, navEditorActive, t,
+  });
   const isAgentOwnedHeader = navPage.superAgent && !navPage.settings && !navTemplatesPage;
   const isEditorSurface = navEditorActive || (!navSettings && !navTemplatesPage && Boolean(navPage.designScene));
   const showTopHeaderBase = !hostChrome && (!appSidebarOpen || narrow || (!isAgentOwnedHeader && !isEditorSurface));

@@ -94,8 +94,3 @@ export function publishPersonalAgentPresence(
 export function usePersonalAgentPresence(): PersonalAgentPresenceSnapshot {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
-
-export function resetPersonalAgentPresenceForTest(): void {
-  currentSnapshot = DEFAULT_SNAPSHOT;
-  emit();
-}
