@@ -1,4 +1,4 @@
-import { DesignCatalogSceneContext } from '../opendesign/DesignCatalogScene';
+import { DesignCatalogSceneContext, type DesignCatalogScene } from '../opendesign/DesignCatalogScene';
 import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { useGameGallery } from '../motion/game/useGameGallery';
@@ -1246,7 +1246,23 @@ export function ModeResourceShowcase({
   motionEditorDisabled?: boolean;
 }) {
   const { t, locale } = useI18n();
-  const catalogScene = useContext(DesignCatalogSceneContext) ?? modeOptions?.designScenario ?? 'prototype';
+  const routeCatalogScene = useContext(DesignCatalogSceneContext);
+  const scenarioOption = modeOptions?.designScenario;
+  const [catalogScene, setCatalogScene] = useState<DesignCatalogScene>(
+    () => routeCatalogScene ?? scenarioOption ?? 'prototype',
+  );
+  const prevRouteSceneRef = useRef(routeCatalogScene);
+  const prevScenarioRef = useRef(scenarioOption);
+  useEffect(() => {
+    if (routeCatalogScene !== prevRouteSceneRef.current) {
+      prevRouteSceneRef.current = routeCatalogScene;
+      prevScenarioRef.current = scenarioOption;
+      setCatalogScene(routeCatalogScene ?? scenarioOption ?? 'prototype');
+    } else if (scenarioOption !== prevScenarioRef.current) {
+      prevScenarioRef.current = scenarioOption;
+      if (scenarioOption) setCatalogScene(scenarioOption);
+    }
+  }, [routeCatalogScene, scenarioOption]);
   const isZh = locale === 'zh-CN';
   const templateHeadingId = useId();
 

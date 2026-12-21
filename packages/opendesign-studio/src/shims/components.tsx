@@ -131,6 +131,7 @@ export function Dialog({
 
   const backdrop = (
     <div
+      data-od-cloud-theme="true"
       data-theme={useWorkbenchTheme()}
       className="od-cloud-surface od-cloud-dialog-backdrop"
       onClick={() => onClose?.()}

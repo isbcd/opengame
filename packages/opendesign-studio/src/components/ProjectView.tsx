@@ -21,6 +21,9 @@ export function CloudProjectView({
     projectId,
     canComment: capabilities.canComment,
     authorityKey: projectAuthorizationKey,
+    syncRevision: props.state.remoteHeadRevision ?? props.state.headRevision,
+    openCommentCount: props.state.openCommentCount,
+    liveSync: project.visibility === 'team' && commentsOpen,
   });
 
   return (

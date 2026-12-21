@@ -476,7 +476,11 @@ export class AmrIdentityClient {
   async verifyAndEnrichAuthContext(
     store: AuthStore,
     localAuth: AuthContext,
-    options: { requestedExternalWorkspaceId?: string | null; bypassCache?: boolean } = {},
+    options: {
+      requestedExternalWorkspaceId?: string | null;
+      bypassCache?: boolean;
+      validateIdentity?: (identity: AmrIdentityLookupResponse) => void;
+    } = {},
   ): Promise<AuthContext> {
     const user = await store.findUserById(localAuth.userId);
     const authUserId = localAuth.authUserId ?? user?.oidcSub;
@@ -509,6 +513,8 @@ export class AmrIdentityClient {
 
     const ws = lookup.data.workspace!;
     const mappedRole = mapAmrRoleToMotionRole(ws.role);
+
+    options.validateIdentity?.(lookup.data);
 
     // Ensure local workspace projection exists and matches the AMR workspace.
     let workspaceId = localAuth.workspaceId;

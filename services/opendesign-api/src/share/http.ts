@@ -6,8 +6,10 @@ import { resolvePublicShareOrigin } from './origin.js';
 import { actions, getPublicationStatus, managePublication, type PublicationCommand, type PublicationDependencies } from './publication.js';
 
 export { handlePublicShareRequest } from './visitor.js';
-export { resolvePublicShareOrigin } from './origin.js';
+export { resolvePublicShareOrigin, resolveShareShellOrigin, resolveShareLinkOrigin } from './origin.js';
 export { getPublicationStatus, managePublication, stopPublicationOnProjectMove } from './publication.js';
+export { handlePublicShareApiRequest, resolveLegacyShareRedirect } from './public-comments.js';
+export { handleShareShellHostRequest, resolveShareWebDistDir } from './shell-host.js';
 
 async function readCommand(req: IncomingMessage, projectId: string): Promise<PublicationCommand> {
   if (req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {

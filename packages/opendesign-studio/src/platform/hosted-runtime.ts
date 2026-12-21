@@ -20,7 +20,9 @@ export interface WorkbenchHost {
   readonly embedded?: boolean;
   /** Optional direct integration for a locally mounted workspace. */
   readonly theme?: 'dark' | 'light';
-  onSendToSuperAgent?(attachments: ReturnType<typeof designAttachments>): boolean | 'sent' | 'attached' | void;
+  onSendToSuperAgent?(
+    attachments: ReturnType<typeof designAttachments>,
+  ): boolean | 'sent' | 'attached' | void | Promise<boolean | 'sent' | 'attached' | void>;
   onRequestHostSidebarCollapse?(collapsed: boolean): void;
   /** Only supply trusted blobs safe to open in a new tab, or PNG screenshots. */
   resolvePreviewUrl?(url: string): string | undefined;

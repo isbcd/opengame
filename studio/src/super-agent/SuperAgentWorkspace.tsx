@@ -2873,11 +2873,11 @@ export function SuperAgentWorkspace({
     showToast(t('Attached "{title}" to prompt', { title: att.title }), 'info', 'feedback');
   };
 
-  const handleAttachBrowserAnnotation = (
+  const handleAttachBrowserAnnotation = async (
     attachment: SuperAgentResourceAttachment,
     sendImmediately = false,
     sourceChatId?: string | null,
-  ): 'sent' | 'attached' | 'ignored' => {
+  ): Promise<'sent' | 'attached' | 'ignored'> => {
     if (sourceChatId !== undefined && sourceChatId !== (routedChatIdRef.current ?? null)) {
       return 'ignored';
     }
@@ -2896,8 +2896,9 @@ export function SuperAgentWorkspace({
             ? t('Update the selected code in the editor.')
             : t('Update the page based on the attached browser preview annotation.');
       const promptText = attachment.annotation?.comment?.trim() || fallbackPrompt;
-      void handleSend(promptText, { overrideAttachments: nextAttachments });
-      return 'sent';
+      const queuedForNextTurn = activeChat?.state === 'running' && followUpBehavior === 'queue';
+      const dispatched = await handleSend(promptText, { overrideAttachments: nextAttachments });
+      return dispatched && !queuedForNextTurn ? 'sent' : 'attached';
     }
     showToast(t('Attached "{title}" to prompt', { title: attachment.title }), 'info', 'feedback');
     return 'attached';

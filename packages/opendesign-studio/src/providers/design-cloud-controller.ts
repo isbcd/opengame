@@ -37,6 +37,7 @@ function sameViewers(current: Viewers = [], next: Viewers = []) {
 
 export interface DesignCloudSessionState {
   activeViewers?: Viewers;
+  openCommentCount?: number;
   /** Last loaded manifest. Compare its revision with headRevision before using it. */
   project: DesignProjectDetail | null;
   /** Identifies the loaded document. Live visual edits survive their own snapshot. */
@@ -126,6 +127,7 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
           project, documentRevision: project.headRevision, projectMode: project.projectMode, headRevision: project.headRevision,
           currentVersionId: project.currentVersionId, remoteHeadRevision: project.headRevision,
           capabilities, activeViewers: remote.activeViewers ?? [],
+          openCommentCount: remote.openCommentCount,
         });
         applyRemote({ ...remote, capabilities });
         return state;
@@ -146,11 +148,13 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
     // Avoid a React update every 2.5 seconds when the editor state is unchanged.
     if (!notify && state.accessDenied === null && nextState.headRevision === remoteHeadRevision &&
         projectMode === state.projectMode && sameViewers(state.activeViewers, nextState.activeViewers) &&
+        nextState.openCommentCount === state.openCommentCount &&
         (hasUnsavedChanges || waiting || nextState.currentVersionId === state.currentVersionId) &&
         keys.every(key => state.capabilities?.[key] === nextState.capabilities[key])) return;
     update({
       accessDenied: null,
       capabilities: nextState.capabilities, projectMode, activeViewers: nextState.activeViewers ?? [],
+      openCommentCount: nextState.openCommentCount,
       remoteHeadRevision: nextState.headRevision,
       ...(!hasUnsavedChanges && !waiting && {
         ...(changed && { documentRevision: nextState.headRevision }),

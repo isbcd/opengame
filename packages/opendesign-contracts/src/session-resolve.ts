@@ -32,6 +32,8 @@ export interface OpenGameResolvedWorkspace {
 }
 
 export interface OpenGameSessionResolveRequest {
+  /** Set only by the implicit browser GET /api/design/session. */
+  allowPersonalRecovery?: boolean;
   cookie?: string;
   authorization?: string;
   workspaceId?: string;
