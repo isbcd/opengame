@@ -156,15 +156,19 @@ export function DesignDeckArtwork({ id }: { id: DesignDeckModuleId }) {
 }
 
 export function DesignModuleDeck({
+  explicitSelection = false,
   isHtml,
   activeScenario,
   onSelectImage,
   onSelectScenario,
+  onClearSelection,
 }: {
+  explicitSelection?: boolean;
   isHtml: boolean;
   activeScenario: DesignScenarioId;
   onSelectImage: () => void;
   onSelectScenario: (scenario: DesignScenarioId) => void;
+  onClearSelection?: () => void;
 }) {
   const { t, locale } = useI18n();
 
@@ -179,7 +183,7 @@ export function DesignModuleDeck({
       aria-label={t('Design module')}
     >
       {DESIGN_DECK_ITEMS.map((item, index) => {
-        const selected = item.id === 'image' ? !isHtml : (isHtml && activeScenario === item.id);
+        const selected = explicitSelection && (item.id === 'image' ? !isHtml : (isHtml && activeScenario === item.id));
         return (
           <Button
             key={item.id}
@@ -190,6 +194,10 @@ export function DesignModuleDeck({
             aria-pressed={selected}
             data-active={selected || undefined}
             onClick={() => {
+              if (selected && onClearSelection) {
+                onClearSelection();
+                return;
+              }
               if (item.id === 'image') onSelectImage();
               else onSelectScenario(item.id);
             }}

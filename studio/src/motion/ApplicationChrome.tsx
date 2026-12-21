@@ -15,6 +15,7 @@ import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
 import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
 import { signOutHostedAccount, useAccountSummary } from './AccountSettings';
+import { startDirectAccountSignIn } from './directSignIn';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
 import { send } from './reporting';
@@ -118,6 +119,59 @@ export function ApplicationAccountMenu({
   }
 
   const signedIn = account?.state === 'signed-in';
+  const isZh = locale.toLowerCase().startsWith('zh');
+  const activeWorkspace = signedIn ? account?.activeWorkspace ?? null : null;
+  const workspaces = signedIn ? (account?.workspaces ?? (activeWorkspace ? [activeWorkspace] : [])) : [];
+  const canInviteMembers = signedIn && (!activeWorkspace || activeWorkspace.role === 'owner' || activeWorkspace.role === 'admin');
+  const switchWorkspace = async (workspaceId: string, externalWorkspaceId?: string | null) => {
+    if (!workspaceId || workspaceId === activeWorkspace?.id) return;
+    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
+    try {
+      const res = await fetch('/api/account/workspaces/switch', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspaceId }),
+      });
+      if (!res.ok) return;
+      if (externalWorkspaceId) {
+        void fetch('/api/design/workspaces/select', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ workspaceId: externalWorkspaceId }),
+        }).catch(() => {});
+      }
+      window.dispatchEvent(new Event('motion:account-changed'));
+      notifyProvidersChanged();
+    } catch {
+      // Keep menu resilient on transient network errors.
+    }
+  };
+  const openInviteMembers = () => {
+    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'open_external', nav_target: 'external' });
+    const rawBase = account?.consoleUrl?.trim();
+    const externalWsId = activeWorkspace?.externalWorkspaceId?.trim();
+    if (rawBase && externalWsId) {
+      try {
+        const url = new URL(rawBase);
+        if (url.protocol === 'https:' || url.protocol === 'http:') {
+          url.pathname = url.pathname.replace(/\/(?:settings|team)\/?$/, '').replace(/\/?$/, '/team');
+          url.search = new URLSearchParams({
+            workspaceId: externalWsId,
+            invite: 'auto',
+            workspaceScope: 'invite',
+          }).toString();
+          url.hash = '';
+          window.open(url.href, '_blank', 'noopener,noreferrer');
+          return;
+        }
+      } catch {
+        // Fall through to account settings.
+      }
+    }
+    openSettings('account');
+  };
   const balance = signedIn && !account.billingUnavailable && account.balance != null ? account.balance : null;
   const quota = signedIn ? account.quota : undefined, share = quotaShare(quota);
   const planText = signedIn && account.plan && !account.billingUnavailable ? planLabel(account.plan, t) : null;
@@ -157,6 +211,40 @@ export function ApplicationAccountMenu({
         openSettings('subscription');
       }}><span className="om-menu-label"><RemixIcon name="bank-card-line" size={16} />{t('Subscription & usage')}</span></MenuItem>
       {brandKitEnabled && <MenuItem onClick={() => openSettings('brand-kit')}><span className="om-menu-label"><RemixIcon name="palette-line" size={16} />{t('Brand Kit')}</span></MenuItem>}
+      {signedIn && (workspaces.length > 0 || canInviteMembers) && (
+        <>
+          <MenuSeparator />
+          {workspaces.length > 0 && (
+            <MenuSubmenu
+              aria-label={isZh ? '工作空间' : 'Workspace'}
+              className="om-selection-panel om-menu-panel"
+              label={<span className="om-menu-label"><RemixIcon name="building-line" size={16} />{isZh ? '工作空间' : 'Workspace'}</span>}
+              detail={activeWorkspace?.name ?? workspaces[0]?.name}
+            >
+              <MenuRadioGroup value={activeWorkspace?.id ?? workspaces[0]?.id ?? ''}>
+                {workspaces.map(ws => (
+                  <MenuRadioItem
+                    key={ws.id}
+                    value={ws.id}
+                    closeOnClick
+                    onClick={() => void switchWorkspace(ws.id, ws.externalWorkspaceId)}
+                  >
+                    {ws.name}
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            </MenuSubmenu>
+          )}
+          {canInviteMembers && (
+            <MenuItem onClick={openInviteMembers}>
+              <span className="om-menu-label">
+                <RemixIcon name="user-add-line" size={16} />
+                {isZh ? '添加成员' : 'Invite members'}
+              </span>
+            </MenuItem>
+          )}
+        </>
+      )}
       <MenuSeparator />
       <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RemixIcon name="settings-3-line" size={16} />{t('Settings')}</span></MenuItem>
       <MenuSubmenu aria-label={t('Appearance')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RemixIcon name="sun-line" size={16} />{t('Appearance')}</span>} detail={t(themeLabels[theme])}>
@@ -236,6 +324,33 @@ export function ApplicationAccountMenu({
       );
     }
 
+    if (showGuestAvatar) {
+      return (
+        <Button
+          variant="plain"
+          type="button"
+          className="om-nav-item om-account-trigger om-app-sidebar-guest-btn"
+          aria-label={t('Sign in')}
+          title={t('Sign in')}
+          onClick={() => {
+            trackV2ElementClicked({
+              ...v2RouteFields,
+              area: 'sidebar',
+              element: 'sign_in',
+              hook_id: 'header_signin',
+              nav_target: 'account',
+            });
+            if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'sidebar', element: 'sign_in' });
+            void startDirectAccountSignIn('header_signin', () => openSettings('account'));
+          }}
+        >
+          <span className="om-avatar" aria-hidden="true">
+            {avatarGlyph}
+          </span>
+        </Button>
+      );
+    }
+
     return (
       <Menu
         modal={false}
@@ -247,7 +362,7 @@ export function ApplicationAccountMenu({
           <Button
             variant="plain"
             type="button"
-            className={showGuestAvatar ? "om-nav-item om-account-trigger om-app-sidebar-guest-btn" : "om-nav-item om-account-trigger om-app-sidebar-account-btn"}
+            className="om-nav-item om-account-trigger om-app-sidebar-account-btn"
             aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined}
             aria-label={t('Account menu')}
             onPointerEnter={() => preloadWorkspacePage('settings')}
@@ -256,11 +371,11 @@ export function ApplicationAccountMenu({
             <span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>
               {avatarGlyph}
             </span>
-            {!showGuestAvatar && <span className="om-app-sidebar-account-copy">
+            <span className="om-app-sidebar-account-copy">
               <strong>{userName}</strong>
               {planText && <small>{planText}</small>}
-            </span>}
-            {!showGuestAvatar && <RemixIcon name="more-2-line" size={14} className="om-app-sidebar-account-chevron" />}
+            </span>
+            <RemixIcon name="more-2-line" size={14} className="om-app-sidebar-account-chevron" />
           </Button>
         }
       >

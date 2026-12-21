@@ -29,17 +29,14 @@ import seedancePreviewVideo from './model-hubs/seedance-2-5/explore-featured-see
 import seedanceWordmark from './model-hubs/seedance-2-5/wordmark.webp';
 import seedance26PreviewVideo from './model-hubs/seedance-2-6/explore-featured-seedance-2-6.mp4?no-inline';
 import seedance26Wordmark from './model-hubs/seedance-2-6/wordmark.svg';
+import { HOME_PLACEHOLDER_MODES, HOME_PLACEHOLDER_PROMPTS } from '../super-agent/homePlaceholderPrompts';
 import './homeLanding.css';
 
-/** Rotating hint words in the Agent box, one per kind of work, like a search box's placeholder. */
-const AGENT_HINTS: { text: string; mode: NonNullable<SuperAgentHandoffPayload['mode']> }[] = [
-  { text: 'Make a Mario-style 2D platformer', mode: 'game' },
-  { text: 'A 15-second launch video for my product', mode: 'motion' },
-  { text: 'A landing page for a coffee shop', mode: 'website' },
-  { text: 'A poster for a weekend music festival', mode: 'image' },
-  { text: 'A match-3 puzzle with fruit', mode: 'game' },
-  { text: 'A 10-slide pitch deck for my startup', mode: 'deck' },
-];
+/** Rotating hint prompts in the Agent box, aligned with Super Agent ("Create") rotating placeholders. */
+const AGENT_HINTS = HOME_PLACEHOLDER_PROMPTS.map((text, index) => ({
+  text,
+  mode: HOME_PLACEHOLDER_MODES[index],
+}));
 
 /**
  * The general Agent entry: type a brief and send it straight into a new Super Agent chat. Sending an empty box
@@ -59,7 +56,14 @@ function AgentCard({ cloudMode, onSubmit }: { cloudMode: boolean; onSubmit: (han
     event?.preventDefault();
     const prompt = draft.trim();
     if (!prompt) {
-      onSubmit({ prompt: t(hint.text), mode: hint.mode, newChat: true, autoSend: false, interactionTrack: 'direct', supportsChoiceCard: false });
+      onSubmit({
+        prompt: t(hint.text),
+        ...(hint.mode ? { mode: hint.mode } : {}),
+        newChat: true,
+        autoSend: false,
+        interactionTrack: 'direct',
+        supportsChoiceCard: false,
+      });
     } else if (cloudMode) {
       if (chrome?.startGuestSignIn && (chrome.guestMode || isKnownCloudGuest())) {
         chrome.startGuestSignIn({ action: 'create_brief', instruction: draft });

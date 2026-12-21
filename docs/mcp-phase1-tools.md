@@ -56,11 +56,11 @@ Open **MCP · Connect Agent** in Studio to connect an external client to the hos
 
 | Tool | Supported actions |
 | --- | --- |
-| `opendesign_project_read` | `list` the games you own in this workspace or `get` one by `projectId` and read its current version |
-| `opendesign_project_write` | `create` a private game with a title and a stable `requestId` |
-| `opendesign_file_read` | `list` game files or `read` a UTF-8 file by relative `path`. Supply `versionId` to pin the read. |
+| `opendesign_project_read` | `list` the game or design projects (`studio="game"` or `"design"`) you can access in this workspace or `get` one by `projectId` and read its current version |
+| `opendesign_project_write` | `create` an owned game or design project (`studio="game"` or `"design"`) with a title and a stable `requestId` (design also accepts optional `scenario`, `templateId`, `designSystemId`) |
+| `opendesign_file_read` | `list` game or design files or `read` a UTF-8 file by relative `path`. Supply `versionId` to pin the read. |
 | `opendesign_file_write` | `write` up to 100 UTF-8 source files together as one version, up to 8 MiB per batch. Supply `expectedVersionId` and a stable `requestId`. |
-| `opendesign_present` | Use `studio="game"`, `target="share"`, and `projectId` to manage a public link. Supply `versionId` only for `action="publish"`. The other actions are `status`, `stop`, and `resume`. |
+| `opendesign_present` | Use `studio="game"` or `"design"`, `target="share"`, and `projectId` to manage a public link. Supply `versionId` only for `action="publish"`. The other actions are `status`, `stop`, and `resume`. |
 | `openmotion_media_use` | `inspect`, `reference`, `models` |
 | `openmotion_assets_use` | `generate`, `jobs`, `status`, `get`, `read`, `cancel`, `retry_save`, `resume` |
 

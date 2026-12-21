@@ -1765,6 +1765,9 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(deckWithTpl, /16:9 split-pane/);
   assert.match(deckWithTpl, /\/workspace\/refs\/_attachments\//);
   assert.match(deckWithTpl, /沙箱工作区正忙/);
+  assert.match(deckWithTpl, /≤ 55 KB total/);
+  assert.match(deckWithTpl, /cap post-write fixes to at most 2–3 targeted `edit` calls/);
+  assert.match(deckWithTpl, /NEVER run `mkdir` on `\/workspace\/projects\/_outputs`/);
 
   const readOnlyActive = pilotDesignRuntimeGuidance({
     entryMode: 'design',

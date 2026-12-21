@@ -49,6 +49,7 @@ import {
   type ModelFilter,
 } from './modelParams';
 import { ModelParameterPills, type ModelParamMenuKey } from './ModelParameterPills';
+import type { MotionSceneId } from './MotionSceneDeck';
 import type { SuperAgentCreationModeId, SuperAgentModeSpec } from './ModeResourceShowcase';
 import { DESIGN_DECK_ITEMS, DesignDeckArtwork } from './DesignModuleDeck';
 import type { ResourceCategoryTab } from './ResourcePickerDialog';
@@ -81,6 +82,7 @@ export type ModeComposerOptions = {
   /** GUI choices confirmed by the user, including choices equal to their defaults. */
   explicitOptionKeys?: string[];
   // Design Studio (unified Image design + HTML Design)
+  designSceneExplicit?: boolean;
   designFormat: DesignModeFormat;
   designScenario: DesignScenarioId;
   designViewport: DesignViewportTarget;
@@ -132,6 +134,7 @@ export type ModeComposerOptions = {
   audioDuration: '10s' | '30s' | '60s';
 
   // Motion Video (also supports switching directly to AI Video models like Seedance)
+  motionScene?: MotionSceneId | null;
   motionEngine: 'motion' | 'video-model';
   motionAspect: '16:9' | '9:16' | '1:1' | '4:5';
   motionDuration: typeof MOTION_DURATIONS[number];
@@ -227,6 +230,7 @@ export function effectiveGameOrientation(options: Pick<ModeComposerOptions, 'gam
 }
 
 export const DEFAULT_MODE_COMPOSER_OPTIONS: ModeComposerOptions = {
+  designSceneExplicit: false,
   designFormat: 'image',
   designScenario: 'prototype',
   designViewport: 'responsive',

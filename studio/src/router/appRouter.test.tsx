@@ -569,7 +569,9 @@ describe('LegacyQueryRedirect', () => {
         '?page=scenario&scenario=black-friday&run=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee&step=sales-film&mode=agent',
       ),
     ).toBe('/scenarios/black-friday?run=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee&step=sales-film&mode=agent');
-    expect(resolveLegacyQueryRedirect('/', '?page=design')).toBe('/design/prototype');
+    expect(resolveLegacyQueryRedirect('/', '?page=design')).toBe('/design');
+    expect(resolveLegacyQueryRedirect('/design/prototype', '')).toBe('/design');
+    expect(resolveLegacyQueryRedirect('/design/prototype', '?tab=1', '#h')).toBe('/design?tab=1#h');
     expect(resolveLegacyQueryRedirect('/', '?page=design&scene=deck')).toBe('/design/deck');
     expect(resolveLegacyQueryRedirect('/', '?page=design&scene=projects&designProject=d-1')).toBe(
       '/design/projects/d-1',

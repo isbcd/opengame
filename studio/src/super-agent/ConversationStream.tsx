@@ -72,7 +72,9 @@ import {
 import {
   DEFAULT_RANDOM_INSPIRATION_IDS,
   HOME_PLACEHOLDER_IDS,
+  getDesignScenarioInspirations,
   getHomePlaceholderPrompts,
+  getMotionCategoryInspirations,
   getStudioPromptStarters,
   getStudioRandomInspirations,
   pickNextRandomInspiration,
@@ -1190,25 +1192,32 @@ export function ConversationStream({
     () => (starterStudio ? getStudioPromptStarters(starterStudio, locale, t) : []),
     [starterStudio, locale, t],
   );
-  const randomInspirations = useMemo(
-    () => (starterStudio ? getStudioRandomInspirations(starterStudio, locale, t) : []),
-    [starterStudio, locale, t],
-  );
+  const designScenarioKey = modeOptions.designSceneExplicit
+    ? (modeOptions.designFormat === 'image' ? 'image' : modeOptions.designScenario)
+    : 'general';
+  const motionCategoryKey = modeOptions.motionEngine === 'video-model' ? 'video-model' : (modeOptions.motionScene ?? null);
+  const randomInspirations = useMemo(() => {
+    if (!starterStudio) return [];
+    if (starterStudio === 'design') return getDesignScenarioInspirations(designScenarioKey, locale);
+    if (starterStudio === 'motion') return getMotionCategoryInspirations(motionCategoryKey, locale);
+    return getStudioRandomInspirations(starterStudio, locale, t);
+  }, [starterStudio, designScenarioKey, motionCategoryKey, locale, t]);
   const isHomeComposer = !chat && starterStudio === 'default';
   const placeholderPrompts = useMemo(
     () => (isHomeComposer ? getHomePlaceholderPrompts(locale, t) : randomInspirations),
     [isHomeComposer, locale, t, randomInspirations],
   );
-  const initialStarterIndex = isHomeComposer ? 0 : -1;
+  const initialStarterIndex = (isHomeComposer || starterStudio === 'motion' || starterStudio === 'design' || starterStudio === 'game') ? 0 : -1;
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
   const [starterHandDismissed, setStarterHandDismissed] = useState(false);
   const lastRandomPromptRef = useRef<string | null>(null);
-  const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId
-    && (isHomeComposer || starterStudio === 'motion' || !modeOptions.gameTemplate) && starterStudio !== 'design';
+  const showRotatingPlaceholder = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId
+    && (isHomeComposer || starterStudio === 'motion' || starterStudio === 'design' || !modeOptions.gameTemplate);
+  const showPromptStarters = showRotatingPlaceholder && starterStudio !== 'design';
   useEffect(() => {
     setStarterPlaceholderIndex(initialStarterIndex);
     lastRandomPromptRef.current = null;
-  }, [starterStudio, chat?.id, homeVisit, initialStarterIndex]);
+  }, [starterStudio, designScenarioKey, motionCategoryKey, chat?.id, homeVisit, initialStarterIndex]);
   useEffect(() => {
     if (!active || !showPromptStarters || isHomeComposer || starterHandDismissed) return;
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -1220,14 +1229,14 @@ export function ConversationStream({
     return () => window.clearTimeout(timer);
   }, [active, showPromptStarters, isHomeComposer, starterHandDismissed]);
   useEffect(() => {
-    if (!active || !showPromptStarters || placeholderPrompts.length <= 1) return;
+    if (!active || !showRotatingPlaceholder || placeholderPrompts.length <= 1) return;
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (reduced) return;
     const timer = window.setInterval(() => {
       setStarterPlaceholderIndex(prev => (prev + 1) % placeholderPrompts.length);
     }, 7000);
     return () => window.clearInterval(timer);
-  }, [active, showPromptStarters, placeholderPrompts.length]);
+  }, [active, showRotatingPlaceholder, placeholderPrompts.length]);
   useEffect(() => {
     if (!active || !showPromptStarters || promptStarters.length === 0 || routeCtx.suppressed) return;
     trackV2ElementViewed(
@@ -3135,7 +3144,7 @@ export function ConversationStream({
   const motionIntegratedComposer = activeMode?.id === 'motion' && !isExternalHandoffReady;
   const integratedComposer = designIntegratedComposer || motionIntegratedComposer || activeMode?.id === 'game';
   const compactAgentPicker = integratedComposer || isGameStudioRoute || isHomeComposer;
-  const examplePrompt = hasCreationLanding && showPromptStarters && !modeOptions.gameTemplate && !homeTemplate
+  const examplePrompt = hasCreationLanding && showRotatingPlaceholder && !modeOptions.gameTemplate && !homeTemplate
     && !remixBorderGlow && !scaffoldingGame && starterPlaceholderIndex >= 0 && placeholderPrompts.length > 0
     ? placeholderPrompts[starterPlaceholderIndex % placeholderPrompts.length]
     : undefined;
@@ -3146,7 +3155,7 @@ export function ConversationStream({
         remixGlow={remixBorderGlow && activeMode?.id === 'game'}
         onDismissRemixGlow={dismissRemixGlow}
         onComposerFocusCapture={handleComposerFocusCapture}
-        preview={text.trim() || (isHomeComposer && examplePrompt) || getModeComposerPlaceholder(activeMode, modeOptions, t)}
+        preview={text.trim() || ((isHomeComposer || integratedComposer) && examplePrompt) || getModeComposerPlaceholder(activeMode, modeOptions, t)}
         action={sendAction} />;
   // Inside a Game Studio conversation the composer stays plain (attach, agent, send): the game's options
   // were picked on the landing page and still travel with each message.
@@ -3189,7 +3198,7 @@ export function ConversationStream({
       onOpenModelSettings={openTopBarModelSettings}
     />
   ) : null;
-  const randomInspiration = !chat && promptStarters.length > 0 && (
+  const randomInspiration = !chat && (promptStarters.length > 0 || randomInspirations.length > 0) && (
     <Button
       type="button"
       variant="plain"
@@ -3547,7 +3556,7 @@ export function ConversationStream({
               onGameLibraryCount={onGameLibraryCount}
               onPreloadGameFeed={onPreloadGameFeed}
               composer={landingComposer}
-              designInspiration={designIntegratedComposer ? randomInspiration : null}
+              designInspiration={null}
               onApplyTemplate={handleApplyTemplate}
               onFocusComposer={focusModeComposer}
               onPickPrompt={(prompt, meta) => {
@@ -4419,6 +4428,7 @@ export function ConversationStream({
 
               {!compactAgentPicker && agentModelPicker}
               {designFooterControls}
+              {integratedComposer && randomInspiration}
             </div>
 
             <div className="om-sa-composer-send" data-compact-agent={compactAgentPicker || undefined}>
@@ -4566,7 +4576,6 @@ export function ConversationStream({
                 </PromptStarterCard>
               );
             })}
-            {integratedComposer && randomInspiration}
           </div>
         )}
       </div>, composerHost)}

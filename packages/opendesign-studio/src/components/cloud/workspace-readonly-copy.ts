@@ -141,15 +141,20 @@ export function safeBillingConsoleUrl(raw?: string | null): string | undefined {
   }
 }
 
-export function workspaceReadOnlyState(context: WorkspaceCollabContext) {
+export function workspaceReadOnlyState(
+  context: WorkspaceCollabContext,
+  options?: { authenticated?: boolean },
+) {
+  const guest = options?.authenticated === false || context.workspaceId === 'guest';
   const readOnly = context.permissions?.canWriteSyncedFiles === false || context.billingState === 'locked';
-  const billingFrozen = readOnly && (
+  const billingFrozen = !guest && readOnly && (
     context.billingState === 'locked' || context.billingState === 'past_due'
     || context.lifecycleState === 'locked' || context.lifecycleState === 'billing_past_due'
   );
-  const canManageBilling = context.permissions?.canManageBilling === true;
+  const canManageBilling = !guest && context.permissions?.canManageBilling === true;
   const billingUrl = billingFrozen && canManageBilling ? safeBillingConsoleUrl(context.workspaceSettingsUrl) : undefined;
-  return { readOnly, billingFrozen, canManageBilling, billingUrl };
+  const showBanner = readOnly && !guest;
+  return { readOnly, billingFrozen, canManageBilling, billingUrl, showBanner };
 }
 
 export function workspaceReadOnlyMessage(
