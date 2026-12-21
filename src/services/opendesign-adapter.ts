@@ -10,7 +10,9 @@ import {
   type Fetcher,
 } from '../../gateway/network.ts';
 import { OPEN_DESIGN_MEDIA_MODELS_PATH } from '../../gateway/opendesign.ts';
-import { parseSignupGrant, parseSignupGrantOffer, parseSignupGrantUsage, type SignupGrantOffer } from '../../shared/signup-grant.ts';
+import { parseErrorBody, signupRestrictionError } from './amr-error.ts';
+import { signupRestrictionMessage } from './signup-restriction.ts';
+import { signupGrantImageModel, parseSignupGrant, parseSignupGrantOffer, parseSignupGrantUsage, type SignupGrantOffer } from '../../shared/signup-grant.ts';
 import { currentProductId, type ProductId } from '../../shared/product-identity.ts';
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
@@ -28,7 +30,7 @@ import {
 } from './opendesign-media-observer.ts';
 export { parseGatewayRetryAfterMs };
 import {
-  GatewayError,
+  GatewayError, MissingSignupOptionsError,
   classifyGatewayError,
   type GatewayBillingSummary,
   type GatewayCallContext,
@@ -132,15 +134,6 @@ function normalizeCapabilities(row: Record<string, unknown>): Partial<Model> {
   };
 }
 
-function parseErrorBody(rawText: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(rawText);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
-  } catch {
-    return {};
-  }
-}
-
 function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: number) {
   const error = body.error && typeof body.error === 'object' && !Array.isArray(body.error)
     ? body.error as Record<string, unknown>
@@ -159,6 +152,8 @@ function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: nu
 }
 
 function httpGatewayError(status: number, body: Record<string, unknown> = {}, headerRetryAfterMs?: number): GatewayError {
+  const restriction = signupRestrictionError(status, body);
+  if (restriction) return restriction;
   const details = readErrorDetails(body, headerRetryAfterMs);
   const error = classifyGatewayError({
     ...details,
@@ -762,7 +757,11 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       }),
       body: JSON.stringify(payload),
       signal: ctx.signal,
-    }).catch((error: unknown) => {
+    }).catch(async (error: unknown) => {
+      if (error instanceof MissingSignupOptionsError) {
+        const offer = await this.getSignupGrantOffer(ctx.signal);
+        error.message = signupRestrictionMessage(signupGrantImageModel(offer, input.modelId)?.parameters);
+      }
       if (ctx.signal?.aborted || !isTimeoutErrorLike(error)) throw error;
       throw new GatewayError('upstream_timeout', undefined, { outcomeUnknown: true });
     });

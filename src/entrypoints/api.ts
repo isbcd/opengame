@@ -35,7 +35,7 @@ import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
 import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
-import { signupGrantImageModel, signupImageParameters, signupUsageState } from '../../shared/signup-grant.ts';
+import { signupGrantImageModel, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
@@ -114,7 +114,6 @@ import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
 import { assetMediaUrl } from '../../shared/asset-library.ts';
 import { modelCapabilities } from '../../shared/model-capabilities.ts';
 import type { Model } from '../../shared/gateway.ts';
-import { generationOptions } from '../../shared/generation-options.ts';
 import { buildCapabilityParameters, checkCapabilityGenerateInput, findCapability } from '../../shared/capability-registry.ts';
 import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-archive.ts';
 import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
@@ -1369,7 +1368,9 @@ function createCloudMediaJobsPort(deps: {
     // Only caller-supplied restrictions belong in the request hash. Freeze
     // automatic funding on the new job, after replaying any accepted request.
     let signupGrantModelIds: string[] | undefined;
-    if (auth.entry === 'mcp' && modality === 'image' && !rawRefs.length && !editTarget) {
+    let activeGrantRule: SignupGrantModel | undefined;
+    if ((auth.entry === 'mcp' || grantOnly) && modality === 'image' && !rawRefs.length && !editTarget
+      && !(Array.isArray(parameters.images) && parameters.images.length)) {
       const billing = await deps.gateway.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
       if (billing && !billing.unavailable && billing.hasBalance === true) {
         await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
@@ -1382,19 +1383,10 @@ function createCloudMediaJobsPort(deps: {
         const useSignupCredit = grantOnly || (billing?.plan === 'free' && !billing.unavailable
           && billing.mediaEntitlement === 'not-included');
         if (state === 'active' && useSignupCredit) {
-          const options = modelForValidation.generationOptions ?? generationOptions(modelForValidation);
-          const resolution = options?.fields.find(field => field.key === 'resolution');
-          const eligible = signupImageParameters(rule, parameters, Boolean(resolution));
-          if (eligible) {
-            grantOnly = true;
-            parameters = eligible;
-          } else if (grantOnly) {
-            throw new CloudError('FORBIDDEN', 'These settings are not covered by signup credit.', {
-              status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
-            });
-          }
+          grantOnly = true;
+          activeGrantRule = rule;
         }
-        if (billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
+        if (auth.entry === 'mcp' && billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
           && (state === 'exhausted' || state === 'expired')) {
           throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
             status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
@@ -1423,6 +1415,7 @@ function createCloudMediaJobsPort(deps: {
     parameters = runMediaGenerationPreflight({
       modelForValidation, matchedCatalogModel, catalogModels, parameters, prompt, resolvedRefs,
       requireSignupGrant: grantOnly, signupGrantModelIds,
+      signup: activeGrantRule && { rule: activeGrantRule, consoleUrl: deps.consoleUrl },
       tracking: {
         cloudTracking: deps.cloudTracking, actorUserId, externalWorkspaceId: auth.externalWorkspaceId ?? null,
         workspaceType: auth.workspaceType ?? 'personal', email: auth.email ?? null, studio: v2Studio, workType: v2WorkType,

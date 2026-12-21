@@ -4758,7 +4758,7 @@
       "count": 2
     },
     "od/no-swallowed-catch": {
-      "count": 6
+      "count": 5
     }
   },
   "src/services/project-archive-service.ts": {

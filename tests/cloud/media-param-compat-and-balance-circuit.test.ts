@@ -737,6 +737,26 @@ describe('OPEND-8056 & OPEND-8135: Image param compat, preflight guidance, cross
       }),
     );
 
+    const flash = catalog[2];
+    const preflight = (size: string) => runMediaGenerationPreflight({
+      modelForValidation: flash, matchedCatalogModel: flash, catalogModels: catalog,
+      parameters: { size }, prompt: 'A flower', resolvedRefs: [], requireSignupGrant: true,
+      signup: {
+        consoleUrl: 'https://example.test',
+        rule: {
+          publicModelId: flash.modelId, requestKind: 'image_generations',
+          parameters: { size: { defaultValue: '1K', allowedValues: ['1K'] } },
+        },
+      },
+      tracking: {
+        cloudTracking, actorUserId: 'usr-1', externalWorkspaceId: WID_A, workspaceType: 'personal',
+        studio: 'motion', workType: 'motion', caller: 'external_client', clientApp: 'cursor',
+        modelId: flash.modelId, modality: 'image',
+      },
+    });
+    assert.deepEqual(preflight('1024x1024'), { aspect_ratio: '1:1', resolution: '1K' });
+    assert.throws(() => preflight('2048x2048'), /size: 1K/);
+
     const workerJobId = randomUUID();
     const workerRow = makeJobRow({
       id: workerJobId,
@@ -771,13 +791,21 @@ describe('OPEND-8056 & OPEND-8135: Image param compat, preflight guidance, cross
     await cloudTracking.shutdown();
     assert.deepEqual(dropped, []);
     const finishedEvents = events.filter((e) => e.event === 'generation_finished');
-    assert.equal(finishedEvents.length, 2);
+    assert.equal(finishedEvents.length, 3);
+    const restrictions = finishedEvents.filter(event => event.properties.error_code === 'signup_grant_restricted');
+    assert.equal(restrictions.length, 1);
     for (const evt of finishedEvents) {
       const record = Object.fromEntries(Object.entries(evt.properties).filter(([k]) => !k.startsWith('$')));
       const validation = validateV2Event(record);
       assert.equal(validation.ok, true, JSON.stringify(validation));
       assert.equal(evt.properties.outcome, 'failure');
       assert.equal(evt.properties.failure_stage, 'validation');
+      if (evt === restrictions[0]) {
+        assert.equal(evt.properties.failure_code, 'entitlement_required');
+        assert.equal(evt.properties.failure_category, 'user');
+        assert.equal(evt.properties.invalid_field, undefined);
+        continue;
+      }
       assert.equal(evt.properties.failure_code, 'invalid_input');
       assert.equal(evt.properties.failure_category, 'product');
       assert.equal(evt.properties.error_code, 'unknown_model');
