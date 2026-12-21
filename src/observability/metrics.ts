@@ -145,8 +145,9 @@ export type DependencyName = 'pg' | 'redis' | 's3';
 export type McpCallerSource = 'internal_pilot' | 'external_mcp';
 export type OAuthRevocationReason = 'refresh_reuse' | 'explicit_revoke' | 'other';
 
-export function resolveMcpCallerSource(authMethod: string | undefined): McpCallerSource {
-  return authMethod === 'pilot_turn' ? 'internal_pilot' : 'external_mcp';
+export function resolveMcpCallerSource(auth: string | { readonly authMethod?: string } | undefined): McpCallerSource {
+  const method = typeof auth === 'string' ? auth : auth?.authMethod;
+  return method === 'pilot_turn' ? 'internal_pilot' : 'external_mcp';
 }
 
 export function normalizeProductLabel(product: string | undefined): string {

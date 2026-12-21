@@ -4284,16 +4284,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
       area: c.req.path,
       tags: { method: c.req.method },
     });
-    const route = normalizeHttpRouteLabel(routePath(c), c.req.path, 500);
-    const callerSource =
-      auth && (auth.entry === 'mcp' || auth.authMethod === 'pilot_turn' || auth.authMethod === 'oauth_bearer' || auth.authMethod === 'pat')
-        ? resolveMcpCallerSource(auth.authMethod)
-        : undefined;
+    const path = c.req.path;
+    const isMcpTraffic = path === '/mcp' || path.startsWith('/mcp/') || auth?.entry === 'mcp';
+    const route = normalizeHttpRouteLabel(routePath(c), path, 500);
+    const callerSource = isMcpTraffic && auth ? resolveMcpCallerSource(auth) : undefined;
     logger.error('Unhandled API error', {
       error,
       product: normalizeProductLabel(config.APP_PRODUCT),
       method: c.req.method,
-      path: c.req.path,
+      path,
       route,
       ...(callerSource ? { caller_source: callerSource } : {}),
       ...(auth ? { userId: auth.userId, workspaceId: auth.workspaceId, authMethod: auth.authMethod } : {}),
@@ -4352,14 +4351,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
     const status = resolveResponseStatus(c);
     const durationMs = Date.now() - startedAt;
     const route = normalizeHttpRouteLabel(routePath(c), c.req.path, status);
-    const isMcpAuth = Boolean(auth && (auth.authMethod === 'pilot_turn' || auth.authMethod === 'oauth_bearer' || auth.authMethod === 'pat'));
-    const isMcpTraffic = path === '/mcp' || path.startsWith('/mcp/') || auth?.entry === 'mcp' || auth?.authMethod === 'pilot_turn';
+    const isMcpTraffic = path === '/mcp' || path.startsWith('/mcp/') || auth?.entry === 'mcp';
     const rawMcpSessionId = isMcpTraffic ? c.req.header('mcp-session-id')?.trim() : undefined;
     const safeSessionId = rawMcpSessionId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawMcpSessionId) ? rawMcpSessionId : undefined;
     logger.info('HTTP request completed', {
       product: normalizeProductLabel(config.APP_PRODUCT),
       method: c.req.method, path: routePath(c), route, status, durationMs, duration_ms: durationMs,
-      ...(isMcpTraffic && isMcpAuth && auth ? { caller_source: resolveMcpCallerSource(auth.authMethod) } : {}),
+      ...(isMcpTraffic && auth ? { caller_source: resolveMcpCallerSource(auth) } : {}),
       ...(safeSessionId ? { session_id: safeSessionId } : {}),
       ...(auth
         ? {

@@ -8,8 +8,18 @@ const LEVEL_RANK: Readonly<Record<LogLevel, number>> = {
   error: 40,
 };
 
-const SENSITIVE_KEY_PATTERN =
-  /(password|secret|token|apikey|api_key|authorization|cookie|set-cookie|access_key|secret_key|private_key|client_secret|pat)/i;
+const SENSITIVE_KEY_SEGMENTS = new Set([
+  'password', 'passwords', 'passwd', 'pwd', 'secret', 'secrets', 'token', 'tokens', 'authorization',
+  'cookie', 'cookies', 'pat', 'apikey', 'accesskey', 'secretkey', 'privatekey', 'credential', 'credentials',
+]);
+const SENSITIVE_KEY_PAIRS = new Set(['api:key', 'access:key', 'secret:key', 'private:key', 'set:cookie']);
+
+/** Segment/word-boundary-aware matcher for credential-like field names across snake/kebab/dot/camelCase. */
+export function isSensitiveKey(key: string): boolean {
+  const segments = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[^a-zA-Z0-9]+/g, ' ').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (segments.some(segment => SENSITIVE_KEY_SEGMENTS.has(segment))) return true;
+  return segments.some((segment, index) => SENSITIVE_KEY_PAIRS.has(`${segment}:${segments[index + 1] ?? ''}`));
+}
 
 // Dashboard dimensions are registered route templates. Raw paths may carry
 // filenames or preview credentials and must still be redacted.
@@ -36,7 +46,7 @@ export function extractRejectedField(error: unknown): string | undefined {
     const field = raw.trim();
     if (
       SAFE_REJECTED_FIELD_PATTERN.test(field) &&
-      !SENSITIVE_KEY_PATTERN.test(field) &&
+      !isSensitiveKey(field) &&
       !TOKEN_LIKE_FIELD_PATTERN.test(field) &&
       redactString(field) === field
     ) {
@@ -73,7 +83,7 @@ export function redactValue(value: unknown, depth = 0): unknown {
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (key === 'path' && typeof entry === 'string' && projectIoTemplates.has(entry)) {
       output[key] = entry;
-    } else if (SENSITIVE_KEY_PATTERN.test(key)) {
+    } else if (isSensitiveKey(key)) {
       output[key] = '[REDACTED]';
     } else {
       output[key] = redactValue(entry, depth + 1);
