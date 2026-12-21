@@ -64,7 +64,7 @@ export function PersonalAgentBriefsView({
             </div>
             <h3 className="om-pa-brief-title">{t('Chat from your favorite messaging apps')}</h3>
             <p className="om-pa-brief-body">
-              {t('Connect Feishu, WeChat, Discord, QQ, Telegram, or Slack')}
+              {t('Connect Feishu, Discord, or Slack')}
             </p>
             <div className="om-pa-inline-connectors">
               {CHANNEL_PLATFORM_CATALOG.slice(0, 4).map((spec) => {

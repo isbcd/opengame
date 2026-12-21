@@ -1200,6 +1200,9 @@ export function PersonalAgentDrawer({
                 </span>
               )}
             </div>
+            <p className="om-pa-archive-redact-note">
+              {t('Exports automatically redact credentials and secrets.')}
+            </p>
             {state?.profile.compactedDigest && (
               <details className="om-pa-digest-disclosure">
                 <summary>{t('Rolling summary')}</summary>
@@ -1229,12 +1232,9 @@ export function PersonalAgentDrawer({
                     onCommit={(val) => setArchivePlatform(val)}
                     options={[
                       { value: 'all', label: t('All sources') },
-                      { value: 'web', label: t('Web') },
+                      { value: 'web', label: t('Web studio') },
                       { value: 'feishu', label: 'Feishu / Lark' },
                       { value: 'discord', label: 'Discord' },
-                      { value: 'wechat', label: 'WeChat' },
-                      { value: 'qq', label: 'QQ' },
-                      { value: 'telegram', label: 'Telegram' },
                       { value: 'slack', label: 'Slack' },
                     ]}
                   />
@@ -1461,7 +1461,7 @@ export function PersonalAgentDrawer({
                 );
               })}
             </div>
-            <Tooltip label={t('Manage all channels')} description={t('Connect Feishu, Discord, WeChat, QQ, Telegram, or Slack bots')} side="left">
+            <Tooltip label={t('Manage all channels')} description={t('Connect Feishu, Discord, or Slack bots')} side="left">
               <Button variant="plain" type="button" className="om-pa-ch-manage-btn" onClick={onManageChannels}>
                 <span>{t('Manage all channels')}</span>
                 <RemixIcon name="arrow-right-s-line" size={14} />

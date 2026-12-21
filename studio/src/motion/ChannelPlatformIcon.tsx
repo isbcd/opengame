@@ -1,7 +1,71 @@
-import type { HTMLAttributes } from 'react';
-export type ChannelPlatform = 'feishu' | 'discord' | 'slack';
-type IconProps = { platform: ChannelPlatform; size?: number; badge?: boolean } & HTMLAttributes<HTMLSpanElement>;
-export function ChannelPlatformIcon({ platform, size = 20, badge, ...props }: IconProps) {
-  return <span {...props} role="img" aria-label={platform} data-badge={badge || undefined} style={{ width: size, height: size }} className={`om-channel-platform-icon om-channel-platform-icon-${platform}`}><img src={`/motion/channel-icons/${platform}.svg`} alt="" width={size} height={size} /></span>;
+import type { ChannelPlatform } from '../../../shared/channels';
+import channelsHubLogo from './channel-icons/channels-hub.svg';
+import discordLogo from './channel-icons/discord.svg';
+import feishuLogo from './channel-icons/feishu.svg';
+import slackLogo from './channel-icons/slack.svg';
+
+const PLATFORM_LOGOS: Record<ChannelPlatform, string> = {
+  feishu: feishuLogo,
+  discord: discordLogo,
+  slack: slackLogo,
+};
+
+export function ChannelPlatformIcon({
+  platform,
+  size = 18,
+  badge = false,
+  badgeSize,
+  className,
+}: {
+  platform: ChannelPlatform;
+  size?: number;
+  badge?: boolean;
+  badgeSize?: number;
+  className?: string;
+}) {
+  const src = PLATFORM_LOGOS[platform];
+  const img = (
+    <img
+      src={src}
+      width={size}
+      height={size}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+      className={badge ? 'om-channel-brand-img' : className ? `om-channel-brand-img ${className}` : 'om-channel-brand-img'}
+    />
+  );
+
+  if (!badge) return img;
+  const box = badgeSize ?? Math.max(size + 10, 28);
+  return (
+    <span
+      className={className ? `om-channel-brand-badge ${className}` : 'om-channel-brand-badge'}
+      data-platform={platform}
+      style={{ width: box, height: box }}
+      aria-hidden="true"
+    >
+      {img}
+    </span>
+  );
 }
-export function ChannelsHubIcon({ size = 20 }: { size?: number }) { return <span aria-hidden="true" className="om-channel-platform-icon om-channel-platform-icon-hub" style={{ width: size, height: size }}><img src="/motion/channel-icons/channels-hub.svg" alt="" width={size} height={size} /></span>; }
+
+export function ChannelsHubIcon({
+  size = 16,
+  className,
+}: {
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <img
+      src={channelsHubLogo}
+      width={size}
+      height={size}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+      className={className ? `om-channel-brand-img ${className}` : 'om-channel-brand-img'}
+    />
+  );
+}

@@ -30,6 +30,7 @@ import { restoreWorkspaceSource, type WorkspaceSource } from '../utils/workspace
 import {
   LazyAssetsPage,
   LazyBrandKitPage,
+  LazyChannelSettings,
   LazyCinemaStudioPage,
   LazyCreativeWorkspace,
   LazyDesignProjectEditor,
@@ -52,7 +53,7 @@ import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
-import { PersonalAgentPanel } from '../motion/PersonalAgentPanel';
+import { DEFAULT_PERSONAL_AGENT_NAME } from '../../../shared/personal-agent';
 
 function RouteLoadingFallback() {
   return (
@@ -283,8 +284,7 @@ export function RouteViewport({
     ...(page.superAgent || (gameStudioEnabled && page.specialty?.id === 'game') ? (['agent'] as const) : []),
     ...(assetsOpen ? (['assets'] as const) : []),
   ]);
-  const odiActive = page.superAgentMode === 'odi';
-  const superAgentActive = page.superAgent && !templatesPage && !settings && !odiActive;
+  const superAgentActive = page.superAgent && !templatesPage && !settings && !page.odi;
   const gameStudioActive = gameStudioEnabled && page.specialty?.id === 'game' && !skillsOpen && !settings && !templatesPage;
   const adsStudioActive = openAdsEnabled && page.specialty?.id === 'ads' && !skillsOpen && !settings && !templatesPage;
   // Retain the brief and the last template form without keeping the media-heavy hub mounted.
@@ -694,12 +694,12 @@ export function RouteViewport({
         className="om-super-agent-host"
       >
         <RouteSurface>
-          {odiActive ? <PersonalAgentPanel onOpenChannels={() => openSettings('channels')} /> : <LazySuperAgentWorkspace
+          <LazySuperAgentWorkspace
             active={unifiedSuperAgentActive}
             chatId={gameStudioActive ? null : page.superAgentChat}
             homeVisit={agentHomeVisit}
             requestedModeExplicit={Boolean(selectedAgentMode && selectedAgentMode === (gameStudioActive ? 'game' : page.superAgentMode))}
-            requestedMode={gameStudioActive ? 'game' : (odiActive ? null : (page.superAgentMode === 'odi' ? null : (page.superAgentMode ?? null)))}
+            requestedMode={gameStudioActive ? 'game' : (page.superAgentMode ?? null)}
             requestedDesignModule={gameStudioActive ? null : (page.superAgentDesignModule ?? null)}
             requestedGameId={(gameStudioActive || (page.superAgent && page.superAgentMode === 'game')) ? (page.gameId ?? null) : null}
             requestedGamePublicationId={gameStudioActive ? page.gamePublicationId : undefined}
@@ -771,7 +771,7 @@ export function RouteViewport({
                 onOpenProject={id => navigatePage({ designScene: 'projects', designProject: id, templates: false })}
               />
             }
-          />}
+          />
         </RouteSurface>
       </KeepAliveSlot>
 
@@ -816,6 +816,20 @@ export function RouteViewport({
       )}
 
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
+
+      {page.odi && !templatesPage && !visibleSettings && (
+        <SettingsSurfaceBoundary key="odi">
+          <main className="om-channels-standalone-main" aria-label={DEFAULT_PERSONAL_AGENT_NAME}>
+            <LazyChannelSettings
+              view="personal-agent"
+              onNavigateView={(nextView) => {
+                if (nextView === 'channels') openSettings('channels');
+                else navigatePage({ odi: true, settings: null, assets: false, skills: false, templates: false, template: null });
+              }}
+            />
+          </main>
+        </SettingsSurfaceBoundary>
+      )}
 
       {visibleSettings === 'brand-kit' && brandKitEnabled ? (
         <SettingsSurfaceBoundary key="brand-kit">

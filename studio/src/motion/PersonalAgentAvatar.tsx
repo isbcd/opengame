@@ -29,22 +29,22 @@ function OdiPaint({ id }: { id: string }) {
     <defs>
       <radialGradient id={`${id}-body`} cx="44%" cy="36%" r="69%">
         <stop stopColor="var(--motion-brand-surface)" />
-        <stop offset=".5" stopColor="color-mix(in srgb, var(--motion-channel-qq) 21%, var(--motion-brand-surface))" />
-        <stop offset=".8" stopColor="color-mix(in srgb, var(--motion-channel-qq) 56%, var(--motion-brand-surface))" />
-        <stop offset="1" stopColor="var(--motion-channel-discord)" />
+        <stop offset=".5" stopColor="color-mix(in srgb, var(--motion-creative-image) 21%, var(--motion-brand-surface))" />
+        <stop offset=".8" stopColor="color-mix(in srgb, var(--motion-creative-image) 56%, var(--motion-brand-surface))" />
+        <stop offset="1" stopColor="var(--motion-creative-agent)" />
       </radialGradient>
       <linearGradient id={`${id}-leaf`} x2=".4" y2="1">
         <stop stopColor="var(--motion-creation-home-accent)" />
-        <stop offset=".54" stopColor="color-mix(in srgb, var(--motion-creation-home-accent) 60%, var(--motion-channel-wechat))" />
-        <stop offset="1" stopColor="var(--motion-channel-wechat)" />
+        <stop offset=".54" stopColor="color-mix(in srgb, var(--motion-creation-home-accent) 60%, var(--motion-success))" />
+        <stop offset="1" stopColor="var(--motion-success)" />
       </linearGradient>
       <radialGradient id={`${id}-blush`}>
-        <stop stopColor="var(--motion-channel-slack)" stopOpacity=".52" />
-        <stop offset="1" stopColor="var(--motion-channel-slack)" stopOpacity="0" />
+        <stop stopColor="var(--motion-creative-video)" stopOpacity=".52" />
+        <stop offset="1" stopColor="var(--motion-creative-video)" stopOpacity="0" />
       </radialGradient>
       <radialGradient id={`${id}-dew`} cx="38%" cy="26%" r="78%">
         <stop stopColor="var(--motion-brand-surface)" />
-        <stop offset=".55" stopColor="var(--motion-channel-qq)" />
+        <stop offset=".55" stopColor="var(--motion-creative-image)" />
         <stop offset="1" stopColor="var(--motion-game-hero-blue)" />
       </radialGradient>
     </defs>
@@ -58,7 +58,7 @@ function OdiSprout({ id, compact = false }: { id: string; compact?: boolean }) {
       <path d="M40 22C39 12 29 6 21 10C21 19 31 23 40 22Z" />
       <g>
         <path d="M38 22C37 12 45 6 56 7C56 17 48 22 38 22Z" />
-        <path d="M39 22Q43 14 53 10Q45 16 43 22Z" fill="var(--motion-channel-wechat)" opacity=".45" />
+        <path d="M39 22Q43 14 53 10Q45 16 43 22Z" fill="var(--motion-success)" opacity=".45" />
         <g className="om-pa-dew">
           <circle cx="55" cy="6.5" r={compact ? 6.5 : 5.3} fill={`url(#${id}-dew)`} />
           <circle cx="53.3" cy="4.8" r="1.65" fill="var(--motion-brand-surface)" />
@@ -237,7 +237,7 @@ export function OdiMiniIcon({
       <path
         d={odiBody}
         fill={`url(#${id}-body)`}
-        stroke="color-mix(in srgb, var(--motion-channel-discord) 45%, transparent)"
+        stroke="color-mix(in srgb, var(--motion-creative-agent) 45%, transparent)"
         strokeWidth="2.4"
       />
       {effectiveMood === 'paused' ? (

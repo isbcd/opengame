@@ -146,6 +146,13 @@ export function PersonalAgentSchedulesView({
           </Tooltip>
         </div>
 
+        <div className="om-pa-cloud-notice" role="status">
+          <RemixIcon name="time-line" size={15} />
+          <span>
+            {t('Scheduled automation is read-only in cloud Phase 1. Automated background runs roll out in Phase 2.')}
+          </span>
+        </div>
+
         {createOpen && (
           <form className="om-pa-sched-sheet" onSubmit={(e) => void handleSubmit(e)}>
             <div className="om-pa-sched-sheet-head">

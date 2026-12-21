@@ -77,6 +77,7 @@ import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, us
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { reportSignInClick, type McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
+import { DEFAULT_PERSONAL_AGENT_NAME } from '../../../shared/personal-agent';
 import { Skeleton } from '../components/ui/Skeleton';
 import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
 import { peekCachedGateway } from './gatewayClient';
@@ -387,7 +388,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => {
     const activePage = settings
       ? `settings:${settings}`
-      : assetsOpen
+      : page.odi
+        ? 'odi'
+        : assetsOpen
         ? 'assets'
         : skillsOpen
           ? 'skills'
@@ -413,7 +416,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       sessionId: sessionId ?? null,
       page: activePage,
     });
-  }, [projectId, sessionId, settings, assetsOpen, skillsOpen, templatesPage, page.notFound, page.motion, page.explore, page.modelOverview, page.modelHub, page.designScene, page.studio]);
+  }, [projectId, sessionId, settings, page.odi, assetsOpen, skillsOpen, templatesPage, page.notFound, page.motion, page.explore, page.modelOverview, page.modelHub, page.designScene, page.studio]);
   const editorActive = editorRoute && !connectionsOpen;
   const mobileEditorGate = phone && mobileViewport && editorRoute && !hostChrome;
   const desktopEditorVisible = editorRoute && !mobileEditorGate;
@@ -1211,11 +1214,15 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     // Reset alongside the destination route, never in the studio we're leaving.
     startRouteTransition(() => setAgentHomeVisit(visit => visit + 1));
   }, [navigatePage]);
+  const openOdi = useCallback(() => {
+    navigatePage({ odi: true, settings: null, assets: false, skills: false, templates: false, template: null });
+  }, [navigatePage]);
 
   const navDesignWorkflow = navPage.scenarioEntry === 'design';
   const collapsedPageTitle = (() => {
     if (navSettings === 'brand-kit') return t('Library');
     if (navSettings) return t('Settings');
+    if (navPage.odi && !navSettings && !navTemplatesPage) return DEFAULT_PERSONAL_AGENT_NAME;
     if (navPage.assets && !navSettings && !navTemplatesPage) return t('Library');
     if (navPage.modelHub) return t('Model Hub');
     if (navPage.modelOverview) return t('Models');
@@ -1253,6 +1260,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const isMediaToolPage = !navSettings && !navPage.designScene && !navPage.specialty && !navPage.cinemaLanding
     && (Boolean(navPage.soundTab) || Boolean(navPage.studio?.scene.modality));
   const isExploreBrowseTemplateLibrary = navTemplatesPage
+    && !navPage.odi
     && !navPage.motion
     && !navPage.superAgent
     && !navPage.specialty
@@ -1357,8 +1365,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       ? (navPage.scenario ?? (navPage.scenarioHub ? 'hub' : null))
       : null,
     settings: navSettings,
+    odiActive: Boolean(navPage.odi) && !navSettings && !navTemplatesPage,
     trackingPage: navTrackingPage,
     onNewTask: openNewAgentTask,
+    onOpenOdi: openOdi,
     onOpenAgentStart: openAgentStart,
     onSelectChat: chatId => navigatePage({ superAgent: true, superAgentChat: chatId, superAgentMode: null, settings: null, assets: false, skills: false, templates: false, template: null }),
     onOpenPage: openPage,

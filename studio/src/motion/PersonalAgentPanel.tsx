@@ -26,7 +26,6 @@ import {
   type PersonalAgentStateSnapshot,
   type PersonalAgentTurnResponse,
 } from '../../../shared/personal-agent';
-import type { SuperAgentChatSummary } from '../../../shared/super-agent';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { Popover } from '../components/ui/Popover';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -34,7 +33,8 @@ import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
+import { safeLocalStorage } from '../utils/safeStorage';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { ChannelPlatformIcon, ChannelsHubIcon } from './ChannelPlatformIcon';
 import { PersonalAgentAvatar, OdiMiniIcon, type AgentExpression } from './PersonalAgentAvatar';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
@@ -58,8 +58,7 @@ type MainView = 'chat' | 'briefs' | 'schedules' | 'about';
 
 function navigateInternal(path: string) {
   if (typeof window === 'undefined') return;
-  window.history.pushState({}, '', path);
-  window.dispatchEvent(new PopStateEvent('popstate'));
+  void navigateWorkspaceHistory(path);
 }
 
 function formatDividerTimestamp(iso: string): string {
@@ -110,7 +109,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Fall through to legacy textarea copy when clipboard API is unavailable or denied.
+      // fail-open: fall back to legacy textarea copy when clipboard API is unavailable or denied.
     }
   }
   if (typeof document === 'undefined') return false;
@@ -127,6 +126,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
     document.body.removeChild(area);
     return ok;
   } catch {
+    // fail-open: clipboard copy is best-effort and may be blocked in sandboxed browsers.
     return false;
   }
 }
@@ -199,17 +199,30 @@ export function PersonalAgentPanel({
   onConnectPlatform,
 }: PersonalAgentPanelProps = {}) {
   const { t, locale } = useI18n();
-  const odiRequest = useCallback(<T,>(path: string, method: string, body?: unknown, options?: unknown) => {
-    const payload = body && typeof body === 'object' && !Array.isArray(body) ? { ...(body as Record<string, unknown>), locale } : { locale };
-    return gatewayRequest<T>(path, method, payload, options as never);
-  }, [locale]);
+  const odiRequest = useCallback(
+    <T,>(
+      path: string,
+      method: string,
+      body?: unknown,
+      options?: { suppressAuthRecovery?: boolean; timeoutMs?: number; signal?: AbortSignal },
+    ) => {
+      const upper = method.toUpperCase();
+      const hasQueryLocale = /[?&]locale=/.test(path);
+      const requestPath = hasQueryLocale
+        ? path
+        : `${path}${path.includes('?') ? '&' : '?'}locale=${encodeURIComponent(locale)}`;
+      if (upper === 'GET' || upper === 'HEAD') {
+        return gatewayRequest<T>(requestPath, method, undefined, options);
+      }
+      const payload =
+        body && typeof body === 'object' && !Array.isArray(body)
+          ? { ...(body as Record<string, unknown>), locale }
+          : { locale };
+      return gatewayRequest<T>(requestPath, method, payload, options);
+    },
+    [locale],
+  );
   const toast = useToast();
-  const agentTasks = useOptionalAgentTasks();
-  const agentTasksRef = useRef(agentTasks);
-  agentTasksRef.current = agentTasks;
-  const lastSessionSigRef = useRef<string>('');
-  const lastSessionStatesRef = useRef<Map<string, string>>(new Map());
-  const lastSidebarRefreshRef = useRef<number>(0);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -248,10 +261,10 @@ export function PersonalAgentPanel({
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('activity');
   const [drawerWidth, setDrawerWidth] = useState<number>(() => {
     try {
-      const saved = Number(window.localStorage.getItem('om.pa.drawerWidth'));
+      const saved = Number(safeLocalStorage()?.getItem('om.pa.drawerWidth'));
       if (Number.isFinite(saved) && saved >= 320 && saved <= 640) return Math.round(saved);
     } catch {
-      // Ignore storage failures in sandboxed browsers.
+      // fail-open: fall back to the default drawer width when storage reads fail.
     }
     return 380;
   });
@@ -268,9 +281,9 @@ export function PersonalAgentPanel({
 
   const persistDrawerWidth = useCallback((nextWidth: number) => {
     try {
-      window.localStorage.setItem('om.pa.drawerWidth', String(nextWidth));
+      safeLocalStorage()?.setItem('om.pa.drawerWidth', String(nextWidth));
     } catch {
-      // Ignore storage failures.
+      // fail-open: drawer width persistence is non-critical in restricted storage modes.
     }
   }, []);
 
@@ -292,7 +305,7 @@ export function PersonalAgentPanel({
     try {
       resizerEl.setPointerCapture?.(e.pointerId);
     } catch {
-      // Ignore synthetic events without an active pointer ID.
+      // fail-open: synthetic pointer events without an active pointer ID still drag via window listeners.
     }
 
     const applyWidth = () => {
@@ -440,130 +453,14 @@ export function PersonalAgentPanel({
     return map;
   }, [enabledChannels]);
 
-  const syncSessionsToSidebar = useCallback((
-    snapshot: PersonalAgentStateSnapshot,
-    options?: { forceRefresh?: boolean; touchedChatId?: string },
-  ) => {
-    const tasksCtx = agentTasksRef.current;
-    const liveSessions = snapshot.sessions ?? [];
-    const nextSig = liveSessions
-      .map((s) => `${s.chatId}:${s.state}:${s.title}:${s.artifactCount}:${s.pendingApprovalCount}:${s.updatedAt}`)
-      .join('|');
-    const prevStates = lastSessionStatesRef.current;
-    const nextStates = new Map<string, string>();
-    const changedIds = new Set<string>();
-    if (options?.touchedChatId) changedIds.add(options.touchedChatId);
-    for (const s of liveSessions) {
-      const marker = `${s.state}:${s.updatedAt}`;
-      nextStates.set(s.chatId, marker);
-      const prevMarker = prevStates.get(s.chatId);
-      if (prevMarker !== undefined && prevMarker !== marker) {
-        changedIds.add(s.chatId);
-      }
-    }
-    const sigChanged = nextSig !== lastSessionSigRef.current;
-    lastSessionSigRef.current = nextSig;
-    lastSessionStatesRef.current = nextStates;
-
-    if (!tasksCtx) {
-      if (changedIds.size > 0) {
-        for (const id of changedIds) void (id);
-      } else if (options?.forceRefresh || sigChanged) {
-        void 0;
-      }
-      return;
-    }
-
-    const sidebarById = new Map(tasksCtx.conversations.map((item) => [item.id, item]));
-    let hasSidebarDrift = false;
-    for (const s of liveSessions) {
-      const existing = sidebarById.get(s.chatId);
-      if (!existing) {
-        hasSidebarDrift = true;
-        break;
-      }
-      if (existing.state !== s.state || existing.title !== s.title || existing.artifactCount !== s.artifactCount) {
-        hasSidebarDrift = true;
-        break;
-      }
-    }
-
-    if (!options?.forceRefresh && !hasSidebarDrift && !sigChanged) return;
-
-    if (hasSidebarDrift || options?.forceRefresh) {
-      tasksCtx.updateConversations((previous) => {
-        const byId = new Map(previous.map((item) => [item.id, item]));
-        let mutated = false;
-        for (const s of liveSessions) {
-          const parsedUpdated = Date.parse(s.updatedAt);
-          const updatedMs = Number.isNaN(parsedUpdated) ? Date.now() : parsedUpdated;
-          const existing = byId.get(s.chatId);
-          if (existing) {
-            if (
-              existing.state !== s.state
-              || existing.title !== s.title
-              || existing.artifactCount !== s.artifactCount
-              || existing.messageCount !== s.messageCount
-              || updatedMs > existing.updatedAt
-            ) {
-              byId.set(s.chatId, {
-                ...existing,
-                state: s.state,
-                title: s.title,
-                artifactCount: s.artifactCount,
-                messageCount: s.messageCount,
-                updatedAt: Math.max(existing.updatedAt, updatedMs),
-              });
-              mutated = true;
-            }
-          } else {
-            const mappedIntent = s.latestProjectKind === 'motion'
-              ? 'video'
-              : s.latestProjectKind;
-            const summary: SuperAgentChatSummary = {
-              id: s.chatId,
-              title: s.title || 'Untitled session',
-              ...(mappedIntent ? { intent: mappedIntent } : {}),
-              engine: 'builtin',
-              state: s.state,
-              artifactCount: s.artifactCount,
-              messageCount: s.messageCount,
-              updatedAt: updatedMs,
-              createdAt: updatedMs,
-            };
-            byId.set(s.chatId, summary);
-            mutated = true;
-          }
-        }
-        if (!mutated) return previous;
-        const merged = [...byId.values()];
-        merged.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt);
-        return merged;
-      });
-    }
-
-    if (changedIds.size > 0) {
-      for (const id of changedIds) void (id);
-    } else {
-      void 0;
-    }
-
-    const now = Date.now();
-    if (options?.forceRefresh || now - lastSidebarRefreshRef.current >= 400) {
-      lastSidebarRefreshRef.current = now;
-      tasksCtx.refresh({ fresh: true });
-    }
-  }, []);
-
   const applySnapshot = useCallback((
     raw: PersonalAgentStateSnapshot,
-    options?: { forceRefresh?: boolean; touchedChatId?: string },
+    _options?: { forceRefresh?: boolean; touchedChatId?: string },
   ) => {
     const normalized = normalizeSnapshot(raw);
     setState(normalized);
-    syncSessionsToSidebar(normalized, options);
     return normalized;
-  }, [syncSessionsToSidebar]);
+  }, []);
 
   const loadState = useCallback(async (quiet = false) => {
     if (quiet && sendingRef.current) return;
@@ -573,10 +470,7 @@ export function PersonalAgentPanel({
       setError(null);
     }
     try {
-      const statePath = locale && locale !== 'en'
-        ? `personal-agent?locale=${encodeURIComponent(locale)}`
-        : 'personal-agent';
-      const data = await odiRequest<PersonalAgentStateSnapshot>(statePath, 'GET', undefined, {
+      const data = await odiRequest<PersonalAgentStateSnapshot>('personal-agent', 'GET', undefined, {
         suppressAuthRecovery: true,
       });
       if (quiet && (sendingRef.current || requestEpoch !== sendEpochRef.current)) return;
@@ -598,7 +492,7 @@ export function PersonalAgentPanel({
     } finally {
       if (!quiet) setLoading(false);
     }
-  }, [applySnapshot, locale, t]);
+  }, [applySnapshot, odiRequest, t]);
 
   useEffect(() => {
     void loadState(false);
@@ -720,7 +614,6 @@ export function PersonalAgentPanel({
     try {
       const res = await odiRequest<PersonalAgentTurnResponse>('personal-agent/turns', 'POST', {
         text,
-        ...(locale && locale !== 'en' ? { locale } : {}),
         ...(attachedTarget?.chatId ? { activeWorkerChatId: attachedTarget.chatId } : {}),
         ...(activeReply ? { replyToMessageId: activeReply.messageId } : {}),
       });
@@ -947,9 +840,11 @@ export function PersonalAgentPanel({
     if (compacting) return;
     setCompacting(true);
     try {
-      const res = await odiRequest<PersonalAgentCompactResult>('personal-agent/compact', 'POST', {
-        ...(focus?.trim() ? { focus: focus.trim() } : {}),
-      });
+      const res = await odiRequest<PersonalAgentCompactResult>(
+        'personal-agent/compact',
+        'POST',
+        focus?.trim() ? { focus: focus.trim() } : {},
+      );
       if (res?.state) {
         applySnapshot(res.state);
       }
@@ -1000,7 +895,7 @@ export function PersonalAgentPanel({
         document.body.removeChild(a);
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
-      toast.showToast(t('Archive exported'), 'info');
+      toast.showToast(t('Archive exported with secrets redacted'), 'info');
     } catch (err) {
       toast.showToast(err instanceof Error ? err.message : t('Could not export archive.'), 'error');
     }
@@ -1260,6 +1155,23 @@ export function PersonalAgentPanel({
     fn();
   };
 
+  const paletteActionsRef = useRef({
+    clearTriggerAndRun,
+    insertComposerSnippet,
+    handleSend,
+    handlePickPlatform,
+    handleManageChannels,
+    openDrawerTo,
+  });
+  paletteActionsRef.current = {
+    clearTriggerAndRun,
+    insertComposerSnippet,
+    handleSend,
+    handlePickPlatform,
+    handleManageChannels,
+    openDrawerTo,
+  };
+
   const slashPaletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [
       // Open UI views & drawers
@@ -1272,8 +1184,8 @@ export function PersonalAgentPanel({
         description: t('Browse proactive briefs, approvals, and creative sparks'),
         badge: 'UI surface',
         icon: 'sparkling-line',
-        aliases: ['briefs', 'ideas', 'picked', '猜你想要', '简报', '推荐', '灵感'],
-        onSelect: () => clearTriggerAndRun(() => setMainView('briefs')),
+        aliases: ['briefs', 'ideas', 'picked'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => setMainView('briefs')),
       },
       {
         id: 'slash-follow-up',
@@ -1284,8 +1196,8 @@ export function PersonalAgentPanel({
         description: t('Manage recurring routines and scheduled tasks'),
         badge: 'UI surface',
         icon: 'time-line',
-        aliases: ['routines', 'cron', 'schedule', '帮你跟进', '定时', '提醒', '跟进'],
-        onSelect: () => clearTriggerAndRun(() => setMainView('schedules')),
+        aliases: ['routines', 'cron', 'schedule'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => setMainView('schedules')),
       },
       {
         id: 'slash-about',
@@ -1296,8 +1208,8 @@ export function PersonalAgentPanel({
         description: t('View your memory summary and Work Agent overview'),
         badge: 'UI surface',
         icon: 'user-3-line',
-        aliases: ['profile', 'overview', 'digest', '关于你', '概览', '摘要'],
-        onSelect: () => clearTriggerAndRun(() => setMainView('about')),
+        aliases: ['profile', 'overview', 'digest'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => setMainView('about')),
       },
       {
         id: 'slash-tasks',
@@ -1308,8 +1220,8 @@ export function PersonalAgentPanel({
         description: t('Inspect live background tasks and recent activity'),
         badge: 'UI surface',
         icon: 'sparkling-line',
-        aliases: ['activity', 'sessions', 'agents', 'chats', 'workers', 'running', '动态', '任务', '会话', '后台'],
-        onSelect: () => clearTriggerAndRun(() => openDrawerTo('activity')),
+        aliases: ['activity', 'sessions', 'agents', 'chats', 'workers', 'running'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => paletteActionsRef.current.openDrawerTo('activity')),
       },
       {
         id: 'slash-files',
@@ -1320,8 +1232,8 @@ export function PersonalAgentPanel({
         description: t('Files created in your sessions'),
         badge: 'UI surface',
         icon: 'folder-line',
-        aliases: ['files', 'outputs', 'artifacts', '文件', '作品', '附件'],
-        onSelect: () => clearTriggerAndRun(() => openDrawerTo('files')),
+        aliases: ['files', 'outputs', 'artifacts'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => paletteActionsRef.current.openDrawerTo('files')),
       },
       {
         id: 'slash-memory',
@@ -1332,8 +1244,8 @@ export function PersonalAgentPanel({
         description: t('Review auto-saved preferences and working notes'),
         badge: 'UI surface',
         icon: 'brain-line',
-        aliases: ['notes', 'preferences', '记忆', '偏好', '笔记'],
-        onSelect: () => clearTriggerAndRun(() => openDrawerTo('memory')),
+        aliases: ['notes', 'preferences'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => paletteActionsRef.current.openDrawerTo('memory')),
       },
       {
         id: 'slash-customize',
@@ -1344,8 +1256,8 @@ export function PersonalAgentPanel({
         description: t('Edit assistant persona, name, and proactive updates'),
         badge: 'UI surface',
         icon: 'settings-3-line',
-        aliases: ['settings', 'persona', 'config', '设定', '设置', '自定义'],
-        onSelect: () => clearTriggerAndRun(() => openDrawerTo('customize')),
+        aliases: ['settings', 'persona', 'config'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => paletteActionsRef.current.openDrawerTo('customize')),
       },
       {
         id: 'slash-alerts',
@@ -1356,8 +1268,8 @@ export function PersonalAgentPanel({
         description: t('Check pending approvals and recent proactive updates'),
         badge: 'UI surface',
         icon: 'time-line',
-        aliases: ['notices', 'inbox', '通知', '提醒', '审批'],
-        onSelect: () => clearTriggerAndRun(() => setAlertsOpen(true)),
+        aliases: ['notices', 'inbox'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => setAlertsOpen(true)),
       },
       {
         id: 'slash-channels',
@@ -1368,8 +1280,8 @@ export function PersonalAgentPanel({
         description: t('Open the full messaging channel setup hub'),
         badge: 'UI surface',
         icon: 'global-line',
-        aliases: ['bots', 'apps', 'messaging', '渠道', '机器人', '绑定'],
-        onSelect: () => clearTriggerAndRun(() => handleManageChannels()),
+        aliases: ['bots', 'apps', 'messaging'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => paletteActionsRef.current.handleManageChannels()),
       },
       // Instant Work Agent actions & Creative Studio kits
       {
@@ -1381,8 +1293,8 @@ export function PersonalAgentPanel({
         description: t('Start a fresh background Work Agent task'),
         badge: 'Instant run',
         icon: 'add-line',
-        aliases: ['fresh', 'create', '新建', '新任务'],
-        onSelect: () => clearTriggerAndRun(() => void handleSend('/new')),
+        aliases: ['fresh', 'create'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => void paletteActionsRef.current.handleSend('/new')),
       },
       {
         id: 'slash-deploy',
@@ -1393,8 +1305,8 @@ export function PersonalAgentPanel({
         description: t('Publish the focused project as a live shareable link'),
         badge: 'Instant run',
         icon: 'arrow-right-up-line',
-        aliases: ['publish', 'share', 'live', '发布', '上线', '分享'],
-        onSelect: () => clearTriggerAndRun(() => void handleSend('/deploy')),
+        aliases: ['publish', 'share', 'live'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => void paletteActionsRef.current.handleSend('/deploy')),
       },
       {
         id: 'slash-approve',
@@ -1405,8 +1317,8 @@ export function PersonalAgentPanel({
         description: t('Approve the waiting Work Agent step right away'),
         badge: 'Instant run',
         icon: 'check-line',
-        aliases: ['accept', 'confirm', '审批', '同意', '批准'],
-        onSelect: () => clearTriggerAndRun(() => void handleSend('/approve')),
+        aliases: ['accept', 'confirm'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => void paletteActionsRef.current.handleSend('/approve')),
       },
       {
         id: 'slash-stop',
@@ -1417,8 +1329,8 @@ export function PersonalAgentPanel({
         description: t('Stop the currently running Work Agent task'),
         badge: 'Instant run',
         icon: 'stop-fill',
-        aliases: ['cancel', 'halt', '停止', '取消'],
-        onSelect: () => clearTriggerAndRun(() => void handleSend('/stop')),
+        aliases: ['cancel', 'halt'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => void paletteActionsRef.current.handleSend('/stop')),
       },
       {
         id: 'slash-inspect',
@@ -1429,8 +1341,8 @@ export function PersonalAgentPanel({
         description: t('Read digest, outputs, and approvals for the focused session'),
         badge: 'Instant run',
         icon: 'search-line',
-        aliases: ['status', 'digest', '查看', '详情', '进度'],
-        onSelect: () => clearTriggerAndRun(() => void handleSend('/inspect')),
+        aliases: ['status', 'digest'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => void paletteActionsRef.current.handleSend('/inspect')),
       },
       {
         id: 'slash-game',
@@ -1441,8 +1353,8 @@ export function PersonalAgentPanel({
         description: t('Start a playable game task with Game Studio'),
         badge: 'Prompt kit',
         icon: 'file-code-line',
-        aliases: ['arcade', 'prototype', '游戏'],
-        onSelect: () => insertComposerSnippet('Create a playable game: '),
+        aliases: ['arcade', 'prototype'],
+        onSelect: () => paletteActionsRef.current.insertComposerSnippet('Create a playable game: '),
       },
       {
         id: 'slash-video',
@@ -1453,8 +1365,8 @@ export function PersonalAgentPanel({
         description: t('Start a promo or motion video task with Motion Studio'),
         badge: 'Prompt kit',
         icon: 'file-video-line',
-        aliases: ['motion', 'teaser', 'clip', '视频', '宣传片'],
-        onSelect: () => insertComposerSnippet('Create a short launch video: '),
+        aliases: ['motion', 'teaser', 'clip'],
+        onSelect: () => paletteActionsRef.current.insertComposerSnippet('Create a short launch video: '),
       },
       {
         id: 'slash-design',
@@ -1465,8 +1377,8 @@ export function PersonalAgentPanel({
         description: t('Start a landing page or visual design task'),
         badge: 'Prompt kit',
         icon: 'file-image-line',
-        aliases: ['poster', 'website', 'brand', '设计', '海报', '网站'],
-        onSelect: () => insertComposerSnippet('Design a landing page and visual kit: '),
+        aliases: ['poster', 'website', 'brand'],
+        onSelect: () => paletteActionsRef.current.insertComposerSnippet('Design a landing page and visual kit: '),
       },
       // Routines & memory
       {
@@ -1479,8 +1391,8 @@ export function PersonalAgentPanel({
         usageHint: '/schedule daily …',
         badge: 'UI surface',
         icon: 'time-line',
-        aliases: ['timer', 'daily', 'weekly', '定时', '周期', '跟进'],
-        onSelect: () => clearTriggerAndRun(() => { setScheduleComposerOpen(true); setMainView('schedules'); }),
+        aliases: ['timer', 'daily', 'weekly'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => { setScheduleComposerOpen(true); setMainView('schedules'); }),
       },
       {
         id: 'slash-remember',
@@ -1492,8 +1404,8 @@ export function PersonalAgentPanel({
         usageHint: '/remember key=value',
         badge: 'Prompt kit',
         icon: 'brain-line',
-        aliases: ['note', 'save', '记住', '保存记忆'],
-        onSelect: () => insertComposerSnippet('/remember '),
+        aliases: ['note', 'save'],
+        onSelect: () => paletteActionsRef.current.insertComposerSnippet('/remember '),
       },
       {
         id: 'slash-recall',
@@ -1505,8 +1417,8 @@ export function PersonalAgentPanel({
         usageHint: '/recall keyword',
         badge: 'Prompt kit',
         icon: 'history-line',
-        aliases: ['history', 'archive', 'search', '回忆', '历史', '归档', '搜索'],
-        onSelect: () => insertComposerSnippet('/recall '),
+        aliases: ['history', 'archive', 'search'],
+        onSelect: () => paletteActionsRef.current.insertComposerSnippet('/recall '),
       },
       {
         id: 'slash-compact',
@@ -1517,8 +1429,8 @@ export function PersonalAgentPanel({
         description: t('Summarize earlier messages into the rolling summary'),
         badge: 'Instant run',
         icon: 'stack-line',
-        aliases: ['summarize', 'compress', 'digest', '压缩', '总结', '整理上下文'],
-        onSelect: () => clearTriggerAndRun(() => void handleSend('/compact')),
+        aliases: ['summarize', 'compress', 'digest'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => void paletteActionsRef.current.handleSend('/compact')),
       },
       {
         id: 'slash-persona',
@@ -1530,8 +1442,8 @@ export function PersonalAgentPanel({
         usageHint: '/persona …',
         badge: 'Prompt kit',
         icon: 'edit-line',
-        aliases: ['style', 'tone', '性格', '设定'],
-        onSelect: () => insertComposerSnippet('/persona '),
+        aliases: ['style', 'tone'],
+        onSelect: () => paletteActionsRef.current.insertComposerSnippet('/persona '),
       },
       {
         id: 'slash-help',
@@ -1542,13 +1454,13 @@ export function PersonalAgentPanel({
         description: t('Show all available commands right in the thread'),
         badge: 'Instant run',
         icon: 'information-line',
-        aliases: ['docs', '帮助', '指令'],
-        onSelect: () => clearTriggerAndRun(() => void handleSend('/help')),
+        aliases: ['docs'],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => void paletteActionsRef.current.handleSend('/help')),
       },
     ];
 
     for (const spec of CHANNEL_PLATFORM_CATALOG.filter(item => item.id === 'feishu' || item.id === 'discord' || item.id === 'slack')) {
-      const zhAlias = spec.id === 'feishu' ? ['飞书', 'lark'] : spec.id === 'discord' ? ['dc'] : ['slack'];
+      const extraAliases = spec.id === 'feishu' ? ['lark'] : spec.id === 'discord' ? ['dc'] : ['slack'];
       items.push({
         id: `slash-ch-${spec.id}`,
         trigger: '/',
@@ -1559,12 +1471,12 @@ export function PersonalAgentPanel({
         badge: 'Channel app',
         platform: spec.id,
         statusDot: (connectedPlatforms.get(spec.id) ?? 0) > 0 ? 'connected' : undefined,
-        aliases: [spec.name.toLowerCase(), spec.id, ...zhAlias],
-        onSelect: () => clearTriggerAndRun(() => handlePickPlatform(spec.id)),
+        aliases: [spec.name.toLowerCase(), spec.id, ...extraAliases],
+        onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => paletteActionsRef.current.handlePickPlatform(spec.id)),
       });
     }
     return items;
-  }, [connectedPlatforms, t, composerText, cursorPos, activeTrigger]);
+  }, [connectedPlatforms, t]);
 
   const mentionPaletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [];
@@ -1580,17 +1492,17 @@ export function PersonalAgentPanel({
         badge: 'Context ref',
         icon: 'chat-1-line',
         statusDot: s.state,
-        aliases: [s.chatId, s.title.toLowerCase(), 'session', 'agent', '会话'],
+        aliases: [s.chatId, s.title.toLowerCase(), 'session', 'agent'],
         onSelect: () => {
           setAttachedTarget({ kind: 'session', id: s.chatId, label: s.title, chatId: s.chatId });
-          insertComposerSnippet(`@${s.title} `);
+          paletteActionsRef.current.insertComposerSnippet(`@${s.title} `);
         },
       });
     }
 
     for (const spec of CHANNEL_PLATFORM_CATALOG.filter(item => item.id === 'feishu' || item.id === 'discord' || item.id === 'slack')) {
       const connected = (connectedPlatforms.get(spec.id) ?? 0) > 0;
-      const zhAlias = spec.id === 'feishu' ? ['飞书', 'lark'] : spec.id === 'discord' ? ['dc'] : ['slack'];
+      const extraAliases = spec.id === 'feishu' ? ['lark'] : spec.id === 'discord' ? ['dc'] : ['slack'];
       items.push({
         id: `at-ch-${spec.id}`,
         trigger: '@',
@@ -1601,10 +1513,10 @@ export function PersonalAgentPanel({
         badge: 'Channel app',
         platform: spec.id,
         statusDot: connected ? 'connected' : undefined,
-        aliases: [spec.id, spec.name.toLowerCase(), ...zhAlias],
+        aliases: [spec.id, spec.name.toLowerCase(), ...extraAliases],
         onSelect: () => {
           setAttachedTarget({ kind: 'channel', id: spec.id, label: spec.name, platform: spec.id });
-          insertComposerSnippet(`@${spec.name} `);
+          paletteActionsRef.current.insertComposerSnippet(`@${spec.name} `);
         },
       });
     }
@@ -1619,10 +1531,10 @@ export function PersonalAgentPanel({
         description: sched.description || t('Run or reference this scheduled follow-up'),
         badge: 'Context ref',
         icon: 'time-line',
-        aliases: [sched.title.toLowerCase(), sched.cadence, 'schedule', '定时', '跟进'],
+        aliases: [sched.title.toLowerCase(), sched.cadence, 'schedule'],
         onSelect: () => {
           setAttachedTarget({ kind: 'schedule', id: sched.id, label: sched.title });
-          insertComposerSnippet(`@${sched.title} `);
+          paletteActionsRef.current.insertComposerSnippet(`@${sched.title} `);
         },
       });
     }
@@ -1637,10 +1549,10 @@ export function PersonalAgentPanel({
         description: mem.content || t('Reference this saved memory in your prompt'),
         badge: 'Context ref',
         icon: 'brain-line',
-        aliases: [mem.key.toLowerCase(), mem.content.toLowerCase(), 'memory', '记忆'],
+        aliases: [mem.key.toLowerCase(), mem.content.toLowerCase(), 'memory'],
         onSelect: () => {
           setAttachedTarget({ kind: 'memory', id: mem.id, label: `${mem.key}: ${mem.content.slice(0, 28)}` });
-          insertComposerSnippet(`@${mem.key} `);
+          paletteActionsRef.current.insertComposerSnippet(`@${mem.key} `);
         },
       });
     }
@@ -1655,10 +1567,10 @@ export function PersonalAgentPanel({
         description: t('Start a playable game task with Game Studio'),
         badge: 'Prompt kit',
         icon: 'file-code-line',
-        aliases: ['game', 'arcade', '游戏'],
+        aliases: ['game', 'arcade'],
         onSelect: () => {
           setAttachedTarget({ kind: 'studio', id: 'game', label: 'Game Studio' });
-          insertComposerSnippet('@Game Studio ');
+          paletteActionsRef.current.insertComposerSnippet('@Game Studio ');
         },
       },
       {
@@ -1670,10 +1582,10 @@ export function PersonalAgentPanel({
         description: t('Start a promo or motion video task with Motion Studio'),
         badge: 'Prompt kit',
         icon: 'file-video-line',
-        aliases: ['video', 'motion', '视频'],
+        aliases: ['video', 'motion'],
         onSelect: () => {
           setAttachedTarget({ kind: 'studio', id: 'motion', label: 'Motion Studio' });
-          insertComposerSnippet('@Motion Studio ');
+          paletteActionsRef.current.insertComposerSnippet('@Motion Studio ');
         },
       },
       {
@@ -1685,16 +1597,16 @@ export function PersonalAgentPanel({
         description: t('Start a landing page or visual design task'),
         badge: 'Prompt kit',
         icon: 'file-image-line',
-        aliases: ['design', 'poster', 'website', '设计', '海报'],
+        aliases: ['design', 'poster', 'website'],
         onSelect: () => {
           setAttachedTarget({ kind: 'studio', id: 'design', label: 'Design Studio' });
-          insertComposerSnippet('@Design Studio ');
+          paletteActionsRef.current.insertComposerSnippet('@Design Studio ');
         },
       },
     );
 
     return items;
-  }, [state?.sessions, state?.schedules, state?.memories, connectedPlatforms, t, composerText, cursorPos, activeTrigger]);
+  }, [state?.sessions, state?.schedules, state?.memories, connectedPlatforms, t]);
 
   const paletteResult = useMemo(() => {
     if (!activeTrigger) return null;
@@ -1707,8 +1619,8 @@ export function PersonalAgentPanel({
   const briefs = state?.briefs ?? [];
   const pendingActivities = activities.filter(a => a.status === 'in_progress' || a.status === 'waiting');
   const activeScheduleCount = useMemo(
-    () => schedules.filter((s) => s.status === 'active').length,
-    [schedules],
+    () => (state?.schedules ?? []).filter((s) => s.status === 'active').length,
+    [state?.schedules],
   );
   const alertItems = useMemo(() => {
     const items: Array<{ id: string; title: string; summary: string; chatId?: string; isWaiting?: boolean }> = [];
@@ -1846,7 +1758,7 @@ export function PersonalAgentPanel({
           <div className="om-pa-topbar-actions">
             <Tooltip
               label={t('Connect messaging apps')}
-              description={t('Chat with {name} from Feishu, Discord, WeChat, QQ, Telegram, or Slack', { name: displayName })}
+              description={t('Chat with {name} from Feishu, Discord, or Slack', { name: displayName })}
               side="bottom"
             >
               <Button
@@ -1937,13 +1849,13 @@ export function PersonalAgentPanel({
               )}
             </span>
             <Tooltip
-              label={t('Refresh')}
+              label={t('Refresh now')}
               description={t('Sync latest tasks, memory, and channel status')}
               side="bottom"
             >
               <IconButton
                 icon={<RemixIcon name="refresh-line" size={15} />}
-                aria-label={t('Refresh')}
+                aria-label={t('Refresh now')}
                 onClick={() => void loadState(false)}
               />
             </Tooltip>
@@ -2252,7 +2164,7 @@ export function PersonalAgentPanel({
                   <div className="om-pa-channel-banner-actions">
                     <Tooltip
                       label={t('Set up channels')}
-                      description={t('Connect Feishu, Discord, WeChat, QQ, Telegram, or Slack bots')}
+                      description={t('Connect Feishu, Discord, or Slack bots')}
                       side="top"
                     >
                       <Button variant="plain" type="button" className="om-pa-banner-cta" onClick={handleManageChannels}>

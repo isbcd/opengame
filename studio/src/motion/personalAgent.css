@@ -260,7 +260,7 @@
   width: 6px;
   height: 6px;
   border-radius: var(--motion-radius-full);
-  background: var(--motion-channel-feishu);
+  background: var(--motion-accent);
   pointer-events: none;
 }
 
@@ -271,7 +271,7 @@
   width: 6px;
   height: 6px;
   border-radius: var(--motion-radius-full);
-  background: var(--motion-channel-feishu);
+  background: var(--motion-accent);
   pointer-events: none;
 }
 
@@ -1099,7 +1099,7 @@
   border: 0;
   border-radius: 18px;
   background:
-    radial-gradient(ellipse 35% 120% at 0% 50%, color-mix(in srgb, var(--motion-channel-wechat) 10%, transparent), transparent 72%),
+    radial-gradient(ellipse 35% 120% at 0% 50%, color-mix(in srgb, var(--motion-success) 10%, transparent), transparent 72%),
     var(--motion-inset);
   box-shadow: var(--motion-shadow-md);
   box-sizing: border-box;
@@ -1373,17 +1373,17 @@
 }
 
 .om-pa-palette-icon[data-category='views'] {
-  background: color-mix(in srgb, var(--motion-channel-feishu) 14%, var(--motion-inset));
-  color: var(--motion-channel-feishu);
+  background: color-mix(in srgb, var(--motion-accent) 14%, var(--motion-inset));
+  color: var(--motion-accent);
 }
 
 .om-pa-palette-icon[data-category='routines'] {
-  background: color-mix(in srgb, var(--motion-channel-amber) 14%, var(--motion-inset));
+  background: color-mix(in srgb, var(--motion-warning) 14%, var(--motion-inset));
   color: var(--motion-warning);
 }
 
 .om-pa-palette-icon[data-category='memory'] {
-  background: color-mix(in srgb, var(--motion-channel-wechat) 14%, var(--motion-inset));
+  background: color-mix(in srgb, var(--motion-success) 14%, var(--motion-inset));
   color: var(--motion-success);
 }
 
@@ -1418,7 +1418,7 @@
   font-family: var(--motion-font-mono);
   font-size: 12.5px;
   font-weight: var(--motion-weight-semibold);
-  color: var(--motion-channel-feishu);
+  color: var(--motion-accent);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -1445,18 +1445,18 @@
 }
 
 .om-pa-palette-badge[data-badge='UI surface'] {
-  background: color-mix(in srgb, var(--motion-channel-feishu) 12%, transparent);
-  color: var(--motion-channel-feishu);
+  background: color-mix(in srgb, var(--motion-accent) 12%, transparent);
+  color: var(--motion-accent);
 }
 
 .om-pa-palette-badge[data-badge='Instant run'] {
-  background: color-mix(in srgb, var(--motion-channel-wechat) 14%, transparent);
+  background: color-mix(in srgb, var(--motion-success) 14%, transparent);
   color: var(--motion-success);
 }
 
 .om-pa-palette-badge[data-badge='Channel app'] {
-  background: color-mix(in srgb, var(--motion-channel-discord) 14%, transparent);
-  color: var(--motion-channel-discord);
+  background: color-mix(in srgb, var(--motion-creative-agent) 14%, transparent);
+  color: var(--motion-creative-agent);
 }
 
 .om-pa-slash-desc {
@@ -1494,7 +1494,7 @@
   height: 24px;
   padding: 0 4px 0 8px;
   border-radius: var(--motion-radius-pill);
-  background: color-mix(in srgb, var(--motion-channel-feishu) 13%, var(--motion-panel));
+  background: color-mix(in srgb, var(--motion-accent) 13%, var(--motion-panel));
   color: var(--motion-text);
   font-size: 11.5px;
   font-weight: var(--motion-weight-medium);
@@ -1706,8 +1706,8 @@
   height: 16px;
   padding: 0 4px;
   border-radius: var(--motion-radius-full);
-  background: color-mix(in srgb, var(--motion-channel-feishu) 18%, transparent);
-  color: var(--motion-channel-feishu);
+  background: color-mix(in srgb, var(--motion-accent) 18%, transparent);
+  color: var(--motion-accent);
   font-size: 10px;
   font-weight: var(--motion-weight-semibold);
 }
@@ -2133,11 +2133,11 @@
 }
 
 .om-pa-activity-row[data-focused='true'] {
-  background: color-mix(in srgb, var(--motion-channel-feishu) 8%, var(--motion-inset));
+  background: color-mix(in srgb, var(--motion-accent) 8%, var(--motion-inset));
 }
 
 .om-pa-activity-row[data-clickable='true'][data-focused='true']:hover {
-  background: color-mix(in srgb, var(--motion-channel-feishu) 12%, var(--motion-inset));
+  background: color-mix(in srgb, var(--motion-accent) 12%, var(--motion-inset));
 }
 
 .om-pa-activity-top {
@@ -2206,8 +2206,8 @@
 .om-pa-activity-current-tag {
   padding: 1px 6px;
   border-radius: var(--motion-radius-pill);
-  background: color-mix(in srgb, var(--motion-channel-feishu) 14%, transparent);
-  color: var(--motion-channel-feishu);
+  background: color-mix(in srgb, var(--motion-accent) 14%, transparent);
+  color: var(--motion-accent);
   font-size: 10px;
   font-weight: var(--motion-weight-medium);
   white-space: nowrap;
@@ -2243,35 +2243,35 @@
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--motion-channel-feishu) 13%, var(--motion-inset));
-  color: var(--motion-channel-feishu);
+  background: color-mix(in srgb, var(--motion-accent) 13%, var(--motion-inset));
+  color: var(--motion-accent);
   flex-shrink: 0;
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .om-pa-activity-row[data-clickable='true']:hover .om-pa-activity-icon,
 .om-pa-activity-row[data-focused='true'] .om-pa-activity-icon {
-  background: color-mix(in srgb, var(--motion-channel-feishu) 16%, var(--motion-panel));
+  background: color-mix(in srgb, var(--motion-accent) 16%, var(--motion-panel));
 }
 
 .om-pa-activity-icon[data-kind='session'] {
-  background: color-mix(in srgb, var(--motion-channel-telegram) 13%, var(--motion-inset));
-  color: var(--motion-channel-telegram);
+  background: color-mix(in srgb, var(--motion-creative-image) 13%, var(--motion-inset));
+  color: var(--motion-creative-image);
 }
 
 .om-pa-activity-icon[data-kind='memory'] {
-  background: color-mix(in srgb, var(--motion-channel-discord) 13%, var(--motion-inset));
-  color: var(--motion-channel-discord);
+  background: color-mix(in srgb, var(--motion-creative-agent) 13%, var(--motion-inset));
+  color: var(--motion-creative-agent);
 }
 
 .om-pa-activity-icon[data-kind='publish'] {
-  background: color-mix(in srgb, var(--motion-channel-wechat) 13%, var(--motion-inset));
-  color: var(--motion-channel-wechat);
+  background: color-mix(in srgb, var(--motion-success) 13%, var(--motion-inset));
+  color: var(--motion-success);
 }
 
 .om-pa-activity-icon[data-kind='schedule'] {
-  background: color-mix(in srgb, var(--motion-channel-amber) 13%, var(--motion-inset));
-  color: var(--motion-channel-amber);
+  background: color-mix(in srgb, var(--motion-warning) 13%, var(--motion-inset));
+  color: var(--motion-warning);
 }
 
 .om-pa-activity-copy {
@@ -2388,18 +2388,18 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--motion-channel-telegram);
+  color: var(--motion-creative-image);
 }
 
 .om-pa-activity-file-icon[data-tone='image'] { color: var(--motion-creative-image); }
-.om-pa-activity-file-icon[data-tone='design'] { color: var(--motion-channel-slack); }
+.om-pa-activity-file-icon[data-tone='design'] { color: var(--motion-creative-video); }
 .om-pa-activity-file-icon[data-tone='video'] { color: var(--motion-creative-video); }
 .om-pa-activity-file-icon[data-tone='audio'] { color: var(--motion-creative-audio); }
-.om-pa-activity-file-icon[data-tone='slides'] { color: var(--motion-channel-amber); }
-.om-pa-activity-file-icon[data-tone='game'] { color: var(--motion-channel-discord); }
-.om-pa-activity-file-icon[data-tone='code'] { color: var(--motion-channel-feishu); }
+.om-pa-activity-file-icon[data-tone='slides'] { color: var(--motion-warning); }
+.om-pa-activity-file-icon[data-tone='game'] { color: var(--motion-creative-agent); }
+.om-pa-activity-file-icon[data-tone='code'] { color: var(--motion-accent); }
 .om-pa-activity-file-icon[data-tone='doc'] { color: var(--motion-creative-agent); }
-.om-pa-activity-file-icon[data-tone='link'] { color: var(--motion-channel-telegram); }
+.om-pa-activity-file-icon[data-tone='link'] { color: var(--motion-creative-image); }
 
 .om-pa-activity-file-label {
   max-width: 160px;
@@ -2528,7 +2528,7 @@
 }
 
 .om-pa-session-row[data-focused='true'] {
-  background: color-mix(in srgb, var(--motion-channel-feishu) 10%, var(--motion-inset));
+  background: color-mix(in srgb, var(--motion-accent) 10%, var(--motion-inset));
 }
 
 .om-pa-session-top {
@@ -2619,12 +2619,12 @@
 .om-pa-budget-fill {
   height: 100%;
   border-radius: var(--motion-radius-pill);
-  background: var(--motion-channel-feishu);
+  background: var(--motion-accent);
   transition: width var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .om-pa-budget-fill[data-scope='working_memory'] {
-  background: var(--motion-channel-wechat);
+  background: var(--motion-success);
 }
 
 .om-pa-memory-item {
@@ -2659,15 +2659,15 @@
   font-weight: var(--motion-weight-medium);
   padding: 1px 6px;
   border-radius: var(--motion-radius-pill);
-  background: color-mix(in srgb, var(--motion-channel-feishu) 12%, transparent);
-  color: var(--motion-channel-feishu);
+  background: color-mix(in srgb, var(--motion-accent) 12%, transparent);
+  color: var(--motion-accent);
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .om-pa-memory-scope[data-scope='working_memory'] {
-  background: color-mix(in srgb, var(--motion-channel-wechat) 12%, transparent);
-  color: var(--motion-channel-wechat);
+  background: color-mix(in srgb, var(--motion-success) 12%, transparent);
+  color: var(--motion-success);
 }
 
 .om-pa-auto-badge {
@@ -3159,8 +3159,8 @@
   width: 26px;
   height: 26px;
   border-radius: var(--motion-radius-sm);
-  background: color-mix(in srgb, var(--motion-channel-telegram) 14%, var(--motion-panel));
-  color: var(--motion-channel-telegram);
+  background: color-mix(in srgb, var(--motion-creative-image) 14%, var(--motion-panel));
+  color: var(--motion-creative-image);
   flex-shrink: 0;
 }
 
@@ -3170,8 +3170,8 @@
 }
 
 .om-pa-output-icon[data-tone='design'] {
-  background: color-mix(in srgb, var(--motion-channel-slack) 13%, var(--motion-panel));
-  color: var(--motion-channel-slack);
+  background: color-mix(in srgb, var(--motion-creative-video) 13%, var(--motion-panel));
+  color: var(--motion-creative-video);
 }
 
 .om-pa-output-icon[data-tone='video'] {
@@ -3185,18 +3185,18 @@
 }
 
 .om-pa-output-icon[data-tone='slides'] {
-  background: color-mix(in srgb, var(--motion-channel-amber) 14%, var(--motion-panel));
-  color: var(--motion-channel-amber);
+  background: color-mix(in srgb, var(--motion-warning) 14%, var(--motion-panel));
+  color: var(--motion-warning);
 }
 
 .om-pa-output-icon[data-tone='game'] {
-  background: color-mix(in srgb, var(--motion-channel-discord) 14%, var(--motion-panel));
-  color: var(--motion-channel-discord);
+  background: color-mix(in srgb, var(--motion-creative-agent) 14%, var(--motion-panel));
+  color: var(--motion-creative-agent);
 }
 
 .om-pa-output-icon[data-tone='code'] {
-  background: color-mix(in srgb, var(--motion-channel-feishu) 14%, var(--motion-panel));
-  color: var(--motion-channel-feishu);
+  background: color-mix(in srgb, var(--motion-accent) 14%, var(--motion-panel));
+  color: var(--motion-accent);
 }
 
 .om-pa-output-icon[data-tone='doc'] {
@@ -3205,8 +3205,8 @@
 }
 
 .om-pa-output-icon[data-tone='link'] {
-  background: color-mix(in srgb, var(--motion-channel-telegram) 14%, var(--motion-panel));
-  color: var(--motion-channel-telegram);
+  background: color-mix(in srgb, var(--motion-creative-image) 14%, var(--motion-panel));
+  color: var(--motion-creative-image);
 }
 
 .om-pa-output-copy {
@@ -3439,7 +3439,7 @@
   gap: 5px;
   font-size: 11px;
   font-weight: var(--motion-weight-semibold);
-  color: var(--motion-channel-feishu);
+  color: var(--motion-accent);
 }
 
 .om-pa-brief-badge[data-kind='approval'] {
@@ -3524,7 +3524,7 @@
   gap: 4px;
   font-size: 12px;
   font-weight: var(--motion-weight-medium);
-  color: var(--motion-channel-feishu);
+  color: var(--motion-accent);
   white-space: nowrap;
 }
 
@@ -3671,8 +3671,8 @@
   width: 36px;
   height: 36px;
   border-radius: var(--motion-radius-lg);
-  background: color-mix(in srgb, var(--motion-channel-feishu) 12%, var(--motion-panel));
-  color: var(--motion-channel-feishu);
+  background: color-mix(in srgb, var(--motion-accent) 12%, var(--motion-panel));
+  color: var(--motion-accent);
   flex-shrink: 0;
 }
 
@@ -3844,7 +3844,7 @@
 }
 
 .om-pa-kpi-tile[data-tone='blue'] .om-pa-kpi-label {
-  color: var(--motion-channel-feishu);
+  color: var(--motion-accent);
 }
 
 .om-pa-kpi-tile[data-tone='green'] .om-pa-kpi-label {
@@ -4017,7 +4017,7 @@
 
 .om-pa-msg-body .om-sa-md-link,
 .om-pa-msg-body a {
-  color: var(--motion-channel-feishu);
+  color: var(--motion-accent);
   text-decoration: none;
   font-weight: var(--motion-weight-medium);
 }
@@ -4224,19 +4224,19 @@
   width: 32px;
   height: 32px;
   border-radius: var(--motion-radius-md);
-  background: color-mix(in srgb, var(--motion-channel-slack) 13%, var(--motion-inset));
-  color: var(--motion-channel-slack);
+  background: color-mix(in srgb, var(--motion-creative-video) 13%, var(--motion-inset));
+  color: var(--motion-creative-video);
   flex-shrink: 0;
 }
 
 .om-pa-art-project-icon[data-kind='design-project'] {
-  background: color-mix(in srgb, var(--motion-channel-slack) 13%, var(--motion-inset));
-  color: var(--motion-channel-slack);
+  background: color-mix(in srgb, var(--motion-creative-video) 13%, var(--motion-inset));
+  color: var(--motion-creative-video);
 }
 
 .om-pa-art-project-icon[data-kind='game-project'] {
-  background: color-mix(in srgb, var(--motion-channel-discord) 14%, var(--motion-inset));
-  color: var(--motion-channel-discord);
+  background: color-mix(in srgb, var(--motion-creative-agent) 14%, var(--motion-inset));
+  color: var(--motion-creative-agent);
 }
 
 .om-pa-art-project-icon[data-kind='motion-project'] {
@@ -4245,8 +4245,8 @@
 }
 
 .om-pa-art-project-icon[data-kind='deck'] {
-  background: color-mix(in srgb, var(--motion-channel-amber) 14%, var(--motion-inset));
-  color: var(--motion-channel-amber);
+  background: color-mix(in srgb, var(--motion-warning) 14%, var(--motion-inset));
+  color: var(--motion-warning);
 }
 
 .om-pa-art-project-icon[data-kind='file'] {
@@ -4559,4 +4559,31 @@
   overflow: hidden;
   width: 100%;
   word-break: break-word;
+}
+
+
+/* Cloud-only Phase 2 schedule notice & archive redaction note */
+.om-pa-cloud-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--motion-radius-lg);
+  background: color-mix(in srgb, var(--motion-warning) 10%, var(--motion-inset));
+  color: var(--motion-text);
+  font-size: var(--motion-text-xs);
+  line-height: 1.45;
+}
+
+.om-pa-cloud-notice > svg {
+  color: var(--motion-warning);
+  flex-shrink: 0;
+}
+
+.om-pa-archive-redact-note {
+  margin: 0;
+  font-size: var(--motion-text-xs);
+  line-height: 1.4;
+  color: var(--motion-muted);
 }
