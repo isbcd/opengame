@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { DelayedError, type Job } from 'bullmq';
+import type { Job } from 'bullmq';
 import { QUEUE_NAMES } from '../contracts/jobs.ts';
 import { runWithBullMqJobDuration } from '../observability/metrics.ts';
 import { execFile } from 'node:child_process';
@@ -86,11 +86,7 @@ export async function dedicatedRenderTmp(
   return mounts.length === 1 && /\/pods\/[\da-f-]+\/volumes\/kubernetes\.io~empty-dir\/tmp$/.test(mounts[0][3]);
 }
 
-// Translate the cooperative yield outside the tracing span but inside the duration timer.
+// Both deferrals leave tracing normally, then the worker signals DelayedError to BullMQ.
 export function measureRenderDelivery<T>(execute: () => Promise<T>) {
-  return runWithBullMqJobDuration(QUEUE_NAMES.renderExport, async () => {
-    const result = await execute();
-    if (result === RENDER_DELAYED) throw new DelayedError();
-    return result;
-  });
+  return runWithBullMqJobDuration(QUEUE_NAMES.renderExport, execute, { isYieldResult: result => result === RENDER_DELAYED });
 }

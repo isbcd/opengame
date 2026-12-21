@@ -1,13 +1,18 @@
 /**
- * Workspace media generation admission, running-slot concurrency, and queue-window policy (OPEND-7848).
+ * Workspace media generation admission, active worker-claim concurrency, and three-phase
+ * queue/retry/poll policy (OPEND-7848 & OPEND-7932).
  *
- * Splits the workspace admission cap (Queued Cap = 80) from active execution concurrency
- * (Running Cap = 12) so burst workloads queue cleanly while worker slots stay bounded per workspace.
+ * - Workspace queue cap (`DEFAULT_QUEUED_CAP_PER_WORKSPACE = 100`) bounds total active jobs per workspace.
+ * - Active worker-claim cap (`DEFAULT_RUNNING_CAP_PER_WORKSPACE = 12`) bounds simultaneous active worker
+ *   threads (`state = 'running' AND claim_token IS NOT NULL`, i.e. upload/submit/poll-tick/download) per
+ *   workspace while Phase 3 cooperative-polling jobs sleeping in BullMQ `delayed` (`claim_token IS NULL`)
+ *   hold 0 worker threads, preserving full Plus (20) / Pro & Max (30) / Ultra (100) upstream concurrency.
  */
 import { and, eq, isNotNull, ne, sql } from 'drizzle-orm';
 import { ProviderError } from '../../gateway/network.ts';
 import {
   BALANCE_GATE_ERROR_CODES,
+  BILLING_ATTENTION_ERROR_CODES,
   CONCURRENCY_GATE_ERROR_CODES,
   PLAN_GATE_ERROR_CODES,
 } from '../../shared/monetization-gate.ts';
@@ -17,16 +22,27 @@ import type { Database, DbExecutor } from '../db/client.ts';
 import { asUpdate } from '../db/helpers.ts';
 import type { AssetModality } from '../db/schema/blobs-assets.ts';
 import { jobs } from '../db/schema/jobs.ts';
-import {
-  GatewayError,
-  normalizeGatewayErrorCode,
-  type GatewayTaskPollResult,
-} from '../services/model-gateway.ts';
+import { GatewayError, normalizeGatewayErrorCode } from '../services/model-gateway.ts';
 
-export const DEFAULT_QUEUED_CAP_PER_WORKSPACE = 80;
+export class MediaJobCancelledError extends Error {
+  constructor() {
+    super('COMMAND_CANCELLED');
+    this.name = 'MediaJobCancelledError';
+  }
+}
+
+export function isMediaJobCancelledError(error: unknown): boolean {
+  return error instanceof MediaJobCancelledError;
+}
+
+export const DEFAULT_QUEUED_CAP_PER_WORKSPACE = 100;
 export const DEFAULT_RUNNING_CAP_PER_WORKSPACE = 12;
-export const DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS = 30 * 60_000;
-export const DEFAULT_NON_VIDEO_BUSY_QUEUE_WINDOW_MS = 5 * 60_000;
+export const DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS = 75 * 60_000;
+export const DEFAULT_NON_VIDEO_BUSY_QUEUE_WINDOW_MS = 30 * 60_000;
+export const DEFAULT_VIDEO_SERVER_BUSY_BUDGET_MS = 10 * 60_000;
+export const DEFAULT_NON_VIDEO_SERVER_BUSY_BUDGET_MS = 90_000;
+export const DEFAULT_CONCURRENCY_COOLDOWN_MS = 12_000;
+export const DEFAULT_CONCURRENCY_POLL_BASE_MS = 10_000;
 export const MAX_SINGLE_STEP_RETRY_AFTER_MS = 60_000;
 const BUSY_JITTER_RATIO = 0.2;
 
@@ -36,8 +52,18 @@ export const TRANSIENT_SERVER_BUSY_CODES = new Set<string>([
   'upstream_rate_limited',
   'server_busy',
   'upstream_capacity_unavailable',
+  'provider_concurrency_exceeded',
   'too_many_requests',
   'database_unavailable',
+]);
+
+const EXPIRED_CACHED_REFERENCE_CODES = new Set<string>([
+  'asset_not_found',
+  'asset_expired',
+  'reference_not_found',
+  'input_not_found',
+  'upload_expired',
+  'not_found',
 ]);
 
 export const CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS: Readonly<Record<AssetModality, number>> = {
@@ -94,11 +120,16 @@ export function defaultMaxBusyQueueWindowMs(
   if (modality === 'video') {
     return resolveBoundedInt(configured, DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS, 1000, 24 * 60 * 60_000);
   }
-  // The env setting may tighten every modality, while non-video work remains capped at 5m.
   return Math.min(
     resolveBoundedInt(configured, DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS, 1000, 24 * 60 * 60_000),
     DEFAULT_NON_VIDEO_BUSY_QUEUE_WINDOW_MS,
   );
+}
+
+export function defaultMaxServerBusyBudgetMs(modality: AssetModality): number {
+  return modality === 'video'
+    ? DEFAULT_VIDEO_SERVER_BUSY_BUDGET_MS
+    : DEFAULT_NON_VIDEO_SERVER_BUSY_BUDGET_MS;
 }
 
 export function defaultMaxBusyRequeues(modality: AssetModality): number {
@@ -109,7 +140,7 @@ export function defaultBusyBaseDelayMs(modality: AssetModality): number {
   return modality === 'video' ? 8_000 : 4_000;
 }
 
-export function defaultMaxSingleStepDelayMs(modality: AssetModality): number {
+function defaultMaxSingleStepDelayMs(modality: AssetModality): number {
   return modality === 'video' ? 60_000 : 30_000;
 }
 
@@ -139,7 +170,9 @@ function isHardNonQueueableErrorCode(code: string): boolean {
 
 export function classifyPreSubmitBusyError(error: unknown): CloudBusyClassification {
   if (!error || typeof error !== 'object') return { canRequeue: false };
-  if (error instanceof Error && error.name === 'TimeoutError') return { canRequeue: false };
+  if ((error instanceof Error && error.name === 'TimeoutError') || isMediaJobCancelledError(error)) {
+    return { canRequeue: false };
+  }
   const outcomeUnknown =
     error instanceof GatewayError
       ? error.outcomeUnknown
@@ -152,7 +185,7 @@ export function classifyPreSubmitBusyError(error: unknown): CloudBusyClassificat
       : error instanceof ProviderError
         ? error.status
         : typeof (error as { status?: unknown }).status === 'number'
-          ? ((error as { status: number }).status)
+          ? (error as { status: number }).status
           : undefined;
   if (status === 408 || status === 504) return { canRequeue: false };
 
@@ -201,9 +234,13 @@ export function classifyPreSubmitBusyError(error: unknown): CloudBusyClassificat
   };
 }
 
-export function classifyRemoteTerminalBusyError(
-  pollError: NonNullable<GatewayTaskPollResult['error']>,
-): CloudBusyClassification {
+export function classifyRemoteTerminalBusyError(pollError: {
+  readonly code: string;
+  readonly retryable?: boolean;
+  readonly outcomeUnknown?: boolean;
+  readonly upstreamCode?: string;
+  readonly retryAfterMs?: number;
+}): CloudBusyClassification {
   if (pollError.outcomeUnknown) return { canRequeue: false };
   const code = pollError.code ? normalizeGatewayErrorCode(pollError.code) : '';
   const upstream = pollError.upstreamCode ? normalizeGatewayErrorCode(pollError.upstreamCode) : '';
@@ -220,9 +257,15 @@ export function classifyRemoteTerminalBusyError(
   const isConcurrency =
     (code !== '' && CONCURRENCY_GATE_ERROR_CODES.has(code))
     || (upstream !== '' && CONCURRENCY_GATE_ERROR_CODES.has(upstream));
+  const isProviderConcurrency =
+    (code === 'provider_concurrency_exceeded' || upstream === 'provider_concurrency_exceeded')
+    && pollError.retryable !== false;
   const isRetryableServerBusy =
-    pollError.retryable === true
-    && (TRANSIENT_SERVER_BUSY_CODES.has(code) || TRANSIENT_SERVER_BUSY_CODES.has(upstream));
+    isProviderConcurrency
+    || (
+      pollError.retryable === true
+      && (TRANSIENT_SERVER_BUSY_CODES.has(code) || TRANSIENT_SERVER_BUSY_CODES.has(upstream))
+    );
   if (!isConcurrency && !isRetryableServerBusy) {
     return { canRequeue: false };
   }
@@ -232,6 +275,91 @@ export function classifyRemoteTerminalBusyError(
     queueReason: isConcurrency ? 'concurrency_limit' : 'server_busy',
     ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
   };
+}
+
+export function classifyBalanceCircuitTrigger(error: unknown): {
+  errorCode: string;
+  errorMessage: string;
+  accountWide: boolean;
+} | null {
+  if (!error || typeof error !== 'object') return null;
+  const rawCode =
+    error instanceof GatewayError
+      ? error.code
+      : typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code
+        : '';
+  const rawUpstream =
+    error instanceof GatewayError
+      ? (error.upstreamCode ?? '')
+      : error instanceof ProviderError
+        ? (error.upstreamCode ?? '')
+        : '';
+  const normalizedCode = rawCode ? normalizeGatewayErrorCode(rawCode) : '';
+  const normalizedUpstream = rawUpstream ? normalizeGatewayErrorCode(rawUpstream) : '';
+  const matched =
+    (BALANCE_GATE_ERROR_CODES.has(rawCode.toLowerCase()) && rawCode.toLowerCase())
+    || (BALANCE_GATE_ERROR_CODES.has(rawUpstream.toLowerCase()) && rawUpstream.toLowerCase())
+    || (BALANCE_GATE_ERROR_CODES.has(normalizedCode) && normalizedCode)
+    || (BALANCE_GATE_ERROR_CODES.has(normalizedUpstream) && normalizedUpstream)
+    || '';
+  if (!matched || matched.startsWith('signup_grant_')) return null;
+  const accountWide =
+    BILLING_ATTENTION_ERROR_CODES.has(rawCode.toLowerCase())
+    || BILLING_ATTENTION_ERROR_CODES.has(rawUpstream.toLowerCase())
+    || normalizedCode === 'billing_past_due'
+    || normalizedUpstream === 'billing_past_due'
+    || rawCode.toLowerCase() === 'quota_exceeded'
+    || rawUpstream.toLowerCase() === 'quota_exceeded';
+  return {
+    errorCode: normalizedCode || matched,
+    errorMessage: error instanceof Error && error.message ? error.message : 'Insufficient balance',
+    accountWide,
+  };
+}
+
+export function isExpiredCachedReferenceSubmitError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const status =
+    error instanceof GatewayError
+      ? error.status
+      : error instanceof ProviderError
+        ? error.status
+        : typeof (error as { status?: unknown }).status === 'number'
+          ? (error as { status: number }).status
+          : undefined;
+  if (status === 404 || status === 410) return true;
+  const rawCode =
+    error instanceof GatewayError
+      ? error.code.toLowerCase()
+      : typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code.toLowerCase()
+        : '';
+  const rawUpstream =
+    error instanceof GatewayError
+      ? (error.upstreamCode ?? '').toLowerCase()
+      : error instanceof ProviderError
+        ? (error.upstreamCode ?? '').toLowerCase()
+        : '';
+  return EXPIRED_CACHED_REFERENCE_CODES.has(rawCode) || EXPIRED_CACHED_REFERENCE_CODES.has(rawUpstream);
+}
+
+export function computeConcurrencyRequeueDelayMs(params: {
+  retryAfterMs?: number;
+  baseDelayMs?: number;
+  jitterUnit?: () => number;
+}): number {
+  const unitRaw = params.jitterUnit ? params.jitterUnit() : Math.random();
+  const unit = Number.isFinite(unitRaw) ? Math.min(1, Math.max(0, unitRaw)) : 0.5;
+  if (params.retryAfterMs !== undefined && params.retryAfterMs > 0) {
+    const capped = Math.min(params.retryAfterMs, MAX_SINGLE_STEP_RETRY_AFTER_MS);
+    return Math.max(10, Math.round(capped * (1 + unit * BUSY_JITTER_RATIO)));
+  }
+  const base = Math.min(
+    DEFAULT_CONCURRENCY_POLL_BASE_MS,
+    Math.max(10, params.baseDelayMs ?? DEFAULT_CONCURRENCY_POLL_BASE_MS),
+  );
+  return Math.max(10, Math.round(base * (1 + (unit * 2 - 1) * BUSY_JITTER_RATIO)));
 }
 
 export function computeBusyRequeueDelayMs(params: {
@@ -256,7 +384,9 @@ export function computeBusyRequeueDelayMs(params: {
 }
 
 /**
- * Counts currently `running` `media_generate` jobs in the workspace excluding the caller's job ID.
+ * Counts actively claimed `running` `media_generate` jobs (`claim_token IS NOT NULL`) in the
+ * workspace excluding the caller's job ID. Cooperative Phase 3 jobs sleeping in BullMQ `delayed`
+ * (`claim_token IS NULL`) hold zero worker execution slots and are excluded.
  */
 export async function countWorkspaceRunningMediaJobs(
   db: DbExecutor,
@@ -271,6 +401,7 @@ export async function countWorkspaceRunningMediaJobs(
         eq(jobs.workspaceId, workspaceId),
         eq(jobs.kind, 'media_generate'),
         eq(jobs.state, 'running'),
+        isNotNull(jobs.claimToken),
         ne(jobs.id, excludeJobId),
       ),
     );
@@ -280,8 +411,8 @@ export async function countWorkspaceRunningMediaJobs(
     return Math.max(0, first.count);
   }
   return rows.filter((entry) => {
-    const id = (entry as { id?: unknown } | undefined)?.id;
-    return typeof id === 'string' && id !== excludeJobId;
+    const rec = entry as { id?: unknown; state?: unknown; claimToken?: unknown } | undefined;
+    return typeof rec?.id === 'string' && rec.id !== excludeJobId && rec.state === 'running' && rec.claimToken != null;
   }).length;
 }
 
@@ -291,9 +422,8 @@ export type MediaClaimResult =
   | { kind: 'cap_exceeded'; job: typeof jobs.$inferSelect };
 
 /**
- * Atomically reserves a per-workspace running slot together with claiming the job.
- * Serializes claims per workspace with `pg_advisory_xact_lock` plus an atomic running-count predicate so
- * burst jobs never flip to `running` only to mutually yield under `Running Cap`.
+ * Atomically reserves a per-workspace active worker-execution slot (`claim_token IS NOT NULL`)
+ * together with claiming a `queued` job.
  */
 export async function claimMediaJobWithRunningCap(params: {
   db: Database;
@@ -328,8 +458,8 @@ export async function claimMediaJobWithRunningCap(params: {
           sql`SELECT pg_advisory_xact_lock(hashtextextended(${params.workspaceId}, 7848))`,
         );
       }
-      const runningCount = await countWorkspaceRunningMediaJobs(tx, params.workspaceId, params.jobId);
-      if (runningCount >= params.runningCap) {
+      const activeClaimCount = await countWorkspaceRunningMediaJobs(tx, params.workspaceId, params.jobId);
+      if (activeClaimCount >= params.runningCap) {
         const queuedRows = await tx
           .select()
           .from(jobs)
@@ -366,7 +496,7 @@ export async function claimMediaJobWithRunningCap(params: {
           eq(jobs.state, 'queued'),
           retrySave ? and(eq(jobs.savePending, true), isNotNull(jobs.remoteId)) : undefined,
           enforceRunningCap
-            ? sql`(${jobs.remoteId} IS NOT NULL OR (SELECT count(*) FROM ${jobs} AS og_running WHERE og_running.workspace_id = ${params.workspaceId} AND og_running.kind = 'media_generate' AND og_running.state = 'running' AND og_running.id <> ${params.jobId}) < ${params.runningCap})`
+            ? sql`(${jobs.remoteId} IS NOT NULL OR (SELECT count(*) FROM ${jobs} AS og_running WHERE og_running.workspace_id = ${params.workspaceId} AND og_running.kind = 'media_generate' AND og_running.state = 'running' AND og_running.claim_token IS NOT NULL AND og_running.id <> ${params.jobId}) < ${params.runningCap})`
             : undefined,
         ),
       )
@@ -375,7 +505,7 @@ export async function claimMediaJobWithRunningCap(params: {
     if (claimedRows.length === 0) {
       return enforceRunningCap ? findQueuedFallback(tx) : { kind: 'skipped' };
     }
-    return { kind: 'claimed', job: claimedRows[0] };
+    return { kind: 'claimed', job: claimedRows[0]! };
   };
 
   if (typeof (params.db as { transaction?: unknown }).transaction === 'function') {

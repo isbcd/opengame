@@ -3,7 +3,6 @@ import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { DelayedError } from 'bullmq';
 import { bullMqJobDurationSeconds } from '../../src/observability/metrics.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { sweepStaleRenderTempDirs } from '../../src/workers/render-export.ts';
@@ -37,7 +36,7 @@ describe('Render worker scratch isolation', () => {
 
   it('excludes low-space and catalog yields from duration while counting success and failure once', async () => {
     let delayed = false;
-    await assert.rejects(measureRenderDelivery(() => runWithRenderScratch({
+    assert.equal(await measureRenderDelivery(() => runWithRenderScratch({
       name: 'export_render',
       async moveToDelayed(time, token) {
         assert.ok(time > Date.now());
@@ -45,9 +44,9 @@ describe('Render worker scratch isolation', () => {
         delayed = true;
       },
     }, 'lease', 1, SILENT_LOGGER, async () => assert.fail('unexpected claim'), true,
-    async () => ({ available: 0, used: 123, free: 999, low: true }))), DelayedError);
+    async () => ({ available: 0, used: 123, free: 999, low: true }))), RENDER_DELAYED);
     assert.equal(delayed, true);
-    await assert.rejects(measureRenderDelivery(async () => RENDER_DELAYED), DelayedError);
+    assert.equal(await measureRenderDelivery(async () => RENDER_DELAYED), RENDER_DELAYED);
     const samples = async () => (await bullMqJobDurationSeconds.get()).values
       .filter(v => v.labels.queue === 'render-export' && v.metricName?.endsWith('_count'))
       .map(v => [v.labels.outcome, v.value]);
