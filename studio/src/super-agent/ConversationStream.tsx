@@ -3310,7 +3310,7 @@ export function ConversationStream({
               {!isGameHeader && <RemixIcon name="edit-line" size={12} />}
             </Button>
           ) : effectivePendingSubmission ? (
-            <span className="om-sa-stream-title om-sa-stream-title--pending">
+            <span className="om-sa-stream-title" data-pending="true">
               {headerIntentIcon}
               <span>{effectivePendingSubmission.title || effectivePendingSubmission.text.slice(0, 60) || t('New conversation')}</span>
             </span>

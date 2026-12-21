@@ -270,7 +270,7 @@ it('never flashes CreationHome during a cross-page Marketing Studio auto-send ha
   expect(harness.container.querySelector('.om-sa-prompt-starters')).toBeNull();
   expect(harness.container.textContent).not.toContain('What will you create today?');
   expect(harness.container.textContent).toContain('Create a full-channel marketing kit for White Musk');
-  expect(harness.container.querySelector('.om-sa-stream-title--pending')?.textContent).toContain('White Musk campaign');
+  expect(harness.container.querySelector('.om-sa-stream-title[data-pending="true"]')?.textContent).toContain('White Musk campaign');
   // Composer must not be polluted with the workflow chip while auto-sending.
   expect(harness.container.querySelector('.om-sa-composer-attachments')).toBeNull();
 

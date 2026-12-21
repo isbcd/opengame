@@ -817,10 +817,6 @@ button.om-sa-stream-title:hover:not(:disabled) {
   background: var(--motion-hover);
 }
 
-.om-sa-stream-title--pending {
-  cursor: default;
-}
-
 .om-sa-stream-title > span:not(.om-sa-stream-title-icon) {
   overflow: hidden;
   text-overflow: ellipsis;
