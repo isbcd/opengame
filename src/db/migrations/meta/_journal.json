@@ -225,6 +225,13 @@
       "when": 1798272000000,
       "tag": "0031_studio_products",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798358400000,
+      "tag": "0032_reconcile_workspace_library_shards",
+      "breakpoints": true
     }
   ]
 }

@@ -1257,8 +1257,7 @@ it('opens Gemini 4 Community from its home model card and preserves the legacy /
   expect(page().explore).toBe(true);
 
   // Direct visits to the legacy /model-hub/gemini-4 URL still render the full HubVideoWall.
-  history.pushState(null, '', '/model-hub/gemini-4');
-  await act(async () => { window.dispatchEvent(new PopStateEvent('popstate')); });
+  await visitPath('/model-hub/gemini-4');
   expect(page()).toMatchObject({ explore: false, modelHub: 'gemini-4' });
   await waitForMount(() => container.querySelector('.om-model-hub-hero h1'), 'Gemini 4 hub');
   expect(container.querySelector('.om-model-hub-hero h1')?.textContent).toBe('Gemini 4 Neon');
@@ -1673,7 +1672,7 @@ const clickFromSidebar = async (label: string) => {
   await click(label);
 };
 
-const visitOpenAds = () => act(async () => { history.pushState(null, '', '/studios/ads'); window.dispatchEvent(new PopStateEvent('popstate')); });
+const visitPath = (path: string) => act(async () => { history.pushState(null, '', path); window.dispatchEvent(new PopStateEvent('popstate')); });
 
 it('lists primary destinations in the browse top bar and switches to the Super Agent studio sidebar in studios', async () => {
   history.replaceState(null, '', '/explore');
@@ -3213,7 +3212,7 @@ it('keeps separate drafts across workspace destinations and direct visits to Ope
     .find(card => card.textContent?.trim() === 'Slide deck')!.click());
   const design = await fill(0);
   expect(new Set([home, game, motion, design]).size).toBe(4);
-  await visitOpenAds();
+  await visitPath('/studios/ads');
   const brief = () => container.querySelector<HTMLTextAreaElement>('.om-fr-hero-command-bar textarea')!;
   await waitForMount(brief, 'OpenAds brief');
   expect(brief().value).toBe('');
@@ -3228,7 +3227,7 @@ it('keeps separate drafts across workspace destinations and direct visits to Ope
   expect(editor().textContent).toBe(home);
   await click('Game Studio');
   expect(editor().textContent).toBe(game);
-  await visitOpenAds();
+  await visitPath('/studios/ads');
   expect(brief().value).toBe('Campaign for winter');
   await click('Motion Studio');
   expect(editor().textContent).toBe(motion);
