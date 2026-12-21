@@ -1,0 +1,94 @@
+import type { jobs } from '../db/schema/jobs.ts';
+
+export const serializeJob = (row: typeof jobs.$inferSelect): Record<string, unknown> => {
+  const input = (row.inputPayload ?? {}) as Record<string, unknown>;
+  const result = (row.resultJson ?? {}) as Record<string, unknown>;
+  const modality =
+    input.modality === 'image' || input.modality === 'video' || input.modality === 'audio'
+      ? input.modality
+      : 'image';
+  const mode =
+    typeof input.mode === 'string' && input.mode
+      ? input.mode
+      : modality === 'video'
+        ? 'text-to-video'
+        : modality === 'audio'
+          ? 'text-to-audio'
+          : 'text-to-image';
+  const modelId = typeof input.modelId === 'string' ? input.modelId : 'unknown';
+  const fullModelId = modelId.startsWith('opendesign:') ? modelId : `opendesign:${modelId}`;
+  const resultLibraryAssets = Array.isArray(result.libraryAssets)
+    ? result.libraryAssets.flatMap((entry) => {
+        if (!entry || typeof entry !== 'object') return [];
+        const item = entry as Record<string, unknown>;
+        return typeof item.assetId === 'string' && typeof item.versionId === 'string'
+          ? [{ assetId: item.assetId, versionId: item.versionId }]
+          : [];
+      })
+    : [];
+  const libraryAssets =
+    resultLibraryAssets.length > 0
+      ? resultLibraryAssets
+      : typeof result.assetId === 'string' && typeof result.versionId === 'string'
+        ? [{ assetId: result.assetId, versionId: result.versionId }]
+        : [];
+  return {
+    id: row.id,
+    jobId: row.id,
+    workspaceId: row.workspaceId,
+    projectId: row.projectId ?? null,
+    kind: row.kind,
+    state: row.state,
+    stage: row.stage ?? row.state,
+    phase: row.stage ?? row.state,
+    ...(row.state === 'queued'
+    && row.stage === 'queued_busy'
+    && (input.__busyQueueReason === 'concurrency_limit' || input.__busyQueueReason === 'server_busy')
+      ? { queueReason: input.__busyQueueReason }
+      : {}),
+    ...(row.state === 'queued'
+    && row.stage === 'queued_busy'
+    && typeof input.__busyNextAttemptAt === 'number'
+    && Number.isFinite(input.__busyNextAttemptAt)
+      ? { nextAttemptAt: input.__busyNextAttemptAt }
+      : {}),
+    progress: Number(row.progress ?? 0),
+    provider: 'opendesign',
+    modality,
+    mode,
+    modelId,
+    model: {
+      id: fullModelId,
+      provider: 'opendesign',
+      modelId,
+      label: modelId,
+      modality,
+      source: 'live',
+      mode,
+    },
+    prompt: typeof input.prompt === 'string' ? input.prompt : '',
+    parameters:
+      input.parameters && typeof input.parameters === 'object' && !Array.isArray(input.parameters)
+        ? (input.parameters as Record<string, unknown>)
+        : {},
+    requestHash: row.requestHash ?? '',
+    idempotencyKey: row.idempotencyKey ?? row.requestId ?? undefined,
+    saveToLibrary: true,
+    assets: [],
+    libraryAssets,
+    remoteId: row.remoteId ?? null,
+    remoteTerminal: Boolean(row.remoteTerminal),
+    savePending: row.savePending,
+    ...(row.failureStage ? { failureStage: row.failureStage } : {}),
+    requestId: row.requestId ?? null,
+    ...(row.resultJson ? { result } : {}),
+    ...(typeof result.assetId === 'string' ? { assetId: result.assetId } : {}),
+    ...(typeof result.versionId === 'string' ? { versionId: result.versionId } : {}),
+    ...(row.errorCode ? { errorCode: row.errorCode } : {}),
+    ...(row.errorMessage ? { error: row.errorMessage } : {}),
+    createdAt: row.createdAt.getTime(),
+    updatedAt: row.updatedAt.getTime(),
+    ...(row.startedAt ? { startedAt: row.startedAt.getTime() } : {}),
+    ...(row.terminalAt ? { terminalAt: row.terminalAt.toISOString() } : {}),
+  };
+};
