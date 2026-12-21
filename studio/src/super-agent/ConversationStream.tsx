@@ -239,7 +239,13 @@ export function resolveCreationModeEntry(
 ): { modeId: SuperAgentCreationModeId | null; optionsPatch?: Partial<ModeComposerOptions> } {
   if (mode === 'design') {
     if (designModule && isDesignScenario(designModule)) {
-      return { modeId: 'design', optionsPatch: designScenarioOptionsPatch(designModule) };
+      return {
+        modeId: 'design',
+        optionsPatch: {
+          ...designScenarioOptionsPatch(designModule),
+          ...(designModule !== 'prototype' ? { designSceneExplicit: true } : {}),
+        },
+      };
     }
     return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };
   }
@@ -247,13 +253,13 @@ export function resolveCreationModeEntry(
     return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('prototype') };
   }
   if (mode === 'deck') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('deck') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('deck'), designSceneExplicit: true } };
   }
   if (mode === 'document') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('document') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('document'), designSceneExplicit: true } };
   }
   if ((mode as string) === 'poster') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('poster') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('poster'), designSceneExplicit: true } };
   }
   if (mode === 'image') {
     return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };

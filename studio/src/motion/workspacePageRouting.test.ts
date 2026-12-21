@@ -646,3 +646,13 @@ it.each(['/cinema/text-to-video', '/create/text-to-video'])('opens Seedance 2.6 
     studio: { scene: { id: 'text-to-video' } },
   });
 });
+
+it.each([
+  ['/design/slides', 'deck'],
+  ['/design/ppt', 'deck'],
+  ['/design/doc', 'document'],
+])('normalizes Design Studio scenario alias %s to %s without falling back to text-to-image (OPEND-8287)', (pathname, expectedScene) => {
+  const parsed = readWorkspacePage('', '', pathname);
+  expect(parsed.designScene).toBe(expectedScene);
+  expect(parsed.studio).toBeNull();
+});
