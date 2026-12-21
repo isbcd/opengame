@@ -2207,6 +2207,14 @@ describe('OpenDesign Tracking v2 — HTTP Endpoints (/feedback, /internal/tracki
       oneTapInternalToken: 'onetap-secret',
       fetcher: async (input, init) => {
         const url = String(input);
+        if (url.endsWith('/one-tap/challenge')) {
+          return Response.json({
+            challengeId: 'ch_1',
+            nonce: 'nonce_1',
+            clientId: 'gid-1',
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          });
+        }
         if (url.endsWith('/api/internal/auth/one-tap/exchange')) {
           const hdrs: Record<string, string> = {};
           new Headers(init?.headers).forEach((v, k) => {
@@ -2266,7 +2274,17 @@ describe('OpenDesign Tracking v2 — HTTP Endpoints (/feedback, /internal/tracki
     assert.ok(redirectLocation.searchParams.get('entry_id'), 'hook_id must always be paired with entry_id for AMR');
     assert.equal(redirectLocation.searchParams.get('trace_id'), 'trace_login_99');
 
-    const challengeCookie = `${oneTapChallengeCookieName('ch_1')}=challenge_binding_1`;
+    const challengeRes = await authApp.request('/auth/one-tap/challenge', {
+      method: 'POST',
+      headers: { Origin: authConfig.APP_PUBLIC_ORIGIN },
+    });
+    assert.equal(challengeRes.status, 200);
+    const { challengeId } = (await challengeRes.json()) as { challengeId: string };
+    const challengeCookie = challengeRes.headers
+      .getSetCookie()
+      .find((cookie) => cookie.startsWith(`${oneTapChallengeCookieName(challengeId)}=`))
+      ?.split(';')[0];
+    assert.ok(challengeCookie, 'One Tap challenge must issue a browser binding cookie');
     const oneTapRes = await authApp.request('/auth/one-tap', {
       method: 'POST',
       headers: {
@@ -2275,7 +2293,7 @@ describe('OpenDesign Tracking v2 — HTTP Endpoints (/feedback, /internal/tracki
         Cookie: challengeCookie,
       },
       body: JSON.stringify({
-        challengeId: 'ch_1',
+        challengeId,
         idToken: 'id_tok_1',
         firstTouch: { utm_source: 'x', referrer_kind: 'x' },
         lastTouch: { ref_share_id: 'share_99' },
