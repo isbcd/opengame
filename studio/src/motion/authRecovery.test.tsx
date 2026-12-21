@@ -19,9 +19,17 @@ import {
 } from './authRecovery';
 import {
   armGuestStudioAutoSubmit,
+  clearAuthReturnExpectation,
   clearGuestStudioAutoSubmit,
+  clearPersistedStudioDraft,
   hasPendingGuestStudioAutoSubmit,
+  readAuthReturnExpectation,
+  recordAuthReturnExpectation,
 } from './authRecoveryStore';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { safeSessionStorage } from '../utils/safeStorage';
+import { normalizeRoutePathForTelemetry } from './authReturnMonitoring';
+import * as tracertClient from './tracertClient';
 import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
 import { assetRequest } from './assetClient';
 import { AssetBrowserContent, useAssetBrowser } from './AssetBrowser';
@@ -341,5 +349,77 @@ describe('authRecovery (A01 / A03)', () => {
       prompt: 'drone shot over neon city',
       capabilityOptions: { camera: 'fpv' },
     });
+  });
+
+  it('verifies matched, redirect_drift, draft_lost, and cancelled auth returns with Lens + allowlisted stability signals (OPEND-8239)', async () => {
+    setCachedCloudDisklessMode(true);
+    const captureSpy = vi.spyOn(tracertClient, 'captureTracertEvent').mockImplementation(() => {});
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    const stabilityCalls = () => fetchSpy.mock.calls.filter(([url]) => url === '/cloud-api/tracking/stability-signal');
+    const remountSignedIn = async () => {
+      act(() => root.unmount());
+      root = createRoot(host);
+      await act(async () => { root.render(<I18nProvider initialLocale="en"><AuthRecoveryNotice signedIn /></I18nProvider>); });
+    };
+    try {
+      // 1. Matched return on intended route with studio draft intact.
+      window.history.replaceState({}, '', '/studios/game?tab=featured');
+      savePersistedStudioDraft('game/create', { modality: 'game', prompt: 'neon runner', references: [] });
+      recordAuthReturnExpectation({ returnTo: '/studios/game?tab=featured', hookId: 'studio_generate' });
+      await remountSignedIn();
+      expect(readAuthReturnExpectation()).toBeNull();
+      expect(captureSpy).toHaveBeenLastCalledWith('auth_return_verified', expect.objectContaining({
+        outcome: 'matched', entry_type: 'studio_generate', expected_path: '/studios/game', actual_path: '/studios/game',
+        had_draft: true, draft_preserved: true, attachment_dropped: false, stability_module: 'auth',
+      }), expect.any(Object));
+      expect(stabilityCalls().at(-1)?.[1]).toMatchObject({ credentials: 'omit', keepalive: true, body: JSON.stringify({ signal: 'auth_return_matched' }) });
+
+      // 2. Redirect drift: expected /studios/game?token=secret, landed on '/'.
+      recordAuthReturnExpectation({ returnTo: '/studios/game?token=secret', hookId: 'studio_generate' });
+      window.history.replaceState({}, '', '/');
+      await remountSignedIn();
+      expect(captureSpy).toHaveBeenLastCalledWith('auth_return_verified', expect.objectContaining({
+        outcome: 'redirect_drift', expected_path: '/studios/game', actual_path: '/',
+      }), expect.any(Object));
+      expect(String(captureSpy.mock.calls.at(-1)?.[1]?.expected_path)).not.toContain('secret');
+      expect(stabilityCalls().at(-1)?.[1]).toMatchObject({ body: JSON.stringify({ signal: 'auth_return_redirect_drift' }) });
+
+      // 3. Draft & attachment lost for one studio key is NOT masked by an unrelated studio draft.
+      window.history.replaceState({}, '', '/create/image');
+      savePersistedStudioDraft('game/create', { modality: 'game', prompt: 'unrelated game draft', references: [] });
+      savePersistedStudioDraft('design/text-to-image', {
+        modality: 'image', prompt: 'studio portrait',
+        references: [{ name: 'ref.png', reference: { assetId: 'a1', versionId: 'v1' } }],
+      });
+      recordAuthReturnExpectation({ returnTo: '/create/image', hookId: 'studio_generate' });
+      clearPersistedStudioDraft('design/text-to-image');
+      await remountSignedIn();
+      expect(captureSpy).toHaveBeenLastCalledWith('auth_return_verified', expect.objectContaining({
+        outcome: 'draft_lost', had_draft: true, draft_preserved: false, attachment_dropped: true,
+      }), expect.any(Object));
+      expect(stabilityCalls().at(-1)?.[1]).toMatchObject({ body: JSON.stringify({ signal: 'auth_return_draft_lost' }) });
+
+      // 4. Route template allowlist strips emails/dynamic segments and malformed snapshots never throw.
+      expect(normalizeRoutePathForTelemetry('/studios/tv/projects/alice%40example.com/Abc-123_XYZ')).toBe('/studios/tv/*');
+      expect(normalizeRoutePathForTelemetry('/unknown-private/secret@corp.com')).toBe('other');
+      safeSessionStorage()?.setItem(
+        AUTH_PENDING_DRAFT_KEY,
+        JSON.stringify({ idempotencyKey: 'k1', action: 'generic', returnTo: '/explore', homeDraftSnapshot: { bad: true }, savedAt: Date.now() }),
+      );
+      expect(recordAuthReturnExpectation({ returnTo: '/explore', hookId: 'header_signin' })?.hadHomeDraft).toBe(false);
+
+      // 5. Cancelled sign-in (?auth_cancelled=1) clears expectation and emits no false alert.
+      const priorCaptures = captureSpy.mock.calls.length;
+      const priorSignals = stabilityCalls().length;
+      recordAuthReturnExpectation({ returnTo: '/studios/game', hookId: 'studio_generate' });
+      window.history.replaceState({}, '', '/?auth_cancelled=1');
+      await remountSignedIn();
+      expect(readAuthReturnExpectation()).toBeNull();
+      expect(captureSpy.mock.calls.length).toBe(priorCaptures);
+      expect(stabilityCalls().length).toBe(priorSignals);
+    } finally {
+      clearAuthReturnExpectation();
+      setCachedCloudDisklessMode(null);
+    }
   });
 });

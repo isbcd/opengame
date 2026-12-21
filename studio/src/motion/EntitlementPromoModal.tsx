@@ -9,7 +9,13 @@ import { isDesktopApp } from '../utils/platformHost';
 import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn } from './AccountSettings';
-import { clearAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import {
+  clearAuthPendingDraft,
+  clearAuthReturnExpectation,
+  recordAuthReturnExpectation,
+  saveAuthPendingDraft,
+  type AuthPendingDraft,
+} from './authRecoveryStore';
 import { campaignPricingUrl, newCampaignEntryId, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import {
   entitlementAttributionFields,
@@ -81,6 +87,7 @@ function EntitlementMarketingModal({
   useEffect(() => {
     const restore = (event: PageTransitionEvent) => {
       if (event.persisted) {
+        clearAuthReturnExpectation();
         setRedirecting(false);
         setBusy(false);
       }
@@ -92,9 +99,11 @@ function EntitlementMarketingModal({
     // Commit the existing shared loading surface before starting a document
     // navigation, including when the browser blocks an attempted popup.
     flushSync(() => setRedirecting(true));
+    recordAuthReturnExpectation({ returnTo, hookId, action: pendingRedirectDraft?.action });
     try {
       window.location.assign(url);
     } catch {
+      clearAuthReturnExpectation();
       setRedirecting(false);
       setBusy(false);
       toast.showToast(t('Sign-in failed. Please try again or choose another sign-in method.'), 'error');

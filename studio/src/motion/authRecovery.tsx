@@ -2,14 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
-import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
 import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
+import { navigateToHostedLogin } from './accountLogin';
 import { buildLoginUrl } from './AccountSettings';
 import * as tracking from './pageTracking';
+import { reportAuthReturnVerified } from './authReturnMonitoring';
 import {
   AUTH_PENDING_DRAFT_CHANGED_EVENT,
   AUTH_RECOVERY_EVENT,
   clearAuthPendingDraft,
+  clearAuthReturnExpectation,
   consumeAuthCancelledFromUrl,
   currentReturnToPath,
   hadAuthenticatedSession,
@@ -19,6 +21,7 @@ import {
   readAuthPendingDraft,
   restoreHomeDraftIfMissing,
   saveAuthPendingDraft,
+  verifyPendingAuthReturn,
   type AuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
@@ -58,12 +61,28 @@ export function AuthRecoveryNotice({
   const [resuming, setResuming] = useState(false);
 
   useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) clearAuthReturnExpectation();
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, []);
+
+  useEffect(() => {
     if (consumeAuthCancelledFromUrl()) {
       tracking.reportSettingsClick('account', 'cancel_sign_in');
       setRecovery(null);
       setPendingDraft(readAuthPendingDraft());
+      return;
     }
-  }, []);
+    if (!signedIn) return;
+    const verification = verifyPendingAuthReturn();
+    if (verification) {
+      reportAuthReturnVerified(verification);
+    }
+  }, [signedIn]);
 
   useEffect(() => {
     const onRecovery = (event: Event) => {
@@ -115,13 +134,12 @@ export function AuthRecoveryNotice({
       });
     }
     const url = buildLoginUrl(targetReturnTo, tracking.reportSignInClick('session_expired_401', 'banner'));
-    if (onLoginNavigate) {
-      onLoginNavigate(url);
-    } else if (isDesktopApp()) {
-      void startDesktopBrowserLogin({ loginUrl: url, returnTo: targetReturnTo });
-    } else {
-      window.location.assign(url);
-    }
+    void navigateToHostedLogin(url, {
+      returnTo: targetReturnTo,
+      entryType: 'session_expired',
+      action: pendingDraft?.action,
+      onNavigate: onLoginNavigate,
+    });
   }, [recovery, pendingDraft, onLoginNavigate]);
 
   const handleDismiss = useCallback(() => {
