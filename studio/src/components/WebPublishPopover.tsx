@@ -23,6 +23,7 @@ import { supportsHostedWebPublish, WebPublishApiError, webPublishClient, webPubl
 import { WebPublishStatsStrip } from './WebPublishStatsStrip';
 import { normalizeWebPublishStats } from './webPublishStats';
 import './webPublishPopover.css';
+import { RiCheckLine, RiCheckboxCircleLine, RiCloseLine, RiErrorWarningLine, RiExternalLinkLine, RiLink, RiLoader4Line, RiRefreshLine, RiShareForwardLine, RiSparklingLine, RiUploadLine } from 'open-design-ui/icons';
 
 export interface WebPublishPopoverProps {
   targetKind: WebPublishTargetKind;
@@ -656,7 +657,7 @@ export function WebPublishPopover({
             title={t('Refresh status')}
             disabled={loading || mutating}
             onClick={() => void refreshStatus(true)}
-            icon={<RemixIcon name="refresh-line" size={15} className={loading ? 'om-web-publish-spin' : undefined} />}
+            icon={<RiRefreshLine size={15} className={loading ? 'om-web-publish-spin' : undefined} />}
           />
           <IconButton
             variant="plain"
@@ -664,7 +665,7 @@ export function WebPublishPopover({
             aria-label={t('Close')}
             title={t('Close')}
             onClick={() => setOpen(false)}
-            icon={<RemixIcon name="close-line" size={15} />}
+            icon={<RiCloseLine size={15} />}
           />
         </div>
       </div>
@@ -700,7 +701,7 @@ export function WebPublishPopover({
 
           {isPublished && pub?.url && publishNotice && (
             <div className="om-web-publish-confirm" role="status" data-state={publishNotice}>
-              <RemixIcon name="checkbox-circle-line" size={14} />
+              <RiCheckboxCircleLine size={14} />
               <span>
                 {publishNotice === 'ready_to_copy'
                   ? t('Published! Click below to copy your share link.')
@@ -711,7 +712,7 @@ export function WebPublishPopover({
 
           {isPublished && pub?.url && (
             <div className="om-web-publish-url-row">
-              <RemixIcon name="link" size={13} />
+              <RiLink size={13} />
               <span className="om-web-publish-url-text" title={pub.url}>{pub.url}</span>
               <a
                 className="om-web-publish-url-open"
@@ -720,7 +721,7 @@ export function WebPublishPopover({
                 rel="noopener noreferrer"
                 aria-label={t('Open in new window')}
               >
-                <RemixIcon name="external-link-line" size={13} />
+                <RiExternalLinkLine size={13} />
               </a>
             </div>
           )}
@@ -747,7 +748,7 @@ export function WebPublishPopover({
 
           {error && (
             <div className="om-web-publish-error" role="alert">
-              <RemixIcon name="error-warning-line" size={14} />
+              <RiErrorWarningLine size={14} />
               <span>{error}</span>
             </div>
           )}
@@ -775,7 +776,7 @@ export function WebPublishPopover({
                     void copyUrl(pub.url!);
                   }}
                 >
-                  <RemixIcon name={copied ? 'check-line' : 'link'} size={15} />
+                  {copied ? <RiCheckLine size={15} /> : <RiLink size={15} />}
                   <span>{t(copied ? 'Share link copied' : 'Copy share link')}</span>
                 </Button>
                 <a
@@ -796,7 +797,7 @@ export function WebPublishPopover({
                     );
                   }}
                 >
-                  <RemixIcon name="share-forward-line" size={15} />
+                  <RiShareForwardLine size={15} />
                   <span>{t('Share on X')}</span>
                 </a>
                 {status?.freshness === 'outdated' && (
@@ -807,11 +808,7 @@ export function WebPublishPopover({
                     disabled={mutating}
                     onClick={() => void runMutation('publish')}
                   >
-                    <RemixIcon
-                      name={activeOp === 'publish' ? 'loader-4-line' : 'refresh-line'}
-                      size={15}
-                      className={activeOp === 'publish' ? 'om-web-publish-spin' : undefined}
-                    />
+                    {activeOp === 'publish' ? <RiLoader4Line size={15} className="om-web-publish-spin" /> : <RiRefreshLine size={15} />}
                     <span>{t(activeOp === 'publish' ? 'Deploying update…' : 'Update live link')}</span>
                   </Button>
                 )}
@@ -826,11 +823,7 @@ export function WebPublishPopover({
                   disabled={mutating}
                   onClick={() => void runMutation('resume')}
                 >
-                  <RemixIcon
-                    name={activeOp === 'resume' ? 'loader-4-line' : 'refresh-line'}
-                    size={15}
-                    className={activeOp === 'resume' ? 'om-web-publish-spin' : undefined}
-                  />
+                  {activeOp === 'resume' ? <RiLoader4Line size={15} className="om-web-publish-spin" /> : <RiRefreshLine size={15} />}
                   <span>{t(activeOp === 'resume' ? 'Reopening link…' : 'Reopen share link')}</span>
                 </Button>
                 <Button size="sm"
@@ -851,11 +844,7 @@ export function WebPublishPopover({
                     void runMutation('new_link', true);
                   }}
                 >
-                  <RemixIcon
-                    name={activeOp === 'new_link' ? 'loader-4-line' : 'upload-line'}
-                    size={15}
-                    className={activeOp === 'new_link' ? 'om-web-publish-spin' : undefined}
-                  />
+                  {activeOp === 'new_link' ? <RiLoader4Line size={15} className="om-web-publish-spin" /> : <RiUploadLine size={15} />}
                   <span>{t('Publish new link')}</span>
                 </Button>
               </>
@@ -868,11 +857,7 @@ export function WebPublishPopover({
                 disabled={mutating || loading || !prepublishEnabled || (usesWebSession && !status)}
                 onClick={() => void runMutation('publish', true)}
               >
-                <RemixIcon
-                  name={activeOp === 'publish' ? 'loader-4-line' : 'upload-line'}
-                  size={15}
-                  className={activeOp === 'publish' ? 'om-web-publish-spin' : undefined}
-                />
+                {activeOp === 'publish' ? <RiLoader4Line size={15} className="om-web-publish-spin" /> : <RiUploadLine size={15} />}
                 <span>{activeOp === 'publish'
                   ? t('Deploying to OpenDesign Cloud…')
                   : targetKind === 'motion' ? t('Publish preview & copy link') : t('Deploy & copy link')}</span>
@@ -894,7 +879,7 @@ export function WebPublishPopover({
           {isPublished && pub?.url && (
             <>
               <div className="om-web-publish-url-row">
-                <RemixIcon name="link" size={13} />
+                <RiLink size={13} />
                 <span className="om-web-publish-url-text" title={pub.url}>{pub.url}</span>
                 <a
                   className="om-web-publish-url-open"
@@ -903,7 +888,7 @@ export function WebPublishPopover({
                   rel="noopener noreferrer"
                   aria-label={t('Open in new window')}
                 >
-                  <RemixIcon name="external-link-line" size={13} />
+                  <RiExternalLinkLine size={13} />
                 </a>
               </div>
               <Button size="sm"
@@ -912,7 +897,7 @@ export function WebPublishPopover({
                 className="om-button om-web-publish-full"
                 onClick={() => void copyUrl(pub.url!)}
               >
-                <RemixIcon name={copied ? 'check-line' : 'link'} size={15} />
+                {copied ? <RiCheckLine size={15} /> : <RiLink size={15} />}
                 <span>{t(copied ? 'Share link copied' : 'Copy share link')}</span>
               </Button>
               <a
@@ -921,7 +906,7 @@ export function WebPublishPopover({
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <RemixIcon name="share-forward-line" size={15} />
+                <RiShareForwardLine size={15} />
                 <span>{t('Share on X')}</span>
               </a>
             </>
@@ -930,7 +915,7 @@ export function WebPublishPopover({
           {authorizing && (
             <div className="om-web-publish-auth-box" role="status">
               <div className="om-web-publish-auth-row">
-                <RemixIcon name="loader-4-line" size={14} className="om-web-publish-spin" />
+                <RiLoader4Line size={14} className="om-web-publish-spin" />
                 <span>{t('Complete OpenDesign sign-in in your browser…')}</span>
               </div>
               {account?.userCode && (
@@ -944,7 +929,7 @@ export function WebPublishPopover({
                   rel="noopener noreferrer"
                 >
                   <span>{t('Open sign-in page')}</span>
-                  <RemixIcon name="external-link-line" size={13} />
+                  <RiExternalLinkLine size={13} />
                 </a>
               )}
             </div>
@@ -952,7 +937,7 @@ export function WebPublishPopover({
 
           {error && (
             <div className="om-web-publish-error" role="alert">
-              <RemixIcon name="error-warning-line" size={14} />
+              <RiErrorWarningLine size={14} />
               <span>{error}</span>
             </div>
           )}
@@ -1011,7 +996,7 @@ export function WebPublishPopover({
 
       {showOptimizationSummary && optimization && (
         <div className="om-web-publish-opt-summary">
-          <RemixIcon name="sparkling-line" size={13} />
+          <RiSparklingLine size={13} />
           <span>
             {t('Optimized · {from} → {to} files', {
               from: optimization.originalFileCount.toLocaleString(locale),

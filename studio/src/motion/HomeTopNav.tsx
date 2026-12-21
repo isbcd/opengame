@@ -5,7 +5,6 @@ import { creativeStudios, type CreativeStudio, type MediaStudio } from '../../..
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { HappyWanMark, NanoBananaMark } from '../../../packages/design-system/react/ExternalProductMarks';
 import { brand } from '../../../packages/design-system/index.js';
-import { RemixIcon } from '../icons/RemixIcons';
 import { usesHostedStudioAccount, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { useI18n } from '../i18n/I18n';
@@ -40,6 +39,7 @@ import { workspacePageHref } from './workspacePageRouting';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import { WorkspaceSearchTrigger } from './WorkspaceSearchTrigger';
 import './homeLanding.css';
+import { RiArrowDownSLine, RiArrowRightUpLine } from 'open-design-ui/icons';
 
 /**
  * The Community path. Built from the Explore link so it keeps what every workspace link keeps (embedding
@@ -338,7 +338,7 @@ export function HomeTopNav({
           </span>
           <span className="om-home-topnav-external-label" lang="en">{link.label}</span>
           <span className="om-home-topnav-external-arrow" aria-hidden="true">
-            <RemixIcon name="arrow-right-up-line" size={12} />
+            <RiArrowRightUpLine size={12} />
           </span>
           <span className="sr-only" id={hintId}>{hint}</span>
         </a>
@@ -404,7 +404,7 @@ export function HomeTopNav({
           <Popover open={moreOpen} onOpenChange={setMoreOpen} align="end" aria-label={t('More')}
             trigger={<Button variant="plain" type="button" className="om-home-topnav-link om-home-topnav-more"
               aria-current={onCommunityActive || onMcpActive || onPluginsActive ? 'page' : undefined}>
-              {t('More')}<RemixIcon name="arrow-down-s-line" size={14} />
+              {t('More')}<RiArrowDownSLine size={14} />
             </Button>}>
             <div className="om-home-topnav-more-links">{secondaryLinks}</div>
           </Popover>

@@ -1,4 +1,3 @@
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { buildProjectApiPath } from "../../utils/projectRouting";
 import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
@@ -22,6 +21,7 @@ import { FirstExportUpsellBar } from "../../motion/monetization/FirstExportUpsel
 import { trackV2ElementClicked, trackV2ElementViewed } from "../../motion/trackingV2";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from "../../../../tracking/v2/contract.ts";
+import { RiCloseLine, RiDeleteBinLine, RiDownload2Line, RiLoader4Line, RiQuestionLine } from "open-design-ui/icons";
 
 const EXPORT_UPSELL_DISMISSED_KEY = 'openmotion.export-upsell.dismissed';
 function isExportUpsellDismissed(): boolean {
@@ -311,7 +311,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
           )}
           {(awaitingResult || (isComplete && (fileAccess === 'unavailable' || fileAccess === 'unknown'))) && (
             <div className="w-full h-full flex items-center justify-center text-text-4">
-              <RemixIcon name={job.status === 'cancelling' ? 'loader-4-line' : 'question-line'} size={18} />
+              {job.status === 'cancelling' ? <RiLoader4Line size={18} /> : <RiQuestionLine size={18} />}
             </div>
           )}
           {isRendering && (
@@ -430,7 +430,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
                     disabled={!canAccessFile}
                     aria-label={t("Download {value0}", { value0: job.filename })}
                     icon={
-                      <RemixIcon name="download-2-line" size={14} />
+                      <RiDownload2Line size={14} />
                     }
                   />
                 </Tooltip>
@@ -444,7 +444,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
                   }}
                   aria-label={t("Delete {value0}", { value0: job.filename })}
                   icon={
-                    <RemixIcon name="delete-bin-line" size={14} />
+                    <RiDeleteBinLine size={14} />
                   }
                 />
               </Tooltip>
@@ -550,7 +550,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
             );
             dismissExportUpsell();
             setUpsellDismissed(true);
-          }} icon={<RemixIcon name="close-line" size={14} />} />
+          }} icon={<RiCloseLine size={14} />} />
         </div>
       )}
       {isComplete && canAccessFile && (

@@ -12,7 +12,6 @@ import { Popover } from '../components/ui/Popover';
 import { Select } from '../components/ui/Select';
 import { MediaModelPopover, type ImageDockSettings } from './MediaModelPopover';
 import { SelectArrow } from '../components/ui/SelectArrow';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from './AccountSettings';
 import { AccountOfferBadge } from './AccountOfferBadge';
@@ -31,6 +30,7 @@ import videoVfxLiquid from './scene-art/video-vfx-liquid.webp';
 import videoVfxLiquidClip from './scene-art/video-vfx-liquid.mp4?url';
 import videoVfxFpv from './scene-art/video-vfx-fpv.webp';
 import videoVfxFpvClip from './scene-art/video-vfx-fpv.mp4?url';
+import { RiArrowDownSLine, RiArrowRightSLine, RiCheckLine, RiFlashlightFill, RiLockLine, RiSearchLine, RiSettings3Line } from 'open-design-ui/icons';
 
 interface HeroVisualSpec {
   poster: string;
@@ -242,7 +242,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
     if (state.kind === 'plus' || state.kind === 'pro') {
       return (
         <span className="om-picker-lock-badge" data-tier={state.kind} data-testid={`${testIdPrefix}-lock-${state.kind}`}>
-          <RemixIcon name="lock-line" size={11} />
+          <RiLockLine size={11} />
           <span>{state.label}</span>
         </span>
       );
@@ -272,14 +272,14 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
   };
   const providerName = (id: string) => providerDisplayName(id, providers);
   const search = (placeholder: string, label: string) => <label className="om-field om-picker-search">
-    <RemixIcon name="search-line" size={14} />
+    <RiSearchLine size={14} />
     <SearchInput {...(boxed ? { appearance: 'embedded' as const } : {})} type="search" value={query}
       onChange={event => setQuery(event.target.value)} placeholder={placeholder} aria-label={label} />
   </label>;
   const unifiedCloudOnly = isUnifiedCloudGateway(providers);
   const footer = onManageProviders && <footer className="om-picker-footer">
     <Button variant="plain" className="om-nav-item" onClick={() => { close(); onManageProviders(); }}>
-      <RemixIcon name="settings-3-line" size={15} /><span>{t(unifiedCloudOnly ? 'Model settings' : 'Manage providers & API keys')}</span>
+      <RiSettings3Line size={15} /><span>{t(unifiedCloudOnly ? 'Model settings' : 'Manage providers & API keys')}</span>
     </Button>
   </footer>;
   const trigger = (label: string, content: ReactNode, description?: string, kind: 'model' | 'provider' = 'model') => {
@@ -297,11 +297,11 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
     if (isVideoHero || isDock) {
       return <Button variant="plain" {...props}>
         {content}
-        <RemixIcon name={kind === 'model' ? 'arrow-right-s-line' : 'arrow-down-s-line'} size={14} />
+        {kind === 'model' ? <RiArrowRightSLine size={14} /> : <RiArrowDownSLine size={14} />}
       </Button>;
     }
     return boxed ? <FieldTrigger {...props}>{content}<SelectArrow /></FieldTrigger>
-      : <Button variant="plain" {...props}>{content}<RemixIcon name="arrow-down-s-line" size={15} /></Button>;
+      : <Button variant="plain" {...props}>{content}<RiArrowDownSLine size={15} /></Button>;
   };
 
   /** Switching provider keeps the same model when the new provider serves it. */
@@ -344,7 +344,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
               <strong>{providerName(id)}</strong>
               {!ready && <small>{t(unavailableReason)}</small>}
             </span>
-            {chosen && <RemixIcon name="check-line" size={15} />}
+            {chosen && <RiCheckLine size={15} />}
           </Button>
           {!ready && onConfigureProvider && <Button variant="plain" className="om-picker-setup" onClick={() => { close(); onConfigureProvider(id); }}>
             {t(id === 'account' ? 'Sign in' : providerState?.credentialSource === 'environment' ? 'Model settings' : 'Setup')}
@@ -415,7 +415,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
         onClick={openYearEndPricing}
         onAuxClick={event => { if (event.button === 1) openYearEndPricing(event); }}
       >
-        <RemixIcon name="flashlight-fill" size={11} />
+        <RiFlashlightFill size={11} />
         <span className="om-picker-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>
         <span className="om-picker-yearend-cta">{t('Upgrade')}</span>
       </a>
@@ -471,7 +471,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
               <strong>{label(model)}</strong>
             </span>
             {grantBadgeLabel(model, signupOffer) ? <GrantBadge /> : rowBadge || (badge && <span className="om-image-menu-badge" data-tone={badge === 'New' ? 'new' : 'top'}>{t(badge)}</span>)}
-            {chosen && <RemixIcon name="check-line" size={15} />}
+            {chosen && <RiCheckLine size={15} />}
           </Button>;
         })}
       </div>
@@ -510,7 +510,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
           </span>
         </span>
       </> : <span className="om-picker-trigger-label" data-placeholder>{t('Choose model')}</span>}
-      <RemixIcon name="arrow-right-s-line" size={15} />
+      <RiArrowRightSLine size={15} />
     </Button>;
 
     const heroProviderTrigger = currentProvider && <Button variant="plain" className="om-picker-trigger om-hero-provider-trigger" disabled={disabled}
@@ -525,7 +525,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
           {signInStatus && <span className="om-badge">{signInStatus}</span>}
         </span>
       </span>
-      <RemixIcon name="arrow-right-s-line" size={14} />
+      <RiArrowRightSLine size={14} />
     </Button>;
 
     const heroVisual = videoHeroVisual(selected);
@@ -573,7 +573,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
                           <strong>{providerName(id)}</strong>
                           {!ready && <small>{t(unavailableReason)}</small>}
                         </span>
-                        {chosen && <RemixIcon name="check-line" size={15} />}
+                        {chosen && <RiCheckLine size={15} />}
                       </Button>
                       {!ready && onConfigureProvider && <Button variant="plain" className="om-picker-setup" onClick={() => { close(); onConfigureProvider(id); }}>
                         {t(id === 'account' ? 'Sign in' : providerState?.credentialSource === 'environment' ? 'Model settings' : 'Setup')}

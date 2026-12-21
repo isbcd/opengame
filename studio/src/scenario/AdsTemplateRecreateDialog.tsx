@@ -8,6 +8,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { reportAdsClick, reportAdsRecreateModalShown } from './adsTracking';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
+import { RiArrowRightLine, RiCloseLine } from 'open-design-ui/icons';
 
 const RATIO_META: Record<string, { css: string; zh: string; en: string }> = {
   '3:4': { css: '3 / 4', zh: '3:4 竖版主图', en: '3:4 Portrait' },
@@ -118,7 +119,7 @@ export function AdsTemplateRecreateDialog({
               </div>
               <IconButton size="xs"
                 aria-label={t('Close')}
-                icon={<RemixIcon name="close-line" size={18} />}
+                icon={<RiCloseLine size={18} />}
                 onClick={onClose}
               />
             </header>
@@ -174,7 +175,7 @@ export function AdsTemplateRecreateDialog({
                 }}
               >
                 <span>{t('Start full kit with this style')}</span>
-                <RemixIcon name="arrow-right-line" size={15} />
+                <RiArrowRightLine size={15} />
               </Button>
               <p className="om-ads-style-preview-hint">
                 {t('Only carries this visual direction — paste your product link or photo next.')}

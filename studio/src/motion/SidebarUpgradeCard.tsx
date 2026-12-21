@@ -1,7 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { Fragment, useEffect, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';
 import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
@@ -31,6 +30,7 @@ import {
 } from './yearEndFlagships';
 import { interactionMethod, reportYearEndClick, reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields, type YearEndTargetTier } from './yearEndTracking';
 import styles from './SidebarUpgradeCard.module.css';
+import { RiArrowDownSLine, RiFlashlightFill } from 'open-design-ui/icons';
 
 const STRATEGY_VARIANT = {
   'non-annual-free': 'non_annual_free',
@@ -330,7 +330,7 @@ export function SidebarUpgradeCard({
           }}
         >
           <span className={styles.icon} aria-hidden="true">
-            <RemixIcon name="flashlight-fill" size={12} />
+            <RiFlashlightFill size={12} />
           </span>
           <span className={styles.title}>{heading}</span>
           {metaBadge}
@@ -345,7 +345,7 @@ export function SidebarUpgradeCard({
           title={t('Expand')}
           onClick={toggleCollapsed}
         >
-          <RemixIcon name="arrow-down-s-line" size={13} className={styles.toggleChevronUp} />
+          <RiArrowDownSLine size={13} className={styles.toggleChevronUp} />
         </Button>
       </section>
     );
@@ -363,7 +363,7 @@ export function SidebarUpgradeCard({
       <div className={styles.header}>
         <div className={styles.titleGroup}>
           <span className={styles.icon} aria-hidden="true">
-            <RemixIcon name="flashlight-fill" size={12} />
+            <RiFlashlightFill size={12} />
           </span>
           <h3 className={styles.title}>{heading}</h3>
         </div>
@@ -379,7 +379,7 @@ export function SidebarUpgradeCard({
             title={t('Collapse')}
             onClick={toggleCollapsed}
           >
-            <RemixIcon name="arrow-down-s-line" size={13} />
+            <RiArrowDownSLine size={13} />
           </Button>
         </div>
       </div>

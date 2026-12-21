@@ -54,7 +54,7 @@ import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon, SlidersHorizontal } from '../icons/RemixIcons';
+import { RemixIcon } from '../icons/RemixIcons';
 import { motionLayoutPresets, type MotionSelectionSnapshot, type MotionToolbarHost } from '../motion/superAgentMotionBridge';
 import type { WebBrowserHandle } from '../motion/WebBrowser';
 import {
@@ -135,6 +135,7 @@ import {
 } from './MotionProjectArtifactView';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLinkContext } from './PreviewLink';
+import { RiAddLine, RiAlertLine, RiArrowDownSLine, RiArrowLeftLine, RiArrowRightLine, RiArrowRightSLine, RiArrowRightUpLine, RiCameraLine, RiCheckLine, RiClockwiseLine, RiCloseLine, RiDeleteBinLine, RiDownload2Line, RiEqualizerLine, RiErrorWarningLine, RiExternalLinkLine, RiFileCopyLine, RiFilmLine, RiFolderLine, RiFolderOpenLine, RiFullscreenExitLine, RiFullscreenLine, RiGamepadFill, RiGamepadLine, RiGlobalLine, RiLayoutLine, RiLoader4Line, RiMoonFill, RiMoreLine, RiMovieLine, RiMusic2Line, RiPaletteLine, RiRefreshLine, RiRobotLine, RiSearchLine, RiSideBarLine, RiSparklingLine, RiStackLine, RiSunFill, RiTerminalBoxFill, RiUpload2Line, RiZoomInLine, RiZoomOutLine } from 'open-design-ui/icons';
 
 type WebDevicePresetId = 'responsive' | 'desktop' | 'tablet' | 'mobile';
 
@@ -732,9 +733,9 @@ function ProjectPreviewCodeView({
                   open={!folder.collapsedByDefault || containsActive || undefined}
                 >
                   <summary className="om-sa-code-folder-head">
-                    <RemixIcon name="arrow-right-s-line" size={12} className="om-sa-code-folder-chevron" />
-                    <RemixIcon name="folder-line" size={13} className="om-sa-code-folder-icon om-sa-code-folder-icon-closed" />
-                    <RemixIcon name="folder-open-line" size={13} className="om-sa-code-folder-icon om-sa-code-folder-icon-open" />
+                    <RiArrowRightSLine size={12} className="om-sa-code-folder-chevron" />
+                    <RiFolderLine size={13} className="om-sa-code-folder-icon om-sa-code-folder-icon-closed" />
+                    <RiFolderOpenLine size={13} className="om-sa-code-folder-icon om-sa-code-folder-icon-open" />
                     <span className="om-sa-code-folder-name">{folder.name}</span>
                     <small className="om-sa-code-folder-count">{folder.files.length}</small>
                   </summary>
@@ -776,7 +777,7 @@ function ProjectPreviewCodeView({
                   data-active={sidebarOpen || undefined}
                   aria-label={t('Project files')}
                   onClick={() => setSidebarOpen(v => !v)}
-                  icon={<RemixIcon name="side-bar-line" size={14} />}
+                  icon={<RiSideBarLine size={14} />}
                 />
               </Tooltip>
               {selectedFile && (
@@ -811,7 +812,7 @@ function ProjectPreviewCodeView({
                   aria-label={t('Copy')}
                   disabled={!fileContent || loadingCode}
                   onClick={() => void handleCopyCode()}
-                  icon={<RemixIcon name={copiedCode ? 'check-line' : 'file-copy-line'} size={14} />}
+                  icon={(copiedCode ? <RiCheckLine size={14} /> : <RiFileCopyLine size={14} />)}
                 />
               </Tooltip>
             </div>
@@ -825,7 +826,7 @@ function ProjectPreviewCodeView({
               </div>
             ) : codeError ? (
               <div className="om-empty om-sa-viewer-empty" role="alert">
-                <RemixIcon name="error-warning-line" size={24} />
+                <RiErrorWarningLine size={24} />
                 <p>{codeError}</p>
               </div>
             ) : (
@@ -981,7 +982,7 @@ function PreviewConsoleDrawer({
     <div className="om-sa-console-drawer" role="region" aria-label={t('Console & errors')}>
       <div className="om-sa-console-head">
         <div className="om-sa-console-title">
-          <RemixIcon name="terminal-box-fill" size={14} />
+          <RiTerminalBoxFill size={14} />
           <span>{t('Console')}</span>
           {errorCount > 0 && (
             <span className="om-sa-console-badge">{errorCount}</span>
@@ -1009,7 +1010,7 @@ function PreviewConsoleDrawer({
             disabled={!entries.length}
             onClick={onAttachErrors}
           >
-            <RemixIcon name="add-line" size={13} />
+            <RiAddLine size={13} />
             <span>{t('Attach errors')}</span>
           </Button>
           {onFixWithAgent && <Button
@@ -1019,7 +1020,7 @@ function PreviewConsoleDrawer({
             disabled={!entries.length}
             onClick={onFixWithAgent}
           >
-            <RemixIcon name="sparkling-line" size={13} />
+            <RiSparklingLine size={13} />
             <span>{t('Fix with Agent')}</span>
           </Button>}
           <Button
@@ -1036,7 +1037,7 @@ function PreviewConsoleDrawer({
             className="om-sa-annot-close-btn"
             aria-label={t('Close console')}
             onClick={onClose}
-            icon={<RemixIcon name="close-line" size={14} />}
+            icon={<RiCloseLine size={14} />}
           />
         </div>
       </div>
@@ -1048,7 +1049,7 @@ function PreviewConsoleDrawer({
             <div key={entry.id} className="om-sa-console-row" data-level={entry.level}>
               <span className="om-sa-console-level">
                 {isPreviewConsoleError(entry) && (
-                  <RemixIcon name="alert-line" size={12} />
+                  <RiAlertLine size={12} />
                 )}
                 {entry.level}
               </span>
@@ -2142,7 +2143,7 @@ function GameProjectArtifactView({
               window.open(communityMatch.external!.url, '_blank', 'noopener,noreferrer');
             }}
           >
-            <RemixIcon name="external-link-line" size={15} />
+            <RiExternalLinkLine size={15} />
             <span>{t('Open original')}</span>
           </Button>
         </div>
@@ -2191,7 +2192,7 @@ function GameProjectArtifactView({
     };
     return (
       <div className="om-sa-game-draft-stage" data-tone={gameMeta?.status}>
-        <RemixIcon name={stopped ? 'error-warning-line' : 'robot-line'} size={24} />
+        {stopped ? <RiErrorWarningLine size={24} /> : <RiRobotLine size={24} />}
         <strong>{stopped ? t('The Agent stopped before finishing this game.') : t('Waiting for your Agent')}</strong>
         <p className="om-muted">{t('Send a prompt in Super Agent or copy the MCP instruction into Codex or Claude Code.')}</p>
         <div className="om-sa-game-draft-actions">
@@ -2201,7 +2202,7 @@ function GameProjectArtifactView({
             disabled={!handoffText}
             onClick={() => void copyInstruction()}
           >
-            <RemixIcon name={copiedHandoff ? 'check-line' : 'file-copy-line'} size={14} />
+            {copiedHandoff ? <RiCheckLine size={14} /> : <RiFileCopyLine size={14} />}
             <span>{copiedHandoff ? t('Instruction copied') : t('Copy instruction')}</span>
           </Button>
         </div>
@@ -2412,7 +2413,7 @@ function BrandKitArtifactView({
   if (error) {
     return (
       <div className="om-empty om-sa-viewer-empty" role="alert">
-        <RemixIcon name="error-warning-line" size={24} />
+        <RiErrorWarningLine size={24} />
         <p>{error}</p>
         <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRetryCount(v => v + 1)}>
           {t('Retry')}
@@ -2688,7 +2689,7 @@ function WorkspaceFileArtifactView({
                 data-copied={copied || undefined}
                 aria-label={t('Copy')}
                 onClick={() => void handleCopyText(data.content!, true)}
-                icon={<RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={14} />}
+                icon={(copied ? <RiCheckLine size={14} /> : <RiFileCopyLine size={14} />)}
               />
             </Tooltip>
           )}
@@ -2700,7 +2701,7 @@ function WorkspaceFileArtifactView({
                 download={downloadName}
                 aria-label={t('Download')}
               >
-                <RemixIcon name="download-2-line" size={14} />
+                <RiDownload2Line size={14} />
               </a>
             </Tooltip>
           )}
@@ -2715,7 +2716,7 @@ function WorkspaceFileArtifactView({
           </div>
         ) : error ? (
           <div className="om-empty om-sa-viewer-empty" role="alert">
-            <RemixIcon name="error-warning-line" size={24} />
+            <RiErrorWarningLine size={24} />
             <p>{error}</p>
             <div className="om-sa-viewer-error-actions">
               <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRetryCount(v => v + 1)}>
@@ -2727,7 +2728,7 @@ function WorkspaceFileArtifactView({
                 className="om-sa-viewer-copy-path"
                 onClick={() => void handleCopyText(relPath)}
               >
-                <RemixIcon name="file-copy-line" size={13} />
+                <RiFileCopyLine size={13} />
                 <span>{t('Copy path')}</span>
               </Button>
             </div>
@@ -2803,7 +2804,7 @@ function ImageArtifactView({ url, title }: { url: string; title: string }) {
           aria-label={t('Zoom out')}
           disabled={zoom <= 0.25}
           onClick={() => setZoom(v => Math.max(0.25, Number((v - 0.25).toFixed(2))))}
-          icon={<RemixIcon name="zoom-out-line" size={15} />}
+          icon={<RiZoomOutLine size={15} />}
         />
         <Button
           variant="plain"
@@ -2820,14 +2821,14 @@ function ImageArtifactView({ url, title }: { url: string; title: string }) {
           aria-label={t('Zoom in')}
           disabled={zoom >= 3}
           onClick={() => setZoom(v => Math.min(3, Number((v + 0.25).toFixed(2))))}
-          icon={<RemixIcon name="zoom-in-line" size={15} />}
+          icon={<RiZoomInLine size={15} />}
         />
       </div>
 
       <div className="om-sa-image-checkerboard">
         {failed ? (
           <div className="om-empty om-sa-viewer-empty" role="alert">
-            <RemixIcon name="error-warning-line" size={24} />
+            <RiErrorWarningLine size={24} />
             <p>{t('Could not load image preview')}</p>
             <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setFailed(false)}>
               {t('Retry')}
@@ -4076,7 +4077,7 @@ export function ArtifactBrowserPane({
           aria-expanded={deviceMenuOpen}
         >
           <RemixIcon name={activeDeviceIcon} size={15} />
-          <RemixIcon name="arrow-down-s-line" size={13} className="om-sa-device-caret" />
+          <RiArrowDownSLine size={13} className="om-sa-device-caret" />
         </Button>
       }
     >
@@ -4107,7 +4108,7 @@ export function ArtifactBrowserPane({
                   <span className="om-sa-device-menu-label">{t(preset.label)}</span>
                   <small className="om-sa-device-menu-dims">{dims}</small>
                   <span className="om-sa-device-menu-check" aria-hidden="true">
-                    {isActive && <RemixIcon name="check-line" size={14} />}
+                    {isActive && <RiCheckLine size={14} />}
                   </span>
                 </Button>
               );
@@ -4123,7 +4124,7 @@ export function ArtifactBrowserPane({
                   data-active={webDeviceRotated || undefined}
                   onClick={() => setWebDeviceRotated(v => !v)}
                 >
-                  <RemixIcon name="clockwise-line" size={14} />
+                  <RiClockwiseLine size={14} />
                   <span className="om-sa-device-menu-label">{t('Rotate viewport')}</span>
                   <small className="om-sa-device-menu-dims">
                     {fixedViewport.width} × {fixedViewport.height}
@@ -4159,7 +4160,7 @@ export function ArtifactBrowserPane({
                 <span className="om-sa-device-menu-label">{t(preset.label)}</span>
                 <small className="om-sa-device-menu-dims">{dims}</small>
                 <span className="om-sa-device-menu-check" aria-hidden="true">
-                  {isActive && <RemixIcon name="check-line" size={14} />}
+                  {isActive && <RiCheckLine size={14} />}
                 </span>
               </Button>
             );
@@ -4179,7 +4180,7 @@ export function ArtifactBrowserPane({
         disabled={capturingScreenshot}
         onClick={() => void handleCaptureScreenshot()}
       >
-        <RemixIcon name={capturingScreenshot ? 'loader-4-line' : 'camera-line'} size={15} />
+        {capturingScreenshot ? <RiLoader4Line size={15} /> : <RiCameraLine size={15} />}
         {useGameAnnotationTools && <span>{t('Screenshot')}</span>}
       </Button>
     </Tooltip>
@@ -4202,7 +4203,7 @@ export function ArtifactBrowserPane({
           });
         }}
       >
-        <RemixIcon name="terminal-box-fill" size={15} />
+        <RiTerminalBoxFill size={15} />
         {previewErrorCount > 0 && (
           <span className="om-sa-console-toolbar-badge">{previewErrorCount > 99 ? '99+' : previewErrorCount}</span>
         )}
@@ -4223,7 +4224,7 @@ export function ArtifactBrowserPane({
         aria-label={t('Remix', undefined, 'game')}
         onClick={() => toolbarGameAction(activeArtifact)}
       >
-        <RemixIcon name="sparkling-line" size={14} />
+        <RiSparklingLine size={14} />
         <span>{t('Remix', undefined, 'game')}</span>
       </Button>
     </Tooltip>
@@ -4274,7 +4275,7 @@ export function ArtifactBrowserPane({
         }}
       >
         <span className="om-sa-game-update-dot" aria-hidden="true" />
-        <RemixIcon name="refresh-line" size={13} />
+        <RiRefreshLine size={13} />
         <span className="om-sa-game-update-label-full">{t('New version ready · Refresh')}</span>
         <span className="om-sa-game-update-label-short" aria-hidden="true">{t('Refresh')}</span>
       </Button>
@@ -4289,7 +4290,7 @@ export function ArtifactBrowserPane({
         aria-live="polite"
         aria-label={t('Optimizing in background…')}
       >
-        <RemixIcon name="loader-4-line" size={13} className="om-sa-spin" />
+        <RiLoader4Line size={13} className="om-sa-spin" />
         <span className="om-sa-game-update-label-full">{t('Optimizing in background…')}</span>
       </span>
     </Tooltip>
@@ -4367,7 +4368,7 @@ export function ArtifactBrowserPane({
         {(tuningSession?.state?.dirtyCount ?? 0) > 0 && (
           <span className="om-sa-tune-dirty-dot" aria-hidden="true" />
         )}
-        <SlidersHorizontal size={14} />
+        <RiEqualizerLine size={14} />
         {!compactToolbar && <span>{t('Tuning')}</span>}
       </Button>
     </Tooltip>
@@ -4392,7 +4393,7 @@ export function ArtifactBrowserPane({
         if (input) gamePublishActions.toggle(input);
       }}
     >
-      {!isGameStudio && <RemixIcon name="upload-2-line" size={14} />}
+      {!isGameStudio && <RiUpload2Line size={14} />}
       <span>{t('Publish')}</span>
     </Button>
   ) : null;
@@ -4421,7 +4422,7 @@ export function ArtifactBrowserPane({
           setConsoleOpen(true);
         }}
       >
-        <RemixIcon name="error-warning-line" size={15} />
+        <RiErrorWarningLine size={15} />
         <span className="om-sa-game-runtime-errors-label">{runtimeErrorLabel}</span>
         <span className="om-sa-game-runtime-errors-count" aria-hidden="true">{previewErrorCount}</span>
       </Button>
@@ -4461,7 +4462,7 @@ export function ArtifactBrowserPane({
           className="motion-icon-button"
           data-active={browserMenuOpen || undefined}
           aria-label={t('Browser options')}
-          icon={<RemixIcon name="more-line" size={15} />}
+          icon={<RiMoreLine size={15} />}
         />
       }
     >
@@ -4478,7 +4479,7 @@ export function ArtifactBrowserPane({
               handleSelectGameStudioView('trailer');
             }}
           >
-            <RemixIcon name="film-line" size={14} />
+            <RiFilmLine size={14} />
             <span>{t('Trailer')}</span>
           </Button>
         )}
@@ -4493,7 +4494,7 @@ export function ArtifactBrowserPane({
               handleReload();
             }}
           >
-            <RemixIcon name="refresh-line" size={14} />
+            <RiRefreshLine size={14} />
             <span>{t('Reload')}</span>
           </Button>
         )}
@@ -4508,7 +4509,7 @@ export function ArtifactBrowserPane({
               void handleBrowserCommand('hard-reload');
             }}
           >
-            <RemixIcon name="refresh-line" size={14} />
+            <RiRefreshLine size={14} />
             <span>{t('Hard reload')}</span>
           </Button>
         )}
@@ -4542,7 +4543,7 @@ export function ArtifactBrowserPane({
               void handleCaptureScreenshot();
             }}
           >
-            <RemixIcon name="camera-line" size={14} />
+            <RiCameraLine size={14} />
             <span>{t('Capture screenshot to chat')}</span>
           </Button>
         )}
@@ -4558,7 +4559,7 @@ export function ArtifactBrowserPane({
               setConsoleOpen(v => !v);
             }}
           >
-            <RemixIcon name="terminal-box-fill" size={14} />
+            <RiTerminalBoxFill size={14} />
             <span>{t('Console & errors')}</span>
             {(previewErrorCount > 0 || consoleEntries.length > 0) && (
               <small className="om-sa-browser-menu-count" data-error={previewErrorCount > 0 || undefined}>
@@ -4579,7 +4580,7 @@ export function ArtifactBrowserPane({
               window.open(browserMenuExternalHref, '_blank', 'noopener,noreferrer');
             }}
           >
-            <RemixIcon name="external-link-line" size={14} />
+            <RiExternalLinkLine size={14} />
             <span>{t('Open external')}</span>
           </Button>
         )}
@@ -4593,7 +4594,7 @@ export function ArtifactBrowserPane({
             className="om-sa-browser-menu-item"
             onClick={() => setBrowserMenuOpen(false)}
           >
-            <RemixIcon name="external-link-line" size={14} />
+            <RiExternalLinkLine size={14} />
             <span>{t('Original author · {author}', { author: sourceCredit.author })}</span>
           </a>
         )}
@@ -4606,7 +4607,7 @@ export function ArtifactBrowserPane({
             className="om-sa-browser-menu-item"
             onClick={() => setBrowserMenuOpen(false)}
           >
-            <RemixIcon name="download-2-line" size={14} />
+            <RiDownload2Line size={14} />
             <span>{t('Download')}</span>
           </a>
         )}
@@ -4631,7 +4632,7 @@ export function ArtifactBrowserPane({
                   onAttachArtifact(activeArtifact);
                 }}
               >
-                <RemixIcon name="add-line" size={14} />
+                <RiAddLine size={14} />
                 <span>{t('Attach')}</span>
               </Button>
             )}
@@ -4655,7 +4656,7 @@ export function ArtifactBrowserPane({
                   })();
                 }}
               >
-                <RemixIcon name="camera-line" size={14} />
+                <RiCameraLine size={14} />
                 <span>{t('Capture frame')}</span>
               </Button>
             )}
@@ -4671,7 +4672,7 @@ export function ArtifactBrowserPane({
                   onOpenInDesignStudio(activeArtifact.projectId!);
                 }}
               >
-                <RemixIcon name="layout-line" size={14} />
+                <RiLayoutLine size={14} />
                 <span>{t('Open in Design Studio')}</span>
               </Button>
             )}
@@ -4695,7 +4696,7 @@ export function ArtifactBrowserPane({
                     }}
                   >
                     <span>{t(label)}</span>
-                    {motionToolbarHost.layout.selectedPreset === preset && <RemixIcon name="check-line" size={14} />}
+                    {motionToolbarHost.layout.selectedPreset === preset && <RiCheckLine size={14} />}
                   </Button>
                 ))}
                 <div role="separator" />
@@ -4713,7 +4714,7 @@ export function ArtifactBrowserPane({
                   onOpenInMotionStudio(activeArtifact.projectId!);
                 }}
               >
-                <RemixIcon name="movie-line" size={14} />
+                <RiMovieLine size={14} />
                 <span>{t('Open in Motion Studio')}</span>
               </Button>
             )}
@@ -4729,7 +4730,7 @@ export function ArtifactBrowserPane({
                   openInGameStudio();
                 }}
               >
-                <RemixIcon name="gamepad-line" size={14} />
+                <RiGamepadLine size={14} />
                 <span>{t('Open in Game Studio')}</span>
               </Button>
             )}
@@ -4745,7 +4746,7 @@ export function ArtifactBrowserPane({
                   onOpenInAssets(activeArtifact.assetId!, activeArtifact.versionId);
                 }}
               >
-                <RemixIcon name="folder-open-line" size={14} />
+                <RiFolderOpenLine size={14} />
                 <span>{t('Open in Assets')}</span>
               </Button>
             )}
@@ -4761,7 +4762,7 @@ export function ArtifactBrowserPane({
                   onOpenInBrandKit(activeArtifact.kitId);
                 }}
               >
-                <RemixIcon name="palette-line" size={14} />
+                <RiPaletteLine size={14} />
                 <span>{t('Open in Brand Kit')}</span>
               </Button>
             )}
@@ -4784,8 +4785,8 @@ export function ArtifactBrowserPane({
                     data-active={webColorScheme === scheme || undefined}
                     onClick={() => void handleBrowserCommand('set-color-scheme', scheme)}
                   >
-                    {scheme === 'light' && <RemixIcon name="sun-fill" size={12} />}
-                    {scheme === 'dark' && <RemixIcon name="moon-fill" size={12} />}
+                    {scheme === 'light' && <RiSunFill size={12} />}
+                    {scheme === 'dark' && <RiMoonFill size={12} />}
                     <span>{t(scheme === 'auto' ? 'Auto' : scheme === 'light' ? 'Light' : 'Dark')}</span>
                   </Button>
                 ))}
@@ -4801,7 +4802,7 @@ export function ArtifactBrowserPane({
                   aria-label={t('Zoom out')}
                   disabled={webZoom <= 0.5}
                   onClick={() => void handleBrowserCommand('set-zoom', Number(Math.max(0.5, webZoom - 0.1).toFixed(2)))}
-                  icon={<RemixIcon name="zoom-out-line" size={13} />}
+                  icon={<RiZoomOutLine size={13} />}
                 />
                 <span className="om-sa-browser-zoom-val">{Math.round(webZoom * 100)}%</span>
                 <IconButton
@@ -4810,7 +4811,7 @@ export function ArtifactBrowserPane({
                   aria-label={t('Zoom in')}
                   disabled={webZoom >= 2}
                   onClick={() => void handleBrowserCommand('set-zoom', Number(Math.min(2, webZoom + 0.1).toFixed(2)))}
-                  icon={<RemixIcon name="zoom-in-line" size={13} />}
+                  icon={<RiZoomInLine size={13} />}
                 />
                 <IconButton
                   variant="plain"
@@ -4818,7 +4819,7 @@ export function ArtifactBrowserPane({
                   aria-label={t('Reset zoom')}
                   disabled={webZoom === 1}
                   onClick={() => void handleBrowserCommand('set-zoom', 1)}
-                  icon={<RemixIcon name="refresh-line" size={12} />}
+                  icon={<RiRefreshLine size={12} />}
                 />
               </div>
             </div>
@@ -4835,7 +4836,7 @@ export function ArtifactBrowserPane({
                 void handleBrowserCommand('clear-cookies', undefined, t('Cleared cookies'));
               }}
             >
-              <RemixIcon name="delete-bin-line" size={14} />
+              <RiDeleteBinLine size={14} />
               <span>{t('Clear cookies')}</span>
             </Button>
             <Button
@@ -4848,7 +4849,7 @@ export function ArtifactBrowserPane({
                 void handleBrowserCommand('clear-cache', undefined, t('Cleared cache'));
               }}
             >
-              <RemixIcon name="delete-bin-line" size={14} />
+              <RiDeleteBinLine size={14} />
               <span>{t('Clear cache')}</span>
             </Button>
           </>
@@ -4887,7 +4888,7 @@ export function ArtifactBrowserPane({
             className="motion-icon-button"
             aria-label={t('Back to asset catalog')}
             onClick={() => onSelectTab(returnCatalog.id)}
-            icon={<RemixIcon name="arrow-left-line" size={15} />}
+            icon={<RiArrowLeftLine size={15} />}
           />
         </Tooltip>
       )}
@@ -4900,7 +4901,7 @@ export function ArtifactBrowserPane({
               aria-label={t('Back')}
               disabled={activeArtifact?.kind !== 'web' || !webState?.canGoBack}
               onClick={handleBack}
-              icon={<RemixIcon name="arrow-left-line" size={15} />}
+              icon={<RiArrowLeftLine size={15} />}
             />
           </Tooltip>
           <Tooltip label={t('Forward')}>
@@ -4910,7 +4911,7 @@ export function ArtifactBrowserPane({
               aria-label={t('Forward')}
               disabled={activeArtifact?.kind !== 'web' || !webState?.canGoForward}
               onClick={handleForward}
-              icon={<RemixIcon name="arrow-right-line" size={15} />}
+              icon={<RiArrowRightLine size={15} />}
             />
           </Tooltip>
         </>
@@ -4922,7 +4923,7 @@ export function ArtifactBrowserPane({
           aria-label={t('Reload')}
           disabled={!activeArtifact}
           onClick={handleReload}
-          icon={<RemixIcon name="refresh-line" size={15} />}
+          icon={<RiRefreshLine size={15} />}
         />
       </Tooltip>}
     </div>
@@ -4945,7 +4946,7 @@ export function ArtifactBrowserPane({
               setCapturingMotionFrame(false);
             }
           }}
-          icon={<RemixIcon name={capturingMotionFrame ? 'loader-4-line' : 'camera-line'} size={15} />}
+          icon={(capturingMotionFrame ? <RiLoader4Line size={15} /> : <RiCameraLine size={15} />)}
         />
       </Tooltip>}
       {(motionSnapshot?.consoleErrors.length ?? 0) > 0 && (
@@ -4957,7 +4958,7 @@ export function ArtifactBrowserPane({
             aria-label={t('Console & errors')}
             onClick={() => motionViewRef.current?.attachConsoleErrors(false)}
           >
-            <RemixIcon name="terminal-box-fill" size={15} />
+            <RiTerminalBoxFill size={15} />
             <span className="om-sa-console-toolbar-badge">
               {motionSnapshot!.consoleErrors.length > 99 ? '99+' : motionSnapshot!.consoleErrors.length}
             </span>
@@ -5079,7 +5080,7 @@ export function ArtifactBrowserPane({
                         className="om-sa-viewer-tab-close"
                         aria-label={t('Close tab')}
                         onClick={() => onCloseTab(tab.id)}
-                        icon={<RemixIcon name="close-line" size={12} />}
+                        icon={<RiCloseLine size={12} />}
                       />
                     </div>
                   );
@@ -5094,7 +5095,7 @@ export function ArtifactBrowserPane({
                       className="om-sa-viewer-tab-btn"
                       onClick={onNewTab}
                     >
-                      <RemixIcon name="global-line" size={13} />
+                      <RiGlobalLine size={13} />
                       <span>{t('New tab')}</span>
                     </Button>
                     <IconButton
@@ -5106,7 +5107,7 @@ export function ArtifactBrowserPane({
                         if (fallback) onSelectTab(fallback.id);
                         else onClosePane();
                       }}
-                      icon={<RemixIcon name="close-line" size={12} />}
+                      icon={<RiCloseLine size={12} />}
                     />
                   </div>
                 )}
@@ -5123,7 +5124,7 @@ export function ArtifactBrowserPane({
                     onNewTab();
                     requestAnimationFrame(() => newTabInputRef.current?.focus());
                   }}
-                  icon={<RemixIcon name="add-line" size={15} />}
+                  icon={<RiAddLine size={15} />}
                 />
               </Tooltip>
               {toolbarSurpriseAction && (
@@ -5134,7 +5135,7 @@ export function ArtifactBrowserPane({
                     data-browser-game-surprise
                     aria-label={t('Surprise me', undefined, 'game')}
                     onClick={toolbarSurpriseAction}
-                    icon={<RemixIcon name="gamepad-line" size={15} />}
+                    icon={<RiGamepadLine size={15} />}
                   />
                 </Tooltip>
               )}
@@ -5147,7 +5148,7 @@ export function ArtifactBrowserPane({
                   className="motion-icon-button"
                   aria-label={t(expanded ? 'Restore viewer' : 'Expand viewer')}
                   onClick={onToggleExpand}
-                  icon={<RemixIcon name={expanded ? 'fullscreen-exit-line' : 'fullscreen-line'} size={15} />}
+                  icon={(expanded ? <RiFullscreenExitLine size={15} /> : <RiFullscreenLine size={15} />)}
                 />
               </Tooltip>
               <Tooltip label={t('Close viewer')}>
@@ -5156,7 +5157,7 @@ export function ArtifactBrowserPane({
                   className="motion-icon-button om-sa-close-viewer"
                   aria-label={t('Close viewer')}
                   onClick={onClosePane}
-                  icon={<RemixIcon name="close-line" size={16} />}
+                  icon={<RiCloseLine size={16} />}
                 />
               </Tooltip>
             </div>
@@ -5236,7 +5237,7 @@ export function ArtifactBrowserPane({
                             navigateWeb(normalized);
                           }}
                         >
-                          <RemixIcon name="global-line" size={15} />
+                          <RiGlobalLine size={15} />
                           <span className="om-sa-suggest-query">{normalized}</span>
                           <small>{t('Open URL')}</small>
                         </Button>
@@ -5252,7 +5253,7 @@ export function ArtifactBrowserPane({
                             navigateWeb(searchWebUrl(trimmed));
                           }}
                         >
-                          <RemixIcon name="search-line" size={15} />
+                          <RiSearchLine size={15} />
                           <span className="om-sa-suggest-query">{trimmed}</span>
                           <small>{t('Search the web')}</small>
                         </Button>
@@ -5303,7 +5304,7 @@ export function ArtifactBrowserPane({
                       aria-expanded={viewModeMenuOpen}
                     >
                       <RemixIcon name={activeViewModeOption.icon} size={15} />
-                      <RemixIcon name="arrow-down-s-line" size={13} className="om-sa-device-caret" />
+                      <RiArrowDownSLine size={13} className="om-sa-device-caret" />
                     </Button>
                   }
                 >
@@ -5327,7 +5328,7 @@ export function ArtifactBrowserPane({
                           <RemixIcon name={opt.icon} size={14} />
                           <span className="om-sa-device-menu-label">{opt.label}</span>
                           <span className="om-sa-device-menu-check" aria-hidden="true">
-                            {isActive && <RemixIcon name="check-line" size={14} />}
+                            {isActive && <RiCheckLine size={14} />}
                           </span>
                         </Button>
                       );
@@ -5416,7 +5417,7 @@ export function ArtifactBrowserPane({
                   navigateWeb(normalized ?? searchWebUrl(trimmed));
                 }}
               >
-                <RemixIcon name="search-line" size={16} />
+                <RiSearchLine size={16} />
                 <input
                   ref={newTabInputRef}
                   value={newTabQuery}
@@ -5438,7 +5439,7 @@ export function ArtifactBrowserPane({
                     navigateWeb(normalized ?? searchWebUrl(trimmed));
                   }}
                 >
-                  <RemixIcon name={normalizeBrowserAddress(newTabQuery) ? 'global-line' : 'search-line'} size={15} />
+                  {normalizeBrowserAddress(newTabQuery) ? <RiGlobalLine size={15} /> : <RiSearchLine size={15} />}
                   <span>{normalizeBrowserAddress(newTabQuery) ?? newTabQuery.trim()}</span>
                   <small>{t(normalizeBrowserAddress(newTabQuery) ? 'Open URL' : 'Search the web')}</small>
                 </Button>
@@ -5452,7 +5453,7 @@ export function ArtifactBrowserPane({
                     catch { onNotify?.(t('Could not open asset catalog'), 'error'); }
                     finally { setOpeningCatalog(false); }
                   }}>
-                  <span className="om-sa-shortcut-icon"><RemixIcon name="stack-line" size={18} /></span>
+                  <span className="om-sa-shortcut-icon"><RiStackLine size={18} /></span>
                   <span className="om-sa-shortcut-label">{t('Game asset catalog')}</span>
                 </Button>}
                 {shortcutTypes.map(item => {
@@ -5490,13 +5491,13 @@ export function ArtifactBrowserPane({
                   onClick={() => gameFeed.onSurpriseMe()}
                 >
                   <span className="om-sa-newtab-surprise-icon">
-                    <RemixIcon name="gamepad-fill" size={18} />
+                    <RiGamepadFill size={18} />
                   </span>
                   <span className="om-sa-newtab-surprise-copy">
                     <strong>{t('Surprise me', undefined, 'game')}</strong>
                     <small>{t('Jump straight into a random game from {count} titles', { count: Math.max(1, gameFeed.totalPoolCount) })}</small>
                   </span>
-                  <RemixIcon name="arrow-right-up-line" size={16} />
+                  <RiArrowRightUpLine size={16} />
                 </Button>
               )}
             </div>
@@ -5633,7 +5634,7 @@ export function ArtifactBrowserPane({
           </Suspense>
         ) : activeArtifact.kind === 'design-project' ? (
           <div className="om-empty om-sa-viewer-empty">
-            <RemixIcon name="layout-line" size={24} />
+            <RiLayoutLine size={24} />
             <p>{t('Design project is initializing…')}</p>
           </div>
         ) : activeArtifact.kind === 'motion-project' && activeArtifact.projectId ? (
@@ -5673,7 +5674,7 @@ export function ArtifactBrowserPane({
         ) : activeArtifact.kind === 'asset-audio' && resolvedMediaUrl ? (
           <div className="om-sa-media-stage" data-kind="audio">
             <span className="om-creation-icon" data-tone="audio">
-              <RemixIcon name="music-2-line" size={26} />
+              <RiMusic2Line size={26} />
             </span>
             <strong>{activeArtifact.title}</strong>
             <ManagedMediaElement kind="audio" src={resolvedMediaUrl} />
@@ -5828,7 +5829,7 @@ export function ArtifactBrowserPane({
           })()
         ) : (
           <div className="om-empty om-sa-viewer-empty">
-            <RemixIcon name="global-line" size={24} />
+            <RiGlobalLine size={24} />
             <p>{t('Start or open a conversation to browse live web pages here.')}</p>
           </div>
         )}

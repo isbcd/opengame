@@ -1694,18 +1694,18 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   expect(railDestinations).toEqual(['Explore inspiration', 'Library', 'Game Studio', 'OpenAds', 'Motion Studio', 'Design Studio', 'Image', 'Video']);
   expect([...railNav.querySelectorAll('[data-badge]')].map(node => [node.getAttribute('data-studio'), node.getAttribute('data-badge')]))
     .toEqual([['game', 'HOT']]);
-  expect(railNav.querySelector('[data-studio="ads"] [data-variant="line"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-line');
+  expect(railNav.querySelector('[data-studio="ads"] [data-variant="line"]')?.getAttribute('data-odui-icon')).toBe('ads-studio-line');
   const createAction = container.querySelector('.om-app-sidebar .om-app-sidebar-new-task')!;
   expect(createAction.querySelector('.om-app-sidebar-item-label')?.textContent?.trim()).toBe('Create');
-  expect(createAction.querySelector('[data-variant="line"]')?.getAttribute('data-remix-icon')).toBe('sparkling-square-line');
-  expect(createAction.querySelector('[data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('sparkling-square-fill');
+  expect(createAction.querySelector('[data-variant="line"]')?.getAttribute('data-odui-icon')).toBe('sparkling-square-line');
+  expect(createAction.querySelector('[data-variant="fill"]')?.getAttribute('data-odui-icon')).toBe('sparkling-square-fill');
 
   // Switching to OpenAds from the workspace sidebar opens /studios/ads while keeping the sidebar docked.
   await click('OpenAds');
   expect(location.pathname).toBe('/studios/ads');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(button('OpenAds').getAttribute('aria-current')).toBe('page');
-  expect(button('OpenAds').querySelector('[data-filled="true"] [data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-fill');
+  expect(button('OpenAds').querySelector('[data-filled="true"] [data-variant="fill"]')?.getAttribute('data-odui-icon')).toBe('ads-studio-fill');
   expect(button('Game Studio').getAttribute('aria-current')).toBeNull();
   expect(button('Game Studio').querySelector('[data-filled="true"]')).toBeNull();
 

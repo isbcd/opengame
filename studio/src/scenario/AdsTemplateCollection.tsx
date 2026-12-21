@@ -2,7 +2,6 @@ import { useMemo, useState, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { AssetDraft } from '../motion/AssetComposer';
 import { cinemaTemplates, type CinemaTemplate } from '../motion/cinemaTemplates';
 import { mediaEditorDestination, type StudioDestination } from '../motion/creativeStudios';
@@ -20,6 +19,7 @@ import {
   SQUARE_CURATED_SUITE_IDS,
   WIDE_CURATED_SUITE_IDS,
 } from './sTierAdTemplates';
+import { RiArrowDownSLine } from 'open-design-ui/icons';
 
 /** Strictly curated S-tier commercial templates only (purging dropshipping charts & generic slop). */
 const sTierCuratedPool: readonly CuratedAdTemplate[] = [
@@ -726,7 +726,7 @@ export function AdsTemplateCollection({
               <span>
                 {t('Show more templates ({count})', { count: hiddenCount })}
               </span>
-              <RemixIcon name="arrow-down-s-line" size={18} />
+              <RiArrowDownSLine size={18} />
             </span>
           </Button>
         </div>

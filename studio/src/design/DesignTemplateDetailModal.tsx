@@ -10,10 +10,10 @@ import {
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { MotionIcon } from '../motion/icons';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import './design.css';
+import { RiArrowLeftLine, RiArrowRightLine, RiArrowRightUpLine, RiCloseLine, RiExternalLinkLine, RiFolderAddLine, RiLoader4Line, RiPlugLine, RiSparklingLine } from 'open-design-ui/icons';
 
 /**
  * Full-screen Design template detail view aligned with Motion's Template Detail layout:
@@ -111,7 +111,7 @@ export function DesignTemplateDetailModal({
                 </div>
                 <IconButton size="xs"
                   aria-label={t('Open preview in new tab')}
-                  icon={<RemixIcon name="external-link-line" size={14} />}
+                  icon={<RiExternalLinkLine size={14} />}
                   onClick={() => {
                     trackClick('open', 'preview_new_tab');
                     window.open(template.previewUrl, '_blank', 'noopener,noreferrer');
@@ -138,10 +138,10 @@ export function DesignTemplateDetailModal({
             {/* Right metadata & actions sidebar */}
             <aside className="om-media-detail-info">
               <div className="om-media-detail-nav">
-                <IconButton size="xs" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={() => { trackClick('dismiss'); onClose(); }} />
+                <IconButton size="xs" aria-label={t('Close')} icon={<RiCloseLine size={18} />} onClick={() => { trackClick('dismiss'); onClose(); }} />
                 <span className="om-design-muted" style={{ marginLeft: 'auto' }}>{index + 1} / {total}</span>
-                <IconButton size="xs" aria-label={t('Previous template')} disabled={total < 2} icon={<RemixIcon name="arrow-left-line" size={16} />} onClick={() => { trackClick('nav_item', 'prev'); onNavigate((index - 1 + total) % total); }} />
-                <IconButton size="xs" aria-label={t('Next template')} disabled={total < 2} icon={<RemixIcon name="arrow-right-line" size={16} />} onClick={() => { trackClick('nav_item', 'next'); onNavigate((index + 1) % total); }} />
+                <IconButton size="xs" aria-label={t('Previous template')} disabled={total < 2} icon={<RiArrowLeftLine size={16} />} onClick={() => { trackClick('nav_item', 'prev'); onNavigate((index - 1 + total) % total); }} />
+                <IconButton size="xs" aria-label={t('Next template')} disabled={total < 2} icon={<RiArrowRightLine size={16} />} onClick={() => { trackClick('nav_item', 'next'); onNavigate((index + 1) % total); }} />
               </div>
 
               <div className="om-media-detail-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -183,10 +183,10 @@ export function DesignTemplateDetailModal({
                 )}
 
                 {!studioActions && <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 12, borderTop: '1px solid var(--motion-border-subtle)' }}>
-                  <Button size="sm" type="button" variant="primary" loading={remixing} icon={<RemixIcon name="arrow-right-up-line" size={15} />} onClick={() => { trackClick('remix'); onRemix(template); }}>
+                  <Button size="sm" type="button" variant="primary" loading={remixing} icon={<RiArrowRightUpLine size={15} />} onClick={() => { trackClick('remix'); onRemix(template); }}>
                     {t('Remix')}
                   </Button>
-                  <Button size="sm" type="button" variant="secondary" icon={<RemixIcon name="plug-line" size={15} />} onClick={() => { trackClick('copy_instruction', 'use_with_agent'); void onUseWithAgent(template); }}>
+                  <Button size="sm" type="button" variant="secondary" icon={<RiPlugLine size={15} />} onClick={() => { trackClick('copy_instruction', 'use_with_agent'); void onUseWithAgent(template); }}>
                     {t('Use with Agent')}
                   </Button>
                 </div>}
@@ -242,7 +242,7 @@ function DesignTemplateActions({ popupRef, remixing, onRecreate, onRemix }: {
     />}
     <div className="om-media-detail-action-row">
       <Button size="sm" type="button" variant="ghost" className="om-button h-auto" data-primary disabled={copying} onClick={() => void recreate()}>
-        {t('Recreate this template')}<MotionIcon name="sparkles" size={16} />
+        {t('Recreate this template')}<RiSparklingLine size={16} className="motion-icon" />
       </Button>
       <Tooltip label={t('Remix')} wrap portalContainer={popupRef}>
         <IconButton
@@ -252,7 +252,7 @@ function DesignTemplateActions({ popupRef, remixing, onRecreate, onRemix }: {
           aria-label={t('Remix')}
           disabled={remixing}
           aria-busy={remixing}
-          icon={<RemixIcon name={remixing ? 'loader-4-line' : 'folder-add-line'} size={17} className={remixing ? 'om-busy-icon' : undefined} />}
+          icon={(remixing ? <RiLoader4Line size={17} className={remixing ? 'om-busy-icon' : undefined} /> : <RiFolderAddLine size={17} className={remixing ? 'om-busy-icon' : undefined} />)}
           onClick={onRemix}
         />
       </Tooltip>

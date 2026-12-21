@@ -14,7 +14,6 @@ import { peekCachedScenarioList, scenarioClient } from './scenarioClient';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { AssetDraft } from '../motion/AssetComposer';
 import {
   creativeStudios,
@@ -43,6 +42,7 @@ import '../../../packages/design-system/studio/discovery.css';
 import '../motion/sceneDiscovery.css';
 import '../design/design.css';
 import './scenarioStyles';
+import { RiAddLine, RiArrowDownSLine, RiArrowLeftSLine, RiArrowRightLine, RiArrowRightSLine, RiArrowRightUpLine, RiArrowUpLine, RiFilmAiLine, RiHistoryLine, RiLink, RiPlayFill, RiRouteLine, RiSparklingLine } from 'open-design-ui/icons';
 
 const LazySkillsPage = lazy(() =>
   Promise.all([
@@ -213,7 +213,7 @@ function HubCampaignMenu({
   if (deferred) {
     return (
       <div className="om-scenario-error-panel" role="status" data-deferred-p2="true">
-        <RemixIcon name="route-line" size={16} />
+        <RiRouteLine size={16} />
         <span>{t('Workflows are coming in Phase 2.')}</span>
       </div>
     );
@@ -236,10 +236,10 @@ function HubCampaignMenu({
           className="om-fr-history-trigger"
           data-hub-campaign-switcher=""
         >
-          <RemixIcon name="history-line" size={14} />
+          <RiHistoryLine size={14} />
           <span>{t('My kits')}</span>
           <small>{sortedRuns.length}</small>
-          <RemixIcon name="arrow-down-s-line" size={14} />
+          <RiArrowDownSLine size={14} />
         </Button>
       }
     >
@@ -278,7 +278,7 @@ function HubCampaignMenu({
         onClick={() => onOpenScenario('black-friday')}
       >
         <span className="om-ads-campaign-action-row">
-          <RemixIcon name="add-line" size={14} />
+          <RiAddLine size={14} />
           <span>{t('New campaign kit')}</span>
         </span>
       </MenuItem>
@@ -817,7 +817,7 @@ export function ScenarioHub({
             {/* Unified Centered Action Row: Command Bar + Matching-Height Campaign History Switcher */}
             <div className="om-fr-hero-action-row">
               <div className="om-fr-hero-command-bar">
-                <RemixIcon name="link" size={16} className="om-fr-hero-command-ico" aria-hidden="true" />
+                <RiLink size={16} className="om-fr-hero-command-ico" aria-hidden="true" />
                 <input
                   ref={heroInputRef}
                   type="text"
@@ -837,7 +837,7 @@ export function ScenarioHub({
                   size="sm"
                   variant="primary"
                   className="om-fr-hero-command-cta"
-                  icon={<RemixIcon name="sparkling-line" size={14} />}
+                  icon={<RiSparklingLine size={14} />}
                   onClick={() => handleHeroStart()}
                 >
                   {t('Start campaign kit')}
@@ -892,7 +892,7 @@ export function ScenarioHub({
                         <span className="om-fr-showcase-brand">{template.brand}</span>
                         <span className="om-fr-showcase-cta">
                           {t('View style')}
-                          <RemixIcon name="arrow-right-up-line" size={12} />
+                          <RiArrowRightUpLine size={12} />
                         </span>
                       </span>
                     </Button>
@@ -910,7 +910,7 @@ export function ScenarioHub({
               size="xs"
               className="om-fr-carousel-nav om-fr-carousel-nav--prev"
               aria-label={isZh ? '上一组作品' : 'Previous showcase'}
-              icon={<RemixIcon name="arrow-left-s-line" size={18} />}
+              icon={<RiArrowLeftSLine size={18} />}
               onClick={event => {
                 nudgeCarousel(-1);
                 event.currentTarget.blur();
@@ -922,7 +922,7 @@ export function ScenarioHub({
               size="xs"
               className="om-fr-carousel-nav om-fr-carousel-nav--next"
               aria-label={isZh ? '下一组作品' : 'Next showcase'}
-              icon={<RemixIcon name="arrow-right-s-line" size={18} />}
+              icon={<RiArrowRightSLine size={18} />}
               onClick={event => {
                 nudgeCarousel(1);
                 event.currentTarget.blur();
@@ -1007,7 +1007,7 @@ export function ScenarioHub({
                               {overlay?.kind === 'video' && (
                                 <div className="om-fr-bento-video-overlay">
                                   <span className="om-fr-bento-play-btn">
-                                    <RemixIcon name="play-fill" size={14} />
+                                    <RiPlayFill size={14} />
                                   </span>
                                   <span className="om-fr-bento-duration" lang="en">{overlay.duration}</span>
                                 </div>
@@ -1111,7 +1111,7 @@ export function ScenarioHub({
                           <span className="om-fr-agent-switch-index" lang="en">{variant.indexLabel}</span>
                           <span>{isZh ? variant.tagZh : variant.tagEn}</span>
                         </span>
-                        <RemixIcon name="arrow-right-line" size={13} className="om-fr-agent-switch-arrow" />
+                        <RiArrowRightLine size={13} className="om-fr-agent-switch-arrow" />
                       </Button>
                     ))}
                   </div>
@@ -1141,7 +1141,7 @@ export function ScenarioHub({
                         aria-label={isZh ? '立即生成全套物料' : 'Generate full kit'}
                         onClick={() => handleAgentComposerSubmit()}
                       >
-                        <RemixIcon name="arrow-up-line" size={14} />
+                        <RiArrowUpLine size={14} />
                       </Button>
                     </div>
                   </div>
@@ -1171,14 +1171,14 @@ export function ScenarioHub({
                 size="xs"
                 variant="secondary"
                 className="om-fr-kits-motion-cta"
-                icon={<RemixIcon name="film-ai-line" size={14} />}
+                icon={<RiFilmAiLine size={14} />}
                 onClick={() => {
                   reportAdsClick('ads_kits', 'open_scene', { sceneId: 'gemini-4-neon' });
                   launchScenarioOrCreate('gemini-4-neon');
                 }}
               >
                 <span>{t('Motion Ad Kit')}</span>
-                <RemixIcon name="arrow-right-line" size={14} />
+                <RiArrowRightLine size={14} />
               </Button>
             </div>
 
@@ -1244,7 +1244,7 @@ export function ScenarioHub({
                         <h3>{cardTitle}</h3>
                       </Button>
                       <span className="om-fr-cell-enter" aria-hidden="true">
-                        <RemixIcon name="arrow-right-up-line" size={15} />
+                        <RiArrowRightUpLine size={15} />
                       </span>
                     </div>
 

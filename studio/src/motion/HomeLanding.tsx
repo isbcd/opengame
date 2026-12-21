@@ -6,7 +6,6 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { currentProductId } from '../../../shared/product-identity';
 import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { send, slugField } from './reporting';
@@ -30,6 +29,7 @@ import seedanceWordmark from './model-hubs/seedance-2-5/wordmark.webp';
 import seedance26PreviewVideo from './model-hubs/seedance-2-6/explore-featured-seedance-2-6.mp4?no-inline';
 import seedance26Wordmark from './model-hubs/seedance-2-6/wordmark.svg';
 import './homeLanding.css';
+import { RiArrowRightLine, RiArrowRightUpLine } from 'open-design-ui/icons';
 
 /** Rotating hint words in the Agent box, one per kind of work, like a search box's placeholder. */
 const AGENT_HINTS: { text: string; mode: NonNullable<SuperAgentHandoffPayload['mode']> }[] = [
@@ -86,7 +86,7 @@ function AgentCard({ cloudMode, onSubmit }: { cloudMode: boolean; onSubmit: (han
       <div className="om-home-agent-prompt">
         <textarea className="om-home-agent-input" aria-label={label} placeholder={t(hint.text)} rows={3}
           value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={onKeyDown} />
-        <Button variant="plain" type="submit" className="om-home-agent-go" aria-label={t('Send')}><RemixIcon name="arrow-right-line" size={16} /></Button>
+        <Button variant="plain" type="submit" className="om-home-agent-go" aria-label={t('Send')}><RiArrowRightLine size={16} /></Button>
       </div>
     </form>
   );
@@ -183,7 +183,7 @@ function ModelHubCard({ hub, active, onOpen }: { hub: ModelHubCardMeta; active: 
       <img src={hub.poster} alt="" loading="lazy" />
       <span className="om-home-studio-label om-home-model-label">
         <small>{t(hub.vendor)}</small>
-        <span>{t(hub.title)}<RemixIcon name="arrow-right-up-line" size={14} /></span>
+        <span>{t(hub.title)}<RiArrowRightUpLine size={14} /></span>
       </span>
     </Button>
   );

@@ -5,9 +5,9 @@ import { Menu, MenuRadioGroup, MenuRadioItem } from '../components/ui/Menu';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { preloadWorkspacePage } from '../router/lazyPages';
 import { assetKinds, useAssetSourceOptions, type AssetKind, type useAssetBrowser } from './AssetBrowser';
+import { RiArrowDownSLine, RiDeleteBinLine, RiSearchLine } from 'open-design-ui/icons';
 
 /**
  * Library toolbar: asset kinds plus, when enabled, Games and Brand Kit integrated into the same Library workspace.
@@ -47,10 +47,10 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
       </nav>
       {!games && !brandKits && <><Divider orientation="vertical" className="om-asset-toolbar-divider h-4" aria-hidden="true" />
       <div className="om-asset-gallery-options">
-        <Menu modal={false} aria-label={t('Source')} trigger={<Button variant="plain" className="om-nav-item" data-compact aria-label={t('Source')}>{sources.find(item => item.value === source)?.label}<RemixIcon name="arrow-down-s-line" size={14} /></Button>}>
+        <Menu modal={false} aria-label={t('Source')} trigger={<Button variant="plain" className="om-nav-item" data-compact aria-label={t('Source')}>{sources.find(item => item.value === source)?.label}<RiArrowDownSLine size={14} /></Button>}>
           <MenuRadioGroup value={source} onValueChange={value => setSource(String(value))}>{sources.map(item => <MenuRadioItem key={item.value} value={item.value} closeOnClick>{item.label}</MenuRadioItem>)}</MenuRadioGroup>
         </Menu>
-        <Menu modal={false} aria-label={t('Sort')} trigger={<Button variant="plain" className="om-nav-item" data-compact aria-label={t('Sort')}>{sorts.find(item => item.value === sort)?.label}<RemixIcon name="arrow-down-s-line" size={14} /></Button>}>
+        <Menu modal={false} aria-label={t('Sort')} trigger={<Button variant="plain" className="om-nav-item" data-compact aria-label={t('Sort')}>{sorts.find(item => item.value === sort)?.label}<RiArrowDownSLine size={14} /></Button>}>
           <MenuRadioGroup value={sort} onValueChange={value => setSort(String(value))}>{sorts.map(item => <MenuRadioItem key={item.value} value={item.value} closeOnClick>{item.label}</MenuRadioItem>)}</MenuRadioGroup>
         </Menu>
       </div></>}
@@ -60,7 +60,7 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
         size="default"
         type="search"
         className="om-asset-search"
-        prefix={<RemixIcon name="search-line" size={15} className="text-text-muted" />}
+        prefix={<RiSearchLine size={15} className="text-text-muted" />}
         aria-label={t(games ? 'Search games' : 'Search library assets')}
         placeholder={t(games ? 'Search games' : 'Search library assets')}
         value={query}
@@ -74,7 +74,7 @@ export function AssetGalleryToolbar({ browser, onKindChange, games = false, onGa
         }}
         maxLength={200}
       />
-      <Tooltip label={t('Trash')}><IconButton size="sm" variant={kind === 'trash' && !games && !brandKits ? 'secondary' : 'ghost'} aria-label={t('Trash')} aria-pressed={kind === 'trash' && !games && !brandKits} icon={<RemixIcon name="delete-bin-line" size={16} />} onClick={() => onKindChange('trash')} /></Tooltip>
+      <Tooltip label={t('Trash')}><IconButton size="sm" variant={kind === 'trash' && !games && !brandKits ? 'secondary' : 'ghost'} aria-label={t('Trash')} aria-pressed={kind === 'trash' && !games && !brandKits} icon={<RiDeleteBinLine size={16} />} onClick={() => onKindChange('trash')} /></Tooltip>
     </div>
     {(query || (source !== 'all' && !games && !brandKits)) && <div className="om-asset-gallery-clear"><Button variant="plain" className="om-nav-item" onClick={() => { setQuery(''); setSource('all'); }}>{t('Clear filters')}</Button></div>}
   </div>;

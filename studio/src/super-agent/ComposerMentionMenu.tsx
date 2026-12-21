@@ -38,6 +38,7 @@ import { fetchSuperAgentWorkspaceFiles, fetchWorkspaceResources } from './superA
 import { isMediaArtifact, mediaArtifactAttachment } from './assetPresentation';
 import type { ComposerSubmenuKind } from './useComposerResources';
 import { ComposerSubmenu } from './ComposerSubmenu';
+import { RiArrowLeftLine, RiArrowRightSLine, RiCheckLine, RiCloseLine, RiSearchLine } from 'open-design-ui/icons';
 
 export type MentionMenuCategory =
   | 'all'
@@ -1031,11 +1032,11 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
                     className="om-sa-mention-menu-close"
                     aria-label={t('Back to attachment options')}
                     onClick={() => onAttachmentViewChange?.(source === 'workspace' ? 'attachments' : 'motion-attachments')}
-                    icon={<RemixIcon name="arrow-left-line" size={15} />}
+                    icon={<RiArrowLeftLine size={15} />}
                   />
                 )}
                 <div className="om-sa-mention-search">
-                  <RemixIcon name="search-line" size={14} />
+                  <RiSearchLine size={14} />
                   <input
                     ref={searchInputRef}
                     type="text"
@@ -1050,7 +1051,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
                       className="om-sa-mention-search-clear"
                       aria-label={t('Clear search')}
                       onClick={() => onQueryChange('')}
-                      icon={<RemixIcon name="close-line" size={13} />}
+                      icon={<RiCloseLine size={13} />}
                     />
                   )}
                 </div>
@@ -1059,7 +1060,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
                   className="om-sa-mention-menu-close"
                   aria-label={t('Close menu')}
                   onClick={() => onClose(true)}
-                  icon={<RemixIcon name="close-line" size={15} />}
+                  icon={<RiCloseLine size={15} />}
                 />
               </div>
             )}
@@ -1127,7 +1128,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
                               {entry.subtitle && <small>{entry.subtitle}</small>}
                             </span>
                             <span className="om-sa-mention-row-trailing" aria-hidden="true">
-                              {entry.id !== 'upload-files' && entry.id !== 'upload-folder' && <RemixIcon name="arrow-right-s-line" size={16} />}
+                              {entry.id !== 'upload-files' && entry.id !== 'upload-folder' && <RiArrowRightSLine size={16} />}
                               {!isAttachmentMenu && isActive && <kbd className="om-sa-mention-kbd">↵</kbd>}
                             </span>
                           </Button>
@@ -1277,7 +1278,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
                           </span>
                           {kindTag && <span className="om-sa-mention-row-kind">{kindTag}</span>}
                           <span className="om-sa-mention-row-trailing" aria-hidden="true">
-                            {isPicked && <RemixIcon name="check-line" size={14} />}
+                            {isPicked && <RiCheckLine size={14} />}
                             {isActive && <kbd className="om-sa-mention-kbd">↵</kbd>}
                           </span>
                         </Button>

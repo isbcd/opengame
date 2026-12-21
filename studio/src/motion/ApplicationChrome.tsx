@@ -30,6 +30,7 @@ import { useCloudWebMode } from './entitlementModalBus';
 import { isUltraPlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
+import { RiBankCardLine, RiDownload2Line, RiExternalLinkLine, RiGlobalLine, RiLoginBoxLine, RiMore2Line, RiPaletteLine, RiQuestionLine, RiRefreshLine, RiSettings3Line, RiSparklingLine, RiSunLine, RiUser3Line } from 'open-design-ui/icons';
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
@@ -142,12 +143,12 @@ export function ApplicationAccountMenu({
         trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'open_account', nav_target: 'account' });
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_account' });
         openSettings('account');
-      }}><span className="om-menu-label"><RemixIcon name="user-3-line" size={16} /><span className={balanceStyles.identity}><strong>{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span></span></MenuItem>
+      }}><span className="om-menu-label"><RiUser3Line size={16} /><span className={balanceStyles.identity}><strong>{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span></span></MenuItem>
       {canUpgrade && <MenuItem className="om-account-upgrade" onClick={() => {
         trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'upgrade', hook_id: 'plan_tier_gate', nav_target: 'account' });
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_upgrade' });
         openSettings('subscription');
-      }}><span className="om-menu-label"><RemixIcon name="sparkling-line" size={16} />{t('Upgrade')}</span></MenuItem>}
+      }}><span className="om-menu-label"><RiSparklingLine size={16} />{t('Upgrade')}</span></MenuItem>}
       {(balance !== null || share !== null) && <BalanceMenuItem balance={balance} quota={quota} trackingPage={trackingPage} openUsage={() => openSettings('subscription')} />}
       {showYearEndMenuItem && <YearEndAccountMenuItem plan={account.plan} billingInterval={account.billingInterval} share={share} trackingPage={trackingPage} onCheckout={markYearEndCheckoutReturn} />}
       {!showYearEndMenuItem && <MenuSeparator />}
@@ -155,11 +156,11 @@ export function ApplicationAccountMenu({
         trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'manage_subscription', hook_id: 'workspace_upgrade', nav_target: 'account' });
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });
         openSettings('subscription');
-      }}><span className="om-menu-label"><RemixIcon name="bank-card-line" size={16} />{t('Subscription & usage')}</span></MenuItem>
-      {brandKitEnabled && <MenuItem onClick={() => openSettings('brand-kit')}><span className="om-menu-label"><RemixIcon name="palette-line" size={16} />{t('Brand Kit')}</span></MenuItem>}
+      }}><span className="om-menu-label"><RiBankCardLine size={16} />{t('Subscription & usage')}</span></MenuItem>
+      {brandKitEnabled && <MenuItem onClick={() => openSettings('brand-kit')}><span className="om-menu-label"><RiPaletteLine size={16} />{t('Brand Kit')}</span></MenuItem>}
       <MenuSeparator />
-      <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RemixIcon name="settings-3-line" size={16} />{t('Settings')}</span></MenuItem>
-      <MenuSubmenu aria-label={t('Appearance')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RemixIcon name="sun-line" size={16} />{t('Appearance')}</span>} detail={t(themeLabels[theme])}>
+      <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RiSettings3Line size={16} />{t('Settings')}</span></MenuItem>
+      <MenuSubmenu aria-label={t('Appearance')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RiSunLine size={16} />{t('Appearance')}</span>} detail={t(themeLabels[theme])}>
         <MenuRadioGroup value={theme}>
           {(['light', 'dark', 'system'] as const).map(value => (
             <MenuRadioItem key={value} value={value} closeOnClick onClick={event => {
@@ -173,23 +174,23 @@ export function ApplicationAccountMenu({
           ))}
         </MenuRadioGroup>
       </MenuSubmenu>
-      <MenuSubmenu aria-label={t('Language')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RemixIcon name="global-line" size={16} />{t('Language')}</span>} detail={languages.find(language => language.locale === locale)?.label}>
+      <MenuSubmenu aria-label={t('Language')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RiGlobalLine size={16} />{t('Language')}</span>} detail={languages.find(language => language.locale === locale)?.label}>
         <MenuRadioGroup value={locale} onValueChange={value => setLocale(value as Locale)}>{languages.map(language => <MenuRadioItem key={language.locale} value={language.locale} closeOnClick>{language.label}</MenuRadioItem>)}</MenuRadioGroup>
       </MenuSubmenu>
       <MenuSeparator />
-      {repositorySupportLinks.map(link => <MenuItem key={link.href} render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>)}
+      {repositorySupportLinks.map(link => <MenuItem key={link.href} render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}<RiExternalLinkLine className="om-menu-external" size={14} /></span></MenuItem>)}
       {desktopApp && (
         <>
           <MenuItem onClick={() => { void getDesktopBridge()?.checkForUpdates(); openSettings('about'); }}>
-            <span className="om-menu-label"><RemixIcon name="refresh-line" size={16} />{t('Check for updates')}</span>
+            <span className="om-menu-label"><RiRefreshLine size={16} />{t('Check for updates')}</span>
           </MenuItem>
           <MenuItem onClick={() => { void exportDesktopDiagnosticBundle(); }}>
-            <span className="om-menu-label"><RemixIcon name="download-2-line" size={16} />{t('Export diagnostic logs')}</span>
+            <span className="om-menu-label"><RiDownload2Line size={16} />{t('Export diagnostic logs')}</span>
           </MenuItem>
         </>
       )}
-      {account?.authMode === 'oidc' && signedIn && <MenuItem onClick={() => void signOut()}><span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{t('Sign out')}</span></MenuItem>}
-      <MenuItem onClick={() => openSettings('help')}><span className="om-menu-label"><RemixIcon name="question-line" size={16} />{t('Help')}</span></MenuItem>
+      {account?.authMode === 'oidc' && signedIn && <MenuItem onClick={() => void signOut()}><span className="om-menu-label"><RiLoginBoxLine size={16} style={{ transform: 'scaleX(-1)' }} />{t('Sign out')}</span></MenuItem>}
+      <MenuItem onClick={() => openSettings('help')}><span className="om-menu-label"><RiQuestionLine size={16} />{t('Help')}</span></MenuItem>
     </>
   );
 
@@ -199,7 +200,7 @@ export function ApplicationAccountMenu({
     <span className="ui-skeleton om-avatar-skeleton" data-testid="od-silent-signin-avatar" />
   ) : (
     <>
-      <RemixIcon className="om-default-avatar-icon om-default-avatar-icon-outline" name="user-3-line" size={14} />
+      <RiUser3Line className="om-default-avatar-icon om-default-avatar-icon-outline" size={14} />
       <svg className="om-default-avatar-icon om-default-avatar-icon-solid" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 22H4V20C4 17.2386 6.23858 15 9 15H15C17.7614 15 20 17.2386 20 20V22ZM12 13C8.68629 13 6 10.3137 6 7C6 3.68629 8.68629 1 12 1C15.3137 1 18 3.68629 18 7C18 10.3137 15.3137 13 12 13Z" /></svg>
     </>
   );
@@ -226,7 +227,7 @@ export function ApplicationAccountMenu({
                 aria-label={t('Account menu')}
                 onPointerEnter={() => preloadWorkspacePage('settings')}
                 onFocus={() => preloadWorkspacePage('settings')}
-                icon={<RemixIcon name="settings-3-line" size={16} />}
+                icon={<RiSettings3Line size={16} />}
               />
             }
           >
@@ -260,7 +261,7 @@ export function ApplicationAccountMenu({
               <strong>{userName}</strong>
               {planText && <small>{planText}</small>}
             </span>}
-            {!showGuestAvatar && <RemixIcon name="more-2-line" size={14} className="om-app-sidebar-account-chevron" />}
+            {!showGuestAvatar && <RiMore2Line size={14} className="om-app-sidebar-account-chevron" />}
           </Button>
         }
       >

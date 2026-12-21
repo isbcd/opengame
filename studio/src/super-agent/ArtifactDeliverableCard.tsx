@@ -32,6 +32,7 @@ import {
   resolveArtifactMediaUrl,
   useInlineAudioPlayer,
 } from './MediaPreviewLightbox';
+import { RiArrowDownSLine, RiArrowRightSLine, RiArrowRightUpLine, RiDownload2Line, RiExternalLinkLine, RiFolderOpenLine, RiLink, RiLoader4Line, RiPaletteLine, RiPlayFill, RiUpload2Line } from 'open-design-ui/icons';
 
 export type DeliverableTone = 'agent' | 'coding' | 'image' | 'video' | 'audio';
 
@@ -725,7 +726,7 @@ export function ArtifactDeliverableCard({
           aria-pressed={publishPanelOpen}
           onClick={handleToggleGamePublish}
         >
-          <RemixIcon name="upload-2-line" size={13} />
+          <RiUpload2Line size={13} />
           <span>{t('Publish')}</span>
         </Button>
       )}
@@ -760,7 +761,7 @@ export function ArtifactDeliverableCard({
           disabled={exportBusy}
           onClick={() => void handleGameExport()}
         >
-          <RemixIcon name={exportBusy ? 'loader-4-line' : 'download-2-line'} size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />
+          {exportBusy ? <RiLoader4Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} /> : <RiDownload2Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />}
           <span>{t('Export ZIP')}</span>
         </Button>
       )}
@@ -782,9 +783,9 @@ export function ArtifactDeliverableCard({
               disabled={exportBusy}
               aria-expanded={exportMenuOpen}
             >
-              <RemixIcon name={exportBusy ? 'loader-4-line' : 'download-2-line'} size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />
+              {exportBusy ? <RiLoader4Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} /> : <RiDownload2Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />}
               <span>{t('Export')}</span>
-              <RemixIcon name="arrow-down-s-line" size={12} />
+              <RiArrowDownSLine size={12} />
             </Button>
           }
         >
@@ -814,7 +815,7 @@ export function ArtifactDeliverableCard({
           disabled={exportBusy}
           onClick={() => handleDownloadMediaArtifact(artifact)}
         >
-          <RemixIcon name={exportBusy ? 'loader-4-line' : 'download-2-line'} size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />
+          {exportBusy ? <RiLoader4Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} /> : <RiDownload2Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />}
           <span>{t('Download')}</span>
         </Button>
       )}
@@ -826,7 +827,7 @@ export function ArtifactDeliverableCard({
           className="om-sa-deliverable-btn"
           onClick={() => onOpenInAssets(artifact.assetId!, artifact.versionId)}
         >
-          <RemixIcon name="folder-open-line" size={13} />
+          <RiFolderOpenLine size={13} />
           <span>{t('Open in Assets')}</span>
         </Button>
       )}
@@ -844,7 +845,7 @@ export function ArtifactDeliverableCard({
             )
           }
         >
-          <RemixIcon name={exportBusy ? 'loader-4-line' : 'download-2-line'} size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />
+          {exportBusy ? <RiLoader4Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} /> : <RiDownload2Line size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />}
           <span>{t('Export ZIP')}</span>
         </Button>
       )}
@@ -856,7 +857,7 @@ export function ArtifactDeliverableCard({
           className="om-sa-deliverable-btn"
           onClick={() => onOpenInBrandKit(artifact.kitId)}
         >
-          <RemixIcon name="palette-line" size={13} />
+          <RiPaletteLine size={13} />
           <span>{t('Open in Brand Kit')}</span>
         </Button>
       )}
@@ -868,7 +869,7 @@ export function ArtifactDeliverableCard({
           className="om-sa-deliverable-btn"
           onClick={() => onCopyText(artifact.url!)}
         >
-          <RemixIcon name="link" size={13} />
+          <RiLink size={13} />
           <span>{t('Copy link')}</span>
         </Button>
       )}
@@ -880,7 +881,7 @@ export function ArtifactDeliverableCard({
           className="om-sa-deliverable-btn"
           onClick={() => window.open(artifact.url!, '_blank', 'noopener,noreferrer')}
         >
-          <RemixIcon name="external-link-line" size={13} />
+          <RiExternalLinkLine size={13} />
           <span>{t('Open in browser')}</span>
         </Button>
       )}
@@ -965,7 +966,7 @@ export function ArtifactDeliverableCard({
               <span className="om-sa-deliverable-stage-scrim" aria-hidden="true" />
               {isPlayableStage && !showViewerActiveState && (
                 <span className="om-sa-deliverable-stage-play" aria-hidden="true">
-                  <RemixIcon name="play-fill" size={20} />
+                  <RiPlayFill size={20} />
                 </span>
               )}
             </Button>
@@ -1016,7 +1017,7 @@ export function ArtifactDeliverableCard({
               </span>
               {!usesInlinePreview && (
                 <span className="om-sa-deliverable-open-cue" aria-hidden="true">
-                  <RemixIcon name={isExternalWebUrl ? 'arrow-right-up-line' : 'arrow-right-s-line'} size={16} />
+                  {isExternalWebUrl ? <RiArrowRightUpLine size={16} /> : <RiArrowRightSLine size={16} />}
                 </span>
               )}
             </Button>

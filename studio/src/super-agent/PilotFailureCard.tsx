@@ -3,13 +3,13 @@ import { Button } from 'open-design-ui/button';
 import type { SuperAgentPilotFailure } from '../../../shared/super-agent';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { newCampaignEntryId } from '../motion/campaignAttribution';
 import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
+import { RiErrorWarningLine, RiFlashlightLine } from 'open-design-ui/icons';
 
 export function PilotFailureCard({ failure, message, onChooseModel }: {
   failure: SuperAgentPilotFailure;
@@ -77,7 +77,7 @@ export function PilotFailureCard({ failure, message, onChooseModel }: {
       <div className="om-sa-action-card-head">
         <div className="om-sa-action-card-title">
           <span className="om-sa-action-card-icon" aria-hidden="true">
-            <RemixIcon name={topUp ? 'error-warning-line' : 'flashlight-line'} size={15} />
+            {topUp ? <RiErrorWarningLine size={15} /> : <RiFlashlightLine size={15} />}
           </span>
           <strong>{title}</strong>
         </div>

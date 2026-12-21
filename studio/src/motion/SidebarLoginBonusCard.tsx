@@ -6,13 +6,13 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { startSignupGrantLogin } from './accountLogin';
 import { reportEntitlementGateView } from './pageTracking';
 import { newTrackingId } from './reporting';
 import { signupImageFamilies } from './signupImageFamilies';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import styles from './SidebarLoginBonusCard.module.css';
+import { RiArrowRightLine, RiCloseLine } from 'open-design-ui/icons';
 
 const dismissedUntilKey = `${currentProductId()}:signup-grant-card-dismissed-until`;
 const delayMs = 2000;
@@ -57,14 +57,14 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: b
   return (
     <section className={styles.card} aria-label={t('Sign in for ~5 free images')} data-testid="sidebar-login-bonus-card">
       <IconButton size="xs" type="button" className={styles.dismiss} aria-label={t('Dismiss')} onClick={dismiss}
-        icon={<RemixIcon name="close-line" size={16} />} />
+        icon={<RiCloseLine size={16} />} />
       <div className={styles.body}>
         <h3 className={styles.title}>{t('Sign in for ~5 free images')}</h3>
         {families && <p className={styles.subtitle}>{t('Supports {models}', { models: families })}</p>}
       </div>
       <Button variant="plain" type="button" className={styles.cta}
         onClick={() => void startSignupGrantLogin('explore_grant_float_card', page, entryId)}>
-        <span>{t('Go to sign in')}</span><RemixIcon name="arrow-right-line" size={13} className={styles.ctaArrow} />
+        <span>{t('Go to sign in')}</span><RiArrowRightLine size={13} className={styles.ctaArrow} />
       </Button>
     </section>
   );

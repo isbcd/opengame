@@ -132,6 +132,7 @@ import {
   updateSuperAgentQueuedMessage,
 } from './superAgentClient';
 import './superAgent.css';
+import { RiCloseLine, RiDownload2Line } from 'open-design-ui/icons';
 
 type InternalArtifactRoute =
   | { kind: 'artifact'; artifactId: string }
@@ -4477,7 +4478,7 @@ export function SuperAgentWorkspace({
                 variant="plain"
                 aria-label={t('Close')}
                 onClick={() => setFeedbackOpen(false)}
-                icon={<RemixIcon name="close-line" size={16} />}
+                icon={<RiCloseLine size={16} />}
               />
             </div>
 
@@ -4538,7 +4539,7 @@ export function SuperAgentWorkspace({
                   className="om-sa-feedback-export-btn"
                   onClick={handleExportSessionLogs}
                 >
-                  <RemixIcon name="download-2-line" size={14} />
+                  <RiDownload2Line size={14} />
                   <span>{t('Download log ZIP')}</span>
                 </Button>
               )}
