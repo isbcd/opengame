@@ -1,3 +1,4 @@
+import { composerStorageKey } from './legacyComposerDrafts';
 import { AUTH_PENDING_DRAFT_KEY, GUEST_STUDIO_AUTOSUBMIT_KEY, STUDIO_DRAFTS_STORAGE_KEY, revokeStudioIntent, studioSessionStorage } from './studioDraftSession';
 import { localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
 import { studioPathname, studioHref } from '../utils/publicBase';
@@ -6,7 +7,7 @@ import { getPrivateSwrIdentity } from './swrCache';
 export { AUTH_PENDING_DRAFT_KEY };
 
 export function scopedDraftKey(key: string, owner = getPrivateSwrIdentity()): string {
-  return owner ? `${key}:${encodeURIComponent(owner)}` : key;
+  return composerStorageKey(key, owner);
 }
 export const HOME_DRAFT_STORAGE_KEY = 'motion.home.draft.v1';
 export { STUDIO_DRAFTS_STORAGE_KEY };

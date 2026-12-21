@@ -11,17 +11,17 @@ import { sessionHref } from './workspaceRouting';
 import { useWorkspaceChrome } from './WorkspaceFrame';
 import { ModePicker } from './ModePicker';
 import { scopedDraftKey, HOME_DRAFT_STORAGE_KEY } from './authRecoveryStore';
-import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from './swrCache';
+import { subscribePrivateSwrIdentity, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from './swrCache';
 
 function useDraft(base: string) {
   const epoch = useSyncExternalStore(subscribePrivateStorageInvalidation, getPrivateStorageEpoch, () => 0);
   const key = scopedDraftKey(base);
   const [snapshot, setSnapshot] = useState<{ key: string; epoch: number; value: string }>();
-  let draft = '';
-  if (snapshot?.key === key && snapshot.epoch === epoch) draft = snapshot.value;
-  else if (isCurrentPrivateStorageEpoch(epoch)) {
-    try { draft = localStorage.getItem(key) || ''; } catch {}
-  }
+  const draft = useSyncExternalStore(subscribePrivateSwrIdentity, () => {
+    if (snapshot?.key === key && snapshot.epoch === epoch) return snapshot.value;
+    if (!isCurrentPrivateStorageEpoch(epoch)) return '';
+    try { return localStorage.getItem(key) || ''; } catch { return ''; }
+  }, () => '');
   function update(value: string) {
     if (!isCurrentPrivateStorageEpoch(epoch)) return;
     setSnapshot({ key, epoch, value });

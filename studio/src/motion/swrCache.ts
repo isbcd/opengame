@@ -1,3 +1,4 @@
+import { legacyComposerMigration } from './legacyComposerDrafts';
 import { clearPrivateAccountStorage, PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
 
 export type SwrCacheScope = 'public' | 'private';
@@ -26,6 +27,7 @@ const privateStorageListeners = new Set<(leavingAccount: boolean) => void>();
 let privateStorageEpoch = 0;
 let privateAccountLeaveEpoch = 0;
 let scopeVerifiedInTab = false;
+let migrateLegacyDrafts: (() => boolean) | null = null;
 type RemoteAccountChange = 'account-changed' | 'signed-out' | 'scope-cleared' | 'scope-changed';
 const remoteAccountListeners = new Set<(change: RemoteAccountChange) => void>();
 let privateCacheEpoch = 0;
@@ -177,6 +179,7 @@ export function getPrivateSwrIdentity(): string | null {
   try {
     const persisted = storage.getItem(PRIVATE_SCOPE_STORAGE_KEY);
     activePrivateScope = persisted && persisted.trim() ? persisted.trim() : null;
+    if (activePrivateScope) migrateLegacyDrafts = legacyComposerMigration(storage, activePrivateScope);
     return activePrivateScope;
   } catch {
     return null;
@@ -200,7 +203,10 @@ export function setPrivateSwrIdentity(
   // Mark verified before the no-op early return so a returning tab whose persisted
   // scope already matches the live account still retires drafts on a later sign-out.
   if (nextScope !== null) scopeVerifiedInTab = true;
+  const migrate = migrateLegacyDrafts;
+  migrateLegacyDrafts = null;
   if (currentScope === nextScope) {
+    if (userPart && userPart !== 'signed-in' && workspacePart && migrate?.()) notifyPrivateIdentityChanged();
     return false;
   }
   if (nextScope === null) scopeVerifiedInTab = false;
@@ -330,6 +336,7 @@ export function clearPrivateSwrCache(): void {
   const previousScope = getPrivateSwrIdentity();
   const wasVerified = scopeVerifiedInTab;
   scopeVerifiedInTab = false;
+  migrateLegacyDrafts = null;
   activePrivateScope = null;
   const storage = getStorage();
   if (storage) {
@@ -397,6 +404,7 @@ if (typeof window !== 'undefined') {
         const change = JSON.parse(raw) as { signedOut?: boolean };
         const signedOut = nextScope === null && change.signedOut === true;
         if (nextScope === null) scopeVerifiedInTab = false;
+        migrateLegacyDrafts = null;
         activePrivateScope = nextScope;
         const leavingRemoteAccount = signedOut || (scopeChanged && previousScope != null);
         notifyRemoteAccountChange(signedOut ? 'signed-out' : 'account-changed');
@@ -405,6 +413,7 @@ if (typeof window !== 'undefined') {
         dispatchPrivateAccountChanged(signedOut, true);
       } else if (scopeChanged) {
         if (nextScope === null) scopeVerifiedInTab = false;
+        migrateLegacyDrafts = null;
         activePrivateScope = nextScope;
         // A cleared scope can precede the confirmed logout notification. Pause
         // private reads now, but do not treat that alone as a user-initiated logout.
