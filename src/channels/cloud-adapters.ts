@@ -93,7 +93,7 @@ export interface CloudPublishApprovalPort {
       workspace: string;
       kind: ChannelDeployTargetKind;
       project: string;
-      action: 'deploy';
+      action: 'deploy' | 'unpublish';
       parameters: Readonly<Record<string, string>>;
     },
   ): Promise<{ approvalUrl: string; message: string } | null | undefined>;
@@ -271,6 +271,25 @@ export function createCloudChannelAdapters(deps: {
       };
       const svc = pickPublicationService(input.targetKind);
       if (!svc) return { status: 'not_published', targetKind: input.targetKind, projectId: input.projectId };
+      if (input.requireApproval) {
+        const required = await deps.publishApprovals.require(deps.appOrigin, {
+          user: owner.ownerId,
+          workspace: owner.workspaceId,
+          kind: input.targetKind,
+          project: input.projectId,
+          action: 'unpublish',
+          parameters: { mode: 'stop', ...(input.channelPlatform ? { channel: input.channelPlatform } : {}) },
+        });
+        if (required) {
+          return {
+            status: 'approval_required',
+            targetKind: input.targetKind,
+            projectId: input.projectId,
+            approvalUrl: required.approvalUrl,
+            message: required.message,
+          };
+        }
+      }
       await svc.change(actor, input.projectId, 'stop');
       return { status: 'stopped', targetKind: input.targetKind, projectId: input.projectId };
     },

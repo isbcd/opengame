@@ -1302,6 +1302,18 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       const tokens = cmdArgs.split(/\s+/).filter(Boolean);
       const subAction = tokens[0] === 'status' || tokens[0] === 'stop' ? tokens.shift()! : 'publish';
       const deployAction: ChannelActorAction = subAction === 'status' ? 'deploy_read' : 'deploy_write';
+      if (isCollaborator && subAction !== 'status') {
+        const replies = await emitReplies(channel, event, [{
+          chatId: event.chatId,
+          threadId: event.threadId,
+          replyToMessageId: event.messageId,
+          text: isZhDeploy
+            ? '仅渠道所有者可执行发布或停止发布操作。'
+            : 'Only the channel owner can publish or stop deployments.',
+          contextMeta: event.contextMeta,
+        }], dryRun, adapter, existingSession?.superAgentChatId);
+        return { handled: false, command: 'deploy', ignoredReason: 'forbidden', replies };
+      }
       if (deps.authorizeActor) {
         const authz = await deps.authorizeActor(owner, event, deployAction);
         if (!authz.allowed) {
@@ -1354,10 +1366,30 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         return { handled: true, command: 'deploy', superAgentChatId: existingSession?.superAgentChatId, replies };
       }
 
+      // Idempotency guard so rapid repeated interactive deploy button clicks execute strictly once.
+      if (event.interactionAction?.kind === 'deploy' && subAction !== 'status') {
+        const deployDedupKey = `deploy:${subAction}:${target.targetKind}:${target.projectId}`;
+        const deployClaimed = await coordinator.claimEventDedup(channel.id, deployDedupKey, 300);
+        if (!deployClaimed) {
+          const replies = await emitReplies(channel, event, [{
+            chatId: event.chatId,
+            threadId: event.threadId,
+            replyToMessageId: event.messageId,
+            text: isZhDeploy ? '该部署操作已提交，无需重复点击。' : 'This deploy action has already been submitted.',
+            contextMeta: event.contextMeta,
+          }], dryRun, adapter, existingSession?.superAgentChatId);
+          return { handled: true, command: 'deploy', superAgentChatId: existingSession?.superAgentChatId, replies };
+        }
+      }
+
       const deployRes = subAction === 'status'
         ? await deploy.getPublicationStatus(owner, target)
         : subAction === 'stop'
-          ? await deploy.stopPublication(owner, target)
+          ? await deploy.stopPublication(owner, {
+              ...target,
+              requireApproval: channel.config.requireDeployApproval,
+              channelPlatform: channel.platform,
+            })
           : await deploy.publishProject(owner, {
               ...target,
               requireApproval: channel.config.requireDeployApproval,
@@ -1365,14 +1397,24 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
             });
 
       const isZh = isChinesePrompt(event.text);
+      const isStopAction = subAction === 'stop';
       const links: OutboundLinkItem[] = [];
       if (deployRes.url) links.push({ label: isZh ? '打开在线链接' : 'Open Live Link', url: deployRes.url });
-      if (deployRes.approvalUrl) links.push({ label: isZh ? '在浏览器确认发布' : 'Confirm Publish in Browser', url: deployRes.approvalUrl });
+      if (deployRes.approvalUrl) {
+        links.push({
+          label: isStopAction
+            ? (isZh ? '在浏览器确认停止发布' : 'Confirm Unpublish in Browser')
+            : (isZh ? '在浏览器确认发布' : 'Confirm Publish in Browser'),
+          url: deployRes.approvalUrl,
+        });
+      }
 
       const title = deployRes.status === 'published'
         ? (isZh ? '已发布上线' : 'Deployed live')
         : deployRes.status === 'approval_required'
-          ? (isZh ? '等待发布确认' : 'Publish approval required')
+          ? (isStopAction
+              ? (isZh ? '等待下线确认' : 'Unpublish approval required')
+              : (isZh ? '等待发布确认' : 'Publish approval required'))
           : deployRes.status === 'stopped'
             ? (isZh ? '已停止发布' : 'Deployment stopped')
             : (isZh ? '发布状态' : 'Deployment status');
@@ -1388,14 +1430,20 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
             ? `你的 ${target.targetKind} 项目已上线！${deployRes.url ? `\n${deployRes.url}` : ''}`
             : `Your ${target.targetKind} project is live!${deployRes.url ? `\n${deployRes.url}` : ''}`)
         : deployRes.status === 'approval_required'
-          ? (isZh
-              ? `请打开确认链接，将这个 ${target.targetKind} 项目发布为公开访问。`
-              : `Open the confirmation link to publish this ${target.targetKind} project publicly.`)
+          ? (isStopAction
+              ? (isZh
+                  ? `请打开确认链接，停止这个 ${target.targetKind} 项目的公开发布。`
+                  : `Open the confirmation link to unpublish this ${target.targetKind} project.`)
+              : (isZh
+                  ? `请打开确认链接，将这个 ${target.targetKind} 项目发布为公开访问。`
+                  : `Open the confirmation link to publish this ${target.targetKind} project publicly.`))
           : deployRes.message || `Status: ${deployRes.status}`;
       const footer = deployRes.status === 'published'
         ? (isZh ? '可以直接分享给伙伴体验' : 'Ready to share with teammates and friends.')
         : deployRes.status === 'approval_required'
-          ? (isZh ? '确认前不会对外公开' : 'Nothing is public until you confirm.')
+          ? (isStopAction
+              ? (isZh ? '确认前当前链接仍保持可访问' : 'The live link stays active until you confirm.')
+              : (isZh ? '确认前不会对外公开' : 'Nothing is public until you confirm.'))
           : undefined;
 
       const cardTone: OutboundChannelMessage['cardTone'] = deployRes.status === 'published'

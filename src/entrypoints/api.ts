@@ -308,6 +308,30 @@ import { WechatPublishStore } from '../services/wechat-publish-store.ts';
 import { wechatPublishRoutes } from '../routes/games/wechat-publish.ts';
 import { pgGamePublications, type GamePublicationStore } from '../services/game-publication-store.ts';
 import { fleetRetireWorkspace } from '../../gateway/cloud/shelf/retire.ts';
+import { ChannelCredentialCipher } from '../channels/crypto.ts';
+import { createPgChannelStore } from '../channels/stores/pg-store.ts';
+import {
+  createLocalChannelCoordinator,
+  createRedisChannelCoordinator,
+  type ChannelEventBusLike,
+  type ChannelRedisLike,
+} from '../channels/stores/redis-coord.ts';
+import {
+  createInMemoryCloudTurnJobPort,
+  createRedisCloudTurnJobPort,
+  type CloudTurnJobPort,
+} from '../channels/turn-job-port.ts';
+import { createCloudChannelAdapters, type CloudChannelBridgePort } from '../channels/cloud-adapters.ts';
+import { createChannelRouter } from '../channels/router.ts';
+import { createChannelService, type ChannelService } from '../channels/service.ts';
+import { createChannelRoutes } from '../channels/routes.ts';
+import type { ChannelCoordinatorPort, ChannelStorePort } from '../channels/types.ts';
+import { createPgPersonalAgentStore } from '../personal-agent/pg-store.ts';
+import { createPersonalAgentRuntime, type PersonalAgentRuntime } from '../personal-agent/runtime.ts';
+import { createPersonalAgentRoutes } from '../personal-agent/routes.ts';
+import { createHttpLlmBrainPort } from '../personal-agent/llm-client.ts';
+import { createAmrGatedBrainPort } from '../personal-agent/amr-billing.ts';
+import type { PersonalAgentBrainPort, PersonalAgentStorePort } from '../personal-agent/types.ts';
 import {
   DEFAULT_GAME_RUNTIME_TRACERT_UPSTREAM,
   GAME_RUNTIME_ANALYTICS_RELAY_PATH,
@@ -482,7 +506,7 @@ export type ApiEventBusPort = StudioEventBusPort &
   };
 
 /** Shape of `gateway/cloud-bridge.ts`; declared here so the strict cloud type check never loads it. */
-interface CloudBridge extends CloudBridgeRequestHandler {
+interface CloudBridge extends CloudBridgeRequestHandler, CloudChannelBridgePort {
   saveChatUpload: SaveChatUpload;
   createOwnedGame: CreateOwnedGame;
   refreshGameDelivery(
@@ -903,6 +927,14 @@ export interface CreateApiAppDeps {
    * do not model `agent_turns` / `agent_chats` can still exercise write routes (OPEND-6424).
    */
   readonly resolveActiveAgentTurn?: (auth: AuthContext, projectId: string) => Promise<ActiveProjectAgentTurn | null>;
+  /** Optional Redis client used by the cloud Channels coordinator and durable turn-job port. */
+  readonly channelRedis?: Redis;
+  readonly channelStore?: ChannelStorePort;
+  readonly channelCoordinator?: ChannelCoordinatorPort;
+  readonly channelTurnJobPort?: CloudTurnJobPort;
+  readonly channelFetch?: typeof fetch;
+  readonly personalAgentStore?: PersonalAgentStorePort;
+  readonly personalAgentBrain?: PersonalAgentBrainPort;
 }
 
 export interface ApiAppServices {
@@ -924,6 +956,10 @@ export interface ApiAppServices {
   readonly gameInteractions: GameInteractionService;
   readonly gamePlay: GamePlayService;
   readonly gameSearch: GameSearchService;
+  readonly channelService: ChannelService;
+  readonly channelCoordinator: ChannelCoordinatorPort;
+  readonly channelTurnJobPort: CloudTurnJobPort;
+  readonly personalAgentRuntime: PersonalAgentRuntime;
 }
 
 export interface ApiServerHandle {
@@ -3610,6 +3646,121 @@ export function createApiApp(deps: CreateApiAppDeps): {
       (await loadCloudBridge(config, authStore)).refreshGameDelivery(owner, gameId, trackingActor),
   }) : undefined);
 
+  const channelFetch = deps.channelFetch ?? lens.createFetch({ spanNamePrefix: 'channels-odi' });
+  const channelCipher = new ChannelCredentialCipher(config);
+  const channelStore = deps.channelStore ?? createPgChannelStore(db, channelCipher);
+  const channelEventBus = (
+    typeof (eventBus as unknown as Partial<ChannelEventBusLike>).publish === 'function'
+    && typeof (eventBus as unknown as Partial<ChannelEventBusLike>).subscribe === 'function'
+  )
+    ? (eventBus as unknown as ChannelEventBusLike)
+    : undefined;
+  const channelCoordinatorMode: 'redis' | 'local' = deps.channelCoordinator
+    ? (deps.channelRedis ? 'redis' : 'local')
+    : (deps.channelRedis && channelEventBus ? 'redis' : 'local');
+  const channelCoordinator = deps.channelCoordinator ?? (
+    deps.channelRedis && channelEventBus
+      ? createRedisChannelCoordinator(deps.channelRedis as unknown as ChannelRedisLike, channelEventBus)
+      : createLocalChannelCoordinator()
+  );
+  const channelTurnJobPort = deps.channelTurnJobPort ?? (
+    deps.channelRedis
+      ? createRedisCloudTurnJobPort(deps.channelRedis)
+      : createInMemoryCloudTurnJobPort()
+  );
+
+  const cloudChannelAdapters = createCloudChannelAdapters({
+    cloudBridgeEnabled: isCloudBridgeEnabled(config),
+    loadBridge: () => loadCloudBridge(config, authStore, authCache, db),
+    resolveChannelSession: () => undefined,
+    resolveTrackingActor: async () => undefined,
+    authStore,
+    authMode: config.AUTH_MODE,
+    assets,
+    publishApprovals,
+    appOrigin: appOriginUrl.origin,
+    publication,
+    designPublication,
+    motionPublication,
+  });
+
+  const personalAgentStore = deps.personalAgentStore ?? createPgPersonalAgentStore(db);
+  const amrInternalToken =
+    config.OPENGAME_INTERNAL_API_TOKEN
+    || config.OPENDESIGN_INTERNAL_API_TOKEN
+    || '';
+  const personalAgentBrain: PersonalAgentBrainPort | undefined = deps.personalAgentBrain ?? (
+    config.AMR_API_INTERNAL_URL && amrInternalToken
+      ? createAmrGatedBrainPort({
+          inner: createHttpLlmBrainPort(
+            () => ({
+              provider: 'amr-gateway',
+              protocol: 'openai',
+              baseUrl: `${config.AMR_API_INTERNAL_URL!.replace(/\/+$/, '')}/api/v1/model-gateway/v1`,
+              apiKey: amrInternalToken,
+              model: 'gpt-4o-mini',
+              authMode: 'internal-token',
+            }),
+            channelFetch,
+            { cloudMode: true },
+          ),
+          amrBaseUrl: config.AMR_API_INTERNAL_URL,
+          internalToken: amrInternalToken,
+          fetchImpl: channelFetch,
+          onPreflightBlocked: (ev) => {
+            logger.warn('Odi AMR billing preflight blocked', {
+              workspaceId: ev.workspaceId,
+              ownerId: ev.ownerId,
+              requestId: ev.requestId,
+              status: ev.status,
+              code: ev.code,
+              reason: ev.reason,
+            });
+          },
+        })
+      : undefined
+  );
+
+  const personalAgentRuntime = createPersonalAgentRuntime({
+    store: personalAgentStore,
+    sessions: cloudChannelAdapters.personalAgentSessions,
+    deploy: cloudChannelAdapters.channelDeploy,
+    publicOrigin: appOriginUrl.origin,
+    brain: personalAgentBrain,
+    cloudMode: true,
+    schedulerSupported: false,
+  });
+
+  const channelRouter = createChannelRouter({
+    store: channelStore,
+    coordinator: channelCoordinator,
+    runner: cloudChannelAdapters.channelRunner,
+    deploy: cloudChannelAdapters.channelDeploy,
+    personalAgent: personalAgentRuntime.channelPort,
+    publicOrigin: appOriginUrl.origin,
+    previewOrigin: config.PREVIEW_PUBLIC_ORIGIN ?? undefined,
+    fetchImpl: channelFetch,
+    logger: {
+      info: (msg, meta) => logger.info(msg, meta),
+      warn: (msg, meta) => logger.warn(msg, meta),
+      error: (msg, meta) => logger.error(msg, meta),
+    },
+  });
+
+  // Never instantiate or start a channel long-connection gateway inside the API process;
+  // persistent WS gateways run exclusively in standalone `worker-channels` replicas.
+  const channelService = createChannelService({
+    store: channelStore,
+    coordinator: channelCoordinator,
+    router: channelRouter,
+    publicOrigin: appOriginUrl.origin,
+    fetchImpl: channelFetch,
+    cloudMode: true,
+    assertEncryptionReady: () => {
+      channelCipher.getActiveKeyVersion();
+    },
+  });
+
   const services: ApiAppServices = {
     authStore,
     gateway,
@@ -3629,6 +3780,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
     gameInteractions,
     gamePlay,
     gameSearch,
+    channelService,
+    channelCoordinator,
+    channelTurnJobPort,
+    personalAgentRuntime,
   };
 
   const amrIdentity =
@@ -4177,12 +4332,20 @@ export function createApiApp(deps: CreateApiAppDeps): {
     const [postgres, redis, s3] = await Promise.all([checkPg(), checkRedis(), checkS3()]);
     const catalogReady = isCatalogReady?.() ?? true;
     if (!catalogReady) errors.push('prism: waiting for initial catalog');
+    const channelEncryptionReady = channelCipher.hasActiveKey();
+    const channelsStatus = {
+      status: channelEncryptionReady && (channelCoordinatorMode === 'local' || redis) ? 'ready' as const : 'degraded' as const,
+      encryption: channelEncryptionReady ? 'ready' as const : 'unconfigured' as const,
+      coordinator: channelCoordinatorMode,
+      gateway: 'worker_managed' as const,
+    };
     const ok = postgres && redis && s3 && catalogReady;
     return {
       ok,
       status: ok ? 'ready' : 'not_ready',
       version: VERSION,
       checks: { postgres, redis, storage: s3 },
+      channels: channelsStatus,
       ...(errors.length > 0 ? { errors } : {}),
     };
   };
@@ -5274,6 +5437,22 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/motion-api/games', gamesRouter);
   app.route('/cloud-api/games', gamesRouter);
 
+  const channelsRouter = createChannelRoutes({
+    service: channelService,
+    auth: authWithWelcome,
+  });
+  app.route('/motion-api/channels', channelsRouter);
+  app.route('/cloud-api/channels', channelsRouter);
+
+  const personalAgentRouter = createPersonalAgentRoutes({
+    runtime: personalAgentRuntime,
+    auth: authWithWelcome,
+    rateLimiter: deps.rateLimiter,
+    forceRedactSecrets: true,
+  });
+  app.route('/motion-api/personal-agent', personalAgentRouter);
+  app.route('/cloud-api/personal-agent', personalAgentRouter);
+
   // -------------------------------------------------------------------------
   // 7b. Conversations, games and Agent runtime directories (OPEND-5989)
   //     Authenticated requests go to `server.ts` through `gateway/cloud-bridge.ts`,
@@ -6207,6 +6386,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     authStore,
     authCache,
     balanceCircuitRedis: redisCmd,
+    channelRedis: redisCmd,
     mcpSessionStore,
     pilotSkillBundleStore,
     publishApprovalStore: new RedisPublishApprovalStore(redisCmd),

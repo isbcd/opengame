@@ -81,14 +81,16 @@ export type ChannelServiceDeps = {
   store: ChannelStorePort;
   coordinator: ChannelCoordinatorPort;
   router: ChannelRouter;
-  gateway: ChannelGatewayManager;
+  gateway?: ChannelGatewayManager;
   publicOrigin: string;
   fetchImpl?: typeof fetch;
   cloudMode?: boolean;
+  /** Optional fail-closed guard invoked on credential read/write endpoints when KEK is absent. */
+  assertEncryptionReady?: () => void;
 };
 
 export function createChannelService(deps: ChannelServiceDeps) {
-  const { store, coordinator, router, gateway, publicOrigin } = deps;
+  const { store, coordinator, router, publicOrigin, assertEncryptionReady } = deps;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const cloudMode = deps.cloudMode ?? false;
   const assertPlatformAllowed = (platform: DecryptedChannel['platform']) => {
@@ -98,6 +100,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
   };
 
   async function requireOwned(owner: ChannelOwner, id: string): Promise<DecryptedChannel> {
+    assertEncryptionReady?.();
     const channel = await store.getByOwner(owner, id);
     if (!channel) {
       throw new CloudError('NOT_FOUND', 'Channel not found.', { status: 404 });
@@ -107,6 +110,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
 
   return {
     async list(owner: ChannelOwner) {
+      assertEncryptionReady?.();
       const rows = await store.listByOwner(owner);
       return {
         channels: rows.map((row) => summarizeChannel(row, publicOrigin)),
@@ -121,6 +125,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
     },
 
     async create(owner: ChannelOwner, input: ChannelCreateInput): Promise<{ channel: ChannelSummary }> {
+      assertEncryptionReady?.();
       if (!isChannelPlatform(input.platform)) {
         throw new CloudError('INVALID_ARGUMENT', 'Unsupported channel platform.', { status: 400 });
       }

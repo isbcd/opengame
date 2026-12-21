@@ -116,7 +116,10 @@ const rawConfigSchema = z.object({
   // Use at least 32 random bytes for the credential secret. All API replicas share it.
   CHANNEL_CREDENTIAL_ENCRYPTION_KEY: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   CHANNEL_CREDENTIAL_ENCRYPTION_KEYS: optionalNonEmptyString,
-  CHANNEL_CREDENTIAL_ACTIVE_KEY_VERSION: z.coerce.number().int().positive().default(1),
+  CHANNEL_CREDENTIAL_ACTIVE_KEY_VERSION: z.preprocess(
+    (value) => (value === undefined || value === null || (typeof value === 'string' && value.trim() === '') ? undefined : value),
+    z.coerce.number().int().positive().optional(),
+  ),
   WECHAT_CREDENTIAL_ENCRYPTION_KEY: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   // At least 32 random bytes; seals the Pilot grants of running cloud turns in PostgreSQL. All API replicas share it.
   PILOT_GRANT_ENCRYPTION_KEY: optionalNonEmptyString.pipe(z.string().min(32).optional()),

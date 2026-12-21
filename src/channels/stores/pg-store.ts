@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gt, inArray } from 'drizzle-orm';
 import type {
   ChannelBotIdentity,
@@ -149,26 +150,27 @@ export function createPgChannelStore(db: Database, cipher: ChannelCredentialCiph
     },
 
     async create(input: CreateChannelRecordInput) {
+      const id = input.id?.trim() || randomUUID();
       const sealed = cipher.seal(
-        { workspaceId: input.workspaceId, ownerId: input.ownerId, channelId: input.id },
+        { workspaceId: input.workspaceId, ownerId: input.ownerId, channelId: id },
         input.credentials,
       );
       const now = new Date();
       const [row] = await db
         .insert(channels)
         .values(asInsert(channels, {
-          id: input.id,
+          id,
           workspaceId: input.workspaceId,
           ownerId: input.ownerId,
           platform: input.platform,
           name: input.name,
-          enabled: input.enabled,
+          enabled: input.enabled ?? true,
           transport: input.transport,
           configJson: input.config,
           credentialsKeyVersion: sealed.keyVersion,
           credentialsEncrypted: sealed.encrypted,
-          webhookSecretHash: input.webhookSecretHash,
-          botIdentityJson: input.botIdentity,
+          webhookSecretHash: input.webhookSecretHash ?? null,
+          botIdentityJson: input.botIdentity ?? null,
           status: 'disconnected',
           createdAt: now,
           updatedAt: now,

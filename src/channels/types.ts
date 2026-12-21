@@ -381,7 +381,12 @@ export type ChannelDeployPort = {
   ) => Promise<ChannelDeployResult>;
   stopPublication: (
     owner: ChannelOwner,
-    input: { targetKind: ChannelDeployTargetKind; projectId: string },
+    input: {
+      targetKind: ChannelDeployTargetKind;
+      projectId: string;
+      requireApproval?: boolean;
+      channelPlatform?: ChannelPlatform;
+    },
   ) => Promise<ChannelDeployResult>;
   getPublicationStatus: (
     owner: ChannelOwner,

@@ -127,7 +127,11 @@ const JOB_IDEM_PREFIX = 'og:turnjob:idem:';
 const CB_HASH_KEY = 'og:turnjob:callbacks';
 
 /** Durable Redis-backed CloudTurnJobPort for cross-replica job & callback recovery. */
-export function createRedisCloudTurnJobPort(redis: Redis): CloudTurnJobPort {
+export function createRedisCloudTurnJobPort(
+  redis: Redis,
+  options?: { claimLockTtlMs?: number },
+): CloudTurnJobPort {
+  const claimLockTtlMs = Math.max(250, options?.claimLockTtlMs ?? 30_000);
   return {
     async submit(input) {
       const idemKey = `${JOB_IDEM_PREFIX}${input.idempotencyKey}`;
@@ -203,8 +207,8 @@ export function createRedisCloudTurnJobPort(redis: Redis): CloudTurnJobPort {
       for (const [deliveryId, raw] of Object.entries(all)) {
         if (claimed.length >= limit) break;
         const rec = JSON.parse(raw) as CallbackDelivery;
-        if (rec.status === 'pending' || (rec.status === 'delivering' && Date.parse(rec.updatedAt) < Date.now() - 30_000)) {
-          const lock = await redis.set(`og:turnjob:cb:lock:${deliveryId}`, '1', 'PX', 30_000, 'NX');
+        if (rec.status === 'pending' || (rec.status === 'delivering' && Date.parse(rec.updatedAt) < Date.now() - claimLockTtlMs)) {
+          const lock = await redis.set(`og:turnjob:cb:lock:${deliveryId}`, '1', 'PX', claimLockTtlMs, 'NX');
           if (lock !== 'OK') continue;
           rec.status = 'delivering';
           rec.attempts += 1;

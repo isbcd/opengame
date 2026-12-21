@@ -58,7 +58,7 @@ function parseKeyring(raw: string | undefined): Map<number, string> {
 }
 
 function configuredKey(secret: string | undefined): Buffer | undefined {
-  return secret ? createHash('sha256').update(secret).digest() : undefined;
+  return secret && secret.length >= 32 ? createHash('sha256').update(secret).digest() : undefined;
 }
 
 export class ChannelCredentialCipher {
@@ -67,7 +67,7 @@ export class ChannelCredentialCipher {
 
   constructor(config: ChannelCipherConfig) {
     this.keys = new Map();
-    let activeVersion = 1;
+    let activeVersion: number | undefined;
 
     const primaryRaw = config.CHANNEL_CREDENTIAL_ENCRYPTION_KEY;
     const keyring = parseKeyring(config.CHANNEL_CREDENTIAL_ENCRYPTION_KEYS);
@@ -91,7 +91,12 @@ export class ChannelCredentialCipher {
       if (primaryKey) this.keys.set(activeVersion, primaryKey);
     }
 
-    this.activeVersion = config.CHANNEL_CREDENTIAL_ACTIVE_KEY_VERSION ?? activeVersion;
+    const fallbackVersion = this.keys.size > 0 ? Math.max(...this.keys.keys()) : 1;
+    this.activeVersion = config.CHANNEL_CREDENTIAL_ACTIVE_KEY_VERSION ?? activeVersion ?? fallbackVersion;
+  }
+
+  hasActiveKey(): boolean {
+    return this.keys.has(this.activeVersion);
   }
 
   getActiveKeyVersion(): number {

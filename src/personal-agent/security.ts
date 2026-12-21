@@ -36,6 +36,11 @@ const SECRET_RULES: readonly SecretRule[] = [
     replacement: '[REDACTED:API_KEY]',
   },
   {
+    kind: 'opendesign_pat',
+    pattern: /\b(?:om|od|og)_pat_[A-Za-z0-9_-]{16,}\b/g,
+    replacement: '[REDACTED:PAT]',
+  },
+  {
     kind: 'github_token',
     pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b/g,
     replacement: '[REDACTED:GITHUB_TOKEN]',

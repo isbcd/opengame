@@ -10,6 +10,7 @@ export type SafeDownloadOptions = {
 };
 
 export const MAX_CHANNEL_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+export const DEFAULT_CHANNEL_ATTACHMENT_TIMEOUT_MS = 15_000;
 
 export function isPrivateAddress(address: string): boolean {
   const normalized = address.toLowerCase().replace(/^\[|\]$/g, '');
@@ -31,12 +32,20 @@ export async function downloadInboundAttachment(rawUrl: string, options: SafeDow
     if (isPrivateAddress(host)) throw new Error('Attachment host is a private address');
   } else {
     const lookup = options.dnsLookup ?? (async (hostname: string) => nodeDnsLookup(hostname, { all: true }));
-    const resolved = await lookup(host);
-    const addresses = Array.isArray(resolved) ? resolved : [resolved];
-    if (!addresses.length || addresses.some((entry) => isPrivateAddress(entry.address))) throw new Error('Attachment host resolves to a private address');
+    const verifyDns = async () => {
+      const resolved = await lookup(host);
+      const addresses = Array.isArray(resolved) ? resolved : [resolved];
+      if (!addresses.length || addresses.some((entry) => isPrivateAddress(entry.address))) {
+        throw new Error('Attachment host resolves to a private address');
+      }
+      return addresses;
+    };
+    await verifyDns();
+    // Re-verify DNS right before connecting to catch DNS rebinding flips to private/loopback IPs.
+    await verifyDns();
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('Attachment download timed out')), options.timeoutMs ?? 15_000);
+  const timer = setTimeout(() => controller.abort(new Error('Attachment download timed out')), options.timeoutMs ?? DEFAULT_CHANNEL_ATTACHMENT_TIMEOUT_MS);
   try {
     const response = await (options.fetchImpl ?? fetch)(url, { redirect: 'error', signal: controller.signal });
     if (response.status >= 300 && response.status < 400) throw new Error(`Attachment redirect blocked (${response.status})`);

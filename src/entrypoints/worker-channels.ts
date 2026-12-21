@@ -1,10 +1,23 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { getChannelAdapter } from '../channels/adapters/index.ts';
+import { ChannelCredentialCipher } from '../channels/crypto.ts';
+import { createChannelGatewayManager } from '../channels/gateway-manager.ts';
+import { createChannelRouter } from '../channels/router.ts';
+import { createPgChannelStore } from '../channels/stores/pg-store.ts';
+import { createRedisChannelCoordinator } from '../channels/stores/redis-coord.ts';
+import { createRedisCloudTurnJobPort, type CallbackDelivery } from '../channels/turn-job-port.ts';
+import type { ChannelSuperAgentRunner, OutboundChannelMessage } from '../channels/types.ts';
+import { createDbHandle } from '../db/client.ts';
+import { createRedisClient, RedisEventBus } from '../infra/redis.ts';
 
 export type ChannelsWorkerReadiness = {
   gateway: string;
   lastReconcileAt: string | null;
   leasedChannels: number;
+  instanceId?: string;
 };
 
 export function validateChannelsWorkerEncryptionKey(env: NodeJS.ProcessEnv = process.env): void {
@@ -82,12 +95,241 @@ export function startChannelsWorker(options: ChannelsWorkerOptions = {}): {
   return { server, ready, shutdown };
 }
 
-if (process.env.WORKER_ROLE === 'channels' && !process.env.CHANNELS_WORKER_MANUAL_START) {
+function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
+  const parsed = raw ? Number(raw) : Number.NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+function createWorkerFetch(env: NodeJS.ProcessEnv): typeof fetch {
+  const rawOverrides = env.CHANNELS_PLATFORM_API_OVERRIDES?.trim();
+  if (!rawOverrides) return fetch;
+  let overrides: Record<string, string> = {};
   try {
-    validateChannelsWorkerEncryptionKey();
-    startChannelsWorker({ exitOnSignal: true });
-  } catch (error) {
+    const parsed = JSON.parse(rawOverrides) as Record<string, unknown>;
+    for (const [prefix, target] of Object.entries(parsed)) {
+      if (typeof target === 'string' && /^https?:\/\//i.test(target)) {
+        overrides[prefix.replace(/\/+$/, '')] = target.replace(/\/+$/, '');
+      }
+    }
+  } catch {
+    return fetch;
+  }
+  const entries = Object.entries(overrides);
+  if (entries.length === 0) return fetch;
+  return ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    for (const [prefix, target] of entries) {
+      if (url.startsWith(prefix)) {
+        return fetch(`${target}${url.slice(prefix.length)}`, init);
+      }
+    }
+    return fetch(input, init);
+  }) as typeof fetch;
+}
+
+/**
+ * Full standalone cloud-native `worker-channels` runtime.
+ * Connects PostgreSQL + Redis, acquires per-channel single-active leases, runs
+ * persistent outbound WebSocket gateways, and drains durable Redis turn callbacks.
+ * Intentionally has zero dependency on `gateway/cloud-bridge.ts`.
+ */
+export async function bootstrapChannelsWorkerFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ port: number; instanceId: string; shutdown: () => Promise<void> }> {
+  validateChannelsWorkerEncryptionKey(env);
+
+  if (!env.DATABASE_URL || !env.REDIS_URL) {
+    const handle = startChannelsWorker({ exitOnSignal: true });
+    const { port } = await handle.ready;
+    return { port, instanceId: env.CHANNELS_WORKER_INSTANCE_ID || 'probe-only', shutdown: handle.shutdown };
+  }
+
+  const dbHandle = createDbHandle({
+    connectionString: env.DATABASE_URL,
+    max: parsePositiveIntEnv(env.PG_POOL_MAX, 5),
+  });
+  const redis = createRedisClient(env.REDIS_URL, 'command');
+  const eventBus = new RedisEventBus(env.REDIS_URL);
+
+  const cipher = new ChannelCredentialCipher({
+    AUTH_MODE: 'oidc',
+    ALLOW_INSECURE_DEV_AUTH: false,
+    NODE_ENV: (env.NODE_ENV as 'development' | 'test' | 'production') || 'production',
+    APP_DEPLOYMENT_MODE: 'cloud',
+    CHANNEL_CREDENTIAL_ENCRYPTION_KEY: env.CHANNEL_CREDENTIAL_ENCRYPTION_KEY,
+    CHANNEL_CREDENTIAL_ENCRYPTION_KEYS: env.CHANNEL_CREDENTIAL_ENCRYPTION_KEYS,
+    CHANNEL_CREDENTIAL_ACTIVE_KEY_VERSION: env.CHANNEL_CREDENTIAL_ACTIVE_KEY_VERSION
+      ? Number(env.CHANNEL_CREDENTIAL_ACTIVE_KEY_VERSION)
+      : undefined,
+  });
+  // Fail-closed before accepting traffic or leases.
+  cipher.getActiveKeyVersion();
+
+  const store = createPgChannelStore(dbHandle.db, cipher);
+  const coordinator = createRedisChannelCoordinator(redis, eventBus, env.CHANNELS_WORKER_INSTANCE_ID || undefined);
+  const turnJobs = createRedisCloudTurnJobPort(redis, {
+    claimLockTtlMs: parsePositiveIntEnv(env.CHANNELS_CALLBACK_LOCK_TTL_MS, 30_000),
+  });
+
+  const durableRunner: ChannelSuperAgentRunner = {
+    async runTurn(owner, input) {
+      const job = await turnJobs.submit({
+        idempotencyKey: input.requestId,
+        workspaceId: owner.workspaceId,
+        channelId: input.channelId,
+        payload: {
+          ownerId: owner.ownerId,
+          chatId: input.chatId,
+          title: input.title,
+          text: input.text,
+        },
+      });
+      return {
+        chatId: input.chatId ?? job.id,
+        state: 'running',
+        assistantText: '',
+        artifacts: [],
+        approvals: [],
+      };
+    },
+    async stopTurn(_owner, chatId) {
+      await turnJobs.cancel(chatId);
+    },
+    async answerApproval(_owner, chatId) {
+      return { chatId, state: 'idle', assistantText: '', artifacts: [], approvals: [] };
+    },
+    async getChat(_owner, chatId) {
+      const job = await turnJobs.getJob?.(chatId);
+      if (!job) return null;
+      return {
+        chatId: job.id,
+        state: job.status === 'cancelled' ? 'cancelled' : job.status === 'completed' ? 'idle' : 'running',
+        assistantText: '',
+        artifacts: [],
+        approvals: [],
+      };
+    },
+  };
+
+  const workerFetch = createWorkerFetch(env);
+  const publicOrigin = env.APP_PUBLIC_ORIGIN?.trim() || 'https://cloud.opendesign.local';
+  const router = createChannelRouter({
+    store,
+    coordinator,
+    runner: durableRunner,
+    publicOrigin,
+    fetchImpl: workerFetch,
+  });
+
+  const gateway = createChannelGatewayManager({
+    store,
+    coordinator,
+    router,
+    fetchImpl: workerFetch,
+    reconcileIntervalMs: parsePositiveIntEnv(env.CHANNELS_RECONCILE_INTERVAL_MS, 20_000),
+    leaseTtlMs: parsePositiveIntEnv(env.CHANNELS_LEASE_TTL_MS, 45_000),
+    leaseRenewMs: parsePositiveIntEnv(env.CHANNELS_LEASE_RENEW_MS, 15_000),
+  });
+
+  const callbackWebhookUrl = env.CHANNELS_CALLBACK_WEBHOOK_URL?.trim();
+  const callbackPollMs = parsePositiveIntEnv(env.CHANNELS_CALLBACK_POLL_MS, 1_000);
+  let drainingCallbacks = false;
+
+  const deliverCallback = async (cb: CallbackDelivery) => {
+    try {
+      const payload = (cb.payload && typeof cb.payload === 'object' ? cb.payload : {}) as Record<string, unknown>;
+      const targetUrl = typeof payload.deliveryUrl === 'string' && /^https?:\/\//i.test(payload.deliveryUrl)
+        ? payload.deliveryUrl
+        : callbackWebhookUrl;
+      if (targetUrl) {
+        const res = await fetch(targetUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deliveryId: cb.deliveryId,
+            jobId: cb.jobId,
+            channelId: cb.channelId,
+            workerId: coordinator.instanceId,
+            payload: cb.payload,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`Callback delivery HTTP ${res.status}`);
+        }
+      } else {
+        const channel = await store.getByIdPublic(cb.channelId);
+        if (!channel) {
+          throw new Error(`Channel ${cb.channelId} not found for callback delivery`);
+        }
+        await getChannelAdapter(channel.platform).sendMessage(channel, cb.payload as OutboundChannelMessage, workerFetch);
+      }
+      await turnJobs.markCallbackDelivered?.(cb.deliveryId);
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      await turnJobs.markCallbackFailed?.(cb.deliveryId, errMsg);
+    }
+  };
+
+  const pollCallbacks = async () => {
+    if (drainingCallbacks) return;
+    drainingCallbacks = true;
+    try {
+      const pending = await turnJobs.claimPendingCallbacks?.(20) ?? [];
+      for (const cb of pending) {
+        await deliverCallback(cb);
+      }
+    } catch (error) {
+      console.warn('[worker-channels] callback poll error:', error instanceof Error ? error.message : String(error));
+    } finally {
+      drainingCallbacks = false;
+    }
+  };
+
+  const callbackTimer = setInterval(() => {
+    void pollCallbacks();
+  }, callbackPollMs);
+  if (typeof (callbackTimer as unknown as { unref?: () => void }).unref === 'function') {
+    (callbackTimer as unknown as { unref: () => void }).unref();
+  }
+
+  const parsedPort = env.PORT !== undefined && env.PORT.trim() !== '' ? Number(env.PORT) : Number.NaN;
+  const listenPort = Number.isFinite(parsedPort) && parsedPort >= 0 ? Math.floor(parsedPort) : 4173;
+  const workerHandle = startChannelsWorker({
+    host: env.BIND_HOST?.trim() || '127.0.0.1',
+    port: listenPort,
+    getReadiness: () => ({
+      ...gateway.getReadiness(),
+      instanceId: coordinator.instanceId,
+    }),
+    checkHealth: async () => {
+      const [dbOk, redisOk] = await Promise.all([
+        dbHandle.checkHealth().catch(() => false),
+        redis.ping().then((pong) => pong === 'PONG').catch(() => false),
+      ]);
+      return dbOk && redisOk;
+    },
+    releaseLeases: async () => {
+      clearInterval(callbackTimer);
+      await gateway.close();
+      await Promise.allSettled([eventBus.close(), redis.quit(), dbHandle.close()]);
+    },
+    exitOnSignal: true,
+  });
+
+  await gateway.start();
+  void pollCallbacks();
+  const { port } = await workerHandle.ready;
+  console.log(JSON.stringify({ event: 'worker_channels_ready', port, instanceId: coordinator.instanceId }));
+  return { port, instanceId: coordinator.instanceId, shutdown: workerHandle.shutdown };
+}
+
+const isDirectEntrypoint = Boolean(
+  process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url,
+);
+
+if ((process.env.WORKER_ROLE === 'channels' || isDirectEntrypoint) && !process.env.CHANNELS_WORKER_MANUAL_START) {
+  void bootstrapChannelsWorkerFromEnv().catch((error) => {
     console.error('[worker-channels] startup refused:', error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
-  }
+  });
 }

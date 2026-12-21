@@ -1004,6 +1004,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
     if (schedule.kind === 'creative_task') {
       const hiddenInstructions = buildWorkerHiddenInstructions(memories, schedule.targetPlatform, profile.persona);
       if (deps.sessions.startAsyncSession) {
+        let scheduleSettledOnce = false;
         const started = await deps.sessions.startAsyncSession(
           owner,
           {
@@ -1013,6 +1014,8 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
             requestId: `pa-sched-${randomUUID().slice(0, 12)}`,
           },
           async (settled) => {
+            if (scheduleSettledOnce) return;
+            scheduleSettledOnce = true;
             await withOwnerTurnLock(owner, async () => {
               const status = settled.approvals.length > 0 ? 'waiting' : settled.state === 'failed' ? 'failed' : 'completed';
               const summary = settled.assistantText || settled.error || `Finished (${settled.state}).`;
@@ -1282,6 +1285,7 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
           platform: source.platform,
         });
       }
+      let workerSettledOnce = false;
       const started = await deps.sessions.startAsyncSession(
         owner,
         {
@@ -1296,6 +1300,8 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
           attachments: options.attachments,
         },
         async (settled) => {
+          if (workerSettledOnce) return;
+          workerSettledOnce = true;
           const payload = await withOwnerTurnLock(owner, async () => {
             const built = buildSettledWorkerPayload(titleText, settled);
             await deps.store.upsertActivity(owner, {

@@ -272,6 +272,12 @@ export function createChannelGatewayManager(deps: ChannelGatewayManagerDeps) {
     reconcile,
     reloadChannel,
     stopChannel: (channelId: string) => stopEntry(channelId, true),
+    activeCount: () => running.size,
+    getReadiness: () => ({
+      gateway: closed ? 'stopped' : lastReconcileOk ? 'ok' : 'degraded',
+      lastReconcileAt,
+      leasedChannels: running.size,
+    }),
 
     async close() {
       closed = true;
