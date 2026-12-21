@@ -39,7 +39,8 @@ export function DesignTemplateDetailModal({
   onRemix: (template: DesignTemplateSummary) => void;
   onUseWithAgent: (template: DesignTemplateSummary) => Promise<string | null> | void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale.toLowerCase().startsWith('zh');
   const template = templates[index] ?? null;
   const total = templates.length;
   const popupRef = useRef<HTMLDivElement>(null);
@@ -132,6 +133,17 @@ export function DesignTemplateDetailModal({
                     className="om-design-iframe"
                   />
                 </div>
+                {remixing && (
+                  <div className="om-design-tpl-remix-overlay" role="status" aria-live="polite">
+                    <div className="om-design-tpl-remix-card">
+                      <RemixIcon name="loader-4-line" size={20} className="om-busy-icon" />
+                      <div className="om-design-tpl-remix-copy">
+                        <strong>{isZh ? '正在复制模板并创建项目…' : 'Creating project from template…'}</strong>
+                        <span>{isZh ? '完成后自动打开编辑器' : 'Opening the editor automatically once ready'}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -183,11 +195,11 @@ export function DesignTemplateDetailModal({
                 )}
 
                 {!studioActions && <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 12, borderTop: '1px solid var(--motion-border-subtle)' }}>
-                  <Button type="button" variant="primary" loading={remixing} icon={<RemixIcon name="arrow-right-up-line" size={15} />} onClick={() => { trackClick('remix'); onRemix(template); }}>
-                    {t('Remix')}
+                  <Button type="button" variant="primary" loading={remixing} disabled={remixing} icon={<RemixIcon name="arrow-right-up-line" size={15} />} onClick={() => { trackClick('remix'); onRemix(template); }}>
+                    {remixing ? (isZh ? '正在创建项目…' : 'Creating project…') : t('Remix')}
                   </Button>
-                  <Button type="button" variant="secondary" icon={<RemixIcon name="plug-line" size={15} />} onClick={() => { trackClick('copy_instruction', 'use_with_agent'); void onUseWithAgent(template); }}>
-                    {t('Use with Agent')}
+                  <Button type="button" variant="secondary" disabled={remixing} icon={<RemixIcon name="sparkling-2-line" size={15} />} onClick={() => { trackClick('copy_instruction', 'recreate'); void onUseWithAgent(template); }}>
+                    {t('Recreate this template')}
                   </Button>
                 </div>}
               </div>
@@ -212,7 +224,8 @@ function DesignTemplateActions({ popupRef, remixing, onRecreate, onRemix }: {
   onRecreate: () => Promise<string | null> | void;
   onRemix: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale.toLowerCase().startsWith('zh');
   const [copying, setCopying] = useState(false);
   const [manualCopy, setManualCopy] = useState<string | null>(null);
   const copyField = useRef<HTMLTextAreaElement>(null);

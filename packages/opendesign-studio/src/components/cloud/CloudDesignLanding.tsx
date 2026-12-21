@@ -134,7 +134,7 @@ function Preview({
 }
 
 function TemplateTile({
-  item, fallbackSrc, categoryLabel, attachLabel, useLabel, attachDisabled, useDisabled, onOpen, onAttach, onUse,
+  item, fallbackSrc, categoryLabel, attachLabel, useLabel, attachDisabled, useDisabled, isCreating, onOpen, onAttach, onUse,
 }: {
   item: DesignTemplate;
   fallbackSrc: string;
@@ -143,12 +143,14 @@ function TemplateTile({
   useLabel: string;
   attachDisabled: boolean;
   useDisabled: boolean;
+  isCreating?: boolean;
   onOpen(): void;
   onAttach(): void;
   onUse(): void;
 }) {
   const [hovering, setHovering] = useState(false);
   return <article className={styles.tile}
+    data-creating={isCreating ? 'true' : undefined}
     onMouseEnter={() => setHovering(true)}
     onMouseLeave={() => setHovering(false)}>
     <button className={styles.view} onClick={onOpen}>
@@ -467,9 +469,10 @@ export function CloudDesignLanding({
             fallbackSrc={client.buildTemplatePreviewUrl(item.templateId)}
             categoryLabel={labels[category(item)][0]!}
             attachLabel={useLabel}
-            useLabel={remixLabel}
+            useLabel={creating === item.templateId ? (zh ? '创建中…' : 'Creating…') : remixLabel}
             attachDisabled={!!creating || (writeBlocked && !onAttachTemplate)}
             useDisabled={disabled}
+            isCreating={creating === item.templateId}
             onOpen={() => {
               trackClick('template_library', 'open_template', { work_id: item.templateId });
               setGallery({ kind: 'templates', id: item.templateId });
@@ -491,5 +494,20 @@ export function CloudDesignLanding({
     {gallery?.kind === 'systems' && <CloudDesignSystemsModal {...modal} systems={systems} initialSystemId={gallery.id}
       onAttachSystem={item => handleAttachSystem(item, 'template_detail')}
       onCreateWithSystem={item => handleCreateOrSignIn({ templateId: 'blank', title: item.name, designSystemId: item.id }, 'template_detail', 'create', item.id)} />}
+    {creating && (
+      <div className={styles.creatingOverlay} role="status" aria-live="polite">
+        <div className={styles.creatingCard}>
+          <span className={styles.creatingSpinner} aria-hidden="true" />
+          <div className={styles.creatingCopy}>
+            <strong>
+              {creating === 'blank'
+                ? (zh ? '正在创建空白设计项目…' : 'Creating blank design project…')
+                : (zh ? '正在复制模板并创建项目…' : 'Creating project from template…')}
+            </strong>
+            <span>{zh ? '完成后自动打开编辑器' : 'Opening the editor automatically once ready'}</span>
+          </div>
+        </div>
+      </div>
+    )}
   </div>;
 }
