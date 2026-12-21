@@ -1,5 +1,5 @@
 import { readPublicBase } from '../../../shared/public-base';
-import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch, setPrivateSwrIdentity } from './swrCache';
+import { getPrivateSwrIdentity } from './swrCache';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { postMergedStudioLogout, postAmrSessionAction, resolveAmrSession, type StudioSignoutOwner } from '../api/amrSession';
 
@@ -308,32 +308,30 @@ export function subscribeMergedSessionChanges(
     if (state === 'signed_out' && options.isSignedOut?.()) return;
     onChange(state, source);
   };
-  const retireOwner = () => {
-    // A sibling may already have published a new owner. Leave its snapshots intact.
-    if (getPrivateSwrIdentity() && isCurrentPrivateStorageEpoch(getPrivateStorageEpoch())) setPrivateSwrIdentity(null);
-  };
   const unsubscribeOdSession = subscribeOdSessionChanges(message => {
-    if (message.source === 'cloud') retireOwner();
     apply(message.reason === 'logout' ? 'signed_out' : message.reason === 'login' ? 'signed_in' : 'changed', 'od-session');
   });
   const unsubscribeAmrSession = subscribeAmrAuthSessionChanges(message => {
-    retireOwner();
     apply(message === 'changed' ? 'changed' : 'signed_out', 'od-auth-session');
   });
+  const merged = !!readPublicBase();
   const revalidate = () => apply('changed', 'od-session');
   const onFocus = () => {
     if (getPrivateSwrIdentity() || options.hadSession?.()) revalidate();
   };
   const onRestore = (event: PageTransitionEvent) => {
-    if (event.persisted) revalidate();
+    if (event.persisted) {
+      if (merged) revalidate();
+      else onFocus();
+    }
   };
   const onVisible = () => {
     if (document.visibilityState === 'visible') {
-      if (amrChannel) onFocus();
+      if (amrChannel || !merged) onFocus();
       else revalidate();
     }
   };
-  const enabled = typeof window !== 'undefined' && !!readPublicBase() && readAmrSignoutConfig() !== null;
+  const enabled = typeof window !== 'undefined' && readAmrSignoutConfig() !== null;
   if (enabled) {
     window.addEventListener('focus', onFocus);
     window.addEventListener('pageshow', onRestore);

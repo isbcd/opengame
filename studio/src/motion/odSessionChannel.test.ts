@@ -706,3 +706,23 @@ it.each(['app-1', 'app-2'])('uses the legacy owner for both logout targets when 
   expect(posts.map(([, init]) => JSON.parse(String(init?.body)))).toEqual(appUserId === 'app-1'
     ? [{ expectedAppUserId: 'app-1', expectedSessionId: 'sess-1' }] : []);
 });
+
+it('rechecks a signed-in legacy tab on return after a merged-host logout without a shared channel', () => {
+  const meta = document.createElement('meta');
+  Object.assign(meta.dataset, {
+    legacyStudioOrigin: location.origin, mergedStudioLogout: 'https://site.example.test/studio/auth/logout',
+    amrSignoutEnabled: '1', amrSignoutOrigin: 'https://vela-api.example.test',
+  });
+  document.head.appendChild(meta);
+  const recheck = vi.fn();
+  const unsubscribe = subscribeMergedSessionChanges(recheck, { hadSession: () => true });
+  const target: EventTarget = window;
+  try {
+    target.dispatchEvent(new Event('focus'));
+    expect(recheck).toHaveBeenCalledExactlyOnceWith('changed', 'od-session');
+    expect(fakeChannels.size).toBe(0);
+  } finally {
+    unsubscribe();
+    meta.remove();
+  }
+});

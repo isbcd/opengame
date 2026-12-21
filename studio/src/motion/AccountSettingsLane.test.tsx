@@ -89,6 +89,8 @@ it.each([['app-1', 'app-2'], ['app-2', 'app-1']])('logs out Studio %s without en
   }
 });
 
+const signoutUrl = 'https://vela-api.example.test/api/auth/sign-out';
+
 it('waits for the AMR sign-out before navigating away', async () => {
   const cleanupRuntime = installMergedAmrRuntime();
   const replace = vi.fn();
@@ -106,7 +108,6 @@ it('waits for the AMR sign-out before navigating away', async () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(replace).not.toHaveBeenCalled();
-    const signoutUrl = 'https://vela-api.example.test/api/auth/sign-out';
     await vi.waitFor(() => {
       const signoutCall = fetcher.mock.calls.find(([input]) => input === signoutUrl);
       expect(signoutCall?.[1]).toMatchObject({ method: 'POST', keepalive: true });
@@ -317,6 +318,42 @@ it('refreshes a stale Studio owner on logout conflict without signing out the cu
   } finally {
     unsubscribe();
     cleanupRuntime();
+    resetAccountSummaryCacheForTest();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('ends both matching upstream sessions after a successful legacy Studio sign-out', async () => {
+  const replace = vi.fn();
+  const legacy = 'https://legacy.example.test';
+  const merged = 'https://site.example.test/studio/auth/logout';
+  const api = 'https://vela-api.example.test';
+  vi.stubGlobal('location', Object.assign(new URL(legacy + '/settings'), { replace }));
+  const auth = document.createElement('meta');
+  auth.name = 'openmotion-auth';
+  Object.assign(auth.dataset, {
+    legacyStudioOrigin: legacy, mergedStudioLogout: merged, amrSignoutEnabled: '1', amrSignoutOrigin: api,
+  });
+  document.head.appendChild(auth);
+  resetPublicBaseCache();
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => init.method === 'GET'
+    ? Response.json({ current: { appUserId: 'legacy-a', sessionId: 'session-a' } }) : Response.json({ ok: true }));
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await loadStudioOwner('legacy-a');
+    expect((await signOutHostedAccount()).state).toBe('signed-out');
+    const posts = fetcher.mock.calls.filter(([, init]) => init.method === 'POST');
+    expect(posts[0][0]).toBe('/auth/logout');
+    expect(posts).toHaveLength(3);
+    expect(posts.find(([url]) => url === merged)?.[1]).toMatchObject({
+      credentials: 'include', headers: { 'x-expected-app-user-id': 'legacy-a' },
+    });
+    const amr = posts.find(([url]) => url === signoutUrl);
+    expect(JSON.parse(String(amr?.[1].body))).toEqual({ expectedAppUserId: 'legacy-a', expectedSessionId: 'session-a' });
+    expect(replace).toHaveBeenCalledOnce();
+  } finally {
+    auth.remove();
+    resetPublicBaseCache();
     resetAccountSummaryCacheForTest();
     vi.unstubAllGlobals();
   }

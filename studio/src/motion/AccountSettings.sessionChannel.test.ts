@@ -34,7 +34,7 @@ import { ONETAP_SUPPRESSED_ONCE_KEY } from './googleOneTap';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
-import { getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
+import { getPrivateAccountLeaveEpoch, getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
 import { OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from './odSessionChannel';
 
 afterAll(() => resetOdSessionChannelForTest());
@@ -255,21 +255,35 @@ it('keeps a new login when the suspended tab receives a late guest response', as
   }
 });
 
-it('invalidates the previous owner on changed and verifies the replacement before showing it', async () => {
+it.each(['same owner', 'failure', 'switch', 'logout'])('keeps drafts until changed is verified (%s)', async result => {
   const { host, root } = await mountAccount();
   const consoleTab = new BroadcastChannel('od-auth-session');
+  const storage = safeLocalStorage()!;
+  const draft = 'motion.conversation.draft.v1:session-check';
+  const epoch = getPrivateAccountLeaveEpoch();
+  storage.setItem(draft, 'unsent');
   try {
     const response = deferred<unknown>();
     hooks.request.mockImplementation(() => response.promise);
     await act(async () => { consoleTab.postMessage('changed'); await settle(); });
-    expect(getPrivateSwrIdentity()).toBeNull();
     expect(host.textContent).toBe('');
+    expect(getPrivateSwrIdentity()).toBe('u1:default');
+    expect(storage.getItem(draft)).toBe('unsent');
+    expect(getPrivateAccountLeaveEpoch()).toBe(epoch);
     expectLogoutEffects(false);
-    await act(async () => { response.resolve({ authenticated: true, user: { id: 'u2', displayName: 'B' } }); });
-    expectLogoutEffects(false);
-    expect(host.textContent).toContain('B');
-    expect(getPrivateSwrIdentity()).toBe('u2:default');
+    await act(async () => {
+      if (result === 'failure') response.resolve(Promise.reject(new Error('Network failure')));
+      else if (result === 'switch') response.resolve({ authenticated: true, user: { id: 'u2', displayName: 'B' } });
+      else response.resolve(result === 'logout' ? { authenticated: false } : signedIn);
+    });
+    const departed = result === 'switch' || result === 'logout';
+    expectLogoutEffects(result === 'logout');
+    expect(getPrivateAccountLeaveEpoch()).toBe(epoch + (departed ? 1 : 0));
+    expect(storage.getItem(draft)).toBe(departed ? null : 'unsent');
+    expect(getPrivateSwrIdentity()).toBe(result === 'logout' ? null : result === 'switch' ? 'u2:default' : 'u1:default');
+    expect(host.textContent?.trim()).toBe(result === 'switch' ? 'B' : result === 'same owner' ? 'A' : '');
   } finally {
+    storage.removeItem(draft);
     consoleTab.close();
     act(() => root.unmount());
   }
