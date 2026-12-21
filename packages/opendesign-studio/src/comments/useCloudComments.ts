@@ -117,12 +117,17 @@ export function useCloudComments(scope: CloudCommentScope | undefined, conversat
     busy.current = false;
     void refresh();
     if (!client) return;
+    const onUpdated = (event: Event) => {
+      if ((event as CustomEvent).detail?.projectId === projectId) void refresh();
+    };
+    window.addEventListener('od:comments-updated', onUpdated);
     window.addEventListener('focus', refresh);
     return () => {
       ++sequence.current;
+      window.removeEventListener('od:comments-updated', onUpdated);
       window.removeEventListener('focus', refresh);
     };
-  }, [refresh, client]);
+  }, [refresh, client, projectId]);
 
   // Refresh comment stream automatically when remote project poll reports a new revision
   // or a different openCommentCount, without resetting local composer drafts.

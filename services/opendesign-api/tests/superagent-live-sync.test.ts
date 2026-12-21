@@ -330,7 +330,7 @@ test('OPEND-7989: Contract 2 snapshot/read/versions sync direct Pilot Shelf edit
   // Out-of-order addVersion for an older revision must never regress current_version_id.
   const afterRev6 = await req('GET', `/api/design/projects/${projectId}?workspaceId=${ACTOR.workspaceId}`);
   const v6Id = afterRev6.json.currentVersionId;
-  const oldAdd = await callInternal('projects/versions/add', {
+  const historicalVersion = {
     actor: ACTOR,
     projectId,
     version: {
@@ -345,8 +345,15 @@ test('OPEND-7989: Contract 2 snapshot/read/versions sync direct Pilot Shelf edit
       revision: '5',
       files: [],
     },
-  });
+  };
+  const lateSave = await callInternal('projects/versions/add', { ...historicalVersion, requireCurrent: true });
+  assert.equal(lateSave.status, 409);
+  const oldAdd = await callInternal('projects/versions/add', historicalVersion);
   assert.equal(oldAdd.status, 200);
+  const staleReview = await callInternal('projects/comments/review', {
+    actor: ACTOR, projectId, versionId: oldAdd.json.versionId, comments: [{ id: 'stale-note', body: 'Note' }],
+  });
+  assert.equal(staleReview.status, 403);
   const afterBackfill = await req('GET', `/api/design/projects/${projectId}?workspaceId=${ACTOR.workspaceId}`);
   assert.equal(afterBackfill.json.headRevision, '6');
   assert.equal(afterBackfill.json.currentVersionId, v6Id);

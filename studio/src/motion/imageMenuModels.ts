@@ -88,12 +88,16 @@ export function generationAccountPrompt(providers: ProviderState[]): 'sign-in' |
 /** The same model served by several providers is one choice; providers are picked after the model. */
 export type ModelFamily = { key: string; label: string; variants: Model[]; representative: Model; ready: boolean };
 export const modelFamilyLabel = (model: Model) => {
+  const label = model.label.trim();
+  const knownFromLabel = label ? openDesignModelLabel(label) : undefined;
+  if (knownFromLabel) return knownFromLabel;
   if (isOpenDesignProvider(model.provider)) {
-    const label = model.label.trim();
     if (label && label !== model.modelId.trim()) return label;
     const known = openDesignModelLabel(model.modelId);
     if (known) return known;
   }
+  const knownFromId = openDesignModelLabel(model.modelId);
+  if (knownFromId && (!label || label === model.modelId.trim())) return knownFromId;
   return model.modality === 'image' ? imageModelLabel(model) : model.modality === 'video' ? videoModelLabel(model) : model.label;
 };
 export const modelFamilyKey = (model: Model) => model.modality + ':' + normalize(

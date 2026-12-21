@@ -270,6 +270,7 @@ export type SuperAgentResourceKind =
   | 'design-skill'
   | 'design-project'
   | 'motion-project'
+  | 'tv-project'
   | 'workflow'
   | 'model'
   | 'game-project'
@@ -716,6 +717,8 @@ export type SuperAgentMessage = {
   mode?: SuperAgentModeId;
   /** User turns only: canonical Tracking v2 turn_id when it differs from message.id (e.g. Pilot turns). */
   trackingTurnId?: string;
+  /** Project IDs with a new version recorded by this completed Pilot turn. */
+  savedDesignProjectIds?: string[];
   /** User turns only: resolved interaction track (`direct` vs `creative-align`). */
   interactionTrack?: SuperAgentInteractionTrack;
   /** User turns only: whether this client/turn supports rendering an interactive Choice Card. */
@@ -2565,7 +2568,7 @@ export function detectIntentFromPrompt(
   if (attachments?.length) {
     const first = attachments[0];
     if (first.kind === 'game-project') return 'game';
-    if (first.kind === 'motion-project' || first.kind === 'motion-template' || first.modality === 'video') return 'video';
+    if (first.kind === 'motion-project' || first.kind === 'motion-template' || first.kind === 'tv-project' || first.modality === 'video') return 'video';
     if (first.modality === 'image') return 'image';
     if (first.modality === 'audio') return 'audio';
     if (first.kind === 'brand-kit') return 'brand';

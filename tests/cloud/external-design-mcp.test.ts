@@ -21,6 +21,7 @@ import {
   type ExternalDesignClientPort,
 } from '../../src/services/external-design-projects.ts';
 import { createExternalGameTool } from '../../src/services/external-game-projects.ts';
+import { OpenDesignHttpClient } from '../../src/services/opendesign-http-client.ts';
 
 function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
   return {
@@ -198,7 +199,7 @@ describe('External Design Streamable HTTP MCP (OPEND-8205)', () => {
 
   it('supports Design create (idempotent + conflict), list, get, file list/read/write, pinned read, and share status', async () => {
     const fake = makeFakeDesignClient();
-    const appOrigin = 'https://open-design-all-in-one.open-design.powerformer.net';
+    const appOrigin = 'https://open-design-all-in-one.example.test';
     const fakePublication = {
       async status(_auth: AuthContext, projectId: string) {
         return {
@@ -387,5 +388,37 @@ describe('External Design Streamable HTTP MCP (OPEND-8205)', () => {
     assert.ok(html.includes('读取我的游戏与设计项目'));
     assert.ok(html.includes('创建和修改我的游戏与设计项目'));
     assert.ok(!html.includes('已有项目需单独授权'));
+  });
+
+  it('maps nested opendesign-api 409 REVISION_CONFLICT JSON payloads to VERSION_CONFLICT instead of 503', async () => {
+    const httpClient = new OpenDesignHttpClient({
+      baseUrl: 'http://opendesign.internal',
+      serviceToken: 'secret-token',
+      fetcher: async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'REVISION_CONFLICT',
+              message: 'Project revision changed',
+              retryable: false,
+              applied: false,
+            },
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        ),
+    });
+
+    await assert.rejects(
+      httpClient.commitExternalProjectFiles(
+        { workspaceId: '59b6943e-e0b1-4e5c-9158-a8f63d2875f1', userId: '11111111-2222-4333-8444-555555555555' },
+        {
+          projectId: 'proj-1',
+          basis: '1',
+          requestKey: 'req-conflict',
+          puts: [{ path: 'index.html', contentBase64: Buffer.from('hi').toString('base64') }],
+        },
+      ),
+      { code: 'VERSION_CONFLICT', status: 409, message: 'Project revision changed' },
+    );
   });
 });

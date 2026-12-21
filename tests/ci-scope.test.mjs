@@ -306,12 +306,16 @@ test('CI computes scope once without credentials and gates each full job before 
   const access = new Script(trusted);
   const repository = 'nexu-io/opengame';
   for (const action of ['ready_for_review', 'synchronize']) {
-    for (const full_name of [repository, 'contributor/fork']) {
-      const pull_request = { base: { ref: 'pilot/mfe' }, head: { repo: { full_name } }, draft: false };
-      const github = { repository, event_name: 'pull_request', event: { action, pull_request } };
-      assert.equal(access.runInNewContext({ github }), full_name === repository);
+    for (const ref of ['pilot/mfe', 'cloud/opendesign', 'cloud/untrusted']) {
+      for (const full_name of [repository, 'contributor/fork']) {
+        const pull_request = { base: { ref }, head: { repo: { full_name } }, draft: false };
+        const github = { repository, event_name: 'pull_request', event: { action, pull_request } };
+        const needs = { policy: { outputs: { daily_sdk: 'false' } } };
+        assert.equal(access.runInNewContext({ github, needs }), full_name === repository && ref !== 'cloud/untrusted');
+      }
     }
   }
+  assert.equal(access.runInNewContext({ github: { event_name: 'push', ref: 'refs/heads/cloud/opendesign' } }), false);
   for (const job of ['game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
     const lane = jobBody(ci, job);
     assert(lane.includes('environment: *ci-environment') && lane.includes('- *warp-tarballs'), job);
