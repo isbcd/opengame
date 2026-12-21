@@ -115,7 +115,7 @@ function readAmrSignoutConfig(doc?: MetaDocument): { origin: string } | null {
   }
 }
 
-/** A bare changed notice can also follow a failed logout. Check before lifting an explicit opt-out. */
+/** A bare changed notice can also follow a failed logout. Require a live session before re-arming automatic sign-in. */
 export async function hasMergedAmrSession(): Promise<boolean> {
   const config = readAmrSignoutConfig();
   return !!config && !!(await resolveAmrSession(fetch, config.origin)).target;

@@ -23,7 +23,10 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
 }));
 
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { isOdSilentSignInOptedOut, odSilentSignInFrame, optOutOfOdSilentSignIn, resetOdSilentSignInForTest } from './odSilentSignIn';
+import {
+  isOdSilentSignInOptedOut, odSilentSignInFrame, odSilentSignInPage, optOutOfOdSilentSignIn,
+  resetOdSilentSignInForTest, startOdSilentSignInIfEligible,
+} from './odSilentSignIn';
 import { useAccountSummary, resetAccountSummaryCacheForTest } from './AccountSettings';
 import { resetOdSessionChannelForTest } from './odSessionChannel';
 
@@ -43,7 +46,10 @@ it('keeps logout protection until a changed notice confirms a login and retries 
     hooks.request.mockResolvedValue(signedIn);
     return true;
   });
-  const resolve = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }))
+  let complete!: (response: Response) => void;
+  const pending = new Promise<Response>(done => { complete = done; });
+  const resolve = vi.fn().mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
     .mockResolvedValueOnce(Response.json({ appUserId: 'u1', sessionId: 's1' }));
   vi.stubGlobal('fetch', resolve);
   const root = createRoot(document.createElement('div'));
@@ -57,10 +63,16 @@ it('keeps logout protection until a changed notice confirms a login and retries 
     await act(async () => { root.render(createElement(Consumer)); await settle(); });
     expect(state).toBe('signed-out');
     await act(async () => {
-      auth.postMessage({ type: 'signed_out', confirmedAtMs: 123 });
       auth.postMessage('changed');
+      await vi.waitFor(() => expect(resolve).toHaveBeenCalledTimes(1));
+      auth.postMessage({ type: 'signed_out', confirmedAtMs: 123 });
+      await settle();
+      complete(Response.json({ appUserId: 'old', sessionId: 'old' }));
       await settle();
     });
+    expect(isOdSilentSignInOptedOut()).toBe(true);
+    expect(frame).not.toHaveBeenCalled();
+    await act(async () => { auth.postMessage('changed'); await settle(); });
     expect(isOdSilentSignInOptedOut()).toBe(true);
     expect(frame).not.toHaveBeenCalled();
     await act(async () => { auth.postMessage('changed'); await settle(); });
@@ -71,6 +83,44 @@ it('keeps logout protection until a changed notice confirms a login and retries 
     auth.close();
     act(() => root.unmount());
     frame.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps a guest cooldown on an unconfirmed change and retries handoff only after confirmation', async () => {
+  const auth = new BroadcastChannel('od-auth-session');
+  const frame = vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  const navigate = vi.spyOn(odSilentSignInPage, 'navigate').mockImplementation(() => {});
+  const resolve = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({ appUserId: 'u2', sessionId: 's2' }));
+  vi.stubGlobal('fetch', resolve);
+  const visit = () => {
+    resetOdSilentSignInForTest();
+    return startOdSilentSignInIfEligible();
+  };
+  try {
+    await visit();
+    const attempt = new URL(navigate.mock.calls[0][0], location.origin).searchParams.get('attempt');
+    expect(attempt).toBeTruthy();
+    document.cookie = 'om_handoff_failed_' + attempt + '=1; Path=/';
+    await visit();
+    await visit();
+    expect(navigate).toHaveBeenCalledTimes(1);
+    auth.postMessage('changed');
+    await settle();
+    expect(startOdSilentSignInIfEligible()).toBeNull();
+    await visit();
+    expect(navigate).toHaveBeenCalledTimes(1);
+    auth.postMessage('changed');
+    await settle();
+    await startOdSilentSignInIfEligible();
+    expect(navigate).toHaveBeenCalledTimes(2);
+    expect(navigate.mock.calls[1][0]).toContain('/legacy-handoff/start');
+    expect(startOdSilentSignInIfEligible()).toBeNull();
+  } finally {
+    auth.close();
+    frame.mockRestore();
+    navigate.mockRestore();
     vi.unstubAllGlobals();
   }
 });

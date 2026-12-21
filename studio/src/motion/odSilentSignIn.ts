@@ -301,7 +301,7 @@ export function subscribeSilentSignInChanges(onChange: Parameters<typeof subscri
   return subscribeMergedSessionChanges(async (state, source) => {
     const revision = ++loginNoticeRevision;
     if (state !== 'signed_out') {
-      const login = source === 'od-session' || !isOdSilentSignInOptedOut() || await hasMergedAmrSession();
+      const login = source === 'od-session' || await hasMergedAmrSession();
       if (revision !== loginNoticeRevision) return;
       if (login) retryOdSilentSignInAfterLogin();
     }
