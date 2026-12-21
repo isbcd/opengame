@@ -170,6 +170,22 @@ const STATIC_PREVIEW_FALLBACK_CSS = [
   '  aspect-ratio: 16 / 9;',
   '  overflow: hidden;',
   '}',
+  'html:root body deck-stage[data-od-preview-fit-deck-stage="1"] {',
+  '  width: var(--od-deck-design-w, 1920px);',
+  '  zoom: var(--od-deck-scale, 1);',
+  '  margin: 0 auto;',
+  '}',
+  'html:root body deck-stage[data-od-preview-fit-deck-stage="1"] > section,',
+  'html:root body deck-stage[data-od-preview-fit-deck-stage="1"] > [data-screen-label] {',
+  '  width: var(--od-deck-design-w, 1920px);',
+  '  height: var(--od-deck-design-h, 1080px);',
+  '  aspect-ratio: auto;',
+  '  overflow: hidden;',
+  '}',
+  'html:root[data-od-preview-fit-deck-stage="1"],',
+  'html:root[data-od-preview-fit-deck-stage="1"] body {',
+  '  overflow-x: hidden;',
+  '}',
   'html:root body [data-od-preview-fit-stage="1"],',
   'html:root body #stage[data-od-preview-fit-stage="1"],',
   'html:root body #deck[data-od-preview-fit-stage="1"] {',
@@ -204,6 +220,28 @@ export function fitFixedDeckStageInDoc(doc: Document): boolean {
   const vw = doc.documentElement?.clientWidth || 0;
   const vh = doc.documentElement?.clientHeight || 0;
   if (vw <= 0 || vh <= 0) return false;
+  // `<deck-stage>` decks author slides at fixed desktop pixels (default 1920x1080) and rely on
+  // custom-element JS scaling. In script-paused static preview (Speaker Notes, Comments, Visual
+  // Edit), scale the stage uniformly to the narrow pane width so 16:9 slides never clip vertically.
+  const deckStage = doc.querySelector<HTMLElement>('deck-stage');
+  if (deckStage) {
+    const rawW = Number(deckStage.getAttribute('width'));
+    const rawH = Number(deckStage.getAttribute('height'));
+    const designW = Number.isFinite(rawW) && rawW >= 600 ? rawW : 1920;
+    const designH = Number.isFinite(rawH) && rawH >= 360 ? rawH : 1080;
+    if (vw < designW) {
+      const scale = Math.min(1, vw / designW);
+      deckStage.setAttribute('data-od-preview-fit-deck-stage', '1');
+      doc.documentElement.setAttribute('data-od-preview-fit-deck-stage', '1');
+      doc.documentElement.style.setProperty('--od-deck-design-w', `${designW}px`);
+      doc.documentElement.style.setProperty('--od-deck-design-h', `${designH}px`);
+      doc.documentElement.style.setProperty('--od-deck-scale', String(scale));
+      return true;
+    }
+    deckStage.removeAttribute('data-od-preview-fit-deck-stage');
+    doc.documentElement.removeAttribute('data-od-preview-fit-deck-stage');
+    return false;
+  }
   const candidates = doc.querySelectorAll<HTMLElement>(
     '#stage, .stage, .deck-stage, .slide-stage, #deck, .deck, #poster, .poster, .poster-stage, #artboard, .artboard, .canvas-stage',
   );

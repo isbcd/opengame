@@ -8,7 +8,9 @@ export type NormalizedPlanTier = 'free' | 'go' | 'plus' | 'pro' | 'max' | 'ultra
 export function normalizePlanTier(plan: string | null | undefined): NormalizedPlanTier | undefined {
   const raw = plan?.trim().toLowerCase();
   if (!raw) return undefined;
-  const base = raw.replace(/[-_\s]*(annual|yearly|year|monthly|month)$/i, '');
+  const base = raw
+    .replace(/[-_\s]*(annual|yearly|year|monthly|month)$/i, '')
+    .replace(/[-_\s]+\d+$/i, '');
   if (base === 'free') return 'free';
   if (base === 'go') return 'go';
   if (base === 'plus' || base === 'go_plus' || base === 'go-plus') return 'plus';

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentDesignModuleId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { useI18n as useHostI18n } from '../i18n/I18n';
+import { useShownStudioTheme } from '../utils/studioTheme';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { startDirectAccountSignIn } from '../motion/directSignIn';
@@ -116,6 +117,7 @@ export default function OpenDesignStudioSurface({
   onRequestSignIn,
 }: OpenDesignStudioSurfaceProps) {
   const { locale, t } = useHostI18n();
+  const theme = useShownStudioTheme();
   const unsavedRef = useRef(false);
   const setHasUnsavedDraft = useCallback((dirty: boolean) => {
     unsavedRef.current = dirty;
@@ -172,7 +174,7 @@ export default function OpenDesignStudioSurface({
   const hostBridge = useMemo<WorkbenchHost>(() => {
     const makeSnapshot = (): WorkbenchSnapshot => ({
       href: typeof window !== 'undefined' ? window.location.href : 'http://localhost/design',
-      theme: 'dark',
+      theme,
       locale,
       locales: ['en', 'zh-CN', 'zh-TW'],
       account: {
@@ -183,7 +185,7 @@ export default function OpenDesignStudioSurface({
     });
     return {
       embedded,
-      theme: 'dark',
+      theme,
       apiPrefix: '',
       assetPrefix: '/',
       snapshot: makeSnapshot,
@@ -256,7 +258,7 @@ export default function OpenDesignStudioSurface({
         },
       },
     };
-  }, [embedded, locale, runtime, scene, onNavigateDesign, onRequestSignIn, onToggleFullscreen, handleCompanionEvent]);
+  }, [embedded, locale, theme, runtime, scene, onNavigateDesign, onRequestSignIn, onToggleFullscreen, handleCompanionEvent]);
 
   installWorkbenchHost(hostBridge);
   useEffect(() => {
@@ -320,7 +322,7 @@ export default function OpenDesignStudioSurface({
   return (
     <div
       className="od-cloud-surface"
-      data-theme="dark"
+      data-theme={theme}
       data-catalog-only={catalogOnly ? 'true' : undefined}
       data-testid="opendesign-cloud-surface"
     >
