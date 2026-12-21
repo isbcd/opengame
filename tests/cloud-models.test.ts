@@ -93,6 +93,14 @@ describe('cloud model list', () => {
 });
 
 describe('cloud runtime directory', () => {
+  it('targets Go previews using Pilot catalog providers, including openai for hy4-preview', () => {
+    assert.deepEqual(pilotPreviewModels, [
+      { provider: 'deepseek', id: 'deepseek-v4-flash', minPlan: 'go' },
+      { provider: 'deepseek', id: 'deepseek-v4-pro', minPlan: 'go' },
+      { provider: 'openai', id: 'hy4-preview', minPlan: 'go' },
+    ]);
+  });
+
   it('offers only Pilot, with every model as an option of one Agent', () => {
     const directory = cloudRuntimeDirectory(MODELS, 'https://app.example.test');
     assert.equal(directory.deploymentMode, 'cloud');
