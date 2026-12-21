@@ -192,6 +192,7 @@ function createMockContract2Fetcher() {
         const proj = projects.get(String(body.projectId));
         assert.ok(proj);
         const ver = body.version as FakeRemoteVersion;
+        if (ver.source === 'agent') assert.equal(body.requireCurrent, true);
         if (!proj.versions.some(v => v.revision === ver.revision)) {
           proj.versions.push(ver);
         }
@@ -235,7 +236,9 @@ test('OPEND-7989: OpenDesignHttpClient + DesignProjects + getDesign(syncAgentCha
       setStores(stores: Record<string, unknown>): void;
       create(input: { requestId: string; scenario: string; title: string }): Promise<{ id: string; revision: string; [key: string]: unknown }>;
       shelfProject(id: string): Promise<string | undefined>;
-      recordAgentChange(id: string): Promise<{ version?: unknown; project: { revision: string; files: unknown[] } }>;
+      recordAgentChange(
+        id: string, origin?: string, tracking?: { chatId?: string; turnId?: string; pilotRequestId?: string },
+      ): Promise<{ version: unknown; savedVersionId?: string; project: { revision: string; files: unknown[] } }>;
       readRawFile(id: string, rel: string): Promise<{ body: Buffer }>;
     };
   };
@@ -317,6 +320,13 @@ test('OPEND-7989: OpenDesignHttpClient + DesignProjects + getDesign(syncAgentCha
   assert.equal(synced.revision, '3');
   assert.equal(mock.getProject(created.id)?.headRevision, '3');
   assert.equal(mock.getProject(created.id)?.versions.length, 3);
+  const turn = { chatId: claims.chatId, pilotRequestId: claims.turnId };
+  const completion = await designs.recordAgentChange(created.id, '', turn);
+  assert.equal(completion.version, null);
+  assert.ok(completion.savedVersionId);
+  assert.equal(completion.savedVersionId, mock.getProject(created.id)?.currentVersionId);
+  const unrelated = await designs.recordAgentChange(created.id, '', { ...turn, chatId: 'other-chat' });
+  assert.equal(unrelated.savedVersionId, undefined);
   const rawLatest = await designs.readRawFile(created.id, 'index.html');
   assert.ok(rawLatest.body.toString('utf8').includes('Edited H1 Heading'));
 });

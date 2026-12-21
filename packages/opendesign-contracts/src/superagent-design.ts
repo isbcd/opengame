@@ -164,6 +164,8 @@ export interface InternalDesignCommitResponse {
 }
 
 export interface InternalDesignSnapshotRequest {
+  /** Pilot writes directly to the mounted Shelf, ahead of the saved project revision. */
+  agentHead?: boolean;
   actor: SuperAgentDesignActor;
   projectId: string;
 }
@@ -190,6 +192,8 @@ export interface InternalDesignAddVersionRequest {
   actor: SuperAgentDesignActor;
   projectId: string;
   version: InternalDesignVersionDto;
+  /** Reject a late save instead of recording a historical version. */
+  requireCurrent?: boolean;
 }
 
 export interface InternalDesignSetCurrentVersionRequest {
@@ -198,7 +202,17 @@ export interface InternalDesignSetCurrentVersionRequest {
   versionId: string;
 }
 
+export interface InternalDesignReviewCommentsRequest {
+  actor: SuperAgentDesignActor;
+  projectId: string;
+  versionId: string;
+  /** Exact annotation text from the submitted turn, never reloaded at completion. */
+  comments: { id: string; body: string }[];
+}
+
 export interface InternalDesignSyncCommentsRequest {
+  change?: { kind: 'create' | 'delete'; id: string }
+    | { kind: 'update'; id: string; text?: string; status?: 'open' | 'resolved' };
   actor: SuperAgentDesignActor;
   projectId: string;
   comments: InternalDesignCommentDto[];
