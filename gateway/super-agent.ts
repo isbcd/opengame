@@ -3588,6 +3588,7 @@ export class SuperAgentConversations {
 
   private resolveFailFastOnApproval(active: ActiveSuperAgentChat | undefined, prefs: SuperAgentPreferences): boolean {
     if (typeof active?.failFastOnApproval === 'boolean') return active.failFastOnApproval;
+    if (active?.chat.remote?.evalMode || active?.chat.remote?.evalSkillsVersion) return true;
     if (typeof this.options.failFastOnApproval === 'boolean') return this.options.failFastOnApproval;
     if (typeof prefs.failFastOnApproval === 'boolean') return prefs.failFastOnApproval;
     const rawEnv = process.env.OPENMOTION_FAIL_FAST_ON_APPROVAL?.trim().toLowerCase();
@@ -6211,7 +6212,7 @@ export class SuperAgentConversations {
         requestedTrack: effectiveInput.interactionTrack,
         requestedSupportsChoiceCard: effectiveInput.supportsChoiceCard,
         chatInteractionTrack: chat.interactionTrack,
-        failFastOnApproval: effectiveInput.failFastOnApproval === true || Boolean(chat.remote?.evalSkillsVersion || chat.remote?.evalMode),
+        failFastOnApproval: effectiveInput.failFastOnApproval ?? Boolean(chat.remote?.evalSkillsVersion || chat.remote?.evalMode),
         isFollowUpTurn,
         hasExternalHandoff: Boolean(chat.externalHandoff),
         isTemplateOrRemix,
@@ -6229,7 +6230,7 @@ export class SuperAgentConversations {
       let turnOptions: Pick<SuperAgentTurnInput, 'approvalTimeoutMs' | 'paidGenerationPolicy' | 'failFastOnApproval' | 'permissionMode'> = {
         approvalTimeoutMs: effectiveInput.approvalTimeoutMs,
         paidGenerationPolicy: effectiveInput.paidGenerationPolicy,
-        failFastOnApproval: effectiveInput.failFastOnApproval,
+        failFastOnApproval: effectiveInput.failFastOnApproval ?? (chat.remote?.evalSkillsVersion || chat.remote?.evalMode ? true : undefined),
         ...(queuedPermissionMode ? { permissionMode: queuedPermissionMode } : {}),
       };
       if (internalOptions?.consumeQueuedId && effectiveInput.paidGenerationPolicy !== undefined) {

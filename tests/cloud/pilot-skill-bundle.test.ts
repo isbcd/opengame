@@ -8,6 +8,7 @@ import { createPilotSkillBundleRoute } from '../../src/mcp/skill-bundle-route.ts
 import {
   createPilotSkillBundleStore,
   PilotSkillBundleStore,
+  PilotSkillBundleStoreError,
   pilotSkillBundleRedisKey,
   type PilotSkillBundleRedisPort,
 } from '../../src/services/pilot-skill-bundle-store.ts';
@@ -40,8 +41,13 @@ function makeFakeRedis(initial: Record<string, string> = {}) {
   const sets: Array<{ key: string; ttl: number }> = [];
   const expires: Array<{ key: string; ttl: number }> = [];
   let failNextSet = false;
+  let failNextGet = false;
   const port: PilotSkillBundleRedisPort = {
     async get(key) {
+      if (failNextGet) {
+        failNextGet = false;
+        throw new Error('simulated_redis_read_outage');
+      }
       return map.get(key) ?? null;
     },
     async set(key, value, _mode, ttl) {
@@ -63,6 +69,9 @@ function makeFakeRedis(initial: Record<string, string> = {}) {
     expires,
     failOnceOnSet() {
       failNextSet = true;
+    },
+    failOnceOnGet() {
+      failNextGet = true;
     },
   };
 }
@@ -258,5 +267,60 @@ describe('Pilot code-bundled skills store and authenticated route (OPEND-6926)',
     });
     assert.equal(limited.status, 429);
     assert.equal(limited.headers.get('retry-after'), '17');
+  });
+
+  it('returns 503 with Retry-After instead of 404 when Redis read fails for a rolling-deploy digest', async () => {
+    const redis = makeFakeRedis();
+    const warnings: string[] = [];
+    const store = await createPilotSkillBundleStore({
+      redis: redis.port,
+      logger: { warn: (msg) => warnings.push(msg) },
+    });
+    const authStore = new InMemoryAuthStore();
+    const app = createPilotSkillBundleRoute({
+      config: {
+        APP_PUBLIC_ORIGIN: PUBLIC_ORIGIN,
+        PILOT_OAUTH_CLIENT_ID: PILOT_CLIENT_ID,
+        PILOT_OAUTH_CLIENT_SECRET: PILOT_CLIENT_SECRET,
+        SESSION_SECRET: SECRET,
+        DEV_PAT: 'om_dev_pat_unused_0000000000000000',
+        AUTH_MODE: 'oidc',
+      },
+      store,
+      authStore,
+    });
+    try {
+      const otherSha = 'e'.repeat(64);
+
+      // Direct store.get() propagates PilotSkillBundleStoreError rather than masking it as a miss.
+      redis.failOnceOnGet();
+      await assert.rejects(() => store.get(otherSha), PilotSkillBundleStoreError);
+      assert.equal(warnings.length, 1);
+
+      // HTTP route surfaces retryable 503 + Retry-After instead of terminal 404.
+      redis.failOnceOnGet();
+      const unavailable = await app.request(`${PUBLIC_ORIGIN}/mcp/skill-bundles/${otherSha}`, {
+        headers: {
+          host: 'apps.open-design.ai',
+          authorization: makeBasicHeader(PILOT_CLIENT_ID, PILOT_CLIENT_SECRET),
+        },
+      });
+      assert.equal(unavailable.status, 503);
+      assert.equal(unavailable.headers.get('retry-after'), '5');
+      const body = (await unavailable.json()) as { error: string };
+      assert.equal(body.error, 'STORE_UNAVAILABLE');
+
+      // Active digest remains served directly from RAM even if Redis read fails.
+      redis.failOnceOnGet();
+      const activeOk = await app.request(`${PUBLIC_ORIGIN}/mcp/skill-bundles/${store.sha256}`, {
+        headers: {
+          host: 'apps.open-design.ai',
+          authorization: makeBasicHeader(PILOT_CLIENT_ID, PILOT_CLIENT_SECRET),
+        },
+      });
+      assert.equal(activeOk.status, 200);
+    } finally {
+      store.stop();
+    }
   });
 });

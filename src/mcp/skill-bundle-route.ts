@@ -23,12 +23,13 @@ import { resolvePreviewTokenSecret } from '../auth/preview-token.ts';
 import type { AuthStore } from '../auth/store.ts';
 import type { AppConfig } from '../infra/config.ts';
 import type { RateLimiter } from '../infra/redis.ts';
-import type { PilotSkillBundleStore } from '../services/pilot-skill-bundle-store.ts';
+import { PilotSkillBundleStoreError, type PilotSkillBundleStore } from '../services/pilot-skill-bundle-store.ts';
 import { buildAllowedHostnames } from './http-transport.ts';
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const RATE_LIMIT_MAX = 240;
 const RATE_LIMIT_WINDOW_MS = 60_000;
+const STORE_UNAVAILABLE_RETRY_AFTER_SEC = 5;
 
 export interface PilotSkillBundleRouteDeps {
   readonly config: Pick<
@@ -118,7 +119,16 @@ export function createPilotSkillBundleRoute(deps: PilotSkillBundleRouteDeps): Ho
       return c.json({ error: 'INVALID_DIGEST', message: 'Skill bundle digest must be 64 lowercase hex characters' }, 400);
     }
 
-    const payloadJson = await deps.store.get(sha256);
+    let payloadJson: string | undefined;
+    try {
+      payloadJson = await deps.store.get(sha256);
+    } catch (error) {
+      if (error instanceof PilotSkillBundleStoreError) {
+        c.header('Retry-After', String(STORE_UNAVAILABLE_RETRY_AFTER_SEC));
+        return c.json({ error: 'STORE_UNAVAILABLE', message: 'Skill bundle store temporarily unavailable' }, 503);
+      }
+      throw error;
+    }
     if (!payloadJson) {
       return c.json({ error: 'NOT_FOUND', message: 'Skill bundle not found' }, 404);
     }

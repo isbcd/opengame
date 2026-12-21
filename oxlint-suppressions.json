@@ -1066,7 +1066,7 @@
   },
   "gateway/cloud/pilot/sessions.ts": {
     "od/no-swallowed-catch": {
-      "count": 2
+      "count": 1
     }
   },
   "gateway/cloud/pilot/settings.ts": {
@@ -4291,7 +4291,7 @@
       "count": 5
     },
     "od/no-swallowed-catch": {
-      "count": 24
+      "count": 23
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 1
@@ -11238,9 +11238,6 @@
     "od/no-product-token": {
       "count": 7
     },
-    "od/no-swallowed-catch": {
-      "count": 1
-    },
     "react-hooks/exhaustive-deps": {
       "count": 3
     }
@@ -11342,7 +11339,7 @@
   },
   "studio/src/super-agent/SuperAgentWorkspace.tsx": {
     "no-unused-vars": {
-      "count": 4
+      "count": 3
     },
     "od/no-api-path-literal": {
       "count": 4
@@ -13027,7 +13024,7 @@
       "count": 18
     },
     "od/no-raw-fetch": {
-      "count": 8
+      "count": 6
     }
   },
   "tests/cloud-game-shelf.test.ts": {

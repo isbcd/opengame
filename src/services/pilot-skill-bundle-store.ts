@@ -30,6 +30,13 @@ export const PILOT_SKILL_BUNDLE_TTL_SEC = 30 * 24 * 60 * 60;
 export const DEFAULT_REDIS_RETRY_INTERVAL_MS = 60_000;
 const VALID_SHA256_RE = /^[0-9a-f]{64}$/;
 
+export class PilotSkillBundleStoreError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'PilotSkillBundleStoreError';
+  }
+}
+
 export function pilotSkillBundleRedisKey(sha256: string): string {
   return `om:pilot:skill-bundle:${sha256}`;
 }
@@ -147,7 +154,7 @@ export class PilotSkillBundleStore {
         sha256,
         error: error instanceof Error ? error.message : String(error),
       });
-      return undefined;
+      throw new PilotSkillBundleStoreError('Failed to read Pilot skill bundle from Redis', { cause: error });
     }
   }
 }
