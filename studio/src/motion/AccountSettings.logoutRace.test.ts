@@ -26,6 +26,9 @@ const hooks = vi.hoisted(() => {
   });
   return { request: vi.fn(), receivers };
 });
+vi.mock('../utils/motionLane', async original => ({
+  ...await original<typeof import('../utils/motionLane')>(), redirectAfterLogout: vi.fn(),
+}));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
 vi.mock('./entitlementModalBus', async importOriginal => ({
@@ -34,9 +37,9 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
 }));
 
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { getHostedAccountState, resetAccountSummaryCacheForTest, signOutHostedAccount, useAccountSummary } from './AccountSettings';
 import { getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
-import { OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from './odSessionChannel';
+import { OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest, subscribeMergedSessionChanges } from './odSessionChannel';
 
 afterAll(() => {
   resetOdSessionChannelForTest();
@@ -90,26 +93,93 @@ async function deliver(channel: string, data: unknown) {
   }
 }
 
-it.each(['od:session', 'od-auth-session'])('ODSM-139 refreshes once with %s first while logout is pending', async first => {
+// Exercise each tab's mounted application in turn so their window events and account stores stay separate.
+// Capture the real outbound messages before replaying them to the receiving menu in either order.
+async function captureSenderLogout() {
   const { accounts, before, unmount } = await mountSessionConsumer();
-  const pending = Promise.withResolvers<typeof guest>();
-  hooks.request.mockReturnValue(pending.promise);
+  const onChange = vi.fn();
+  const unsubscribe = subscribeMergedSessionChanges(onChange);
+  const site = new BroadcastChannel(OD_SESSION_CHANNEL_NAME);
+  const auth = new BroadcastChannel('od-auth-session');
+  const nextNotice = (channel: BroadcastChannel) => new Promise<unknown>(resolve => {
+    channel.addEventListener('message', event => resolve(event.data), { once: true });
+  });
   try {
-    const lastAccount = 'od.session.lastAccount.v1';
-    window.localStorage.setItem(lastAccount, 'u1');
-    const siteFirst = first === OD_SESSION_CHANNEL_NAME;
-    await deliver(first, siteFirst ? logout : signedOut);
+    const messages = Promise.all([nextNotice(site), nextNotice(auth)]);
+    const fetcher = vi.fn(async (input: string) => {
+      if (input === '/auth/logout') return Response.json({ ok: true });
+      if (input.endsWith('/resolve')) return Response.json({ current: { appUserId: 'app-a', sessionId: 'S1' } });
+      if (input.endsWith('/sign-out')) return Response.json({ success: true });
+      throw new Error('Unexpected session request');
+    });
+    vi.stubGlobal('fetch', fetcher);
+    await act(async () => { await signOutHostedAccount(); });
+    const [siteNotice, authNotice] = await messages;
+    expect(siteNotice).toEqual({ type: 'od-session-changed', source: 'studio', reason: 'logout' });
+    expect(authNotice).toEqual({ type: 'signed_out', confirmedAtMs: expect.any(Number) });
+    expect(accounts.at(-1)).toBe('signed-out');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(summaryReads()).toBe(before);
+
+    // A real peer change must still wake the same mounted sender.
+    hooks.request.mockResolvedValueOnce(guest);
+    await deliver('od-auth-session', 'changed');
+    expect(onChange).toHaveBeenCalledOnce();
     expect(summaryReads()).toBe(before + 1);
-    expect(accounts.at(-1)).toBeUndefined();
-    await deliver(siteFirst ? 'od-auth-session' : OD_SESSION_CHANNEL_NAME, siteFirst ? signedOut : logout);
+    return { siteNotice, authNotice };
+  } finally {
+    unsubscribe();
+    site.close();
+    auth.close();
+    unmount();
+  }
+}
+
+it.each(['od:session', 'od-auth-session'])('ODSM-139 refreshes once with %s first while logout is pending', async first => {
+  const { siteNotice, authNotice } = await captureSenderLogout();
+  const { ApplicationAccountMenu } = await import('./ApplicationChrome');
+  const { I18nProvider } = await import('../i18n/I18n');
+  resetAccountSummaryCacheForTest();
+  hooks.request.mockReset().mockResolvedValue({ ...signedIn, authMode: 'oidc' });
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const toggle = async () => {
+    const trigger = host.querySelector<HTMLElement>('[aria-label="Account menu"]');
+    expect(trigger).not.toBeNull();
+    await act(async () => { trigger!.click(); });
+  };
+  const items = () => Array.from(document.querySelectorAll('[role="menuitem"]'), item => item.textContent);
+  const pending = Promise.withResolvers<typeof guest>();
+  try {
+    const menu = createElement(ApplicationAccountMenu, { settings: null, openSettings: vi.fn() });
+    await act(async () => root.render(createElement(I18nProvider, { initialLocale: 'en', children: menu })));
+    await toggle();
+    expect(items()).toContain('Sign out');
+    expect(items()).toContain('A');
+    await toggle();
+    expect(items()).toHaveLength(0);
+    const before = summaryReads();
+    const lastAccount = 'od.session.lastAccount.v1';
+    expect(window.localStorage.getItem(lastAccount)).toBe('u1');
+    hooks.request.mockReturnValue(pending.promise);
+    const siteFirst = first === OD_SESSION_CHANNEL_NAME;
+    await deliver(first, siteFirst ? siteNotice : authNotice);
+    expect(summaryReads()).toBe(before + 1);
+    expect(getHostedAccountState()).toBeNull();
+    await deliver(siteFirst ? 'od-auth-session' : OD_SESSION_CHANNEL_NAME, siteFirst ? authNotice : siteNotice);
     expect(summaryReads()).toBe(before + 1);
     await act(async () => pending.resolve(guest));
+    await toggle();
+    expect(items()).toContain('Account');
+    expect(items()).not.toContain('A');
+    expect(items()).not.toContain('Sign out');
     expect(window.localStorage.getItem(lastAccount)).toBeNull();
-    expect(accounts.at(-1)).toBe('signed-out');
+    expect(getHostedAccountState()).toBe('signed-out');
     expect(getPrivateSwrIdentity()).toBeNull();
     expect(summaryReads()).toBe(before + 1);
   } finally {
-    unmount();
+    act(() => root.unmount());
+    host.remove();
   }
 });
 
