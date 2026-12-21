@@ -351,6 +351,44 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it.each([
+    [402, 'insufficient_balance', 'Request declined'],
+    [429, 'rate_limited', 'Too many requests'],
+    [503, 'service_unavailable', 'Service unavailable'],
+  ] as const)('ODSM-202 handles game creation HTTP %i without confusing service failures with low balance', async (status, code, error) => {
+    const create = vi.fn(() => jsonResponse({ error, code }, status));
+    customFetchHandler = (url, method) => url === '/cloud-api/games' && method === 'POST' ? create() : null;
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <WorkspaceChromeContext.Provider value={makeChrome()}>
+            <GameStudio onExplore={vi.fn()} onOpenMcp={vi.fn()} />
+            <MonetizationGateModal />
+          </WorkspaceChromeContext.Provider>
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+    const send = container.querySelector<HTMLButtonElement>('.om-game-hero .om-game-send')!;
+    await act(async () => send.click());
+    await flushUi();
+
+    expect(create).toHaveBeenCalledTimes(1);
+    const dialog = document.querySelector('[data-testid="balance-gate-dialog"]');
+    const retry = 'Action not completed. Please try again.';
+    if (status === 402) {
+      expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });
+      expect(dialog?.textContent).toContain('Credits required to continue');
+      expect(dialog?.querySelector('[data-testid="monetization-gate-cta"]')).not.toBeNull();
+      expect(document.body.textContent).not.toContain(retry);
+    } else {
+      expect(getMonetizationGateSnapshot()).toBeNull();
+      expect(dialog).toBeNull();
+      expect(document.body.textContent).toContain(retry);
+      expect(send.disabled).toBe(false);
+    }
+  });
+
   it('in the cloud, sends the brief and its options to the Agent instead of creating a game first', async () => {
     const posts: string[] = [];
     customFetchHandler = (url, method) => {
