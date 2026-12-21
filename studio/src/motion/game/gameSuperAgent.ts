@@ -8,7 +8,7 @@ import {
   type SuperAgentContextTag,
   type SuperAgentResourceAttachment,
 } from '../../../../shared/super-agent';
-import { coverUrl, gameTrialPath, genreLabels, styleLabels, worldSettingLabels } from './gameCatalog';
+import { coverUrl, gameTrialPath, genreLabels, styleLabels, worldSettingLabels } from './gameCatalogRuntime';
 
 export function gamePlayPath(id: string): string {
   return gameTrialPath(id);

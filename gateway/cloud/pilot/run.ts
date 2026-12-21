@@ -66,6 +66,14 @@ import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
 import { ATTACHMENTS_MOUNT, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 import { OUTPUTS_MOUNT } from '../shelf/outputs.ts';
+import {
+  PILOT_PROCESSING_IDLE_TIMEOUT_MS,
+  PilotProcessingTimeout,
+  PilotQueueTimeout,
+  createStreamActivityTracker,
+  waitForPilotInput,
+  type FinalPilotInput,
+} from './wait-input.ts';
 
 export type { PilotSession, PilotSessions, PilotTurn };
 
@@ -74,7 +82,6 @@ export const PILOT_SEND_DEADLINE_MS = 45_000;
 
 /** An accepted input must leave the Pilot queue within this time. Execution itself has a separate limit. */
 export const PILOT_QUEUE_DEADLINE_MS = 60_000;
-const PILOT_QUEUE_CHECK_MS = 5_000;
 
 /** After Stop, how long Pilot gets to report the input's final state before the turn is ended locally. */
 export const PILOT_STOP_CONFIRM_MS = 10_000;
@@ -185,6 +192,7 @@ export type PilotTurnDeps = {
   isStopRequested?: () => boolean;
   sendDeadlineMs?: number;
   queueDeadlineMs?: number;
+  processingIdleTimeoutMs?: number;
   streamSettleMs?: number;
   streamResubscribeMs?: number;
   stopConfirmMs?: number;
@@ -376,7 +384,6 @@ function handOverErrorMessage(error: unknown): string {
 }
 
 class TurnStopped extends Error {}
-class PilotQueueTimeout extends Error {}
 
 /**
  * Asks Pilot to cancel what the session is running. `gone` means Pilot no longer has the session. Each call
@@ -454,7 +461,7 @@ type SendResult =
   /** Stop was requested before anything was sent; Pilot does not hold the input. */
   | { kind: 'stopped' };
 
-type FinalInput = Awaited<ReturnType<PilotInputClient['waitForInput']>>;
+type FinalInput = FinalPilotInput;
 
 /**
  * The revisions a completed input reports, by Shelf project (OPEND-6526): Pilot commits every mount before it ends
@@ -551,6 +558,8 @@ export async function followPilotTurn(input: {
   signal: AbortSignal;
   /** Remaining time for this recorded input to leave the queue, including time before a restart. */
   queueDeadlineMs?: number;
+  /** Max silence while `processing` (no stream updates and no pending approval) before probing/cancelling. */
+  processingIdleTimeoutMs?: number;
   hasStarted?: () => boolean;
   onProcessing?: () => void | Promise<void>;
   settleMs: number;
@@ -573,6 +582,7 @@ export async function followPilotTurn(input: {
     if (translator) input.onProgress?.(eventCursor, translator.replies());
   };
   let target: string | null = null;
+  const activity = createStreamActivityTracker();
   const stop = new AbortController();
   const streamSignal = AbortSignal.any([signal, stop.signal]);
 
@@ -589,6 +599,7 @@ export async function followPilotTurn(input: {
             sseOutcome = signal.aborted ? 'aborted' : 'completed';
             return;
           }
+          activity.recordStreamProgress(update);
           await translator.apply(update);
           if (update.kind === 'settled') {
             shown(update.event.cursor);
@@ -619,7 +630,15 @@ export async function followPilotTurn(input: {
 
   let final: FinalInput;
   try {
-    final = await waitForPilotInput(input);
+    final = await waitForPilotInput({
+      ...input,
+      // Only arm the processing idle watchdog when an SSE event stream consumer is attached;
+      // without a translator (`after === undefined`), markActivity is never called so a healthy
+      // long processing turn would otherwise be cancelled as stalled.
+      processingIdleTimeoutMs: translator ? input.processingIdleTimeoutMs : undefined,
+      getLastActivityAt: activity.getLastActivityAt,
+      markActivity: activity.markActivity,
+    });
   } catch (error) {
     stop.abort();
     await consume;
@@ -655,43 +674,6 @@ export async function followPilotTurn(input: {
     }
   }
   return { final, cursor };
-}
-
-/** An HTTP acceptance is only a queue receipt, not proof that a worker has started the input. */
-async function waitForPilotInput(input: {
-  client: PilotInputClient;
-  sessionId: string;
-  requestId: string;
-  signal: AbortSignal;
-  queueDeadlineMs?: number;
-  hasStarted?: () => boolean;
-  onProcessing?: () => void | Promise<void>;
-}): Promise<FinalInput> {
-  const { client, sessionId, requestId, signal, queueDeadlineMs } = input;
-  const wait = (waitSignal: AbortSignal) =>
-    observePilotRequest('wait_for_input', () => client.waitForInput(sessionId, requestId, waitSignal));
-  if (queueDeadlineMs === undefined) return wait(signal);
-  const stopCheck = new AbortController();
-  const waitSignal = AbortSignal.any([signal, stopCheck.signal]);
-  const pending = wait(waitSignal);
-  const checkQueue = async (): Promise<FinalInput> => {
-    await delay(queueDeadlineMs, undefined, { signal: waitSignal });
-    if (input.hasStarted?.()) return pending;
-    const status = await observePilotRequest('get_input', () =>
-      client.getInput(sessionId, requestId, AbortSignal.any([waitSignal, AbortSignal.timeout(PILOT_QUEUE_CHECK_MS)])));
-    waitSignal.throwIfAborted();
-    if (status.state === 'completed' || status.state === 'failed' || status.state === 'cancelled') return status;
-    if (status.state === 'queued') throw new PilotQueueTimeout();
-    if (status.state !== 'processing') throw new Error('Unknown Pilot input state');
-    // Processing can legitimately take much longer, including waiting for approval or media generation.
-    await input.onProcessing?.();
-    return pending;
-  };
-  try {
-    return await Promise.race([pending, checkQueue()]);
-  } finally {
-    stopCheck.abort();
-  }
 }
 
 type Log = (message: string, detail?: Record<string, unknown>) => void;
@@ -764,6 +746,7 @@ async function followToEnd(input: {
       signal: deps.signal,
       // Older or uncertain send records have no confirmed acceptance time.
       queueDeadlineMs: Math.max(0, (record.acceptedAt ?? record.startedAt) + (deps.queueDeadlineMs ?? PILOT_QUEUE_DEADLINE_MS) - Date.now()),
+      processingIdleTimeoutMs: deps.processingIdleTimeoutMs ?? PILOT_PROCESSING_IDLE_TIMEOUT_MS,
       hasStarted: () => Boolean(chat.turnActivity && chat.turnActivity.phase !== 'connecting'),
       onProcessing: async () => {
         if (chat.turnActivity?.phase === 'connecting') {
@@ -799,6 +782,16 @@ async function followToEnd(input: {
       if (cancel === 'gone') await clearActiveInput(record.requestId);
       log('Pilot input did not leave the queue before the deadline', { chatId: chat.id, requestId: record.requestId, cancel });
       return { state: 'failed', error: PILOT_MESSAGES.queueTimeout, terminalCode: 'QUEUE_TIMEOUT' };
+    }
+    if (error instanceof PilotProcessingTimeout) {
+      record.stopRequested = true;
+      await deps.persist();
+      const cancel = await cancelPilotInput(client, record,
+        AbortSignal.any([deps.signal, AbortSignal.timeout(deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS)]));
+      checkStopped();
+      if (cancel === 'gone') await clearActiveInput(record.requestId);
+      log('Pilot input stalled without progress before the idle deadline', { chatId: chat.id, requestId: record.requestId, cancel });
+      return { state: 'failed', error: PILOT_MESSAGES.temporarilyUnavailable, terminalCode: 'TIMEOUT' };
     }
     log('Could not read the Pilot input state', { chatId: chat.id, requestId: record.requestId, code: errorCode(error) });
     return { state: 'unreachable' };

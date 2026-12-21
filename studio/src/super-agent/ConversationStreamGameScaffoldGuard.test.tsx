@@ -15,6 +15,7 @@ import { designClient } from '../design/designClient';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import * as gameCatalog from '../motion/game/gameCatalog';
+import * as gameCatalogRuntime from '../motion/game/gameCatalogRuntime';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { canPreScaffoldForEngine, ConversationStream, isExplicitNoCreateAdvisoryPrompt } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeComposerControls';
@@ -387,7 +388,7 @@ it.each([true, false])('copies the home racing template only on Send and restore
 it('keeps the edited racing draft and retries the cloud lookup before making a single pinned copy', async () => {
   const template = gameCatalog.bundledGames.find(game => game.id === 'apex-drift-3d')!;
   const publicationId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
-  const firstSend = vi.spyOn(gameCatalog, 'firstSendRequestId');
+  const firstSend = vi.spyOn(gameCatalogRuntime, 'firstSendRequestId');
   const copies: Record<string, unknown>[] = [];
   let lookups = 0;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

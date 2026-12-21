@@ -217,6 +217,11 @@
   border-radius: inherit;
   background: var(--motion-gallery-surface);
 }
+.om-sa-starter-surface:lang(ja) {
+  overflow-wrap: break-word;
+  word-break: auto-phrase;
+  line-break: strict;
+}
 .om-sa-tile-arrow {
   position: absolute;
   inset-inline-end: var(--motion-space-10);
@@ -305,7 +310,8 @@
 }
 .om-sa-game-copy { gap: var(--motion-space-20); }
 .om-sa-game-copy strong { max-width: 16ch; white-space: pre-line; font-size: var(--motion-text-step-18); font-weight: var(--motion-weight-bold); line-height: 1.35; }
-.om-sa-game-copy strong:lang(zh) { max-width: 100%; }
+.om-sa-game-copy strong:lang(zh),
+.om-sa-game-copy strong:lang(ja) { max-width: 100%; }
 .om-sa-game-title-accent { color: var(--motion-brand); }
 @supports (background-clip: text) {
   @media (forced-colors: none) {

@@ -1,9 +1,26 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import http from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 import { registerHttpShutdown } from '../../src/entrypoints/api.ts';
 import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../../src/infra/shutdown.ts';
+
+async function openSocket(server: http.Server, t: TestContext) {
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const socket = connect((server.address() as AddressInfo).port, '127.0.0.1');
+  t.after(() => {
+    socket.destroy();
+    server.closeAllConnections();
+    server.close();
+  });
+  let data = '';
+  const eof = new Promise<void>((resolve, reject) => {
+    socket.setEncoding('utf8').on('data', chunk => { data += chunk; });
+    socket.once('end', resolve).once('error', reject);
+  });
+  return { socket, readToEnd: async () => { await eof; return data; } };
+}
 
 describe('HTTP and Cloud Bridge shutdown order (OPEND-6399)', () => {
   it('lets a conversation request in flight at SIGTERM complete before the bridge refuses requests', async () => {
@@ -54,6 +71,34 @@ describe('HTTP and Cloud Bridge shutdown order (OPEND-6399)', () => {
     }
   });
 
+  it('forgets a queued response when a client abandons a pipeline before the first reply', { timeout: 5000 }, async t => {
+    const server = http.createServer();
+    const coordinator = new ShutdownCoordinator();
+    retireDrainingSockets(server, coordinator);
+    const queued = Promise.withResolvers<http.ServerResponse>();
+    let first = true;
+    server.on('request', (_req, res) => {
+      if (!first) queued.resolve(res);
+      first = false;
+    });
+    const { socket } = await openSocket(server, t);
+    const connected = once(server, 'connection');
+    socket.write('GET / HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(2));
+    const [peer] = await connected;
+    const pending = await queued.promise;
+    // Simulate runtimes that only notify the response assigned to the socket.
+    pending.removeAllListeners('close');
+    const closed = once(peer, 'close');
+    socket.destroy();
+    await closed;
+
+    // A destroyed response can ignore header writes. Detect even a read by the drain hook.
+    let inspected = false;
+    Object.defineProperty(pending, 'headersSent', { get() { inspected = true; return false; } });
+    await coordinator.shutdown('SIGTERM');
+    assert.equal(inspected, false);
+  });
+
   it('retires a draining keep-alive socket only after all pipelined responses flush', { timeout: 5000 }, async t => {
     const server = http.createServer();
     const coordinator = new ShutdownCoordinator();
@@ -65,18 +110,7 @@ describe('HTTP and Cloud Bridge shutdown order (OPEND-6399)', () => {
         if (replies.length === 2) resolve();
       });
     });
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const socket = connect((server.address() as AddressInfo).port, '127.0.0.1');
-    t.after(() => {
-      socket.destroy();
-      server.closeAllConnections();
-      server.close();
-    });
-    let data = '';
-    const eof = new Promise<void>((resolve, reject) => {
-      socket.setEncoding('utf8').on('data', chunk => { data += chunk; });
-      socket.once('end', resolve).once('error', reject);
-    });
+    const { socket, readToEnd } = await openSocket(server, t);
     socket.write('GET / HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(2));
     await queued;
     replies[0].writeHead(200, { 'Content-Length': 5 }).flushHeaders();
@@ -84,11 +118,32 @@ describe('HTTP and Cloud Bridge shutdown order (OPEND-6399)', () => {
     await new Promise<void>(resolve => replies[0].end('first', resolve));
     const body = 'second'.repeat(65536);
     replies[1].writeHead(200, { 'Content-Length': body.length }).end(body);
-    await eof;
+    const data = await readToEnd();
     assert.equal(data.match(/HTTP\/1.1 200 OK/g)?.length, 2);
     assert.ok(data.includes('\r\n\r\nfirstHTTP/1.1'));
     assert.equal(data.match(/Connection: close/gi)?.length, 1);
     assert.ok(data.endsWith('\r\n\r\n' + body));
+  });
+
+  it('closes an already streaming socket after the final chunk without waiting for keep-alive expiry', { timeout: 5000 }, async t => {
+    const server = http.createServer();
+    server.keepAliveTimeout = 30_000;
+    const coordinator = new ShutdownCoordinator();
+    retireDrainingSockets(server, coordinator);
+    const response = new Promise<http.ServerResponse>(resolve => {
+      server.once('request', (_req, res) => {
+        res.write('data: running\n\n');
+        resolve(res);
+      });
+    });
+    const { socket, readToEnd } = await openSocket(server, t);
+    socket.write('GET / HTTP/1.1\r\nHost: localhost\r\n\r\n');
+    const res = await response;
+    await coordinator.shutdown('SIGTERM');
+    res.end('data: idle\n\n');
+    const data = await readToEnd();
+    assert.match(data, /data: running[\s\S]*data: idle/);
+    assert.ok(data.endsWith('0\r\n\r\n'));
   });
 
   it('registers only the HTTP server without the Cloud Bridge', async () => {
