@@ -1,6 +1,7 @@
 import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
 import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
 import { connectMcp, registerSignupGrantCases } from './signup-grant-api-cases.ts';
+import { registerSeedance26VideoCases } from './seedance26-api-cases.ts';
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
 import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
 import { readProjectZip } from '../../shared/project-zip.ts';
@@ -1587,21 +1588,17 @@ describe('Cloud read ownership', () => {
 // ---------------------------------------------------------------------------
 
 describe('Cloud media generation and library save', () => {
-  async function videoFixture(t: import('node:test').TestContext) {
+  async function videoFixture(t: import('node:test').TestContext, modelId = 'dual') {
     const fixture = createApiFixture();
     const { app, config: { DEV_WORKSPACE_ID: workspaceId }, pgClient, library, gateway } = fixture;
     const models = await gateway.listMediaModels({ workspaceId });
     const single = models.find(m => m.modality === 'video')!;
-    const dual = { ...single, id: 'opendesign:dual', modelId: 'dual', maxInputImages: 2 };
+    const dual = { ...single, id: `opendesign:${modelId}`, modelId, maxInputImages: 2 };
     t.mock.method(gateway, 'listMediaModels', async () => [...models, dual]);
     function pin(filename: string) {
-      const assetId = randomUUID();
-      const versionId = randomUUID();
-      const bytes = generateDeterministicPng(filename);
+      const assetId = randomUUID(), versionId = randomUUID(), bytes = generateDeterministicPng(filename);
       const shelf = library.seed('frames', filename, bytes, 'image/png');
-      pgClient.seed('assets', {
-        id: assetId, workspace_id: workspaceId, modality: 'image', current_version_id: randomUUID(), trashed: false,
-      });
+      pgClient.seed('assets', { id: assetId, workspace_id: workspaceId, modality: 'image', current_version_id: randomUUID(), trashed: false });
       pgClient.seed('asset_versions', {
         id: versionId, asset_id: assetId, workspace_id: workspaceId, filename, mime_type: 'image/png',
         sha256: createHash('sha256').update(bytes).digest('hex'), size_bytes: bytes.length,
@@ -1618,6 +1615,8 @@ describe('Cloud media generation and library save', () => {
     });
     return { ...fixture, workspaceId, call, start: pin('start.png'), end: pin('end.png') };
   }
+
+  registerSeedance26VideoCases(videoFixture);
 
   for (const roles of [[undefined], ['first_frame'], ['first_frame', 'last_frame'], ['reference'], ['reference', 'reference']]) {
     it(`OPEND-6828 passes pinned ${roles.join(' + ') || 'legacy'} video inputs through the cloud worker once`, async (t) => {

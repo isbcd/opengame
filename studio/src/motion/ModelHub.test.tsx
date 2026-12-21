@@ -834,3 +834,63 @@ it('hides the Model Hub Year-End discount pill and skips its impression for Ultr
     vi.useRealTimers();
   }
 });
+
+it('preserves Seedance 2.6 preview selection when remixing from Model Hub in standalone signed-out mode', async () => {
+  const standaloneSignedOutCatalog = {
+    models: [
+      { id: 'atlascloud:seedance-2.0', provider: 'atlascloud', modelId: 'seedance-2.0', label: 'Seedance 2.0', modality: 'video', mode: 'text-to-video', source: 'builtin' },
+      { id: 'fal:wan-2.2', provider: 'fal', modelId: 'wan-2.2', label: 'Wan 2.2', modality: 'video', mode: 'text-to-video', source: 'builtin' },
+    ],
+    status: {
+      providers: [
+        { id: 'account', label: 'OpenDesign', configured: false, available: false },
+        { id: 'opendesign', label: 'OpenDesign Cloud', configured: false, available: false },
+        { id: 'atlascloud', label: 'Atlas Cloud', configured: false, available: false },
+        { id: 'fal', label: 'fal.ai', configured: false, available: false },
+      ],
+      routes: {},
+      agents: [],
+      capabilities: [],
+    },
+  };
+  catalogState.catalog = standaloneSignedOutCatalog;
+  const onScene = vi.fn();
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <ModelHub id="seedance-2-6" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onScene} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
+
+  // 1. Clicking Remix this preserves hub:seedance-2-6 and resolves to Seedance 2.6 preview (not Seedance 2.5).
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!.click());
+  const [remixDest, remixDraft] = onScene.mock.calls[0];
+  expect(remixDest.model).toBeNull();
+  expect(remixDraft.preferredModel).toBe('hub:seedance-2-6');
+  const remixResolved = creationModels(
+    standaloneSignedOutCatalog as Parameters<typeof creationModels>[0],
+    'video',
+    remixDest.model,
+    remixDest,
+    0,
+    remixDraft.preferredModel,
+  );
+  expect(remixResolved.preferred?.id).toBe('account:doubao-seedance-2-6-261215');
+
+  // 2. Clicking the primary hub CTA also preserves hub:seedance-2-6 instead of falling back to Seedance 2.5.
+  onScene.mockClear();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-editorial-cta')!.click());
+  const [heroDest, heroDraft] = onScene.mock.calls[0];
+  expect(heroDest.model).toBeNull();
+  expect(heroDraft.preferredModel).toBe('hub:seedance-2-6');
+  const heroResolved = creationModels(
+    standaloneSignedOutCatalog as Parameters<typeof creationModels>[0],
+    'video',
+    heroDest.model,
+    heroDest,
+    0,
+    heroDraft.preferredModel,
+  );
+  expect(heroResolved.preferred?.id).toBe('account:doubao-seedance-2-6-261215');
+});
