@@ -667,7 +667,12 @@ export class AssetLibraryService {
     }
 
     const uploadId = randomUUID();
-    if (purpose === 'library_asset') await this.libraryQuota.reserveUpload(ctx, uploadId, input.sizeBytes);
+    await this.libraryQuota.gateUpload(ctx, uploadId, {
+      purpose,
+      mimeType,
+      sizeBytes: input.sizeBytes,
+      instantCommit: input.allowInstantCommit === true,
+    });
     const s3StagingKey = uploadStagingKey(ctx.workspaceId, uploadId);
     const licenseS3StagingKey = hasLicense ? uploadLicenseStagingKey(ctx.workspaceId, uploadId) : null;
     const expiresAt = new Date(Date.now() + this.presignPutTtlSec * 1000);
@@ -1595,7 +1600,6 @@ export class AssetLibraryService {
     const normalizedUrl = validatePublicImportUrl(input.url);
     const name = validateAssetName(input.name);
     const requestId = validateStableRequestId(input.requestId);
-    await this.libraryQuota.assertImport(ctx);
     if (input.expectedModality !== undefined && !ASSET_MODALITY_SET.has(input.expectedModality)) {
       throw new CloudError('INVALID_ARGUMENT', `Invalid expectedModality: ${String(input.expectedModality)}`, {
         status: 400,
@@ -1675,6 +1679,8 @@ export class AssetLibraryService {
         }
       }
 
+      // Only a genuinely new import is capacity-checked; invalid input (400) and replays never reach this.
+      await this.libraryQuota.assertImport(ctx);
       const jobId = randomUUID();
       const now = new Date();
       await tx.insert(jobs).values(

@@ -344,7 +344,9 @@ export async function reconcileWorkspaceLibraryLedger(
   options: { repair?: boolean } = {},
 ): Promise<LibraryLedgerReconcileResult> {
   const repair = options.repair === true;
-  return db.transaction(async (tx) => {
+  // REPEATABLE READ: the truth query and the ledger query must see one snapshot, otherwise a concurrent trigger
+  // write between them reads as drift and `repair` would flip a healthy row.
+  const attempt = () => db.transaction(async (tx) => {
     await lockWorkspaceLibraryQuota(tx, workspaceId);
     const truthRows = (await tx.execute(sql`
       SELECT v.version_id, v.asset_id, v.size_bytes, v.shelf_project_id, v.shelf_path, v.state
@@ -430,7 +432,18 @@ export async function reconcileWorkspaceLibraryLedger(
       staleRows: stale.length,
       checkedAt: new Date().toISOString(),
     };
-  });
+  }, { isolationLevel: 'repeatable read' });
+
+  // Repairing a row a trigger just changed aborts with a serialization failure; the retry sees the new state.
+  for (let tries = 1; ; tries++) {
+    try {
+      return await attempt();
+    } catch (error) {
+      const code = (error as { code?: string; cause?: { code?: string } }).code
+        ?? (error as { cause?: { code?: string } }).cause?.code;
+      if (code !== '40001' || tries >= 5) throw error;
+    }
+  }
 }
 
 export interface LibraryQuotaGuard {
@@ -447,6 +460,19 @@ export interface LibraryQuotaGuard {
   reserve(ctx: GatewayCallContext, requestId: string, requiredBytes: number): Promise<boolean>;
   /** Hold for an upload ticket; the ticket's state change releases or consumes it (database trigger). */
   reserveUpload(auth: AuthContext, uploadId: string, requiredBytes: number): Promise<boolean>;
+  /**
+   * Quota gate for an upload ticket. Library uploads reserve space. Project media uploads are copied into the
+   * library afterwards (`library_copy`), so they reserve too; an instant (CAS) commit has no ticket to settle a
+   * hold, so it only gets the capacity check.
+   */
+  gateUpload(auth: AuthContext, uploadId: string, upload: LibraryUploadGate): Promise<void>;
+}
+
+export interface LibraryUploadGate {
+  purpose: string;
+  mimeType: string;
+  sizeBytes: number;
+  instantCommit: boolean;
 }
 
 export function createLibraryQuotaGuard(deps: {
@@ -500,6 +526,15 @@ export function createLibraryQuotaGuard(deps: {
     },
     reserveUpload: (auth, uploadId, requiredBytes) =>
       guard.reserve(gatewayCallContextFromAuth(auth), `upload:${uploadId}`, requiredBytes),
+    async gateUpload(auth, uploadId, upload) {
+      const copiedToLibrary = upload.purpose === 'project_asset' && /^(image|video|audio)\//.test(upload.mimeType);
+      if (upload.purpose !== 'library_asset' && !copiedToLibrary) return;
+      if (upload.instantCommit && copiedToLibrary) {
+        await guard.assertCapacity(gatewayCallContextFromAuth(auth), upload.sizeBytes);
+        return;
+      }
+      await guard.reserveUpload(auth, uploadId, upload.sizeBytes);
+    },
   };
   return guard;
 }

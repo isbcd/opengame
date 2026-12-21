@@ -13,6 +13,11 @@ import {
   warningLevelFor,
 } from '../../src/services/library-quota-ledger.ts';
 import { parseConfig } from '../../src/infra/config.ts';
+import { createHash } from 'node:crypto';
+import { Hono } from 'hono';
+import { CloudError } from '../../src/contracts/errors.ts';
+import { createLibraryUsageRoutes } from '../../src/routes/library-usage.ts';
+import { AssetLibraryService, validatePublicImportUrl } from '../../src/services/asset-library-service.ts';
 
 const GIB = 1024 ** 3;
 
@@ -36,7 +41,6 @@ test('default tiers follow the decided plan quotas', () => {
   assert.equal(quotaForPlan('pro', settings), 20 * GIB);
   assert.equal(quotaForPlan('max', settings), 100 * GIB);
   assert.equal(quotaForPlan('enterprise', settings), 500 * GIB);
-  assert.equal(quotaForPlan('go', settings), 1 * GIB);
   assert.equal(quotaForPlan('mystery', settings), 1 * GIB);
   assert.equal(settings.hardBlockEnabled, false);
   assert.equal(settings.warningRatio, 0.8);
@@ -161,4 +165,121 @@ test('with hard block on, a known plan reaches the capacity check', async () => 
   });
   // The database stub is undefined, so reaching it proves enforcement ran for the resolved plan.
   await assert.rejects(guard.assertGeneration(ctx, 'image'), TypeError);
+});
+
+test('every standard, team and legacy billing plan keeps its paid tier (never falls back to Free)', () => {
+  const settings = libraryQuotaSettingsFromConfig(baseConfig);
+  const expected: Record<string, number> = {
+    free: 1, team_basic: 1,
+    plus: 5, team_plus: 5, go_plus: 5, 'Go Plus': 5, go: 5, team_go: 5, team: 5,
+    pro: 20, team_pro: 20, go_pro: 20,
+    max: 100, team_max: 100, go_max: 100, ultra: 100, team_ultra: 100, 'team-max': 100,
+    enterprise: 500, team_enterprise: 500,
+  };
+  for (const [plan, gib] of Object.entries(expected)) {
+    assert.equal(quotaForPlan(plan, settings), gib * GIB, plan);
+  }
+  assert.equal(quotaForPlan(undefined, settings), 1 * GIB);
+});
+
+const gateUploadInput = (over: Record<string, unknown>) => ({
+  purpose: 'project_asset', mimeType: 'image/png', sizeBytes: 5, instantCommit: false, ...over,
+});
+
+test('upload gate covers library uploads and project media that is copied into the library', async () => {
+  const off = createLibraryQuotaGuard({ db: noDb, gateway: billing('plus') });
+  await off.gateUpload(ctx, 'u1', gateUploadInput({}) as never);
+
+  const guard = createLibraryQuotaGuard({
+    db: noDb,
+    gateway: billing('plus'),
+    config: { ...baseConfig, LIBRARY_QUOTA_HARD_BLOCK_ENABLED: true },
+  });
+  // The database stub is undefined: reaching it proves the gate ran; resolving proves it was skipped.
+  for (const over of [
+    { purpose: 'library_asset', mimeType: 'application/zip' },
+    { purpose: 'project_asset', mimeType: 'image/png' },
+    { purpose: 'project_asset', mimeType: 'video/mp4' },
+    { purpose: 'project_asset', mimeType: 'audio/mpeg', instantCommit: true },
+  ]) {
+    await assert.rejects(guard.gateUpload(ctx, 'u1', gateUploadInput(over) as never), TypeError, JSON.stringify(over));
+  }
+  await guard.gateUpload(ctx, 'u1', gateUploadInput({ mimeType: 'text/plain' }) as never);
+  await guard.gateUpload(ctx, 'u1', gateUploadInput({ purpose: 'font' }) as never);
+});
+
+function usageApp(authOverrides: Record<string, unknown>) {
+  const app = new Hono();
+  app.onError((error, c) =>
+    error instanceof CloudError ? c.json({ code: error.code }, error.status as 403) : c.json({ code: 'INTERNAL' }, 500));
+  const base = {
+    workspaceId: 'w', userId: 'u', role: 'admin', scopes: ['assets:read', 'workspace:admin'],
+    authMode: 'dev', authMethod: 'session', ...authOverrides,
+  };
+  const auth = async (c: any, next: () => Promise<void>) => {
+    c.set('auth', base);
+    await next();
+  };
+  const guard = { settings: DEFAULT_LIBRARY_QUOTA_SETTINGS, resolvePlan: async () => 'free' } as never;
+  app.route('/', createLibraryUsageRoutes({ db: noDb, guard, auth: auth as never }));
+  return app;
+}
+
+test('usage route requires assets:read; reconcile requires a writable workspace, workspace:admin and admin role', async () => {
+  const get = (app: Hono) => app.request('/workspaces/w/library/usage');
+  const post = (app: Hono) => app.request('/workspaces/w/library/usage/reconcile?repair=true', { method: 'POST' });
+
+  assert.equal((await get(usageApp({ scopes: ['projects:read'] }))).status, 403, 'missing assets:read');
+  // Allowed requests get past the permission checks and only then fail on the missing database stub.
+  assert.equal((await get(usageApp({ scopes: ['assets:read'] }))).status, 500);
+
+  assert.equal((await post(usageApp({ effectiveWriteAccess: 'read_only' }))).status, 403, 'read_only workspace');
+  assert.equal((await post(usageApp({ scopes: ['assets:read', 'assets:write'] }))).status, 403, 'missing workspace:admin');
+  assert.equal((await post(usageApp({ role: 'editor' }))).status, 403, 'editor role');
+  assert.equal((await post(usageApp({ workspaceId: 'other' }))).status, 403, 'other workspace');
+  assert.equal((await post(usageApp({}))).status, 500, 'admin + workspace:admin reaches reconcile');
+});
+
+function importService(rows: unknown[], assertImport: () => Promise<void>) {
+  const select = () => {
+    const chain: any = new Proxy(() => chain, {
+      get: (_target, key) => (key === 'then' ? (resolve: (value: unknown) => void) => resolve(rows) : () => chain),
+    });
+    return chain;
+  };
+  const db = { transaction: async (run: (tx: unknown) => unknown) => run({ select }) } as never;
+  return new AssetLibraryService({
+    db, storage: {} as never, queues: {} as never, libraryQuota: { assertImport } as never,
+  });
+}
+
+test('import-url validates input and replays accepted requests before the capacity check', async () => {
+  const url = 'https://example.com/a.png';
+  const calls: string[] = [];
+  const assertImport = async () => {
+    calls.push('assert');
+    throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'full', { status: 413 });
+  };
+  const base = { url, name: 'logo', requestId: 'req-import-00001' };
+
+  await assert.rejects(
+    importService([], assertImport).importFromPublicUrl({ workspaceId: 'w' } as never, { ...base, expectedModality: 'nope' as never }),
+    (error: CloudError) => error.status === 400,
+  );
+  assert.deepEqual(calls, [], 'invalid input returns 400 without touching quota');
+
+  const inputHash = createHash('sha256').update(JSON.stringify({
+    url: validatePublicImportUrl(url), name: 'logo', targetProjectId: null, targetAssetId: null,
+    parentVersionId: null, itemId: null, expectedModality: null,
+  })).digest('hex');
+  const replay = await importService([{ inputHash, resourceId: 'job-1' }], assertImport)
+    .importFromPublicUrl({ workspaceId: 'w' } as never, base);
+  assert.deepEqual([replay.jobId, replay.replayed], ['job-1', true]);
+  assert.deepEqual(calls, [], 'an accepted requestId replays even at the hard limit');
+
+  await assert.rejects(
+    importService([], assertImport).importFromPublicUrl({ workspaceId: 'w' } as never, base),
+    (error: CloudError) => error.status === 413,
+  );
+  assert.deepEqual(calls, ['assert'], 'a new import is capacity-checked');
 });

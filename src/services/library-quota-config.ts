@@ -102,6 +102,31 @@ export function libraryQuotaSettingsFromConfig(config: LibraryQuotaConfigInput):
   };
 }
 
+/**
+ * Billing plan aliases (see KNOWN_PAID_ACCOUNT_PLANS in gateway/service.ts) mapped onto the quota tiers.
+ * `team_<tier>` shares the tier's quota; legacy `go*` names follow the Plus/Pro/Max tier they were sold as;
+ * a paid plan is never mapped to Free.
+ */
+const PLAN_TIER_ALIASES: Record<string, string> = {
+  team_basic: 'free',
+  go: 'plus',
+  team_go: 'plus',
+  go_plus: 'plus',
+  team_plus: 'plus',
+  go_pro: 'pro',
+  team_pro: 'pro',
+  go_max: 'max',
+  team_max: 'max',
+  ultra: 'max',
+  team_ultra: 'max',
+  team: 'plus',
+  team_enterprise: 'enterprise',
+};
+
+function normalizeBillingPlan(plan: string | null | undefined): string {
+  return (plan ?? 'free').trim().toLowerCase().replace(/[\s-]+/g, '_');
+}
+
 /** Quota in bytes: a workspace override wins, otherwise the billing plan's tier (unknown plans fall back to Free). */
 export function quotaForPlan(
   plan: string | null | undefined,
@@ -110,7 +135,8 @@ export function quotaForPlan(
 ): number {
   const override = workspaceId ? settings.workspaceOverrides[workspaceId.toLowerCase()] : undefined;
   if (override !== undefined) return override;
-  const key = (plan ?? 'free').trim().toLowerCase();
-  const normalized = key === 'go' ? 'free' : key;
-  return settings.tiers[normalized] ?? settings.tiers.free ?? DEFAULT_LIBRARY_QUOTA_SETTINGS.tiers.free;
+  const key = normalizeBillingPlan(plan);
+  // A tier configured under the exact plan name wins over the built-in alias.
+  const tier = settings.tiers[key] ?? settings.tiers[PLAN_TIER_ALIASES[key] ?? key];
+  return tier ?? settings.tiers.free ?? DEFAULT_LIBRARY_QUOTA_SETTINGS.tiers.free;
 }

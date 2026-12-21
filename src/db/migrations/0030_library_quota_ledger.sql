@@ -19,6 +19,10 @@ CREATE INDEX IF NOT EXISTS "idx_library_quota_ledger_workspace_state" ON "librar
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "idx_library_quota_ledger_asset" ON "library_quota_ledger" ("workspace_id", "asset_id");
 --> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_library_quota_ledger_live_asset" ON "library_quota_ledger" ("asset_id") WHERE "state" IN ('active', 'trash');
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_library_quota_ledger_live_shelf" ON "library_quota_ledger" ("workspace_id", "shelf_project_id", "shelf_path") WHERE "state" IN ('active', 'trash');
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "library_quota_reservations" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
   "workspace_id" uuid NOT NULL REFERENCES "workspaces"("id") ON DELETE CASCADE,

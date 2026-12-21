@@ -51,6 +51,10 @@ export const libraryQuotaLedger = pgTable('library_quota_ledger', {
   uniqueIndex('uq_library_quota_ledger_version').on(t.assetVersionId),
   index('idx_library_quota_ledger_workspace_state').on(t.workspaceId, t.state),
   index('idx_library_quota_ledger_asset').on(t.workspaceId, t.assetId),
+  index('idx_library_quota_ledger_live_asset').on(t.assetId).where(sql`${t.state} IN ('active', 'trash')`),
+  index('idx_library_quota_ledger_live_shelf')
+    .on(t.workspaceId, t.shelfProjectId, t.shelfPath)
+    .where(sql`${t.state} IN ('active', 'trash')`),
   check('chk_library_quota_ledger_state', sql`${t.state} IN ('active', 'trash', 'pending_delete', 'released')`),
   check('chk_library_quota_ledger_size_nonneg', sql`${t.sizeBytes} >= 0`),
 ]);

@@ -143,3 +143,40 @@ test('with PostgreSQL, concurrent reservations cannot oversubscribe a workspace'
     await handle.pool.end();
   }
 });
+
+test('with PostgreSQL, reconcile reads one snapshot while triggers write concurrently', { skip: !connectionString }, async () => {
+  const { handle, workspaceId } = await setup();
+  const { db } = handle;
+  try {
+    const assetId = randomUUID();
+    await db.execute(sql`INSERT INTO assets(id, workspace_id, name, modality) VALUES (${assetId}, ${workspaceId}, 'a', 'image')`);
+    const versions = Array.from({ length: 12 }, () => randomUUID());
+    for (const [index, versionId] of versions.entries()) {
+      await db.execute(sql`INSERT INTO asset_versions(id, workspace_id, asset_id, source, filename, sha256, size_bytes, mime_type, display_name, shelf_project_id, shelf_path)
+        VALUES (${versionId}, ${workspaceId}, ${assetId}, 'upload', 'media.png', ${'a'.repeat(64)}, ${MIB}, 'image/png', 'a', 'lib', ${`p/${index}.png`})`);
+    }
+    // Writers keep flipping the asset between active and trash (trigger-synced) while repairs run.
+    let writing = true;
+    const writer = (async () => {
+      for (let flip = 0; writing; flip++) {
+        const trashed = flip % 2 === 0;
+        await db.execute(sql`UPDATE assets SET trashed = ${trashed}, trashed_at = ${trashed ? sql`now()` : sql`NULL`} WHERE id = ${assetId}`);
+      }
+    })();
+    for (let round = 0; round < 15; round++) {
+      const result = await reconcileWorkspaceLibraryLedger(db, workspaceId, { repair: true });
+      assert.equal(result.driftBytes, 0, `no phantom drift in round ${round}`);
+    }
+    writing = false;
+    await writer;
+    const final = await getLibraryUsage(db, workspaceId, 'free', enforcing);
+    assert.equal(final.usedBytes, 12 * MIB);
+    assert.equal((await reconcileWorkspaceLibraryLedger(db, workspaceId)).driftBytes, 0);
+    const indexes = (await handle.pool.query(`SELECT indexname FROM pg_indexes WHERE tablename='library_quota_ledger'`)).rows
+      .map((row: { indexname: string }) => row.indexname);
+    assert.ok(indexes.includes('idx_library_quota_ledger_live_asset') && indexes.includes('idx_library_quota_ledger_live_shelf'));
+  } finally {
+    await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await handle.pool.end();
+  }
+});
