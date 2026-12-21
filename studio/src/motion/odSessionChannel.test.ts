@@ -10,6 +10,8 @@ import {
   isOdSessionChangedMessage,
   noteOdSessionAccount,
   resetOdSessionChannelForTest,
+  bindStudioSignoutOwner,
+  studioSignoutOwner,
   signOutMergedSiteAmrSession,
   signOutMergedSiteAmrSessionBeforeNavigation,
   subscribeAmrAuthSessionChanges,
@@ -355,12 +357,14 @@ it('does nothing when the merged-site AMR flag is off', async () => {
 });
 
 
+const studioOwner = { appUserId: 'app-1', sessionId: 'sess-1' };
+
 it('keeps AMR calls disabled without the merged-site flag or public base', async () => {
   const fetcher = vi.fn();
-  await signOutMergedSiteAmrSession(fetcher);
+  await signOutMergedSiteAmrSession(studioOwner, fetcher);
   expect(fetcher).not.toHaveBeenCalled();
   useAmrMergedSite(false);
-  await signOutMergedSiteAmrSession(fetcher);
+  await signOutMergedSiteAmrSession(studioOwner, fetcher);
   expect(fetcher).not.toHaveBeenCalled();
 });
 
@@ -370,7 +374,7 @@ it('resolves and signs out the AMR session, then broadcasts signed_out', async (
   const fetcher = vi.fn()
     .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }));
-  await signOutMergedSiteAmrSession(fetcher);
+  await signOutMergedSiteAmrSession(studioOwner, fetcher);
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(fetcher.mock.calls[0]?.[0]).toBe('https://vela-api.example.test/api/auth/account/resolve');
   expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ method: 'GET', credentials: 'include' });
@@ -393,7 +397,7 @@ it('gives AMR account resolve its own 2 second timeout', async () => {
     init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
   }));
   try {
-    const logout = signOutMergedSiteAmrSession(fetcher);
+    const logout = signOutMergedSiteAmrSession(studioOwner, fetcher);
     expect(fetcher).toHaveBeenCalledOnce();
     const resolveSignal = fetcher.mock.calls[0]?.[1]?.signal;
     expect(resolveSignal?.aborted).toBe(false);
@@ -416,7 +420,7 @@ it.each([401, 404])('treats AMR %i sign-out as already signed out', async status
   const fetcher = vi.fn()
     .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
     .mockResolvedValueOnce(new Response(null, { status }));
-  await signOutMergedSiteAmrSession(fetcher);
+  await signOutMergedSiteAmrSession(studioOwner, fetcher);
   await settle();
   expect(received).toEqual([{ type: 'signed_out', confirmedAtMs: expect.any(Number) }]);
   page.close();
@@ -429,7 +433,7 @@ it('re-resolves after AMR account mismatch and broadcasts changed', async () => 
     .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
     .mockResolvedValueOnce(new Response(null, { status: 409 }))
     .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-2', sessionId: 'sess-2' } }));
-  await signOutMergedSiteAmrSession(fetcher);
+  await signOutMergedSiteAmrSession(studioOwner, fetcher);
   expect(fetcher).toHaveBeenCalledTimes(3);
   await settle();
   expect(received).toEqual(['changed']);
@@ -445,7 +449,7 @@ it('retries AMR 5xx failures once, then broadcasts changed without revoke', asyn
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }));
-  await signOutMergedSiteAmrSession(fetcher);
+  await signOutMergedSiteAmrSession(studioOwner, fetcher);
   await Promise.resolve();
   expect(fetcher.mock.calls.map(call => call[0])).toEqual([
     'https://vela-api.example.test/api/auth/account/resolve',
@@ -468,7 +472,7 @@ it('retries network errors once, then broadcasts changed without revoke', async 
     .mockRejectedValueOnce(new Error('network down'))
     .mockRejectedValueOnce(new Error('network still down'))
     .mockResolvedValueOnce(new Response(null, { status: 204 }));
-  await signOutMergedSiteAmrSession(fetcher);
+  await signOutMergedSiteAmrSession(studioOwner, fetcher);
   await Promise.resolve();
   expect(fetcher.mock.calls.map(call => call[0])).toEqual([
     'https://vela-api.example.test/api/auth/account/resolve',
@@ -490,7 +494,7 @@ it('settles AMR sign-out before a navigation callback runs', async () => {
     .mockImplementationOnce(() => new Promise<Response>(resolve => { resolveSignout = resolve; }));
   const navigate = vi.fn();
   const logout = (async () => {
-    await signOutMergedSiteAmrSessionBeforeNavigation(fetcher, 100);
+    await signOutMergedSiteAmrSessionBeforeNavigation(studioOwner, fetcher, 100);
     navigate();
   })();
   await Promise.resolve();
@@ -509,7 +513,7 @@ it('navigates after the bounded wait and skips the wait when disabled', async ()
     .mockImplementationOnce(() => new Promise<Response>(() => {}));
   const navigate = vi.fn();
   const logout = (async () => {
-    await signOutMergedSiteAmrSessionBeforeNavigation(fetcher, 20);
+    await signOutMergedSiteAmrSessionBeforeNavigation(studioOwner, fetcher, 20);
     navigate();
   })();
   await Promise.resolve();
@@ -521,7 +525,7 @@ it('navigates after the bounded wait and skips the wait when disabled', async ()
   useAmrMergedSite(false);
   const disabledFetch = vi.fn();
   const immediate = (async () => {
-    await signOutMergedSiteAmrSessionBeforeNavigation(disabledFetch, 1_000);
+    await signOutMergedSiteAmrSessionBeforeNavigation(studioOwner, disabledFetch, 1_000);
     navigate('disabled');
   })();
   await immediate;
@@ -538,7 +542,7 @@ it('broadcasts one changed notice and warning when navigation wait times out', a
     .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
     .mockImplementationOnce(() => new Promise<Response>(resolve => { resolveSignout = resolve; }));
   try {
-    await signOutMergedSiteAmrSessionBeforeNavigation(fetcher, 10);
+    await signOutMergedSiteAmrSessionBeforeNavigation(studioOwner, fetcher, 10);
     await settle();
     expect(received).toEqual(['changed']);
     expect(warn).toHaveBeenCalledOnce();
@@ -566,7 +570,7 @@ it.each(['success', 'failure'] as const)('ignores a late AMR sign-out %s after n
     }))
     .mockRejectedValue(new Error('network still down'));
   try {
-    await signOutMergedSiteAmrSessionBeforeNavigation(fetcher, 10);
+    await signOutMergedSiteAmrSessionBeforeNavigation(studioOwner, fetcher, 10);
     await settle();
     expect(received).toEqual(['changed']);
     expect(warn).toHaveBeenCalledOnce();
@@ -589,7 +593,7 @@ it('keeps a fast AMR sign-out as one signed_out notice before navigation', async
     .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }));
   try {
-    await signOutMergedSiteAmrSessionBeforeNavigation(fetcher, 100);
+    await signOutMergedSiteAmrSessionBeforeNavigation(studioOwner, fetcher, 100);
     await settle();
     expect(received).toEqual([{ type: 'signed_out', confirmedAtMs: expect.any(Number) }]);
     expect(warn).not.toHaveBeenCalled();
@@ -602,6 +606,103 @@ it('keeps a fast AMR sign-out as one signed_out notice before navigation', async
 it('skips AMR sign-out when account resolve has no current session', async () => {
   useAmrMergedSite();
   const fetcher = vi.fn().mockResolvedValue(Response.json({ current: null }));
-  await signOutMergedSiteAmrSession(fetcher);
+  await signOutMergedSiteAmrSession(studioOwner, fetcher);
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('revalidates restored pages and visible tabs without a working channel', () => {
+  useAmrMergedSite();
+  vi.stubGlobal('BroadcastChannel', undefined);
+  const revalidate = vi.fn();
+  const page = vi.spyOn(window, 'addEventListener');
+  const visibility = vi.spyOn(document, 'addEventListener');
+  const unsubscribe = subscribeMergedSessionChanges(revalidate);
+  try {
+    const restore = page.mock.calls.find(([name]) => name === 'pageshow')?.[1] as EventListener;
+    const visible = visibility.mock.calls.find(([name]) => name === 'visibilitychange')?.[1] as EventListener;
+    restore(new PageTransitionEvent('pageshow', { persisted: true }));
+    visible(new Event('visibilitychange'));
+    expect(revalidate).toHaveBeenCalledTimes(2);
+  } finally {
+    unsubscribe();
+    page.mockRestore();
+    visibility.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  ['app-1', 'app-2'],
+  ['app-2', 'app-1'],
+])('does not sign out the console when Studio owns %s and the console owns %s', async (studio, current) => {
+  useAmrMergedSite();
+  const fetcher = vi.fn().mockResolvedValue(Response.json({ current: { appUserId: current, sessionId: 'other' } }));
+  await signOutMergedSiteAmrSessionBeforeNavigation(studioSignoutOwner(studio), fetcher);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher.mock.calls[0]?.[1]?.method).toBe('GET');
+});
+
+it('keeps the first verified session binding across refreshes and rejects a replacement session', async () => {
+  useAmrMergedSite();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: studioOwner }))
+    .mockResolvedValueOnce(Response.json({ current: { ...studioOwner, sessionId: 'other' } }));
+  bindStudioSignoutOwner(studioOwner.appUserId, fetcher);
+  await settle();
+  bindStudioSignoutOwner(studioOwner.appUserId, fetcher);
+  const owner = studioSignoutOwner(studioOwner.appUserId);
+  expect(owner).toEqual(studioOwner);
+  bindStudioSignoutOwner(null);
+  await signOutMergedSiteAmrSessionBeforeNavigation(owner, fetcher);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
+});
+
+it('requires both AMR fields after reload without a session binding', async () => {
+  useAmrMergedSite();
+  const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'GET') return Response.json({ current: studioOwner });
+    const body = JSON.parse(String(init?.body));
+    return new Response(null, { status: body.expectedAppUserId?.trim() && body.expectedSessionId?.trim() ? 204 : 400 });
+  });
+  await signOutMergedSiteAmrSessionBeforeNavigation(studioSignoutOwner(studioOwner.appUserId), fetcher);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body))).toEqual({
+    expectedAppUserId: studioOwner.appUserId, expectedSessionId: studioOwner.sessionId,
+  });
+});
+
+it.each([undefined, '', ' '])('skips AMR logout when resolve lacks a usable session ID (%s)', async sessionId => {
+  useAmrMergedSite();
+  const fetcher = vi.fn().mockResolvedValue(Response.json({ current: { appUserId: studioOwner.appUserId, sessionId } }));
+  await signOutMergedSiteAmrSessionBeforeNavigation(studioSignoutOwner(studioOwner.appUserId), fetcher);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher.mock.calls[0]?.[1]?.method).toBe('GET');
+});
+
+it('does not use the console as the source of a missing Studio account', async () => {
+  useAmrMergedSite();
+  const fetcher = vi.fn();
+  await signOutMergedSiteAmrSessionBeforeNavigation(studioSignoutOwner(null), fetcher);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each(['app-1', 'app-2'])('uses the legacy owner for both logout targets when the console is %s', async appUserId => {
+  const meta = document.createElement('meta');
+  meta.name = 'openmotion-auth';
+  const logout = 'https://site.example.test/studio/auth/logout';
+  Object.assign(meta.dataset, {
+    legacyStudioOrigin: location.origin, mergedStudioLogout: logout,
+    amrSignoutEnabled: '1', amrSignoutOrigin: 'https://vela-api.example.test',
+  });
+  document.head.appendChild(meta);
+  const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === 'GET' ? Response.json({ appUserId, sessionId: 'sess-1' }) : Response.json({ ok: true }));
+  await signOutMergedSiteAmrSessionBeforeNavigation(studioOwner, fetcher);
+  expect(fetcher).toHaveBeenCalledWith(logout, expect.objectContaining({
+    method: 'POST', credentials: 'include', redirect: 'error', headers: { 'x-expected-app-user-id': 'app-1' },
+  }));
+  const posts = fetcher.mock.calls.filter(([url, init]) => url !== logout && init?.method === 'POST');
+  expect(posts.map(([, init]) => JSON.parse(String(init?.body)))).toEqual(appUserId === 'app-1'
+    ? [{ expectedAppUserId: 'app-1', expectedSessionId: 'sess-1' }] : []);
 });

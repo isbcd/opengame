@@ -12,9 +12,15 @@ const hooks = vi.hoisted(() => {
   meta.dataset.api = '/studio/_api/site';
   meta.dataset.auth = '/studio/_api/game';
   meta.dataset.assets = '/studio-assets/game/abc1234';
+  meta.dataset.amrSignoutEnabled = '1';
+  meta.dataset.amrSignoutOrigin = 'https://vela-api.example.test';
   document.head.appendChild(meta);
-  return { request: vi.fn() };
+  return { request: vi.fn(), resetTracking: vi.fn(), silentLogin: vi.fn() };
 });
+vi.mock('./trackingIdentity', async original => ({ ...await original<typeof import('./trackingIdentity')>(), resetMotionTrackingIdentity: hooks.resetTracking }));
+vi.mock('./odSilentSignIn', async original => ({
+  ...await original<typeof import('./odSilentSignIn')>(), startOdSilentSignInIfEligible: hooks.silentLogin,
+}));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
 vi.mock('./entitlementModalBus', async importOriginal => ({
@@ -22,9 +28,13 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
   isCloudWebMode: () => true,
 }));
 
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+import { OD_SILENT_SIGNIN_OPT_OUT_KEY } from './odSilentSignIn';
+import { ONETAP_SUPPRESSED_ONCE_KEY } from './googleOneTap';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { useAccountSummary } from './AccountSettings';
-import { setPrivateSwrIdentity } from './swrCache';
+import { resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
+import { getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
 import { OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from './odSessionChannel';
 
 afterAll(() => resetOdSessionChannelForTest());
@@ -89,6 +99,8 @@ it('re-reads the account summary when the OpenDesign site announces a session ch
       await settle();
     });
     const beforePairedLogout = summaryReads();
+    // Both channels are enabled. Model the confirmed sign-out so the second notice sees a guest.
+    hooks.request.mockResolvedValue({ authenticated: false });
     const auth = new BroadcastChannel('od-auth-session');
     await act(async () => {
       site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
@@ -109,9 +121,10 @@ it('holds refreshes pending across repeated logouts and rejects late sign-in', a
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setCachedCloudDisklessMode(true);
   setPrivateSwrIdentity(null);
-  const refreshes = [deferred<typeof signedIn>(), deferred<typeof signedIn>(), deferred<typeof signedIn>()];
+  const refreshes = [deferred<unknown>(), deferred<unknown>(), deferred<unknown>()];
+  const queue = [...refreshes];
   hooks.request.mockReset();
-  hooks.request.mockImplementation(() => refreshes.shift()?.promise ?? Promise.resolve(signedIn));
+  hooks.request.mockImplementation(() => queue.shift()?.promise ?? Promise.resolve(signedIn));
   const states: Array<string | undefined> = [];
   const Consumer = () => { states.push(useAccountSummary().account?.state); return null; };
   const container = document.createElement('div'); document.body.append(container);
@@ -126,9 +139,14 @@ it('holds refreshes pending across repeated logouts and rejects late sign-in', a
     expect(summaryReads()).toBe(before + 2);
     await act(async () => { site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' }); await settle(); });
     expect(summaryReads()).toBe(before + 3);
-    refreshes[0]?.resolve({ authenticated: false }); refreshes[2]?.resolve({ authenticated: false }); refreshes[1]?.resolve(signedIn);
-    await act(async () => { await settle(); });
+    await act(async () => {
+      refreshes[0].resolve({ authenticated: false });
+      refreshes[1].resolve(signedIn);
+      await settle();
+    });
     expect(states.at(-1)).toBeUndefined();
+    await act(async () => { refreshes[2].resolve({ authenticated: false }); await settle(); });
+    expect(states.at(-1)).toBe('signed-out');
   } finally { site.close(); act(() => root.unmount()); container.remove(); }
 });
 
@@ -157,5 +175,167 @@ it('dedupes either channel order while the refresh is pending', async () => {
       await act(async () => { if (reverse) site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' }); else auth.postMessage({ type: 'signed_out', confirmedAtMs: 1 }); await settle(); });
       expect(summaryReads()).toBe(before + 1); pending.resolve(signedIn);
     } finally { site.close(); auth.close(); act(() => root.unmount()); container.remove(); }
+  }
+});
+
+type ResumeSignal = 'focus' | 'visibilitychange' | 'pageshow';
+
+function returnToTab(signal: ResumeSignal) {
+  const target: EventTarget = signal === 'visibilitychange' ? document : window;
+  const event = signal === 'pageshow' ? new PageTransitionEvent(signal, { persisted: true }) : new Event(signal);
+  target.dispatchEvent(event);
+}
+
+function expectLogoutEffects(confirmed: boolean) {
+  expect(safeLocalStorage()!.getItem(OD_SILENT_SIGNIN_OPT_OUT_KEY)).toBe(confirmed ? '1' : null);
+  expect(safeSessionStorage()!.getItem(ONETAP_SUPPRESSED_ONCE_KEY)).toBe(confirmed ? '1' : null);
+  expect(hadAuthenticatedSession()).toBe(!confirmed);
+  expect(hooks.resetTracking).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+  expect(hooks.silentLogin).not.toHaveBeenCalled();
+}
+
+async function mountAccount() {
+  setCachedCloudDisklessMode(true);
+  setPrivateSwrIdentity(null);
+  safeSessionStorage()!.removeItem(ONETAP_SUPPRESSED_ONCE_KEY);
+  hooks.request.mockReset().mockResolvedValue({ ...signedIn, billing: { balanceUsd: 42 } });
+  const Consumer = () => {
+    const { account } = useAccountSummary();
+    return account?.state === 'signed-in' ? [account.user?.name, account.balance].join(' ') : null;
+  };
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  await act(async () => { root.render(createElement(Consumer)); await settle(); });
+  expect(host.textContent).toBe('A 42');
+  hooks.resetTracking.mockClear();
+  hooks.silentLogin.mockClear();
+  expectLogoutEffects(false);
+  return { host, root };
+}
+
+it.each(['focus', 'visibilitychange', 'pageshow'] as const)('verifies a missed console logout on %s before any login attempt', async signal => {
+  const { host, root } = await mountAccount();
+  try {
+    const before = summaryReads();
+    const response = deferred<unknown>();
+    hooks.request.mockImplementation(() => response.promise);
+    // The console changed the cookie while this tab was suspended. No broadcast reached Studio.
+    await act(async () => { returnToTab(signal); });
+    expect(summaryReads()).toBeGreaterThan(before);
+    expectLogoutEffects(false);
+    await act(async () => { response.resolve({ authenticated: false }); });
+    expectLogoutEffects(true);
+    expect(host.textContent).toBe('');
+    expect(getPrivateSwrIdentity()).toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('keeps a new login when the suspended tab receives a late guest response', async () => {
+  const { host, root } = await mountAccount();
+  const site = new BroadcastChannel(OD_SESSION_CHANNEL_NAME);
+  try {
+    const stale = deferred<unknown>();
+    hooks.request.mockImplementationOnce(() => stale.promise);
+    await act(async () => { returnToTab('focus'); });
+    hooks.request.mockResolvedValue({ authenticated: true, user: { id: 'u2', displayName: 'B' } });
+    await act(async () => {
+      site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'login' });
+      await settle();
+    });
+    expect(host.textContent).toContain('B');
+    await act(async () => { stale.resolve({ authenticated: false }); });
+    expectLogoutEffects(false);
+    expect(getPrivateSwrIdentity()).toBe('u2:default');
+    expect(host.textContent).toContain('B');
+  } finally {
+    site.close();
+    act(() => root.unmount());
+  }
+});
+
+it('invalidates the previous owner on changed and verifies the replacement before showing it', async () => {
+  const { host, root } = await mountAccount();
+  const consoleTab = new BroadcastChannel('od-auth-session');
+  try {
+    const response = deferred<unknown>();
+    hooks.request.mockImplementation(() => response.promise);
+    await act(async () => { consoleTab.postMessage('changed'); await settle(); });
+    expect(getPrivateSwrIdentity()).toBeNull();
+    expect(host.textContent).toBe('');
+    expectLogoutEffects(false);
+    await act(async () => { response.resolve({ authenticated: true, user: { id: 'u2', displayName: 'B' } }); });
+    expectLogoutEffects(false);
+    expect(host.textContent).toContain('B');
+    expect(getPrivateSwrIdentity()).toBe('u2:default');
+  } finally {
+    consoleTab.close();
+    act(() => root.unmount());
+  }
+});
+
+it.each(['guest', '401', 'still signed in', 'network failure', 'ambiguous', 'conflicting'])(
+  'applies console logout effects only after a confirmed Studio response (%s)', async result => {
+    const { host, root } = await mountAccount();
+    const consoleTab = new BroadcastChannel('od-auth-session');
+    try {
+      const response = deferred<unknown>();
+      hooks.request.mockImplementation(() => response.promise);
+      await act(async () => {
+        consoleTab.postMessage({ type: 'signed_out', confirmedAtMs: Date.now() });
+        await settle();
+      });
+      expectLogoutEffects(false);
+      await act(async () => {
+        if (result === '401') response.resolve(Promise.reject(Object.assign(new Error('Unauthorized'), { status: 401 })));
+        else if (result === 'network failure') response.resolve(Promise.reject(new Error('Network failure')));
+        else if (result === 'conflicting') response.resolve({ authenticated: true, state: 'signed-out' });
+        else response.resolve(result === 'guest' ? { authenticated: false } : result === 'ambiguous' ? {} : signedIn);
+        await settle();
+      });
+      const confirmed = result === 'guest' || result === '401';
+      expectLogoutEffects(confirmed);
+      if (confirmed) {
+        expect(host.textContent).toBe('');
+        expect(getPrivateSwrIdentity()).toBeNull();
+      }
+    } finally {
+      consoleTab.close();
+      act(() => root.unmount());
+    }
+  },
+);
+
+it('does not infer logout for a guest from changed and accepts the next verified login', async () => {
+  resetAccountSummaryCacheForTest();
+  markAuthenticatedSession(false);
+  setCachedCloudDisklessMode(true);
+  setPrivateSwrIdentity(null);
+  safeLocalStorage()!.removeItem(OD_SILENT_SIGNIN_OPT_OUT_KEY);
+  safeSessionStorage()!.removeItem(ONETAP_SUPPRESSED_ONCE_KEY);
+  hooks.resetTracking.mockClear();
+  hooks.request.mockReset().mockResolvedValue({ authenticated: false });
+  const Consumer = () => useAccountSummary().account?.state;
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const consoleTab = new BroadcastChannel('od-auth-session');
+  try {
+    await act(async () => { root.render(createElement(Consumer)); });
+    const before = summaryReads();
+    await act(async () => { consoleTab.postMessage('changed'); await settle(); });
+    expect(summaryReads()).toBeGreaterThan(before);
+    expect(host.textContent).toBe('signed-out');
+    expect(safeLocalStorage()!.getItem(OD_SILENT_SIGNIN_OPT_OUT_KEY)).toBeNull();
+    expect(safeSessionStorage()!.getItem(ONETAP_SUPPRESSED_ONCE_KEY)).toBeNull();
+    expect(hooks.resetTracking).not.toHaveBeenCalled();
+    hooks.request.mockResolvedValue(signedIn);
+    await act(async () => { consoleTab.postMessage('changed'); await settle(); });
+    expect(host.textContent).toBe('signed-in');
+    expect(hadAuthenticatedSession()).toBe(true);
+    expect(getPrivateSwrIdentity()).toBe('u1:default');
+  } finally {
+    consoleTab.close();
+    act(() => root.unmount());
   }
 });

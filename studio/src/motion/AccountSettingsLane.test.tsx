@@ -5,9 +5,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { guardLaneDraft } from '../utils/motionLane';
+import { guardLaneDraft, redirectAfterLogout } from '../utils/motionLane';
 import { safeLocalStorage } from '../utils/safeStorage';
-import { probeHostedAccountAfterSignIn, signOutHostedAccount, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { syncHostedAccountAfterSignIn, probeHostedAccountAfterSignIn, signOutHostedAccount, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { beginLaneLogout, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 import { setPrivateSwrIdentity, subscribePrivateAccountChanged } from './swrCache';
 
@@ -63,17 +63,45 @@ it('keeps regular logout independent of the shared pending state without the mar
   }
 });
 
+async function loadStudioOwner(appUserId: string) {
+  hooks.request.mockResolvedValueOnce({ authenticated: true, user: { id: 'studio', appUserId } });
+  expect((await syncHostedAccountAfterSignIn())?.appUserId).toBe(appUserId);
+}
+
+it.each([['app-1', 'app-2'], ['app-2', 'app-1']])('logs out Studio %s without ending console %s', async (appUserId, current) => {
+  const cleanupRuntime = installMergedAmrRuntime();
+  const replace = vi.fn();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId, sessionId: 'original' } }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: current, sessionId: 'replacement' } }));
+  vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    await loadStudioOwner(appUserId);
+    expect((await signOutHostedAccount()).state).toBe('signed-out');
+    expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST').map(([url]) => url)).toEqual(['/auth/logout']);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(replace).toHaveBeenCalledOnce();
+  } finally {
+    cleanupRuntime();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('waits for the AMR sign-out before navigating away', async () => {
   const cleanupRuntime = installMergedAmrRuntime();
   const replace = vi.fn();
   let resolveSignout!: (response: Response) => void;
   const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
     .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
     .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
     .mockImplementationOnce(() => new Promise<Response>(resolve => { resolveSignout = resolve; }));
   vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
   vi.stubGlobal('fetch', fetcher);
   try {
+    await loadStudioOwner('app-1');
     const logout = signOutHostedAccount();
     await Promise.resolve();
     await Promise.resolve();
@@ -83,6 +111,9 @@ it('waits for the AMR sign-out before navigating away', async () => {
       const signoutCall = fetcher.mock.calls.find(([input]) => input === signoutUrl);
       expect(signoutCall?.[1]).toMatchObject({ method: 'POST', keepalive: true });
     });
+    // The editor observes account invalidation while AMR is still pending.
+    redirectAfterLogout();
+    expect(replace).not.toHaveBeenCalled();
     resolveSignout(new Response(null, { status: 204 }));
     await logout;
     expect(replace).toHaveBeenCalledOnce();
@@ -97,11 +128,13 @@ it('continues navigation after the bounded AMR wait expires', async () => {
   const cleanupRuntime = installMergedAmrRuntime();
   const replace = vi.fn();
   const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app-1', sessionId: 'sess-1' } }))
     .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
     .mockImplementationOnce(() => new Promise<Response>(() => {}));
   vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
   vi.stubGlobal('fetch', fetcher);
   try {
+    await loadStudioOwner('app-1');
     const logout = signOutHostedAccount();
     await Promise.resolve();
     await Promise.resolve();
@@ -256,6 +289,35 @@ it.each([401, 200])('settles a pending logout when the session probe confirms a 
     expect(storage.getItem('ogsd.logoutPending.v1')).toBeNull();
     expect(storage.getItem('om_od_silent_signin_opt_out')).toBe('1');
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('refreshes a stale Studio owner on logout conflict without signing out the current account', async () => {
+  const cleanupRuntime = installMergedAmrRuntime();
+  const replace = vi.fn();
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ current: { appUserId: 'app+a', sessionId: 'original' } }))
+    .mockResolvedValueOnce(Response.json({ code: 'ACCOUNT_MISMATCH' }, { status: 409 }));
+  vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
+  vi.stubGlobal('fetch', fetcher);
+  const refresh = vi.fn();
+  const unsubscribe = subscribePrivateAccountChanged(refresh);
+  try {
+    await loadStudioOwner('app-b');
+    hooks.request.mockResolvedValueOnce({ authenticated: true, user: { id: 'current', appUserId: 'app-b' } });
+    const current = await signOutHostedAccount({ account: { state: 'signed-in', appUserId: 'app+a' } });
+    expect(current.appUserId).toBe('app-b');
+    expect(refresh).toHaveBeenCalled();
+    expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST')).toEqual([
+      ['/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'x-expected-app-user-id': 'app%2Ba' } }],
+    ]);
+    expect(storage.getItem('ogsd.logoutPending.v1')).toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+    cleanupRuntime();
+    resetAccountSummaryCacheForTest();
     vi.unstubAllGlobals();
   }
 });

@@ -11,6 +11,7 @@ import { fromPublic, isAuthPath, type PublicBase } from '../../shared/public-bas
 import {
   MERGED_SITE_KEEP_LOCATION_HEADER,
   isPassthroughGateway,
+  legacyLogoutBase,
   mergedSiteOrigins,
   publicLocation,
   publicServerPath,
@@ -129,9 +130,20 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
   const preview = config.PREVIEW_PUBLIC_ORIGIN ? new URL(config.PREVIEW_PUBLIC_ORIGIN) : null;
   return async (c, next) => {
     const base = origins.length ? resolveMergedSiteBase(config, c.req.raw) : null;
-    // After origin translation the application host and the selected host would be indistinguishable.
-    if (base && config.APP_MERGED_SITE_PASSTHROUGH && c.req.method === 'POST' &&
-        c.req.path === '/auth/logout' && !acceptsLogoutOrigin(c.req.raw, base, origins.length > 1)) {
+    // Only the legacy application's account-checked logout may cross origins.
+    const logout = base && config.APP_MERGED_SITE_PASSTHROUGH && c.req.path === '/auth/logout';
+    const legacy = logout && c.req.header('origin') === appOrigin && legacyLogoutBase(config)?.origin === base.origin;
+    if (legacy && c.req.method === 'OPTIONS') {
+      if (c.req.header('access-control-request-method') !== 'POST' ||
+          c.req.header('access-control-request-headers')?.toLowerCase() !== 'x-expected-app-user-id') return c.body(null, 403);
+      return c.body(null, 204, {
+        'Access-Control-Allow-Origin': appOrigin, 'Access-Control-Allow-Credentials': 'true',
+        'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'x-expected-app-user-id',
+        Vary: 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers',
+      });
+    }
+    if (logout && c.req.method === 'POST' && !(legacy && c.req.header('x-expected-app-user-id')?.trim()) &&
+        !acceptsLogoutOrigin(c.req.raw, base, origins.length > 1)) {
       return c.json({ code: 'FORBIDDEN', error: 'CSRF Origin check failed on logout' }, 403);
     }
     if (base) presentAsApplicationOrigin(c, base, appOrigin);
@@ -147,6 +159,11 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
     if (!base && !framing) return;
     if (base) await rewriteSignInPage(c, base);
     const headers = writableHeaders(c);
+    if (legacy && c.req.method === 'POST') {
+      headers.set('Access-Control-Allow-Origin', appOrigin);
+      headers.set('Access-Control-Allow-Credentials', 'true');
+      headers.append('Vary', 'Origin');
+    }
     for (const origin of base ? [base.origin] : origins) allowMergedHostFraming(headers, appOrigin, origin);
     if (!base) return;
     const location = headers.get('Location');

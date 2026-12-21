@@ -808,7 +808,7 @@ describe('console logout account binding', () => {
         assert.deepEqual(f.stoppedPilotSessions, []);
       }
       const guest = await logout(expected, '');
-      assert.equal(guest.status, 409);
+      assert.deepEqual([guest.status, await guest.json()], [200, { ok: true, status: 'no_session' }]);
       assert.equal(guest.headers.has('set-cookie'), false);
       const matched = await logout(expected);
       assert.equal(matched.status, 200);
