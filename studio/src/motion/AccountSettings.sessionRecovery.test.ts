@@ -29,6 +29,7 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
   isCloudWebMode: () => true,
 }));
 
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { getHostedAccountState, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { markOdSilentSignInResolved, resetOdSilentSignInForTest } from './odSilentSignIn';
@@ -63,6 +64,11 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
+function dispatchTabEvent(type: 'visibilitychange' | 'focus') {
+  const target: EventTarget = type === 'visibilitychange' ? document : window;
+  target.dispatchEvent(type === 'focus' ? new FocusEvent(type) : new Event(type));
+}
+
 const signedIn = { authenticated: true, user: { id: 'u1', email: 'a@example.test', displayName: 'A' } };
 const summaryReads = () => hooks.request.mock.calls.filter(([route]) => String(route).startsWith('settings/account') || String(route).startsWith('account/summary')).length;
 
@@ -70,7 +76,6 @@ const switched = { authenticated: true, user: { id: 'u2', email: 'b@example.test
 
 it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console switch', async () => {
   const { ApplicationAccountMenu } = await import('./ApplicationChrome');
-  const { I18nProvider } = await import('../i18n/I18n');
   hooks.request.mockResolvedValue(signedIn);
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   vi.useFakeTimers();
@@ -79,7 +84,7 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
   const root = createRoot(container);
   try {
     const menu = createElement(ApplicationAccountMenu, { settings: null, openSettings: vi.fn(), trackingPage: 'studio' });
-    await act(async () => root.render(createElement(I18nProvider, { initialLocale: 'en', children: menu })));
+    await act(async () => root.render(menu));
     expect(getPrivateSwrIdentity()).toBe('u1:default');
     const avatar = () => container.querySelector('[aria-label="Account menu"]')?.textContent;
     expect(avatar()).toBe('A');
@@ -88,7 +93,7 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
     savePersistedStudioDraft('P', { prompt: 'A private prompt' });
     const before = summaryReads();
     visibility.mockReturnValue('hidden');
-    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await act(async () => { dispatchTabEvent('visibilitychange'); });
     // No channel messages arrive during suspension. The next visible read must stand alone.
     const next = Promise.withResolvers<typeof switched>();
     hooks.request.mockReturnValue(next.promise);
@@ -99,8 +104,8 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
     expect(readPersistedStudioDrafts().P?.prompt).toBe('A private prompt');
     visibility.mockReturnValue('visible');
     await act(async () => {
-      document.dispatchEvent(new Event('visibilitychange'));
-      window.dispatchEvent(new Event('focus'));
+      dispatchTabEvent('visibilitychange');
+      dispatchTabEvent('focus');
     });
     // The merged session and billing listeners can both refresh on return.
     expect(summaryReads()).toBeGreaterThan(before);
@@ -135,7 +140,7 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
       String(input).endsWith('/projects')
         ? Response.json({ activeId: 'Q', projects: [{ id: 'Q', title: 'B project' }] })
         : Response.json({ code: 'PROJECT_NOT_FOUND' }, { status: 404 }));
-    await act(async () => root.render(createElement(I18nProvider, { initialLocale: 'en', children: createElement(Workspace) })));
+    await act(async () => root.render(createElement(Workspace)));
     const reads = fetcher.mock.calls.map(([input]) => new URL(String(input), location.origin));
     expect(reads.some(url => url.pathname.endsWith('/project/status') && url.searchParams.get('projectId') === 'P')).toBe(true);
     expect(frames[0]).toEqual([]);
@@ -150,8 +155,11 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
 
 it('ODSM-078 ignores a late login summary for A after the console switches to B', async () => {
   const { ApplicationAccountMenu } = await import('./ApplicationChrome');
-  const { I18nProvider } = await import('../i18n/I18n');
   const { readAgentTask } = await import('../scenario/ScenarioStudioView');
+  // A merged console can also verify each changed notice before rearming silent sign-in.
+  let current = { appUserId: 'u1', sessionId: 'session-a' };
+  const amr = await import('../api/amrSession');
+  vi.spyOn(amr, 'resolveAmrSession').mockImplementation(async () => ({ target: current, failed: false }));
   const login = Promise.withResolvers<typeof signedIn>();
   const started = Promise.withResolvers<void>();
   const switchedRead = Promise.withResolvers<void>();
@@ -174,12 +182,13 @@ it('ODSM-078 ignores a late login summary for A after the console switches to B'
   const menuName = () => document.querySelector('[role="menuitem"] strong')?.textContent;
   const site = new BroadcastChannel(OD_AUTH_SESSION_CHANNEL_NAME);
   try {
-    await act(async () => root.render(createElement(I18nProvider, { initialLocale: 'en', children: createElement(Consumer) })));
+    await act(async () => root.render(createElement(Consumer)));
     expect(getHostedAccountState()).toBe('signed-out');
     await act(async () => {
       site.postMessage('changed');
       await started.promise;
     });
+    current = { appUserId: 'u2', sessionId: 'session-b' };
     await act(async () => {
       site.postMessage('changed');
       await switchedRead.promise;
@@ -191,14 +200,14 @@ it('ODSM-078 ignores a late login summary for A after the console switches to B'
     await toggle();
     expect(menuName()).toBeUndefined();
     const task = { runId: 'run-b', chatId: 'chat-b', state: 'running' };
-    localStorage.setItem('om-studio-agent-task:' + task.runId, JSON.stringify(task));
+    safeLocalStorage()!.setItem('om-studio-agent-task:' + task.runId, JSON.stringify(task));
     savePersistedStudioDraft('image', { prompt: 'B prompt' });
     await act(async () => { login.resolve(signedIn); await login.promise; });
     await toggle();
     expect(menuName()).toBe('B');
     expect(readAgentTask(task.runId)).toEqual(task);
     expect(readPersistedStudioDrafts().image?.prompt).toBe('B prompt');
-    expect(JSON.parse(sessionStorage.getItem(STUDIO_DRAFT_OWNER_KEY)!)[0]).toBe('u2:default');
+    expect(JSON.parse(safeSessionStorage()!.getItem(STUDIO_DRAFT_OWNER_KEY)!)[0]).toBe('u2:default');
     expect(ids).not.toContain('u1');
     expect(ids.at(-1)).toBe('u2');
     expect(getPrivateSwrIdentity()).toBe('u2:default');
