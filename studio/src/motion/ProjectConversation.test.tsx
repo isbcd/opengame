@@ -75,6 +75,34 @@ it('submits a selected Motion template with the request instead of opening it du
   expect(state.create).toHaveBeenCalledWith('A 12 second launch', 'product-promo');
 });
 
+it('moves the guest prompt into the first signed-in owner before rendering the composer', async () => {
+  setPrivateSwrIdentity(null);
+  try {
+    await act(async () => root.render(<I18nProvider initialLocale="en"><HomeComposer onClear={vi.fn()} /></I18nProvider>));
+    type('Guest request');
+    act(() => { setPrivateSwrIdentity({ userId: 'a', workspaceId: 'shared' }); });
+    expect(container.querySelector('textarea')!.value).toBe('Guest request');
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1')).toBeNull();
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1:a%3Ashared')).toBe('Guest request');
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+  }
+});
+
+it('never adopts an unscoped prompt on a direct account switch', async () => {
+  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'shared' });
+  try {
+    await act(async () => root.render(<I18nProvider initialLocale="en"><HomeComposer onClear={vi.fn()} /></I18nProvider>));
+    safeLocalStorage()?.setItem('motion.home.draft.v1', 'Old account prompt');
+    act(() => { setPrivateSwrIdentity({ userId: 'b', workspaceId: 'shared' }); });
+    expect(container.querySelector('textarea')!.value).toBe('');
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1:b%3Ashared')).toBeNull();
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1')).toBeNull();
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+  }
+});
+
 it('isolates a mounted home draft across private workspace owners', async () => {
   setPrivateSwrIdentity({ userId: 'a', workspaceId: 'shared' });
   try {

@@ -136,7 +136,8 @@ describe('swrCache', () => {
     localStorage.setItem('opengame.upgradeIntent.v1', 'guest upgrade');
     clearPrivateSwrCache();
     setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
-    expect(localStorage.getItem('motion.home.draft.v1')).toBe('guest request');
+    expect(localStorage.getItem('motion.home.draft.v1')).toBeNull();
+    expect(localStorage.getItem('motion.home.draft.v1:user-a%3Aworkspace-a')).toBe('guest request');
     expect(localStorage.getItem('opengame.upgradeIntent.v1')).toBe('guest upgrade');
   });
 

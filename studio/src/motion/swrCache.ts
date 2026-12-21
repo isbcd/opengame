@@ -1,4 +1,5 @@
-import { legacyComposerMigration } from './legacyComposerDrafts';
+import { CARRY_HOME_DRAFT_KEY } from '../../../shared/draft-carry';
+import { adoptGuestHomeDraft, legacyComposerMigration } from './legacyComposerDrafts';
 import { clearPrivateAccountStorage, PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
 
 export type SwrCacheScope = 'public' | 'private';
@@ -211,10 +212,14 @@ export function setPrivateSwrIdentity(
   }
   if (nextScope === null) scopeVerifiedInTab = false;
   activePrivateScope = nextScope;
+  let guestHome: string | null = null;
   const storage = getStorage();
   if (storage) {
     try {
       if (nextScope) {
+        if (currentScope === null && userPart && !storage.getItem(PRIVATE_SCOPE_STORAGE_KEY)) {
+          guestHome = storage.getItem(CARRY_HOME_DRAFT_KEY);
+        }
         storage.setItem(PRIVATE_SCOPE_STORAGE_KEY, nextScope);
       } else {
         storage.removeItem(PRIVATE_SCOPE_STORAGE_KEY);
@@ -224,6 +229,7 @@ export function setPrivateSwrIdentity(
     }
   }
   invalidatePrivateAccountCaches(false, true, currentScope !== null, wasVerified && currentScope !== null);
+  if (guestHome && storage && nextScope) adoptGuestHomeDraft(storage, nextScope, guestHome);
   notifyPrivateIdentityChanged();
   return true;
 }
