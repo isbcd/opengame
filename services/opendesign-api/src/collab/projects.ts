@@ -252,11 +252,34 @@ export async function createProjectFromTemplate(deps: CollabDeps, input: {
 }) {
   const { context } = await deps.authorizeDesign({ operation: 'project.create', workspaceId: input.workspaceId });
   const template = await resolveTemplate(deps, input.templateId);
-  if (!template) throw new CloudError('NOT_FOUND', 'Template not found');
+  if (!template) {
+    let hint = '';
+    try {
+      getBundledDesignSystem(input.templateId, deps.designSystemsDir);
+      hint = ` ("${input.templateId}" is a Design System — pass designSystemId instead of templateId)`;
+    } catch {
+      // Not a design system ID either; return standard NOT_FOUND.
+    }
+    throw new CloudError('NOT_FOUND', `Template not found${hint}`);
+  }
   let files = template.files.map(({ path, content, contentType }) => ({ path, data: content, contentType }));
   let defaultTitle = template.title;
   if (input.designSystemId) {
-    const system = getBundledDesignSystem(input.designSystemId, deps.designSystemsDir);
+    let system;
+    try {
+      system = getBundledDesignSystem(input.designSystemId, deps.designSystemsDir);
+    } catch (error) {
+      if (error instanceof CloudError && error.code === 'NOT_FOUND') {
+        const asTemplate = await resolveTemplate(deps, input.designSystemId).catch(() => null);
+        if (asTemplate) {
+          throw new CloudError(
+            'NOT_FOUND',
+            `Design system not found ("${input.designSystemId}" is a Design Template — pass templateId instead of designSystemId)`,
+          );
+        }
+      }
+      throw error;
+    }
     defaultTitle = input.templateId === 'blank' ? system.name : `${template.title} · ${system.name}`;
     if (input.templateId === 'blank') {
       const componentsHtml = readBundledDesignSystemComponentsHtml(input.designSystemId, deps.designSystemsDir);

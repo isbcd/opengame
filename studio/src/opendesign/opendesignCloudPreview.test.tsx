@@ -1142,6 +1142,10 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(fitFixedDeckStageInDoc(doc)).toBe(true);
     expect(stage.getAttribute('data-od-preview-fit-stage')).toBe('1');
     expect(Number(doc.documentElement.style.getPropertyValue('--od-preview-stage-scale'))).toBeCloseTo(520 / 1920, 4);
+
+    // Fixed-pixel 3:4 poster stage (e.g. 1080x1440 with body overflow: hidden) must also be detected & centered.
+    const fixedPosterHtml = '<!doctype html><html><head><style>body{overflow:hidden;display:grid;place-items:center}.stage{width:1080px;height:1440px}</style></head><body><div class="stage" id="stage"><h1>Poster</h1></div></body></html>';
+    expect(buildInteractivePreviewSrcDoc(fixedPosterHtml, "default-src 'none'; script-src 'unsafe-inline'")).toContain('data-od-preview-stage-fit="1"');
   });
 
   it('inlines raster preview assets as data URLs for opaque-origin interactive srcdoc without corrupting query suffixes', async () => {

@@ -368,4 +368,13 @@ test('HTML export injects fixed-dimension 16:9 deck stage centering guard only f
   const deckHtml = await (await f.get('format=html')).text();
   assert.ok(deckHtml.includes('data-od-export-stage-fit="1"'));
   assert.ok(deckHtml.indexOf('data-od-export-stage-fit="1"') < deckHtml.indexOf('</body>'));
+
+  const poster = await fixture(t, [
+    {
+      path: 'index.html',
+      data: '<!doctype html><html><head><style>body{overflow:hidden;display:grid;place-items:center}.stage{width:1080px;height:1440px}</style></head><body><div class="stage" id="stage"><h1>Poster</h1></div></body></html>',
+    },
+  ]);
+  const posterHtml = await (await poster.get('format=html')).text();
+  assert.ok(posterHtml.includes('data-od-export-stage-fit="1"'));
 });
