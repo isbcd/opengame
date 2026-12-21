@@ -185,6 +185,7 @@ export interface TvInternalQuoteCard {
   expectedRevision: string;
   batchId: string;
   nodeId?: string;
+  nodeIds?: string[];
   pricedNodeIds?: string[];
   expiresAt?: string;
 }

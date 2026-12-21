@@ -456,6 +456,7 @@ export function isInsufficientBalanceToolFailure(
   const isWatchedTool =
     clean === 'opendesign_capability_run'
     || clean === 'generate_media'
+    || clean === 'opendesign_job_read'
     || (clean === 'opendesign_studio_action'
       && ((nonEmptyString(args?.action) ?? nonEmptyString(outRec?.action) ?? '').toLowerCase() === 'stage_produce'));
   if (!isWatchedTool) return false;
@@ -506,7 +507,7 @@ export function isForbiddenPost402TvToolCall(
       const val = nonEmptyString(args?.[key]);
       if (val) paths.push(val);
     }
-    for (const key of ['content', 'newText', 'new_string', 'text', 'patch']) {
+    for (const key of ['content', 'newText', 'new_string', 'text', 'patch', 'input']) {
       const val = nonEmptyString(args?.[key]);
       if (val) contents.push(val);
     }

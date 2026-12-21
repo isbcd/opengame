@@ -499,7 +499,7 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     });
     assert.equal(previewRes.status, 200);
     const card = (await previewRes.json()) as { quoteId: string; nodeId?: string; nodeIds?: string[]; baselineCost: string };
-    assert.equal(card.nodeId, 'subset:shot-1,shot-2');
+    assert.equal(card.nodeId, undefined, 'subset quote card must never leak internal subset:... scope in nodeId');
     assert.deepEqual(card.nodeIds, ['shot-1', 'shot-2']);
     assert.equal(card.baselineCost, '140');
 

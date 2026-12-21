@@ -269,6 +269,7 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
         graph: canvas.graph,
         ...(typeof canvas.rawGraphText === 'string' ? { rawGraphText: canvas.rawGraphText } : {}),
       });
+      const scopedIds = parseQuoteNodeScopeIds(effectiveNodeScope);
       const card: TvInternalQuoteCard = {
         quoteId: `${fp}sig1234`,
         inputFingerprint: fp,
@@ -279,7 +280,8 @@ function createMockTvPort(initialGraph: TvCanvasGraphDocument = sampleCanvasGrap
         canvasId: input.canvasId,
         expectedRevision: input.expectedRevision,
         batchId: input.batchId,
-        ...(effectiveNodeScope ? { nodeId: effectiveNodeScope } : {}),
+        ...(scopedIds && scopedIds.length === 1 ? { nodeId: scopedIds[0] } : {}),
+        ...(scopedIds && scopedIds.length > 1 ? { nodeIds: scopedIds } : {}),
         pricedNodeIds,
       };
       return card;
@@ -1452,11 +1454,16 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     );
     assert.notEqual(subsetDryRun.isError, true, JSON.stringify(subsetDryRun.structuredContent));
     const quoteCard = (subsetDryRun.structuredContent as { quote: TvInternalQuoteCard }).quote;
-    assert.equal(quoteCard.nodeId, 'subset:img-hero,vid-shot1');
+    assert.equal(quoteCard.nodeId, undefined, 'subset quote preview card must not expose internal subset:... in nodeId');
+    assert.deepEqual(quoteCard.nodeIds, ['img-hero', 'vid-shot1']);
     assert.equal(mock.calls.executeStageProduce, 0);
 
-    // Confirm quote and execute subset
-    mock.quotes.set(quoteCard.quoteId, { ...quoteCard, confirmed: true });
+    // Confirm quote (DB persists canonical internal scope "subset:img-hero,vid-shot1" in tv_quote_confirmations.node_id)
+    mock.quotes.set(quoteCard.quoteId, {
+      ...quoteCard,
+      confirmed: true,
+      nodeId: 'subset:img-hero,vid-shot1',
+    });
     const subsetExec = await dispatcher.dispatch(
       'opendesign_studio_action',
       {

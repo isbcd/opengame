@@ -144,7 +144,6 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
   const payload = raw as Record<string, unknown>;
   if (payload.type !== 'opentv:super-agent' || typeof payload.prompt !== 'string') return null;
   const prompt = payload.prompt.trim();
-  if (!prompt) return null;
 
   const projectId = typeof payload.projectId === 'string' && payload.projectId.trim()
     ? payload.projectId.trim()
@@ -166,6 +165,10 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
   const files = Array.isArray(payload.files)
     ? payload.files.filter(isFileLike)
     : undefined;
+
+  if (!prompt && !(projectId && canvasId) && !(files && files.length > 0)) {
+    return null;
+  }
 
   return {
     prompt,

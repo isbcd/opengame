@@ -177,7 +177,7 @@ export function RouteViewport({
   const opendesignCloudEnabled = cloudDiskless && useCloudFeatureEnabled('opendesignCloud');
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const { t, locale } = useI18n();
-  const { account } = useAccountSummary();
+  const { account } = useAccountSummary({ eager: false });
   const activeTvWorkspaceId = readValidTvWorkspaceId(
     account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
   );
@@ -762,10 +762,11 @@ export function RouteViewport({
               void (async () => {
                 const prompt = launch.prompt.trim();
                 const files = launch.files ?? [];
-                if (!prompt && files.length === 0) return;
-
                 const tvProjectId = launch.projectId?.trim() || undefined;
                 const tvCanvasId = launch.canvasId?.trim() || undefined;
+                const hasTvCanvas = Boolean(tvProjectId && tvCanvasId);
+                if (!prompt && files.length === 0 && !hasTvCanvas) return;
+
                 const uploadedAttachments: SuperAgentResourceAttachment[] = [];
                 if (files.length > 0) {
                   let uploadFailed = false;
@@ -784,7 +785,6 @@ export function RouteViewport({
 
                 const title = prompt.slice(0, 48) || t('TV Studio');
                 const attachments: SuperAgentResourceAttachment[] = [...uploadedAttachments];
-                const hasTvCanvas = Boolean(tvProjectId && tvCanvasId);
                 if (tvProjectId) {
                   attachments.push({
                     id: tvProjectId,
@@ -813,12 +813,13 @@ export function RouteViewport({
                 }
 
                 const isZeroToOneWithoutAttachments = !tvProjectId && attachments.length === 0;
+                const shouldAutoSend = Boolean(prompt || files.length > 0);
                 queueSuperAgentHandoff({
-                  prompt: prompt || t('Create a video from the attached reference'),
+                  prompt: prompt || (files.length > 0 ? t('Create a video from the attached reference') : ''),
                   title,
                   mode: 'tv',
                   newChat: true,
-                  autoSend: true,
+                  autoSend: shouldAutoSend,
                   ...(attachments.length > 0 ? { attachments } : {}),
                   ...(contextTags.length > 0 ? { contextTags } : {}),
                   ...(launch.permissionMode ? { permissionMode: launch.permissionMode } : {}),

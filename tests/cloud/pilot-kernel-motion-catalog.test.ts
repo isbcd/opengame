@@ -529,7 +529,7 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
     assert.notEqual(crossGet.isError, true, JSON.stringify(crossGet.structuredContent));
     assert.equal((crossGet.structuredContent as { studio: string }).studio, 'tv');
 
-    // studio="tv" skills catalog
+    // studio="tv" skills catalog + cross-studio skills aggregation includes tv
     const tvSkills = await dispatcher.dispatch(
       'opendesign_catalog',
       { studio: 'tv', kind: 'skills', action: 'list' },
@@ -537,5 +537,16 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
     );
     assert.notEqual(tvSkills.isError, true, JSON.stringify(tvSkills.structuredContent));
     assert.equal((tvSkills.structuredContent as { studio: string }).studio, 'tv');
+
+    const crossSkills = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { kind: 'skills', action: 'list', limit: 10 },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(crossSkills.isError, true, JSON.stringify(crossSkills.structuredContent));
+    assert.ok(
+      ((crossSkills.structuredContent as { tv?: { total: number; skills: unknown[] } }).tv?.total ?? 0) >= 1,
+      'cross-studio skills list must include TV skills',
+    );
   });
 });

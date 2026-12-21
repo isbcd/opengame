@@ -1284,9 +1284,11 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       baselineCost: string;
       retakeCap: string;
       nodeId?: string;
+      nodeIds?: string[];
       pricedNodeIds: string[];
     };
-    assert.equal(subsetCard.nodeId, 'subset:shot-1,shot-2');
+    assert.equal(subsetCard.nodeId, undefined, 'internal quote preview must never leak subset:... in external nodeId');
+    assert.deepEqual(subsetCard.nodeIds, ['shot-1', 'shot-2']);
     assert.equal(subsetCard.baselineCost, '100');
     assert.equal(subsetCard.retakeCap, '20');
     assert.deepEqual(subsetCard.pricedNodeIds, ['shot-1', 'shot-2']);

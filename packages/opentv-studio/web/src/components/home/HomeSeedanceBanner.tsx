@@ -131,15 +131,19 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
       if (!preState.modelsLoaded && preState.modelsStatus !== 'error') {
         await refreshModels();
       }
+      const latestModels = useAppStore.getState().models;
+      const match = resolveSeedanceBannerModel(latestModels);
+      const resolvedProjectName =
+        match.tier === 'fallback-seedance' && /2\.5/i.test(match.model?.id ?? '')
+          ? copy.projectName.replace(copy.wordmarkVersion, '2.5')
+          : copy.projectName;
       const created = await createProject({
-        name: copy.projectName,
+        name: resolvedProjectName,
         kind: 'short-drama',
         aspectRatio: '16:9',
         source: 'seedance_banner',
         entryId,
       });
-      const state = useAppStore.getState();
-      const match = resolveSeedanceBannerModel(state.models);
       const nodeData = buildSeedanceBannerNodeData({
         label: match.tier === 'exact-2-6' ? copy.nodeLabel : copy.nodeLabelFallback,
         prompt: copy.prompt,

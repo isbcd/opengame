@@ -589,26 +589,6 @@ export async function dispatchCloudCatalog(
       return listOrSearchMotionSkills(auth, ports.catalog, { query, limit, cursor });
     }
 
-    if (studio === 'tv') {
-      if (action === 'get') {
-        if (!id) throw new ToolInputError('id is required for TV skill get.', 'id', 'missing');
-        const found = CLOUD_TV_SKILLS.find(item => item.id === id || (id === 'opentv' && item.id === 'tv'));
-        if (!found) {
-          throw new CloudError('NOT_FOUND', `TV skill '${id}' not found`, { status: 404, applied: false });
-        }
-        return tvSkillDetail(found, referencePath);
-      }
-      const matched = CLOUD_TV_SKILLS.filter(item => matchesQuery([item.id, item.title, item.description], query));
-      const page = sliceCatalogItems(matched, limit, cursor);
-      return {
-        kind: 'skills',
-        studio: 'tv',
-        total: page.total,
-        skills: page.items,
-        nextCursor: page.nextCursor,
-      };
-    }
-
     // studio omitted: auto-detect on get (design -> game -> tv -> motion), or aggregate on list/search.
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for skills get.', 'id', 'missing');
@@ -644,6 +624,8 @@ export async function dispatchCloudCatalog(
     const designPage = sliceCatalogItems(designSkills, limit, cursor);
     const gameMatched = CLOUD_GAME_SKILLS.filter(item => matchesQuery([item.id, item.title, item.description], query));
     const gamePage = sliceCatalogItems(gameMatched, limit, cursor);
+    const tvMatched = CLOUD_TV_SKILLS.filter(item => matchesQuery([item.id, item.title, item.description], query));
+    const tvPage = sliceCatalogItems(tvMatched, limit, cursor);
     return {
       kind: 'skills',
       ...(motionSkills ? { motion: motionSkills } : {}),
@@ -654,6 +636,11 @@ export async function dispatchCloudCatalog(
         total: gamePage.total,
         skills: gamePage.items,
         nextCursor: gamePage.nextCursor,
+      },
+      tv: {
+        total: tvPage.total,
+        skills: tvPage.items,
+        nextCursor: tvPage.nextCursor,
       },
     };
   }

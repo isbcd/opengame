@@ -2163,20 +2163,26 @@ test('T1-03 / T1-05: mid-turn TV write persists hasTvProject and 402 hard circui
   assert.equal(ok402.turn.chat.remote?.hasTvProject, true, 'mid-turn TV write must persist remote.hasTvProject');
   assert.equal(ok402.pilot.cancellations.length, 0, 'whitelisted providers card & text reply must not trigger 402 circuit break');
 
-  // 2. Runaway bash/ffmpeg or script write after 402 on TV chat immediately triggers cancelPilotInput and preserves canvas
+  // 2. Runaway bash/ffmpeg, script write, apply_patch({ input }), or media retry after 402 (including async opendesign_job_read 402) immediately cancels
   for (const runawayCall of [
     { id: 'call-bad-bash', name: 'bash', arguments: { command: 'ffmpeg -f lavfi -i color=c=black out.mp4' } },
     { id: 'call-bad-script', name: 'write', arguments: { path: 'render_video.py', content: 'import cv2' } },
+    { id: 'call-bad-patch', name: 'apply_patch', arguments: { input: '*** Add File: synth.py\n+import cv2\n+ffmpeg' } },
     { id: 'call-bad-retry', name: 'opendesign_capability_run', arguments: { capabilityId: 'text-to-video', requestId: 'r3' } },
   ]) {
+    const useAsyncJob402 = runawayCall.id === 'call-bad-patch';
     const runawayUpdates: StreamUpdate[] = [
       {
         kind: 'settled',
         event: {
           cursor: 'c-1',
           type: 'assistant',
-          text: 'Running stage produce',
-          calls: [{ id: 'call-prod', name: 'opendesign_studio_action', arguments: { studio: 'tv', action: 'stage_produce', projectId: 'tv-1' } }],
+          text: useAsyncJob402 ? 'Polling TV job' : 'Running stage produce',
+          calls: [
+            useAsyncJob402
+              ? { id: 'call-prod', name: 'opendesign_job_read', arguments: { studio: 'tv', action: 'status', jobId: 'job-402' } }
+              : { id: 'call-prod', name: 'opendesign_studio_action', arguments: { studio: 'tv', action: 'stage_produce', projectId: 'tv-1' } },
+          ],
           usage: { input: 10, output: 10, total: 20 },
         },
       } as StreamUpdate,
@@ -2186,7 +2192,7 @@ test('T1-03 / T1-05: mid-turn TV write persists hasTvProject and 402 hard circui
           cursor: 'c-2',
           type: 'tool',
           callId: 'call-prod',
-          name: 'opendesign_studio_action',
+          name: useAsyncJob402 ? 'opendesign_job_read' : 'opendesign_studio_action',
           outcome: 'error',
           text: JSON.stringify({ error: { status: 402, code: 'INSUFFICIENT_BALANCE', message: 'Not enough credits' } }),
         },
@@ -2257,7 +2263,29 @@ test('T1-03: parseTvSuperAgentLaunchMessage validates locked opentv:super-agent 
   assert.equal(parsedCanvas.canvasId, 'canvas-4');
   assert.equal(parsedCanvas.permissionMode, 'auto');
 
-  // Rejects empty prompt or wrong type
+  // Canvas toolbar "AI Chat" handoff with empty prompt + projectId + canvasId (RT-DIFF-1)
+  const parsedCanvasOpenOnly = parseTvSuperAgentLaunchMessage({
+    type: 'opentv:super-agent',
+    prompt: '',
+    projectId: 'p1',
+    canvasId: 'c1',
+  });
+  assert.ok(parsedCanvasOpenOnly);
+  assert.equal(parsedCanvasOpenOnly.prompt, '');
+  assert.equal(parsedCanvasOpenOnly.projectId, 'p1');
+  assert.equal(parsedCanvasOpenOnly.canvasId, 'c1');
+
+  // File-only 0->1 handoff with empty prompt + File-like attachment
+  const parsedFilesOnly = parseTvSuperAgentLaunchMessage({
+    type: 'opentv:super-agent',
+    prompt: '   ',
+    files: [fakeFile],
+  });
+  assert.ok(parsedFilesOnly);
+  assert.equal(parsedFilesOnly.prompt, '');
+  assert.equal(parsedFilesOnly.files?.length, 1);
+
+  // Rejects empty prompt without canvas/files or wrong type
   assert.equal(parseTvSuperAgentLaunchMessage({ type: 'opentv:super-agent', prompt: '   ' }), null);
   assert.equal(parseTvSuperAgentLaunchMessage({ type: 'other', prompt: 'hi' }), null);
 });

@@ -34,6 +34,7 @@ import {
   fingerprint,
   hasPricedModel,
   isNodeInQuoteScope,
+  parseQuoteNodeScope,
   selectQuotedNodes,
   signQuoteCard,
 } from '../pilot/quotes.ts';
@@ -1544,6 +1545,7 @@ export function internalSuperAgentRoutes(
       costs,
     );
 
+    const previewScopedIds = parseQuoteNodeScope(effectiveNodeScope);
     const card: TvInternalQuoteCard = {
       quoteId: inputFingerprint + signature,
       inputFingerprint,
@@ -1554,7 +1556,8 @@ export function internalSuperAgentRoutes(
       canvasId: input.canvasId,
       expectedRevision: input.expectedRevision,
       batchId: input.batchId,
-      ...(effectiveNodeScope ? { nodeId: effectiveNodeScope } : {}),
+      ...(previewScopedIds && previewScopedIds.length === 1 ? { nodeId: previewScopedIds[0] } : {}),
+      ...(previewScopedIds && previewScopedIds.length > 1 ? { nodeIds: previewScopedIds } : {}),
       pricedNodeIds: [...costs.keys()],
     };
     return c.json(card);

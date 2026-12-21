@@ -218,7 +218,7 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
     canvasId: input.canvasId,
     expectedRevision: input.expectedRevision,
     batchId: input.batchId,
-    ...(nodeScope ? { nodeId: nodeScope } : {}),
+    ...(scopedIds && scopedIds.length === 1 ? { nodeId: scopedIds[0] } : {}),
     ...(scopedIds && scopedIds.length > 1 ? { nodeIds: scopedIds } : {}),
     pricedNodeIds: [...costs.keys()],
   };
