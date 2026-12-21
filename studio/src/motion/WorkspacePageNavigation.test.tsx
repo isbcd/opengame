@@ -2525,8 +2525,13 @@ it.each([
     expect(banner()!.previousElementSibling).toBeNull();
     expect(banner()!.nextElementSibling?.classList.contains('om-home-topnav')).toBe(true);
     expect(hero()).toBe(heroVisible);
-    // Explore home shows the Year-End launch modal during the campaign window (#989).
-    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).not.toBeNull();
+    // Only Create home may show the campaign modal. Explore keeps its hero and banner.
+    expect(document.querySelector('[data-testid="magi2-launch-modal"]')).toBeNull();
+    await act(async () => {
+      history.pushState(null, '', '/agent');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitForMount(() => document.querySelector('[data-testid="magi2-launch-modal"]'), 'Create campaign modal');
 
     // Workspaces with an expanded desktop sidebar hide HomeTopNav and keep the banner at the very top of the app shell.
     await click('Motion Studio');

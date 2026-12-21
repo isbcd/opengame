@@ -8,6 +8,7 @@ import { isDesktopApp, openBillingAndRefreshOnFocus } from '../utils/platformHos
 import { useAccountSummary } from './AccountSettings';
 import yearendPosterUrl from './black-friday-modal/yearend-hero.webp';
 import {
+  CAMPAIGN_MODAL_STUDIO,
   YEAR_END_CAMPAIGN,
   blackFridayActive,
   campaignPricingUrl,
@@ -182,6 +183,8 @@ export function Magi2LaunchModal({
     }
 
     if (!settledRef.current) {
+      // Clearing a studio mode returns to Create with a live draft. Preserve composer focus.
+      if (document.querySelector('.om-sa-home .om-sa-composer-editor-shell:not([data-empty])')) return;
       settledRef.current = true;
       closingRef.current = false;
       setMounted(true);
@@ -309,7 +312,7 @@ export function Magi2LaunchModal({
   const cmsOverride = resolveOverrideContent(activeCmsModal?.overrideContent, 'opengame');
   const resolveModalHref = (id: string, persistAuthContext?: boolean) => {
     const baseHref = campaignPricingUrl(locale, source, id, {
-      studioId: 'explore',
+      studioId: CAMPAIGN_MODAL_STUDIO,
       modality: 'all',
       ...(persistAuthContext ? { persistAuthContext } : {}),
     });
@@ -354,7 +357,7 @@ export function Magi2LaunchModal({
       });
     };
     if (cloudWeb) report('landing_pricing');
-    else routeUpgradeClick(event, source, clickedEntryId, { context: { studioId: 'explore', modality: 'all' }, report });
+    else routeUpgradeClick(event, source, clickedEntryId, { context: { studioId: CAMPAIGN_MODAL_STUDIO, modality: 'all' }, report });
     if (!isTrackingV2Protocol()) {
       window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
     }
