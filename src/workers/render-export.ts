@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
 import { access, mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
-import { removeScratch, scratchPrefix } from './render-scratch.ts';
+import { inRenderPod, removeScratch, scratchPrefix } from './render-scratch.ts';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -576,7 +576,7 @@ export function startRenderHealthHeartbeat(options: {
   };
 }
 
-const TRAILER_TEMP_PREFIXES = ['opengame-revision-', 'openmotion-game-chrome-', 'openmotion-trailer-frames-', 'trailer-cover-'];
+const TRAILER_TEMP_PREFIXES = ['opengame-revision-', 'openmotion-game-chrome-'];
 const TRAILER_TEMP_MAX_AGE_MS = 60 * 60_000;
 
 /** Sweep before starting the consumer. Shared local directories may still belong to other processes. */
@@ -586,18 +586,12 @@ export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?
     const entries = await readdir(tmpBaseDir, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
-      if (
-        !entry.name.startsWith(scratchPrefix) &&
-        !entry.name.startsWith('om-render-') &&
-        !entry.name.startsWith('om-thumb-') &&
-        !entry.name.startsWith('om-filmstrip-') &&
-        !TRAILER_TEMP_PREFIXES.some((prefix) => entry.name.startsWith(prefix))
-      ) {
-        continue;
-      }
+      const sharedTrailer = TRAILER_TEMP_PREFIXES.some(prefix => entry.name.startsWith(prefix)) ||
+        /^(?:openmotion-trailer-frames|trailer-cover)-[a-zA-Z0-9]{6}$/.test(entry.name);
+      const workerOwned = [scratchPrefix, 'om-render-', 'om-thumb-', 'om-filmstrip-'].some(prefix => entry.name.startsWith(prefix));
+      if (!sharedTrailer && !workerOwned) continue;
       // These names are also used by the api and the desktop; on a shared machine only long-abandoned ones go.
-      if ((entry.name.startsWith(scratchPrefix) && !process.env.KUBERNETES_SERVICE_HOST) ||
-          TRAILER_TEMP_PREFIXES.some((prefix) => entry.name.startsWith(prefix))) {
+      if ((entry.name.startsWith(scratchPrefix) && !inRenderPod()) || sharedTrailer) {
         const modified = await stat(path.join(tmpBaseDir, entry.name)).then((info) => info.mtimeMs).catch(() => Date.now());
         if (Date.now() - modified < TRAILER_TEMP_MAX_AGE_MS) continue;
       }

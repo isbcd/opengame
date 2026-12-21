@@ -1,3 +1,6 @@
+import os from 'node:os';
+import type { Job } from 'bullmq';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm, statfs } from 'node:fs/promises';
 import path from 'node:path';
@@ -46,4 +49,27 @@ export async function checkRenderSpace(base: string, logger: Logger, limit?: num
   });
   const available = limit === undefined || used === undefined ? free : Math.min(free, limit - used);
   return { free, used, available, low: available < GiB };
+}
+
+export const RENDER_DELAYED = Symbol('render-delayed');
+
+export function inRenderPod() {
+  return Boolean(runtimeEnv.get('kubernetesServiceHost'));
+}
+
+export async function runWithRenderScratch<T>(
+  job: Pick<Job, 'name' | 'id' | 'moveToDelayed'>, token: string | undefined, activeJobs: number,
+  logger: Logger, runJob: (dir: string) => Promise<T>, measure = checkRenderSpace,
+): Promise<T | typeof RENDER_DELAYED> {
+  const base = os.tmpdir();
+  // Match the current render emptyDir budget without imposing it on local workers.
+  const space = await measure(base, logger, inRenderPod() ? 10 * GiB : undefined);
+  const context = { jobName: job.name, bullJobId: job.id, activeJobs, ...space };
+  if (space.low && token) {
+    logger.warn('Deferring render due to low scratch space', context);
+    await job.moveToDelayed(Date.now() + 30_000, token);
+    return RENDER_DELAYED;
+  }
+  logger.info('Starting render with scratch space', context);
+  return withRenderScratch(base, logger, runJob);
 }

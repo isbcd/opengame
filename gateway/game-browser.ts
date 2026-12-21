@@ -1,3 +1,4 @@
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import type { Browser } from 'puppeteer-core';
 import { requireLinuxChromiumSandbox } from '../browser.ts';
 import type { GameCard } from '../shared/game-contract.ts';
@@ -54,7 +55,7 @@ export async function launchGameBrowser(
     headless: true,
     pipe: true,
     userDataDir: options.userDataDir,
-    ...(options.tmpDir ? { env: { ...process.env, TMPDIR: options.tmpDir } } : {}),
+    ...(options.tmpDir ? { env: { ...runtimeEnv.source, TMPDIR: options.tmpDir } } : {}),
     timeout: options.timeout ?? 20000,
     defaultViewport: options.defaultViewport ? { ...options.defaultViewport } : { ...LANDSCAPE_GAME_VIEWPORT },
     args: baseArgs,

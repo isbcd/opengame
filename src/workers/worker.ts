@@ -3,7 +3,7 @@ import { consumeScopedTrailer } from './scoped-trailer.ts';
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
-import { checkRenderSpace, withRenderScratch } from './render-scratch.ts';
+import { runWithRenderScratch, RENDER_DELAYED } from './render-scratch.ts';
 import { DelayedError, Worker, type Job } from 'bullmq';
 import { VERSION } from '../../shared/version.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
@@ -574,7 +574,6 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
     : undefined;
   let activeJobs = 0;
 
-  const RENDER_DELAYED = Symbol('render-delayed');
   const renderWorker = new Worker(
     QUEUE_NAMES.renderExport,
     async (job: Job, token?: string) => {
@@ -585,34 +584,16 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
           heartbeat.setActiveJobs(activeJobs);
           void heartbeat.pulse().catch(() => {});
           try {
-            const base = os.tmpdir();
-            // Match the current render emptyDir budget without imposing it on local workers.
-            const limit = process.env.KUBERNETES_SERVICE_HOST ? 10 * 1024 ** 3 : undefined;
-            const space = await checkRenderSpace(base, logger, limit);
-            const context = { jobName: name, bullJobId: job.id, activeJobs, ...space };
-            if (space.low && token) {
-              logger.warn('Deferring render due to low scratch space', context);
-              await job.moveToDelayed(Date.now() + 30_000, token);
-              return RENDER_DELAYED;
-            }
-            logger.info('Starting render with scratch space', context);
-            return await withRenderScratch(base, logger, async (tmpBaseDir) => {
+            return await runWithRenderScratch(job, token, activeJobs, logger, async (tmpBaseDir) => {
               if (name === 'game_trailer_scoped') {
                 return await consumeScopedTrailer(validateRenderExportPayload(name, job.data), job.id, token, config.TRAILER_BROKER_ORIGIN, { tmpDir: tmpBaseDir });
               }
               const validated = validateRenderExportPayload(name, job.data);
               const result = await processRenderExportQueueJob(
                 {
-                  db,
-                  storage,
-                  queues,
-                  eventBus,
+                  db, storage, queues, eventBus,
                   logger: logger.child({ queue: QUEUE_NAMES.renderExport, bullJobId: job.id, jobName: name }),
-                  workerId,
-                  cloudTracking,
-                  workUsableMilestones,
-                  concurrency,
-                  tmpBaseDir,
+                  workerId, cloudTracking, workUsableMilestones, concurrency, tmpBaseDir,
                   captureWorkers: config.RENDER_CAPTURE_WORKERS,
                   bakeState,
                   shouldYieldCatalogBake,
