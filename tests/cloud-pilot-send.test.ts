@@ -1749,6 +1749,9 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.ok(followUp);
   assert.match(followUp, /Fast follow-up edits/);
   assert.match(followUp, /do NOT call `prototype_verify` or launch headless Chromium/);
+  assert.match(followUp, /never call `write`\/`read`\/`edit` on `\/tmp\/\*`/);
+  assert.match(followUp, /strictly mutually exclusive/);
+  assert.match(followUp, /at most ONCE/);
 
   const deckWithTpl = pilotDesignRuntimeGuidance({
     entryMode: 'slides',
@@ -1770,6 +1773,9 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(deckWithTpl, /NEVER run `mkdir` on `\/workspace\/projects\/_outputs`/);
   assert.match(deckWithTpl, /INSIDE `parameters: \{ \.\.\. \}` \(NEVER as top-level fields/);
   assert.match(deckWithTpl, /save it directly inside `\/workspace\/projects\/_outputs\/`/);
+  assert.match(deckWithTpl, /NEVER place the main deliverable in a sibling `poster\.html`/);
+  assert.match(deckWithTpl, /save `assets\/cover\.png` inside the mounted project BEFORE/);
+  assert.match(deckWithTpl, /no `time`/);
 
   const mediaOnly = pilotDesignRuntimeGuidance({
     entryMode: 'image',
@@ -1796,7 +1802,9 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(motionOnly, /Cloud sandbox path & tools rule/);
   assert.match(motionOnly, /at most 3–4 hero\/key images/);
   assert.match(motionOnly, /NO `_outputs\/assets\/` subdirectory/);
-  assert.match(motionOnly, /opendesign_project_write\(action="create"\)` requires `requirements` and forbids `projectId`/);
+  assert.match(motionOnly, /opendesign_project_write\(action="create"\)` requires `requestId`, `title`, and `requirements` and forbids `projectId`/);
+  assert.match(motionOnly, /`aspect_ratio` MUST be one of/);
+  assert.match(motionOnly, /never run 2–4 sequential 65s cloud MP4 re-exports/);
 
   const readOnlyActive = pilotDesignRuntimeGuidance({
     entryMode: 'design',
