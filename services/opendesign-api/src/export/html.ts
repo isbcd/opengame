@@ -6,6 +6,7 @@ const mimeTypes: Record<string, string> = {
   webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif', ico: 'image/x-icon',
   woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
   mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', ogg: 'audio/ogg',
+  wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac',
 };
 
 async function replaceAsync(text: string, pattern: RegExp, replace: (m: RegExpExecArray) => Promise<string>) {
@@ -237,13 +238,23 @@ export async function inlineHtml(
       }
     }
     let nextTag = tag;
-    const key = name === 'img' || name === 'source' ? 'src' : name === 'video' ? 'poster'
-      : name === 'image' ? (attribute(nextTag, 'href') ? 'href' : attribute(nextTag, 'xlink:href') ? 'xlink:href' : undefined)
-      : rel?.some(token => token === 'icon' || token.endsWith('-icon')) ? 'href' : undefined;
-    const attr = key && attribute(nextTag, key);
-    const uri = attr && await dataUri(entry, attr.value);
-    if (attr && uri) {
-      nextTag = attr.change(' ' + key + '="' + uri + '"');
+    const urlKeys: string[] = [];
+    if (name === 'img' || name === 'source' || name === 'audio') {
+      urlKeys.push('src');
+    } else if (name === 'video') {
+      urlKeys.push('src', 'poster');
+    } else if (name === 'image') {
+      if (attribute(nextTag, 'href')) urlKeys.push('href');
+      if (attribute(nextTag, 'xlink:href')) urlKeys.push('xlink:href');
+    } else if (rel?.some(token => token === 'icon' || token.endsWith('-icon'))) {
+      urlKeys.push('href');
+    }
+    for (const key of urlKeys) {
+      const attr = attribute(nextTag, key);
+      const uri = attr && await dataUri(entry, attr.value);
+      if (attr && uri) {
+        nextTag = attr.change(' ' + key + '="' + uri + '"');
+      }
     }
     if (name === 'img' || name === 'source') {
       const srcset = attribute(nextTag, 'srcset');

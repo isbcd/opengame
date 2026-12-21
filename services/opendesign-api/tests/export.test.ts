@@ -455,3 +455,27 @@ test('HTML export strips local preload links and inlines inline style url(), src
   assert.ok(html.includes(`srcset="${dataUri} 1x, ${dataUri} 2x"`), 'srcset local candidates inlined');
   assert.ok(html.includes(`<image href="${dataUri}"`), 'SVG <image> href inlined');
 });
+
+test('HTML export inlines <audio src> and both <video src> and <video poster>', async t => {
+  const mp3 = Buffer.from('49443303000000000000', 'hex');
+  const mp4 = Buffer.from('00000018667479706d703432', 'hex');
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const f = await fixture(t, [
+    {
+      path: 'index.html',
+      data: [
+        '<!doctype html><html><head></head><body>',
+        '<audio id="vo" src="./assets/vo.mp3" preload="metadata"></audio>',
+        '<video id="clip" src="./assets/clip.mp4" poster="./assets/poster.png"></video>',
+        '</body></html>',
+      ].join(''),
+    },
+    { path: 'assets/vo.mp3', data: mp3 },
+    { path: 'assets/clip.mp4', data: mp4 },
+    { path: 'assets/poster.png', data: png },
+  ]);
+  const html = await (await f.get('format=html')).text();
+  assert.ok(html.includes(`src="data:audio/mpeg;base64,${mp3.toString('base64')}"`), '<audio src> inlined');
+  assert.ok(html.includes(`src="data:video/mp4;base64,${mp4.toString('base64')}"`), '<video src> inlined');
+  assert.ok(html.includes(`poster="data:image/png;base64,${png.toString('base64')}"`), '<video poster> inlined');
+});

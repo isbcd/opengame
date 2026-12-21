@@ -35,12 +35,17 @@ const staticMime: Record<string, string> = {
   '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm',
 };
 
+export function resolveSessionResolveToken(env: NodeJS.ProcessEnv): string | undefined {
+  return env.OPENGAME_SESSION_RESOLVE_TOKEN?.trim() || env.APP_SESSION_RESOLVE_TOKEN?.trim() || undefined;
+}
+
 export function cloudApp(
   db: Pool,
   amr: Amr,
   storage: Storage,
   env: NodeJS.ProcessEnv,
   oidcOptions?: oidc.DiscoveryRequestOptions,
+  redisProbe?: { ping(): Promise<string> },
 ) {
   const app = new Hono<CloudEnv>();
   const publicUrl = new URL(env.APP_PUBLIC_ORIGIN!);
@@ -52,7 +57,7 @@ export function cloudApp(
 
   const resolvers: IdentityResolver[] = [];
   const opengameInternalBaseUrl = env.OPENGAME_INTERNAL_BASE_URL?.trim();
-  const sessionResolveToken = (env.APP_SESSION_RESOLVE_TOKEN || env.OPENGAME_SESSION_RESOLVE_TOKEN)?.trim();
+  const sessionResolveToken = resolveSessionResolveToken(env);
   if (Boolean(opengameInternalBaseUrl) !== Boolean(sessionResolveToken)) {
     throw new Error('OPENGAME_INTERNAL_BASE_URL and OPENGAME_SESSION_RESOLVE_TOKEN must be configured together');
   }
@@ -89,6 +94,9 @@ export function cloudApp(
   const liveHandler = (c: { text: (s: string) => Response }) => c.text('ok');
   const readyHandler = async (c: { text: (s: string) => Response }) => {
     await db.query('SELECT 1 FROM tv_auth_sessions LIMIT 0');
+    if ((env.REDIS_URL || redisProbe) && await redisProbe?.ping() !== 'PONG') {
+      throw new Error('Redis not ready');
+    }
     return c.text('ok');
   };
   app.get('/api/health/live', liveHandler);
