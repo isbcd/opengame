@@ -3,10 +3,11 @@ import { accountPaths, modelPaths, phaseOneCallPath } from '../../gateway/accoun
 import {
   admitWorkspaceMediaGeneration,
   cancelWorkspaceMediaJob,
+  findWorkspaceMediaRequest,
   resumeWorkspaceMediaJob,
   retrySaveWorkspaceMediaJob,
 } from './media-job-lifecycle.ts';
-import { resolveGenerationModeAndModel, serializeJob } from './media-job-response.ts';
+import { resolveGenerationModeAndModel, serializeJob, serializeListedJob } from './media-job-response.ts';
 import { sanitizeTelemetryIdentifier } from '../services/media-job-telemetry.ts';
 import { appendVary, buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
 import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
@@ -422,6 +423,9 @@ import {
   type McpToolCallMeta,
 } from '../mcp/index.ts';
 import { createAccountRoutes } from '../routes/account.ts';
+import { matchesIfNoneMatch, resolveSafeSubpath } from './api-static-helpers.ts';
+import { createLibraryUsageRoutes } from '../routes/library-usage.ts';
+import { createLibraryQuotaGuard, settleLibraryQuotaReservation } from '../services/library-quota-ledger.ts';
 /** The cloud game calls of a Pilot turn, as the MCP dispatcher makes them; kept here so the strict cloud type check
  * does not follow the bridge into `gateway/`. */
 type PilotGamesPort = NonNullable<McpDomainPorts['pilotGames']>;
@@ -976,34 +980,6 @@ export interface ApiServerHandle {
 // Read-Only Static Asset Helpers (Design System, Studio SPA, MCP UI, GSAP)
 // ---------------------------------------------------------------------------
 
-function resolveSafeSubpath(rootDir: string, relativePath: string): string | null {
-  const cleaned = relativePath.replace(/^\/+/, '');
-  if (!cleaned || cleaned.includes('\\') || /[\x00-\x1f]/.test(cleaned)) {
-    return null;
-  }
-  const parts = cleaned.split('/');
-  if (parts.some((p) => !p || p === '.' || p === '..')) {
-    return null;
-  }
-  const resolvedRoot = path.resolve(rootDir);
-  const resolvedTarget = path.resolve(resolvedRoot, cleaned);
-  if (resolvedTarget !== resolvedRoot && !resolvedTarget.startsWith(resolvedRoot + path.sep)) {
-    return null;
-  }
-  return resolvedTarget;
-}
-
-function matchesIfNoneMatch(headerValue: string | null | undefined, etag: string): boolean {
-  if (!headerValue) return false;
-  const trimmed = headerValue.trim();
-  if (trimmed === '*') return true;
-  const normalizedTarget = etag.replace(/^W\//i, '');
-  return trimmed.split(',').some((candidate) => {
-    const token = candidate.trim();
-    return token === etag || token.replace(/^W\//i, '') === normalizedTarget;
-  });
-}
-
 async function readStaticResponse(
   filePath: string,
   options: {
@@ -1167,8 +1143,15 @@ function createCloudMediaJobsPort(deps: {
         applied: false,
       });
     }
+    const hasRequestId = typeof input.requestId === 'string' && input.requestId.trim() !== '';
+    const requestId = hasRequestId ? validateStableRequestId(input.requestId) : randomUUID();
+    const findExisting = () => findWorkspaceMediaRequest(deps.db, auth.workspaceId, requestId);
+    // A cooldown blocks new submissions, not a lookup of an accepted request.
+    // Keep payload validation below so a reused ID cannot mask a conflict.
+    const blocked = await isMediaBalanceCircuitOpen(auth.workspaceId, { redis: deps.balanceCircuitRedis });
+    const prior = blocked && hasRequestId ? await findExisting() : undefined;
     const actorUserId = auth.appUserId ?? auth.userId;
-    if (await isMediaBalanceCircuitOpen(auth.workspaceId, { redis: deps.balanceCircuitRedis })) {
+    if (blocked && prior?.idempotencyKey !== requestId) {
       const guidance = buildCloudBalanceLowGuidance({
         modality,
         entrySurface: context?.entrySurface ?? (auth.entry === 'mcp' ? 'mcp_assets_use' : 'studio'),
@@ -1212,10 +1195,6 @@ function createCloudMediaJobsPort(deps: {
     }
     const { modelProvider, modelId: telemetryModelId } = splitCloudModelIdentity(rawModel);
 
-    const requestId =
-      typeof input.requestId === 'string' && input.requestId.trim()
-        ? validateStableRequestId(input.requestId)
-        : randomUUID();
     const chatId =
       sanitizeV2EntityId(typeof input.chatId === 'string' ? input.chatId : undefined) ??
       auth.pilotTurn?.chatId;
@@ -1323,19 +1302,7 @@ function createCloudMediaJobsPort(deps: {
       )
       .digest('hex');
 
-    // Check existing idempotency key first
-    const [existing] = await deps.db
-      .select()
-      .from(jobs)
-      .where(
-        and(
-          eq(jobs.workspaceId, auth.workspaceId),
-          eq(jobs.kind, 'media_generate'),
-          eq(jobs.idempotencyKey, requestId),
-        ),
-      )
-      .limit(1);
-
+    const existing = prior ?? await findExisting();
     if (existing) {
       if (existing.requestHash && existing.requestHash !== requestHash) {
         throw new CloudError(
@@ -1401,6 +1368,7 @@ function createCloudMediaJobsPort(deps: {
       modelId,
       matchedCatalogModel,
     });
+    // Pre-billing library capacity gate (OPEND-8106). Replays returned above; retry_save/resume never reach here.
     // Only caller-supplied restrictions belong in the request hash. Freeze
     // automatic funding on the new job, after replaying any accepted request.
     let signupGrantModelIds: string[] | undefined;
@@ -1463,6 +1431,10 @@ function createCloudMediaJobsPort(deps: {
 
     const queuedCap = resolveQueuedCapPerWorkspace(undefined, deps.queuedCapPerWorkspace);
     const jobId = randomUUID();
+    const generationReserved = await deps.assets.libraryQuota.reserveGeneration(gatewayCallContextFromAuth(auth), jobId, modality);
+    const releaseGeneration = () => generationReserved
+      ? settleLibraryQuotaReservation(deps.db, auth.workspaceId, `generation:${jobId}`, 'released')
+      : Promise.resolve();
     const inputPayload: Record<string, unknown> = {
       ...(grantOnly ? { requireSignupGrant: true } : {}),
       modality,
@@ -1500,22 +1472,31 @@ function createCloudMediaJobsPort(deps: {
         : {}),
     };
 
-    const admission = await admitWorkspaceMediaGeneration({
-      db: deps.db,
-      workspaceId: auth.workspaceId,
-      jobId,
-      projectId,
-      requestId,
-      requestHash,
-      inputPayload,
-      maxActiveGenerations: queuedCap,
-    });
+    let admission: Awaited<ReturnType<typeof admitWorkspaceMediaGeneration>>;
+    try {
+      admission = await admitWorkspaceMediaGeneration({
+        db: deps.db,
+        workspaceId: auth.workspaceId,
+        jobId,
+        projectId,
+        requestId,
+        requestHash,
+        inputPayload,
+        maxActiveGenerations: queuedCap,
+      });
+    } catch (error) {
+      // fail-open: preserve the admission error if reservation cleanup fails.
+      await releaseGeneration().catch(() => {});
+      throw error;
+    }
 
     if (admission.replayedRow) {
+      await releaseGeneration();
       return { job: serializeJob(admission.replayedRow), replayed: true };
     }
 
     if (!admission.insertedRow) {
+      await releaseGeneration();
       try {
         const safeModelId = sanitizeTelemetryIdentifier(telemetryModelId || modelId, 'unknown', 128);
         const safeProvider = sanitizeTelemetryIdentifier(modelProvider, 'opendesign_gateway', 64);
@@ -1574,6 +1555,7 @@ function createCloudMediaJobsPort(deps: {
         { priority: enqueuePriority },
       );
     } catch (error) {
+      await releaseGeneration();
       await deps.db
         .update(jobs)
         .set(
@@ -1695,7 +1677,7 @@ function createCloudMediaJobsPort(deps: {
       .offset(offset);
 
     return {
-      jobs: rows.map(serializeJob),
+      jobs: rows.map(row => serializeListedJob(row, auth)),
       total: rows.length,
       offset,
       limit,
@@ -1725,6 +1707,7 @@ function createCloudMediaJobsPort(deps: {
     queues: deps.queues,
     eventBus: deps.eventBus,
     cloudTracking: deps.cloudTracking,
+    libraryQuotaHardBlockEnabled: deps.assets.libraryQuota.settings.hardBlockEnabled,
     assertOAuthProjectAccess: async (auth: AuthContext, projectId: string) => {
       await loadProjectOrThrow(deps.db, auth.workspaceId, projectId, { allowTrashed: true, auth });
     },
@@ -3382,6 +3365,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     library,
     presignPutTtlSec: config.S3_PRESIGN_PUT_TTL_SEC,
+    libraryQuota: createLibraryQuotaGuard({ db, gateway, config, logger }),
   });
   cloudLibraryIndexer = assets;
   cloudMotionCatalog = { catalog, runtimeRoot };
@@ -3392,6 +3376,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     presignGetTtlSec: config.S3_PRESIGN_GET_TTL_SEC,
     cloudTracking,
+    libraryQuota: assets.libraryQuota,
   });
   cloudTrailerServices = {
     scopedRecording: config.TRAILER_RECORDING_MODE === 'scoped' ? deps.trailerRuntime?.scoped : undefined,
@@ -3411,6 +3396,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     queues,
     eventBus,
     config,
+    libraryQuota: assets.libraryQuota,
   });
   const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, consoleUrl: config.OPENDESIGN_CONSOLE_URL, queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE, balanceCircuitRedis: deps.balanceCircuitRedis });
 
@@ -5320,6 +5306,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/', createSessionsRouter({ workspace, catalog, exports: exportsService, cloudTracking, workUsableMilestones }));
   app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
+  app.route('/', createLibraryUsageRoutes({ db, guard: assets.libraryQuota, auth: authWithWelcome }));
   app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
   app.route(
     modelPaths.root,
