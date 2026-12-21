@@ -606,7 +606,7 @@
 .editor[data-embedded="true"] .tools { margin-inline-start: auto; overflow: visible; }
 .editor[data-embedded="true"] .tools > [role="group"] [role="dialog"] { position: fixed; top: calc(var(--editor-toolbar-height) + var(--motion-space-4)); inset-inline-end: 12px; }
 .editor[data-embedded="true"] .body { flex-direction: row; min-height: 0; background: var(--paper); }
-.editor[data-embedded="true"] .surface { margin-block-start: var(--motion-space-8); }
+.editor[data-embedded="true"] .surface { margin-block-start: var(--motion-space-4); }
 .editor[data-embedded="true"] .files:not([hidden]) { width: 196px; position: static; }
 .editor[data-embedded="true"] .scrim { display: none; }
 .editor[data-embedded="true"] .panel { width: min(276px, 92vw); height: auto; }
