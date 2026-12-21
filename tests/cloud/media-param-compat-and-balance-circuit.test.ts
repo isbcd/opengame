@@ -421,7 +421,7 @@ describe('OPEND-8056 & OPEND-8135: Image param compat, preflight guidance, cross
     }
   });
 
-  it('2. completes half-specified aspect_ratio/resolution (flat and nested output) with envelope.default priority', () => {
+  it('2. completes half-specified aspect_ratio/resolution (flat and nested output), preserving model.defaults before catalog fallback', () => {
     const flash = makeCatalog().find((m) => m.modelId === 'seedream-5.0-flash')!;
     const flare = makeCatalog().find((m) => m.modelId === 'gpt-image-2.6-flare')!;
 
@@ -430,6 +430,20 @@ describe('OPEND-8056 & OPEND-8135: Image param compat, preflight guidance, cross
     assert.deepEqual(completeImageOutputProfile(flare, { resolution: '1K' }), { aspect_ratio: '16:9', resolution: '1K' });
     assert.deepEqual(completeImageOutputProfile(flare, { output: { aspect_ratio: '16:9' } }), { output: { aspect_ratio: '16:9', resolution: '1K' } });
     assert.deepEqual(completeImageOutputProfile(flash, { output: { resolution: '2K' } }), { output: { aspect_ratio: '1:1', resolution: '2K' } });
+
+    // Preserve saved model.defaults on half-specified input (both directions)
+    const flashSavedRatio: Model = { ...flash, defaults: { aspect_ratio: '16:9' } };
+    assert.deepEqual(completeImageOutputProfile(flashSavedRatio, { resolution: '2K' }), { aspect_ratio: '16:9', resolution: '2K' });
+    const flareSavedRes: Model = { ...flare, defaults: { resolution: '2K' } };
+    assert.deepEqual(completeImageOutputProfile(flareSavedRes, { aspect_ratio: '16:9' }), { aspect_ratio: '16:9', resolution: '2K' });
+    // Unsupported saved-default + requested-side combination safely falls back to a valid catalog profile
+    const flareIncompatibleRatio: Model = { ...flare, defaults: { aspect_ratio: '1:1' } };
+    assert.deepEqual(completeImageOutputProfile(flareIncompatibleRatio, { resolution: '2K' }), { aspect_ratio: '16:9', resolution: '2K' });
+    const flareIncompatibleRes: Model = { ...flare, defaults: { resolution: '2K' } };
+    assert.deepEqual(completeImageOutputProfile(flareIncompatibleRes, { aspect_ratio: '1:1' }), { aspect_ratio: '1:1', resolution: '1K' });
+    // Explicit pixel size must not be overridden by older model.defaults
+    const flashSavedBoth: Model = { ...flash, defaults: { aspect_ratio: '1:1', resolution: '1K' } };
+    assert.deepEqual(normalizeImageParameters(flashSavedBoth, { size: '1920x1080' }), { aspect_ratio: '16:9', resolution: '2K' });
   });
 
   it('3. synchronously rejects out-of-bounds ratio/size and reference caps with HTTP 400 + legal specs + live alternative models', async () => {

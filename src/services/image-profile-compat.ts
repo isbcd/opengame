@@ -119,9 +119,19 @@ function matchSupportedAspectRatio(entries: readonly ImageProfileEntry[], parsed
   return bestRatio;
 }
 
+function readSavedProfileDefaults(model: Model): { aspectRatio?: string; resolution?: string } {
+  const defaults = model.defaults;
+  if (!isRecord(defaults)) return {};
+  const defaultOutput = isRecord(defaults.output) ? defaults.output : undefined;
+  return {
+    aspectRatio: nonEmptyString(defaults.aspect_ratio) ?? nonEmptyString(defaultOutput?.aspect_ratio),
+    resolution: nonEmptyString(defaults.resolution) ?? nonEmptyString(defaultOutput?.resolution),
+  };
+}
+
 function pickCompletedProfilePair(
   envelope: ImageProfileEnvelope,
-  modelDefaultResolution: string | undefined,
+  savedDefaults: { aspectRatio?: string; resolution?: string },
   rawRatio: string | undefined,
   rawResolution: string | undefined,
 ): ImageProfileEntry | undefined {
@@ -130,8 +140,8 @@ function pickCompletedProfilePair(
     const matching = profiles.filter((entry) => entry.aspect_ratio === rawRatio);
     if (matching.length === 0) return undefined;
     const chosen =
+      (savedDefaults.resolution ? matching.find((entry) => entry.resolution === savedDefaults.resolution) : undefined) ??
       (defaultProfile ? matching.find((entry) => entry.resolution === defaultProfile.resolution) : undefined) ??
-      (modelDefaultResolution ? matching.find((entry) => entry.resolution === modelDefaultResolution) : undefined) ??
       matching[0];
     return chosen;
   }
@@ -139,6 +149,7 @@ function pickCompletedProfilePair(
     const matching = profiles.filter((entry) => entry.resolution === rawResolution);
     if (matching.length === 0) return undefined;
     const chosen =
+      (savedDefaults.aspectRatio ? matching.find((entry) => entry.aspect_ratio === savedDefaults.aspectRatio) : undefined) ??
       (defaultProfile ? matching.find((entry) => entry.aspect_ratio === defaultProfile.aspect_ratio) : undefined) ??
       matching.find((entry) => entry.aspect_ratio === '1:1') ??
       matching[0];
@@ -195,7 +206,7 @@ export function completeImageOutputProfile(
   if (model.modality !== 'image') return parameters;
   const envelope = readImageProfileEnvelope(model, hasInputs);
   if (!envelope) return parameters;
-  const modelDefaultRes = nonEmptyString(model.defaults?.resolution);
+  const savedDefaults = readSavedProfileDefaults(model);
 
   if (isRecord(parameters.output)) {
     if (parameters.aspect_ratio !== undefined || parameters.resolution !== undefined || parameters.size !== undefined) {
@@ -204,7 +215,7 @@ export function completeImageOutputProfile(
     const outRatio = nonEmptyString(parameters.output.aspect_ratio);
     const outRes = nonEmptyString(parameters.output.resolution);
     if (Boolean(outRatio) === Boolean(outRes)) return parameters;
-    const completed = pickCompletedProfilePair(envelope, modelDefaultRes, outRatio, outRes);
+    const completed = pickCompletedProfilePair(envelope, savedDefaults, outRatio, outRes);
     if (!completed) return parameters;
     return {
       ...parameters,
@@ -220,7 +231,7 @@ export function completeImageOutputProfile(
   const inRatio = nonEmptyString(parameters.aspect_ratio);
   const inRes = nonEmptyString(parameters.resolution);
   if (Boolean(inRatio) === Boolean(inRes)) return parameters;
-  const completed = pickCompletedProfilePair(envelope, modelDefaultRes, inRatio, inRes);
+  const completed = pickCompletedProfilePair(envelope, savedDefaults, inRatio, inRes);
   if (!completed) return parameters;
   return {
     ...parameters,
