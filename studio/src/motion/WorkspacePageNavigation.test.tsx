@@ -364,7 +364,6 @@ it('uses browser history across settings, reloads and new navigation branches', 
   await traverse(1); expect(page().settings).toBe('mcp');
   await click('Account menu');
   const helpLink = document.querySelector<HTMLAnchorElement>('.om-account-menu a[href="https://open-design.ai/help/"]');
-  expect(helpLink).not.toBeNull();
   expect(helpLink?.target).toBe('_blank');
 });
 
@@ -1683,8 +1682,7 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
   expect(topNav.querySelector('[data-studio="game"]')?.getAttribute('data-badge')).toBe('HOT');
   expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
-  const externalDestinations = [...topNav.querySelectorAll('a[data-external-product]')].map(node => node.getAttribute('aria-label'));
-  expect(externalDestinations).toEqual([]);
+  expect(topNav.querySelector('a[data-external-product]')).toBeNull();
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
 
   // Entering a studio replaces the browse top bar with the workspace sidebar.
@@ -1819,8 +1817,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
   expect(topDestinations).toEqual(['探索', '游戏工作室', '营销工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
-  const externalDestinations = [...topNav.querySelectorAll('a[data-external-product]')].map(node => [node.getAttribute('aria-label'), node.getAttribute('href')]);
-  expect(externalDestinations).toEqual([]);
+  expect(topNav.querySelector('a[data-external-product]')).toBeNull();
   await click('游戏工作室');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
@@ -2625,9 +2622,7 @@ it.each([
   history.replaceState(null, '', url);
   await mount();
 
-  const headerPricing = container.querySelector<HTMLAnchorElement>('[data-testid="stage-topbar-monetization"] a[data-layout="header"], .om-app-collapsed-bar a[data-layout="header"]');
-  expect(headerPricing).not.toBeNull();
-
+  expect(container.querySelectorAll('[data-testid="stage-topbar-monetization"] a[data-layout="header"], .om-app-collapsed-bar a[data-layout="header"]')).toHaveLength(1);
   if (drawer) {
     expect(document.querySelector(pricingEntry)).toBeNull();
     await click('Open sidebar');
@@ -3408,8 +3403,7 @@ it('omits Nano Banana 3 and HappyWan external links from Explore top bar', async
   await mount();
   await click('Explore');
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
-  expect(topNav.querySelector<HTMLAnchorElement>('a[data-external-product="nano3"]')).toBeNull();
-  expect(topNav.querySelector<HTMLAnchorElement>('a[data-external-product="happywan"]')).toBeNull();
+  expect(topNav.querySelector('a[data-external-product]')).toBeNull();
 });
 
 it.each([
