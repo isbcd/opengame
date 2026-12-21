@@ -545,8 +545,9 @@ async function readHostedAccountSummaryWithRaw(
   knownGuest = false,
   stamp?: CloudSummaryEpochStamp,
   pending = pendingGameLogout(),
-): Promise<{ account: CloudAccountSummary; raw: CloudSummaryApiResponse | null; isBilling: boolean; silentSignedIn: boolean }> {
+): Promise<{ account: CloudAccountSummary; raw: CloudSummaryApiResponse | null; isBilling: boolean; silentSignedIn: boolean; confirmedGuest?: boolean }> {
   let signedOut = DEFAULT_CLOUD_GUEST_ACCOUNT;
+  let confirmedGuest = false;
   if (!knownGuest) {
     try {
       const fromBilling = billing || (coalesce && Boolean(pendingCloudBillingSummary || readFreshCloudSummary(true)));
@@ -561,13 +562,17 @@ async function readHostedAccountSummaryWithRaw(
       recentCloudAccountSummary = null;
       recentCloudBillingSummary = null;
       signedOut = account;
+      confirmedGuest = raw.authenticated === false || (raw.authenticated == null && raw.state === 'signed-out');
     } catch (error) {
       if (!(error instanceof Error && 'status' in error && error.status === 401)) throw error;
+      confirmedGuest = true;
       if (pending) finishLaneLogout(pending.raw);
       recentCloudAccountSummary = null;
       recentCloudBillingSummary = null;
     }
   }
+  // Do not start a new login while verifying a console logout.
+  if (pendingMergedSessionSignOut) return { account: signedOut, raw: null, isBilling: false, silentSignedIn: false, confirmedGuest };
   const silentAttempt = startOdSilentSignInIfEligible();
   if (silentAttempt && await silentAttempt) {
     if (!invalidatedSilentSignInPromises.has(silentAttempt)) {
@@ -606,6 +611,13 @@ export function fetchAccountSummary(options?: { billing?: boolean; coalesce?: bo
 
 export function getHostedAccountState(): CloudAccountSummary['state'] | null {
   return hostedAccountSummary?.state ?? (isKnownCloudGuest() ? 'signed-out' : null);
+}
+
+function confirmHostedLogout() {
+  suppressOneTapAfterConfirmedLogout();
+  markAuthenticatedSession(false);
+  markHostedAccountSignedOut();
+  resetMotionTrackingIdentity();
 }
 
 export function markHostedAccountSignedOut(): void {
@@ -648,22 +660,16 @@ subscribeMergedSessionChanges((state, source) => {
 
 subscribeRemoteAccountChange(change => {
   if (change === 'signed-out') {
-    suppressOneTapAfterConfirmedLogout();
-    markAuthenticatedSession(false);
-    markHostedAccountSignedOut();
-    resetMotionTrackingIdentity();
-    // The originating tab has already purged origin-wide storage. Leave any
-    // open private route in this tab as well after the synchronous invalidation.
+    confirmHostedLogout();
+    // Leave private routes after the originating tab purges storage.
     if (!isDesktopApp()) queueMicrotask(() => {
       if (getPrivateSwrIdentity() === null) redirectAfterLogout();
     });
   } else if (change === 'scope-cleared') {
-    // A 401 or an identity transition can clear the scope before a verified account
-    // summary arrives. Hide the previous account immediately without opting out of sign-in.
+    // A scope transition alone cannot confirm logout.
     markHostedAccountSignedOut();
   } else {
-    // Reject summary reads that started in the previous tab-local account generation,
-    // including reads pending when the storage event arrives before the React hooks.
+    // Reject summary reads from the previous generation.
     rereadHostedAccount();
   }
 });
@@ -687,10 +693,7 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
   }
   await deferLogoutNavigation(async () => {
     finishLaneLogout(pending);
-    suppressOneTapAfterConfirmedLogout();
-    markAuthenticatedSession(false);
-    markHostedAccountSignedOut();
-    resetMotionTrackingIdentity();
+    confirmHostedLogout();
     if (!options?.skipProviderRefresh) notifyProvidersChanged();
     dispatchCloudSignOutAccountChanged();
     await signOutMergedSiteAmrSessionBeforeNavigation(owner).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
@@ -703,20 +706,14 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
 
 /** Refresh account state after popup sign-in, preserving caches on transient failure. */
 export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummary | null> {
-  const change = ++hostedAccountChange;
-  const pending = pendingGameLogout();
+  const change = ++hostedAccountChange, pending = pendingGameLogout();
   invalidateCloudBillingSummary();
   try {
     const raw = await gatewayRequest<CloudSummaryApiResponse>(
-      'account/summary?refresh=true',
-      'GET',
-      undefined,
-      { suppressAuthRecovery: true },
+      'account/summary?refresh=true', 'GET', undefined, { suppressAuthRecovery: true },
     );
     const value = normalizeAccountSummary(raw);
-    if (change !== hostedAccountChange || value.state !== 'signed-in') {
-      return null;
-    }
+    if (change !== hostedAccountChange || value.state !== 'signed-in') return null;
     clearPrivateSwrCache();
     invalidateCloudAccountSummary();
     invalidateCloudBillingSummary();
@@ -737,11 +734,7 @@ export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummar
   }
 }
 
-/**
- * Probe the guest-safe `/auth/session` endpoint before hitting `/motion-api/account/summary`
- * so canceling an OIDC popup never emits a 401 in browser DevTools.
- * Falls back to `syncHostedAccountAfterSignIn()` only when `/auth/session` is unavailable.
- */
+/** Probe the guest-safe session endpoint first so canceling a popup avoids an unnecessary 401. */
 export async function probeHostedAccountAfterSignIn(): Promise<CloudAccountSummary | null> {
   const change = hostedAccountChange;
   const pending = pendingGameLogout();
@@ -811,6 +804,11 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       let silentSignedIn = false;
       if (cloud) {
         const result = await readHostedAccountSummaryWithRaw(billing, coalesce, knownGuest, stamp, pending);
+        if (result.confirmedGuest && pendingMergedSessionSignOut?.generation === mergedSignOutGeneration && !superseded()) {
+          confirmHostedLogout();
+          setError(false);
+          return result.account;
+        }
         value = result.account;
         rawForCache = result.raw;
         cacheAsBilling = result.isBilling;

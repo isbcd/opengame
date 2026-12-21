@@ -15,8 +15,9 @@ const hooks = vi.hoisted(() => {
   meta.dataset.amrSignoutEnabled = '1';
   meta.dataset.amrSignoutOrigin = 'https://vela-api.example.test';
   document.head.appendChild(meta);
-  return { request: vi.fn(), listeners: vi.spyOn(window, 'addEventListener') };
+  return { request: vi.fn(), resetTracking: vi.fn(), listeners: vi.spyOn(window, 'addEventListener') };
 });
+vi.mock('./trackingIdentity', async original => ({ ...await original<typeof import('./trackingIdentity')>(), resetMotionTrackingIdentity: hooks.resetTracking }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
 vi.mock('./entitlementModalBus', async importOriginal => ({
@@ -24,9 +25,12 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
   isCloudWebMode: () => true,
 }));
 
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+import { OD_SILENT_SIGNIN_OPT_OUT_KEY } from './odSilentSignIn';
+import { ONETAP_SUPPRESSED_ONCE_KEY } from './googleOneTap';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { useAccountSummary } from './AccountSettings';
-import { readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
+import { hadAuthenticatedSession, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
 import { OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from './odSessionChannel';
 
@@ -216,3 +220,49 @@ it.each(['signed_out', 'focus'])('clears the mounted account name and balance af
     act(() => root.unmount());
   }
 });
+
+it.each(['guest', '401', 'still signed in', 'network failure', 'ambiguous', 'conflicting'])(
+  'applies console logout effects only after a confirmed Studio response (%s)', async result => {
+    setCachedCloudDisklessMode(true);
+    setPrivateSwrIdentity(null);
+    const local = safeLocalStorage()!;
+    const session = safeSessionStorage()!;
+    local.removeItem(OD_SILENT_SIGNIN_OPT_OUT_KEY);
+    session.removeItem(ONETAP_SUPPRESSED_ONCE_KEY);
+    hooks.request.mockReset().mockResolvedValue(signedIn);
+    const Consumer = () => { useAccountSummary(); return null; };
+    const root = createRoot(document.createElement('div'));
+    const consoleTab = new BroadcastChannel('od-auth-session');
+    try {
+      await act(async () => { root.render(createElement(Consumer)); await settle(); });
+      expect(hadAuthenticatedSession()).toBe(true);
+      const response = deferred<unknown>();
+      hooks.request.mockImplementation(() => response.promise);
+      hooks.resetTracking.mockClear();
+      await act(async () => {
+        consoleTab.postMessage({ type: 'signed_out', confirmedAtMs: Date.now() });
+        await settle();
+      });
+      expect(hadAuthenticatedSession()).toBe(true);
+      expect(local.getItem(OD_SILENT_SIGNIN_OPT_OUT_KEY)).toBeNull();
+      expect(hooks.resetTracking).not.toHaveBeenCalled();
+      await act(async () => {
+        if (result === '401') response.resolve(Promise.reject(Object.assign(new Error('Unauthorized'), { status: 401 })));
+        else if (result === 'network failure') response.resolve(Promise.reject(new Error('Network failure')));
+        else if (result === 'conflicting') response.resolve({ authenticated: true, state: 'signed-out' });
+        else response.resolve(result === 'guest' ? { authenticated: false } : result === 'ambiguous' ? {} : signedIn);
+        await settle();
+      });
+      const confirmed = result === 'guest' || result === '401';
+      expect(local.getItem(OD_SILENT_SIGNIN_OPT_OUT_KEY)).toBe(confirmed ? '1' : null);
+      expect(session.getItem(ONETAP_SUPPRESSED_ONCE_KEY)).toBe(confirmed ? '1' : null);
+      expect(hadAuthenticatedSession()).toBe(!confirmed);
+      expect(hooks.resetTracking).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+    } finally {
+      consoleTab.close();
+      act(() => root.unmount());
+      local.removeItem(OD_SILENT_SIGNIN_OPT_OUT_KEY);
+      session.removeItem(ONETAP_SUPPRESSED_ONCE_KEY);
+    }
+  },
+);
