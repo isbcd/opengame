@@ -300,3 +300,21 @@ it('serves merged studio homes and redirects both legacy spellings without chang
     assert.equal((await app.request('/studio/mcp', { headers, method })).status, 401);
   }
 });
+
+it('serves already stripped split-prefix documents only for the merged host', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = createMergedSiteTestApp(root, { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
+  const headers = { 'x-od-public-origin': MERGED_ORIGIN };
+  for (const id of ['shorts', 'marketing', 'ads', 'explainer', '3d', 'mcp']) {
+    const path = '/' + id + '/';
+    const page = await app.request(path, { headers });
+    assert.equal(page.status, 200, path);
+    assert.match(await page.text(), /od-public-base/);
+    assert.equal((await app.request(path, { method: 'HEAD', headers })).status, 200);
+    assert.equal((await app.request(path)).status, 404);
+  }
+  for (const method of ['GET', 'POST', 'DELETE']) {
+    assert.equal((await app.request('/mcp', { method, headers })).status, 401);
+  }
+});

@@ -175,34 +175,40 @@ export function mergedSiteBridgeRequest<T extends { url?: string }>(config: Merg
 /** Registers the translation ahead of every other middleware so it sees each final response; nothing when unset. */
 export function installMergedSite<E extends Env>(app: Hono<E>, config: MergedSiteConfig): void {
   if (!config.APP_MERGED_SITE_ORIGIN) return;
-  if (config.APP_MERGED_SITE_PASSTHROUGH) {
-    // Translate before Hono matches routes so both c.req.path and raw URL consumers see the internal path.
-    const dispatch = app.fetch;
-    app.fetch = (request, ...args) => {
-      const base = resolveMergedSiteBase(config, request);
-      if (!base) {
-        if (isPassthroughGateway(config, request)) return new Response(null, { status: 403 });
-        return dispatch(request, ...args);
+  // Translate before Hono matches routes so both c.req.path and raw URL consumers see the internal path.
+  const dispatch = app.fetch;
+  app.fetch = (request, ...args) => {
+    const base = resolveMergedSiteBase(config, request);
+    if (!base) {
+      if (config.APP_MERGED_SITE_PASSTHROUGH && isPassthroughGateway(config, request)) return new Response(null, { status: 403 });
+      return dispatch(request, ...args);
+    }
+    const url = new URL(request.url);
+    const prefix = base.pagePrefix;
+    const documentRequest = request.method === 'GET' || request.method === 'HEAD';
+    // Split-prefix gateways already removed the page prefix. Only translate Studio documents.
+    if (!config.APP_MERGED_SITE_PASSTHROUGH) {
+      if (!documentRequest) return dispatch(request, ...args);
+      const internal = internalStudioPath(url.pathname);
+      if (internal === url.pathname) return dispatch(request, ...args);
+      url.pathname = internal;
+      return dispatch(new Request(url, { method: request.method, headers: request.headers, signal: request.signal }), ...args);
+    }
+    const relative = url.pathname.startsWith(prefix + '/') ? url.pathname.slice(prefix.length) : url.pathname;
+    if (documentRequest && relative.startsWith('/studios/')) {
+      const canonical = mergedStudioPath(relative);
+      if (canonical !== relative) {
+        return new Response(null, { status: 301, headers: { Location: prefix + canonical + url.search } });
       }
-      const url = new URL(request.url);
-      const prefix = base.pagePrefix;
-      const documentRequest = request.method === 'GET' || request.method === 'HEAD';
-      const relative = url.pathname.startsWith(prefix + '/') ? url.pathname.slice(prefix.length) : url.pathname;
-      if (documentRequest && relative.startsWith('/studios/')) {
-        const canonical = mergedStudioPath(relative);
-        if (canonical !== relative) {
-          return new Response(null, { status: 301, headers: { Location: prefix + canonical + url.search } });
-        }
-      }
-      if (url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) return new Response(null, { status: 404 });
-      const path = url.pathname.slice(prefix.length) || '/';
-      if (path.startsWith('//')) return new Response(null, { status: 400 });
-      url.pathname = documentRequest ? internalStudioPath(path) : path;
-      // The Node adapter exposes a lazy Request, not a RequestInit dictionary.
-      const { method, headers, body, signal } = request;
-      const init = { method, headers, body, signal, duplex: 'half' as const };
-      return dispatch(new Request(url, init), ...args);
-    };
-  }
+    }
+    if (url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) return new Response(null, { status: 404 });
+    const path = url.pathname.slice(prefix.length) || '/';
+    if (path.startsWith('//')) return new Response(null, { status: 400 });
+    url.pathname = documentRequest ? internalStudioPath(path) : path;
+    // The Node adapter exposes a lazy Request, not a RequestInit dictionary.
+    const { method, headers, body, signal } = request;
+    const init = { method, headers, body, signal, duplex: 'half' as const };
+    return dispatch(new Request(url, init), ...args);
+  };
   app.use('*', mergedSiteMiddleware(config));
 }
