@@ -138,6 +138,43 @@ it.each(['logout', 'switch', 'list failure', 'same owner', 'summary failure', 'a
   },
 );
 
+it.each([true, false])('keeps an account read across navigation from recheckOnReturn=%s', async enabled => {
+  const observe = vi.fn<(refresh: ReturnType<typeof useAccountSummary>['refresh']) => void>();
+  function Consumer({ active }: { active: boolean }) {
+    observe(useAccountSummary({ eager: false, recheckOnReturn: active }).refresh);
+    return null;
+  }
+  await act(async () => root.render(<Consumer active={enabled} />));
+  const [refresh] = observe.mock.lastCall!;
+  await act(async () => { await refresh(); });
+  const pending = Promise.withResolvers<unknown>();
+  request.mockReturnValueOnce(pending.promise);
+  const read = refresh();
+  await act(async () => root.render(<Consumer active={!enabled} />));
+  await act(async () => { pending.resolve(account('second')); await read; });
+  expect(getPrivateSwrIdentity()).toBe('second:default');
+  expect(observe.mock.lastCall![0]).toBe(refresh);
+});
+
+it('bounds rapid focus returns and still verifies a switch inside the summary cache window', async () => {
+  await mountList();
+  vi.useFakeTimers();
+  try {
+    const before = request.mock.calls.length;
+    await act(async () => { returnToTab('visibilitychange'); });
+    expect(request).toHaveBeenCalledTimes(before + 1);
+    request.mockResolvedValue(account('second'));
+    nextList = async () => cards('Second card');
+    for (let i = 0; i < 5; i++) await act(async () => { returnToTab(); });
+    expect(request).toHaveBeenCalledTimes(before + 1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(request).toHaveBeenCalledTimes(before + 2);
+    expect(host.textContent).toContain('Second card');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each(['menu', 'rename'])('closes the previous %s before the new list resolves', async mode => {
   const summary = Promise.withResolvers<unknown>();
   request.mockReturnValueOnce(summary.promise);
