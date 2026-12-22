@@ -1,3 +1,4 @@
+import { accountPaths } from '../../gateway/account-paths.ts';
 import { apiRelativePath } from '../../shared/api-paths.ts';
 import type { Context, MiddlewareHandler } from 'hono';
 import { cloudMcpPostAuthorizationInstructions } from '../../shared/integration.ts';
@@ -50,6 +51,10 @@ export type AuthEnv = {
   };
 };
 
+function workspaceOverride(request: Request) {
+  return request.headers.get('x-openmotion-workspace-id');
+}
+
 // Membership can disappear between authentication and the live directory read.
 // Never combine another workspace with the original workspace's role or billing.
 export async function listAccountWorkspaces(
@@ -60,7 +65,7 @@ export async function listAccountWorkspaces(
   if (deps.config.AUTH_MODE !== 'oidc' || !deps.amrIdentity) return deps.store.listUserWorkspaces(auth.userId);
   const workspaces = await deps.amrIdentity.syncAndListLiveWorkspaces(deps.store, auth, { bypassCache: true });
   if (workspaces.some(ws => ws.id === auth.workspaceId)) return workspaces;
-  if (auth.authMethod === 'session_cookie' && auth.workspaceType === 'team' && !c.req.header('x-openmotion-workspace-id')) {
+  if (auth.authMethod === 'session_cookie' && auth.workspaceType === 'team' && !workspaceOverride(c.req.raw)) {
     c.header('X-Workspace-Revoked', '1');
   }
   throw new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable.', { status: 403 });
@@ -324,7 +329,7 @@ export async function resolveOptionalTrackingAuth(
   request: Request,
 ): Promise<AuthContext | null> {
   try {
-    const requestedWorkspaceId = request.headers.get('x-openmotion-workspace-id') ?? null;
+    const requestedWorkspaceId = workspaceOverride(request);
 
     const authHeader = request.headers.get('authorization');
     if (authHeader !== undefined && authHeader !== null) {
@@ -361,7 +366,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
   const provisionDev = createDevTenantProvisioner(deps.store, deps.config);
 
   return async (c, next) => {
-    const requestedWorkspaceId = c.req.header('x-openmotion-workspace-id') ?? null;
+    const requestedWorkspaceId = workspaceOverride(c.req.raw);
 
     // Branch A: Explicit Authorization header (always validated strictly; never falls back on invalid token).
     const authHeader = c.req.header('authorization');
@@ -408,9 +413,13 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
       try {
         const amr = deps.config.AUTH_MODE === 'oidc' ? deps.amrIdentity : undefined;
         const bootstrap = !requestedWorkspaceId && c.req.method === 'GET' &&
-          (c.req.path === '/auth/me' || apiRelativePath(c.req.path) === '/account/summary');
-        const revoked = () => {
-          if (!requestedWorkspaceId) c.header('X-Workspace-Revoked', '1');
+          (c.req.path === '/auth/me' || c.req.path === accountPaths.globalSummary || apiRelativePath(c.req.path) === '/account/summary');
+        const revoked = (error?: CloudError) => {
+          if (!requestedWorkspaceId) {
+            c.header('X-Workspace-Revoked', '1');
+            // Keep the original AMR not-found response on writes. Never retry in Personal.
+            if (isMutatingMethod(c.req.method) && error?.code === 'PROJECT_NOT_FOUND') return error;
+          }
           return new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable.', { status: 403 });
         };
         let missingTeam: string | undefined;
@@ -454,7 +463,10 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
             onRevoked: revoked,
           });
           auth = selection.auth;
-          if (selection.recoveredFromTeam) c.set('recoveredFromTeam', true);
+          if (selection.recoveredFromTeam) {
+            c.set('recoveredFromTeam', true);
+            c.header('X-OpenMotion-Workspace-Recovered', '1');
+          }
         } else {
           auth = await finalizeAuthContext(deps, resolved.auth, 'web');
         }
@@ -547,7 +559,7 @@ export function createMcpBearerAuthMiddleware(deps: AuthMiddlewareDeps): Middlew
           deps,
           oauthCfg,
           bearer,
-          c.req.header('x-openmotion-workspace-id') ?? null,
+          workspaceOverride(c.req.raw),
           provisionDev,
           true,
         );

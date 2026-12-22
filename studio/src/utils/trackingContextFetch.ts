@@ -61,7 +61,7 @@ export function installTrackingContextFetch(host: Window = window): () => void {
   const wrapped: typeof fetch = async (input, init) => {
     const response = await original.call(host, input, trackingContextRequestInit(input, init));
     // Keep the original denial intact. Never replay a request in the fallback workspace.
-    if (response.status === 403 && response.headers.get('X-Workspace-Revoked') === '1' && response.url && !response.redirected) {
+    if ((response.status === 403 || response.status === 404) && response.headers.get('X-Workspace-Revoked') === '1' && response.url && !response.redirected) {
       const url = new URL(response.url);
       const path = apiRelativePath(url.pathname);
       if (url.origin === host.location.origin && path) {

@@ -48,6 +48,7 @@ export function TvStudioPage({
   const onOpenSuperAgentRef = useRef(onOpenSuperAgent);
   onOpenSuperAgentRef.current = onOpenSuperAgent;
   const lastReportedPathRef = useRef<string>(normalizeTvSubPath(subPath));
+  const previousWorkspaceIdRef = useRef<string | undefined>(activeWorkspaceId);
 
   // Lock initial src so internal iframe navigation never reloads the OpenTV React tree.
   const initialSrc = useMemo(() => {
@@ -67,6 +68,23 @@ export function TvStudioPage({
     () => bindTvHostSync(() => frameRef.current, locale, activeWorkspaceId),
     [locale, activeWorkspaceId],
   );
+
+  // Exit any open project/canvas from the old workspace when the host switches workspaces.
+  useEffect(() => {
+    const previous = previousWorkspaceIdRef.current;
+    previousWorkspaceIdRef.current = activeWorkspaceId;
+    if (!previous || !activeWorkspaceId || previous === activeWorkspaceId) return;
+    if (lastReportedPathRef.current !== '/') {
+      lastReportedPathRef.current = '/';
+      onSubPathChangeRef.current?.(null);
+      if (typeof window !== 'undefined') {
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'opentv:navigate', path: '/' },
+          window.location.origin,
+        );
+      }
+    }
+  }, [activeWorkspaceId]);
 
   // Push host route changes (sidebar click, browser Back/Forward) into the embedded OpenTV router.
   // When deactivated while showing a canvas route (e.g. handed off to the SuperAgent companion),

@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import type { Amr } from '../../auth/amr.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { readCanvas } from '../../db/index.ts';
+import { checkTvProjectAccess } from './common.ts';
 
 type VideoOrderRow = {
   workspaceId: string;
@@ -36,6 +37,13 @@ export async function recoverCloudVideoOrder(
 ): Promise<Response> {
   const actor = c.get('actor');
   if (!actor.writable) return c.body(null, 403);
+  const access = await checkTvProjectAccess(db, actor, projectId);
+  if (access === 'hidden') {
+    return c.json({ error: 'Video order unavailable / 视频订单不可用' }, 404);
+  }
+  if (access !== 'writable') {
+    return c.json({ error: 'forbidden' }, 403);
+  }
 
   const { rows } = await db.query<VideoOrderRow>(
     `SELECT o.workspace_id AS "workspaceId",

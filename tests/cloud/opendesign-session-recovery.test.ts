@@ -1,3 +1,4 @@
+import { accountPaths } from '../../gateway/account-paths.ts';
 import { apiUrl } from '../../shared/api-paths.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -221,25 +222,23 @@ function browserApp(store: InMemoryAuthStore, cache: AuthKeyValueCache, amrIdent
   const config = oidcConfig();
   const app = new Hono();
   app.route('/', createAuthRoutes({ config, store, cache, amrIdentity }));
-  app.use(
-    apiUrl('account/*'),
-    createAuthMiddleware({ config, store, cache, amrIdentity }),
-  );
-  app.route(
-    apiUrl('account'),
-    createAccountRoutes({
-      config,
-      authStore: store,
-      amrIdentity,
-      cache,
-      gateway: {
-        providerId: 'mock',
-        mode: 'mock',
-        listMediaModels: async () => [],
-        getBillingSummary: async () => ({ plan: 'free', mediaEntitlement: 'free', unavailable: false }),
-      } as never,
-    }),
-  );
+  const accountAuth = createAuthMiddleware({ config, store, cache, amrIdentity });
+  const accountRoutes = createAccountRoutes({
+    config,
+    authStore: store,
+    amrIdentity,
+    cache,
+    gateway: {
+      providerId: 'mock',
+      mode: 'mock',
+      listMediaModels: async () => [],
+      getBillingSummary: async () => ({ plan: 'free', mediaEntitlement: 'free', unavailable: false }),
+    } as never,
+  });
+  for (const prefix of [apiUrl('account'), accountPaths.globalRoot]) {
+    app.use(prefix + '/*', accountAuth);
+    app.route(prefix, accountRoutes);
+  }
   return app;
 }
 
@@ -248,6 +247,8 @@ for (const [bootstrap, membership] of [
   ['/auth/me', 'pruned'],
   [apiUrl('account/summary'), 'stale'],
   [apiUrl('account/summary'), 'pruned'],
+  [accountPaths.globalSummary, 'stale'],
+  [accountPaths.globalSummary, 'pruned'],
 ] as const) {
   test(`OPEND-8359: ${bootstrap} recovers the original cookie after team removal with ${membership} local membership`, async () => {
     const store = new InMemoryAuthStore();
@@ -272,6 +273,16 @@ for (const [bootstrap, membership] of [
       await cache.del(amrIdentityCacheKey(state.authUserId, 'ws_team_1'));
     }
     assert.equal(await hasActiveBrowserSessionToken(store, seeded.rawToken, { authMode: 'oidc', cache }), true);
+    if (membership === 'stale') {
+      const write = await app.request(resource, {
+        method: 'POST',
+        headers: { ...headers, Origin: oidcConfig().APP_PUBLIC_ORIGIN },
+      });
+      assert.equal(write.status, 404);
+      assert.equal(write.headers.get('X-Workspace-Revoked'), '1');
+      assert.equal((await write.json() as { code: string }).code, 'PROJECT_NOT_FOUND');
+      assert.equal((await store.findActiveSessionByTokenHash(seeded.tokenHash))?.workspaceId, teamId);
+    }
     const protectedResponse = await app.request(resource, { headers });
     assert.equal(protectedResponse.headers.get('X-Workspace-Revoked'), '1');
     for (const denied of [
@@ -285,6 +296,7 @@ for (const [bootstrap, membership] of [
 
     const recovered = await app.request(bootstrap, { headers });
     assert.equal(recovered.status, 200);
+    assert.equal(recovered.headers.get('X-OpenMotion-Workspace-Recovered'), '1');
     const body = await recovered.json() as {
       authenticated: boolean;
       user: { id: string };

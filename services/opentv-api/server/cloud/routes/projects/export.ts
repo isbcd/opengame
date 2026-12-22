@@ -5,6 +5,7 @@ import type { Pool } from 'pg';
 import type { CloudEnv } from '../../auth/session.ts';
 import { blobKey, type Storage } from '../../storage/index.ts';
 import { normalizeGeneratedAssetId, stores } from '../assets/media.ts';
+import { tvProjectReadableSql } from './common.ts';
 
 const MAX_EXPORT_BYTES = 128 * 1024 * 1024;
 const MAX_SINGLE_ASSET_BYTES = 64 * 1024 * 1024;
@@ -178,12 +179,14 @@ export async function exportCloudProjectBundle(
   storageOverride?: Storage,
   env?: NodeJS.ProcessEnv,
 ): Promise<Response> {
-  const workspaceId = c.get('actor').workspaceId;
+  const actor = c.get('actor');
+  const workspaceId = actor.workspaceId;
   const projectRes = await db.query<{ id: string; title: string; createdAt: string }>(
     `SELECT project_id AS id, title, created_at AS "createdAt"
      FROM tv_projects
-     WHERE workspace_id = $1 AND project_id = $2`,
-    [workspaceId, projectId],
+     WHERE workspace_id = $1 AND project_id = $2
+       AND ${tvProjectReadableSql('', '$3', '$4')}`,
+    [workspaceId, projectId, actor.workspaceType ?? 'personal', actor.memberId],
   );
   if (!projectRes.rows.length) return c.notFound();
   const project = projectRes.rows[0];

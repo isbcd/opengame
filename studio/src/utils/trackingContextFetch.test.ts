@@ -159,7 +159,7 @@ it('signals only trusted workspace revocations and never replays a denied operat
   const unsubscribe = onWorkspaceRevoked(notify);
   const uninstall = installTrackingContextFetch(host);
   try {
-    for (const [path, marker, redirected, expected] of [
+    for (const [path, marker, redirected, expected, status = 403] of [
       [apiUrl('phase1/call'), '1', false, 1],
       ['/cloud-api/super-agent/chats', '1', false, 2],
       [apiUrl('account/workspaces/switch'), '1', false, 3],
@@ -168,14 +168,16 @@ it('signals only trusted workspace revocations and never replays a denied operat
       ['https://other.example/cloud-api/projects', '1', false, 3],
       ['/unrelated', '1', false, 3],
       [apiUrl('account/summary?refresh=true'), '1', false, 4],
+      [apiUrl('projects'), '0', false, 4, 404],
+      [apiUrl('projects'), '1', false, 5, 404],
     ] as const) {
-      const denied = new Response('denied', { status: 403, headers: { 'X-Workspace-Revoked': marker } });
+      const denied = new Response('denied', { status, headers: { 'X-Workspace-Revoked': marker } });
       Object.defineProperties(denied, { url: { value: new URL(path, location.href).href }, redirected: { value: redirected } });
       fetcher.mockResolvedValueOnce(denied);
       expect(await host.fetch(path, { method: 'POST' })).toBe(denied);
       expect(notify).toHaveBeenCalledTimes(expected);
     }
-    expect(fetcher).toHaveBeenCalledTimes(8);
+    expect(fetcher).toHaveBeenCalledTimes(10);
   } finally {
     uninstall();
     unsubscribe();

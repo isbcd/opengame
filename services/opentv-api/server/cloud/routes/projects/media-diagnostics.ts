@@ -22,7 +22,7 @@ import type { CanvasDocument } from '../../../../../../packages/opentv-shared/ty
 import { probeCloudStorageBlob, type CloudMediaProbeResult } from '../../media/header-probe.ts';
 import type { Storage } from '../../storage/index.ts';
 import { normalizeGeneratedAssetId, stores } from '../assets/media.ts';
-import { router } from './common.ts';
+import { checkTvProjectAccess, router } from './common.ts';
 
 const INTERNAL_PROJECT_ID = 'adapt-studio';
 const MAX_HEALTH_ASSETS = 1000;
@@ -125,7 +125,9 @@ export function mediaDiagnostics(db: Pool, options: CloudMediaDiagnosticsOptions
       return c.json({ error: 'Forbidden path' }, 403);
     }
 
-    const workspaceId = c.get('actor').workspaceId;
+    const actor = c.get('actor');
+    if (await checkTvProjectAccess(db, actor, projectId) === 'hidden') return c.notFound();
+    const workspaceId = actor.workspaceId;
     const { rows } = await db.query<{
       asset_id: string;
       blob_sha256: string | null;
@@ -175,7 +177,9 @@ export function mediaDiagnostics(db: Pool, options: CloudMediaDiagnosticsOptions
     const canvasId = c.req.param('canvas');
     if (!projectId || !canvasId || projectId === INTERNAL_PROJECT_ID) return c.notFound();
 
-    const workspaceId = c.get('actor').workspaceId;
+    const actor = c.get('actor');
+    if (await checkTvProjectAccess(db, actor, projectId) === 'hidden') return c.notFound();
+    const workspaceId = actor.workspaceId;
     const { rows: canvasRows } = await db.query<{ graph: Record<string, unknown> | null }>(
       `SELECT graph FROM tv_canvases WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
       [workspaceId, projectId, canvasId],

@@ -15,7 +15,7 @@ export async function resolveDesignSession(
     allowRecovery: boolean;
     missingTeam?: string;
     bypassCache?: boolean;
-    onRevoked?: () => CloudError;
+    onRevoked?: (error: CloudError) => CloudError;
   },
 ): Promise<{ auth: AuthContext; identity: AmrIdentityLookupResponse; recoveredFromTeam?: true }> {
   const { allowRecovery, missingTeam } = options;
@@ -69,7 +69,7 @@ export async function resolveDesignSession(
       if (local.authUserId) {
         await deps.cache?.del(amrIdentityCacheKey(local.authUserId, local.externalWorkspaceId));
       }
-      if (!allowRecovery) throw options.onRevoked?.() ?? error;
+      if (!allowRecovery) throw options.onRevoked?.(error) ?? error;
       personal = (await deps.store.listUserWorkspaces(local.userId)).find(
         row => row.workspaceType === 'personal' && row.externalWorkspaceId,
       )?.externalWorkspaceId;

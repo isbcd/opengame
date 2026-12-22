@@ -96,6 +96,9 @@ test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover reconciles su
   const fakeDb = {
     async query(sql: string, params?: unknown[]) {
       executedSql.push(sql);
+      if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects p')) {
+        return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
+      }
       if (sql.includes('FROM tv_video_orders o')) {
         if (params?.[2] === 'missing') return { rows: [], rowCount: 0 };
         return { rows: [currentOrder], rowCount: 1 };

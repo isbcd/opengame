@@ -106,28 +106,29 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
     return submit(c, await transaction(db, tx => reserve(tx, c.get('actor'), cookie(c), { kind: 'adapt_cast_generate', input })));
   });
 
-  studio.get('/sessions', async c => c.json({ sessions: await sessions(db, ws(c)) }));
+  studio.get('/sessions', async c => c.json({ sessions: await sessions(db, ws(c), undefined, c.get('actor')) }));
   studio.post('/lookup', async c => {
     const input = await body(c, z.union([reference, z.strictObject({ sourceKey: name })]));
     const scope = platformScope(c);
     const key = 'sourceKey' in input ? input.sourceKey : (await source(input, scope))?.key;
     if (key?.startsWith('platform:') && (!scope || !key.startsWith(scope))) return c.json({ match: null }, 404);
     if (!key) return c.json({ code: 'EXTERNAL_SITE_UNSUPPORTED' }, 422);
-    const [match] = await sessions(db, ws(c), key);
+    const [match] = await sessions(db, ws(c), key, c.get('actor'));
     return match ? c.json({ match }) : c.json({ match: null }, 404);
   });
   studio.post('/analyze', async c => {
     const input = await body(c, reference);
     const ref = await source(input, platformScope(c));
     if (!ref) return input.sampleId ? c.notFound() : c.json({ code: 'EXTERNAL_SITE_UNSUPPORTED' }, 422);
-    const workspace = ws(c);
+    const actor = c.get('actor');
+    const workspace = actor.workspaceId;
     const result = await transaction(db, async tx => {
       // 0008 indexes sources by ID only. Serialize simultaneous first submissions per workspace and fingerprint.
       await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))', [workspace, ref.key]);
       if (!input.force) {
-        const [hit] = await sessions(tx, workspace, ref.key);
+        const [hit] = await sessions(tx, workspace, ref.key, actor);
         if (hit && !['failed','cancelled'].includes(hit.status)) {
-          const existing = await session(tx, workspace, hit.analysisId, hit.latestRunId);
+          const existing = await session(tx, workspace, hit.analysisId, hit.latestRunId, false, actor);
           if (existing?.doc.analysisJobId) {
             const jobId = existing.doc.analysisJobId;
             const { rows: [job] } = await tx.query('SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2',
@@ -142,10 +143,10 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
       if (ref.sha && !(await tx.query('SELECT 1 FROM tv_workspace_blobs WHERE workspace_id=$1 AND sha256=$2 FOR KEY SHARE',
         [workspace, ref.sha])).rowCount) return;
       const analysisId = randomUUID();
-      const doc = initial(analysisId, ref);
+      const doc = initial(analysisId, ref, { ownerMemberId: actor.memberId, visibility: 'private' });
       await tx.query(`INSERT INTO tv_adapt_sources(workspace_id,source_id,blob_sha256,source_kind,source_key,source_text)
         VALUES ($1,$2,$3,$4,$5,$6)`, [workspace, analysisId, ref.sha, ref.kind, ref.key, JSON.stringify(doc)]);
-      const ticket = await reserve(tx, c.get('actor'), cookie(c), { kind: 'adapt_analyze', analysisId,
+      const ticket = await reserve(tx, actor, cookie(c), { kind: 'adapt_analyze', analysisId,
         input: { locale: input.locale, startSec: input.startSec, endSec: input.endSec }, ref: { sha: ref.sha, videoUrl: ref.videoUrl } });
       doc.analysisJobId = ticket.jobId;
       ticket.runId = await addRun(tx, workspace, doc);
@@ -158,20 +159,21 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
   });
 
   studio.get('/:analysisId', async c => {
-    const state = await session(db, ws(c), c.req.param('analysisId'), c.req.query('runId'));
+    const state = await session(db, ws(c), c.req.param('analysisId'), c.req.query('runId'), false, c.get('actor'));
     return state ? c.json({ ...state.detail, analysis: { ...state.detail.analysis, directorAvailable } }) : c.notFound();
   });
   studio.get('/:analysisId/runs/:runId/proposals/:jobId', async c => {
     const { analysisId, runId, jobId } = c.req.param();
-    const state = await session(db, ws(c), analysisId, runId);
+    const state = await session(db, ws(c), analysisId, runId, false, c.get('actor'));
     const result = state?.doc.runs[runId]?.proposals?.find(p => p.jobId === jobId);
     c.header('Cache-Control', 'private, no-store');
     return result ? c.json({ analysisId, runId, ...result }) : c.notFound();
   });
   studio.post('/:analysisId/runs/:runId/duplicate', async c => transaction(db, async tx => {
     const { analysisId, runId } = c.req.param();
-    const state = await session(tx, ws(c), analysisId, runId, true);
+    const state = await session(tx, ws(c), analysisId, runId, true, c.get('actor'));
     if (!state) return c.notFound();
+    if (state.access !== 'writable') return c.json({ error: 'forbidden' }, 403);
     if (!state.detail.draft) return c.json({ error: 'draft_required' }, 409);
     const id = await addRun(tx, ws(c), state.doc, state.detail.draft);
     return c.json({ runId: id, draft: state.doc.runs[id].draft }, 201);
@@ -180,8 +182,9 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
     const analysisId = c.req.param('analysisId');
     const input = await body(c, draftSchema);
     return transaction(db, async tx => {
-      const state = await session(tx, ws(c), analysisId, input.runId, true);
+      const state = await session(tx, ws(c), analysisId, input.runId, true, c.get('actor'));
       if (!state) return c.notFound();
+      if (state.access !== 'writable') return c.json({ error: 'forbidden' }, 403);
       const { doc, detail } = state;
       const runId = detail.activeRunId;
       if (!await validDraft(tx, ws(c), doc, runId, input)) return c.notFound();
@@ -197,7 +200,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
   });
   studio.get('/:analysisId/media/:filename', async c => {
     const { analysisId, filename } = c.req.param();
-    const state = await session(db, ws(c), analysisId);
+    const state = await session(db, ws(c), analysisId, undefined, false, c.get('actor'));
     if (!state || !Object.hasOwn(state.doc.media, filename)) return c.notFound();
     return file(c, db, { blob_sha256: state.doc.media[filename] });
   });
@@ -205,8 +208,9 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
     const { blobSha256, name: title } = await body(c, z.strictObject({ blobSha256: digest, name: name.optional() }));
     const id = c.req.param('analysisId');
     return transaction(db, async tx => {
-      const state = await session(tx, ws(c), id, undefined, true);
+      const state = await session(tx, ws(c), id, undefined, true, c.get('actor'));
       if (!state) return c.notFound();
+      if (state.access !== 'writable') return c.json({ error: 'forbidden' }, 403);
       const itemId = 'cast-' + randomUUID();
       const bound = await tx.query(`INSERT INTO tv_materials(workspace_id,material_id,blob_sha256,name)
         SELECT workspace_id,$2,sha256,$4 FROM tv_workspace_blobs WHERE workspace_id=$1 AND sha256=$3`,
@@ -228,8 +232,9 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
         : await body(c, action);
       const { analysisId } = input;
       const ticket = await transaction(db, async tx => {
-        const state = await session(tx, ws(c), analysisId, input.runId, true);
+        const state = await session(tx, ws(c), analysisId, input.runId, true, c.get('actor'));
         if (!state) return;
+        if (state.access !== 'writable') return 'forbidden' as const;
         const { doc, detail } = state;
         let runId = detail.activeRunId;
         if ('draft' in input && input.draft) {
@@ -243,6 +248,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
         return reserve(tx, c.get('actor'), cookie(c), { kind, analysisId, runId, input,
           revision: doc.runs[runId]?.draft?.revision ?? 0 });
       });
+      if (ticket === 'forbidden') return c.json({ error: 'forbidden' }, 403);
       if (ticket === 'conflict') return c.json({ error: 'draft_conflict' }, 409);
       return ticket ? submit(c, ticket) : c.notFound();
     });
@@ -250,8 +256,9 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
   studio.post('/build-workflow', async c => {
     const input = await body(c, action);
     return transaction(db, async tx => {
-      const state = await session(tx, ws(c), input.analysisId, input.runId, true);
+      const state = await session(tx, ws(c), input.analysisId, input.runId, true, c.get('actor'));
       if (!state) return c.notFound();
+      if (state.access !== 'writable') return c.json({ error: 'forbidden' }, 403);
       const { doc, detail } = state;
       const draft = input.draft ?? detail.draft;
       if (!draft?.shots?.length) return c.json({ error: 'draft_required' }, 409);

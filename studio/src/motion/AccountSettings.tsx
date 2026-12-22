@@ -801,11 +801,21 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       if (pendingCloudAccountSummary) workspaceRecoveryReads.add(pendingCloudAccountSummary);
     };
     const unsubscribe = onWorkspaceRevoked(recoverWorkspace);
+    const resync = () => {
+      if (cloud && isCloudSignOutDispatch()) return;
+      if (cloud) {
+        invalidateCloudAccountSummary();
+        invalidateCloudBillingSummary();
+      }
+      void refresh(false, true);
+    };
     window.addEventListener('motion:account-changed', update);
+    window.addEventListener('motion:account-resync', resync);
     return () => {
       request.current++;
       unsubscribe();
       window.removeEventListener('motion:account-changed', update);
+      window.removeEventListener('motion:account-resync', resync);
     };
   }, [enabled, eager, cloud, refresh]);
   useEffect(() => {

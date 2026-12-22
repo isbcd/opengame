@@ -13,8 +13,10 @@ import type { CanvasEdge, CanvasNode } from '../../../../../packages/opentv-shar
 import { digest, type Amr } from '../auth/amr.ts';
 import { InvalidGraph, isRenderableEditorNode, isSpeechNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
 import { advance, type Transport } from '../workers/gen/queue.ts';
+import { checkTvProjectAccess, tvProjectWritableSql } from '../routes/projects/common.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
 import { graphSchema, prepareMediaEstimateSpec, type CloudCatalogModelEntry, type Media } from './media.ts';
+import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
 import { normalizeBatchCount, priceNodesWithDedup } from './quote-pricing.ts';
 
 export { SUBSET_SCOPE_PREFIX };
@@ -296,6 +298,9 @@ async function price(
   project: string,
   input: Batch,
 ) {
+  const access = await checkTvProjectAccess(db, actor, project);
+  if (access === 'hidden') throw new Denied(404, 'PROJECT_NOT_FOUND');
+  if (!actor.writable || access !== 'writable') throw new Denied(403, 'FORBIDDEN');
   const {
     rows: [canvas],
   } = await db.query(
@@ -316,9 +321,25 @@ async function price(
   const nodeScope = isSingleEditorTarget
     ? input.nodeId
     : canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
-  const selected = isSingleEditorTarget
+  const rawSelected = isSingleEditorTarget
     ? nodes.filter((n) => n.id === input.nodeId)
     : selectQuotedNodes(nodes, nodeScope);
+  const needsLegacyResolution =
+    !isSingleEditorTarget &&
+    rawSelected.some(
+      (item) => typeof item.data?.model === 'string' && resolveKnownLegacyTemplateModelSlug(item.data.model) !== undefined,
+    );
+  let liveCatalogForLegacy: CloudCatalogModelEntry[] | undefined;
+  if (needsLegacyResolution && typeof media.catalog === 'function') {
+    liveCatalogForLegacy = await media.catalog(actor).catch(() => undefined);
+  }
+  const selected = needsLegacyResolution
+    ? rawSelected.map((item) => {
+        if (typeof item.data?.model !== 'string') return item;
+        const mapped = resolveKnownLegacyTemplateModelSlug(item.data.model, liveCatalogForLegacy);
+        return mapped ? { ...item, data: { ...item.data, model: `opendesign:${mapped}` } } : item;
+      })
+    : rawSelected;
   const pricing = isSingleEditorTarget
     ? {
         costs: new Map<string, bigint>(selected.map((item) => [item.id, 0n])),
@@ -500,13 +521,17 @@ export function quotes(
       const catalog = needsVoices && media.catalog ? await media.catalog(actor) : [];
       const dispatchRef: { current: { runId: string; steps: Step[] } | null } = { current: null };
       const result = await transaction(db, async (client) => {
-        // No network calls under row locks. Recheck the snapshot after pricing.
+        // No network calls under row locks. Recheck the snapshot and project write access after pricing.
+        const wsType = actor.workspaceType ?? 'personal';
         const current = await client.query(
-          `SELECT 1 FROM tv_canvases c JOIN tv_auth_sessions s USING (workspace_id)
-          WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 AND revision=$4 AND graph::text=$5
+          `SELECT 1 FROM tv_canvases c
+          JOIN tv_projects p ON p.workspace_id = c.workspace_id AND p.project_id = c.project_id
+          JOIN tv_auth_sessions s ON s.workspace_id = c.workspace_id
+          WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.canvas_id=$3 AND c.revision=$4 AND c.graph::text=$5
+          AND ${tvProjectWritableSql('p.', '$8', '$9')}
           AND s.session_sha256=$6 AND s.app_user_id=$7 AND s.revoked_at IS NULL
-          AND s.expires_at>clock_timestamp() FOR SHARE`,
-          [workspaceId, project, input.canvasId, input.expectedRevision, graphText, sessionHash, actor.appUserId],
+          AND s.expires_at>clock_timestamp() FOR SHARE OF c`,
+          [workspaceId, project, input.canvasId, input.expectedRevision, graphText, sessionHash, actor.appUserId, wsType, memberId],
         );
         if (!current.rowCount) throw new Denied(409, 'REVISION_CONFLICT');
         const scope = [workspaceId, quote, project, memberId];

@@ -9,7 +9,7 @@ import { validateInteractiveStory } from '../../../../../../packages/opentv-shar
 import { createSchema, storySchema } from './schema.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { blobKey } from '../../storage/index.ts';
-import { name } from '../projects/common.ts';
+import { name, tvProjectReadableSql } from '../projects/common.ts';
 import { fail, resolveMedia, storeFor } from './media.ts';
 
 export type Request = Context<CloudEnv>;
@@ -38,10 +38,26 @@ export function create(projectId: string, options: z.infer<typeof createSchema>)
 }
 
 export async function read(db: Pool | PoolClient, c: Request, lock = false): Promise<Story> {
-  const { rows: [row] } = await db.query(`SELECT project_id, story_id, draft FROM tv_interactive_stories
-    WHERE workspace_id=$1 AND story_id=$2 AND ($3::text IS NULL OR project_id=$3)` + (lock ? ' FOR UPDATE' : ''),
-    [workspace(c), c.req.param('story'), c.req.param('project')]);
+  const actor = c.get('actor');
+  const wsType = actor.workspaceType ?? 'personal';
+  const { rows: [row] } = await db.query<{
+    project_id: string;
+    story_id: string;
+    draft: Record<string, unknown>;
+    owner_member_id: string;
+  }>(
+    `SELECT s.project_id, s.story_id, s.draft, p.owner_member_id
+     FROM tv_interactive_stories s
+     JOIN tv_projects p ON p.workspace_id = s.workspace_id AND p.project_id = s.project_id
+     WHERE s.workspace_id=$1 AND s.story_id=$2 AND ($3::text IS NULL OR s.project_id=$3)
+       AND ${tvProjectReadableSql('p.', '$4', '$5')}` + (lock ? ' FOR UPDATE OF s' : ''),
+    [actor.workspaceId, c.req.param('story'), c.req.param('project'), wsType, actor.memberId],
+  );
   if (!row) fail(404, 'story_not_found');
+  if (lock) {
+    if (!actor.writable) fail(403, 'read_only');
+    if (wsType === 'team' && row.owner_member_id !== actor.memberId) fail(403, 'forbidden');
+  }
   // 0007 permits an empty legacy draft. Give it a playable, single ending.
   if (!Object.keys(row.draft).length) {
     const story = createBlankStory({ projectId: row.project_id, storyId: row.story_id });
@@ -85,11 +101,14 @@ export async function save(tx: PoolClient, ws: string, draft: Story, previous?: 
 }
 
 export async function list(db: Pool, c: Request) {
+  const actor = c.get('actor');
+  const wsType = actor.workspaceType ?? 'personal';
   const project = c.req.param('project') ?? c.req.query('projectId');
   const { rows } = await db.query(`SELECT p.title, s.story_id, s.project_id, s.draft FROM tv_projects p
     LEFT JOIN tv_interactive_stories s USING(workspace_id,project_id)
     WHERE p.workspace_id=$1 AND ($2::text IS NULL OR p.project_id=$2)
-    ORDER BY s.draft->>'updatedAt' DESC, s.story_id`, [workspace(c), project]);
+      AND ${tvProjectReadableSql('p.', '$3', '$4')}
+    ORDER BY s.draft->>'updatedAt' DESC, s.story_id`, [actor.workspaceId, project, wsType, actor.memberId]);
   if (project && !rows.length) return c.notFound();
   const stories = rows.flatMap(row => {
     const parsed = storySchema.safeParse(row.draft);
