@@ -1269,8 +1269,8 @@ export class AssetLibraryService {
    */
   async abortUploadTicket(ctx: AuthContext, uploadId: string): Promise<{ uploadId: string; aborted: boolean }> {
     requireUuid(uploadId, 'uploadId');
-    const { changed } = await this.transition(ctx, uploadId, { kind: 'cancel' });
-    return { uploadId, aborted: changed };
+    const { ticket, changed } = await this.transition(ctx, uploadId, { kind: 'cancel' });
+    return { uploadId: ticket.id, aborted: changed };
   }
 
   /**
@@ -1347,7 +1347,7 @@ export class AssetLibraryService {
     const { changed, ticket: current } = await this.transition(ctx, uploadId, {
       kind: 'confirm', name: effectiveName, requestId: effectiveRequestId, jobId,
     });
-    if (!changed) return replay(current);
+    if (!changed) return { ...replay(current), ticketId: uploadId };
 
     try {
       await this.queues.enqueueMediaIngest('upload_commit', {

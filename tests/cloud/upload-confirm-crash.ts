@@ -7,8 +7,8 @@ import { createLibraryQuotaGuard } from '../../src/services/library-quota-ledger
 import { MemoryStorage } from './asset-cas-storage-fixture.ts';
 
 // The parent terminates this API process at the boundary between the database commit and Redis.
-process.once('message', async ({ connectionString, auth, id, key, input }: {
-  connectionString: string; auth: AuthContext; id: string; key: string; input: object;
+process.once('message', async ({ connectionString, auth, id, key }: {
+  connectionString: string; auth: AuthContext; id: string; key: string;
 }) => {
   const { db } = createDbHandle({ connectionString });
   const storage = new MemoryStorage();
@@ -26,7 +26,7 @@ process.once('message', async ({ connectionString, auth, id, key, input }: {
   });
   const routes = createAssetRoutes({ assetService, getAuth: () => auth });
   const result = await routes.request('/uploads/' + id + '/confirm', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
   });
   process.send!(result.status);
 });

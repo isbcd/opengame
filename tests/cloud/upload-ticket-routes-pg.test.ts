@@ -83,7 +83,7 @@ async function fixture(t: TestContext, enforce = true) {
     CASE WHEN r.state='active' THEN r.reserved_bytes::int ELSE 0 END AS bytes
     FROM upload_tickets t JOIN library_quota_reservations r ON r.workspace_id=t.workspace_id
     AND r.request_id='upload:'||t.id WHERE t.id=$1`, [id])).rows[0];
-  const cancel = () => routes.request('/uploads/' + id, { method: 'DELETE' });
+  const cancel = () => routes.request('/uploads/' + id.toUpperCase(), { method: 'DELETE' });
   const prepare = () => post(id + '/parts');
   const sweep = () => sweepExpiredUploads({
     db, storage, libraryQuotaHardBlockEnabled: enforce, logger: createLogger(),
@@ -217,7 +217,7 @@ test('observe-only cancellation still removes staging before the ticket write', 
   f.storage.deleteObject = async () => {
     states.push((await f.pool.query('SELECT state FROM upload_tickets WHERE id=$1 FOR UPDATE NOWAIT', [f.id])).rows[0].state);
   };
-  assert.equal((await f.cancel()).status, 200);
+  assert.deepEqual(await (await f.cancel()).json(), { uploadId: f.id, aborted: true });
   assert.deepEqual(states, ['issued']);
   assert.equal((await f.pool.query('SELECT state FROM upload_tickets WHERE id=$1', [f.id])).rows[0].state, 'expired');
   assert.equal(await f.state(), undefined);
@@ -281,7 +281,7 @@ async function queueFixture(t: TestContext) {
     const child = fork(new URL('./upload-confirm-crash.ts', import.meta.url), [], { execArgv: [] });
     try {
       const ready = once(child, 'message', { signal: AbortSignal.timeout(10_000) });
-      child.send({ connectionString, auth: f.auth, id: f.id, key: f.key, input: {} });
+      child.send({ connectionString, auth: f.auth, id: f.id, key: f.key });
       assert.equal((await ready)[0], 'before-add');
     } finally {
       if (child.exitCode === null && !child.signalCode) {
@@ -391,6 +391,10 @@ test('observe-only sweep deletes uploaded staging before expiry and never needs 
   const f = await fixture(t, false);
   assert.equal((await f.complete()).status, 200);
   assert.equal((await f.confirm()).status, 202);
+  let retries = 0;
+  f.queues.enqueueMediaIngest = async () => { retries++; throw new Error('Unexpected redispatch'); };
+  assert.equal((await f.confirm()).status, 200);
+  assert.equal(retries, 0);
   await f.pool.query("UPDATE upload_tickets SET expires_at=now() WHERE id=$1", [f.id]);
   const seen: string[] = [];
   f.storage.deleteObject = async () => {
@@ -398,4 +402,18 @@ test('observe-only sweep deletes uploaded staging before expiry and never needs 
   };
   assert.equal((await f.sweep()).swept, 1);
   assert.deepEqual(seen, ['uploaded']);
+});
+
+test('observe-only expiry during HEAD preserves the confirmation error and leaves the ticket issued', options, async t => {
+  const f = await fixture(t, false);
+  assert.equal((await f.complete()).status, 200);
+  const head = f.storage.headObject.bind(f.storage);
+  f.storage.headObject = async key => {
+    await f.pool.query("UPDATE upload_tickets SET expires_at=now()-interval '1 second' WHERE id=$1", [f.id]);
+    return head(key);
+  };
+  const result = await f.confirm();
+  assert.equal(result.status, 410);
+  assert.match(await result.text(), /Upload ticket is no longer confirmable/);
+  assert.equal((await f.pool.query('SELECT state FROM upload_tickets WHERE id=$1', [f.id])).rows[0].state, 'issued');
 });

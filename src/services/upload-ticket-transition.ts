@@ -126,7 +126,7 @@ export async function transitionUpload(
       state: 'queued', stage: 'queued', progress: 0, requestId: requestId ?? null, createdAt: now, updatedAt: now,
       inputPayload: {
         operation: 'upload_commit', source: ticket.resultPayload?.source === 'mcp_upload' ? 'mcp_upload' : 'web_upload',
-        uploadId: id, purpose: ticket.purpose, name, targetAssetId: ticket.targetAssetId,
+        uploadId: ticket.id, purpose: ticket.purpose, name, targetAssetId: ticket.targetAssetId,
         targetProjectId: ticket.targetProjectId, targetPath: ticket.targetPath,
       },
     }));
