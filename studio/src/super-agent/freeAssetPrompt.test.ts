@@ -102,8 +102,8 @@ describe('freeAssetPrompt', () => {
     expect(onApplyTemplate).not.toHaveBeenCalled();
   });
 
-  it('does not delete or request removal of unrelated draft lines mentioning a bare asset id', () => {
-    const manualDraft = `keep using ${knight.id} in level 2`;
+  it('does not delete or request removal of unrelated draft lines mentioning an asset id', () => {
+    const manualDraft = `keep using ${knight.id} and (${knight.id}) in level 2`;
     const onToggleAttachment = vi.fn(() => false);
     const onPickPrompt = vi.fn();
     const onApplyTemplate = vi.fn();

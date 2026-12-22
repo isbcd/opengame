@@ -28,17 +28,15 @@ export function collectSelectedFreeGameAssetIds(attachments: readonly SuperAgent
   );
 }
 
-function isGeneratedFreeAssetLine(line: string, fragment: string, assetId?: string): boolean {
+function isGeneratedFreeAssetLine(line: string, fragment: string): boolean {
   const trimmed = line.trim();
   if (!trimmed) return false;
   const needle = fragment.trim();
-  if (needle && trimmed === needle) return true;
-  const idToken = assetId?.trim();
-  return Boolean(idToken && trimmed.includes(`(${idToken})`));
+  return Boolean(needle && trimmed === needle);
 }
 
-function hasGeneratedFreeAssetPrompt(raw: string, fragment: string, assetId?: string): boolean {
-  return raw.split('\n').some(line => isGeneratedFreeAssetLine(line, fragment, assetId));
+function hasGeneratedFreeAssetPrompt(raw: string, fragment: string): boolean {
+  return raw.split('\n').some(line => isGeneratedFreeAssetLine(line, fragment));
 }
 
 function pushMergedText(segments: SuperAgentPromptSegment[], text: string): void {
@@ -127,7 +125,7 @@ export function appendFreeAssetPromptToSnapshot(
 export function removeFreeAssetPromptFromSnapshot(
   snapshot: ComposerSnapshot,
   fragment: string,
-  assetId?: string,
+  _assetId?: string,
 ): ComposerSnapshot {
   const sourceSegments: readonly SuperAgentPromptSegment[] = snapshot.segments.length > 0
     ? snapshot.segments
@@ -138,7 +136,7 @@ export function removeFreeAssetPromptFromSnapshot(
   const kept = paragraphs.filter(paragraph => {
     if (paragraph.some(segment => segment.type !== 'text')) return true;
     const lineText = paragraph.map(segment => (segment.type === 'text' ? segment.text : '')).join('');
-    return !isGeneratedFreeAssetLine(lineText, fragment, assetId);
+    return !isGeneratedFreeAssetLine(lineText, fragment);
   });
   if (kept.length === paragraphs.length) return snapshot;
   return joinParagraphsToSnapshot(kept, snapshot.mentions);
@@ -163,7 +161,7 @@ export function toggleFreeGameAssetSelection(params: {
   const { prompt, asset, composerText, onToggleAttachment, onPickPrompt, onApplyTemplate, onFocusComposer } = params;
   const added = onToggleAttachment(buildFreeGameAssetAttachment(asset));
   if (added === false) {
-    if (hasGeneratedFreeAssetPrompt(composerText, prompt, asset.id)) {
+    if (hasGeneratedFreeAssetPrompt(composerText, prompt)) {
       onPickPrompt(prompt, { promptMode: 'remove', assetId: asset.id });
     }
     return;
