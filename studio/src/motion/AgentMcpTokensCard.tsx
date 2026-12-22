@@ -10,6 +10,7 @@ import {
 import { Select } from '../components/ui/Select';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
+import { useOneTimeCredential } from './useOneTimeCredential';
 import { RemixIcon } from '../icons/RemixIcons';
 
 export function AgentMcpTokensCard({
@@ -23,7 +24,7 @@ export function AgentMcpTokensCard({
   const [label, setLabel] = useState('');
   const [scope, setScope] = useState<McpTokenScope>('write');
   const [creating, setCreating] = useState(false);
-  const [created, setCreated] = useState<CreatedMcpToken | null>(null);
+  const [created, setCreated] = useOneTimeCredential<CreatedMcpToken>();
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
