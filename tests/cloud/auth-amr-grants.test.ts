@@ -70,8 +70,8 @@ describe('AMR identity and billing origin', () => {
       assert.equal(await client.lookupBillingPlanTier('app/alice'), 'free');
       const origin = override?.trim() ? new URL(override).origin : 'https://amr-api.example.test';
       assert.deepEqual(calls, [
-        origin + '/api/internal/identity/alice?workspaceId=team',
-        origin + '/api/internal/billing/summary/app%2Falice',
+        `${origin}/api/internal/identity/alice?workspaceId=team`,
+        `${origin}/api/internal/billing/summary/app%2Falice`,
       ]);
       assert.equal(config.AMR_API_INTERNAL_URL, 'https://pilot.example.test');
       assert.equal(config.OPENDESIGN_API_URL, 'https://amr-api.example.test');
