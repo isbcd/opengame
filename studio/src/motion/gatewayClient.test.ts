@@ -167,3 +167,17 @@ it('preserves a sign-out response even if the account error body is unreadable',
   })));
   await expect(gatewayRequest('account/summary')).rejects.toMatchObject({ status: 401 });
 });
+
+it('keeps the non-JSON fallback for a complete HTML page at the summary endpoint', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('<!doctype html><html></html>', {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  })));
+  await expect(gatewayRequest('account/summary')).resolves.toEqual({});
+});
+
+it('rejects an incomplete JSON summary even when the response status was successful', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{"authenticated":', {
+    headers: { 'Content-Type': 'application/json' },
+  })));
+  await expect(gatewayRequest('account/summary')).rejects.toBeInstanceOf(SyntaxError);
+});
