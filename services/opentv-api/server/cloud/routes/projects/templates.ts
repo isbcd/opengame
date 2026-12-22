@@ -274,13 +274,32 @@ export async function createProject(
   return rows[0];
 }
 
+export const INITIAL_BRIEF_NODE_ID = 'node-initial-prompt';
+
+export function buildInitialBriefNode(initialPrompt: string, label?: string) {
+  return {
+    id: INITIAL_BRIEF_NODE_ID,
+    type: 'text' as const,
+    position: { x: 160, y: 160 },
+    data: {
+      label: label?.trim() || 'Initial Brief',
+      prompt: initialPrompt.trim(),
+    },
+  };
+}
+
 export async function createCanvas(
   client: PoolClient,
   workspace: string,
   project: string,
   template?: WorkflowTemplate,
   extracted?: ExtractedBundle,
-  options?: { aspectRatio?: TvProjectAspectRatio; kind?: string },
+  options?: {
+    aspectRatio?: TvProjectAspectRatio;
+    kind?: string;
+    initialPrompt?: string;
+    initialBriefLabel?: string;
+  },
 ) {
   if (extracted && extracted.canvases.length > 0) {
     const persistedAssets: Array<{ assetId: string; kind: string }> = [];
@@ -350,8 +369,21 @@ export async function createCanvas(
     : undefined;
   const templateNodes = remapped ? remapped.nodes : template?.nodes;
   const templateEdges = remapped ? remapped.edges : template?.edges;
-  const { nodes, positions } = templateNodes
-    ? splitPositions(templateNodes)
+  const trimmedInitialPrompt = options?.initialPrompt?.trim() || '';
+  const fallbackTemplatePrompt =
+    template && (!templateNodes || templateNodes.length === 0) && typeof template.creationPrompt === 'string'
+      ? template.creationPrompt.trim()
+      : '';
+  const starterNodes =
+    templateNodes && templateNodes.length > 0
+      ? templateNodes
+      : fallbackTemplatePrompt
+        ? [buildInitialBriefNode(fallbackTemplatePrompt, template?.name)]
+        : !template && trimmedInitialPrompt
+          ? [buildInitialBriefNode(trimmedInitialPrompt, options?.initialBriefLabel)]
+          : undefined;
+  const { nodes, positions } = starterNodes
+    ? splitPositions(starterNodes as CanvasNode[])
     : { nodes: [], positions: {} };
   const graph = template
     ? {
@@ -365,6 +397,7 @@ export async function createCanvas(
         name: 'Canvas 1',
         ...(options?.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
         ...(options?.kind ? { projectKind: options.kind } : {}),
+        ...(nodes.length > 0 ? { nodes, edges: [] } : {}),
       };
   const { rows } = await client.query(
     `INSERT INTO tv_canvases(workspace_id, project_id, canvas_id, graph, node_positions)
@@ -443,31 +476,47 @@ export function mergeBuiltinWithPrismTemplates(
 export function createCloudTemplateCatalog(request = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
   let cached: ReturnType<typeof publication> | undefined;
   let refreshAt = 0;
+  let adaptedCache = new Map<string, WorkflowTemplate[]>();
+  const MAX_ADAPTED_VARIANTS = 32;
+
   return async function catalog(locale?: string, actor?: WorkspaceActor): Promise<WorkflowTemplate[]> {
     if (!cached || Date.now() >= refreshAt) {
       refreshAt = Date.now() + 300000;
+      adaptedCache = new Map();
       cached = publication(request).catch(error => {
         cached = undefined;
+        adaptedCache = new Map();
         throw error;
       });
     }
-    let prismTemplates: WorkflowTemplate[] = [];
-    try {
-      prismTemplates = mapPrismPublicationToTemplates(await cached, locale);
-    } catch {
-      // fail-open: preserve built-in workflow templates when Prism catalog is unavailable
-      prismTemplates = [];
-    }
+    const pubPromise = cached;
     let liveCatalog: CloudCatalogModelEntry[] | undefined;
-    if (cloudMedia && actor) {
-      try {
-        liveCatalog = await cloudMedia.catalog(actor);
-      } catch {
-        // fail-open: fall back to deterministic cloud model aliases when live catalog is unavailable
-        liveCatalog = undefined;
-      }
+    const [pubOutcome, catalogOutcome] = await Promise.allSettled([
+      pubPromise,
+      cloudMedia && actor ? cloudMedia.catalog(actor) : Promise.resolve(undefined),
+    ]);
+    const prismTemplates =
+      pubOutcome.status === 'fulfilled'
+        ? mapPrismPublicationToTemplates(pubOutcome.value, locale)
+        : [];
+    if (catalogOutcome.status === 'fulfilled') {
+      liveCatalog = catalogOutcome.value;
     }
-    return mergeBuiltinWithPrismTemplates(prismTemplates, liveCatalog);
+    const catalogSig = liveCatalog ? liveCatalog.map(m => m.id).join(',') : '';
+    const cacheKey = `${locale ?? ''}\0${catalogSig}`;
+    const hit = adaptedCache.get(cacheKey);
+    if (hit) return hit;
+
+    const merged = mergeBuiltinWithPrismTemplates(prismTemplates, liveCatalog);
+    // Only cache when Prism publication actually resolved so transient Prism hiccups can recover.
+    if (pubOutcome.status === 'fulfilled') {
+      if (adaptedCache.size >= MAX_ADAPTED_VARIANTS) {
+        const oldest = adaptedCache.keys().next().value;
+        if (oldest !== undefined) adaptedCache.delete(oldest);
+      }
+      adaptedCache.set(cacheKey, merged);
+    }
+    return merged;
   };
 }
 

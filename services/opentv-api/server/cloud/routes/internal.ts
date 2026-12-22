@@ -30,7 +30,11 @@ import {
 import type { WorkflowTemplate } from '../../../../../packages/opentv-shared/types.ts';
 import { digest } from '../auth/amr.ts';
 import { Denied, id as strictId } from '../pilot/access.ts';
-import { prepareMediaEstimateSpec } from '../pilot/media.ts';
+import {
+  collectTouchedModelNodeIds,
+  validateAuthoredNodeModels,
+} from '../pilot/catalog-guard.ts';
+import { prepareMediaEstimateSpec, type CloudCatalogModelEntry } from '../pilot/media.ts';
 import { NodePricingDenied, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
 import {
   canonicalQuoteNodeScope,
@@ -74,6 +78,8 @@ import {
   normalizeNodeDataFields,
   preprocessAuthorRequestBody,
 } from './internal-canvas-normalize.ts';
+import { bindNodeAssetInputSchema, bindVerifiedWorkspaceAssetToNode } from './projects/bind-asset.ts';
+import { publishCanvasUpdated } from './projects/canvas-mutations.ts';
 import {
   createCloudTemplateCatalog,
   createProject,
@@ -352,6 +358,10 @@ export interface InternalSuperAgentRoutesOptions {
     node: { id: string; type?: string; data: Record<string, unknown> },
     actor: { workspaceId: string; memberId: string; role: string },
   ) => Promise<bigint>;
+  /** Optional live cloud model catalog loader for validating authored media node models. */
+  readonly listCloudModels?: (
+    actor: { workspaceId: string; memberId: string; role: string },
+  ) => Promise<readonly CloudCatalogModelEntry[] | undefined>;
 }
 
 export async function defaultEstimateNodeCredits(node: { type?: string; data: Record<string, unknown> }): Promise<bigint> {
@@ -931,6 +941,19 @@ export function internalSuperAgentRoutes(
       }
     }
 
+    const touchedModelNodeIds = collectTouchedModelNodeIds(input);
+    const shouldCheckCatalog = touchedModelNodeIds === undefined || touchedModelNodeIds.size > 0;
+    const liveCatalog =
+      shouldCheckCatalog && options.listCloudModels
+        ? await options
+            .listCloudModels({
+              workspaceId: input.workspaceId,
+              memberId: input.memberId ?? c.req.header('x-od-member-id') ?? 'pilot',
+              role: c.req.header('x-od-member-role') ?? 'editor',
+            })
+            .catch(() => undefined)
+        : undefined;
+
     const authored = await transaction(db, async client => {
       const { rows } = await client.query<{
         canvas_id: string;
@@ -1090,6 +1113,26 @@ export function internalSuperAgentRoutes(
         return { status: 400 as const, body: { error: 'INVALID_GRAPH' } };
       }
 
+      if (shouldCheckCatalog) {
+        const modelValidation = validateAuthoredNodeModels(nextGraph.nodes, {
+          liveCatalog,
+          targetNodeIds: touchedModelNodeIds,
+        });
+        if (!modelValidation.ok) {
+          return {
+            status: 400 as const,
+            body: {
+              error: 'UNAVAILABLE_CLOUD_MODEL',
+              code: 'UNAVAILABLE_CLOUD_MODEL',
+              message: modelValidation.message,
+              issues: modelValidation.issues,
+              invalidNodes: modelValidation.violations,
+              ...(modelValidation.availableModels ? { availableModels: modelValidation.availableModels } : {}),
+            },
+          };
+        }
+      }
+
       const updated = await client.query<{ revision: string }>(
         `UPDATE tv_canvases SET graph = $5::jsonb, node_positions = $6::jsonb
          WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3 AND revision = $4::bigint
@@ -1121,23 +1164,12 @@ export function internalSuperAgentRoutes(
     });
 
     if (authored.status === 200) {
-      const bus = getBus();
-      if (bus) {
-        await bus.client
-          .publish(
-            channel(input.workspaceId) + 'proj:' + input.projectId,
-            JSON.stringify({
-              type: 'canvas:updated',
-              projectId: input.projectId,
-              canvasId: authored.body.canvasId,
-              payload: { revision: authored.body.revision },
-              timestamp: new Date().toISOString(),
-            }),
-          )
-          .catch(() => {
-            // fail-open: SSE notification failure must not roll back an already-committed canvas write
-          });
-      }
+      await publishCanvasUpdated(getBus(), {
+        workspaceId: input.workspaceId,
+        projectId: input.projectId,
+        canvasId: authored.body.canvasId,
+        revision: authored.body.revision,
+      });
     }
 
     return c.json(authored.body, authored.status);
@@ -2588,6 +2620,43 @@ export function internalSuperAgentRoutes(
       nodeId: row.node_id,
       status: row.status,
     } satisfies TvInternalJobRecord);
+  });
+
+  app.post('/projects/:projectId/canvases/:canvasId/nodes/:nodeId/bind-asset', async c => {
+    const projectId = c.req.param('projectId');
+    const canvasId = c.req.param('canvasId');
+    const nodeId = c.req.param('nodeId');
+    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') {
+      return c.json({ error: 'invalid_input', message: 'Expected JSON body' }, 400);
+    }
+    const workspaceId = (typeof raw.workspaceId === 'string' ? raw.workspaceId : c.req.header('x-od-workspace-id')) ?? '';
+    if (!workspaceIdStr.safeParse(workspaceId).success) {
+      return c.json({ error: 'invalid_workspace' }, 400);
+    }
+    const parsed = bindNodeAssetInputSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json(invalidInputBody(parsed.error), 400);
+    }
+    const outcome = await bindVerifiedWorkspaceAssetToNode(
+      db,
+      { workspaceId, projectId, canvasId, nodeId },
+      parsed.data,
+    );
+    if (!outcome.ok) {
+      return c.json(
+        { error: outcome.error, code: outcome.error, ...(outcome.details ?? {}) },
+        outcome.status,
+      );
+    }
+    await publishCanvasUpdated(getBus(), {
+      workspaceId,
+      projectId,
+      canvasId: outcome.body.canvasId,
+      revision: outcome.body.revision,
+      nodeId,
+    });
+    return c.json(outcome.body, 200);
   });
 
   return app;

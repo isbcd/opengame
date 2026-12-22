@@ -87,8 +87,30 @@ const settings: Record<Locale, [linkAccess: string, generate: string, scope: str
   it: ['Accesso tramite link', 'Genera e copia link', 'Visibilità nello spazio di lavoro', 'Solo tu puoi accedere al progetto nello spazio di lavoro.', 'Il team può accedere al progetto nello spazio di lavoro.'],
 };
 
+const linkAccessHints: Record<Locale, string> = {
+  en: 'Anyone with the link can view and interact with the project. Sign in to comment.',
+  'zh-CN': '任何人都可通过链接查看和交互，登录后可评论。',
+  'zh-TW': '任何人都能透過連結檢視和互動，登入後即可留言。',
+  id: 'Siapa pun yang memiliki tautan dapat melihat dan berinteraksi dengan proyek. Masuk untuk berkomentar.',
+  de: 'Alle mit dem Link können das Projekt ansehen und ausprobieren. Zum Kommentieren ist eine Anmeldung erforderlich.',
+  'pt-BR': 'Qualquer pessoa com o link pode ver e interagir com o projeto. Entre para comentar.',
+  'es-ES': 'Cualquiera con el enlace puede ver el proyecto e interactuar con él. Inicia sesión para comentar.',
+  ru: 'По ссылке любой может просматривать проект и взаимодействовать с ним. Чтобы оставить комментарий, войдите в аккаунт.',
+  fa: 'هر کسی با این پیوند می‌تواند پروژه را ببیند و با آن تعامل کند. برای نظر دادن وارد شوید.',
+  ar: 'يمكن لأي شخص لديه الرابط عرض المشروع والتفاعل معه. سجّل الدخول للتعليق.',
+  ja: 'リンクを知っている人は誰でも閲覧・操作できます。ログインするとコメントできます。',
+  ko: '링크가 있는 사람은 누구나 프로젝트를 보고 조작할 수 있습니다. 로그인하면 댓글을 남길 수 있습니다.',
+  pl: 'Każdy, kto ma link, może przeglądać projekt i z niego korzystać. Zaloguj się, aby komentować.',
+  hu: 'A link birtokában bárki megtekintheti és kipróbálhatja a projektet. Hozzászóláshoz be kell jelentkezni.',
+  fr: 'Toute personne disposant du lien peut consulter le projet et interagir avec lui. Connectez-vous pour commenter.',
+  uk: 'Усі, хто має посилання, можуть переглядати проєкт і взаємодіяти з ним. Увійдіть, щоб коментувати.',
+  tr: 'Bağlantıya sahip herkes projeyi görüntüleyebilir ve projeyle etkileşime geçebilir. Yorum yapmak için oturum açın.',
+  th: 'ทุกคนที่มีลิงก์สามารถดูและโต้ตอบกับโปรเจกต์ได้ เข้าสู่ระบบเพื่อแสดงความคิดเห็น',
+  it: 'Chiunque abbia il link può vedere il progetto e interagire con esso. Accedi per commentare.',
+};
+
 export function cloudShareCopy(locale: Locale) {
   const [linkAccess, generate, scope, privateHint, teamHint] = settings[locale];
   const [publish, update, reset, stop, resume, replace, revision, generation, restricted, paused, workspaceReadOnly] = labels[locale];
-  return { linkAccess, generate, scope, privateHint, teamHint, publish, update, reset, stop, resume, replace, revision, generation, restricted, paused, workspaceReadOnly };
+  return { linkAccessHint: linkAccessHints[locale], linkAccess, generate, scope, privateHint, teamHint, publish, update, reset, stop, resume, replace, revision, generation, restricted, paused, workspaceReadOnly };
 }

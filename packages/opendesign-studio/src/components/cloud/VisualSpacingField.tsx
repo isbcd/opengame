@@ -2,8 +2,7 @@ import { useId, useMemo, useState } from 'react';
 import { Button } from 'open-design-ui-tabs/button';
 import { RiAddLine, RiArrowDownSLine, RiArrowUpSLine, RiSubtractLine } from 'open-design-ui-tabs/icons';
 import { isCssPropertyValueAccepted } from '../../edit-mode/cloud-visual-engine';
-import { Input } from '../../shims/components';
-import { CloudToolbarButton } from './CloudToolbarButton';
+import { CloudFieldInput, CloudToolbarButton } from './CloudToolbarButton';
 import type { CloudVisualEditStrings } from './visual-edit-copy';
 import styles from './CloudEditor.module.css';
 
@@ -37,7 +36,7 @@ export function VisualSpacingField({ property, value, copy, disabled, onChange }
   const id = useId();
   const label = copy[property];
   const parts = useMemo(() => readSides(property, value), [property, value]);
-  const [expanded, setExpanded] = useState(() => isMixed(parts));
+  const [expanded, setExpanded] = useState(parts !== null);
   const [draft, setDraft] = useState<{ side?: Side; text: string } | null>(null);
   const Chevron = expanded ? RiArrowUpSLine : RiArrowDownSLine;
 
@@ -52,9 +51,9 @@ export function VisualSpacingField({ property, value, copy, disabled, onChange }
   }
 
   return (
-    <div className={styles.visualFull}>
+    <div className={styles.visualFull} data-spacing-layout={expanded && parts ? 'sides' : 'single'}>
       {parts ? (
-        <Button type="button" variant="plain" className={styles.spacingToggle}
+        <Button type="button" variant="plain" className={`om-disclosure-row-label ${styles.spacingToggle}`}
           aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
           {label}<Chevron size={14} aria-hidden="true" />
         </Button>
@@ -75,15 +74,12 @@ export function VisualSpacingField({ property, value, copy, disabled, onChange }
               apply(`${property === 'padding' ? Math.max(0, n) : n}${numeric[2] || 'px'}`, side);
             }
             return (
-              <div key={side} className={styles.spacingCell}>
+              <div key={side} className={styles.spacingCell} data-form-field="intrinsic">
                 <label htmlFor={`${id}-${side}`}>{copy.sides[side]}</label>
                 {numeric && <CloudToolbarButton label={`${copy.decrease} ${name}`} icon={<RiSubtractLine />}
                   disabled={disabled || !canDecrease} onClick={() => step(-1)} />}
-                <Input id={`${id}-${side}`} aria-label={name} type="text" disabled={disabled}
-                  style={{
-                    background: 'transparent', border: 0, padding: 0, borderRadius: 0,
-                    width: numeric ? `${Math.max(4, shown.length)}ch` : '100%',
-                  }}
+                <CloudFieldInput id={`${id}-${side}`} aria-label={name} type="text" disabled={disabled}
+                  appearance="embedded" style={{ width: numeric ? `${Math.max(4, shown.length)}ch` : '100%' }}
                   value={shown}
                   onChange={e => {
                     setDraft({ side, text: e.target.value });
@@ -105,7 +101,7 @@ export function VisualSpacingField({ property, value, copy, disabled, onChange }
           })}
         </div>
       ) : (
-        <Input id={id} type="text" aria-label={label} disabled={disabled} placeholder="0px"
+        <CloudFieldInput id={id} type="text" aria-label={label} disabled={disabled} placeholder="0px"
           value={draft?.text ?? value}
           onChange={e => {
             setDraft({ text: e.target.value });

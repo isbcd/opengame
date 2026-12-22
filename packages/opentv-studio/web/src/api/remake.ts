@@ -12,6 +12,7 @@ import type {
 } from '@shared/remake-types';
 import type { Locale } from '../i18n/locale';
 import { ApiError, apiRequest, uploadBlobDirect } from './client';
+import { extractApiErrorMessage } from './apiError';
 import { cloudScope, cloudSignal, isCloud } from './cloud';
 import { draftTracker, pollCloudResult, type Submission } from './cloudJobs';
 import { apiFetch } from './transport';
@@ -131,11 +132,7 @@ function parseBody(text: string): unknown {
 }
 
 function toApiError(status: number, parsed: unknown): ApiError {
-  const message =
-    typeof parsed === 'object' && parsed !== null && 'error' in parsed
-      ? String((parsed as { error: unknown }).error)
-      : `HTTP ${status}`;
-  return new ApiError(message, status, parsed);
+  return new ApiError(extractApiErrorMessage(parsed, status), status, parsed);
 }
 
 function remakeTrackingHeaders(): Record<string, string> {
@@ -389,6 +386,8 @@ export function remakeErrorCode(err: unknown): string | null {
  * Server messages are English only. `codeMessages` maps the stable error codes to
  * localized copy (plus a `network` entry for requests that never reached the server).
  */
+const GENERIC_JOB_FAILED_RE = /^job failed\.?$/i;
+
 export function remakeErrorMessage(
   err: unknown,
   fallback: string,
@@ -398,7 +397,9 @@ export function remakeErrorMessage(
   if (code && codeMessages && Object.hasOwn(codeMessages, code)) return codeMessages[code];
   const unreachable = (err instanceof ApiError && err.status === 0) || err instanceof TypeError;
   if (unreachable) return codeMessages?.network ?? fallback;
-  if (err instanceof Error && err.message) return err.message;
+  if (err instanceof Error && err.message && !GENERIC_JOB_FAILED_RE.test(err.message.trim())) {
+    return err.message;
+  }
   return fallback;
 }
 
