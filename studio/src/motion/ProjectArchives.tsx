@@ -261,9 +261,7 @@ export function useProjectArchives(
               trigger={<IconButton variant="ghost" type="button" className="motion-icon-button" aria-label={t('Import help')} icon={<RemixIcon name="question-line" size={18} />} />}>
               <h3 className="om-subtitle">{t('Start with a HyperFrames project')}</h3>
               <p className="om-muted">{t('Zip your HyperFrames project folder with its source and local assets, then choose Import projects to continue editing in OpenMotion.')}</p>
-              <p className="om-muted">{cloudWeb
-                ? t('OpenMotion or HyperFrames ZIP · Up to 100 MB. Local assets are included; linked online resources still need the internet.')
-                : t('OpenMotion or HyperFrames ZIP · Up to 500 MB. Local assets are included; linked online resources still need the internet.')}</p>
+              <p className="om-muted">{t('OpenMotion or HyperFrames ZIP · Up to {limit} MB. Local assets are included; linked online resources still need the internet.', { limit: cloudWeb ? 100 : 500 })}</p>
             </Popover>
           </div>}
         </div>

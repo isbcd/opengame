@@ -29,10 +29,10 @@ import {
   loadProjectOrThrow,
   type ProjectFilesService,
 } from './project-files-service.ts';
-import { validateExportProject, validateImportStructure } from './project-archive-validation.ts';
+import { ArchiveValidationError, validateExportProject, validateImportStructure } from './project-archive-validation.ts';
 import type { InitialProjectFile, WorkspaceService } from './workspace-service.ts';
 
-const ARCHIVE_MANIFEST_NAME = 'openmotion-projects.json';
+export const ARCHIVE_MANIFEST_NAME = 'openmotion-projects.json';
 const ARCHIVE_SCHEMA_VERSION = 1;
 const PENDING_IMPORT_LEASE_MS = 5 * 60 * 1000;
 const PENDING_IMPORT_HEARTBEAT_MS = 60 * 1000;
@@ -220,6 +220,19 @@ export class ProjectArchiveService {
     this.pendingImportHeartbeatMs = Math.max(5, deps.pendingImportHeartbeatMs ?? defaultHeartbeat);
   }
 
+  private findArchiveReceipts(workspaceId: string, scope: string, requestId: string) {
+    return this.db
+      .select()
+      .from(idempotencyReceipts)
+      .where(
+        and(
+          eq(idempotencyReceipts.workspaceId, workspaceId),
+          eq(idempotencyReceipts.scope, scope),
+          eq(idempotencyReceipts.requestId, requestId),
+        ),
+      );
+  }
+
   private archiveDownloadUrl(archiveId: string): string {
     return new URL(`/motion-api/project-archives/${archiveId}/file`, this.publicOrigin).href;
   }
@@ -336,16 +349,7 @@ export class ProjectArchiveService {
       expectedRevisions: input.expectedRevisions ?? null,
     });
 
-    const existingReceipt = await this.db
-      .select()
-      .from(idempotencyReceipts)
-      .where(
-        and(
-          eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-          eq(idempotencyReceipts.scope, scope),
-          eq(idempotencyReceipts.requestId, requestId),
-        ),
-      );
+    const existingReceipt = await this.findArchiveReceipts(ctx.workspaceId, scope, requestId);
     if (existingReceipt[0]) {
       if (existingReceipt[0].inputHash.trim() !== inputHash) {
         throw new CloudError('REQUEST_ID_CONFLICT', `requestId "${requestId}" was used for a different export.`, {
@@ -638,16 +642,7 @@ export class ProjectArchiveService {
     const inputHash = canonicalInputHash({ zipSha, bytes: input.zipBytes.byteLength });
 
     input.onPhase?.('lookup');
-    const existingReceipt = await this.db
-      .select()
-      .from(idempotencyReceipts)
-      .where(
-        and(
-          eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-          eq(idempotencyReceipts.scope, scope),
-          eq(idempotencyReceipts.requestId, requestId),
-        ),
-      );
+    const existingReceipt = await this.findArchiveReceipts(ctx.workspaceId, scope, requestId);
     if (existingReceipt[0]) {
       if (existingReceipt[0].inputHash.trim() !== inputHash) {
         throw new CloudError('REQUEST_ID_CONFLICT', `requestId "${requestId}" was used for a different import.`, {
@@ -693,17 +688,10 @@ export class ProjectArchiveService {
     input.onPhase?.('validate');
     const extractedProjects = this.extractProjectsFromZip(rawFiles, input.filename);
     if (extractedProjects.length === 0) {
-      throw new CloudError('INVALID_ARGUMENT', 'Archive does not contain any valid project with index.html.', {
-        status: 400,
-        applied: false,
-      });
+      throw new ArchiveValidationError('entry', 'Archive does not contain any valid project with index.html.');
     }
     if (extractedProjects.length > PROJECT_ARCHIVE_LIMITS.projects) {
-      throw new CloudError(
-        'INVALID_ARGUMENT',
-        `Archive contains more than ${PROJECT_ARCHIVE_LIMITS.projects} projects.`,
-        { status: 400, applied: false },
-      );
+      throw new ArchiveValidationError('projects', `Archive contains more than ${PROJECT_ARCHIVE_LIMITS.projects} projects.`);
     }
 
     // Validate every project before writing anything to S3/PG.
@@ -1058,16 +1046,10 @@ export class ProjectArchiveService {
       try {
         manifest = JSON.parse(manifestBuf.toString('utf8')) as ArchiveManifest;
       } catch {
-        throw new CloudError('INVALID_ARGUMENT', 'Malformed openmotion-projects.json manifest in archive.', {
-          status: 400,
-          applied: false,
-        });
+        throw new ArchiveValidationError('manifest', 'Malformed openmotion-projects.json manifest in archive.');
       }
       if (!manifest || !Array.isArray(manifest.projects)) {
-        throw new CloudError('INVALID_ARGUMENT', 'openmotion-projects.json missing projects array.', {
-          status: 400,
-          applied: false,
-        });
+        throw new ArchiveValidationError('manifest', 'openmotion-projects.json missing projects array.');
       }
 
       return manifest.projects.map((entry) => {

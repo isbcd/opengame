@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { it } from 'node:test';
 import { isCloudError } from '../../src/contracts/errors.ts';
-import { buildProjectZip } from '../../src/services/project-archive-service.ts';
+import { apiUrl } from '../../shared/api-paths.ts';
+import { ARCHIVE_MANIFEST_NAME, buildProjectZip } from '../../src/services/project-archive-service.ts';
 import { sha256Hex } from '../../src/studio/etag.ts';
 import { createArchivesRouter } from '../../src/routes/archives.ts';
 import { createLogger } from '../../src/infra/logger.ts';
@@ -19,7 +20,7 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
       logger: createLogger({ sink: (_, line) => events.push(JSON.parse(line)) }),
     });
     async function upload(bytes: Buffer, size = bytes.length) {
-      const response = await app.request('/motion-api/project-archives/import?filename=private.zip', {
+      const response = await app.request(apiUrl('project-archives/import?filename=private.zip'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/zip', 'Content-Length': String(size) },
         body: new Uint8Array(bytes),
@@ -43,6 +44,11 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
     assert.equal(badPath.event.code, 'INVALID_PATH');
     assert.equal(badPath.event.phase, 'validate');
     assert.equal(badPath.event.message, 'Invalid project path.');
+    const noEntry = await upload(buildProjectZip(new Map([
+      [ARCHIVE_MANIFEST_NAME, Buffer.from(JSON.stringify({ projects: [{ folder: 'a', title: 'private project' }] }))],
+    ])));
+    assert.equal(noEntry.event.message, 'Missing required index.html.');
+    assert.match((await noEntry.response.json()).error, /private project/);
     const badZip = await upload(Buffer.from('invalid'));
     assert.equal(badZip.event.phase, 'unzip');
     assert.equal(badZip.event.message, 'Invalid or unsupported ZIP.');
@@ -78,7 +84,7 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
     const h = createHarness();
     const html = Buffer.from('<html></html>');
     const manifest = Buffer.from(JSON.stringify({ projects: [{ folder: 'a', title: 'A' }, { folder: 'b', title: 'B' }] }));
-    const multi = new Map([['openmotion-projects.json', manifest], ['a/index.html', html]]);
+    const multi = new Map([[ARCHIVE_MANIFEST_NAME, manifest], ['a/index.html', html]]);
     const index = new Map([['index.html', html]]);
     const corrupt = buildProjectZip(index);
     corrupt[40] ^= 1;

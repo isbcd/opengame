@@ -2,23 +2,28 @@ import type { NodeLensClient, NodeSpanHandle } from '@powerformer/lens/node';
 import { createMiddleware } from 'hono/factory';
 import { isCloudError } from '../contracts/errors.ts';
 import type { Logger } from '../infra/logger.ts';
+import { ArchiveValidationError } from '../services/project-archive-validation.ts';
 import type { ArchiveImportPhase } from '../services/project-archive-service.ts';
 
 // Error text may include paths, request IDs, titles, or storage keys. Emit only fixed descriptions.
-function failureMessage(error: Error | undefined, status: number): string {
+function failureMessage(error: Error | undefined, status: number, phase: ArchiveImportPhase): string {
   if (status === 413) return 'Archive exceeds the upload limit.';
-  if (!isCloudError(error)) return 'Archive import failed.';
-  const message = error.message;
-  if (error.code === 'INVALID_PATH') {
-    return message.startsWith('Duplicate') ? 'Duplicate project path.' : 'Invalid project path.';
+  if (error instanceof ArchiveValidationError) {
+    switch (error.reason) {
+      case 'entry': return 'Missing required index.html.';
+      case 'manifest': return 'Invalid archive manifest.';
+      case 'projects': return 'Too many projects.';
+    }
   }
-  if (message.startsWith('INVALID_PROJECT_ARCHIVE:')) return 'Invalid or unsupported ZIP.';
-  if (message.startsWith('PROJECT_ARCHIVE_TOO_LARGE:')) return 'Archive exceeds the size limit.';
-  if (message.includes('index.html')) return 'Missing required index.html.';
-  if (message.includes('manifest')) return 'Invalid archive manifest.';
-  if (message.startsWith('Archive contains more than')) return 'Too many projects.';
-  if (message.includes('requestId')) return 'Invalid or conflicting request ID.';
-  if (message.startsWith('Multipart upload')) return 'Missing ZIP upload.';
+  if (isCloudError(error)) {
+    if (error.code === 'INVALID_PATH') return 'Invalid project path.';
+    if (error.code === 'REQUEST_ID_CONFLICT') return 'Conflicting request ID.';
+    if (error.code === 'INVALID_ARGUMENT') {
+      if (phase === 'receive') return 'Missing ZIP upload.';
+      if (phase === 'hash') return 'Invalid request ID.';
+      if (phase === 'unzip') return 'Invalid or unsupported ZIP.';
+    }
+  }
   return 'Archive import failed.';
 }
 
@@ -61,7 +66,7 @@ export function archiveImportTiming(deps: { lens?: NodeLensClient; logger?: Logg
         deps.logger?.warn('Project archive import failed', {
           ...fields, phase: current,
           code: isCloudError(c.error) ? c.error.code : c.res.status === 413 ? 'INVALID_ARGUMENT' : 'INTERNAL_ERROR',
-          message: failureMessage(c.error, c.res.status),
+          message: failureMessage(c.error, c.res.status, current),
         });
       } else {
         deps.logger?.info('Project archive import completed', fields);

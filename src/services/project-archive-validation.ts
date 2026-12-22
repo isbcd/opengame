@@ -7,12 +7,19 @@ import { getMimeType, sha256Hex } from '../studio/etag.ts';
 import { isTextProjectPath } from '../../shared/project-validation.ts';
 import { isBinaryBuffer } from './project-files-service.ts';
 
+// Keep diagnostic categories separate from the user-facing error, which may contain a project title.
+export class ArchiveValidationError extends CloudError {
+  readonly reason: 'entry' | 'manifest' | 'projects';
+
+  constructor(reason: ArchiveValidationError['reason'], message: string) {
+    super('INVALID_ARGUMENT', message, { status: 400, applied: false });
+    this.reason = reason;
+  }
+}
+
 function requireArchiveEntry(projectTitle: string, files: ReadonlyMap<string, Buffer>): void {
   if (!files.has('index.html')) {
-    throw new CloudError('INVALID_ARGUMENT', `Project "${projectTitle}" is missing required index.html.`, {
-      status: 400,
-      applied: false,
-    });
+    throw new ArchiveValidationError('entry', `Project "${projectTitle}" is missing required index.html.`);
   }
 }
 
