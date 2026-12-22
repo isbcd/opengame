@@ -50,13 +50,14 @@ function oidcConfig(overrides: Record<string, string> = {}) {
 
 describe('AMR identity and billing origin', () => {
   it('routes only the two account reads through the optional origin and restores defaults when cleared', async () => {
-    for (const override of [undefined, 'http://accounts.example.test/', '  ', 'https://accounts.example.test']) {
+    for (const override of [undefined, '', 'http://accounts.example.test/', '  ', 'https://accounts.example.test']) {
       const config = oidcConfig({
         AMR_API_INTERNAL_URL: 'https://pilot.example.test',
         OPENDESIGN_ONE_TAP_INTERNAL_URL: 'https://exchange.example.test',
         OPENDESIGN_ONE_TAP_INTERNAL_TOKEN: 'test-exchange',
         ...(override !== undefined && { AMR_IDENTITY_INTERNAL_URL: override }),
       });
+      assert.equal(config.AMR_IDENTITY_INTERNAL_URL, override?.trim() || undefined);
       const calls: string[] = [];
       const fetcher: typeof fetch = async (input, init) => {
         calls.push(String(input));
