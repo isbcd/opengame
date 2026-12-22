@@ -4038,8 +4038,9 @@ export function ArtifactBrowserPane({
   const handleEmbeddedDesignAttach = useCallback((items: SuperAgentResourceAttachment[]) => {
     const attach = onAttachBrowserAnnotationRef.current;
     if (!attach) return false;
+    const sourceChatId = embeddedDesignChatIdRef.current ?? undefined;
     for (const item of items) {
-      attach(item, false, embeddedDesignChatIdRef.current);
+      attach(item, false, sourceChatId);
     }
     return true;
   }, []);
@@ -4051,18 +4052,17 @@ export function ArtifactBrowserPane({
     let screenshotPath: string | undefined;
     try {
       const uploadDataUrl = await compressAnnotationPngDataUrl(screenshot.dataUrl);
-      if (sourceChatId) {
-        const uploaded = await uploadSuperAgentAnnotationImage(
-          sourceChatId,
-          uploadDataUrl,
-          effectivePreviewBrowserSessionId,
-        );
-        if (uploaded.screenshotUrl) screenshotUrl = uploaded.screenshotUrl;
-        screenshotPath = uploaded.screenshotPath;
-      }
+      const uploaded = await uploadSuperAgentAnnotationImage(
+        sourceChatId,
+        uploadDataUrl,
+        effectivePreviewBrowserSessionId,
+      );
+      if (uploaded.screenshotUrl) screenshotUrl = uploaded.screenshotUrl;
+      screenshotPath = uploaded.screenshotPath;
     } catch {
-      // Fall back to inline data URL preview if upload fails or no chat session exists yet.
+      // Fall back to inline data URL preview if upload fails.
     }
+    if (embeddedDesignChatIdRef.current !== sourceChatId) return false;
     attach({
       id: `design-shot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       kind: 'browser-annotation',
@@ -4082,7 +4082,7 @@ export function ArtifactBrowserPane({
         projectId: screenshot.projectId,
         revision: screenshot.revision,
       },
-    }, false, sourceChatId);
+    }, false, sourceChatId ?? undefined);
     return true;
   }, [activeArtifact?.id, effectivePreviewBrowserSessionId, t]);
   // Respect the explicit desired fullscreen boolean instead of blindly toggling `expanded`,

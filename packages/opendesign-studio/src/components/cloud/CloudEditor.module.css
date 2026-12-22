@@ -1036,21 +1036,22 @@
 .designFilesDialogBackdrop {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 60;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: #00000055;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(2px);
 }
 .designFilesDialog {
   width: min(420px, 100%);
   padding: 18px 20px;
   border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--paper);
-  color: var(--text);
-  box-shadow: 0 12px 32px #00000028;
+  border: 1px solid var(--motion-border, var(--line));
+  background: var(--motion-raised, var(--bg-panel, #fff));
+  color: var(--motion-strong, var(--text));
+  box-shadow: 0 16px 40px #00000055;
   display: flex;
   flex-direction: column;
   gap: 10px;
