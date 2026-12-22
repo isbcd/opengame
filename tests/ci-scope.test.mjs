@@ -221,6 +221,11 @@ test('CI uses the locked Studio and Game installs for the Game contract tests', 
   assert.equal(classifyChanges(['src/routes/games.ts']).windowsShim, false);
   assert.equal(classifyChanges(['gateway/agent-discovery.ts']).windowsShim, true);
   assert.equal(classifyChanges(['gateway/agent-discovery.ts']).gamePackage, false);
+  assert.equal(classifyChanges(['shared/local-agents.ts']).windowsShim, true);
+  assert.equal(classifyChanges(['tests/agent-cmd-shim.test.ts']).windowsShim, true);
+  assert.equal(classifyChanges(['gateway/cloud/pilot/models.ts']).windowsShim, false, 'Cloud pilot gateway files do not need Windows cmd-shim runner');
+  assert.equal(classifyChanges(['shared/tv-studio-host.ts']).windowsShim, false, 'Unrelated shared files do not need Windows cmd-shim runner');
+  assert.equal(classifyChanges(['tracking/v2/contract.ts']).windowsShim, false, 'Unrelated tracking files do not need Windows cmd-shim runner');
   assert.equal(classifyChanges(['.github/CODEOWNERS']).full, false);
   assert.match(game, /^    needs: policy$/m);
   assert.ok(game.includes("\n    if: needs.policy.outputs.full == 'true' && (needs.policy.outputs.game_package == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe'))\n"));
@@ -390,7 +395,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     'tests/packaged-game-download.mjs', 'tests/npm-installer.test.ts', 'tests/install-guide.test.ts', 'tests/stable-release.test.mjs']) {
     assert(!runCommands(ci).includes(command), `OpenGame CI must not validate the OpenMotion installer: ${command}`);
   }
-  assert(policy.includes("studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && '3' || (steps.scope.outputs.opengameRuntime == 'true' && '2' || '1') }}"));
+  assert(policy.includes("studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe' || steps.scope.outputs.opengameRuntime == 'true') && '3' || '1' }}"));
   for (const [lane, shard, scope] of [
     [checks, 1, " && needs.policy.outputs.full == 'true'"],
     [distribution, 2, " && matrix.suite == 'runtime-core'"],
@@ -402,12 +407,24 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     assert(shared.includes(`npm run test:studio -- --maxWorkers=3 --shard=${shard}/\${{ needs.policy.outputs.studio_shards }}`));
     assert(lane.indexOf('Install locked dependencies') < lane.indexOf('Studio regression on the shared install'));
   }
-  const gate = jobBody(ci, 'standalone');
-  assert(gate.includes("runs-on: ${{ needs.policy.outputs.windows_shim == 'true' && 'windows-2025' || ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04')) }}"));
-  const shim = stepBody(gate, 'Check real batch argument handling and shim resolution');
-  assert(shim.includes("needs.policy.outputs.windows_shim == 'true'"));
+  const runtimeShard3 = stepBody(distribution, 'Studio regression shard 3 on runtime lane');
+  assert(runtimeShard3.includes("if: github.event_name == 'pull_request' && matrix.suite == 'runtime' && github.base_ref != 'main' && github.base_ref != 'cloud/main' && github.base_ref != 'pilot/mfe'\n"));
+  assert(runtimeShard3.includes('npm run test:studio -- --maxWorkers=3 --shard=3/${{ needs.policy.outputs.studio_shards }}'));
+  assert(distribution.indexOf('Install locked dependencies') < distribution.indexOf('Studio regression shard 3 on runtime lane'));
+
+  const windowsShimJob = jobBody(ci, 'windows-shim');
+  assert.match(windowsShimJob, /^    needs: policy$/m);
+  assert(windowsShimJob.includes("\n    if: needs.policy.outputs.windows_shim == 'true'\n"));
+  assert.match(windowsShimJob, /^    runs-on: windows-2025$/m);
+  assert(windowsShimJob.includes('timeout-minutes: 7'));
+  assert(windowsShimJob.includes("PR_BUDGET_SECONDS: '300'"));
+  assert.doesNotMatch(windowsShimJob, /environment:|secrets\.|warp-tarballs/);
+  const shim = stepBody(windowsShimJob, 'Check real batch argument handling and shim resolution');
   assert(shim.includes('node --experimental-strip-types --test tests/agent-cmd-shim.test.ts'));
-  assert(gate.includes('WINDOWS_START_EPOCH: ${{ steps.windows.outputs.start }}'));
+
+  const gate = jobBody(ci, 'standalone');
+  assert(gate.includes("runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}"));
+  assert(!gate.includes('windows-2025'), 'standalone gate must stay on fast Linux while windows-shim runs in parallel');
   const smoke = stepBody(checks, 'Studio regression on the shared install');
   assert(stepBody(checks, 'Build standalone Chromium test image').includes('id: image'));
   assert(smoke.includes('"${{ steps.image.outcome }}" == success'));
@@ -663,7 +680,7 @@ test('workflow critical-path budget excludes runner queue wait and flags PR over
 
 test('standalone accepts exactly the expected outcomes for each scope and event', async () => {
   const gate = jobBody(await readFile(ciPath, 'utf8'), 'standalone');
-  const jobs = ['policy', 'checks', 'opentv', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution'];
+  const jobs = ['policy', 'checks', 'opentv', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution', 'windows-shim'];
   assert(gate.includes("if: ${{ github.event_name != 'pull_request' || !cancelled() }}"));
   assert(gate.includes(`needs: [${jobs.join(', ')}]`));
   assert(gate.includes('actions: read'));
@@ -708,6 +725,7 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
       const results = Object.fromEntries(jobs.map(job => [job, { result: full === 'true' ? 'success' : 'skipped' }]));
       results.policy = { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } };
       results.opentv = { result: opentvOnly === 'true' ? 'success' : 'skipped' };
+      results['windows-shim'] = { result: windowsShim === 'true' ? 'success' : 'skipped' };
       if (gameRules === 'true') results.checks.result = 'success';
       if (full === 'true' && gamePackage === 'false' && !(event === 'pull_request' && target.baseRef === 'pilot/mfe')) {
         results.game.result = 'skipped';

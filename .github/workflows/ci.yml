@@ -31,9 +31,11 @@ jobs:
       game_rules: ${{ steps.scope.outputs.gameRules }}
       game_package: ${{ steps.scope.outputs.gamePackage }}
       windows_shim: ${{ steps.scope.outputs.windowsShim }}
-      # Pilot PRs use the Game runner for the third shard because they skip cloud.
+      # PRs into main/cloud/main run shard 3 in cloud; pilot/mfe PRs run shard 3 in game;
+      # other runtime PRs (e.g. cloud/opendesign) run shard 3 in distribution (runtime) so all
+      # three runners split Studio tests evenly without adding any runner slot.
       # Cloud Studio PRs without OpenGame runtime regressions run all Studio tests in checks (1 shard).
-      studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && '3' || (steps.scope.outputs.opengameRuntime == 'true' && '2' || '1') }}
+      studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe' || steps.scope.outputs.opengameRuntime == 'true') && '3' || '1' }}
       docker_smoke: ${{ steps.scope.outputs.dockerSmoke }}
     steps:
       - name: Record job start
@@ -305,33 +307,43 @@ jobs:
       - name: Check source and Studio types
         if: needs.policy.outputs.full == 'true'
         run: |
-          npm run models:test
           (npm run check && npm run design:test && node --test --test-concurrency=4 tests/source-build-state.test.ts tests/runtime-env.test.ts tests/legacy-data-dir.test.ts tests/cloud-models.test.ts) &
           p1=$!
           npm run typecheck:studio &
           p2=$!
           npm run typecheck:backend &
           p3=$!
-          (npm run build:observability && npm run typecheck:cloud) &
+          (npm run models:test && npm run build:observability && npm run typecheck:cloud) &
           p4=$!
           status=0
           for pid in "$p1" "$p2" "$p3" "$p4"; do
             wait "$pid" || status=1
           done
           exit "$status"
+      - name: Cache public OpenTV npm downloads
+        if: needs.policy.outputs.full == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/opentv-npm-cache
+          key: opentv-npm-${{ runner.os }}-${{ hashFiles('services/opentv-api/package-lock.json') }}
+          restore-keys: opentv-npm-${{ runner.os }}-
       - name: Check OpenTV cloud service types and tests
         if: needs.policy.outputs.full == 'true'
         run: |
-          npm --prefix services/opentv-api ci --no-fund --no-audit --ignore-scripts
+          npm --prefix services/opentv-api ci --cache "$RUNNER_TEMP/opentv-npm-cache" --prefer-offline --no-fund --no-audit --ignore-scripts
           npm run typecheck:opentv:cloud
           npm run test:opentv:cloud
       - name: Check desktop contracts, connection and release policy
         if: needs.policy.outputs.full == 'true'
         run: |
-          node --test tests/connect-script.test.ts tests/connect-script-e2e.test.ts tests/local-atoms.test.ts tests/signed-config.test.ts
-          npm run desktop:build:hosted
-          node --test tests/desktop-contracts.test.ts tests/desktop-security-audit.test.ts tests/desktop-showcase-e2e.test.ts
-          node --test tests/studio-preview-release.test.ts tests/orbit-cloud-test-sync.test.mjs
+          node --test --test-concurrency=4 tests/connect-script.test.ts tests/connect-script-e2e.test.ts tests/local-atoms.test.ts tests/signed-config.test.ts tests/studio-preview-release.test.ts tests/orbit-cloud-test-sync.test.mjs &
+          p1=$!
+          (npm run desktop:build:hosted && node --test --test-concurrency=3 tests/desktop-contracts.test.ts tests/desktop-security-audit.test.ts tests/desktop-showcase-e2e.test.ts) &
+          p2=$!
+          status=0
+          wait "$p1" || status=1
+          wait "$p2" || status=1
+          exit "$status"
       - name: Measure component adoption and detached styles
         if: needs.policy.outputs.full == 'true'
         env:
@@ -395,9 +407,15 @@ jobs:
         with:
           node-version: '26.11.1'
           package-manager-cache: false
+      - name: Cache public OpenTV npm downloads
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/opentv-npm-cache
+          key: opentv-npm-${{ runner.os }}-${{ hashFiles('services/opentv-api/package-lock.json') }}
+          restore-keys: opentv-npm-${{ runner.os }}-
       - name: Check OpenTV cloud service and web studio types and tests
         run: |
-          npm --prefix services/opentv-api ci --no-fund --no-audit --ignore-scripts
+          npm --prefix services/opentv-api ci --cache "$RUNNER_TEMP/opentv-npm-cache" --prefer-offline --no-fund --no-audit --ignore-scripts
           # Mirror deploy/Dockerfile.opentv so packages/opentv-shared resolves zod without root npm ci.
           ln -sfn "$PWD/services/opentv-api/node_modules" "$PWD/node_modules"
           npm run typecheck:opentv:cloud
@@ -630,6 +648,10 @@ jobs:
         if: github.event_name == 'pull_request' && matrix.suite == 'runtime-core'
         env: *studio-env
         run: npm run test:studio -- --maxWorkers=3 --shard=2/${{ needs.policy.outputs.studio_shards }}
+      - name: Studio regression shard 3 on runtime lane
+        if: github.event_name == 'pull_request' && matrix.suite == 'runtime' && github.base_ref != 'main' && github.base_ref != 'cloud/main' && github.base_ref != 'pilot/mfe'
+        env: *studio-env
+        run: npm run test:studio -- --maxWorkers=3 --shard=3/${{ needs.policy.outputs.studio_shards }}
       - name: Build regression inputs
         run: |
           npm run build:studio &
@@ -646,12 +668,13 @@ jobs:
       - name: Validate tracking
         if: matrix.suite == 'runtime'
         run: |
-          node --test tests/design-system.test.ts
-          node --test tests/studio-boot-loading-browser.ts
-          node --test tests/studio-login-redirect-browser.mjs
-          node --test tests/studio-upgrade-attribution-browser.mjs
-          node --test tests/studio-embedded-login-browser.mjs
-          node --test tests/nb3-signup-grant-browser.mjs
+          node --test --test-concurrency=3 \
+            tests/design-system.test.ts \
+            tests/studio-boot-loading-browser.ts \
+            tests/studio-login-redirect-browser.mjs \
+            tests/studio-upgrade-attribution-browser.mjs \
+            tests/studio-embedded-login-browser.mjs \
+            tests/nb3-signup-grant-browser.mjs
       - name: OpenGame runtime regression
         if: matrix.suite == 'runtime-core' || (github.event_name != 'pull_request' && matrix.suite == 'runtime')
         run: |
@@ -675,37 +698,43 @@ jobs:
             tests/recreate-measure.test.ts tests/workflow.test.ts tests/catalog.test.ts \
             tests/inline-video.test.ts tests/extension-boundary.test.ts tests/connections.test.ts tests/readme-resources.test.ts \
             tests/motion-design-remix.test.ts tests/motion-package.test.ts tests/account-quota.test.ts tests/explore-preview.test.ts
-      - name: Game model sourcing adapter regression
+      - name: OpenGame read ownership, diagnostics and model adapters
         if: matrix.suite == 'runtime'
         run: |
-          pids=()
-          for script in \
-            tests/test_local_3d_generate.py \
-            tests/test_local_3d_inspection.py \
-            tests/test_local_3d_patch.py \
-            tests/test_project_atlas.py \
-            tests/test_stitch_part.py \
-            tests/test_game_model_tools.py \
-            tests/test_game_template_dev_delivery.py; do
-            python3 -B "$script" &
-            pids+=($!)
-          done
+          (
+            py_pids=()
+            for script in \
+              tests/test_local_3d_generate.py \
+              tests/test_local_3d_inspection.py \
+              tests/test_local_3d_patch.py \
+              tests/test_project_atlas.py \
+              tests/test_stitch_part.py \
+              tests/test_game_model_tools.py \
+              tests/test_game_template_dev_delivery.py; do
+              python3 -B "$script" &
+              py_pids+=($!)
+            done
+            py_status=0
+            for pid in "${py_pids[@]}"; do
+              wait "$pid" || py_status=1
+            done
+            exit "$py_status"
+          ) &
+          p1=$!
+          node --test --test-name-pattern='Cloud read ownership|OAuth Agent Workspace Access|OAuth Agent Project Visibility|Cloud game publication|Cloud Motion preview publication' tests/cloud/api-integration.test.ts &
+          p2=$!
+          (
+            node --test tests/local-read-ownership.test.ts
+            node --test --test-name-pattern='comment reads isolate workspaces' tests/review-comments.test.ts
+          ) &
+          p3=$!
+          node --test --test-skip-pattern="^CLI works without a running app" tests/diagnostics.test.ts &
+          p4=$!
           status=0
-          for pid in "${pids[@]}"; do
+          for pid in "$p1" "$p2" "$p3" "$p4"; do
             wait "$pid" || status=1
           done
           exit "$status"
-      - name: OpenGame read ownership
-        if: matrix.suite == 'runtime'
-        run: node --test --test-name-pattern='Cloud read ownership|OAuth Agent Workspace Access|OAuth Agent Project Visibility|Cloud game publication|Cloud Motion preview publication' tests/cloud/api-integration.test.ts
-      - name: Local workspace read ownership
-        if: matrix.suite == 'runtime'
-        run: |
-          node --test tests/local-read-ownership.test.ts
-          node --test --test-name-pattern='comment reads isolate workspaces' tests/review-comments.test.ts
-      - name: Application diagnostics
-        if: matrix.suite == 'runtime'
-        run: node --test --test-skip-pattern="^CLI works without a running app" tests/diagnostics.test.ts
       - name: Super Agent regression
         if: matrix.suite == 'runtime'
         timeout-minutes: 5
@@ -932,23 +961,60 @@ jobs:
           PR_BUDGET_SECONDS: '600'
         run: node .github/scripts/ci-timing.mjs
 
-  # The required gate also runs the real Windows shim test on full changes.
+  windows-shim:
+    name: Windows cmd-shim check
+    needs: policy
+    if: needs.policy.outputs.windows_shim == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 7
+    steps:
+      - name: Record job start
+        id: timing
+        shell: bash
+        run: echo "job_start=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - name: Checkout Windows shim test inputs
+        uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 1
+          lfs: false
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/ci-timing.mjs
+            /gateway/
+            /shared/
+            /tracking/
+            /tests/agent-cmd-shim.test.ts
+            /package.json
+            /package-lock.json
+      - name: Setup pinned Node on Windows
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26.11.1'
+          package-manager-cache: false
+      - name: Check real batch argument handling and shim resolution
+        timeout-minutes: 5
+        run: node --experimental-strip-types --test tests/agent-cmd-shim.test.ts
+      - name: Report job timing and warn on PR budget overruns
+        if: always()
+        env:
+          JOB_LABEL: Windows cmd-shim check
+          JOB_START_EPOCH: ${{ steps.timing.outputs.job_start }}
+          PR_BUDGET_SECONDS: '300'
+        run: node .github/scripts/ci-timing.mjs
+
+  # Required gate runs on fast Linux once all parallel lanes (including windows-shim when scoped) finish.
   standalone:
     # Run after skips and failures, but release the PR concurrency group on cancellation.
     if: ${{ github.event_name != 'pull_request' || !cancelled() }}
-    needs: [policy, checks, opentv, game, cloud, cloud-unit, platform-reliability, studio, distribution]
+    needs: [policy, checks, opentv, game, cloud, cloud-unit, platform-reliability, studio, distribution, windows-shim]
     permissions:
       contents: read
       actions: read
     # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
-    runs-on: ${{ needs.policy.outputs.windows_shim == 'true' && 'windows-2025' || ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04')) }}
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
     timeout-minutes: 7
     steps:
-      - name: Record Windows validation start
-        id: windows
-        if: needs.policy.outputs.windows_shim == 'true'
-        shell: bash
-        run: echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Checkout tracked source for draft scan
         if: github.event.pull_request.draft == true
         uses: actions/checkout@v6.0.2
@@ -995,7 +1061,7 @@ jobs:
             (process.env.GITHUB_EVENT_NAME === 'push' && (process.env.GITHUB_REF === 'refs/heads/main' || process.env.GITHUB_REF === 'refs/heads/cloud/main')) ||
             (process.env.GITHUB_EVENT_NAME === 'pull_request' && (process.env.PR_BASE_REF === 'main' || process.env.PR_BASE_REF === 'cloud/main'));
           const pilotPr = process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.PR_BASE_REF === 'pilot/mfe';
-          for (const job of ['policy', 'checks', 'opentv', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
+          for (const job of ['policy', 'checks', 'opentv', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution', 'windows-shim']) {
             const result = results[job]?.result;
             const separateOutsidePR = job === 'platform-reliability' || job === 'cloud-unit' || job === 'studio';
             const cloudJob = job === 'cloud' || job === 'cloud-unit';
@@ -1009,7 +1075,8 @@ jobs:
               job === 'policy' ||
               (job === 'opentv' && opentvOnly === 'true') ||
               (job === 'checks' && gameRules === 'true') ||
-              (full === 'true' && job !== 'opentv' && (!cloudJob || cloudTarget) &&
+              (job === 'windows-shim' && windowsShim === 'true') ||
+              (full === 'true' && job !== 'opentv' && job !== 'windows-shim' && (!cloudJob || cloudTarget) &&
                 (job !== 'game' || gameRequired) &&
                 (job !== 'distribution' || distributionRequired) &&
                 (!separateOutsidePR || process.env.GITHUB_EVENT_NAME !== 'pull_request'));
@@ -1031,18 +1098,8 @@ jobs:
           sparse-checkout: |
             /.github/scripts/ci-timing.mjs
             /.github/scripts/check-internal-sdk.mjs
-            /gateway/
-            /shared/
-            /tracking/
-            /tests/agent-cmd-shim.test.ts
             /package.json
             /package-lock.json
-      - name: Setup pinned Node on Windows
-        if: "!cancelled() && needs.policy.outputs.windows_shim == 'true'"
-        uses: actions/setup-node@v6
-        with:
-          node-version: '26.11.1'
-          package-manager-cache: false
       - name: Fetch main base and PR commits for internal SDK check
         shell: bash
         if: github.event.pull_request.draft != true && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
@@ -1059,15 +1116,10 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: node .github/scripts/check-internal-sdk.mjs
-      - name: Check real batch argument handling and shim resolution
-        if: "!cancelled() && needs.policy.outputs.windows_shim == 'true'"
-        timeout-minutes: 5
-        run: node --experimental-strip-types --test tests/agent-cmd-shim.test.ts
       - name: Report workflow timing and warn on PR budget overruns
         if: always() && github.event.pull_request.draft != true
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          WINDOWS_START_EPOCH: ${{ steps.windows.outputs.start }}
           PR_CRITICAL_PATH_BUDGET_SECONDS: '600'
           PR_TOTAL_RUNNER_BUDGET_SECONDS: '2700'
         run: node .github/scripts/ci-timing.mjs --workflow-budget

@@ -76,17 +76,33 @@ const cloudStudioOnlyPath = file => (
   || file === 'AGENTS.md'
 );
 
-const windowsShimPath = file => (
-  file.startsWith('gateway/')
-  || file.startsWith('shared/')
-  || file.startsWith('tracking/')
-  || file === 'tests/agent-cmd-shim.test.ts'
-  || file === 'package.json'
-  || file === 'package-lock.json'
-  || file === '.node-version'
-  || file === '.github/workflows/ci.yml'
-  || file === '.github/scripts/ci-scope.mjs'
-);
+// Runtime dependency boundary of tests/agent-cmd-shim.test.ts on Windows (cmd.exe / .cmd / PATHEXT).
+// Unrelated gateway/cloud/*, shared/*, and tracking/* files are already covered by Linux checks/runtime-core;
+// non-PR runs (push / workflow_dispatch) unconditionally enable windowsShim below.
+const windowsShimFiles = new Set([
+  'tests/agent-cmd-shim.test.ts',
+  'gateway/agent-discovery.ts',
+  'gateway/agent-bridge-script.ts',
+  'gateway/agents.ts',
+  'gateway/super-agent-codex.ts',
+  'gateway/super-agent-usage.ts',
+  'gateway/network.ts',
+  'gateway/public-address-error.ts',
+  'shared/local-agents.ts',
+  'shared/agent-runtimes.ts',
+  'shared/runtime-env.ts',
+  'shared/lifecycle.ts',
+  'shared/asset-library.ts',
+  'shared/api-paths.ts',
+  'tracking/tool-fields.ts',
+  'package.json',
+  'package-lock.json',
+  '.node-version',
+  '.github/workflows/ci.yml',
+  '.github/scripts/ci-scope.mjs',
+]);
+
+const windowsShimPath = file => windowsShimFiles.has(file);
 
 const dockerSmokePath = file => (
   file.startsWith('deploy/')
