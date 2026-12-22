@@ -49,6 +49,21 @@ export interface TvSuperAgentCreateCanvasRequest {
   aspectRatio?: string;
   scenario?: string;
   referenceUrl?: string;
+  templateId?: string;
+}
+
+export interface TvInternalTemplateItem {
+  id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  aspectRatio?: string;
+  nodeCount?: number;
+  kind: 'workflow' | 'interactive';
+}
+
+export interface TvInternalTemplateListResponse {
+  templates: TvInternalTemplateItem[];
 }
 
 export interface TvSuperAgentCanvasSummary {
@@ -171,6 +186,7 @@ export interface TvInternalQuoteCard {
   expectedRevision: string;
   batchId: string;
   nodeId?: string;
+  nodeIds?: string[];
   pricedNodeIds?: string[];
   expiresAt?: string;
 }
@@ -187,6 +203,7 @@ export interface TvInternalProduceRequest {
   quoteId: string;
   stage?: 'casting' | 'keyframes' | 'production' | 'stitch' | 'retake';
   nodeId?: string;
+  nodeIds?: string[];
   targetNodeId?: string;
 }
 
@@ -276,8 +293,12 @@ export interface TvStudioRouteMessage {
 export interface TvStudioSuperAgentLaunchMessage {
   type: 'opentv:super-agent';
   prompt: string;
-  projectId: string;
-  canvasId: string;
+  projectId?: string;
+  canvasId?: string;
+  files?: File[];
+  aspectRatio?: string;
+  executionMode?: 'auto' | 'plan' | 'canvas';
+  permissionMode?: 'on-request' | 'auto';
 }
 
 export type TvStudioEmbedMessage =
@@ -286,3 +307,7 @@ export type TvStudioEmbedMessage =
   | TvStudioNavigateMessage
   | TvStudioRouteMessage
   | TvStudioSuperAgentLaunchMessage;
+
+export * from './canvas-nodes.ts';
+export * from './quote-scope.ts';
+export * from './text-sanitize.ts';

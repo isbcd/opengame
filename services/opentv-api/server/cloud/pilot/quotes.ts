@@ -1,36 +1,261 @@
 import { createHmac } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
+import {
+  SUBSET_SCOPE_PREFIX,
+  TV_QUOTE_MAX_NODES,
+  QuoteScopeValidationError,
+  canonicalQuoteNodeScope as sharedCanonicalQuoteNodeScope,
+  parseQuoteNodeScope as sharedParseQuoteNodeScope,
+} from '../../../../../packages/opentv-contracts/quote-scope.ts';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CanvasEdge, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
-import { orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
+import { InvalidGraph, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
 import { advance, type Transport } from '../workers/gen/queue.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
 import { graphSchema, type Media } from './media.ts';
 
-export const batch = z.strictObject({ canvasId: id, expectedRevision: revision, batchId: id, nodeId: id.optional() });
+export { SUBSET_SCOPE_PREFIX };
+
+export const batch = z.strictObject({
+  canvasId: id,
+  expectedRevision: revision,
+  batchId: id,
+  nodeId: id.optional(),
+  nodeIds: z.array(id).min(1).max(TV_QUOTE_MAX_NODES).optional(),
+});
 type Batch = z.infer<typeof batch>;
 const retake = batch.extend({ requestId: id, targetNodeId: id });
 const quotePath = '/projects/:project/quote-confirmations';
+
+export function hasPricedModel(node: { data?: Record<string, unknown> }): boolean {
+  return typeof node.data?.model === 'string' && node.data.model.trim().length > 0;
+}
+
+export function canonicalQuoteNodeScope(
+  nodeId: string | undefined,
+  nodeIds: readonly string[] | undefined,
+  allPricedIds: ReadonlySet<string> | readonly string[],
+): string | undefined {
+  try {
+    return sharedCanonicalQuoteNodeScope(nodeId, nodeIds, allPricedIds);
+  } catch (err) {
+    if (err instanceof QuoteScopeValidationError) {
+      throw new Denied(400, 'INVALID_BATCH', { detail: err.message });
+    }
+    throw err;
+  }
+}
+
+export function parseQuoteNodeScope(scope: string | null | undefined): string[] | undefined {
+  try {
+    return sharedParseQuoteNodeScope(scope);
+  } catch (err) {
+    if (err instanceof QuoteScopeValidationError) {
+      throw new Denied(400, 'INVALID_BATCH', { detail: err.message });
+    }
+    throw err;
+  }
+}
+
+/**
+ * Computes direct-and-transitive upstream parent dependencies among `selectedIds` over the full
+ * original edge list. Intermediate unquoted or reference nodes (e.g. `A -> B -> C` where `B` is
+ * unquoted) bridge `A` to `C` instead of severing execution order.
+ */
+export function computeTransitiveParents(
+  edges: readonly Pick<CanvasEdge, 'source' | 'target'>[] | undefined,
+  selectedIds: ReadonlySet<string>,
+): Map<string, string[]> {
+  const incoming = new Map<string, string[]>();
+  for (const edge of edges ?? []) {
+    if (!edge?.source || !edge?.target) continue;
+    let list = incoming.get(edge.target);
+    if (!list) {
+      list = [];
+      incoming.set(edge.target, list);
+    }
+    list.push(edge.source);
+  }
+  const parentsByNode = new Map<string, string[]>();
+  for (const nodeId of selectedIds) {
+    const found = new Set<string>();
+    const visited = new Set<string>([nodeId]);
+    const queue = [...(incoming.get(nodeId) ?? [])];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      if (visited.has(curr)) continue;
+      visited.add(curr);
+      if (selectedIds.has(curr)) {
+        found.add(curr);
+      } else {
+        for (const prev of incoming.get(curr) ?? []) {
+          if (!visited.has(prev)) queue.push(prev);
+        }
+      }
+    }
+    parentsByNode.set(nodeId, [...found]);
+  }
+  return parentsByNode;
+}
+
+/**
+ * Plans execution steps for `quotedNodeIds` against the FULL original canvas graph so unpriced
+ * reference media / director / editor nodes remain intact for prompt & dependency resolution,
+ * and subset quotes preserve transitive `A -> B -> C` ordering.
+ */
+export function planQuotedSteps(
+  graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
+  quotedNodeIds: ReadonlySet<string>,
+): Step[] {
+  if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) {
+    throw new InvalidGraph();
+  }
+  const nodeIds = new Set<string>();
+  const incoming = new Map<string, string[]>();
+  for (const node of graph.nodes) {
+    if (typeof node?.id !== 'string' || !node.id || nodeIds.has(node.id) || !node.data) {
+      throw new InvalidGraph();
+    }
+    nodeIds.add(node.id);
+    incoming.set(node.id, []);
+  }
+  for (const edge of graph.edges ?? []) {
+    if (!nodeIds.has(edge?.source) || !nodeIds.has(edge?.target)) {
+      throw new InvalidGraph();
+    }
+    incoming.get(edge.target)!.push(edge.source);
+  }
+
+  // Verify the full graph is acyclic before computing transitive dependencies.
+  const perm = new Set<string>();
+  const temp = new Set<string>();
+  const checkAcyclic = (curr: string) => {
+    if (perm.has(curr)) return;
+    if (temp.has(curr)) throw new InvalidGraph();
+    temp.add(curr);
+    for (const prev of incoming.get(curr) ?? []) checkAcyclic(prev);
+    temp.delete(curr);
+    perm.add(curr);
+  };
+  for (const curr of nodeIds) checkAcyclic(curr);
+
+  const stepById = new Map<string, Step>();
+  for (const node of graph.nodes) {
+    if (!quotedNodeIds.has(node.id)) continue;
+    const [step] = planSteps(graph, node.id);
+    if (!step) throw new InvalidGraph();
+    stepById.set(node.id, step);
+  }
+  if (stepById.size === 0) throw new InvalidGraph();
+
+  const parentsByNode = computeTransitiveParents(graph.edges, quotedNodeIds);
+  const ordered: Step[] = [];
+  const emitted = new Set<string>();
+  const visiting = new Set<string>();
+  const emit = (curr: string) => {
+    if (emitted.has(curr)) return;
+    if (visiting.has(curr)) throw new InvalidGraph();
+    visiting.add(curr);
+    const parents = parentsByNode.get(curr) ?? [];
+    for (const parent of parents) emit(parent);
+    visiting.delete(curr);
+    emitted.add(curr);
+    const step = stepById.get(curr)!;
+    ordered.push({ ...step, parents });
+  };
+  for (const node of graph.nodes) {
+    if (stepById.has(node.id)) emit(node.id);
+  }
+  return ordered;
+}
+
+export function isNodeInQuoteScope(scope: string | null | undefined, targetNodeId: string): boolean {
+  const ids = parseQuoteNodeScope(scope);
+  if (!ids) return true;
+  return ids.includes(targetNodeId);
+}
 
 // The deployed ledger has no separate batch, fingerprint or run columns.
 // The quote key commits to the exact graph version, batch and priced node set.
 // A batch's run ID excludes price and member so a second card cannot
 // mint a new budget for the same inputs after a price or membership change.
-export function fingerprint(project: string, input: Batch, graphText: string) {
+export function fingerprint(
+  project: string,
+  input: Pick<Batch, 'canvasId' | 'expectedRevision' | 'batchId'> & { nodeId?: string },
+  graphText: string,
+) {
   return digest(
-    JSON.stringify([project, input.canvasId, input.expectedRevision, input.batchId, input.nodeId, graphText]),
+    JSON.stringify([project, input.canvasId, input.expectedRevision, input.batchId, input.nodeId ?? null, graphText]),
   );
 }
 
 export function selectQuotedNodes<T extends { id: string; data: Record<string, unknown> }>(
   nodes: readonly T[],
-  nodeId?: string,
+  nodeScope?: string,
 ): T[] {
-  const selected = nodes.filter((n) => (nodeId ? n.id === nodeId : Boolean(n.data?.model)));
+  const scopedIds = parseQuoteNodeScope(nodeScope);
+  if (scopedIds) {
+    if (!scopedIds.length || scopedIds.length > 100) {
+      throw new Denied(400, 'INVALID_BATCH', {
+        detail: 'INVALID_BATCH: Requested node subset is empty or exceeds the 100-node batch limit.',
+      });
+    }
+    const byId = new Map<string, T>();
+    for (const item of nodes) {
+      if (byId.has(item.id)) {
+        throw new Denied(400, 'INVALID_BATCH', {
+          detail: `INVALID_BATCH: Duplicate node ID "${item.id}" found on canvas.`,
+        });
+      }
+      byId.set(item.id, item);
+    }
+    const missingNodeIds: string[] = [];
+    const unpricedNodeIds: string[] = [];
+    const targetSet = new Set(scopedIds);
+    for (const requestedId of scopedIds) {
+      const found = byId.get(requestedId);
+      if (!found) {
+        missingNodeIds.push(requestedId);
+      } else if (!hasPricedModel(found)) {
+        unpricedNodeIds.push(requestedId);
+      }
+    }
+    if (missingNodeIds.length > 0 || unpricedNodeIds.length > 0) {
+      const reasons: string[] = [];
+      if (missingNodeIds.length > 0) {
+        reasons.push(`node(s) not found on canvas: ${missingNodeIds.join(', ')}`);
+      }
+      if (unpricedNodeIds.length > 0) {
+        reasons.push(
+          `node(s) missing data.model: ${unpricedNodeIds.join(', ')} (configure a supported model ID such as "nano-banana-3" or "happywan")`,
+        );
+      }
+      throw new Denied(400, 'INVALID_BATCH', {
+        detail: `INVALID_BATCH: ${reasons.join('; ')}.`,
+        ...(missingNodeIds.length ? { missingNodeIds } : {}),
+        ...(unpricedNodeIds.length ? { unpricedNodeIds } : {}),
+      });
+    }
+    return nodes.filter((n) => targetSet.has(n.id));
+  }
+
+  const selected = nodes.filter((n) => hasPricedModel(n));
   if (!selected.length || selected.length > 100 || new Set(selected.map((n) => n.id)).size !== selected.length) {
-    throw new Denied(400, 'INVALID_BATCH');
+    const unpricedNodeIds = nodes.filter((n) => !hasPricedModel(n)).map((n) => n.id);
+    const detail =
+      nodes.length === 0
+        ? 'INVALID_BATCH: Canvas has no nodes. Author priced image/video/audio nodes with data.model first.'
+        : selected.length === 0
+          ? `INVALID_BATCH: No priced nodes have data.model configured (unpriced nodes: ${unpricedNodeIds.slice(0, 12).join(', ')}). Configure data.model on each image/video/audio node first.`
+          : selected.length > 100
+            ? `INVALID_BATCH: Canvas has ${selected.length} priced nodes, exceeding the maximum batch size of 100.`
+            : 'INVALID_BATCH: Duplicate node IDs found in canvas batch.';
+    throw new Denied(400, 'INVALID_BATCH', {
+      detail,
+      ...(selected.length === 0 && unpricedNodeIds.length ? { unpricedNodeIds } : {}),
+    });
   }
   return selected;
 }
@@ -64,7 +289,9 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
   );
   if (!canvas || canvas.revision !== input.expectedRevision) throw new Denied(409, 'REVISION_CONFLICT');
   const { nodes } = graphSchema.parse(JSON.parse(canvas.graph));
-  const selected = selectQuotedNodes(nodes, input.nodeId);
+  const allPricedIds = new Set(nodes.filter(hasPricedModel).map((n) => n.id));
+  const nodeScope = canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
+  const selected = selectQuotedNodes(nodes, nodeScope);
   const costs = new Map<string, bigint>();
   let baseline = 0n;
   for (const item of selected) {
@@ -75,16 +302,31 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
     costs.set(item.id, cost);
     baseline += cost;
   }
-  const inputFingerprint = fingerprint(project, input, canvas.graph);
+  const inputFingerprint = fingerprint(
+    project,
+    {
+      canvasId: input.canvasId,
+      expectedRevision: input.expectedRevision,
+      batchId: input.batchId,
+      ...(nodeScope ? { nodeId: nodeScope } : {}),
+    },
+    canvas.graph,
+  );
   const signature = signQuoteCard(secret, actor, inputFingerprint, costs);
+  const scopedIds = parseQuoteNodeScope(nodeScope);
   const card = {
     quoteId: inputFingerprint + signature,
     inputFingerprint,
     baselineCost: String(baseline),
     retakeCap: String(baseline / 5n),
-    ...input,
+    canvasId: input.canvasId,
+    expectedRevision: input.expectedRevision,
+    batchId: input.batchId,
+    ...(scopedIds && scopedIds.length === 1 ? { nodeId: scopedIds[0] } : {}),
+    ...(scopedIds && scopedIds.length > 1 ? { nodeIds: scopedIds } : {}),
+    pricedNodeIds: [...costs.keys()],
   };
-  return { card, costs, graphText: canvas.graph as string };
+  return { card, costs, graphText: canvas.graph as string, nodeScope };
 }
 
 async function queue(
@@ -167,7 +409,7 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?
       const body = await c.req.json();
       const order = action === 'retakes' ? retake.parse(body) : undefined;
       const input = order ?? batch.parse(body);
-      const { card, costs, graphText } = await price(db, media, secret, actor, project, input);
+      const { card, costs, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
       if (!sameSecret(quote, card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
       const { workspaceId, memberId } = actor;
       const session = await db.query(
@@ -219,9 +461,9 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?
         }
         const inserted = await client.query(
           `INSERT INTO tv_quote_confirmations
-          (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id)
-          VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
-          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, input.nodeId ?? null],
+          (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id,session_sha256)
+          VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
+          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, nodeScope ?? null, sessionHash],
         );
         const confirmed = await client.query(
           `SELECT 1 FROM tv_quote_confirmations WHERE workspace_id=$1
@@ -236,8 +478,7 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?
           throw new Denied(409, 'BATCH_ALREADY_CONFIRMED');
         }
         if (inserted.rowCount && getBus) {
-          const allSteps = planSteps(parsedGraph, input.nodeId);
-          const quotedSteps = allSteps.filter(s => costs.has(s.nodeId));
+          const quotedSteps = planQuotedSteps(parsedGraph, new Set(costs.keys()));
           if (quotedSteps.length > 0 && await stageOrders(client, actor, project, input, quote, card.inputFingerprint, quotedSteps)) {
             dispatchRef.current = { runId: card.inputFingerprint, steps: quotedSteps };
           }
