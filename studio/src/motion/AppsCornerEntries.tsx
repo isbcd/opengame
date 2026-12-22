@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -6,7 +7,8 @@ import { useI18n } from '../i18n/I18n';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { useCommunityLink } from './CommunityLink';
+import { CommunityLink, useCommunityLink } from './CommunityLink';
+import { GitHubLink } from './GitHubLink';
 import type { CreativePage } from './exploreTracking';
 import { FeedbackPopover } from './FeedbackPopover';
 import { PricingEntry } from './PricingEntry';
@@ -74,7 +76,7 @@ export function StageTopRightBar({
 }
 
 /** Bottom-left permanent sidebar utility button for downloading the Mac/Windows desktop app. */
-export function SidebarDownloadDesktopLink({ trackingPage }: { trackingPage: CreativePage }) {
+function SidebarDownloadDesktopLink({ trackingPage }: { trackingPage: CreativePage }) {
   const { locale, t } = useI18n();
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   if (isDesktopApp()) return null;
@@ -110,8 +112,20 @@ export function SidebarDownloadDesktopLink({ trackingPage }: { trackingPage: Cre
   );
 }
 
-/** Bottom-right Intercom-style `?` floating help menu consolidating Help Center, Community, and Support/Feedback. */
-export function FloatingHelpWidget() {
+export function SidebarFooterLinks({ trackingPage, showHelp }: { trackingPage: CreativePage; showHelp: boolean }) {
+  return (
+    <>
+      {showHelp && <HelpMenu inDrawer />}
+      <SidebarDownloadDesktopLink trackingPage={trackingPage} />
+      <div className="om-app-sidebar-links">
+        <CommunityLink />
+        <GitHubLink />
+      </div>
+    </>
+  );
+}
+
+export function HelpMenu({ inDrawer = false }: { inDrawer?: boolean }) {
   const { locale, t } = useI18n();
   const community = useCommunityLink();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -122,16 +136,21 @@ export function FloatingHelpWidget() {
   const supportLabel = hasLiveChat ? t('Contact Support') : t('Send feedback');
   const communityLabel = community.platform === 'Discord' ? t('Join Discord') : t('Join Feishu group');
 
-  return (
-    <div className={styles.floatingHelpRoot} data-testid="floating-help-widget">
+  const menu = (
+    <>
       <Menu
-        tooltip={t('Help')}
+        tooltip={inDrawer ? undefined : t('Help')}
         modal={false}
         side="top"
-        align="end"
+        align={inDrawer ? 'start' : 'end'}
         aria-label={t('Help')}
         className="om-selection-panel om-menu-panel"
-        trigger={
+        trigger={inDrawer ? (
+          <Button variant="plain" type="button" className="om-app-sidebar-item">
+            <RemixIcon name="question-line" size={18} />
+            <span className="om-app-sidebar-item-label">{t('Help')}</span>
+          </Button>
+        ) : (
           <IconButton
             variant="ghost"
             type="button"
@@ -139,7 +158,7 @@ export function FloatingHelpWidget() {
             aria-label={t('Help')}
             icon={<RemixIcon name="question-line" size={18} />}
           />
-        }
+        )}
       >
         <MenuItem
           render={<a href={helpHref} target="_blank" rel="noopener noreferrer" />}
@@ -188,6 +207,9 @@ export function FloatingHelpWidget() {
         </MenuItem>
       </Menu>
       <FeedbackPopover open={feedbackOpen} onOpenChange={setFeedbackOpen} hideTrigger />
-    </div>
+    </>
+  );
+  return inDrawer ? menu : (
+    <div className={styles.floatingHelpRoot} data-testid="floating-help-widget">{menu}</div>
   );
 }
