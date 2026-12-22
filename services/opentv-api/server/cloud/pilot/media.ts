@@ -3,10 +3,22 @@ import { TV_MAX_BATCH_COUNT } from '../../../../../packages/opentv-contracts/quo
 import { sanitizeSafeText } from '../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-prefix.ts';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { mapStatusToFailureCode, type CloudMonitor, type OpenTvCallerSource, type OpenTvModality } from '../metrics.ts';
 import { Denied, id, type DeniedStatus } from './access.ts';
 import { adaptCanvasNodesForCloud, adaptWorkflowTemplateForCloud } from './template-models.ts';
 
 export { adaptCanvasNodesForCloud, adaptWorkflowTemplateForCloud };
+
+export const CREDITS_PER_USD = 10_000;
+
+export interface DetailedMediaEstimate {
+  credits: number;
+  costUsd: number;
+  waived: boolean;
+  exact: boolean;
+  concurrency?: number;
+  expiresAt?: string;
+}
 
 export const node = z.looseObject({ id, type: z.string().optional(), data: z.record(z.string(), z.unknown()) });
 export const edge = z.looseObject({ source: id, target: id });
@@ -25,6 +37,8 @@ const mediaInput = z.object({
   prompt: z.string().max(16_000).optional(),
   dialogueText: z.string().max(16_000).optional(),
   text: z.string().max(16_000).optional(),
+  inputImages: z.number().int().min(0).max(32).optional(),
+  inputVideoSeconds: z.number().int().min(0).max(3600).optional(),
   batchCount: z.number().int().min(1).max(TV_MAX_BATCH_COUNT).optional(),
 });
 
@@ -87,7 +101,7 @@ async function readBoundedErrorBody(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function parseUpstreamErrorBody(response: Response): Promise<{ rawCode: unknown; rawMessage: string }> {
+export async function parseUpstreamErrorBody(response: Response): Promise<{ rawCode: unknown; rawMessage: string }> {
   const rawText = await readBoundedErrorBody(response);
   let parsed: Record<string, unknown> | null = null;
   if (rawText.trim().startsWith('{')) {
@@ -115,6 +129,7 @@ async function parseUpstreamErrorBody(response: Response): Promise<{ rawCode: un
     (typeof nestedError?.message === 'string' && nestedError.message)
     || (typeof parsed?.message === 'string' && parsed.message)
     || (typeof parsed?.detail === 'string' && parsed.detail)
+    || (Array.isArray(parsed?.issues) && typeof parsed.issues[0]?.message === 'string' && parsed.issues[0].message)
     || (typeof parsed?.error === 'string' && parsed.error)
     || (!parsed && rawText && !isRawStructuredOrHtml ? rawText : '');
   return { rawCode, rawMessage };
@@ -152,6 +167,8 @@ const AUDIO_MODEL_RE = /tts|elevenlabs|music|speech|sfx|audio/i;
 const TEXT_MODEL_RE = /gemini|deepseek|gpt-4|gpt-5|claude|qwen/i;
 
 const DEFAULT_CLOUD_MODEL_ALIASES: Record<string, string> = {
+  'google/gemini-3.8-flash': 'gemini-3.8-flash',
+  'deepseek-ai/deepseek-v4.1-flash': 'deepseek-v4.1-flash',
   'happywan-i2v': 'happywan',
   'happywan-t2v': 'happywan',
   'happywan-flf': 'happywan',
@@ -184,6 +201,8 @@ export interface CloudCatalogModelEntry {
   providerKind: 'opendesign-account';
   modality: 'image' | 'video' | 'audio' | 'text';
   audioSubKind?: 'tts' | 'music' | 'sfx';
+  voices?: string[];
+  defaultVoice?: string;
   categories: string[];
   description: string;
   supportedModes: string[];
@@ -231,7 +250,7 @@ export function resolveCloudTextModels(env: NodeJS.ProcessEnv = process.env): Cl
     const parsed = cloudTextModelConfigSchema.safeParse(JSON.parse(raw));
     if (!parsed.success || parsed.data.length === 0) return DEFAULT_CLOUD_TEXT_MODELS;
     return parsed.data.map(item => ({
-      id: item.id,
+      id: normalizeCloudMediaModel(item.id, env),
       name: item.name,
       displayName: item.displayName ?? item.name,
       providerId: 'opendesign-account',
@@ -272,17 +291,54 @@ function inferModality(spec: z.infer<typeof mediaInput>, bareModel: string): 'im
 const NON_GENERATION_AUDIO_MODEL_RE =
   /(?:^|[-_/])(?:whisper|transcrib|transcription|recognition|asr|stt|realtime)(?:[-_/]|$)|seed-audio|gpt-(?:4o-)?audio/i;
 
-function normalizeCloudCatalogRow(row: Record<string, unknown>): CloudCatalogModelEntry | null {
-  const rawModel = String(row.model ?? row.id ?? '').trim();
+function catalogSpeechVoices(
+  row: Record<string, unknown>,
+  caps: Record<string, unknown>,
+): { voices: string[]; defaultVoice?: string } {
+  const schema = row.input_schema as { properties?: { voice?: { enum?: unknown; default?: unknown } } } | undefined;
+  const parameters = row.parameters as { voice?: { enum?: unknown; default?: unknown } } | undefined;
+  const capGroup = caps.voices && typeof caps.voices === 'object' && !Array.isArray(caps.voices)
+    ? (caps.voices as { values?: unknown; default?: unknown })
+    : undefined;
+  let voices: string[] = [];
+  for (const values of [
+    schema?.properties?.voice?.enum,
+    row.voices,
+    Array.isArray(caps.voices) ? caps.voices : capGroup?.values,
+    parameters?.voice?.enum,
+  ]) {
+    if (!Array.isArray(values)) continue;
+    const ids = values.map(value => typeof value === 'string' ? value : value?.id ?? value?.voice_id)
+      .filter((id): id is string => typeof id === 'string' && !!id.trim()).map(id => id.trim());
+    if (ids.length) {
+      voices = [...new Set(ids)];
+      break;
+    }
+  }
+  const preferred = schema?.properties?.voice?.default
+    ?? caps.default_voice
+    ?? capGroup?.default
+    ?? parameters?.voice?.default;
+  const declaredDefault = typeof preferred === 'string' ? preferred.trim() : '';
+  const defaultVoice = declaredDefault && (!voices.length || voices.includes(declaredDefault))
+    ? declaredDefault
+    : undefined;
+  return { voices, ...(defaultVoice ? { defaultVoice } : {}) };
+}
+
+function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.ProcessEnv): CloudCatalogModelEntry | null {
+  const rawCandidate = typeof row.model === 'string' ? row.model : typeof row.id === 'string' ? row.id : '';
+  const rawModel = rawCandidate.trim();
   if (!rawModel) return null;
   const bare = rawModel.replace(/^opendesign:/, '');
   const kind = String(row.kind ?? row.modality ?? '').toLowerCase();
+  const textId = normalizeCloudMediaModel(rawModel, env);
   const modality: 'image' | 'video' | 'audio' | 'text' =
     kind.includes('video')
       ? 'video'
       : kind.includes('audio') || kind.includes('speech') || kind.includes('music')
         ? 'audio'
-        : kind.includes('text') || kind.includes('chat')
+        : kind.includes('text') || kind.includes('chat') || DEFAULT_CLOUD_TEXT_MODELS.some(model => model.id === textId)
           ? 'text'
           : 'image';
   // Exclude ASR / multimodal audio-understanding models (e.g. seed-audio-1.5) from audio generation catalog entries.
@@ -310,14 +366,16 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>): CloudCatalogMod
           ? ['chat', 'director']
           : ['text-to-image', 'image-to-image'];
   const caps = (row.capabilities && typeof row.capabilities === 'object' ? row.capabilities : {}) as Record<string, unknown>;
+  const speechVoices = audioSubKind === 'tts' ? catalogSpeechVoices(row, caps) : undefined;
   return {
-    id: `opendesign:${bare}`,
+    id: modality === 'text' ? textId : `opendesign:${bare}`,
     name: String(row.display_name ?? row.name ?? bare),
     displayName: String(row.display_name ?? row.name ?? bare),
     providerId: 'opendesign-account',
     providerKind: 'opendesign-account' as const,
     modality,
     ...(audioSubKind ? { audioSubKind } : {}),
+    ...(speechVoices ? { voices: speechVoices.voices, ...(speechVoices.defaultVoice ? { defaultVoice: speechVoices.defaultVoice } : {}) } : {}),
     categories: [modality.toUpperCase()],
     description: typeof row.description === 'string' ? row.description : '',
     supportedModes,
@@ -332,7 +390,7 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>): CloudCatalogMod
 
 const DEFAULT_CLOUD_TEXT_MODELS: CloudCatalogModelEntry[] = [
   {
-    id: 'google/gemini-3.8-flash',
+    id: 'gemini-3.8-flash',
     name: 'Gemini 3.8 Flash',
     displayName: 'Gemini 3.8 Flash',
     providerId: 'opendesign-account',
@@ -344,7 +402,7 @@ const DEFAULT_CLOUD_TEXT_MODELS: CloudCatalogModelEntry[] = [
     source: 'live',
   },
   {
-    id: 'deepseek-ai/deepseek-v4.1-flash',
+    id: 'deepseek-v4.1-flash',
     name: 'DeepSeek V4.1 Flash',
     displayName: 'DeepSeek V4.1 Flash',
     providerId: 'opendesign-account',
@@ -430,6 +488,10 @@ export function prepareMediaEstimateSpec(
     ...(modality === 'video' && spec.generateAudio !== undefined
       ? { audio: spec.generateAudio ? 'on' : 'off' }
       : {}),
+    ...(spec.inputImages && spec.inputImages > 0 ? { input_images: spec.inputImages } : {}),
+    ...(modality === 'video' && spec.inputVideoSeconds && spec.inputVideoSeconds > 0
+      ? { has_video_input: true, input_video_seconds: spec.inputVideoSeconds }
+      : {}),
     ...(inputCharacters ? { input_characters: inputCharacters } : {}),
   };
   return {
@@ -441,9 +503,20 @@ export function prepareMediaEstimateSpec(
   };
 }
 
-export function mediaRequest(env: NodeJS.ProcessEnv, request = fetch) {
+export function mediaRequest(
+  env: NodeJS.ProcessEnv,
+  request = fetch,
+  monitor?: Pick<CloudMonitor, 'recordMultimodal'>,
+  callerSource: OpenTvCallerSource = 'web',
+) {
   const timeoutMs = resolveAmrRequestTimeoutMs(env);
-  return async function call(actor: WorkspaceActor, path: string, body?: object) {
+  async function call<T = any>(
+    actor: WorkspaceActor,
+    path: string,
+    body?: object,
+    modality?: OpenTvModality,
+    parse?: (raw: unknown) => T,
+  ): Promise<T> {
     const origin = new URL(env.AMR_API_INTERNAL_URL!);
     if (
       origin.href !== origin.origin + '/' ||
@@ -451,7 +524,6 @@ export function mediaRequest(env: NodeJS.ProcessEnv, request = fetch) {
       !['https:', 'http:'].includes(origin.protocol)
     )
       throw new Denied(503, 'INVALID_AMR');
-
     const isIdempotentReadOrEstimate = !body || path === 'pricing/estimate';
     const maxAttempts = isIdempotentReadOrEstimate ? 2 : 1;
     let response: Response | undefined;
@@ -470,10 +542,19 @@ export function mediaRequest(env: NodeJS.ProcessEnv, request = fetch) {
             ...(body ? { 'Content-Type': 'application/json' } : {}),
           },
         });
-      } catch {
+      } catch (error) {
         if (attempt < maxAttempts) {
           await new Promise((r) => setTimeout(r, TRANSIENT_AMR_RETRY_DELAY_MS));
           continue;
+        }
+        const isTimeout = error instanceof Error && error.name === 'TimeoutError';
+        if (modality) {
+          monitor?.recordMultimodal({
+            callerSource,
+            modality,
+            outcome: 'error',
+            failureCode: isTimeout ? 'timeout' : 'upstream_error',
+          });
         }
         throw new Denied(503, 'MEDIA_UNAVAILABLE');
       }
@@ -492,6 +573,14 @@ export function mediaRequest(env: NodeJS.ProcessEnv, request = fetch) {
       if (response.status === 402 && path === 'pricing/estimate') {
         const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
         const normalizedCode = normalizeUpstreamCode(rawCode, '');
+        if (modality) {
+          monitor?.recordMultimodal({
+            callerSource,
+            modality,
+            outcome: 'error',
+            failureCode: normalizedCode === 'INSUFFICIENT_BALANCE' ? 'insufficient_balance' : 'service_unavailable',
+          });
+        }
         if (normalizedCode === 'INSUFFICIENT_BALANCE') {
           const safeMsg = sanitizeSafeText(rawMessage);
           throw new Denied(402, 'INSUFFICIENT_BALANCE', safeMsg ? { detail: safeMsg } : undefined);
@@ -499,47 +588,168 @@ export function mediaRequest(env: NodeJS.ProcessEnv, request = fetch) {
         const safeMsg = sanitizeSafeText(rawMessage);
         throw new Denied(503, 'MEDIA_UNAVAILABLE', safeMsg ? { detail: safeMsg } : undefined);
       }
-      if (response.status >= 400 && response.status < 500) {
-        throw await parseUpstreamClientError(response);
+      const denied =
+        response.status >= 400 && response.status < 500
+          ? await parseUpstreamClientError(response)
+          : await parseUpstreamServerError(response);
+      if (modality) {
+        monitor?.recordMultimodal({
+          callerSource,
+          modality,
+          outcome: 'error',
+          failureCode: mapStatusToFailureCode(denied.status, denied.message),
+        });
       }
-      throw await parseUpstreamServerError(response);
+      throw denied;
     }
-    return response.json();
-  };
+    let raw: unknown;
+    try {
+      raw = await response.json();
+    } catch {
+      if (modality) {
+        monitor?.recordMultimodal({
+          callerSource,
+          modality,
+          outcome: 'error',
+          failureCode: 'upstream_error',
+        });
+      }
+      throw new Denied(503, 'MEDIA_UPSTREAM_INVALID');
+    }
+    if (!parse) {
+      if (modality) {
+        monitor?.recordMultimodal({ callerSource, modality, outcome: 'ok', failureCode: 'none' });
+      }
+      return raw as T;
+    }
+    let parsed: T;
+    try {
+      parsed = parse(raw);
+    } catch (error) {
+      if (error instanceof Denied) {
+        if (modality) {
+          monitor?.recordMultimodal({
+            callerSource,
+            modality,
+            outcome: 'error',
+            failureCode: mapStatusToFailureCode(error.status, error.message),
+          });
+        }
+        throw error;
+      }
+      if (modality) {
+        monitor?.recordMultimodal({
+          callerSource,
+          modality,
+          outcome: 'error',
+          failureCode: 'upstream_error',
+        });
+      }
+      throw new Denied(503, 'MEDIA_UPSTREAM_INVALID');
+    }
+    if (modality) {
+      monitor?.recordMultimodal({ callerSource, modality, outcome: 'ok', failureCode: 'none' });
+    }
+    return parsed;
+  }
+  return call;
 }
 
-export function media(env: NodeJS.ProcessEnv, request = fetch) {
-  const call = mediaRequest(env, request);
+export function media(
+  env: NodeJS.ProcessEnv,
+  request = fetch,
+  monitor?: Pick<CloudMonitor, 'recordMultimodal'>,
+  callerSource: OpenTvCallerSource = 'web',
+) {
+  const call = mediaRequest(env, request, monitor, callerSource);
+  async function estimatePreparedDetailed(
+    actor: WorkspaceActor,
+    prepared: PreparedMediaEstimateSpec,
+  ): Promise<DetailedMediaEstimate> {
+    if (prepared.modality === 'text' || !prepared.amrBody) {
+      return { credits: 0, costUsd: 0, waived: true, exact: true };
+    }
+    return call(actor, 'pricing/estimate', prepared.amrBody, 'estimate', (raw) => {
+      const price = (raw && typeof raw === 'object' ? raw : null) as
+        | {
+            exact?: unknown;
+            range?: unknown;
+            credits?: unknown;
+            quote_expires_at?: unknown;
+            concurrency?: unknown;
+            waiver_concurrency?: unknown;
+            membership_concurrency?: unknown;
+          }
+        | null;
+      // 0-credit waivers strictly require exact=true; positive single-point AMR estimates
+      // (exact=false, range=false, integer credits > 0) are accepted per media-estimate.ts.
+      const validZeroWaiver = Boolean(price && price.exact === true && !price.range && price.credits === 0);
+      const validPaidQuote = Boolean(
+        price && !price.range && typeof price.credits === 'number' && Number.isSafeInteger(price.credits) && price.credits > 0,
+      );
+      if (!validZeroWaiver && !validPaidQuote) {
+        throw new Denied(409, 'EXACT_PRICE_REQUIRED');
+      }
+      const credits = price!.credits as number;
+      const rawConcurrency = price?.concurrency ?? price?.waiver_concurrency ?? price?.membership_concurrency;
+      const concurrency =
+        typeof rawConcurrency === 'number' && Number.isSafeInteger(rawConcurrency) && rawConcurrency > 0
+          ? rawConcurrency
+          : undefined;
+      const expiresAt = typeof price?.quote_expires_at === 'string' ? price.quote_expires_at : undefined;
+      return {
+        credits,
+        costUsd: credits / CREDITS_PER_USD,
+        waived: validZeroWaiver,
+        exact: price?.exact === true,
+        ...(concurrency !== undefined ? { concurrency } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
+      };
+    });
+  }
   async function estimatePreparedUnit(
     actor: WorkspaceActor,
     prepared: PreparedMediaEstimateSpec,
   ): Promise<bigint> {
-    if (prepared.modality === 'text' || !prepared.amrBody) {
-      return 0n;
-    }
-    const price = await call(actor, 'pricing/estimate', prepared.amrBody);
-    // 0-credit waivers strictly require exact=true; positive single-point AMR estimates
-    // (exact=false, range=false, integer credits > 0) are accepted per media-estimate.ts.
-    const validZeroWaiver = price?.exact === true && !price.range && price.credits === 0;
-    const validPaidQuote = !price?.range && Number.isSafeInteger(price?.credits) && price.credits > 0;
-    if (!validZeroWaiver && !validPaidQuote) {
-      throw new Denied(409, 'EXACT_PRICE_REQUIRED');
-    }
-    return BigInt(price.credits);
+    const detailed = await estimatePreparedDetailed(actor, prepared);
+    return BigInt(detailed.credits);
   }
   return {
     async models(actor: WorkspaceActor) {
-      const result = await call(actor, 'models?include_audio=true');
-      return z.array(z.object({ model: z.string(), kind: z.string() })).parse(result.models);
+      return call(actor, 'models?include_audio=true', undefined, 'catalog', (raw) => {
+        const record = (raw && typeof raw === 'object' ? raw : {}) as { models?: unknown };
+        return z.array(z.object({ model: z.string(), kind: z.string() })).parse(record.models);
+      });
     },
     async catalog(actor: WorkspaceActor) {
-      const result = await call(actor, 'models?include_audio=true');
-      const rawRows = Array.isArray(result?.models) ? (result.models as Record<string, unknown>[]) : [];
-      const mediaModels = rawRows.map(normalizeCloudCatalogRow).filter((m): m is CloudCatalogModelEntry => m !== null);
-      return [...resolveCloudTextModels(env), ...mediaModels];
+      // AMR resolves dynamic speech voices into input_schema.properties.voice.enum only with expand=schema.
+      return call(actor, 'models?include_audio=true&expand=schema', undefined, 'catalog', (raw) => {
+        const record = (raw && typeof raw === 'object' ? raw : null) as { models?: unknown } | null;
+        if (!record || !Array.isArray(record.models)) {
+          throw new Error('Malformed AMR catalog payload');
+        }
+        const models = new Map(resolveCloudTextModels(env).map(model => [model.id, model]));
+        for (const item of record.models) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            throw new Error('Malformed AMR catalog row');
+          }
+          const row = item as Record<string, unknown>;
+          const rawCandidate = typeof row.model === 'string' ? row.model : typeof row.id === 'string' ? row.id : '';
+          if (!rawCandidate.trim()) {
+            throw new Error('Malformed AMR catalog row');
+          }
+          const model = normalizeCloudCatalogRow(row, env);
+          if (model && !models.has(model.id)) models.set(model.id, model);
+        }
+        return [...models.values()];
+      });
     },
     prepareEstimate(data: unknown) {
       return prepareMediaEstimateSpec(data, env);
+    },
+    async estimateDetailed(actor: WorkspaceActor, data: unknown) {
+      const prepared = prepareMediaEstimateSpec(data, env);
+      return estimatePreparedDetailed(actor, prepared);
     },
     async estimateUnit(actor: WorkspaceActor, data: unknown) {
       const prepared = prepareMediaEstimateSpec(data, env);

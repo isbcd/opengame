@@ -880,6 +880,15 @@ export function SuperAgentWorkspace({
   }, [externalGameRemixSeed]);
   const [pendingAutoSends, setPendingAutoSends] = useState<{ id: number; payload: SuperAgentHandoffPayload }[]>([]);
   const pendingAutoSend = pendingAutoSends[0];
+  const [openingTvCompanion, setOpeningTvCompanion] = useState(false);
+  const [failedTvCanvasKey, setFailedTvCanvasKey] = useState<string | null>(null);
+  const [pendingHandoffSubmission, setPendingHandoffSubmission] = useState<{
+    id: string;
+    text: string;
+    attachments: SuperAgentResourceAttachment[];
+    contextTags?: SuperAgentContextTag[];
+    startedAt: number;
+  } | null>(null);
   const dispatchedHandoffIdsRef = useRef<Set<number>>(new Set());
 
   const [selection, setSelection] = useState<AgentSelection>(() =>
@@ -1096,12 +1105,19 @@ export function SuperAgentWorkspace({
     () => openTabIds.some(id => viewerArtifacts.find(item => item.id === id)?.kind === 'game-project'),
     [openTabIds, viewerArtifacts],
   );
-  // Follow the active artifact kind so non-game artifacts (e.g. generated images, videos, designs)
-  // never inherit Game Studio feed/topbar chrome from stale requestedMode or background game tabs (OPEND-8471).
-  const viewerStudioMode: 'default' | 'game' =
+  // Follow the active artifact kind so non-game creative artifacts (images, videos, designs,
+  // motion, files) never inherit Game Studio feed/topbar chrome from stale requestedMode or
+  // background game tabs (OPEND-8471), while keeping Game Studio tab-switcher chrome intact
+  // for web preview tabs opened inside Game Studio.
+  const isNonGameCreativeArtifact = Boolean(
     currentViewerArtifact
-      ? (currentViewerArtifact.kind === 'game-project' ? 'game' : 'default')
-      : (requestedMode === 'game' || activeChat?.intent === 'game' || hasOpenGameTab ? 'game' : 'default');
+    && currentViewerArtifact.kind !== 'game-project'
+    && currentViewerArtifact.kind !== 'web',
+  );
+  const viewerStudioMode: 'default' | 'game' =
+    isNonGameCreativeArtifact
+      ? 'default'
+      : (requestedMode === 'game' || activeChat?.intent === 'game' || currentViewerArtifact?.kind === 'game-project' || hasOpenGameTab ? 'game' : 'default');
   // The opening tab sets the split and sidebar breakpoint for this viewer session.
   // Keep the layout responsive without letting subsequent tabs move the divider.
   const prefersStage = viewerStudioMode === 'game'
@@ -1927,7 +1943,38 @@ export function SuperAgentWorkspace({
 
     setAttachments(mergedAttachments);
 
+    const mountOptimisticTvArtifact = (artifact?: Partial<SuperAgentArtifact>) => {
+      if (!isTvCanvasArtifact(artifact)) return false;
+      setViewerWidth(prev => prev ?? 720);
+      if (artifact?.id && artifact.url) {
+        const now = Date.now();
+        const previewArtifact: SuperAgentArtifact = {
+          id: artifact.id,
+          kind: 'web',
+          title: artifact.title ?? payload.title ?? t('TV Studio'),
+          url: artifact.url,
+          createdAt: now,
+          updatedAt: now,
+          presentedAt: now,
+        };
+        previewArtifactIdsRef.current.add(previewArtifact.id);
+        setPreviewArtifacts(prev => [...prev.filter(entry => entry.id !== previewArtifact.id), previewArtifact]);
+        setOpenTabIds(prev => (prev.includes(previewArtifact.id) ? prev : [...prev, previewArtifact.id]));
+        setActiveTabId(previewArtifact.id);
+        setViewerOpen(true);
+      }
+      return true;
+    };
+
     if (payload.autoSend && !payload.gameBriefRequestId) {
+      mountOptimisticTvArtifact(payload.initialArtifact);
+      setPendingHandoffSubmission({
+        id: `handoff-${seq}`,
+        text: payload.prompt,
+        attachments: mergedAttachments,
+        ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
+        startedAt: Date.now(),
+      });
       setPendingAutoSends(current => [
         ...current.filter(entry => entry.payload.existingChatId),
         { id: seq, payload: { ...payload, attachments: mergedAttachments } },
@@ -1957,9 +2004,8 @@ export function SuperAgentWorkspace({
     if (payload.initialArtifact) {
       const intent = modeChatIntent(payload.mode);
       const effectivePermissionMode = tightenHandoffPermissionMode(permissionMode, payload.permissionMode);
-      if (isTvCanvasArtifact(payload.initialArtifact)) {
-        setViewerWidth(prev => prev ?? 720);
-      }
+      const isTvHandoff = mountOptimisticTvArtifact(payload.initialArtifact);
+      if (isTvHandoff) setOpeningTvCompanion(true);
       void createChat({
         ...(intent ? { intent } : {}),
         ...(payload.title ? { title: payload.title } : {}),
@@ -1967,7 +2013,11 @@ export function SuperAgentWorkspace({
         initialArtifact: payload.initialArtifact,
         ...(payload.interactionTrack ? { interactionTrack: payload.interactionTrack } : {}),
         ...(payload.supportsChoiceCard !== undefined ? { supportsChoiceCard: payload.supportsChoiceCard } : {}),
-      }).catch(() => { /* composer still holds draft + attachments */ });
+      }).catch(() => {
+        // fail-open: composer still holds draft + attachments and local preview stays open
+      }).finally(() => {
+        if (isTvHandoff) setOpeningTvCompanion(false);
+      });
     }
 
     if (!payload.gameBriefRequestId && (payload.prompt.trim() || payload.mode || mergedAttachments.length > 0 || payload.initialArtifact)) {
@@ -2692,16 +2742,36 @@ export function SuperAgentWorkspace({
     const targetKey = `${projectId}:${requestedCanvasId ?? ''}`;
     if (openingTvCanvasRef.current === targetKey) return;
     openingTvCanvasRef.current = targetKey;
+    setFailedTvCanvasKey(null);
+    setOpeningTvCompanion(true);
     void ArtifactBrowserPane.preload().catch(() => {
       // fail-open: lazy pane preload retries on render
     });
+    if (requestedCanvasId) {
+      const now = Date.now();
+      setViewerWidth(prev => prev ?? 720);
+      openLocalPreviewArtifact({
+        id: `tv:${projectId}:${requestedCanvasId}`,
+        kind: 'web',
+        title: t('TV Studio'),
+        url: buildTvCanvasArtifactUrl(projectId, requestedCanvasId, target.workspaceId),
+        createdAt: now,
+        updatedAt: now,
+        presentedAt: now,
+      });
+    }
 
     try {
-      // Reuse an existing SuperAgent conversation bound to this TV project so sidebar tasks never duplicate.
-      const existing = await listSuperAgentChats(projectId).catch(() => {
-        // fail-open: fall through to creating a fresh companion chat if listing fails
-        return { conversations: [], externalTasks: [] };
-      });
+      // Fetch existing bound conversation and project overview in parallel to minimize transition latency.
+      const [existing, overview] = await Promise.all([
+        listSuperAgentChats(projectId).catch(() => {
+          // fail-open: fall through to creating a fresh companion chat if listing fails
+          return { conversations: [], externalTasks: [] };
+        }),
+        fetchTvProjectOverview(projectId, target.workspaceId, {
+          needCanvasId: !requestedCanvasId,
+        }),
+      ]);
       const linked = existing.conversations[0];
       if (linked) {
         const expectedArtifactId = requestedCanvasId ? `tv:${projectId}:${requestedCanvasId}` : undefined;
@@ -2721,9 +2791,6 @@ export function SuperAgentWorkspace({
         return;
       }
 
-      const overview = await fetchTvProjectOverview(projectId, target.workspaceId, {
-        needCanvasId: !requestedCanvasId,
-      });
       const resolvedCanvasId = requestedCanvasId ?? overview?.canvasId;
       if (!resolvedCanvasId) {
         onCloseTvCanvas?.();
@@ -2769,6 +2836,7 @@ export function SuperAgentWorkspace({
       handedOffTvCanvasRef.current = targetKey;
       onChatIdChange(conversation.id, replace);
     } catch {
+      setFailedTvCanvasKey(targetKey);
       if (requestedCanvasId) {
         const now = Date.now();
         setViewerWidth(prev => prev ?? 720);
@@ -2786,6 +2854,7 @@ export function SuperAgentWorkspace({
       if (openingTvCanvasRef.current === targetKey) {
         openingTvCanvasRef.current = null;
       }
+      setOpeningTvCompanion(false);
     }
   }, [
     selection.engine,
@@ -2814,6 +2883,7 @@ export function SuperAgentWorkspace({
       if (!nextKey) {
         openedTvCanvasRef.current = null;
         handedOffTvCanvasRef.current = null;
+        setFailedTvCanvasKey(null);
       }
       return;
     }
@@ -3141,8 +3211,43 @@ export function SuperAgentWorkspace({
   };
 
   const handleAttachArtifact = (artifact: SuperAgentArtifact) => {
-    const att = artifactToResourceAttachment(artifact);
-    if (!att) return;
+    let att = artifactToResourceAttachment(artifact);
+    if (!att && isMediaArtifact(artifact.kind)) {
+      const normalizeStem = (value?: string | null) => {
+        if (!value) return '';
+        const cleaned = value.split(/[?#]/)[0] ?? value;
+        const base = cleaned.split('/').pop() ?? cleaned;
+        return base.replace(/\.[a-z0-9]{2,5}$/i, '').trim().toLowerCase();
+      };
+      const targetStems = new Set(
+        [normalizeStem(artifact.filePath), normalizeStem(artifact.title), normalizeStem(artifact.url)].filter(Boolean),
+      );
+      const sibling = (activeChat?.artifacts ?? []).find(candidate => {
+        if (candidate.id === artifact.id || candidate.kind !== artifact.kind || !candidate.assetId) return false;
+        return [normalizeStem(candidate.filePath), normalizeStem(candidate.title), normalizeStem(candidate.url)]
+          .some(stem => Boolean(stem) && targetStems.has(stem));
+      });
+      if (sibling) {
+        att = artifactToResourceAttachment(sibling);
+      } else if (artifact.filePath) {
+        att = {
+          id: artifact.id,
+          kind: 'file',
+          title: artifact.title,
+          subtitle: artifact.subtitle || artifact.filePath,
+          filePath: artifact.filePath,
+          rootKey: artifact.rootKey,
+          artifactId: artifact.id,
+          sizeBytes: artifact.sizeBytes,
+          mimeType: artifact.mimeType,
+          previewUrl: artifact.previewUrl || artifact.url,
+        };
+      }
+    }
+    if (!att) {
+      showToast(t('This artifact is still finalizing and cannot be attached yet'), 'info', 'feedback');
+      return;
+    }
     setAttachments(prev =>
       prev.some(existing => resourceKey(existing) === resourceKey(att))
         ? prev
@@ -4108,6 +4213,7 @@ export function SuperAgentWorkspace({
     const handoffAttachments = payload.attachments ?? [];
 
     if (!existingChatId && !agentStatus.ready) {
+      setPendingHandoffSubmission(null);
       setDraftSeed({
         id: pendingAutoSend.id,
         text: payload.prompt,
@@ -4227,6 +4333,7 @@ export function SuperAgentWorkspace({
         });
         showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));
       } finally {
+        setPendingHandoffSubmission(null);
         endSending();
       }
     })();
@@ -4598,9 +4705,23 @@ export function SuperAgentWorkspace({
             onOpenExternalMirrorPreview={() => {
               if (externalMirrorGame) void handlePlayGame(externalMirrorGame);
             }}
-            loading={loadingChat}
+            loading={
+              loadingChat
+              || (
+                !loadFailed
+                && (
+                  openingTvCompanion
+                  || Boolean(
+                    requestedTvCanvas
+                    && !activeChat
+                    && failedTvCanvasKey !== `${requestedTvCanvas.projectId}:${requestedTvCanvas.canvasId ?? ''}`,
+                  )
+                )
+              )
+            }
             loadFailed={loadFailed}
             sending={sending}
+            externalPendingSubmission={pendingHandoffSubmission}
             stopping={Boolean(activeChat && stoppingChatIds.has(activeChat.id))}
             modelSwitching={Boolean(activeChat && switchingModelChatId === activeChat.id)}
             sidebarOpen={usesGlobalSidebar ? true : (!sidebarAsDrawer && sidebarOpen)}
