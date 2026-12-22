@@ -84,6 +84,15 @@ export async function postMergedStudioLogout(fetcher: typeof fetch, url: string,
   }
 }
 
+// A timed-out logout may have committed. Check the uncached browser session
+// without triggering sign-in or updating the account store.
+export async function confirmStudioGuest(fetcher: typeof fetch, signal: AbortSignal): Promise<boolean> {
+  const response = await fetcher('/auth/session', {
+    method: 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+  });
+  return response.status === 200 && (await response.json())?.authenticated === false;
+}
+
 export async function postStudioLogout(fetcher: typeof fetch, owner: StudioSignoutOwner | null, requireConfirmation: boolean, signal?: AbortSignal) {
   const headers = owner ? { 'x-expected-app-user-id': encodeURIComponent(owner.appUserId) } : undefined;
   const response = await fetcher('/auth/logout', {

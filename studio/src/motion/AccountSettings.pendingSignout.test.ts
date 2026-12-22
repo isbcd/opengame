@@ -426,3 +426,93 @@ it('gives an already-bound local request ten seconds and allows a retry without 
   expect((await signOutHostedAccount()).state).toBe('signed-out');
   expect(posts()).toHaveLength(3);
 });
+
+const probes = () => fetcher.mock.calls.filter(([url]) => url === '/auth/session');
+
+async function stallBoundLogout(probe: Promise<Response>) {
+  await signIn();
+  await flush();
+  fetcher.mockReturnValueOnce(new Promise<Response>(() => {})).mockReturnValueOnce(probe);
+  const result = signOutHostedAccount().then(account => account.state, () => 'failed');
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(probes()).toHaveLength(1);
+  return { result };
+}
+
+it('finishes a timed-out local logout only after a fresh guest confirmation', async () => {
+  const { result } = await stallBoundLogout(Promise.resolve(Response.json({ authenticated: false })));
+  expect(await result).toBe('signed-out');
+  expect(getHostedAccountState()).toBe('signed-out');
+  expect(posts().map(([url]) => url)).toEqual(['/auth/logout', 'https://accounts.example.test/api/auth/sign-out']);
+  expect(JSON.parse(String(posts()[1][1]?.body))).toEqual({ expectedAppUserId: owner.appUserId, expectedSessionId: owner.sessionId });
+  expect(sent.mock.calls.map(([message]) => message.reason ?? message.type)).toEqual(['signed_out', 'logout']);
+  expect(replace).toHaveBeenCalledOnce();
+});
+
+it.each(['signed in', 'unavailable', 'malformed', 'stalled'])('releases the controls after one inconclusive Studio probe (%s)', async reason => {
+  const probe = Promise.withResolvers<Response>();
+  const { result } = await stallBoundLogout(probe.promise);
+  if (reason === 'signed in') probe.resolve(Response.json({ authenticated: true }));
+  if (reason === 'unavailable') probe.resolve(Response.json({ authenticated: false }, { status: 503 }));
+  if (reason === 'malformed') probe.resolve(Response.json({}));
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(isSigningOut()).toBe(false);
+  probe.resolve(Response.json({ authenticated: false }));
+  await flush();
+  expect(await result).toBe('failed');
+  expect(probes()).toHaveLength(1);
+  expect(posts()).toHaveLength(1);
+  expect(getHostedAccountState()).toBe('signed-in');
+  expect(sent).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it.each(['guest', 'failure', 'timeout'])('discards the Studio probe after a new login (%s)', async reply => {
+  const probe = Promise.withResolvers<Response>();
+  const { result } = await stallBoundLogout(probe.promise);
+  fetcher.mockResolvedValueOnce(resolve(replacement));
+  await signIn();
+  if (reply === 'guest') probe.resolve(Response.json({ authenticated: false }));
+  if (reply === 'failure') probe.reject(new Error('Connection lost'));
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(await result).toBe('signed-in');
+  expect(studioSignoutOwner(owner.appUserId)).toEqual(replacement);
+  expect(posts()).toHaveLength(1);
+  expect(sent).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it.each([200, 403, 503, 'timeout', 'retry'] as const)('drops the previous AMR receipt on both channels after a new login (%s)', async status => {
+  await signIn();
+  await flush();
+  const receipt = Promise.withResolvers<Response>();
+  fetcher.mockResolvedValueOnce(Response.json({ ok: true })).mockResolvedValueOnce(resolve());
+  if (status === 'retry') fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  fetcher.mockReturnValueOnce(receipt.promise);
+  const logout = signOutHostedAccount();
+  await flush();
+  const attempts = status === 'retry' ? 3 : 2;
+  expect(posts()).toHaveLength(attempts);
+  fetcher.mockResolvedValueOnce(resolve(replacement));
+  await signIn();
+  if (status !== 'timeout') receipt.resolve(new Response(null, { status: status === 'retry' ? 200 : status }));
+  await vi.advanceTimersByTimeAsync(3000);
+  await logout;
+  receipt.resolve(new Response(null, { status: 200 }));
+  await flush();
+  expect(posts()).toHaveLength(attempts);
+  expect(getHostedAccountState()).toBe('signed-in');
+  expect(sent).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it.each(['missing', 403, 404] as const)('does not announce full logout without AMR confirmation after the Studio timeout (%s)', async reply => {
+  const probe = Promise.withResolvers<Response>();
+  const { result } = await stallBoundLogout(probe.promise);
+  if (reply === 'missing') fetcher.mockResolvedValueOnce(Response.json({ current: null }));
+  else fetcher.mockResolvedValueOnce(resolve()).mockResolvedValueOnce(new Response(null, { status: reply }));
+  probe.resolve(Response.json({ authenticated: false }));
+  await flush();
+  expect(await result).toBe('signed-out');
+  expect(sent).toHaveBeenCalledExactlyOnceWith('changed');
+});

@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from 'react';
 import { redirectAfterLogout } from '../utils/motionLane';
 import { isDesktopApp } from '../utils/platformHost';
-import { postStudioLogout } from '../api/amrSession';
-import { runWithRequestTimeout } from './requestTimeout';
+import { confirmStudioGuest, postStudioLogout } from '../api/amrSession';
+import { isRequestTimeoutError, runWithRequestTimeout } from './requestTimeout';
 import type { CloudAccountSummary } from './cloudAccountTypes';
 import { beginLaneLogout } from './odSilentSignIn';
 import {
@@ -10,6 +10,7 @@ import {
 } from './odSessionChannel';
 
 const BOUND_STUDIO_LOGOUT_TIMEOUT_MS = 10_000;
+const STUDIO_LOGOUT_PROBE_TIMEOUT_MS = 2_000;
 
 // Settings and the account menu share one operation per hosted login.
 let active: Promise<CloudAccountSummary> | undefined;
@@ -73,7 +74,18 @@ export async function requestStudioLogout(
   if (budget === 0) throw new Error('Could not sign out');
   const pending = beginLaneLogout(account?.userId);
   const post = (signal?: AbortSignal) => postStudioLogout(fetch, owner, Boolean(pending), signal);
-  const outcome = budget === undefined ? await post() : await runWithRequestTimeout(post, budget).catch(error => {
+  const outcome = budget === undefined ? await post() : await runWithRequestTimeout(post, budget).catch(async error => {
+    if (budget === BOUND_STUDIO_LOGOUT_TIMEOUT_MS && isRequestTimeoutError(error) && isCurrent()) {
+      const guest = await runWithRequestTimeout(signal => confirmStudioGuest(fetch, signal), STUDIO_LOGOUT_PROBE_TIMEOUT_MS)
+        .catch(() => {
+          // fail-open: an inconclusive probe preserves the original retry error.
+          return false;
+        });
+      if (guest && isCurrent()) {
+        mode = 'recovered';
+        return 'confirmed' as const;
+      }
+    }
     // A late failure belongs to the old login. Only its own page state may report it.
     if (isCurrent()) throw error;
     return 'superseded' as const;

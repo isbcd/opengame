@@ -169,12 +169,14 @@ export function subscribeAmrAuthSessionChanges(
 }
 
 interface AmrSignoutNotificationState {
+  isCurrent: () => boolean;
+  recovered: boolean;
   notice?: 'changed' | 'signed_out';
   timedOut: boolean;
 }
 
 function broadcastAmrAuthSession(message: Exclude<AmrAuthSessionMessage, { type: 'signing_out' }>, state?: AmrSignoutNotificationState): void {
-  if (state?.notice) return;
+  if (state && (state.notice || !state.isCurrent())) return;
   if (state) state.notice = message === 'changed' ? message : message.type;
   const target = openAmrAuthSessionChannel();
   if (!target) return;
@@ -188,7 +190,7 @@ function broadcastAmrAuthSession(message: Exclude<AmrAuthSessionMessage, { type:
 // A pending lookup belongs to one signed-in Studio account. Never replace a
 // verified binding during a summary refresh, even after another console login.
 type BindingResult = AmrSessionTarget | 'studio-only' | null;
-export type SignoutMode = 'recheck' | 'direct' | 'studio-only';
+export type SignoutMode = 'recheck' | 'direct' | 'studio-only' | 'recovered';
 
 interface SignoutBinding {
   appUserId: string;
@@ -283,7 +285,10 @@ async function signOutMergedSiteAmrSessionInternal(
       broadcastAmrAuthSession('changed', state);
       return;
     }
-    if (!resolved.target || state?.timedOut) return;
+    if (!resolved.target || state?.timedOut) {
+      if (state?.recovered) broadcastAmrAuthSession('changed', state);
+      return;
+    }
     // A post-click read may only confirm the previously verified binding.
     if (resolved.target.appUserId !== owner.appUserId || resolved.target.sessionId !== owner.sessionId) {
       broadcastAmrAuthSession('changed', state);
@@ -297,13 +302,15 @@ async function signOutMergedSiteAmrSessionInternal(
   const expected = { appUserId: owner.appUserId, sessionId: owner.sessionId };
   let transientFailure = false;
   for (let attempt = 0; attempt < 2 && !state?.timedOut; attempt++) {
+    if (state && !state.isCurrent()) return;
     try {
       const response = await postAmrSessionAction(fetcher, config.origin, expected);
+      if (state && !state.isCurrent()) return;
       if (response.status >= 200 && response.status < 300) {
         broadcastAmrAuthSession({ type: 'signed_out', confirmedAtMs: Date.now() }, state);
         return;
       }
-      if (response.status === 401 || response.status === 404) {
+      if (!state?.recovered && (response.status === 401 || response.status === 404)) {
         broadcastAmrAuthSession({ type: 'signed_out', confirmedAtMs: Date.now() }, state);
         return;
       }
@@ -334,14 +341,16 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
   fetcher: typeof fetch = fetch,
   timeoutMs = AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS,
   mode: SignoutMode = 'recheck',
+  isCurrent: () => boolean = () => true,
 ): Promise<'logout' | 'changed'> {
   const config = readAmrSignoutConfig();
+  if (!isCurrent()) return 'changed';
   if (mode === 'studio-only' || timeoutMs <= 0) {
     broadcastAmrAuthSession('changed');
     return 'changed';
   }
   if (!owner?.appUserId || !config) return 'logout';
-  const state: AmrSignoutNotificationState = { timedOut: false };
+  const state: AmrSignoutNotificationState = { timedOut: false, isCurrent, recovered: mode === 'recovered' };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>(resolve => {
     timer = setTimeout(() => {

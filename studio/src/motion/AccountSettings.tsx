@@ -633,7 +633,7 @@ async function performHostedSignout(options?: SignoutOptions): Promise<CloudAcco
     change = hostedAccountChange;
     if (!options?.skipProviderRefresh) notifyProvidersChanged();
     dispatchCloudSignOutAccountChanged();
-    return signOutMergedSiteAmrSessionBeforeNavigation(owner, fetch, remaining(), mode).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
+    return signOutMergedSiteAmrSessionBeforeNavigation(owner, fetch, remaining(), mode, current).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
   });
   if (current()) finishHostedSignoutNavigation(notice);
   return hostedAccountSummary ?? DEFAULT_CLOUD_GUEST_ACCOUNT;
