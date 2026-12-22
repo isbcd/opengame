@@ -78,10 +78,11 @@ export function canvases(db: Pool) {
     return canvas ? c.json({ id: c.req.param('canvas'), ...canvas }) : c.notFound();
   });
 
-  app.post(item + '/duplicate', async c => {
+  app.post(`${item}/duplicate`, async c => {
     const actor = c.get('actor');
     if (!actor.writable) return c.json({ error: 'read_only' }, 403);
     const projectId = c.req.param('project');
+    if (!projectId) return c.notFound();
     const access = await checkProjectAccess(actor.workspaceId, projectId, actor.workspaceType, actor.memberId);
     if (access === 'hidden') return c.notFound();
     if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
@@ -121,10 +122,11 @@ export function canvases(db: Pool) {
       : c.notFound();
   });
 
-  app.patch(item + '/positions', async c => {
+  app.patch(`${item}/positions`, async c => {
     const actor = c.get('actor');
     if (!actor.writable) return c.json({ error: 'read_only' }, 403);
     const projectId = c.req.param('project');
+    if (!projectId) return c.notFound();
     const access = await checkProjectAccess(actor.workspaceId, projectId, actor.workspaceType, actor.memberId);
     if (access === 'hidden') return c.notFound();
     if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
