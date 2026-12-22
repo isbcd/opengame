@@ -6,6 +6,7 @@ import {
   CARRY_PENDING_DRAFT_KEY,
   CARRY_PRIVATE_SCOPE_KEY,
   CARRY_STUDIO_DRAFTS_KEY,
+  STUDIO_LOGOUT_REVISION,
   DRAFT_CARRY_EXPECTED_KEY,
   DRAFT_CARRY_EXPECTED_TTL_MS,
   decodeDraftCarry,
@@ -265,7 +266,23 @@ export function applyDraftCarry(options: ApplyDraftCarryOptions = {}): DraftCarr
           }
           bindStudioStorage(storage, areas.localStorage, owner);
         }
-        const next = storage ? mergeValue(key, carried, { base, now, existing: storage.getItem(key) }) : null;
+        // The collector checked the old host's logout revision. Bind the
+        // accepted link to this host's revision before the next cold load.
+        let value = carried;
+        if (key === CARRY_GUEST_SEND_DRAFT_KEY) {
+          const draft = parseRecord(carried);
+          if (draft?.promptLink && typeof draft.promptLink === 'object') {
+            const link = draft.promptLink as JsonRecord;
+            const owner = areas.localStorage?.getItem(CARRY_PRIVATE_SCOPE_KEY);
+            if (owner && link.owner !== null && link.owner !== owner) {
+              skipped.push(key);
+              continue;
+            }
+            link.revision = areas.localStorage?.getItem(STUDIO_LOGOUT_REVISION) ?? null;
+            value = JSON.stringify(draft);
+          }
+        }
+        const next = storage ? mergeValue(key, value, { base, now, existing: storage.getItem(key) }) : null;
         if (storage && next !== null) {
           storage.setItem(key, next);
           written.push(key);

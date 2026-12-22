@@ -19,3 +19,15 @@ describe('Super Agent prompt link', () => {
     expect(withoutSuperAgentPromptLink('http://127.0.0.1:5/agent?prompt=x&mode=game&lang=zh#a')).toBe('/agent?lang=zh#a');
   });
 });
+
+it.each(['/agent', '/studio/agent'])('cleans all landing hints on %s without authorizing a send', path => {
+  const query = '?new_session=1&auto_send=1&source=landing_home&mode=website&model=p%2Fchat&prompt=Hello&lang=en';
+  expect(readSuperAgentPromptLink(query)).toEqual({
+    prompt: 'Hello', mode: 'website', model: 'p/chat', source: 'landing_home', newChat: true, autoSend: false,
+  });
+  expect(withoutSuperAgentPromptLink('https://example.org' + path + query + '#part')).toBe(path + '?lang=en#part');
+  expect(readSuperAgentPromptLink('?new_session=1&auto_send=1&model=x')).toBeNull();
+  expect(readSuperAgentPromptLink('?prompt=x&source=admin&image_model=a&duration=30')).toEqual({
+    prompt: 'x', newChat: true, autoSend: false,
+  });
+});

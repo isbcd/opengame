@@ -66,8 +66,8 @@ import {
   type QueuedAutoSendHandoff,
   type SuperAgentDraftSeed,
 } from './optimisticHandoff';
-import { resolvePromptModel, type PromptDraft } from './promptDraft';
-import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
+import { claimPromptLink, clearPromptDraft, resolvePromptModel, type PromptDraft } from './promptDraft';
+import { readSuperAgentPromptLink, SUPER_AGENT_PROMPT_PARAMS, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { communityGames, gameApi, gameRemixIntent, gameTrialPath, loadBundledGames, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalogRuntime';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
 import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
@@ -857,22 +857,27 @@ export function SuperAgentWorkspace({
       ? { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'default', reasoning: 'default' }
       : { engine: 'antigravity', model: 'default', reasoning: 'default' },
   );
-  const [linkedDraft, setLinkedDraft] = useState<(PromptDraft & { scope: number }) | null>(null);
-  const promptDraft = linkedDraft?.scope === composerScopeKey && !chatId && active ? linkedDraft : null;
+  const [linkedDraft, setLinkedDraft] = useState<(PromptDraft & { scope: number; studio: DraftStudio | null }) | null>(null);
+  const promptDraft = linkedDraft && !chatId && active && !reset
+    && (linkedDraft.scope === composerScopeKey || (studio && linkedDraft.studio === studio)) ? linkedDraft : null;
+  const changePromptDraft = useCallback((draft: PromptDraft | null) => {
+    setLinkedDraft(draft && { ...draft, scope: composerScopeKey, studio });
+  }, [composerScopeKey, studio]);
   const pilotDirectory = availableRuntimes.find(runtime => runtime.id === PILOT_RUNTIME_ID && runtime.status === 'online');
-  const linkedModel = resolvePromptModel(promptDraft?.model, pilotDirectory, cloudGuest);
+  const linkedModel = useMemo(() => resolvePromptModel(promptDraft?.model, pilotDirectory, cloudGuest),
+    [promptDraft?.model, pilotDirectory, cloudGuest]);
   // Overlay the selection only for this draft. The ordinary default and last pick
   // can finish loading underneath it without affecting the picker or the turn.
   const selection = useMemo(() => linkedModel
     ? { ...baseSelection, runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: linkedModel.id }
-    : baseSelection, [baseSelection, linkedModel?.id]);
+    : baseSelection, [baseSelection, linkedModel]);
   const warnedDraft = useRef<string | null>(null);
   useEffect(() => {
     if (!promptDraft || !linkedModel?.fallback || warnedDraft.current === promptDraft.id) return;
     warnedDraft.current = promptDraft.id;
     showToast(t('The selected model isn’t available. Using the default model instead.'), 'info', 'feedback');
     setLinkedDraft(previous => previous && { ...previous, model: linkedModel.id });
-  }, [promptDraft, linkedModel?.fallback, linkedModel?.id, showToast, t]);
+  }, [promptDraft, linkedModel, showToast, t]);
   const userPickedEngineRef = useRef(false);
   const [switchingModelChatId, setSwitchingModelChatId] = useState<string | null>(null);
   const switchingModelRef = useRef(false);
@@ -1370,7 +1375,7 @@ export function SuperAgentWorkspace({
       model: cloudDefault ?? 'default',
       reasoning: 'default',
     });
-  }, [runtimesDir, linkedModel?.id, availableRuntimes, activeChat, selection.runtimeId, selection.engine, selection.model, launchHostAgent, agentDir, agents, lastCloudModel]);
+  }, [runtimesDir, linkedModel, availableRuntimes, activeChat, selection.runtimeId, selection.engine, selection.model, launchHostAgent, agentDir, agents, lastCloudModel]);
 
   useEffect(() => {
     const now = Date.now();
@@ -1862,9 +1867,8 @@ export function SuperAgentWorkspace({
     const entry = consumeSuperAgentHandoffEntry();
     if (!entry) return;
     const { payload } = entry;
-    setLinkedDraft(payload.autoSend || !payload.promptLinkId ? null : {
-      id: payload.promptLinkId, model: payload.model, scope: composerScopeKey,
-    });
+    if (linkedDraft) clearPromptDraft(linkedDraft.id);
+    changePromptDraft(payload.promptLinkId ? { id: payload.promptLinkId, model: payload.model } : null);
     const seq = ++handoffSeqRef.current;
     if (payload.existingChatId) {
       // A publish panel opened outside its conversation (a standalone preview): go there first.
@@ -1931,7 +1935,14 @@ export function SuperAgentWorkspace({
     if (!payload.gameBriefRequestId && (payload.prompt.trim() || payload.mode || mergedAttachments.length > 0 || payload.initialArtifact)) {
       showToast(t('Loaded into Super Agent'), 'info', 'feedback');
     }
-  }, [active, chatId, composerScopeKey, attachments, createChat, onChatIdChange, showToast, t]);
+  }, [active, chatId, composerScopeKey, linkedDraft, changePromptDraft, attachments, createChat, onChatIdChange, showToast, t]);
+
+  useEffect(() => {
+    if (linkedDraft && (chatId || reset)) {
+      clearPromptDraft(linkedDraft.id);
+      setLinkedDraft(null);
+    }
+  }, [linkedDraft, chatId, reset]);
 
   // `/agent?prompt=…` (from an external Agent or a share page): queue it as a
   // new-chat handoff, prefilled but not sent, and drop it from the address bar.
@@ -1939,16 +1950,21 @@ export function SuperAgentWorkspace({
     if (!active || typeof window === 'undefined') return;
     const url = currentGameUrl();
     const link = readSuperAgentPromptLink(url.search);
-    if (!link && !['prompt', 'new_session', 'auto_send'].some(key => url.searchParams.has(key))) return;
+    // Mode by itself is ordinary studio navigation.
+    if (!SUPER_AGENT_PROMPT_PARAMS.some(key => key !== 'mode' && url.searchParams.has(key))) return;
     replaceGameUrl(withoutSuperAgentPromptLink(url.href));
     if (!link) return;
-    link.promptLinkId = crypto.randomUUID();
-    // A prompt link always starts a new chat: leave any routed conversation first
-    // so its in-flight load is cancelled and cannot reclaim the composer.
-    holdSuperAgentHandoff(link);
-    if (chatId) onChatIdChange(null, true, link.mode ?? null);
-    else applyPendingHandoff();
-  }, [active, chatId, onChatIdChange, applyPendingHandoff]);
+    const scope = composerScopeKey;
+    const leaveEpoch = getPrivateAccountLeaveEpoch();
+    void claimPromptLink(link).then(id => {
+      if (!id || composerScopeRef.current.key !== scope || getPrivateAccountLeaveEpoch() !== leaveEpoch) return;
+      link.promptLinkId = id;
+      // Leave a routed conversation before applying the new draft.
+      holdSuperAgentHandoff(link);
+      if (chatId) onChatIdChange(null, true, link.mode ?? null);
+      else applyPendingHandoff();
+    });
+  }, [active, chatId, composerScopeKey, onChatIdChange, applyPendingHandoff]);
   useEffect(() => {
     applyPendingHandoff();
     return subscribeSuperAgentHandoff(applyPendingHandoff);
@@ -1974,6 +1990,8 @@ export function SuperAgentWorkspace({
   }, [activeChat, createChat]);
 
   const handleCreateConversation = () => {
+    if (linkedDraft) clearPromptDraft(linkedDraft.id);
+    setLinkedDraft(null);
     pendingMaterializedRef.current = null;
     pendingCreatedChatIdRef.current = null;
     setBlankResetSeq(seq => seq + 1);
@@ -4180,6 +4198,8 @@ export function SuperAgentWorkspace({
             counts={resourcesCatalog?.counts ?? null}
             attachments={attachments}
             draftSeed={draftSeed}
+            promptDraft={promptDraft}
+            onPromptDraftChange={chatId ? undefined : changePromptDraft}
             gameTemplateSeed={gameTemplateSeed}
             agents={agents}
             agentsLoaded={agentsLoaded}

@@ -461,3 +461,19 @@ describe('draft carry write-back on the merged host', () => {
     expect(imports.slice(0, 2)).toEqual(['./publicBaseBoot', './draftCarryBoot']);
   });
 });
+
+it('carries long linked prompts without rebuilding a long return URL and rejects stale owners', () => {
+  addMeta();
+  const host = fillOldHost();
+  const promptLink = { id: 'one', model: 'cloud/agent', owner: ACCOUNT, revision: 'old' };
+  const draft = guestDraft({ text: '陶'.repeat(2500), returnTo: '/agent', promptLink });
+  host.sessionStorage.setItem(GUEST, JSON.stringify(draft));
+  host.localStorage.setItem('om:studio-logout-revision', 'old');
+  local().setItem('om:studio-logout-revision', 'new');
+  land('/studio/agent' + draftCarryFragment(collectDraftCarry(host)));
+  expect(applyDraftCarry({ now: NOW }).written).toContain(GUEST);
+  expect(JSON.parse(session().getItem(GUEST)!)).toEqual({ ...draft, promptLink: { ...promptLink, revision: 'new' } });
+  expect(matchesAuthReturnPath('/agent')).toBe(true);
+  host.localStorage.setItem('om:studio-logout-revision', 'changed');
+  expect(decodeDraftCarry(collectDraftCarry(host).value)?.drafts[GUEST]).toBeUndefined();
+});

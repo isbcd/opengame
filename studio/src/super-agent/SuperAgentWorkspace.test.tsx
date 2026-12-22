@@ -9,6 +9,7 @@ import { watchGameHeroCovers } from './fixtures/gameHeroCovers';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import { ensureLocaleLoaded, translate } from '../i18n/messages';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { AppSidebar } from '../motion/AppSidebar';
 import { communityGames } from '../motion/game/gameCatalog';
 import { WorkspaceChromeContext } from '../motion/WorkspaceChromeContext';
@@ -3092,6 +3093,8 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
   chat?: SuperAgentChat;
   onTurn?: (body: unknown) => void;
   gameMode?: boolean;
+  directoryGate?: Promise<void>;
+  onCreate?: (body: unknown) => void;
   runtimesAfterChat?: boolean;
   preview?: () => boolean;
   extraModel?: { id: string; label: string };
@@ -3114,6 +3117,12 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
     const url = String(input);
     if (url.split('?')[0] === '/cloud-api/games') return Response.json({ games: [], counts: {}, total: 0, nextOffset: null });
     if (url.startsWith('/cloud-api/settings/agents')) return Response.json({ agents: [agent()] });
+    if (options.onCreate && url === SUPER_AGENT_API + '/chats' && init?.method === 'POST') {
+      options.onCreate(JSON.parse(String(init.body)));
+      return Response.json({ conversation: { ...sampleChat, runtimeId: 'service:pilot', engine: 'pilot', model: 'provider/c',
+        state: 'idle', approvals: [], artifacts: [], messages: [], threadId: 'started' }, turnStarted: true });
+    }
+    if (url.startsWith('/cloud-api/agent-runtimes')) await options.directoryGate;
     // Optionally answer the runtime directory only after the routed chat has been applied.
     if (url.startsWith('/cloud-api/agent-runtimes') && options.runtimesAfterChat) {
       await chatLoaded;
@@ -3153,6 +3162,85 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
   const triggerName = () => container.querySelector('.om-sa-model-trigger-name')?.textContent;
   return { saved, triggerName, preferenceReads: () => preferenceReads };
 }
+
+const linkBackupKey = 'om:sa-guest-send-draft';
+
+function openPromptLink(model: string) {
+  const before = location.href;
+  history.replaceState(null, '', '/agent?prompt=Linked%20draft&mode=website&model=' + model + '&auto_send=1&new_session=1&source=landing_home#keep');
+  onTestFinished(() => {
+    history.replaceState(null, '', before);
+    writeStorage('session', linkBackupKey, null);
+    writeStorage('local', 'om:agent-prompt-receipts', null);
+    setPrivateSwrIdentity(null);
+    clearSuperAgentCache();
+  });
+}
+
+it.each([
+  ['provider/c', false, 'Model C'],
+  ['provider/c', true, 'Model A'],
+  ['gpt-6-3-astra', false, 'Model A'],
+] as const)('checks linked model %s (preview %s) against a delayed directory without saving or submitting', async (model, preview, expected) => {
+  openPromptLink(model);
+  const gate = Promise.withResolvers<void>();
+  const { saved, triggerName } = await renderCloudModelPicker('provider/b', {
+    gameMode: false, preview: () => preview, directoryGate: gate.promise,
+  });
+  await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Linked draft'));
+  expect(location.search).toBe('');
+  expect(location.hash).toBe('#keep');
+  await act(async () => gate.resolve());
+  await vi.waitFor(() => expect(triggerName()).toBe(expected));
+  expect(saved).not.toHaveBeenCalled();
+  expect(getComposerEditor().textContent).toBe('Linked draft');
+  expect(JSON.parse(readStorage('session', linkBackupKey)!)).toMatchObject({
+    text: 'Linked draft', modeOptions: { designScenario: 'prototype' },
+    promptLink: { model: expected === 'Model C' ? 'provider/c' : 'provider/a' },
+  });
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
+  const pick = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row [role="option"]')]
+    .find(el => el.textContent?.includes('Model B'));
+  await act(async () => pick!.click());
+  await act(async () => notifyRuntimesChanged());
+  await flush();
+  expect(triggerName()).toBe('Model B');
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-new-chat-btn')!.click());
+  expect(readStorage('session', linkBackupKey)).toBeNull();
+  expect(getComposerEditor().textContent).toBe('');
+});
+
+it('sends the displayed linked model on explicit confirmation only and consumes the backup', async () => {
+  openPromptLink('provider/c');
+  const create = vi.fn();
+  const { triggerName, saved } = await renderCloudModelPicker('provider/b', { gameMode: false, onCreate: create });
+  await vi.waitFor(() => expect(triggerName()).toBe('Model C'));
+  expect(create).not.toHaveBeenCalled();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+  await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    model: 'provider/c', turn: expect.objectContaining({ model: 'provider/c' }),
+  })));
+  expect(saved).not.toHaveBeenCalled();
+  expect(readStorage('session', linkBackupKey)).toBeNull();
+});
+
+it('restores a linked guest draft on login, adopts edits and retires it on an account switch', async () => {
+  openPromptLink('provider/c');
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  await vi.waitFor(() => expect(readStorage('session', linkBackupKey)).toContain('Linked draft'));
+  await typeInComposer(getComposerEditor(), 'Edited draft');
+  await act(async () => root.render(null));
+  setCloudAuthHint('authenticated');
+  setPrivateSwrIdentity({ userId: 'first', workspaceId: 'one' });
+  const { triggerName } = await renderCloudModelPicker('provider/b', { gameMode: false });
+  await vi.waitFor(() => expect(triggerName()).toBe('Model C'));
+  expect(getComposerEditor().textContent).toContain('Edited draft');
+  await act(async () => { setPrivateSwrIdentity({ userId: 'second', workspaceId: 'two' }); });
+  expect(readStorage('session', linkBackupKey)).toBeNull();
+});
 
 it('keeps the last cloud pick through an upgrade and saves the newly unlocked pick', async () => {
   let preview = true;
@@ -13431,4 +13519,14 @@ it('resolves a followed building placeholder through the collapse map when retur
   expect(container.querySelector('iframe[title="Trailing Other Game"]')).toBeNull();
   expect(document.querySelector('.om-sa-build-wait-banner')).toBeNull();
   expect(readBuildWait()).toBeNull();
+});
+
+it('claims identical prompt links only once across concurrent tabs and history re-entry', async () => {
+  const { claimPromptLink } = await import('./promptDraft');
+  const link = { prompt: 'A long prompt'.repeat(250), mode: 'motion' as const, model: 'cloud/chat' };
+  onTestFinished(() => writeStorage('local', 'om:agent-prompt-receipts', null));
+  const claims = await Promise.all([claimPromptLink(link), claimPromptLink(link)]);
+  expect(claims.filter(Boolean)).toHaveLength(1);
+  expect(await claimPromptLink(link)).toBeNull();
+  expect(readStorage('local', 'om:agent-prompt-receipts')).not.toContain('A long prompt');
 });
