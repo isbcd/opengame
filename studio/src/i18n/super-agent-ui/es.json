@@ -1549,5 +1549,16 @@
   "Add sound effects and a victory summary modal…": "Añadir efectos de sonido y un modal de resumen de victoria…",
   "Describe your next refinement or iteration…": "Describe tu siguiente ajuste o iteración…",
   "Try a different visual style or palette…": "Probar un estilo visual o paleta diferente…",
-  "Polish copy, layout details, or export format…": "Pulir textos, detalles de diseño o formato de exportación…"
+  "Polish copy, layout details, or export format…": "Pulir textos, detalles de diseño o formato de exportación…",
+  "Archived project — read-only. You can ask Super Agent to inspect or explain it.": "Proyecto archivado — solo lectura. Puedes pedir a Super Agent que lo inspeccione o lo explique.",
+  "Read-only workspace — you can ask Super Agent questions, but edits are disabled.": "Espacio de trabajo de solo lectura — puedes hacer preguntas a Super Agent, pero las ediciones están desactivadas.",
+  "Read-only project — Super Agent can inspect or explain it. Fork to make edits.": "Proyecto de solo lectura — Super Agent puede inspeccionarlo o explicarlo. Haz Fork para editarlo.",
+  "Read-only project — Super Agent can inspect or explain it, but cannot modify it directly.": "Proyecto de solo lectura — Super Agent puede inspeccionarlo o explicarlo, pero no modificarlo directamente.",
+  "Fork to edit": "Hacer Fork para editar",
+  "Forking…": "Haciendo Fork…",
+  "Could not fork this project. Try again.": "No se pudo hacer Fork del proyecto. Inténtalo de nuevo.",
+  "Ask Super Agent about \"{title}\", or Fork first to request edits…": "Pregunta a Super Agent sobre «{title}» o haz Fork primero para solicitar cambios…",
+  "Ask Super Agent to inspect or explain \"{title}\"…": "Pide a Super Agent que inspeccione o explique «{title}»…",
+  "Ask Super Agent about this project, or Fork first to request edits…": "Pregunta a Super Agent sobre este proyecto o haz Fork primero para solicitar cambios…",
+  "Ask Super Agent to inspect or explain this read-only project…": "Pide a Super Agent que inspeccione o explique este proyecto de solo lectura…"
 }

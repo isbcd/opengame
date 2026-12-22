@@ -67,6 +67,11 @@ describe('Bundled design templates & 152 read-only design systems (PRD 3.4)', ()
 
     assert.throws(() => readBundledDesignSystemPreviewHtml('airbnb', '../manifest.json'), /not found/i);
     assert.throws(() => getBundledDesignSystem('../etc/passwd'), /not found/i);
+
+    // Case-insensitive slug, prefixed ID, and exact display name resolution (OPEND-8324)
+    assert.equal(getBundledDesignSystem('Airbnb').id, 'airbnb');
+    assert.equal(getBundledDesignSystem('design-system:Airbnb').id, 'airbnb');
+    assert.equal(getBundledDesignSystem('Clean').id, 'clean');
   });
 
   it('normalizes catalog routes for observability', () => {

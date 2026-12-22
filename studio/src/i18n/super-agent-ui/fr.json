@@ -1549,5 +1549,16 @@
   "Add sound effects and a victory summary modal…": "Ajouter des effets sonores et une fenêtre de bilan de victoire…",
   "Describe your next refinement or iteration…": "Décrivez votre prochaine retouche ou itération…",
   "Try a different visual style or palette…": "Essayer un autre style visuel ou une autre palette…",
-  "Polish copy, layout details, or export format…": "Peaufiner les textes, le layout ou le format d’export…"
+  "Polish copy, layout details, or export format…": "Peaufiner les textes, le layout ou le format d’export…",
+  "Archived project — read-only. You can ask Super Agent to inspect or explain it.": "Projet archivé — lecture seule. Vous pouvez demander à Super Agent de l’inspecter ou de l’expliquer.",
+  "Read-only workspace — you can ask Super Agent questions, but edits are disabled.": "Espace de travail en lecture seule — vous pouvez poser des questions à Super Agent, mais les modifications sont désactivées.",
+  "Read-only project — Super Agent can inspect or explain it. Fork to make edits.": "Projet en lecture seule — Super Agent peut l’inspecter ou l’expliquer. Créez un Fork pour le modifier.",
+  "Read-only project — Super Agent can inspect or explain it, but cannot modify it directly.": "Projet en lecture seule — Super Agent peut l’inspecter ou l’expliquer, mais ne peut pas le modifier directement.",
+  "Fork to edit": "Fork pour modifier",
+  "Forking…": "Fork en cours…",
+  "Could not fork this project. Try again.": "Impossible de forker ce projet. Réessayez.",
+  "Ask Super Agent about \"{title}\", or Fork first to request edits…": "Interrogez Super Agent sur « {title} » ou créez d’abord un Fork pour demander des modifications…",
+  "Ask Super Agent to inspect or explain \"{title}\"…": "Demandez à Super Agent d’inspecter ou d’expliquer « {title} »…",
+  "Ask Super Agent about this project, or Fork first to request edits…": "Interrogez Super Agent sur ce projet ou créez d’abord un Fork pour demander des modifications…",
+  "Ask Super Agent to inspect or explain this read-only project…": "Demandez à Super Agent d’inspecter ou d’expliquer ce projet en lecture seule…"
 }

@@ -14,6 +14,7 @@ import { CloudCommentStream } from '../../../packages/opendesign-studio/src/comm
 import { useCloudComments, type CloudCommentScope } from '../../../packages/opendesign-studio/src/comments/useCloudComments';
 import { teamConsoleUrl } from '../../../packages/opendesign-studio/src/components/EntryNavRail';
 import { CloudProjectActions } from '../../../packages/opendesign-studio/src/components/cloud/CloudProjectActions';
+import { CloudStudio } from '../../../packages/opendesign-studio/src/components/cloud/CloudStudio';
 import { projectMoveCopy } from '../../../packages/opendesign-studio/src/components/cloud/project-move-copy';
 import { CloudVisualEditPanel } from '../../../packages/opendesign-studio/src/components/cloud/CloudVisualEditPanel';
 import { CloudWorkspaceSwitcher } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspaceSwitcher';
@@ -847,6 +848,152 @@ describe('Team workspace private visibility label clarity', () => {
     await flushUi();
     const enSwitch = enContainer.querySelector('button[role="switch"]');
     expect(enSwitch?.textContent).toContain('Only me');
+  });
+});
+
+describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => {
+  it('compacts visibility label below 880px and folds Speaker Notes & Export into More menu below 740px', async () => {
+    let observedWidth = 960;
+    const resizeCallbacks: Array<() => void> = [];
+    vi.stubGlobal('ResizeObserver', class FakeResizeObserver {
+      private cb: () => void;
+      constructor(cb: () => void) { this.cb = cb; }
+      observe() { resizeCallbacks.push(this.cb); }
+      disconnect() {}
+    });
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === 'HEADER') {
+        return {
+          width: observedWidth, height: 40, top: 0, left: 0, right: observedWidth, bottom: 40, x: 0, y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return { width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+
+    const toggleSpy = vi.fn();
+    const fakeProject: DesignProjectDetail = {
+      projectId: 'proj_embed_narrow',
+      workspaceId: 'ws_team',
+      title: 'Narrow Toolbar Test',
+      visibility: 'team',
+      projectMode: 'editable',
+      headRevision: '1',
+      currentVersionId: 'ver_1',
+      entryFile: 'index.html',
+      filesManifest: [{ path: 'index.html', sizeBytes: 120, contentType: 'text/html' }],
+      ownerMemberId: 'mem_owner',
+      isOwner: true,
+      isImported: false,
+      mcpEnabled: false,
+      capabilities: {
+        canWrite: true,
+        canComment: true,
+        canFork: true,
+        canRestoreVersion: true,
+        canExport: true,
+        canPublish: true,
+        canStopShare: true,
+        canManageProject: true,
+      },
+    };
+    const fakeClient = {
+      workspaceId: 'ws_team',
+      workspaceMemberId: 'mem_owner',
+      updateProjectVisibility: vi.fn(),
+      forkProject: vi.fn(),
+      buildExportUrl: () => '/export',
+    } as unknown as DesignCloudClient;
+    const fakeComments = {
+      comments: [],
+      pending: false,
+      canComment: true,
+      reload: vi.fn(),
+      save: vi.fn(),
+      resolve: vi.fn(),
+      remove: vi.fn(),
+    } as unknown as ReturnType<typeof useCloudComments>;
+
+    try {
+      const { container } = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <CloudStudio
+            embedded
+            companion
+            theme="dark"
+            cloud={{
+              client: fakeClient,
+              project: fakeProject,
+              workspaceType: 'team',
+              onForkSuccess: vi.fn(),
+            }}
+            state={{
+              project: fakeProject,
+              activeViewers: [
+                { memberId: 'mem_owner', displayName: 'Elian Yang', role: 'owner' },
+                { memberId: 'mem_qa1', displayName: 'qa1', role: 'member' },
+              ],
+              hasUnsavedChanges: false,
+              accessDenied: false,
+            } as unknown as DesignProjectState}
+            comments={fakeComments}
+            source={false}
+            onSourceChange={vi.fn()}
+            onReload={vi.fn()}
+            onFilesOpenChange={vi.fn()}
+            onToggleFullscreen={vi.fn()}
+            onSelectFile={vi.fn()}
+            manifest={fakeProject.filesManifest}
+            path="index.html"
+            toggle={toggleSpy}
+            annotate={false}
+            onAnnotate={vi.fn()}
+            dirty={false}
+            pending={false}
+            revoked={false}
+            historical={false}
+            notices={null}
+          >
+            <div>canvas</div>
+          </CloudStudio>
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+
+      // Wide embedded pane (960px): full labels & inline Speaker Notes + Export
+      const header = container.querySelector('header');
+      expect(header?.getAttribute('data-compact')).toBeNull();
+      expect(header?.getAttribute('data-tight')).toBeNull();
+      expect(container.querySelector('button[role="switch"]')?.textContent).toContain('团队');
+      expect(container.querySelector('[data-testid="cloud-speaker-notes-toggle"]')).not.toBeNull();
+      expect(container.querySelector('button[aria-label="导出"]')).not.toBeNull();
+
+      // Standard laptop split pane (780px): compact visibility icon-only, Speaker Notes & Export stay inline
+      observedWidth = 780;
+      await act(async () => {
+        for (const cb of resizeCallbacks) cb();
+      });
+      await flushUi();
+      expect(header?.getAttribute('data-compact')).toBe('true');
+      expect(header?.getAttribute('data-tight')).toBeNull();
+      expect(container.querySelector('button[role="switch"]')?.textContent?.trim()).toBe('');
+      expect(container.querySelector('[data-testid="cloud-speaker-notes-toggle"]')).not.toBeNull();
+
+      // Tight split pane (640px): Speaker Notes & Export fold into More dropdown
+      observedWidth = 640;
+      await act(async () => {
+        for (const cb of resizeCallbacks) cb();
+      });
+      await flushUi();
+      expect(header?.getAttribute('data-compact')).toBe('true');
+      expect(header?.getAttribute('data-tight')).toBe('true');
+      expect(container.querySelector('[data-testid="cloud-speaker-notes-toggle"]')).toBeNull();
+      expect(container.querySelector('button[aria-label="导出"]')).toBeNull();
+      expect(container.querySelector('button[aria-label="更多操作"]')).not.toBeNull();
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 });
 

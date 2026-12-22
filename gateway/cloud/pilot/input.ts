@@ -23,7 +23,9 @@ import {
   type SuperAgentResourceAttachment,
 } from '../../../shared/super-agent.ts';
 import { normalizeGameplayScreenshots, parseGameplayScreenshotPath, type GameCard } from '../../../shared/game-contract.ts';
+import { normalizeDesignScenario, type DesignScenarioId } from '../../../shared/design-project.ts';
 import { projectMountPath, type EntryMode, type ProjectCategory, type ReferenceOwnership } from '../../../shared/agent-projects.ts';
+import { catalogBrandKitId } from './attachments.ts';
 import {
   composerTurnOptions,
   renderTurnContext,
@@ -69,10 +71,16 @@ function wrap(tag: string, body: string): string {
   return `<${tag}>\n${body}\n</${tag}>`;
 }
 
-type EntryModeContextTag = Pick<SuperAgentContextTag, 'kind'> & { designScenario?: string };
+type EntryModeContextTag = Pick<SuperAgentContextTag, 'kind'> & {
+  optionKey?: string;
+  label?: string;
+  designScenario?: string;
+  designSystemId?: string;
+};
 type EntryModeMessage = Pick<SuperAgentMessage, 'role'> & {
   mode?: SuperAgentMessage['mode'] | 'poster';
   contextTags?: readonly EntryModeContextTag[];
+  attachments?: readonly Pick<SuperAgentResourceAttachment, 'kind' | 'id'>[];
 };
 
 export type EntryModeChat = Pick<SuperAgentChat, 'projectKind'> & {
@@ -519,8 +527,69 @@ const CAPABILITY_RUN_SCHEMA_RULE =
 const MOTION_MCP_SCHEMA_RULE =
   'For `studio="motion"`, `opendesign_project_write(action="create")` requires `requestId`, `title`, and `requirements` and forbids `projectId`; `opendesign_file_write(action="write", studio="motion", projectId=...)` ALWAYS requires `action`, `studio`, `projectId`, `expectedRevision`, `expectedVersionId`, and a fresh `requestId` per distinct payload; `opendesign_project_read` always requires `action` (`"list"|"get"|"versions"`); cloud Motion projects are NOT mounted on `/workspace/` disk (never call `edit` on Motion files); `opendesign_asset_write` paths MUST start with `assets/` (e.g. `assets/clip.mp4`); `opendesign_catalog(kind="craft")` belongs only to `studio="design"`; and `opendesign_studio_action(studio="motion", action="export")` requires `requestId` and must be called **at most ONCE** per turn after `lint` passes (never run 2–4 sequential 65s cloud MP4 re-exports in one turn).';
 
+/**
+ * Resolves the explicit Design Studio HTML scenario (`live-artifact`, `mobile-app`, `webgl`, etc.)
+ * from the current turn's mode tag, falling back to the latest tagged user turn in the conversation.
+ */
+export function resolveTurnDesignScenario(
+  chat: EntryModeChat,
+  turnUserMessage?: EntryModeMessage,
+): DesignScenarioId | undefined {
+  const fromMessage = (msg: EntryModeMessage | undefined): DesignScenarioId | undefined => {
+    if (!msg || msg.role !== 'user') return undefined;
+    const modeTag = msg.contextTags?.find(tag => tag.kind === 'mode');
+    return normalizeDesignScenario(modeTag?.designScenario);
+  };
+  const direct = fromMessage(turnUserMessage);
+  if (direct) return direct;
+  const messages = chat.messages;
+  if (!messages?.length) return undefined;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const resolved = fromMessage(messages[i]);
+    if (resolved) return resolved;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves catalog Design System IDs selected on a turn from BOTH `brand-kit` attachments
+ * (`catalog:<id>` / `design-system:<id>`) and toolbar `designSystemId` composer context tags
+ * (preferring the exact `designSystemId` slug, with a catalog lookup fallback for legacy label-only tags).
+ */
+export function resolveTurnDesignSystemIds(
+  message: EntryModeMessage | undefined,
+  resolveSystemId?: (raw: string) => string | undefined,
+): string[] {
+  if (!message) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (raw: string | undefined) => {
+    const trimmed = raw?.trim();
+    if (!trimmed) return;
+    const resolved = resolveSystemId ? (resolveSystemId(trimmed) ?? trimmed) : trimmed;
+    if (!resolved || seen.has(resolved)) return;
+    seen.add(resolved);
+    out.push(resolved);
+  };
+  for (const item of message.attachments ?? []) {
+    if (item.kind !== 'brand-kit') continue;
+    push(catalogBrandKitId(item.id));
+  }
+  for (const tag of message.contextTags ?? []) {
+    if (tag.optionKey !== 'designSystemId') continue;
+    if (typeof tag.designSystemId === 'string' && tag.designSystemId.trim()) {
+      push(tag.designSystemId);
+    } else if (typeof tag.label === 'string' && tag.label.trim()) {
+      const matched = resolveSystemId?.(tag.label);
+      if (matched) push(matched);
+    }
+  }
+  return out;
+}
+
 export function pilotDesignRuntimeGuidance(params: {
   entryMode: EntryMode;
+  designScenario?: DesignScenarioId;
   hasWritableDesignProject: boolean;
   hasReadOnlyDesignProject: boolean;
   activeDesignAccess?: 'rw' | 'ro';
@@ -534,6 +603,7 @@ export function pilotDesignRuntimeGuidance(params: {
   const attachedDesignSystemIds = params.attachedDesignSystemIds ?? [];
   const isDesignTurn =
     DESIGN_ENTRY_MODES.has(params.entryMode)
+    || Boolean(params.designScenario)
     || params.hasWritableDesignProject
     || params.hasReadOnlyDesignProject
     || params.attachedTemplateIds.length > 0
@@ -561,7 +631,27 @@ export function pilotDesignRuntimeGuidance(params: {
     ].join('\n');
   }
 
+  const targetScenario: DesignScenarioId =
+    params.designScenario
+    ?? (params.isSlidesDeck || params.entryMode === 'slides'
+      ? 'deck'
+      : params.entryMode === 'document'
+        ? 'document'
+        : params.entryMode === 'poster'
+          ? 'poster'
+          : params.entryMode === 'visualization'
+            ? 'live-artifact'
+            : 'prototype');
+  const createCallExtras = [
+    ...(params.attachedTemplateIds.length > 0 ? [`, templateId="${params.attachedTemplateIds[0]}"`] : []),
+    ...(attachedDesignSystemIds.length > 0 ? [`, designSystemId="${attachedDesignSystemIds[0]}"`] : []),
+  ].join('');
   const lines: string[] = [
+    ...(!params.hasWritableDesignProject
+      ? [
+          `- **Create & mount a Design project FIRST (HARD RULE)**: 0 writable Design projects are currently mounted in this conversation. Whenever you build any HTML/CSS/JS/data deliverable (dashboard, live artifact, interactive prototype, mobile app, slide deck, document, HTML poster, website clone, or WebGL scene), your VERY FIRST creation call MUST be \`opendesign_project_write(action="create", studio="design", requestId=<unique>, title=<concise title>, scenario="${targetScenario}"${createCallExtras})\`, then write all deliverable files inside the returned \`/workspace/projects/<projectId>/\` mount directory and present with \`opendesign_present(target="artifact", studio="design", projectId=...)\`. NEVER write \`index.html\`, \`style.css\`, \`app.js\`, \`data.json\`, or web/dashboard project files into \`/workspace/projects/_outputs/\` — \`_outputs\` is ONLY for loose standalone media/temp files and produces NO preview card or Design Studio project.`,
+        ]
+      : []),
     '- **Runtime precedence (cloud sandbox hard rule)**: This runtime guidance OVERRIDES Skill / Task Profile browser-screenshot verification loops. In this cloud sandbox, `prototype_verify` and headless `/usr/bin/chromium` routinely time out (`browserType.launch: Timeout 12000ms exceeded`) and waste 5–10 minutes.',
     '- **Complete delivery, bounded writes & offline-first preview**: Never stop right after `opendesign_project_write(action="create")` with only the starter placeholder `index.html`. Always write the main deliverable directly into root `index.html` (and split CSS/JS into `./assets/` files) — NEVER place the main deliverable in a sibling `poster.html`/`product-copy.html` and frame it via `<iframe src="./...">` (offline CSP blocks local `<iframe>` framing and blanks the preview). Keep each single `write` call concise (~250–450 lines / ≤ 18 KB; split CSS/JS cleanly into `./assets/` files) and keep total first-turn source compact (~3–5 modular files, ≤ 55 KB total — use concise data-driven JS renderers instead of sprawling 1,000-line static dumps that burn 120–170s per write). Keep each `edit` patch small and targeted (≤ 12 KB; read exact lines first if unsure so `oldText` matches verbatim without truncating tool arguments), and once the files parse cleanly, cap post-write fixes to at most 2–3 targeted `edit` calls before calling `opendesign_present` (never burn 8–15 polish `edit`/`bash` loops past the turn timeout). In-app Cloud Preview runs offline (`connect-src \'none\'`, `script-src \'unsafe-inline\' blob:` — external CDN `<script>`, `<link rel="stylesheet">` such as `fonts.googleapis.com` / `unpkg.com`, external image URLs, AND `eval()` / `new Function()` are all blocked by CSP): use crisp system font stacks, inline SVG icons, local project files (`./assets/...`), and zero-build vanilla JS/DOM rendering only (NEVER bundle runtime-compiled template frameworks like `vue.global*.js` with `template:` strings, Babel standalone, or Handlebars, which throw `EvalError` and blank the preview). When editing an existing project, preserve its existing entry file type (e.g. `.md` or `index.html`). For Design projects, `opendesign_project_write` ONLY supports `action="create"` (never call `update`, `update_meta`, or `set_status` — edit mounted files directly and call `opendesign_present`), and never pass the `_outputs` folder ID to `opendesign_project_read`. Never print raw `/workspace/...` sandbox paths in user-facing replies.',
   ];
