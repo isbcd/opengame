@@ -509,6 +509,15 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   '{title} is building · {time}',
   '{title} is ready',
   '{title} stopped building',
+  'Could not load design projects',
+  'Dashboard',
+  'Design project',
+  'Design projects',
+  'Design system',
+  'Motion project',
+  'Rename asset',
+  'Restore',
+  'Select all',
 ];
 
 /**

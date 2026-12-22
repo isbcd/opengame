@@ -15,7 +15,7 @@ import { trackV2ElementClicked } from '../../motion/trackingV2';
 import { sanitizeSnakeEnum } from '../../../../tracking/v2/contract.ts';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
 import { useCloudAccountEpoch, useIsKnownCloudGuest } from '../../utils/cloudRuntime';
-import { DesignApiError, designClient } from '../designClient';
+import { DesignApiError, designClient, setPendingDesignRecreateTemplate } from '../designClient';
 import { DesignTemplateDetailModal } from '../DesignTemplateDetailModal';
 import { ScaledPreviewThumb } from '../ScaledPreviewThumb';
 import type { DesignTabId } from './DesignSceneTabs';
@@ -110,7 +110,7 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
     action="All templates" onOpen={openAll}>
     <div className="om-studio-template-grid">
       {!templates && !failed && Array.from({ length: HOME_LIMIT }, (_, index) => <Skeleton key={index} />)}
-      <HomeDesignCards active={active} items={items} onOpenProject={onOpenProject}
+      <HomeDesignCards active={active} items={items} onOpenProject={onOpenProject} onSelectDesignScene={onSelectDesignScene}
         onPreview={(template, index) => reportCreativeClick('explore', 'explore_feed', 'open_template',
           { studio: 'design', scene: template.scenario, template: template.id, position: index + 1 })} />
     </div>
@@ -121,10 +121,11 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
   </ExploreShelf>;
 }
 
-export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
+export function HomeDesignCards({ active, items, onOpenProject, onSelectDesignScene, onPreview }: {
   active: boolean;
   items: DesignTemplateSummary[];
   onOpenProject: (projectId: string, template: DesignTemplateSummary) => void;
+  onSelectDesignScene?: (scene: DesignTabId) => void;
   onPreview?: (template: DesignTemplateSummary, index: number) => void;
 }) {
   const { t, locale } = useI18n();
@@ -186,6 +187,12 @@ export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
     await createProjectFromTemplate(template);
   };
   const useWithAgent = async (template: DesignTemplateSummary) => {
+    if (onSelectDesignScene) {
+      setPendingDesignRecreateTemplate(template);
+      setPreviewIdx(null);
+      onSelectDesignScene(template.scenario);
+      return;
+    }
     const prompt = designBriefPrompt({
       scenario: template.scenario,
       brief: template.examplePrompt || `Adapt the "${template.title}" template for my project.`,

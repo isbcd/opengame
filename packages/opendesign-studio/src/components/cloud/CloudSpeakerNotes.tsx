@@ -11,6 +11,7 @@ import {
   normalizeSpeakerNotes,
   upsertSpeakerNotesInHtml,
 } from '../../runtime/speaker-notes';
+import { CloudTooltip } from './CloudTooltip';
 import styles from './CloudEditor.module.css';
 
 export type DirtySpeakerNotesMap = Record<number, string>;
@@ -198,23 +199,27 @@ export function CloudSpeakerNotes({
     <div className={styles.visualBody} data-testid="cloud-speaker-notes-panel">
       <div className={styles.visualElHeader}>
         <div className={styles.row}>
-          <Button
-            size="xs"
-            variant="ghost"
-            icon={<ChevronLeft size={14} />}
-            aria-label={isZh ? '上一页' : 'Previous slide'}
-            disabled={slideIndex <= 0}
-            onClick={() => selectSlide(slideIndex - 1)}
-          />
+          <CloudTooltip label={isZh ? '上一页' : 'Previous slide'}>
+            <Button
+              size="xs"
+              variant="ghost"
+              icon={<ChevronLeft size={14} />}
+              aria-label={isZh ? '上一页' : 'Previous slide'}
+              disabled={slideIndex <= 0}
+              onClick={() => selectSlide(slideIndex - 1)}
+            />
+          </CloudTooltip>
           <span>{t('fileViewer.speakerNotesSlide', { current: slideIndex + 1, total: slideCount })}</span>
-          <Button
-            size="xs"
-            variant="ghost"
-            icon={<ChevronRight size={14} />}
-            aria-label={isZh ? '下一页' : 'Next slide'}
-            disabled={slideIndex >= slideCount - 1}
-            onClick={() => selectSlide(slideIndex + 1)}
-          />
+          <CloudTooltip label={isZh ? '下一页' : 'Next slide'}>
+            <Button
+              size="xs"
+              variant="ghost"
+              icon={<ChevronRight size={14} />}
+              aria-label={isZh ? '下一页' : 'Next slide'}
+              disabled={slideIndex >= slideCount - 1}
+              onClick={() => selectSlide(slideIndex + 1)}
+            />
+          </CloudTooltip>
         </div>
         {!readOnly && (
           <Button

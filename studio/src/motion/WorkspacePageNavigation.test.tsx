@@ -1498,8 +1498,9 @@ it('rotates the home Agent hint while keeping home content cards still', async (
     unobserve() {}
     disconnect() {}
   });
-  // Keep the regular Explore clock from beforeEach and let mounting use real timeouts.
-  vi.useFakeTimers({ now: Date.now(), toFake: ['Date', 'setInterval', 'clearInterval'] });
+  // Only Date + intervals are faked (pinned before Year-End Hero takeover) so mounting still uses real timeouts.
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(Date.parse('2026-12-09T12:00:00+08:00'));
   try {
   await mount(); await click('Explore');
   const home = container.querySelector<HTMLElement>('.om-explore-host:not([hidden]) .om-explore')!;
@@ -2933,7 +2934,7 @@ it.each([
   await openNewTaskFromSidebar();
 });
 
-it('returns to the general Design entry after selecting modules inside Create', async () => {
+it('returns home from Design Studio selected inside Create and reflects module changes', async () => {
   history.replaceState(null, '', '/agent');
   await mount();
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="design"]')!.click());
@@ -2950,7 +2951,7 @@ it('returns to the general Design entry after selecting modules inside Create', 
   const index = workspaceHistoryIndex()!;
   await openNewTaskFromSidebar();
   expect(workspaceHistoryIndex()).toBe(index + 1);
-  // Picking a module changes local controls. Back restores the route opened from Create.
+  // Picking a module changes local controls. Back restores the unselected Design Studio route opened from Create.
   await traverse(-1);
   expectGeneralDesign();
 });

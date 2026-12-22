@@ -142,10 +142,9 @@ function isGameBrowserScriptsSchema(propSchema: any, parentObj?: Record<string, 
 }
 
 function findOneOfDiscriminator(variants: readonly any[], keys: readonly string[]): string | undefined {
-  // Prefer a unique tag (e.g. studio) before considering overloaded actions.
-  const tags = keys.filter(key => variants.every(v => v.properties?.[key]?.enum?.length === 1));
-  const count = (key: string) => new Set(variants.map(v => v.properties[key].enum[0])).size;
-  return tags.find(key => count(key) === variants.length) ?? tags.find(key => count(key) > 1);
+  const singleEnumKeys = keys.filter(key => variants.every(variant => variant.properties?.[key]?.enum?.length === 1));
+  return singleEnumKeys.find(key => new Set(variants.map(variant => variant.properties[key].enum[0])).size === variants.length)
+    ?? singleEnumKeys.find(key => new Set(variants.map(variant => variant.properties[key].enum[0])).size > 1);
 }
 
 // Used only for normalization and error reporting. Validation still counts all
