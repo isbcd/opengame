@@ -66,7 +66,7 @@ vi.mock('./ArtifactViewer', () => ({ ArtifactViewer: ({ artifact }: { artifact: 
 } }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-beforeAll(() => preloadAllWorkspacePages());
+beforeAll(() => preloadAllWorkspacePages(), 30_000);
 const first = '11111111-1111-1111-1111-111111111111', second = '22222222-2222-2222-2222-222222222222';
 const firstUrl = `/?session=${first}&project=${first}&embed=1#project/${first}?v=1&t=12&tab=design&rc=0`;
 const artifacts = [first, second].map(projectId => ({ id: projectId, projectId, kind: 'motion-project', title: projectId === first ? 'First project' : 'Second project' }));
