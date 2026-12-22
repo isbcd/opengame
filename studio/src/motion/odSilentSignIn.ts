@@ -1,5 +1,5 @@
 import { motionLaneEnabled } from '../utils/motionLane';
-import { dispatchPrivateAccountChanged } from './swrCache';
+import { beginPrivateOwnerVerification, dispatchPrivateAccountChanged, getPrivateSwrIdentity } from './swrCache';
 import { useSyncExternalStore } from 'react';
 import { isDesktopApp } from '../utils/platformHost';
 import { isCloudWebMode, isEntitlementModalOpen } from './entitlementModalBus';
@@ -311,7 +311,7 @@ let loginNoticeRevision = 0;
 /** Re-arm before the account refresh. Even a redundant sign-out cancels a pending AMR check. */
 export function subscribeSilentSignInChanges(
   onChange: Parameters<typeof subscribeMergedSessionChanges>[0],
-  beforeAmrCheck: () => void,
+  invalidateHostedReads: () => void,
 ): () => void {
   return subscribeMergedSessionChanges(async (state, source) => {
     const revision = ++loginNoticeRevision;
@@ -321,7 +321,10 @@ export function subscribeSilentSignInChanges(
     } else {
       // A bare AMR notice may be an account switch. Freeze private work before
       // the first await, even if the login check times out or is superseded.
-      if (source === 'od-auth-session') beforeAmrCheck();
+      if (source === 'od-auth-session' && getPrivateSwrIdentity()) {
+        invalidateHostedReads();
+        beginPrivateOwnerVerification();
+      }
       const login = source === 'od-session' || await hasMergedAmrSession();
       if (revision !== loginNoticeRevision) return;
       if (login) retryOdSilentSignInAfterLogin();

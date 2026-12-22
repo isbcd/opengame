@@ -14,7 +14,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { beginLaneLogout, finishLaneLogout, subscribeSilentSignInChanges, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
-import { beginPrivateOwnerVerification, clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
+import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
@@ -564,21 +564,22 @@ function confirmHostedLogout() {
 }
 
 export function markHostedAccountSignedOut(): void {
-  hostedAccountChange++;
+  invalidateHostedReads();
   syncAccountAttributionBoundary(DEFAULT_CLOUD_GUEST_ACCOUNT);
-  invalidateCloudAccountSummary();
-  invalidateCloudBillingSummary();
   if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
   setMotionSignedIn(false);
   setPrivateSwrIdentity(null);
   publishHostedAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
 }
 
-/** Rejects summary reads from the previous account generation and makes the mounted hooks read the session again. */
-function rereadHostedAccount(): void {
+function invalidateHostedReads(): void {
   hostedAccountChange++;
   invalidateCloudAccountSummary();
   invalidateCloudBillingSummary();
+}
+
+function rereadHostedAccount(): void {
+  invalidateHostedReads();
   publishHostedAccount(null);
 }
 function checkMergedSession(state: MergedSessionState, source: MergedSessionSource | 'resume') {
@@ -594,14 +595,7 @@ function checkMergedSession(state: MergedSessionState, source: MergedSessionSour
   rereadHostedAccount();
   dispatchPrivateAccountChanged(false, true);
 }
-subscribeSilentSignInChanges(checkMergedSession, () => {
-  if (!getPrivateSwrIdentity()) return;
-  // Discard in-flight summaries for the previous identity before notifying the UI.
-  hostedAccountChange++;
-  invalidateCloudAccountSummary();
-  invalidateCloudBillingSummary();
-  beginPrivateOwnerVerification();
-});
+subscribeSilentSignInChanges(checkMergedSession, invalidateHostedReads);
 subscribeMergedSessionReturn(() => checkMergedSession('changed', 'resume'), hadAuthenticatedSession);
 
 subscribeRemoteAccountChange(change => {
@@ -790,9 +784,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         if (motionLaneEnabled() && value.state === 'signed-in' && rawForCache?.authenticated === true) {
           resetOdSilentSignInAfterSignIn(pending, value.userId);
         }
-        hostedAccountChange++;
-        invalidateCloudAccountSummary();
-        invalidateCloudBillingSummary();
+        invalidateHostedReads();
         if (rawForCache && value.state === 'signed-in') {
           recordFreshCloudSummary(rawForCache, cacheAsBilling);
         }
