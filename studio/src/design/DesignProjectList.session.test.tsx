@@ -14,6 +14,11 @@ import { DesignProjectList } from './DesignProjectList';
 import { designClient } from './designClient';
 import { OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from '../motion/odSessionChannel';
 
+const redirect = vi.hoisted(() => vi.fn());
+vi.mock('../utils/motionLane', async original => ({
+  ...await original<typeof import('../utils/motionLane')>(), redirectAfterLogout: redirect,
+}));
+
 const request = vi.hoisted(() => {
   // Node shares BroadcastChannel names across parallel test workers.
   vi.stubGlobal('BroadcastChannel', class extends BroadcastChannel {
@@ -67,6 +72,7 @@ let returnToTab: ReturnType<typeof observeAccountReturn>;
 beforeEach(() => {
   returnToTab = observeAccountReturn();
   openProject.mockClear();
+  redirect.mockClear();
   resetAccountSummaryCacheForTest();
   setCachedCloudDisklessMode(true);
   setPrivateSwrIdentity(null);
@@ -239,6 +245,15 @@ async function notifySession(reason: string) {
 }
 
 for (const prefix of ['', '/studio']) {
+  it('leaves only a merged private route on confirmed logout after focus at ' + prefix + '/design/projects', async () => {
+    await onDesignRoute(prefix, null, async () => {
+      await mountList();
+      request.mockResolvedValue({ authenticated: false });
+      await act(async () => { returnToTab(); });
+      expect(redirect).toHaveBeenCalledTimes(prefix ? 1 : 0);
+    });
+  });
+
   it.each(['logout', 'switch'])('clears a confirmed list during a pending read on %s at ' + prefix + '/design/projects', async reason => {
     await onDesignRoute(prefix, null, async () => {
       await mountList();

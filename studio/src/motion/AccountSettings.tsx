@@ -1,4 +1,5 @@
 import { confirmAccountScope, hasConfirmedAccount, resetConfirmedAccountForTest } from './confirmedAccount';
+import { leavePrivatePageAfterMergedLogout } from './mergedLogoutNavigation';
 import { useAccountReturn } from './useAccountReturn';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
@@ -755,7 +756,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         const verifyLogout = checkingLogout || (recheckOnReturn && hasConfirmedAccount());
         if (verifyLogout && result.account.state === 'signed-out') {
           if (!result.confirmedGuest) { setError(true); return; }
+          const leavingAccount = hasConfirmedAccount();
           confirmHostedLogout();
+          if (leavingAccount) leavePrivatePageAfterMergedLogout(() => hostedAccountChange);
           setError(false);
           return result.account;
         }
