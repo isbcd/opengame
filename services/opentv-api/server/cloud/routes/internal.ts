@@ -413,6 +413,7 @@ export interface InternalSuperAgentRoutesOptions {
     actor: { workspaceId: string; memberId: string; role: string },
     graph: TvCanvasGraphDocument,
     context: QuoteContext,
+    projectId: string,
   ) => Promise<bigint>;
   /** Optional live cloud model catalog loader for validating authored media node models. */
   readonly listCloudModels?: (
@@ -1560,7 +1561,7 @@ export function internalSuperAgentRoutes(
           workspaceId: input.workspaceId,
           memberId: input.memberId,
           role: input.role ?? 'editor',
-        }, preCanvas.graph, context);
+        }, preCanvas.graph, context, input.projectId);
         if (serverRetakeCost < 0n) {
           throw new Denied(409, 'EXACT_PRICE_REQUIRED');
         }
@@ -1701,7 +1702,7 @@ export function internalSuperAgentRoutes(
       };
 
       const buildStep = (node: TvCanvasGraphDocument['nodes'][number]): Step => {
-        const kind = node.type ?? node.data.nodeType;
+        const kind = String(node.type ?? node.data.nodeType ?? '').trim().toLowerCase();
         if (kind === 'video' || kind === 'image') {
           const resolutions = isRetake ? Object.fromEntries(context.resolutions) : quoteRow.video_resolutions;
           return planSteps(canvas.graph as Parameters<typeof planSteps>[0], node.id, resolutions)[0];

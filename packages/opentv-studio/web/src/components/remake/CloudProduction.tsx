@@ -187,9 +187,10 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
       await action();
     } catch (err) {
       if (scope?.aborted) return;
-      const code = err instanceof Error ? err.message : '';
+      const code = err instanceof ApiError && err.body && typeof err.body === 'object' && 'error' in err.body
+        ? err.body.error : err instanceof Error ? err.message : '';
       setQuote(undefined);
-      setError(code === 'INSUFFICIENT_BALANCE' ? t.balance : ['PRICE_UNAVAILABLE','EXACT_PRICE_REQUIRED','MEDIA_UNAVAILABLE','UNSUPPORTED_PROFILE','MODEL_UNAVAILABLE'].includes(code)
+      setError(code === 'MODEL_UNPRICED' ? t.unpriced : code === 'INSUFFICIENT_BALANCE' ? t.balance : ['PRICE_UNAVAILABLE','EXACT_PRICE_REQUIRED','MEDIA_UNAVAILABLE','UNSUPPORTED_PROFILE','MODEL_UNAVAILABLE'].includes(String(code))
         ? t.unavailable : code === 'QUOTE_CHANGED' ? t.changed : t.failed);
     } finally {
       if (!scope?.aborted) await refresh().catch(() => setStale(true));

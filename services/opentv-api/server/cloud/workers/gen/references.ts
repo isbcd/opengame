@@ -15,12 +15,14 @@ export function mediaReferences(
   };
   for (const [idx, input] of (step.mediaInputs ?? []).entries()) {
     const { role, sourceNodeId } = input;
-    const resolved = planned?.has(sourceNodeId) ? null : resolveNodeOutputAssetId(nodes.get(sourceNodeId));
-    if (!resolved && !planned) return { missing: input } as const;
+    const source = nodes.get(sourceNodeId);
+    const scheduled = planned?.has(sourceNodeId);
+    const resolved = scheduled ? null : resolveNodeOutputAssetId(source);
+    if (!resolved && !scheduled && !(planned && role === 'video_ref')) return { missing: input } as const;
     add({
       role,
       assetId: resolved?.assetId ?? `planned:${sourceNodeId}`,
-      durationSec: resolved?.durationSec,
+      durationSec: scheduled && typeof source?.durationSec === 'number' ? source.durationSec : resolved?.durationSec,
     }, `edge-${idx}-${role}`);
   }
   for (const [idx, item] of (step.staticAssets ?? []).entries()) {

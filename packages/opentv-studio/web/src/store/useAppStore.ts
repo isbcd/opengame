@@ -2653,7 +2653,7 @@ function createAppStore(
     };
     if (nodeType === 'video' && opts?.data?.resolution === undefined && newNode.data.model?.startsWith('opendesign:')) {
       const model = get().models.find(entry => entry.id === newNode.data.model);
-      const [preferred] = cloudVideoResolutions(newNode.data.model, model?.capabilities?.resolutions);
+      const [preferred] = cloudVideoResolutions(newNode.data.model, model?.capabilities?.resolutions, model?.capabilities?.defaultResolution);
       if (preferred) newNode.data.resolution = preferred;
     }
     if (atlasUpscalerId(nodeType, newNode.data) && opts?.data?.resolution === undefined) {

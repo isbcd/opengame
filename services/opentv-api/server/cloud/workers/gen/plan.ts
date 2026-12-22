@@ -1,3 +1,4 @@
+import { Denied } from '../../pilot/access.ts';
 import { defaultVideoResolution } from '../../../../../../packages/opentv-shared/video-resolutions.ts';
 import type { Pool, PoolClient } from 'pg';
 import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-shared/types.ts';
@@ -49,7 +50,11 @@ export interface Plan {
   steps: Step[];
 }
 
-export class InvalidGraph extends Error {}
+export class InvalidGraph extends Denied {
+  constructor() {
+    super(422, 'INVALID_GRAPH', 'Check the canvas connections and generation settings before requesting a quote.');
+  }
+}
 
 export async function transaction<T>(db: Pool, work: (cx: PoolClient) => Promise<T>) {
   const cx = await db.connect();

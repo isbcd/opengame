@@ -1581,7 +1581,7 @@ describe('Catalog pricing and generation parity', () => {
     const model = { id: kling, providerKind: 'opendesign-account', providerId: 'opendesign-account',
       name: 'Kling', displayName: 'Kling', categories: [], costTier: 'standard', modality: 'video' } as const;
     for (const resolutions of [undefined, ['1080p', '720p', '480p']]) {
-      const descriptor = { ...model, categories: [], capabilities: { resolutions, defaultResolution: '1080p' } };
+      const descriptor = { ...model, categories: [], capabilities: { resolutions } };
       assert.deepEqual(getAllowedResolutions('video', descriptor), ['480p', '1080p']);
       assert.equal(reconcileNodeParamsForModel('video', { resolution: '720p' }, descriptor).resolution, '480p');
       assert.equal(reconcileNodeParamsForModel('video', { resolution: '1080p' }, descriptor).resolution, undefined);
@@ -1594,9 +1594,9 @@ describe('Catalog pricing and generation parity', () => {
     const hero = { id: 'hero', type: 'image', data: { model: 'nano-banana-3' } };
     const edge = { source: hero.id, target: target.id, targetHandle: 'character' };
     const nodes = [target, hero];
-    const quote = () => media.estimate(actor, estimateInputs(target, { nodes, edges: [] }));
+    const quote = async () => media.estimate(actor, await estimateInputs(target, { nodes, edges: [] }));
     assert.equal(await quote(), 0n);
-    const withCharacter = () => media.estimate(actor, estimateInputs(target,
+    const withCharacter = async () => media.estimate(actor, await estimateInputs(target,
       { nodes, edges: [edge, edge] }, new Set(['hero', 'target'])));
     assert.equal(await withCharacter(), 504n);
     Object.assign(target.data, { inputAssets: [{ kind: 'image', id: 'still' }], referenceImages: ['still'] });
@@ -1617,14 +1617,16 @@ describe('Catalog pricing and generation parity', () => {
       { source: 'clip', target: video.id },
       ...['first_frame', 'last_frame'].map(targetHandle => ({ source: 'frame', target: video.id, targetHandle })),
     ] };
-    await media.estimate(actor, estimateInputs(video, graph));
+    await media.estimate(actor, await estimateInputs(video, graph, new Set(['frame'])));
     assert.equal(requests[0].input_images, 3);
     assert.equal(requests[0].has_video_input, true);
     assert.equal(requests[0].input_video_seconds, 3);
     clip.data.outputAssets[0].durationSec = 0;
-    assert.throws(() => estimateInputs(video, graph), { status: 400, message: 'INPUT_VIDEO_DURATION_REQUIRED' });
-    await media.estimate(actor, { model: kling });
-    assert.equal(requests[1].has_video_input, false);
+    await media.estimate(actor, await estimateInputs(video, graph, new Set(['frame']), async () => { throw new Error('Unavailable'); }));
+    assert.equal(requests[1].has_video_input, true);
     assert.equal('input_video_seconds' in requests[1], false);
+    await media.estimate(actor, { model: kling });
+    assert.equal(requests[2].has_video_input, false);
+    assert.equal('input_video_seconds' in requests[2], false);
   });
 });

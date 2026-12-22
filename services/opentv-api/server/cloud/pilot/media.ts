@@ -38,6 +38,7 @@ const mediaInput = z.object({
   prompt: z.string().max(16_000).optional(),
   dialogueText: z.string().max(16_000).optional(),
   text: z.string().max(16_000).optional(),
+  hasVideoInput: z.boolean().optional(),
   inputImages: z.number().int().min(0).max(32).optional(),
   inputVideoSeconds: z.number().int().min(0).max(3600).optional(),
   batchCount: z.number().int().min(1).max(TV_MAX_BATCH_COUNT).optional(),
@@ -212,6 +213,7 @@ export interface CloudCatalogModelEntry {
   supportedModes: string[];
   capabilities?: {
     resolutions?: unknown[];
+    defaultResolution?: string;
     durations?: unknown[];
     aspectRatios?: unknown[];
   };
@@ -371,7 +373,7 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.Proc
           : ['text-to-image', 'image-to-image'];
   const caps = (row.capabilities && typeof row.capabilities === 'object' ? row.capabilities : {}) as Record<string, unknown>;
   const speechVoices = audioSubKind === 'tts' ? catalogSpeechVoices(row, caps) : undefined;
-  const resolutions = modality === 'video' ? cloudVideoResolutions(bare, caps.resolutions) : caps.resolutions;
+  const resolutions = modality === 'video' ? cloudVideoResolutions(bare, caps.resolutions, caps.defaultResolution ?? caps.default_resolution) : caps.resolutions;
   return {
     id: modality === 'text' ? textId : `opendesign:${bare}`,
     name: String(row.display_name ?? row.name ?? bare),
@@ -386,6 +388,7 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.Proc
     supportedModes,
     capabilities: {
       ...(Array.isArray(resolutions) && resolutions.length ? { resolutions } : {}),
+      ...(modality === 'video' && Array.isArray(resolutions) && resolutions.length ? { defaultResolution: resolutions[0] } : {}),
       ...(Array.isArray(caps.durations) ? { durations: caps.durations } : {}),
       ...(Array.isArray(caps.ratios) ? { aspectRatios: caps.ratios } : {}),
     },

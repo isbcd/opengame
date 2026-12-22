@@ -178,7 +178,7 @@ it('reads only the submitted shot proposal and discards either kind of result af
 });
 
 it('shows actionable quote errors while keeping the machine-readable response', () => {
-  for (const error of ['MODEL_UNPRICED', 'INVALID_RESOLUTION', 'INPUT_VIDEO_DURATION_REQUIRED']) {
+  for (const error of ['MODEL_UNPRICED', 'INVALID_RESOLUTION', 'MISSING_UPSTREAM_ASSET', 'INVALID_GRAPH']) {
     const body = { error, message: 'Actionable quote detail' };
     const failure = new ApiError(error, 400, body);
     assert.equal(failure.message, body.message);

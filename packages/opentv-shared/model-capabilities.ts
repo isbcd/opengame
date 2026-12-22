@@ -143,7 +143,7 @@ export function getAllowedResolutions(
   }
   if (nodeType === 'video') {
     if (model?.id.startsWith('opendesign:')) {
-      const tiers = cloudVideoResolutions(model.id, model.capabilities?.resolutions);
+      const tiers = cloudVideoResolutions(model.id, model.capabilities?.resolutions, model.capabilities?.defaultResolution);
       if (tiers.length) return tiers;
     }
     if (model?.capabilities?.resolutions?.length) {
@@ -291,7 +291,7 @@ export function reconcileNodeParamsForModel(
   }
 
   // Video node
-  const cloudTiers = model?.id.startsWith('opendesign:') ? cloudVideoResolutions(model.id, caps?.resolutions) : [];
+  const cloudTiers = model?.id.startsWith('opendesign:') ? cloudVideoResolutions(model.id, caps?.resolutions, caps?.defaultResolution) : [];
   if (cloudTiers.length || caps?.resolutions?.length) {
     const allowedRes = getAllowedResolutions('video', model);
     const matchedRes = findResolutionMatch(allowedRes, current.resolution);

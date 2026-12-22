@@ -30,7 +30,8 @@ const profile = z.object({
   model: z.string(), kind: z.string(), enabled: z.boolean().optional(), display_name: z.string().optional(),
   capabilities: z.object({
     durations: z.object({ values: z.array(z.number()) }),
-    resolutions: z.object({ values: z.array(z.string()) }),
+    resolutions: z.object({ values: z.array(z.string()), default: z.string().optional() }),
+    defaultResolution: z.string().optional(),
     ratios: z.object({ values: z.array(z.string()) }),
     supports_audio_toggle: z.boolean().optional(),
   }),
@@ -40,7 +41,7 @@ export function videoOptions(raw: unknown) {
     const parsed = profile.safeParse(row);
     if (!parsed.success || parsed.data.kind !== 'video' || parsed.data.enabled === false) return [];
     const { model, display_name, capabilities: caps } = parsed.data;
-    const resolution = cloudVideoResolutions(model, caps.resolutions).find(r => caps.resolutions.values.includes(r));
+    const [resolution] = cloudVideoResolutions(model, caps.resolutions, caps.defaultResolution);
     if (!resolution) return [];
     return [{ model, label: display_name || model, resolution, ratios: caps.ratios.values,
       durations: caps.durations.values, audio: caps.supports_audio_toggle === true }];
