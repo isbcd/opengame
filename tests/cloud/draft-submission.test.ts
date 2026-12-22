@@ -1,0 +1,101 @@
+import { rm } from 'node:fs/promises';
+import { apiUrl } from '../../shared/api-paths.ts';
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { Hono } from 'hono';
+import {
+  createAuthMiddleware, createBrowserSession, createMcpBearerAuthMiddleware, createPat,
+  InMemoryAuthStore, SESSION_COOKIE_NAME, type AuthEnv,
+} from '../../src/auth/index.ts';
+import { resolveBrowserSession } from '../../src/auth/session.ts';
+import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
+import { parseConfig } from '../../src/infra/config.ts';
+import { MERGED_SITE_ORIGIN_HEADER } from '../../src/infra/merged-site.ts';
+import { createMergedSiteTestApp, createMergedSiteTestRuntime, MERGED_ORIGIN, MERGED_SITE_BASE_ENV, PUBLIC_ORIGIN } from './merged-site-harness.ts';
+
+async function fixture(mode: 'single' | 'split' | 'legacy') {
+  const merged = mode !== 'legacy';
+  const env = {
+    ...MERGED_SITE_BASE_ENV, PAT_AUTH_ENABLED: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
+    APP_MERGED_SITE_ORIGIN: merged ? MERGED_ORIGIN : undefined,
+    APP_MERGED_SITE_PASSTHROUGH: String(mode === 'single'),
+  };
+  const config = parseConfig(env);
+  const store = new InMemoryAuthStore();
+  const member = (id: string, workspace: string) => store.projectAmrUserAndWorkspace({
+    oidcSub: id, appUserId: 'external-' + id, email: id + '@example.test', displayName: id,
+    avatarUrl: null, externalWorkspaceId: workspace, workspaceName: workspace, role: 'owner',
+  });
+  const a = await member('alice', 'shared');
+  const b = await member('bob', 'shared');
+  const other = await member('alice', 'second');
+  assert.equal(a.workspace.id, b.workspace.id);
+  assert.equal(a.user.id, other.user.id);
+  const session = (account: typeof a) => createBrowserSession(store, {
+    userId: account.user.id, workspaceId: account.workspace.id,
+  });
+  const app = new Hono<AuthEnv>();
+  installMergedSite(app, config);
+  const calls: string[] = [];
+  app.post('/mcp', createMcpBearerAuthMiddleware({ config, store }), c => c.json({ ok: true }));
+  app.use('*', createAuthMiddleware({ config, store }));
+  app.post('*', c => {
+    calls.push('create task', 'charge');
+    return c.json({ user: c.get('auth').userId });
+  });
+  const post = async (account: typeof a, path: string, headers: Record<string, string> = {}, router: Pick<typeof app, 'request'> = app) => {
+    const { token } = await session(account);
+    return router.request(mode === 'single' ? '/studio' + path : path, { method: 'POST', body: '{}', headers: {
+      host: mode === 'single' ? 'gateway.example.test' : new URL(PUBLIC_ORIGIN).host,
+      cookie: SESSION_COOKIE_NAME + '=' + token, 'content-type': 'application/json',
+      origin: merged ? MERGED_ORIGIN : PUBLIC_ORIGIN, ...(merged ? { [MERGED_SITE_ORIGIN_HEADER]: MERGED_ORIGIN } : {}),
+      ...headers,
+    } });
+  };
+  return { a, b, other, post, calls, store, session, app, env };
+}
+
+for (const mode of ['single', 'split', 'legacy'] as const) {
+  it(mode + ' rejects stale Studio writes before task creation or billing, including in a shared workspace', async t => {
+    const { a, b, other, post, calls, store, env } = await fixture(mode);
+    const root = await createMergedSiteTestRuntime();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const api = createMergedSiteTestApp(root, { ...env, APP_DATA_DIR: root }, store);
+    const owner = { 'x-studio-draft-user-id': a.user.id, 'x-studio-draft-workspace-id': a.workspace.id };
+    for (const path of ['/api/projects/id/text-edits', apiUrl('phase1/call'), apiUrl('models/generate'), apiUrl('assets/conversations/id/turn'),
+      apiUrl('games'), apiUrl('super-agent/chats/id/queue'), apiUrl('super-agent/chats/id/approve'), apiUrl('sessions'), apiUrl('projects'),
+      apiUrl('sessions/id/artifacts'), apiUrl('sessions/id/messages'), apiUrl('design/projects'),
+      apiUrl('games/id/trailer'), apiUrl('games/id/remix'), apiUrl('super-agent/chats'), apiUrl('super-agent/chats/id/turn')]) {
+      for (const current of [b, other]) {
+        const actual = await post(current, path, owner, api);
+        assert.equal(actual.status, 409, path + ' ' + actual.status);
+        assert.equal((await actual.json()).code, current === b ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH');
+        const response = await post(current, path, owner);
+        assert.equal(response.status, 409, path);
+        assert.equal((await response.json()).code, current === b ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH');
+      }
+    }
+    assert.equal((await post(other, apiUrl('projects'), { ...owner, 'x-openmotion-workspace-id': a.workspace.id })).status, 409);
+    assert.equal((await post(a, apiUrl('projects'), { 'x-studio-draft-user-id': a.user.id })).status, 409);
+    assert.deepEqual(calls, []);
+    assert.equal((await post(a, apiUrl('projects'), owner)).status, 200);
+    assert.deepEqual(calls, ['create task', 'charge']);
+  });
+  it(mode + ' keeps untagged writes from older Studio pages working', async () => {
+    const { a, post } = await fixture(mode);
+    assert.equal((await post(a, apiUrl('sessions'))).status, 200);
+  });
+}
+
+for (const client of ['external MCP', 'Agent']) {
+  it('preserves untagged bearer requests from ' + client, async () => {
+    const { app, a, session, store } = await fixture('legacy');
+    const { token } = await session(a);
+    const resolved = await resolveBrowserSession(store, token, { authMode: 'oidc' });
+    const pat = await createPat(store, resolved!.auth, { name: client });
+    const response = await app.request(client === 'Agent' ? apiUrl('projects') : '/mcp', {
+      method: 'POST', headers: { authorization: 'Bearer ' + pat.token },
+    });
+    assert.equal(response.status, 200);
+  });
+}
