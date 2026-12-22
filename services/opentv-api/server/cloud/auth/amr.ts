@@ -1,6 +1,7 @@
 import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-prefix.ts';
 import { createHash } from 'node:crypto';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { mapStatusToFailureCode, type CloudMonitor } from '../metrics.ts';
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -110,7 +111,11 @@ const audioTaskPath = standaloneApiPrefix + '/v1/media/audio/tasks';
 export const chatTimeoutMs = 120_000;
 const chatCompletionsPath = '/v1/chat/completions';
 
-export function amr(env: NodeJS.ProcessEnv, request = fetch) {
+export function amr(
+  env: NodeJS.ProcessEnv,
+  request = fetch,
+  monitor?: Pick<CloudMonitor, 'recordMultimodal'>,
+) {
   const base = new URL(env.AMR_API_INTERNAL_URL ?? '');
   const linkBase = env.AMR_LINK_INTERNAL_URL ? new URL(env.AMR_LINK_INTERNAL_URL) : base;
   const token = env.AMR_INTERNAL_TOKEN;
@@ -199,7 +204,11 @@ export function amr(env: NodeJS.ProcessEnv, request = fetch) {
       const data = await fetchIdentity(authUserId, workspaceId);
       return data ? parseWorkspace(data, workspaceId) : null;
     },
-    submit(actor: Attribution, key: string, body: string, modality: AmrMediaModality = 'video') {
+    async submit(actor: Attribution, key: string, body: string, modality: AmrMediaModality = 'video') {
+      let targetPath = videoPath;
+      let targetOrigin = base;
+      let timeoutMs = 30_000;
+      let includeRole = true;
       if (modality === 'image') {
         let hasReferenceImages = false;
         try {
@@ -208,11 +217,16 @@ export function amr(env: NodeJS.ProcessEnv, request = fetch) {
         } catch {
           hasReferenceImages = false;
         }
-        return video(actor, hasReferenceImages ? imageEditPath : imageGenPath, key, body, base, 120_000);
-      }
-      if (modality === 'text') return video(actor, chatCompletionsPath, key, body, linkBase, chatTimeoutMs, false);
-      if (modality === 'audio') {
-        let targetPath = audioSpeechPath;
+        targetPath = hasReferenceImages ? imageEditPath : imageGenPath;
+        timeoutMs = 120_000;
+      } else if (modality === 'text') {
+        targetPath = chatCompletionsPath;
+        targetOrigin = linkBase;
+        timeoutMs = chatTimeoutMs;
+        includeRole = false;
+      } else if (modality === 'audio') {
+        targetPath = audioSpeechPath;
+        timeoutMs = 120_000;
         try {
           const parsed = JSON.parse(body) as Record<string, unknown>;
           const params = parsed.parameters && typeof parsed.parameters === 'object'
@@ -229,9 +243,70 @@ export function amr(env: NodeJS.ProcessEnv, request = fetch) {
         } catch {
           // default speech
         }
-        return video(actor, targetPath, key, body, base, 120_000);
       }
-      return video(actor, videoPath, key, body, base, 30_000);
+      try {
+        const response = await video(actor, targetPath, key, body, targetOrigin, timeoutMs, includeRole);
+        if (!response.ok) {
+          monitor?.recordMultimodal({
+            modality,
+            outcome: 'error',
+            failureCode: mapStatusToFailureCode(response.status),
+          });
+          return response;
+        }
+        const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+        const isBinaryAudio =
+          modality === 'audio' && (contentType.startsWith('audio/') || contentType.includes('octet-stream'));
+        if (isBinaryAudio) {
+          monitor?.recordMultimodal({ modality, outcome: 'ok', failureCode: 'none' });
+          return response;
+        }
+        let validPayload = false;
+        try {
+          const parsed = (await response.clone().json()) as Record<string, unknown> | null;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            if (modality === 'text') {
+              const firstChoice = Array.isArray(parsed.choices)
+                ? (parsed.choices[0] as { message?: { content?: unknown } } | undefined)
+                : undefined;
+              const content = firstChoice?.message?.content;
+              validPayload = typeof content === 'string' || Array.isArray(content);
+            } else {
+              const taskId = typeof parsed.task_id === 'string' ? parsed.task_id.trim() : '';
+              const hasTaskId = taskId.length > 0 && taskId !== '.' && taskId !== '..';
+              const items = Array.isArray(parsed.assets)
+                ? parsed.assets
+                : Array.isArray(parsed.data)
+                  ? parsed.data
+                  : [];
+              const firstAsset = items[0] as { url?: unknown; b64_json?: unknown } | undefined;
+              const hasConsumableAsset = Boolean(
+                firstAsset &&
+                  typeof firstAsset === 'object' &&
+                  ((typeof firstAsset.url === 'string' && firstAsset.url.trim().length > 0) ||
+                    (typeof firstAsset.b64_json === 'string' && firstAsset.b64_json.trim().length > 0)),
+              );
+              validPayload = hasTaskId || hasConsumableAsset;
+            }
+          }
+        } catch {
+          validPayload = false;
+        }
+        monitor?.recordMultimodal({
+          modality,
+          outcome: validPayload ? 'ok' : 'error',
+          failureCode: validPayload ? 'none' : 'upstream_error',
+        });
+        return response;
+      } catch (error) {
+        const isTimeout = error instanceof Error && error.name === 'TimeoutError';
+        monitor?.recordMultimodal({
+          modality,
+          outcome: 'error',
+          failureCode: isTimeout ? 'timeout' : 'upstream_error',
+        });
+        throw error;
+      }
     },
     async uploadMedia(
       actor: Attribution,

@@ -2,9 +2,10 @@ import type { Pool } from 'pg';
 import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { parseUpstreamErrorBody } from '../../pilot/media.ts';
 import { chatTimeoutMs, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
+import type { OpenTvTraceCarrier } from '../../metrics.ts';
 import { resolveNodeOutputAssetId, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
-import { advance, channel, type Ticket, type Transport } from './queue.ts';
+import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
   job_id: string;
@@ -25,6 +26,8 @@ interface Order extends Attribution {
 export interface Services {
   bus: Transport;
   media: Media;
+  withTrace?: <T>(carrier: OpenTvTraceCarrier | undefined, fn: () => Promise<T>, spanName: string) => Promise<T>;
+  onError?: (error: unknown, feature: string) => void;
 }
 
 export interface JobFailure {
@@ -93,13 +96,27 @@ function extractPayloadFailure(payload: Record<string, unknown>, state: string):
   };
 }
 
-async function resolveOrderModality(order: Order, services?: Services): Promise<StepModality> {
-  if (order.modality) return order.modality;
+async function loadOrderPlanSoft(order: Order, services?: Services): Promise<StoredPlan | null> {
+  if (!services) return null;
+  try {
+    return await services.bus.load(order.workspaceId, order.run_id);
+  } catch {
+    return null;
+  }
+}
+
+async function resolveOrderContext(
+  order: Order,
+  services?: Services,
+): Promise<{ modality: StepModality; plan: StoredPlan | null }> {
+  if (order.modality) {
+    return { modality: order.modality, plan: await loadOrderPlanSoft(order, services) };
+  }
   // Legacy orders predate the durable modality. A Redis read error must not turn chat into video.
-  if (!services || !order.node_id) return 'video';
+  if (!services || !order.node_id) return { modality: 'video', plan: null };
   const plan = await services.bus.load(order.workspaceId, order.run_id);
   const step = plan?.steps.find(s => s.nodeId === order.node_id);
-  return step?.modality ?? 'video';
+  return { modality: step?.modality ?? 'video', plan };
 }
 
 async function loadCanvasGraph(
@@ -915,42 +932,60 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
       AND j.workspace_id=o.workspace_id AND j.job_id=o.job_id RETURNING ${columns},
       (extract(epoch from (now()-o.uncertain_since))*1000)::float8 AS uncertain_ms`);
   const results = await Promise.allSettled(rows.map(async order => {
-    const modality = await resolveOrderModality(order, services);
+    const { modality, plan } = await resolveOrderContext(order, services);
     if (modality === 'editor') return;
-    if (services) await services.bus.reserve(order.workspaceId, order.job_id);
-    if (modality === 'text') {
-      // Renew the concurrency slot during the live POST. Chat has neither receipts nor asynchronous tasks.
-      if (order.uncertain_ms != null && order.uncertain_ms < chatTimeoutMs + 15_000) return;
-      await finish(db, order, order.status === 'cancelling' ? 'cancelled' : 'failed', order.task_id, services, { modality }, {
-        code: 'TEXT_COMPLETION_TIMEOUT', message: 'The chat completion timed out before a result was saved.',
-      });
-      return;
-    }
-    if (order.task_id === `sync-${order.job_id}`) {
-      await finish(db, order, 'failed', order.task_id, services, { modality }, {
-        code: 'GENERATION_PERSIST_FAILED', message: 'The synchronous media result was not saved.',
-      });
-      return;
-    }
-    let cancelError: unknown;
-    if (order.task_id && order.status === 'cancelling' && services) {
-      // A cancellation transport error must not hide an already paid result.
-      try {
-        await services.media.cancel(order, order.task_id);
-      } catch (error) {
-        cancelError = error;
+    const inspectOrder = async () => {
+      if (services) await services.bus.reserve(order.workspaceId, order.job_id);
+      if (modality === 'text') {
+        // Renew the concurrency slot during the live POST. Chat has neither receipts nor asynchronous tasks.
+        if (order.uncertain_ms != null && order.uncertain_ms < chatTimeoutMs + 15_000) return;
+        await finish(db, order, order.status === 'cancelling' ? 'cancelled' : 'failed', order.task_id, services, { modality }, {
+          code: 'TEXT_COMPLETION_TIMEOUT', message: 'The chat completion timed out before a result was saved.',
+        });
+        return;
       }
+      if (order.task_id === `sync-${order.job_id}`) {
+        await finish(db, order, 'failed', order.task_id, services, { modality }, {
+          code: 'GENERATION_PERSIST_FAILED', message: 'The synchronous media result was not saved.',
+        });
+        return;
+      }
+      let cancelError: unknown;
+      if (order.task_id && order.status === 'cancelling' && services) {
+        // A cancellation transport error must not hide an already paid result.
+        try {
+          await services.media.cancel(order, order.task_id);
+        } catch (error) {
+          cancelError = error;
+        }
+      }
+      let response: Response;
+      try {
+        response = order.task_id ? await api.inspect(order, order.task_id, modality)
+          : await api.receipt(order, order.idempotency_key, order.request_body_sha256, modality);
+      } catch (error) {
+        await recordUncertainOutcome(db, order, services, modality, requestFailure(error));
+        throw error;
+      }
+      await persistResponse(db, order, response, services, modality, 'poll');
+      if (cancelError) throw cancelError;
+    };
+    const runTracked = async () => {
+      try {
+        await inspectOrder();
+      } catch (error) {
+        if (services?.onError) {
+          services.onError(error, 'inspect');
+          return;
+        }
+        throw error;
+      }
+    };
+    if (services?.withTrace && plan?._trace) {
+      await services.withTrace(plan._trace, runTracked, 'tv-worker-gen.inspect');
+    } else {
+      await runTracked();
     }
-    let response: Response;
-    try {
-      response = order.task_id ? await api.inspect(order, order.task_id, modality)
-        : await api.receipt(order, order.idempotency_key, order.request_body_sha256, modality);
-    } catch (error) {
-      await recordUncertainOutcome(db, order, services, modality, requestFailure(error));
-      throw error;
-    }
-    await persistResponse(db, order, response, services, modality, 'poll');
-    if (cancelError) throw cancelError;
   }));
   const failed = results.find(result => result.status === 'rejected');
   if (failed) throw failed.reason;
