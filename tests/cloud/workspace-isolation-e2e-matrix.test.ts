@@ -152,10 +152,10 @@ function buildTestConfig(connectionString: string) {
     APP_PUBLIC_ORIGIN: 'https://studio.example.test',
     OIDC_ISSUER: 'https://auth.example.test',
     OIDC_CLIENT_ID: 'studio-client',
-    OIDC_CLIENT_SECRET: 'test-secret-0123456789abcdef0123456789',
+    OIDC_CLIENT_SECRET: 'oidc-secret-test',
     OIDC_REDIRECT_URI: 'https://studio.example.test/auth/callback',
     OPENDESIGN_API_URL: 'https://amr.example.test',
-    OPENDESIGN_INTERNAL_API_TOKEN: 'amr-internal-token-0123456789',
+    OPENDESIGN_INTERNAL_API_TOKEN: 'internal-secret-token-for-tests',
     OPENDESIGN_CONSOLE_URL: 'https://console.example.test',
     SESSION_SECRET: 's'.repeat(64),
     PAT_AUTH_ENABLED: 'true',
@@ -213,7 +213,7 @@ test(
 
       const amrIdentity = new AmrIdentityClient({
         apiUrl: 'https://amr.example.test',
-        internalToken: 'amr-internal-token-0123456789',
+        internalToken: 'internal-secret-token-for-tests',
         cache,
         cacheTtlSec: 60,
         fetcher: (async (input: string | URL) => {
