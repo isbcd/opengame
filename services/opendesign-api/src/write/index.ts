@@ -146,7 +146,7 @@ export async function append({ db, authorize, metrics }: Pick<WriteDeps, 'db' | 
   });
 
   try {
-    return await db.withTransaction(async tx => {
+    const written = await db.withTransaction(async tx => {
       if (snapshot) await tx.query("SET LOCAL lock_timeout = '5s'");
       const locked = await tx.query<DesignProjectRecord>(
         'SELECT * FROM design_projects WHERE project_id = $1 AND deleted_at IS NULL FOR UPDATE', [projectId]);
@@ -170,18 +170,12 @@ export async function append({ db, authorize, metrics }: Pick<WriteDeps, 'db' | 
         // Request identity wins even if a later write has advanced the head.
         const prior = await tx.query<DesignVersionRecord>(
           'SELECT * FROM design_project_versions WHERE project_id = $1 AND request_id = $2', [projectId, requestId]);
-        if (prior.rows[0]) {
-          metrics?.recordVersionRegister({ source: change.source, outcome: 'idempotent_replay', failureCode: 'none' });
-          return result(prior.rows[0], true);
-        }
+        if (prior.rows[0]) return result(prior.rows[0], true);
         if (change.agentRevision !== undefined) {
           const recorded = await tx.query<DesignVersionRecord>(
             'SELECT * FROM design_project_versions WHERE project_id = $1 AND shelf_revision = $2',
             [projectId, change.agentRevision]);
-          if (recorded.rows[0]) {
-            metrics?.recordVersionRegister({ source: change.source, outcome: 'idempotent_replay', failureCode: 'none' });
-            return result(recorded.rows[0], true);
-          }
+          if (recorded.rows[0]) return result(recorded.rows[0], true);
           if (BigInt(change.agentRevision) < BigInt(row.head_revision)) conflict(row.head_revision);
         }
       }
@@ -207,9 +201,14 @@ export async function append({ db, authorize, metrics }: Pick<WriteDeps, 'db' | 
         UPDATE design_projects SET head_revision = $2, current_version_id = $3, updated_at = NOW()
         WHERE project_id = $1`, [projectId, revision, versionId]);
       if (snapshot) await snapshot.registered(tx, inserted.rows[0]!);
-      metrics?.recordVersionRegister({ source: change.source, outcome: 'registered', failureCode: 'none' });
       return result(inserted.rows[0]!, false);
     });
+    metrics?.recordVersionRegister({
+      source: change.source,
+      outcome: written.idempotentReplay ? 'idempotent_replay' : 'registered',
+      failureCode: 'none',
+    });
+    return written;
   } catch (error) {
     const classified = classifyVersionRegisterError(error);
     if (classified) {

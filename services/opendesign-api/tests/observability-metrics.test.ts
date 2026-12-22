@@ -13,6 +13,8 @@ import {
   classifyDesignExportError,
   classifyProjectSaveError,
   classifyVersionRegisterError,
+  DRAFT_LOSS_REASONS,
+  SHARE_STOP_SURFACES,
 } from '../src/observability/metrics.js';
 import { handlePublicShareApiRequest, handlePublicShareRequest, managePublication } from '../src/share/http.js';
 import { createShareAuthService } from '../src/share-auth/service.js';
@@ -77,6 +79,36 @@ async function seedProject(t: TestContext, projectId = 'proj-metrics') {
   );
   return { db, shelf, projectId, shelfProjectId: created.projectId };
 }
+
+test('OPEND-8246: single-event P0 counters pre-initialize zero baseline series immediately on startup', async () => {
+  const obs = createCloudObservability({ NODE_ENV: 'test' }, { accessLogs: false });
+  const rendered = await obs.renderMetrics();
+
+  for (const reason of DRAFT_LOSS_REASONS) {
+    assert.match(
+      rendered.body,
+      new RegExp(`opendesign_cloud_api_draft_loss_confirmed_total\\{reason="${reason}",stability_module="work_load"\\} 0`),
+    );
+  }
+  for (const surface of SHARE_STOP_SURFACES) {
+    for (const statusCode of ['200', 'other']) {
+      assert.match(
+        rendered.body,
+        new RegExp(
+          `opendesign_cloud_api_share_stop_enforcement_total\\{surface="${surface}",outcome="leaked",status_code="${statusCode}",stability_module="export_share"\\} 0`,
+        ),
+      );
+    }
+    for (const statusCode of ['404', '410']) {
+      assert.match(
+        rendered.body,
+        new RegExp(
+          `opendesign_cloud_api_share_stop_enforcement_total\\{surface="${surface}",outcome="enforced",status_code="${statusCode}",stability_module="export_share"\\} 0`,
+        ),
+      );
+    }
+  }
+});
 
 test('OPEND-8246: registers all 6 metrics on /metrics, enforces bounded enum labels, and normalizes internal routes', async () => {
   const obs = createCloudObservability({ NODE_ENV: 'test' }, { accessLogs: false });
@@ -282,8 +314,60 @@ test('OPEND-8246: project save and version registration outcomes are tracked and
   );
 
   // Normal save failures and conflicts MUST NOT trigger confirmed draft loss (P0).
-  const rendered = await obs.renderMetrics();
-  assert.doesNotMatch(rendered.body, /opendesign_cloud_api_draft_loss_confirmed_total\{/);
+  for (const reason of DRAFT_LOSS_REASONS) {
+    assert.equal(
+      await metricValue(obs, 'opendesign_cloud_api_draft_loss_confirmed_total', {
+        reason,
+        stability_module: 'work_load',
+      }),
+      0,
+    );
+  }
+});
+
+test('OPEND-8246: version registration does not double-count when transaction COMMIT fails', async t => {
+  const { db: baseDb, shelf, projectId } = await seedProject(t, 'proj-commit-fail');
+  const obs = createCloudObservability({ NODE_ENV: 'test' }, { accessLogs: false });
+  const failingCommitDb: TransactionalDb = {
+    query: baseDb.query.bind(baseDb),
+    async withTransaction(fn) {
+      await baseDb.withTransaction(fn);
+      throw Object.assign(new Error('serialization_failure'), { code: '40001' });
+    },
+  };
+  const res = await handleWriteRequest(
+    { db: failingCommitDb, shelf, authorize: createMockAuthorizeDesign(OWNER), metrics: obs.metrics },
+    new Request(`http://localhost/api/design/projects/${projectId}/snapshot`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: OWNER.workspaceId,
+        requestId: 'req-commit-fail-1',
+        expectedRevision: '1',
+        source: 'manual',
+        puts: [{ path: 'index.html', content: '<h1>commit-fail</h1>' }],
+      }),
+    }),
+  ).catch(() => null);
+  assert.equal(res, null);
+  assert.equal(
+    await metricValue(obs, 'opendesign_cloud_api_version_register_total', {
+      source: 'manual',
+      outcome: 'registered',
+      failure_code: 'none',
+      stability_module: 'work_load',
+    }),
+    0,
+  );
+  assert.equal(
+    await metricValue(obs, 'opendesign_cloud_api_version_register_total', {
+      source: 'manual',
+      outcome: 'failed',
+      failure_code: 'db_error',
+      stability_module: 'work_load',
+    }),
+    1,
+  );
 });
 
 test('OPEND-8246: confirmed draft loss fires on MCP reconciliation/lost_authority anomalies', async t => {

@@ -339,6 +339,26 @@ export function createDesignBackendMetrics(
     registers: [registry],
   });
 
+  // Pre-initialize single-event P0 counters with 0 so Prometheus increase(...[5m])
+  // reliably detects the very first 0 -> 1 transition instead of missing cold-start series.
+  for (const reason of DRAFT_LOSS_REASONS) {
+    draftLossConfirmedTotal.inc({ reason, stability_module: 'work_load' }, 0);
+  }
+  for (const surface of SHARE_STOP_SURFACES) {
+    for (const statusCode of ['200', 'other'] as const) {
+      shareStopEnforcementTotal.inc(
+        { surface, outcome: 'leaked', status_code: statusCode, stability_module: 'export_share' },
+        0,
+      );
+    }
+    for (const statusCode of ['404', '410'] as const) {
+      shareStopEnforcementTotal.inc(
+        { surface, outcome: 'enforced', status_code: statusCode, stability_module: 'export_share' },
+        0,
+      );
+    }
+  }
+
   return {
     recordDraftLossConfirmed(reason) {
       if (isSynthetic()) return;
