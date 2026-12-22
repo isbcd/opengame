@@ -175,6 +175,14 @@ export function classifyCuratedFormatTab(item: CuratedAdTemplate): Exclude<AdsCo
   return 'product';
 }
 
+export function resolveCuratedTemplateTrackingModality(
+  item: CuratedAdTemplate & { formatTab?: string },
+): 'image' | 'video' | 'landing' {
+  if (item.createModality === 'video' || Boolean(item.previewVideo)) return 'video';
+  if (item.formatTab === 'landing' || classifyCuratedFormatTab(item) === 'landing') return 'landing';
+  return 'image';
+}
+
 export const PRODUCT_CINEMA_IDS = new Set([
   'product-window-light-push-in',
   'product-light-reveal',

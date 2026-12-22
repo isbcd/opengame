@@ -8,6 +8,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import '../motion/sceneDiscovery.css';
 import { reportAdsClick, reportAdsDismiss, reportAdsRecreateModalShown } from './adsTracking';
+import { resolveCuratedTemplateTrackingModality } from './adsTemplateLayout';
 import { formatKitStyleTitle } from './adsKitStyleCatalog';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 import { MARKETPLACE_TEMPLATE_IDS } from './marketplaceImageTemplates';
@@ -70,11 +71,12 @@ export function AdsTemplateRecreateDialog({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const shownTemplateRef = useRef<string | null>(null);
   const isVideoTemplate = Boolean(template.previewVideo) || template.createModality === 'video';
-  const templateModality: 'image' | 'video' = isVideoTemplate ? 'video' : 'image';
+  const templateTrackingModality = resolveCuratedTemplateTrackingModality(template);
+  const templateLegacyModality: 'image' | 'video' = templateTrackingModality === 'video' ? 'video' : 'image';
   const dismissWith = useCallback((reason: 'close_button' | 'backdrop' | 'escape_key') => {
-    reportAdsDismiss('template_detail', reason, { templateId: template.id, modality: templateModality });
+    reportAdsDismiss('template_detail', reason, { templateId: template.id, modality: templateTrackingModality });
     onClose();
-  }, [onClose, template.id, templateModality]);
+  }, [onClose, template.id, templateTrackingModality]);
   const dismissByEscape = useCallback(() => dismissWith('escape_key'), [dismissWith]);
   useDialogBehavior({ open: true, containerRef: dialogRef, onClose: dismissByEscape });
   const localizedTitle = t(template.titleEn);
@@ -96,19 +98,20 @@ export function AdsTemplateRecreateDialog({
   useEffect(() => {
     if (shownTemplateRef.current === template.id) return;
     shownTemplateRef.current = template.id;
-    reportAdsRecreateModalShown(template.id, { modality: templateModality });
-  }, [template.id, templateModality]);
+    reportAdsRecreateModalShown(template.id, templateTrackingModality);
+  }, [template.id, templateTrackingModality]);
 
   const canCycle = Boolean(onStep && totalCount && totalCount > 1);
 
   const stepShowcase = useCallback((delta: -1 | 1) => {
     reportAdsClick('ads_recreate', delta < 0 ? 'detail_previous' : 'detail_next', {
       templateId: template.id,
-      modality: templateModality,
+      modality: templateLegacyModality,
+      workTypeHint: templateTrackingModality,
       ...(typeof currentIndex === 'number' ? { position: currentIndex } : {}),
     });
     onStep?.(delta);
-  }, [currentIndex, onStep, template.id, templateModality]);
+  }, [currentIndex, onStep, template.id, templateLegacyModality, templateTrackingModality]);
 
   useEffect(() => {
     if (!canCycle) return;
@@ -132,7 +135,8 @@ export function AdsTemplateRecreateDialog({
     if (!promptText.trim()) return;
     reportAdsClick('ads_recreate', 'copy_prompt', {
       templateId: template.id,
-      modality: templateModality,
+      modality: templateLegacyModality,
+      workTypeHint: templateTrackingModality,
       promptEdited: promptText !== defaultPrompt,
     });
     void navigator.clipboard?.writeText(promptText).then(() => {
@@ -322,6 +326,7 @@ export function AdsTemplateRecreateDialog({
                     sceneId: targetScenarioId,
                     templateAction: 'recreate_submit',
                     modality: isVideoTemplate ? 'video' : 'image',
+                    workTypeHint: templateTrackingModality,
                     promptEdited: promptWasEdited,
                   });
                   if (draft) draft.current = null;
@@ -341,6 +346,7 @@ export function AdsTemplateRecreateDialog({
                       sceneId: targetScenarioId,
                       templateAction: 'open_edit',
                       modality: isVideoTemplate && template.createModality === 'video' ? 'video' : 'image',
+                      workTypeHint: templateTrackingModality,
                       promptEdited: promptWasEdited,
                     });
                     onCreateSingle({
