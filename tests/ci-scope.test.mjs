@@ -198,7 +198,7 @@ test('Windows installs only the locked public connector for forks and integratio
   assert.equal(installs.length, 2);
   const [privateInstall, publicInstall] = installs;
   const head = 'github.event.pull_request.head.repo.full_name';
-  const targets = ['main', 'cloud/main', 'pilot/mfe'];
+  const targets = ['main', 'cloud/main', 'cloud/opendesign', 'pilot/mfe'];
   const privateGuard = [`${head} == github.repository`, ...targets.map(ref => `github.base_ref != '${ref}'`)].join(' && ');
   const publicGuard = [`${head} != github.repository`, ...targets.map(ref => `github.base_ref == '${ref}'`)].join(' || ');
   const guard = step => step.match(/^ *if: (.+)$/m)?.[1];
