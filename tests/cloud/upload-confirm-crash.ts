@@ -14,7 +14,7 @@ process.once('message', async ({ connectionString, auth, id, key, input }: {
   const storage = new MemoryStorage();
   await storage.putObject(key, 'assembled', 'image/png');
   const config = parseConfig({
-    APP_PRODUCT: 'opengame', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock',
+    AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock',
     DATABASE_URL: connectionString, REDIS_URL: 'redis://localhost', LIBRARY_QUOTA_HARD_BLOCK_ENABLED: 'true',
   } as NodeJS.ProcessEnv);
   const assetService = new AssetLibraryService({

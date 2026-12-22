@@ -410,3 +410,57 @@ test('an active BullMQ consumer owns staging while a lost receipt, retries and a
     await worker.close();
   }
 });
+
+test('a sweep cannot mistake an in-flight retry for a missing job', withQueue, async t => {
+  const f = await queueFixture(t);
+  const id = await f.crash();
+  await f.expire();
+  const beforeAdd = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  f.queues.enqueueMediaIngest = async (...args) => {
+    beforeAdd.resolve();
+    await resume.promise;
+    return f.enqueue(...args);
+  };
+  const retry = f.confirm();
+  try {
+    await beforeAdd.promise;
+    assert.equal((await f.sweep()).swept, 0);
+    assert.deepEqual(await f.state(), uploaded);
+    assert.ok(f.storage.objects.has(f.key));
+  } finally {
+    resume.resolve();
+  }
+  assert.equal((await retry).status, 200);
+  assert.ok(await f.queue.getJob(id));
+});
+
+test('a retry queued behind a confirmed miss observes the committed expiry', withQueue, async t => {
+  const f = await queueFixture(t);
+  const id = await f.crash();
+  await f.expire();
+  const lookup = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const getJob = f.queue.getJob.bind(f.queue);
+  f.queue.getJob = async jobId => {
+    lookup.resolve();
+    await resume.promise;
+    return getJob(jobId);
+  };
+  const sweep = f.sweep();
+  await lookup.promise;
+  const retry = f.confirm();
+  try {
+    await t.waitFor(async () => {
+      const locks = await f.pool.query(`SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
+        AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`);
+      assert.ok(locks.rowCount);
+    }, { interval: 5, timeout: 1500 });
+  } finally {
+    resume.resolve();
+  }
+  assert.equal((await sweep).swept, 1);
+  assert.equal((await retry).status, 410);
+  assert.equal(await getJob(id), undefined);
+  assert.deepEqual(await f.state(), released);
+});

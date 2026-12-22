@@ -384,7 +384,7 @@ describe('AssetLibraryService: Presigned Tickets, Confirm Ownership, URL Import 
     // Ticket owner confirms -> enqueues media-ingest upload_commit.
     const { db: dbConfirm } = createScriptedDb({ selectQueue: [
       [storedTicketRow], [storedTicketRow],
-      [{ input: { operation: 'upload_commit', uploadId: ticket.uploadId, name: 'Inter Bold' } }],
+      [{ state: 'queued', ticketState: 'uploaded', input: { operation: 'upload_commit', uploadId: ticket.uploadId, name: 'Inter Bold' } }],
     ] });
     const confirmService = new AssetLibraryService({
       db: dbConfirm,

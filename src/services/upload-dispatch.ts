@@ -1,4 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
+import { CloudError } from '../contracts/errors.ts';
 import { uploadCommitPayloadSchema } from '../contracts/jobs.ts';
 import type { DbTransaction } from '../db/client.ts';
 import { uploadTickets } from '../db/schema/blobs-assets.ts';
@@ -23,23 +24,36 @@ export async function recoverUploadDispatch(tx: DbTransaction, ticket: Ticket, o
     if (!op.queues) return;
     const lock = await tx.execute<{ acquired: boolean }>(sql`SELECT pg_try_advisory_xact_lock(${key}) AS acquired`);
     if (!lock.rows[0].acquired) return;
-    const retained = await op.queues.mediaIngest.getJob(jobId).catch(() => {
+    // BullMQ reconnects indefinitely. A stalled lookup is as inconclusive as an error.
+    const deadline = Promise.withResolvers<'unknown'>();
+    const timer = setTimeout(() => deadline.resolve('unknown'), 2_000);
+    try {
+      const retained = await Promise.race([op.queues.mediaIngest.getJob(jobId), deadline.promise]);
+      return retained === undefined ? jobId : undefined;
+    } catch {
       // fail-open: Redis uncertainty preserves the upload and its reservation.
-      return true;
-    });
-    return retained ? undefined : jobId;
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   await tx.execute(sql`SELECT pg_advisory_xact_lock(${key})`);
   const { workspaceId, id: uploadId } = ticket;
-  const [job] = await tx.select({ input: jobs.inputPayload, requestId: jobs.requestId })
+  const [job] = await tx.select({
+    input: jobs.inputPayload, requestId: jobs.requestId, state: jobs.state, ticketState: uploadTickets.state,
+  })
     .from(jobs).innerJoin(uploadTickets, eq(uploadTickets.workspaceId, jobs.workspaceId))
     .where(and(
-      eq(jobs.workspaceId, workspaceId), eq(jobs.id, jobId), eq(jobs.state, 'queued'),
-      eq(jobs.kind, 'media_ingest'), eq(uploadTickets.id, uploadId), eq(uploadTickets.state, 'uploaded'),
+      eq(jobs.workspaceId, workspaceId), eq(jobs.id, jobId),
+      eq(jobs.kind, 'media_ingest'), eq(uploadTickets.id, uploadId),
       sql`${uploadTickets.resultPayload}->>'jobId' = ${jobId}`,
     )).limit(1);
-  if (!job || job.input.operation !== 'upload_commit' || job.input.uploadId !== uploadId) return;
+  if (job?.ticketState === 'expired') {
+    throw new CloudError('INVALID_ARGUMENT', 'Upload ticket has expired', { status: 410, applied: false });
+  }
+  if (job?.ticketState !== 'uploaded' || job.state !== 'queued') return;
+  if (job.input.operation !== 'upload_commit' || job.input.uploadId !== uploadId) return;
 
   // Reconstruct from the committed request. A retry may have different fields or a different caller.
   const payload = uploadCommitPayloadSchema.parse({

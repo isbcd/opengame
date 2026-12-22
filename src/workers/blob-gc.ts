@@ -169,7 +169,7 @@ export async function sweepUnreferencedBlobs(
 export const runBlobGcSweep = sweepUnreferencedBlobs;
 
 /**
- * Clean up abandoned upload staging objects whose tickets expired before confirmation.
+ * Settle expired uploads that have no consumer or pending queue delivery.
  */
 export async function sweepExpiredUploads(
   deps: BlobGcDeps,
