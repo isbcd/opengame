@@ -189,3 +189,56 @@ test('shares capture font data between literal plus signs and spaces before dyna
     .filter(name => name.includes('+')).length), 15);
   assert.ok(baseline.equals(mixed));
 });
+
+test('keeps the original weight and cascade of Google faces sharing an authored family', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 620, height: 90 } });
+  const fontDir = new URL('../packages/design-system/fonts/', import.meta.url);
+  const local = (await readFile(new URL('IBMPlexMono-Regular.woff2', fontDir))).toString('base64');
+  const remote = await readFile(new URL('AlbertSans-VariableFont_wght.woff2', fontDir));
+  const css = stylesheet.replaceAll("'Probe'", "'Test Font'");
+  const href = url.replace('Probe', 'Test+Font');
+  const requests = [];
+  let offline = false;
+  await page.route(/^https:/, route => {
+    const href = route.request().url();
+    if (offline) {
+      requests.push(href);
+      return route.abort();
+    }
+    return href.includes('googleapis')
+      ? route.fulfill({ contentType: 'text/css', body: css })
+      : route.fulfill({ contentType: 'font/woff2', body: remote, headers: { 'Access-Control-Allow-Origin': '*' } });
+  });
+  const fetchImpl = async input => new Response(String(input).includes('googleapis') ? css : remote);
+  const link = `<link rel="stylesheet" href="${href}">`;
+  const padding = Array.from({ length: 210 }, (_, i) => String.fromCodePoint(0x6000 + i)).join('');
+  async function pixels(html) {
+    await page.setContent(html);
+    await page.evaluate(() => document.fonts.ready);
+    return page.screenshot();
+  }
+  for (const mixed of [true, false]) {
+    for (const range of ['unicode-range:U+0041-005A;', '']) {
+      const author = `<style>@font-face{font-family:"Test Font";font-weight:400;${range}src:url(data:font/woff2;base64,${local})}</style>`;
+      const alias = mixed ? 'Test+Font' : 'Test Font';
+      const body = `<body style="font:400 32px 'Test Font'">ABC abc <b>ABC abc</b> <span style="font-family:'${alias}'">ABC abc</span><!--${padding}--></body>`;
+      for (const before of [true, false]) {
+        const doc = sheet => `<html><head>${before ? author + sheet : sheet + author}</head>${body}</html>`;
+        offline = false;
+        const expected = await pixels(doc(link + (mixed ? `<style>${css.replaceAll('Test Font', 'Test+Font')}</style>` : '')));
+        offline = true;
+        for (const sheet of [link, `<style>@import url("${href}");</style>`]) {
+          const prepared = await preparePreviewFonts(doc(sheet), fetchImpl, true);
+          const html = prepared.html.replace('</head>', () => (prepared.tags ?? '') + '</head>');
+          const actual = await pixels(html);
+          assert.equal(html.split('data:font/woff2;base64,').length - 1, 16);
+          assert.equal(await page.evaluate(() => document.querySelector('link[rel="stylesheet"]')?.href.startsWith('blob:')), true);
+          assert.deepEqual(requests, []);
+          assert.ok(actual.equals(expected), JSON.stringify({ mixed, range, before, sheet }));
+        }
+      }
+    }
+  }
+});

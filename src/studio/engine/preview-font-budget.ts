@@ -23,7 +23,7 @@ const WOFF2_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 const STYLESHEET_LINK = 'link[rel~="stylesheet"][href]:not([disabled])';
 const GOOGLE_IMPORT = /@import\s+(?:url\(\s*)?['"]?(https:\/\/fonts\.googleapis\.com\/css2?\?[^'"\s)]+)['"]?\s*\)?\s*(?:screen|all)?\s*;/gi;
 
-function stylesheetUrls(html: string) {
+function stylesheetUrls(html: string, capture: boolean) {
   const document = parseHTMLContent(html);
   // Hyperframes requests a small text= subset until the encoded alphabet exceeds 1,700 bytes.
   const chars = new Set(html);
@@ -32,9 +32,10 @@ function stylesheetUrls(html: string) {
     for (const variant of char.toUpperCase() + char.toLowerCase()) chars.add(variant);
   }
   const urls = new Set<string>();
+  const overlaps = new Map<string, Set<string>>();
   const names = new Map<string, Set<string>>();
   const missing: string[] = [];
-  if (encodeURIComponent([...chars].join('')).length <= 1700) return { urls, missing, document, names };
+  if (encodeURIComponent([...chars].join('')).length <= 1700) return { urls, missing, document, names, overlaps };
 
   const authored = new Map<string, Set<string>>();
   function record(href: string) {
@@ -59,7 +60,17 @@ function stylesheetUrls(html: string) {
   for (const { declaration } of iterateFontFamilyDeclarations(html)) {
     for (const family of resolveFontFamilyDeclarationFamilies(declaration, properties)) {
       const name = family.toLowerCase();
-      if (local.has(name) || GENERIC_FAMILIES.has(name) || name.startsWith('var(')) continue;
+      if (GENERIC_FAMILIES.has(name) || name.startsWith('var(')) continue;
+      // A local face can cover just one weight or Unicode range. Only an
+      // explicit Google stylesheet can supply the rest of that same family.
+      if (local.has(name)) {
+        const links = authored.get(name);
+        if (!capture || !links) continue;
+        for (const href of links) {
+          if (!overlaps.has(href)) overlaps.set(href, new Set());
+          overlaps.get(href)!.add(name);
+        }
+      }
       const google = resolveAliasDisplayName(name) ?? family.replaceAll('+', ' ');
       const canonical = google.toLowerCase();
       if (!names.has(canonical)) names.set(canonical, new Set());
@@ -74,18 +85,32 @@ function stylesheetUrls(html: string) {
       }
     }
   }
-  return { urls, missing, document, names };
+  return { urls, missing, document, names, overlaps };
 }
 
 // Chromium prefers a remote single-weight rule over an embedded variable range.
 // Remove only stylesheets whose files are all present in the capture document.
-function withoutEmbeddedStylesheets(document: Document, sheets: ReadonlyMap<string, string>): string {
+function withoutEmbeddedStylesheets(document: Document, sheets: ReadonlyMap<string, string>, ordered: string[]): string {
+  function markPosition(element: Element, href: string) {
+    const slot = ordered.indexOf(href);
+    if (slot < 0) return;
+    const marker = document.createElement('meta');
+    marker.setAttribute('data-preview-font-slot', String(slot));
+    element.before(marker);
+  }
   for (const link of document.querySelectorAll(STYLESHEET_LINK)) {
-    if (sheets.has(link.getAttribute('href')!)) link.remove();
+    const href = link.getAttribute('href')!;
+    if (!sheets.has(href)) continue;
+    markPosition(link, href);
+    link.remove();
   }
   for (const style of document.querySelectorAll('style')) {
     const css = style.textContent ?? '';
-    const remaining = css.replace(GOOGLE_IMPORT, (rule, href) => sheets.has(href) ? '' : rule);
+    const remaining = css.replace(GOOGLE_IMPORT, (rule, href) => {
+      if (!sheets.has(href)) return rule;
+      markPosition(style, href);
+      return '';
+    });
     if (remaining !== css) style.textContent = remaining;
   }
   return document.toString();
@@ -117,14 +142,23 @@ function applyFamilyNames(sheets: Map<string, string>, names: Map<string, Set<st
 
 // Capture frames have a limited time to wait for document.fonts.ready. Keep the
 // variable fonts inline, sharing a file only across otherwise identical rules.
-async function captureStyles(sheets: Map<string, string>, fetchImpl: typeof fetch, signal: AbortSignal): Promise<string | null> {
-  const groups = new Map<string, { url: string; min: number; max: number }>();
-  for (const css of sheets.values()) {
+function captureRules(sheets: Map<string, string>, overlaps: Map<string, Set<string>>) {
+  const positions = [...overlaps.keys()];
+  const groups = new Map<string, { rule: string; url: string; min: number; max: number }>();
+  const slots = new Map<number, number>();
+  for (const [href, css] of sheets) {
+    const families = overlaps.get(href);
+    const slot = positions.indexOf(href);
+    const start = groups.size;
     for (const [rule] of css.matchAll(/@font-face\s*\{[^{}]*\}/gi)) {
       const url = /url\((https:\/\/fonts\.gstatic\.com\/[^\s)"'<>]+)\)/i.exec(rule)?.[1];
       const weight = /font-weight:\s*(\d+)(?:\s+(\d+))?\s*;/i.exec(rule);
       if (!url || !weight || rule.includes('<')) return null;
-      const key = rule.replace(weight[0], 'font-weight: #;');
+      // Chromium prefers a single weight over a range regardless of order.
+      // Preserve discrete weights when the author supplies competing faces.
+      const family = families && /font-family:\s*['"]([^'"]+)['"]/i.exec(rule)?.[1];
+      const template = family && families.has(family.toLowerCase()) ? rule : rule.replace(weight[0], 'font-weight: #;');
+      const key = families ? slot + ':' + template : template;
       const min = Number(weight[1]);
       const max = Number(weight[2] ?? weight[1]);
       if (min < 1 || max > 1000 || min > max) return null;
@@ -133,14 +167,24 @@ async function captureStyles(sheets: Map<string, string>, fetchImpl: typeof fetc
         group.min = Math.min(group.min, min);
         group.max = Math.max(group.max, max);
       } else {
-        groups.set(key, { url, min, max });
+        groups.set(key, { rule: template, url, min, max });
       }
     }
+    if (overlaps.size && start < groups.size) slots.set(start, slot);
   }
+  return { groups, slots };
+}
+
+async function captureStyles(
+  sheets: Map<string, string>, fetchImpl: typeof fetch, signal: AbortSignal, overlaps: Map<string, Set<string>>,
+): Promise<string | null> {
+  const parsed = captureRules(sheets, overlaps);
+  if (!parsed) return null;
+  const { groups, slots } = parsed;
   const sources = new Map<string, number>();
   const shared: [number, number][] = [];
   const rules: string[] = [];
-  for (const [rule, { url, min, max }] of groups) {
+  for (const { rule, url, min, max } of groups.values()) {
     const weight = min === max ? String(min) : `${min} ${max}`;
     const face = rule.replace('font-weight: #;', `font-weight: ${weight};`);
     const first = sources.get(url);
@@ -169,16 +213,69 @@ async function captureStyles(sheets: Map<string, string>, fetchImpl: typeof fetc
     }));
     if (bytes > MAX_CAPTURE_BYTES) return null;
   }
+  return captureMarkup(rules, shared, slots);
+}
+
+// SnapDOM collects linked fonts before inline styles, even when their document
+// order differs. Keep a local stylesheet link in the original position for
+// competing families. The inline copy stays active until the link is ready.
+function restoreLinkedSheets(slots: Map<number, number>, shared: [number, number][]) {
+  return `<script>{
+    const blocks = [];
+    let block = document.currentScript.previousElementSibling;
+    const slots = ${JSON.stringify([...slots.values()])};
+    for (let i = slots.length - 1; i >= 0; i--) {
+      const previous = block.previousElementSibling;
+      const markers = document.querySelectorAll('meta[data-preview-font-slot="' + slots[i] + '"]');
+      if (markers.length) markers[markers.length - 1].replaceWith(block);
+      blocks[i] = block;
+      block = previous;
+    }
+    const bind = () => {
+      const rules = blocks.flatMap(style => Array.from(style.sheet.cssRules));
+      for (const [target, source] of ${JSON.stringify(shared)}) {
+        rules[target].style.setProperty('src', rules[source].style.getPropertyValue('src'));
+      }
+    };
+    bind();
+    blocks.forEach((style, i) => {
+      if (slots[i] < 0) return;
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.media = 'not all';
+      link.href = URL.createObjectURL(new Blob([style.textContent], {type:'text/css'}));
+      link.onload = () => {
+        link.onload = link.onerror = null;
+        URL.revokeObjectURL(link.href);
+        blocks[i] = link;
+        bind();
+        link.media = 'all';
+        style.remove();
+      };
+      link.onerror = () => {
+        URL.revokeObjectURL(link.href);
+        link.remove();
+      };
+      style.before(link);
+    });
+  }</script>`;
+}
+
+function captureMarkup(rules: string[], shared: [number, number][], slots: Map<number, number>) {
   // Font descriptors cannot reference CSS variables. Copy the parsed src before
   // the body renders, without serializing the data URI again for each alias.
   // Only numeric rule indexes enter the script, never authored family names.
-  const bind = shared.length ? `<script>{
+  const open = '<style data-hyperframes-deterministic-fonts="true">';
+  const bind = slots.size ? restoreLinkedSheets(slots, shared) : shared.length ? `<script>{
     const rules = document.currentScript.previousElementSibling.sheet.cssRules;
     for (const [target, source] of ${JSON.stringify(shared)}) {
       rules[target].style.setProperty('src', rules[source].style.getPropertyValue('src'));
     }
   }</script>` : '';
-  const tags = `<style data-hyperframes-deterministic-fonts="true">${rules.join('\n')}</style>${bind}`;
+  for (const start of slots.keys()) {
+    if (start && start < rules.length) rules[start] = '</style>' + open + rules[start];
+  }
+  const tags = `${open}${rules.join('\n')}</style>${bind}`;
   return Buffer.byteLength(tags) <= MAX_CAPTURE_BYTES ? tags : null;
 }
 
@@ -223,7 +320,7 @@ async function readStylesheets(urls: Set<string>, fetchImpl: typeof fetch, signa
 // Check before calling Hyperframes: its process and disk caches can bypass fetchImpl
 // entirely, including when an earlier capture has already populated both caches.
 async function previewFontBudget(html: string, fetchImpl: typeof fetch, capture: boolean) {
-  const { urls, missing, document, names } = stylesheetUrls(html);
+  const { urls, missing, document, names, overlaps } = stylesheetUrls(html, capture);
   if (!urls.size) return { tags: null, fetchImpl };
   // Preserve the original links and supply any missing CSS-only declarations.
   const links = missing.map(href => `<link rel="stylesheet" href="${href}">`).join('');
@@ -236,11 +333,11 @@ async function previewFontBudget(html: string, fetchImpl: typeof fetch, capture:
   const { sheets, count } = result;
   if (count > MAX_PREVIEW_FONT_FACES) {
     const aliases = applyFamilyNames(sheets, names);
-    const style = capture ? await withFontDeadline(CAPTURE_STAGE_TIMEOUT_MS, signal => captureStyles(sheets, fetchImpl, signal)).catch(() => {
+    const style = capture ? await withFontDeadline(CAPTURE_STAGE_TIMEOUT_MS, signal => captureStyles(sheets, fetchImpl, signal, overlaps)).catch(() => {
       console.warn('[Preview] Font embedding failed for capture. Using remote stylesheets.');
       return null;
     }) : null;
-    if (style) return { html: withoutEmbeddedStylesheets(document, sheets), tags: style, fetchImpl };
+    if (style) return { html: withoutEmbeddedStylesheets(document, sheets, [...overlaps.keys()]), tags: style, fetchImpl };
     return { html, tags: links + aliases, fetchImpl, fallback: capture };
   }
   const reuse: typeof fetch = async (input, init) => {
