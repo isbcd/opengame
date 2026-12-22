@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
-import type { AuthStore, OidcService } from '../../src/auth/index.ts';
+import type { AuthKeyValueCache, AuthStore, OidcService } from '../../src/auth/index.ts';
 import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { SERVER_PRODUCT_LIBRARY_META } from '../../shared/studio-products.ts';
@@ -56,7 +56,7 @@ export async function createMergedSiteTestRuntime(): Promise<string> {
   return runtimeRoot;
 }
 
-export function createMergedSiteTestApp(runtimeRoot: string, env: Record<string, string | undefined> = {}, authStore?: AuthStore) {
+export function createMergedSiteTestApp(runtimeRoot: string, env: Record<string, string | undefined> = {}, authStore?: AuthStore, authCache?: AuthKeyValueCache) {
   const eventBus = { publish: async () => {}, subscribe: () => () => {}, checkHealth: async () => true };
   return createApiApp({
     config: parseConfig({ ...MERGED_SITE_BASE_ENV, ...env }),
@@ -66,6 +66,7 @@ export function createMergedSiteTestApp(runtimeRoot: string, env: Record<string,
     eventBus: eventBus as unknown as ApiEventBusPort,
     oidc: fixedOidc,
     authStore,
+    authCache,
     // Pin the build identity the tracking config embeds, so the document does not depend on the checkout's commit.
     trackingEnv: { NODE_ENV: 'test', APP_COMMIT: '0000000' },
     runtimeRoot,

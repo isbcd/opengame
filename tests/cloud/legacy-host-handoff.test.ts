@@ -112,10 +112,16 @@ interface Fixture {
   user(sub?: string): Promise<{ userId: string; workspaceId: string }>;
 }
 
-async function fixture(options: { config?: AppConfig; withoutAmr?: boolean; mountLikeApi?: boolean } = {}): Promise<Fixture> {
+async function fixture(options: {
+  config?: AppConfig;
+  withoutAmr?: boolean;
+  mountLikeApi?: boolean;
+  now?: () => number;
+  cache?: InMemoryAuthCache;
+} = {}): Promise<Fixture> {
   const config = options.config ?? makeConfig();
   const store = new InMemoryAuthStore();
-  const cache = new InMemoryAuthCache();
+  const cache = options.cache ?? new InMemoryAuthCache();
   const state: Fixture = {
     store,
     cache,
@@ -175,9 +181,9 @@ async function fixture(options: { config?: AppConfig; withoutAmr?: boolean; moun
   installMergedSite(state.app, config);
   if (options.mountLikeApi) {
     // As the API entrypoint mounts it, with the application's page hooks.
-    mountLegacyHostHandoff(state.app, { config, store, cache, amrIdentity, oidc });
+    mountLegacyHostHandoff(state.app, { config, store, cache, amrIdentity, oidc, now: options.now });
   } else {
-    const handoff = createLegacyHostHandoffRoutes({ config, store, cache, amrIdentity });
+    const handoff = createLegacyHostHandoffRoutes({ config, store, cache, amrIdentity, now: options.now });
     if (handoff) state.app.route('/', handoff);
   }
   state.app.route('/', createAuthRoutes({
@@ -200,18 +206,21 @@ function cookieValue(response: Response, name: string): { value: string; header:
 }
 
 /** Runs start → application-host page → complete like a browser; each step can be altered. */
-async function handOff(f: Fixture, oldToken: string | null, options: {
+interface HandOffOptions {
   passthrough?: boolean;
   attempt?: string;
   returnTo?: string;
+  startCookie?: string;
   mergedCookies?: string[];
   alterCode?: (code: string) => string;
   alterStateCookie?: (value: string) => string | null;
   beforeComplete?: () => Promise<void>;
-} = {}) {
+}
+
+async function startHandOff(f: Fixture, oldToken: string | null, options: HandOffOptions = {}) {
   const prefix = options.passthrough ? '/studio' : '';
   const start = await f.app.request(`${prefix}/auth/legacy-handoff/start?returnTo=${encodeURIComponent(options.returnTo ?? '/studio/editor/p1?tab=2')}${options.attempt ? '&attempt=' + options.attempt : ''}`, {
-    headers: { ...GATEWAY, ...NAV },
+    headers: { ...GATEWAY, ...NAV, ...(options.startCookie ? { cookie: options.startCookie } : {}) },
   });
   assert.equal(start.status, 302);
   const stateName = start.headers.getSetCookie().find(h => h.startsWith(LEGACY_HANDOFF_STATE_COOKIE))!.split('=')[0]!;
@@ -230,6 +239,11 @@ async function handOff(f: Fixture, oldToken: string | null, options: {
     completeUrl = new URL(/var target = "([^"]+)"/.exec(html)![1]!);
   }
   const code = completeUrl.searchParams.get('code');
+  return { prefix, stateName, start, state, pageUrl, page, html, code, completeUrl };
+}
+
+async function handOff(f: Fixture, oldToken: string | null, options: HandOffOptions = {}) {
+  const { prefix, stateName, start, state, pageUrl, page, html, code, completeUrl } = await startHandOff(f, oldToken, options);
   if (code && options.alterCode) completeUrl.searchParams.set('code', options.alterCode(code));
   await options.beforeComplete?.();
   const stateValue = options.alterStateCookie ? options.alterStateCookie(state.value) : state.value;
@@ -585,6 +599,176 @@ describe('legacy host hand-off', () => {
     assert.ok(code);
     assert.ok(lines.some(line => line.includes('Legacy sign-in hand-off finished')));
     assert.ok(!lines.join('').includes(code));
+  });
+});
+
+interface HandoffLog {
+  outcome?: string;
+  reason?: string;
+  issuedMinute?: number;
+  elapsedMs?: number;
+}
+
+async function handoffLogs(run: () => Promise<void>): Promise<HandoffLog[]> {
+  const lines: string[] = [];
+  const write = process.stdout.write;
+  process.stdout.write = ((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true; }) as typeof write;
+  try {
+    await run();
+  } finally {
+    process.stdout.write = write;
+  }
+  return lines.filter(line => line.includes('"component":"legacy-handoff"')).map(line => {
+    const { ts, level, component, msg, ...fields } = JSON.parse(line);
+    assert.equal(new Date(ts).toISOString(), ts);
+    assert.equal(level, 'info');
+    assert.equal(component, 'legacy-handoff');
+    assert.equal(msg, 'Legacy sign-in hand-off ' + (fields.reason ? 'found no session' :
+      fields.outcome === 'issued' ? 'issued' : 'finished'));
+    return fields;
+  });
+}
+
+describe('legacy hand-off issuance metrics', () => {
+  const issuedMinute = Math.floor(Date.now() / 60_000);
+  const start = issuedMinute * 60_000 + 59_900;
+  const issued = { outcome: 'issued', issuedMinute };
+
+  it('counts one stored code before navigation and one real completion across minutes, with no private fields', async () => {
+    let clock = start;
+    const f = await fixture({ now: () => clock });
+    const original = await createBrowserSession(f.store, await f.user());
+    const logs = await handoffLogs(async () => {
+      const result = await handOff(f, original.token, { beforeComplete: async () => { clock += 59_999; } });
+      assert.ok(result.session);
+      assert.equal(await signedIn(f, result.session.value), (await f.user()).userId);
+      const replay = await f.app.request('/auth/legacy-handoff/complete' + result.completeUrl.search, {
+        headers: { ...GATEWAY, ...NAV, cookie: result.state.header.split(';')[0]! },
+      });
+      assert.equal(cookieValue(replay, SESSION_COOKIE_NAME), null);
+    });
+    assert.deepEqual(logs, [issued, { outcome: 'signed_in', issuedMinute, elapsedMs: 59_999 }, { outcome: 'invalid_code' }]);
+  });
+
+  it('counts a missing return as a failure and excludes immature minutes from a 20-code sample', async () => {
+    let clock = start;
+    const f = await fixture({ now: () => clock });
+    const original = await createBrowserSession(f.store, await f.user());
+    const merged = await createBrowserSession(f.store, await f.user());
+    const mergedCookies = [SESSION_COOKIE_NAME + '=' + merged.token];
+    const logs = await handoffLogs(async () => {
+      for (let i = 0; i < 19; i++) await handOff(f, original.token, { mergedCookies });
+      assert.ok((await startHandOff(f, original.token)).code);
+      clock += 60_000;
+      await handOff(f, original.token, { mergedCookies });
+    });
+    const rate = (at: number) => {
+      const mature = logs.filter(row => row.issuedMinute !== undefined && (row.issuedMinute + 1) * 60_000 + 60_000 <= at);
+      const total = mature.filter(row => row.outcome === 'issued').length;
+      const successes = mature.filter(row => (row.outcome === 'signed_in' || row.outcome === 'already_signed_in')
+        && row.elapsedMs !== undefined && row.elapsedMs >= 0 && row.elapsedMs < 60_000);
+      return total >= 20 ? successes.length / total : null;
+    };
+    assert.equal(rate(clock), null);
+    assert.equal(rate(clock + 100), 19 / 20);
+    assert.equal(rate(clock + 60_100), 20 / 21);
+  });
+
+  it('separates matching, mismatched and guest accounts on the passthrough redirect', async () => {
+    const f = await fixture({ mountLikeApi: true, now: () => start, config: makeConfig({
+      APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test',
+    }) });
+    const original = await createBrowserSession(f.store, await f.user());
+    const same = await createBrowserSession(f.store, await f.user());
+    const other = await createBrowserSession(f.store, await f.user('another'));
+    const options = (token: string) => {
+      const cookie = SESSION_COOKIE_NAME + '=' + token;
+      return { passthrough: true, startCookie: cookie, mergedCookies: [cookie] };
+    };
+    const logs = await handoffLogs(async () => {
+      await handOff(f, original.token, options(same.token));
+      await handOff(f, original.token, options(other.token));
+      await handOff(f, null, options(same.token));
+    });
+    assert.deepEqual(logs, [
+      issued, { outcome: 'already_signed_in', issuedMinute, elapsedMs: 0 },
+      issued, { outcome: 'account_mismatch', issuedMinute, elapsedMs: 0 },
+      { reason: 'no_session' }, { outcome: 'no_session_already_signed_in' },
+    ]);
+  });
+
+  it('rejects an expired code and reports the actual finish time if validation runs past expiry', async () => {
+    let clock = start;
+    const f = await fixture({ now: () => clock });
+    const original = await createBrowserSession(f.store, await f.user());
+    const logs = await handoffLogs(async () => {
+      const expired = await handOff(f, original.token, { beforeComplete: async () => { clock += 60_000; } });
+      assert.equal(expired.session, null);
+      clock = start;
+      const create = f.store.createSession.bind(f.store);
+      f.store.createSession = async row => {
+        clock += 60_001;
+        return create(row);
+      };
+      assert.ok((await handOff(f, original.token)).session);
+    });
+    assert.deepEqual(logs, [
+      issued, { outcome: 'invalid_code', issuedMinute, elapsedMs: 60_000 },
+      issued, { outcome: 'signed_in', issuedMinute, elapsedMs: 60_001 },
+    ]);
+  });
+
+  it('does not count failed or expired writes, or leak cache errors', async () => {
+    let clock = start;
+    const f = await fixture({ now: () => clock });
+    const original = await createBrowserSession(f.store, await f.user());
+    const set = f.cache.set.bind(f.cache);
+    let fail = true;
+    f.cache.set = async (key, value, ttl) => {
+      if (key.startsWith('om:auth:legacy-handoff:')) {
+        if (fail) throw new Error('private cache details');
+        clock += 60_000;
+      }
+      await set(key, value, ttl);
+    };
+    const logs = await handoffLogs(async () => {
+      assert.equal((await handOff(f, original.token)).code, null);
+      fail = false;
+      assert.equal((await handOff(f, original.token)).code, null);
+    });
+    assert.deepEqual(logs, [
+      { reason: 'code_store_failed' }, { outcome: 'no_session' },
+      { reason: 'code_expired' }, { outcome: 'no_session' },
+    ]);
+  });
+
+  it('keeps the issuance but adds no success when atomic redemption fails', async () => {
+    const cache = new InMemoryAuthCache();
+    cache.getdel = async () => { throw new Error('private cache details'); };
+    const f = await fixture({ cache, now: () => start });
+    const original = await createBrowserSession(f.store, await f.user());
+    const logs = await handoffLogs(async () => {
+      assert.equal((await handOff(f, original.token)).session, null);
+    });
+    assert.deepEqual(logs, [issued, { outcome: 'invalid_code' }]);
+  });
+
+  it('redeems a pre-metrics record without attributing it to a measured minute', async () => {
+    const f = await fixture();
+    const original = await createBrowserSession(f.store, await f.user());
+    const pending = await startHandOff(f, original.token);
+    const key = legacyHandoffCodeKey(sha256Hex(pending.code!));
+    const record = JSON.parse((await f.cache.get(key))!);
+    delete record.issuedAt;
+    await f.cache.set(key, JSON.stringify(record), 60);
+    const logs = await handoffLogs(async () => {
+      const result = await f.app.request('/auth/legacy-handoff/complete' + pending.completeUrl.search, {
+        headers: { ...GATEWAY, ...NAV, cookie: pending.state.header.split(';')[0]! },
+      });
+      assert.ok(cookieValue(result, SESSION_COOKIE_NAME));
+      assert.equal(await f.cache.get(key), null);
+    });
+    assert.deepEqual(logs, [{ outcome: 'signed_in' }]);
   });
 });
 

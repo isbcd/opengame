@@ -109,7 +109,18 @@ interface HandoffCodeRecord {
   readonly tokenHash: string;
   readonly stateHash: string;
   readonly returnTo: string;
+  /** Absent on codes issued before issuance logging was enabled. */
+  readonly issuedAt?: number;
   readonly expiresAt: number;
+}
+
+// Count whole UTC minutes once their last code has expired. A missing completion stays in the denominator.
+function issuanceFields(record: HandoffCodeRecord | null, completedAt?: number) {
+  const issuedAt = record?.issuedAt;
+  if (typeof issuedAt !== 'number' || !Number.isSafeInteger(issuedAt) ||
+      record?.expiresAt !== issuedAt + LEGACY_HANDOFF_CODE_TTL_SEC * 1000) return {};
+  const issuedMinute = Math.floor(issuedAt / 60_000);
+  return completedAt === undefined ? { issuedMinute } : { issuedMinute, elapsedMs: completedAt - issuedAt };
 }
 
 function parseCodeRecord(raw: string | null): HandoffCodeRecord | null {
@@ -388,6 +399,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     }
     if (!await amrAccountActive(session.auth, false)) return noSession('account_inactive');
     const code = randomBase64Url(32);
+    const issuedAt = now();
     const record: HandoffCodeRecord = {
       v: 1,
       userId: session.auth.userId,
@@ -396,7 +408,8 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
       tokenHash: session.tokenHash,
       stateHash,
       returnTo,
-      expiresAt: now() + LEGACY_HANDOFF_CODE_TTL_SEC * 1000,
+      issuedAt,
+      expiresAt: issuedAt + LEGACY_HANDOFF_CODE_TTL_SEC * 1000,
     };
     if (!record.sessionId) return noSession('no_session');
     try {
@@ -405,6 +418,8 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
       // fail-closed: without a stored code the merged host falls back to normal sign-in.
       return noSession('code_store_failed');
     }
+    if (record.expiresAt <= now()) return noSession('code_expired');
+    log.info('Legacy sign-in hand-off issued', { outcome: 'issued', ...issuanceFields(record) });
     if (deps.config.APP_MERGED_SITE_PASSTHROUGH) {
       // Transfer the session without rendering collectors or inheriting a caller's fragment.
       const headers = protectiveHeaders(new Headers({ Location: `${completeUrl}?code=${code}${selector}#` }));
@@ -428,19 +443,20 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     if (!passthrough || pending) {
       headers.append('Set-Cookie', clearCookie(name, isHttpsOrigin(base.origin), STATE_COOKIE_PATH));
     }
-    // The page's local data rides in the URL fragment, which a redirect without one keeps. Only a hand-off that ends
-    // with this person signed in keeps it; every other outcome replaces it with an empty fragment, so another account
-    // signed in on the merged host never receives it.
-    const finish = (location: string, outcome: string, keepCarry = false) => {
-      log.info('Legacy sign-in hand-off finished', { outcome });
-      headers.set('Location', keepCarry && !deps.config.APP_MERGED_SITE_PASSTHROUGH ? location : `${location}#`);
-      return new Response(null, { status: 302, headers });
-    };
     const fallback = pending?.returnTo ?? base.pagePrefix;
     const code = c.req.query('code') ?? '';
     // Consume first: a code works at most once, whatever happens next (including an `error` sent along with it).
     // fail-open: an unreadable code counts as invalid and ends in normal sign-in.
     const raw = RANDOM_32_BYTES.test(code) ? await getdel(codeKey(code, base.origin)).catch(() => null) : null;
+    const record = parseCodeRecord(raw);
+    // The page's local data rides in the URL fragment, which a redirect without one keeps. Only a hand-off that ends
+    // with this person signed in keeps it; every other outcome replaces it with an empty fragment, so another account
+    // signed in on the merged host never receives it.
+    const finish = (location: string, outcome: string, keepCarry = false) => {
+      log.info('Legacy sign-in hand-off finished', { outcome, ...issuanceFields(record, now()) });
+      headers.set('Location', keepCarry && !deps.config.APP_MERGED_SITE_PASSTHROUGH ? location : `${location}#`);
+      return new Response(null, { status: 302, headers });
+    };
     const miss = c.req.query('miss') ?? '';
     if (silent && pending && navigation === 'navigation' && RANDOM_32_BYTES.test(miss) &&
         new URL(c.req.url).search === '?error=no_session&miss=' + miss + '&sh=' + hash) {
@@ -456,7 +472,7 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
       try {
         const token = readBrowserSessionToken(cookies);
         if (token && await resolveBrowserSession(deps.store, token, sessionOptions)) {
-          return finish(fallback, 'already_signed_in');
+          return finish(fallback, 'no_session_already_signed_in');
         }
         // The verified state binds this target to its original group, even after that group closes.
         // Independent starts can overlap. A stale target must never consume a live sibling's claim.
@@ -490,7 +506,6 @@ export function createLegacyHostHandoffRoutes(deps: LegacyHostHandoffDeps): Hono
     }
     if (c.req.query('error')) return finish(fallback, 'no_session');
     if (!RANDOM_32_BYTES.test(code)) return finish(fallback, 'missing_code');
-    const record = parseCodeRecord(raw);
     if (!record || record.expiresAt <= now()) return finish(fallback, 'invalid_code');
     if (navigation !== 'navigation') return finish(fallback, 'no_fetch_metadata');
     if (!pending || !timingSafeStringEqual(sha256Hex(pending.state), record.stateHash) || pending.returnTo !== record.returnTo) {
