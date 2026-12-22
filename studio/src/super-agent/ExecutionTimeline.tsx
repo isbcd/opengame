@@ -2842,8 +2842,7 @@ export function ExecutionTimeline({
                   heroPreviewGallery={heroPreviewGallery}
                   useHeroSingleLayout={useHeroSingleLayout}
                   preserveIndividualCards={Boolean((storeImages && storeImages.length > 0) || chat.intent === 'game')}
-                  chatId={chat.id}
-                  chatTitle={chat.title}
+                  chatId={chat.id} chatTitle={chat.title}
                   activeViewerArtifactId={activeViewerArtifactId}
                   onOpenArtifactId={onOpenArtifactId}
                   onCopyText={onCopyText}
