@@ -23,7 +23,7 @@ import {
 } from './store.ts';
 import { IdentityLookups, type LookupOptions } from './amr-identity-lookups.ts';
 
-export { amrIdentityCacheKey, MAX_AMR_IDENTITY_CACHE_TTL_SEC } from './amr-identity-lookups.ts';
+export { amrIdentityCacheKey, MAX_AMR_IDENTITY_CACHE_TTL_SEC, type LookupOptions } from './amr-identity-lookups.ts';
 
 export type OneTapPlanTier = DesktopHandoffPlanTier;
 
