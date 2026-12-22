@@ -998,6 +998,7 @@ export class AssetLibraryService {
               .enqueueMediaIngest('library_copy', {
                 workspaceId: ctx.workspaceId,
                 ownerUserId: ctx.userId,
+                ...(ctx.amrWorkspaceMemberId ? { ownerMemberId: ctx.amrWorkspaceMemberId } : {}),
                 sha256: blob.sha256,
                 sourceId: uploadId,
                 name: libraryCopyName(filename),
@@ -1655,6 +1656,7 @@ export class AssetLibraryService {
         workspaceId: ctx.workspaceId,
         uploadId: txOutcome.ticket.id,
         userId: ctx.userId,
+        ...(ctx.amrWorkspaceMemberId ? { ownerMemberId: ctx.amrWorkspaceMemberId } : {}),
         purpose: txOutcome.ticket.purpose,
         ...(txOutcome.ticket.targetProjectId ? { targetProjectId: txOutcome.ticket.targetProjectId } : {}),
         ...(txOutcome.ticket.targetAssetId ? { targetAssetId: txOutcome.ticket.targetAssetId } : {}),
@@ -1841,6 +1843,7 @@ export class AssetLibraryService {
           jobId: txOutcome.jobId,
           workspaceId: ctx.workspaceId,
           userId: ctx.userId,
+          ...(ctx.amrWorkspaceMemberId ? { ownerMemberId: ctx.amrWorkspaceMemberId } : {}),
           url: normalizedUrl,
           ...(input.targetProjectId ? { targetProjectId: input.targetProjectId } : {}),
           ...(input.targetAssetId ? { targetAssetId: input.targetAssetId } : {}),
@@ -2052,7 +2055,7 @@ export class AssetLibraryService {
         workspaceType: workspaces.workspaceType,
       })
       .from(assets)
-      .innerJoin(workspaces, eq(workspaces.id, assets.workspaceId))
+      .leftJoin(workspaces, eq(workspaces.id, assets.workspaceId))
       .where(and(eq(assets.id, assetId), eq(assets.workspaceId, ctx.workspaceId)))
       .limit(1);
 
@@ -2374,7 +2377,7 @@ export class AssetLibraryService {
         assets,
         and(eq(assets.id, assetVersions.assetId), eq(assets.workspaceId, assetVersions.workspaceId)),
       )
-      .innerJoin(workspaces, eq(workspaces.id, assets.workspaceId))
+      .leftJoin(workspaces, eq(workspaces.id, assets.workspaceId))
       .leftJoin(
         workspaceBlobs,
         and(
@@ -2729,6 +2732,7 @@ export class AssetLibraryService {
   async indexShelfFiles(input: {
     workspaceId: string;
     ownerUserId?: string;
+    ownerMemberId?: string;
     projectId: string;
     revision: string;
     files: readonly ShelfIndexFile[];
@@ -2868,6 +2872,7 @@ export class AssetLibraryService {
       await this.queues.enqueueMediaIngest('shelf_index', {
         workspaceId: input.workspaceId,
         ...(input.ownerUserId ? { ownerUserId: input.ownerUserId } : {}),
+        ...(input.ownerMemberId ? { ownerMemberId: input.ownerMemberId } : {}),
         projectId: input.projectId,
         revision: input.revision,
         path: file.path,

@@ -1530,5 +1530,21 @@
   "Generate scenario media": "生成场景素材确认",
   "Submit transcription": "提交转写确认",
   "Run content batch (may generate paid media)": "运行内容批次确认（可能产生付费生成）",
-  "Run or enable automation (may generate paid media)": "运行或启用自动化确认（可能产生付费生成）"
+  "Run or enable automation (may generate paid media)": "运行或启用自动化确认（可能产生付费生成）",
+  "Find reference visuals or color palettes for this design…": "为当前设计寻找参考素材或配色…",
+  "Switch this page to dark mode…": "把当前页面改成深色模式…",
+  "Add mobile responsiveness and micro-interactions…": "补充移动端适配与交互细节…",
+  "Refine typography hierarchy and button contrast…": "优化排版层级与按钮对比度…",
+  "Speed up the intro transition with snappier easing…": "加快开场转场节奏，增加弹性缓动…",
+  "Swap the soundtrack and adjust caption timing…": "替换背景配乐并调整字幕出现时机…",
+  "Adapt the ending scene to vertical 9:16…": "把结尾画面改成竖屏 9:16 版本…",
+  "Add level difficulty progression and combo effects…": "增加关卡难度曲线与连击加分特效…",
+  "Tighten player controls and collision feedback…": "优化主角操作手感与碰撞反馈…",
+  "Add sound effects and a victory summary modal…": "加上背景音效和通关结算弹窗…",
+  "Describe your next refinement or iteration…": "继续优化当前作品细节，或提出下一轮修改想法…",
+  "Try a different visual style or palette…": "尝试换一种视觉风格或配色方案…",
+  "Polish copy, layout details, or export format…": "补充导出格式、交互细节或文案微调…",
+  "Saved unsent draft from previous workspace: {preview}": "已保留切换工作空间前的未发送草稿：{preview}",
+  "{count} unsent attachment(s) cleared after workspace switch": "切换工作空间前有 {count} 个未发送附件已清空",
+  "Copy draft": "复制草稿"
 }

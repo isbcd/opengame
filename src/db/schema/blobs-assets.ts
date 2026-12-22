@@ -103,6 +103,7 @@ export const assets = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     ownerUserId: uuid('owner_user_id').references(() => users.id, { onDelete: 'set null' }),
+    ownerMemberId: varchar('owner_member_id', { length: 128 }),
     visibility: varchar('visibility', { length: 16 }).$type<ResourceVisibility>().notNull().default('team'),
     name: varchar('name', { length: 200 }).notNull(),
     modality: varchar('modality', { length: 16 }).$type<AssetModality>().notNull(),

@@ -1,5 +1,7 @@
 ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "visibility" varchar(16) DEFAULT 'team' NOT NULL;
 --> statement-breakpoint
+ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "owner_member_id" varchar(128);
+--> statement-breakpoint
 DO $$
 BEGIN
 	IF NOT EXISTS (
@@ -17,6 +19,8 @@ WHERE p."workspace_id" = w."id"
 	AND p."visibility" <> 'private';
 --> statement-breakpoint
 ALTER TABLE "assets" ADD COLUMN IF NOT EXISTS "owner_user_id" uuid;
+--> statement-breakpoint
+ALTER TABLE "assets" ADD COLUMN IF NOT EXISTS "owner_member_id" varchar(128);
 --> statement-breakpoint
 ALTER TABLE "assets" ADD COLUMN IF NOT EXISTS "visibility" varchar(16) DEFAULT 'team' NOT NULL;
 --> statement-breakpoint
@@ -112,6 +116,8 @@ WHERE a."id" = src."asset_id"
 -- legacy team games and writes from older rolling-deploy pods never leak to teammates (OPEND-8266 review #10).
 -- New app code explicitly writes visibility = 'team' for newly created team-workspace games.
 ALTER TABLE "games" ADD COLUMN IF NOT EXISTS "visibility" varchar(16) DEFAULT 'private' NOT NULL;
+--> statement-breakpoint
+ALTER TABLE "games" ADD COLUMN IF NOT EXISTS "owner_member_id" varchar(128);
 --> statement-breakpoint
 DO $$
 BEGIN

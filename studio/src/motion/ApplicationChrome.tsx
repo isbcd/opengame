@@ -4,7 +4,7 @@ import { setTrackingV2IdentityPending, trackV2ElementClicked } from './trackingV
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
-import { usesHostedStudioAccount, useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
+import { usesHostedStudioAccount, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -55,6 +55,7 @@ if (typeof window !== 'undefined') {
   });
 }
 import { preloadWorkspacePage } from '../router/lazyPages';
+import { canInviteWorkspaceMembers, openWorkspaceInvite } from './workspaceInvite';
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
@@ -89,7 +90,6 @@ export function ApplicationAccountMenu({
 }) {
   const { t, locale, setLocale } = useI18n();
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
-  const externalAgentSetup = useExternalAgentSetupAvailable();
   const desktopApp = isDesktopApp();
   const silentSignInPending = useOdSilentSignInPending();
   const { account, refresh } = useAccountSummary();
@@ -146,19 +146,16 @@ export function ApplicationAccountMenu({
   const signedIn = account?.state === 'signed-in';
   const activeWorkspace = signedIn ? account?.activeWorkspace ?? null : null;
   const workspaces = signedIn ? (account?.workspaces ?? (activeWorkspace ? [activeWorkspace] : [])) : [];
-  const activeWorkspaceWritable = activeWorkspace?.effectiveWriteAccess !== 'read_only';
-  const canInviteMembers =
-    signedIn &&
-    activeWorkspaceWritable &&
-    (!activeWorkspace || activeWorkspace.role === 'owner' || activeWorkspace.role === 'admin');
+  const canInviteMembers = canInviteWorkspaceMembers(signedIn, activeWorkspace);
   const switchWorkspace = async (workspaceId: string) => {
     if (!workspaceId || workspaceId === activeWorkspace?.id) return;
     if (!confirmWorkspaceSwitchIfDirty(locale.toLowerCase().startsWith('zh'))) return;
     trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
     try {
       // Single authoritative session write with CAS guard against concurrent cross-tab switches
-      // (OPEND-8266 review #01). Design resolves the same om_session via Contract 1 automatically.
-      const res = await fetch('/motion-api/account/workspaces/switch', {
+      // (OPEND-8266 review #01, decoupled at `/api/account/*` per architecture review 2/3).
+      // Design resolves the same om_session via Contract 1 automatically.
+      const res = await fetch('/api/account/workspaces/switch', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -182,27 +179,7 @@ export function ApplicationAccountMenu({
   };
   const openInviteMembers = () => {
     trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'open_external', nav_target: 'external' });
-    const rawBase = account?.consoleUrl?.trim();
-    const externalWsId = activeWorkspace?.externalWorkspaceId?.trim();
-    if (rawBase && externalWsId) {
-      try {
-        const url = new URL(rawBase);
-        if (url.protocol === 'https:' || url.protocol === 'http:') {
-          url.pathname = url.pathname.replace(/\/(?:settings|team)\/?$/, '').replace(/\/?$/, '/team');
-          url.search = new URLSearchParams({
-            workspaceId: externalWsId,
-            invite: 'auto',
-            workspaceScope: 'invite',
-          }).toString();
-          url.hash = '';
-          window.open(url.href, '_blank', 'noopener,noreferrer');
-          return;
-        }
-      } catch {
-        // Fall through to account settings.
-      }
-    }
-    openSettings('account');
+    openWorkspaceInvite(account?.consoleUrl, activeWorkspace, () => openSettings('account'));
   };
   const balance = signedIn && !account.billingUnavailable && account.balance != null ? account.balance : null;
   const quota = signedIn ? account.quota : undefined, share = quotaShare(quota);
@@ -280,14 +257,12 @@ export function ApplicationAccountMenu({
         </>
       )}
       <MenuSeparator />
-      {externalAgentSetup && (
-        <MenuItem onClick={() => openSettings('mcp')}>
-          <span className="om-menu-label">
-            <RemixIcon name="plug-line" size={16} />
-            {t('MCP · Connect Agent')}
-          </span>
-        </MenuItem>
-      )}
+      <MenuItem onClick={() => openSettings('mcp')}>
+        <span className="om-menu-label">
+          <RemixIcon name="plug-line" size={16} />
+          {t('MCP · Connect Agent')}
+        </span>
+      </MenuItem>
       <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RemixIcon name="settings-3-line" size={16} />{t('Settings')}</span></MenuItem>
       <MenuSubmenu aria-label={t('Appearance')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RemixIcon name="sun-line" size={16} />{t('Appearance')}</span>} detail={t(themeLabels[theme])}>
         <MenuRadioGroup value={theme}>

@@ -72,6 +72,7 @@ export interface GameStore {
 export interface GameOwner {
   workspaceId: string;
   userId: string;
+  memberId?: string | null;
 }
 
 export interface GameVisibilityRecord {

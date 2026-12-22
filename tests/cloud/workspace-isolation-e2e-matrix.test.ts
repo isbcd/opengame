@@ -758,13 +758,25 @@ test(
       assert.equal(await files.hasFile(teamOwnerA, projX.projectId, 'index.html'), true);
       assert.equal((await files.getFile(teamOwnerA, projX.projectId, 'index.html'))?.path, 'index.html');
 
-      // G. Review P1 (session visibility): single-project session flipped to private must 404 on
-      //    getSession / openSession / renameSession / appendMessage for teammates, while team-visible
-      //    sessions remain readable for teammates but reject non-owner rename/append (403).
-      const soloProj = await workspace.createProject(teamOwnerA, { title: 'Solo Session Film' });
+      // G. Review P1 (session visibility & project-to-session attach guard): single-project session
+      //    flipped to private must 404 on getSession / openSession / renameSession / appendMessage
+      //    AND reject createProject(..., { sessionId }) (403 on teammate's team session, 404 on private session).
+      const soloProj = await workspace.createProject(
+        { ...teamOwnerA, amrWorkspaceMemberId: 'mbr-owner-a' },
+        { title: 'Solo Session Film' },
+      );
+      const ownerMemberRow = await handle.pool.query<{ owner_member_id: string | null }>(
+        `SELECT owner_member_id FROM projects WHERE id = $1`,
+        [soloProj.projectId],
+      );
+      assert.equal(ownerMemberRow.rows[0]?.owner_member_id, 'mbr-owner-a');
       await workspace.appendMessage(teamOwnerA, soloProj.sessionId, { role: 'user', content: 'Owner prompt' });
       const bReadsTeamSession = await workspace.getSession(teamEditorB, soloProj.sessionId);
       assert.equal(bReadsTeamSession.messages.length, 1);
+      await assert.rejects(
+        workspace.createProject(teamEditorB, { title: 'Hijack Attach', sessionId: soloProj.sessionId }),
+        (err: { status?: number }) => err?.status === 403,
+      );
       await assert.rejects(
         workspace.renameSession(teamEditorB, soloProj.sessionId, 'Hijacked Session'),
         (err: { status?: number }) => err?.status === 403,
@@ -792,7 +804,12 @@ test(
           (err: { status?: number }) => err?.status === 404,
         );
       }
-      // Owner A keeps full read/write access to their own private session.
+      // Teammate B cannot attach a new project to A's now-private session to leak A's messages (404)!
+      await assert.rejects(
+        workspace.createProject(teamEditorB, { title: 'Bypass Private Session', sessionId: soloProj.sessionId }),
+        (err: { status?: number }) => err?.status === 404,
+      );
+      // Owner A keeps full read/write access to their own private session (and can still attach a sibling project).
       assert.equal((await workspace.getSession(teamOwnerA, soloProj.sessionId)).messages.length, 1);
       // Frozen Owner A can still READ their private X, but still CANNOT write or toggle it back!
       assert.equal((await reqJson(frozenOwnerA, 'GET', `/motion-api/projects/${projX.projectId}`)).status, 200);

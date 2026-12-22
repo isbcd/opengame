@@ -1536,5 +1536,21 @@
   "Generate scenario media": "Genera media dello scenario",
   "Submit transcription": "Invia trascrizione",
   "Run content batch (may generate paid media)": "Esegui batch di contenuti (può generare media a pagamento)",
-  "Run or enable automation (may generate paid media)": "Esegui o attiva automazione (può generare media a pagamento)"
+  "Run or enable automation (may generate paid media)": "Esegui o attiva automazione (può generare media a pagamento)",
+  "Find reference visuals or color palettes for this design…": "Trova riferimenti visivi o palette colori per questo design…",
+  "Switch this page to dark mode…": "Passa questa pagina alla modalità scura…",
+  "Add mobile responsiveness and micro-interactions…": "Aggiungi responsività mobile e micro-interazioni…",
+  "Refine typography hierarchy and button contrast…": "Perfeziona la gerarchia tipografica e il contrasto dei pulsanti…",
+  "Speed up the intro transition with snappier easing…": "Velocizza la transizione iniziale con un easing più deciso…",
+  "Swap the soundtrack and adjust caption timing…": "Sostituisci la colonna sonora e regola i tempi dei sottotitoli…",
+  "Adapt the ending scene to vertical 9:16…": "Adatta la scena finale al formato verticale 9:16…",
+  "Add level difficulty progression and combo effects…": "Aggiungi progressione della difficoltà ed effetti combo…",
+  "Tighten player controls and collision feedback…": "Migliora i controlli del giocatore e il feedback delle collisioni…",
+  "Add sound effects and a victory summary modal…": "Aggiungi effetti sonori e una finestra di riepilogo vittoria…",
+  "Describe your next refinement or iteration…": "Descrivi la tua prossima modifica o iterazione…",
+  "Try a different visual style or palette…": "Prova uno stile visivo o una palette diversa…",
+  "Polish copy, layout details, or export format…": "Rifinisci testi, dettagli di layout o formato di esportazione…",
+  "Saved unsent draft from previous workspace: {preview}": "Bozza non inviata dello spazio di lavoro precedente salvata: {preview}",
+  "{count} unsent attachment(s) cleared after workspace switch": "{count} allegato/i non inviato/i rimosso/i dopo il cambio di spazio di lavoro",
+  "Copy draft": "Copia bozza"
 }

@@ -1530,5 +1530,21 @@
   "Generate scenario media": "シナリオ素材生成の承認",
   "Submit transcription": "文字起こし送信の承認",
   "Run content batch (may generate paid media)": "コンテンツバッチ実行の承認（有料生成が発生する場合があります）",
-  "Run or enable automation (may generate paid media)": "自動化の実行・有効化の承認（有料生成が発生する場合があります）"
+  "Run or enable automation (may generate paid media)": "自動化の実行・有効化の承認（有料生成が発生する場合があります）",
+  "Find reference visuals or color palettes for this design…": "このデザインの参考ビジュアルや配色を探す…",
+  "Switch this page to dark mode…": "このページをダークモードに切り替える…",
+  "Add mobile responsiveness and micro-interactions…": "モバイル対応とマイクロインタラクションを追加…",
+  "Refine typography hierarchy and button contrast…": "タイポグラフィの階層とボタンのコントラストを調整…",
+  "Speed up the intro transition with snappier easing…": "イントロのトランジションを速めてメリハリのあるイージングに…",
+  "Swap the soundtrack and adjust caption timing…": "BGMを差し替えて字幕のタイミングを調整…",
+  "Adapt the ending scene to vertical 9:16…": "エンディングシーンを縦型 9:16 に最適化…",
+  "Add level difficulty progression and combo effects…": "ステージ難易度の変化とコンボ演出を追加…",
+  "Tighten player controls and collision feedback…": "操作レスポンスと当たり判定のフィードバックを改善…",
+  "Add sound effects and a victory summary modal…": "効果音とクリア結果モーダルを追加…",
+  "Describe your next refinement or iteration…": "次の改善点やアレンジしたい内容を入力…",
+  "Try a different visual style or palette…": "別のビジュアルスタイルや配色を試す…",
+  "Polish copy, layout details, or export format…": "コピーやレイアウトの細部、書き出し形式を仕上げる…",
+  "Saved unsent draft from previous workspace: {preview}": "前のワークスペースの未送信下書きを保持しました: {preview}",
+  "{count} unsent attachment(s) cleared after workspace switch": "ワークスペース切替後に未送信の添付ファイル {count} 件をクリアしました",
+  "Copy draft": "下書きをコピー"
 }

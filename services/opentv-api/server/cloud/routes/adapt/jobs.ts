@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { z } from 'zod';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { adaptErrorCode, adaptErrorKey, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
 import { register, type Output } from '../../workers/media/db.ts';
 import { transaction } from '../projects/common.ts';
 import { draftSchema, mediaUrl, save, session, validDraft, type Reference } from './store.ts';
+import { takePrompt } from './workflow.ts';
 
 export type Kind = 'adapt_analyze' | 'adapt_regenerate_suggestions' | 'adapt_draft_script'
   | 'adapt_replan' | 'adapt_revise_shot' | 'adapt_cast_generate';
@@ -21,9 +24,10 @@ export interface Ticket {
 }
 export type Enqueue = (ticket: Ticket) => Promise<void>;
 export interface Services {
-  media: (ticket: Ticket) => Promise<Record<string, Output>>;
+  recordFailure?: (key: string, code: string) => Promise<unknown>;
+  media: (ticket: Ticket) => Promise<Record<string, Output> & { source?: Output & { duration?: number; hasAudio?: boolean } }>;
   authorize: (ticket: Ticket) => Promise<WorkspaceActor>;
-  generate: (ticket: Ticket, actor: WorkspaceActor, data: object, sheet?: string) => Promise<Record<string, unknown>>;
+  generate: (ticket: Ticket, actor: WorkspaceActor, data: object, sheet?: string, clips?: string[]) => Promise<Record<string, unknown>>;
   cast: (ticket: Ticket, actor: WorkspaceActor) => Promise<Output>;
 }
 
@@ -63,7 +67,7 @@ async function attachMedia(tx: PoolClient, ticket: Ticket, outputs: Record<strin
   const { workspaceId: ws, jobId, analysisId } = ticket;
   const manifest: Record<string, string> = {};
   for (const [filename, ref] of Object.entries(outputs)) {
-    if (!/^(source|contact\.jpg|frame-\d+\.jpg)$/.test(filename)) throw new Error('Invalid media manifest');
+    if (!/^(source|reader-[0-5]\.mp4|contact\.jpg|frame-\d+\.jpg)$/.test(filename)) throw new Error('Invalid media manifest');
     manifest[filename] = ref.blobSha256;
     if (filename !== 'source') {
       await tx.query(`INSERT INTO tv_project_assets(workspace_id,project_id,asset_id,blob_sha256)
@@ -79,6 +83,14 @@ async function attachMedia(tx: PoolClient, ticket: Ticket, outputs: Record<strin
   return manifest;
 }
 
+// The writer returns a shot. Only the proposed staging may change, never the
+// original dialogue, timing, cast, or handoff to the previous take.
+const staging = z.object({
+  index: z.int().positive(), title: z.string().trim().min(1).max(512),
+  motionPrompt: z.string().trim().min(1).max(8192),
+  visualPrompt: z.string().max(8192).optional(), camera: z.string().max(1024).optional(),
+});
+
 async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, unknown>) {
   const { workspaceId: ws, analysisId, runId, kind, revision } = ticket;
   const state = await session(tx, ws, analysisId!, runId, true);
@@ -86,20 +98,36 @@ async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, u
   const { doc, detail } = state;
   if (kind === 'adapt_analyze' || kind === 'adapt_regenerate_suggestions') {
     if (!Array.isArray(result.suggestions)) throw new Error('Invalid suggestions');
-    doc.analysis = kind === 'adapt_analyze' ? { ...result, ...doc.analysis, suggestions: result.suggestions }
-      : { ...doc.analysis, suggestions: result.suggestions, modelUsed: result.modelUsed };
+    // The source owns its identity and aspect ratio. Its initial empty fields
+    // are placeholders, not overrides for the reader's evidence.
+    if (kind === 'adapt_analyze') {
+      for (const field of ['logline', 'viralFormula', 'characters', 'relationships', 'beats',
+        'durationSec', 'coverageMode', 'evidence']) {
+        if (result[field] != null) doc.analysis[field] = result[field];
+      }
+    }
+    doc.analysis.suggestions = result.suggestions;
+    doc.analysis.modelUsed = result.modelUsed;
     if (doc.media['contact.jpg']) doc.analysis.contactSheetUrl = mediaUrl(analysisId!, 'contact.jpg');
   } else {
     if ((detail.draft?.revision ?? 0) !== revision) throw new Error('Draft changed during generation');
-    if (detail.workflow) throw new Error('Workflow already built');
-    let value = result;
     if (kind === 'adapt_revise_shot') {
-      const shots = detail.draft?.shots;
-      if (!shots?.some(s => s.index === ticket.input.index)) throw new Error('Shot missing');
-      value = { ...detail.draft, shots: shots.map(s => s.index === ticket.input.index
-        ? { ...s, ...result, index: s.index } : s) };
+      const edit = staging.parse(result);
+      const shots = detail.draft?.shots ?? [];
+      const index = shots.findIndex(s => s.index === ticket.input.index);
+      if (index < 0 || edit.index !== ticket.input.index) throw new Error('Shot mismatch');
+      const takes = shots.map((s, i) => i === index ? { ...s, ...edit } : s);
+      const prompt = takePrompt(takes, index, detail.draft?.characters);
+      const run = doc.runs[runId];
+      // Keep concurrent previews distinct and bounded. Approval happens on
+      // the canvas; completing a preview must not alter draft or run status.
+      const proposal = { summary: edit.title, action: edit.motionPrompt, prompt };
+      run.proposals = [...(run.proposals ?? []).slice(-7), { jobId: ticket.jobId, proposal }];
+      await save(tx, ws, doc);
+      return;
     }
-    const draft = draftSchema.parse({ ...value, analysisId, runId, revision: (revision ?? 0) + 1 });
+    if (detail.workflow) throw new Error('Workflow already built');
+    const draft = draftSchema.parse({ ...result, analysisId, runId, revision: (revision ?? 0) + 1 });
     if (!draft.shots?.length || !await validDraft(tx, ws, doc, runId, draft)) throw new Error('Invalid generated draft');
     doc.runs[runId] = { draft };
   }
@@ -123,8 +151,10 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
   try {
     const state = analysisId ? await session(db, ws, analysisId, runId) : undefined;
     if (analysisId && !state) throw new Error('Missing source');
+    let source: { duration?: number; hasAudio?: boolean } | undefined;
     if (ref && (ref.videoUrl || ref.sha)) {
       const outputs = await services.media(ticket);
+      source = outputs.source;
       await transaction(db, async tx => {
         const current = await session(tx, ws, analysisId!, runId, true);
         if (!current) throw new Error('Missing source');
@@ -141,7 +171,21 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
     const cast = kind === 'adapt_cast_generate' ? await services.cast(ticket, actor) : undefined;
     const result = cast ? {} : await services.generate(ticket, actor, {
       storyText: state?.doc.storyText, analysis: state?.doc.analysis, draft: state?.detail.draft, request: ticket.input,
-    }, state?.doc.media['contact.jpg']);
+    }, state?.doc.media['contact.jpg'], Object.entries(state?.doc.media ?? {})
+      .filter(([name]) => /^reader-[0-5]\.mp4$/.test(name)).sort().map(([, sha]) => sha));
+    if (kind === 'adapt_analyze' && source?.duration) {
+      const video = result.coverageMode === 'video' || result.coverageMode === 'chapters';
+      const audioSent = video && !!source.hasAudio;
+      const startSec = Number(ticket.input.startSec ?? 0);
+      const endSec = Math.min(Number(ticket.input.endSec ?? source.duration), source.duration);
+      result.durationSec = endSec - startSec;
+      result.evidence = {
+        version: 1, sourceDurationSec: source.duration, ranges: [{ startSec, endSec }],
+        coverageMode: result.coverageMode, videoReader: video ? result.modelUsed : undefined,
+        audioSent, audioFallback: audioSent ? undefined : source.hasAudio ? 'unavailable' : 'no-track',
+        reviewCount: 0, captionCount: 0, frameCount: video ? 0 : Object.keys(state?.doc.media ?? {}).filter(n => n.startsWith('frame-')).length,
+      };
+    }
     await transaction(db, async tx => {
       const done = await tx.query(`UPDATE tv_jobs SET status='succeeded' WHERE workspace_id=$1 AND job_id=$2
         AND status='running'`, [ws, jobId]);
@@ -154,6 +198,10 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
       await tx.query("UPDATE tv_dag_runs SET status='succeeded' WHERE workspace_id=$1 AND run_id=$2", [ws, jobId]);
     });
   } catch (error) {
+    // Publish before committing 'failed' so even the first terminal poll can read it.
+    const code = adaptErrorCode(error instanceof Error ? error.message : undefined);
+    const record = services.recordFailure;
+    if (code && record) await tryHint(() => record(adaptErrorKey(ws, jobId), code));
     await failed(db, ticket);
     throw error;
   }

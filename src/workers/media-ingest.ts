@@ -279,7 +279,7 @@ async function enqueueDerivedMediaJobs(
     probed: ProbedMediaInfo;
     projectId?: string;
     /** A project upload whose media is also copied into the workspace library (OPEND-6773). */
-    libraryCopy?: { sourceId: string; name: string; ownerUserId?: string };
+    libraryCopy?: { sourceId: string; name: string; ownerUserId?: string; ownerMemberId?: string };
   },
 ): Promise<void> {
   if (!deps.queues) return;
@@ -293,6 +293,7 @@ async function enqueueDerivedMediaJobs(
         queues.enqueueMediaIngest('library_copy', {
           workspaceId: params.workspaceId,
           ...(libraryCopy.ownerUserId ? { ownerUserId: libraryCopy.ownerUserId } : {}),
+          ...(libraryCopy.ownerMemberId ? { ownerMemberId: libraryCopy.ownerMemberId } : {}),
           sha256: params.sha256,
           sourceId: libraryCopy.sourceId,
           name: libraryCopy.name,
@@ -1071,15 +1072,15 @@ async function findLibraryCopy(
     .select({ assetId: assetVersions.assetId, versionId: assetVersions.id })
     .from(assetVersions)
     .innerJoin(assets, eq(assets.currentVersionId, assetVersions.id))
-    .innerJoin(workspaces, eq(workspaces.id, assets.workspaceId))
+    .leftJoin(workspaces, eq(workspaces.id, assets.workspaceId))
     .where(
       and(
         eq(assetVersions.workspaceId, workspaceId),
         eq(assetVersions.sha256, sha256),
         eq(assets.trashed, false),
         ownerUserId
-          ? sql`(${workspaces.workspaceType} <> 'team' OR ${assets.visibility} = 'team' OR ${assets.ownerUserId} = ${ownerUserId})`
-          : sql`(${workspaces.workspaceType} <> 'team' OR ${assets.visibility} = 'team')`,
+          ? sql`(COALESCE(${workspaces.workspaceType}, 'personal') <> 'team' OR ${assets.visibility} = 'team' OR ${assets.ownerUserId} = ${ownerUserId})`
+          : sql`(COALESCE(${workspaces.workspaceType}, 'personal') <> 'team' OR ${assets.visibility} = 'team')`,
       ),
     )
     .limit(1);
@@ -1105,6 +1106,7 @@ async function insertLibraryVersion(
     requestHash: string | null;
     now: Date;
     ownerUserId?: string | null;
+    ownerMemberId?: string | null;
     /** A rendered export records its source project and frozen project version (OPEND-6767). */
     renderSource?: { projectId: string; projectVersionId: string };
   },
@@ -1123,6 +1125,7 @@ async function insertLibraryVersion(
         id: input.assetId,
         workspaceId: input.workspaceId,
         ownerUserId: input.ownerUserId ?? null,
+        ownerMemberId: input.ownerMemberId ?? null,
         visibility: defaultVisibility,
         name: input.name,
         modality: input.probed.modality,
@@ -1182,6 +1185,7 @@ async function promoteFileToLibraryOrProject(
     jobId: string;
     workspaceId: string;
     ownerUserId?: string;
+    ownerMemberId?: string;
     filePath: string;
     name: string;
     purpose: 'library_asset' | 'project_asset' | 'project_archive';
@@ -1725,6 +1729,7 @@ async function promoteFileToLibraryOrProject(
         await insertLibraryVersion(tx, {
           workspaceId: params.workspaceId,
           ownerUserId: params.ownerUserId ?? null,
+          ownerMemberId: params.ownerMemberId ?? null,
           assetId: assetId ?? libraryAssetId,
           versionId: libraryVersionId,
           createAsset: !assetId,
@@ -1872,6 +1877,7 @@ async function promoteFileToLibraryOrProject(
               sourceId: params.jobId,
               name: libraryCopyName(params.name || path.posix.basename(committed.projectPath)),
               ...(params.ownerUserId ? { ownerUserId: params.ownerUserId } : {}),
+              ...(params.ownerMemberId ? { ownerMemberId: params.ownerMemberId } : {}),
             },
           }
         : {}),
@@ -1994,6 +2000,7 @@ export async function handleUploadCommitJob(
       jobId: payload.jobId,
       workspaceId: payload.workspaceId,
       ownerUserId: ticket.userId ?? payload.userId ?? undefined,
+      ownerMemberId: payload.ownerMemberId ?? undefined,
       filePath: stagedFilePath,
       name: payload.name,
       purpose: payload.purpose,
@@ -2114,7 +2121,7 @@ export async function handleExportArchiveJob(
     const outputName = typeof result.outputName === 'string' ? result.outputName : 'export';
     const name = (path.parse(outputName).name || outputName).slice(0, 200);
     const [sourceProject] = await deps.db
-      .select({ ownerUserId: projects.ownerUserId })
+      .select({ ownerUserId: projects.ownerUserId, ownerMemberId: projects.ownerMemberId })
       .from(projects)
       .where(and(eq(projects.id, exportJob.projectId), eq(projects.workspaceId, payload.workspaceId)))
       .limit(1);
@@ -2122,6 +2129,7 @@ export async function handleExportArchiveJob(
       jobId: payload.jobId,
       workspaceId: payload.workspaceId,
       ownerUserId: sourceProject?.ownerUserId ?? undefined,
+      ownerMemberId: sourceProject?.ownerMemberId ?? undefined,
       filePath,
       name,
       purpose: 'library_asset',
@@ -2266,6 +2274,7 @@ export async function handleUrlFetchJob(
       jobId: payload.jobId,
       workspaceId: payload.workspaceId,
       ownerUserId: payload.userId ?? undefined,
+      ownerMemberId: payload.ownerMemberId ?? undefined,
       filePath: fetchedPath,
       name: payload.name,
       purpose: isProjectAsset ? 'project_asset' : 'library_asset',
@@ -3888,6 +3897,7 @@ export async function handleShelfIndexJob(
             id: assetId,
             workspaceId: payload.workspaceId,
             ownerUserId: resolvedOwnerUserId,
+            ownerMemberId: payload.ownerMemberId ?? null,
             visibility: defaultVisibility,
             name,
             modality: probed.modality,
@@ -4032,6 +4042,7 @@ export async function handleLibraryCopyJob(
       await insertLibraryVersion(tx, {
         workspaceId: payload.workspaceId,
         ownerUserId: payload.ownerUserId ?? null,
+        ownerMemberId: payload.ownerMemberId ?? null,
         assetId,
         versionId,
         createAsset: true,

@@ -1301,7 +1301,7 @@ export function internalSuperAgentRoutes(
     return c.json(authored.body, authored.status);
   });
 
-  function mapRouteError(error: unknown): { status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 423 | 503; body: Record<string, unknown> } | null {
+  function mapRouteError(error: unknown): { status: Denied['status'] | 413 | 422; body: Record<string, unknown> } | null {
     if (error instanceof z.ZodError) {
       return { status: 400, body: invalidInputBody(error) };
     }
@@ -1395,7 +1395,7 @@ export function internalSuperAgentRoutes(
     const QUOTE_CONCURRENCY = 6;
     const orderedResults: Array<
       | { ok: true; nodeId: string; cost: bigint }
-      | { ok: false; status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 423 | 503; body: Record<string, unknown> }
+      | { ok: false; status: Denied['status'] | 413; body: Record<string, unknown> }
     > = new Array(selected.length);
     try {
       for (let start = 0; start < selected.length; start += QUOTE_CONCURRENCY) {

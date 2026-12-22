@@ -26,7 +26,19 @@ import {
   sanitizeV2EntityId,
   sanitizeV2UpstreamErrorCode,
 } from '../../tracking/v2/contract.ts';
-import { GatewayError, normalizeGatewayErrorCode } from '../services/model-gateway.ts';
+import {
+  GatewayError,
+  hasSpendableWalletBalance,
+  normalizeGatewayErrorCode,
+  type GatewayBillingSummary,
+} from '../services/model-gateway.ts';
+import {
+  clearMediaBalanceCircuit,
+  isWalletInsufficientBalanceCode,
+  tripMediaBalanceCircuit,
+  type MediaBalanceCircuitRedis,
+} from '../services/media-balance-circuit.ts';
+import type { McpRecoveryReporter } from '../services/mcp-recovery-reporter.ts';
 import type {
   V2BillingRoute,
   V2Caller,
@@ -123,6 +135,10 @@ export interface GatewayTaskPollResult {
 export interface PlatformModelGateway {
   readonly providerId: 'opendesign';
   listMediaModels(ctx: GatewayCallContext): Promise<Model[]>;
+  getBillingSummary?(
+    ctx: GatewayCallContext,
+    options?: { refresh?: boolean },
+  ): Promise<GatewayBillingSummary>;
   uploadReference(
     ctx: GatewayCallContext,
     input: { bytes: Buffer; mimeType: string; idempotencyKey: string },
@@ -146,6 +162,8 @@ export interface MediaGenerateDeps {
   readonly workerId: string;
   readonly gateway: PlatformModelGateway;
   readonly cloudTracking?: CloudTrackingHandle;
+  readonly balanceCircuitRedis?: MediaBalanceCircuitRedis;
+  readonly mcpRecovery?: McpRecoveryReporter;
   readonly pollIntervalMs?: number;
   readonly maxPollMs?: number;
   readonly tmpBaseDir?: string;
@@ -657,6 +675,43 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     failureCategory: V2FailureCategory;
   } => classifyMediaGenerationFailure(rawCode, stage, savePending, { upstreamCode, policyPhase: submitRefused ? 'submit' : 'result' });
 
+  const handleConfirmedBalanceFailure = async (
+    rawCode: string | undefined,
+    upstreamCode: string | undefined,
+    options: { outcomeUnknown?: boolean; retryable?: boolean; callCtx?: GatewayCallContext },
+  ): Promise<void> => {
+    // Exclude resumed/stale jobs, signup-grant-only jobs, uncertain outcomes, transient retryable failures,
+    // and non-wallet failures (quota, past-due, entitlement restrictions).
+    if (name === 'resume_generation' || !parsedSpec || parsedSpec.requireSignupGrant || options.outcomeUnknown || options.retryable) {
+      return;
+    }
+    if (!isWalletInsufficientBalanceCode(rawCode) && !isWalletInsufficientBalanceCode(upstreamCode)) return;
+
+    const jobCreatedAtMs = claimedJob?.createdAt?.getTime() ?? 0;
+    const isExternalMcpJob = parsedSpec.caller === 'external_client';
+    if (resolvedExternalWorkspaceId && deps.mcpRecovery && jobCreatedAtMs > 0) {
+      const stale = await deps.mcpRecovery.isStaleJobForRound(resolvedExternalWorkspaceId, jobCreatedAtMs).catch(() => false);
+      if (stale) return;
+    }
+
+    await tripMediaBalanceCircuit(workspaceId, { redis: deps.balanceCircuitRedis });
+    if (!isExternalMcpJob || !resolvedExternalWorkspaceId || !deps.mcpRecovery) return;
+
+    const observedAtMs = Date.now();
+    const alreadyBlocked = await deps.mcpRecovery.hasActiveBlockedRound(resolvedExternalWorkspaceId).catch(() => false);
+    if (!alreadyBlocked) {
+      await deps.mcpRecovery.reportBlocked(resolvedExternalWorkspaceId, observedAtMs, { jobCreatedAtMs }).catch(() => {});
+      return;
+    }
+    // Only report `still_402` after verifying positive post-debt wallet balance for the same workspace and pool.
+    if (options.callCtx && deps.gateway.getBillingSummary) {
+      const billing = await deps.gateway.getBillingSummary(options.callCtx, { refresh: true }).catch(() => null);
+      if (hasSpendableWalletBalance(billing)) {
+        await deps.mcpRecovery.reportStill402(resolvedExternalWorkspaceId, observedAtMs, { jobCreatedAtMs }).catch(() => {});
+      }
+    }
+  };
+
   const emitMediaResult = (
     jobState: 'completed' | 'failed' | 'cancelled',
     _assetCount: number,
@@ -788,7 +843,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     actorUserId = spec.appUserId ?? spec.accountId ?? spec.externalUserId;
     resolvedExternalWorkspaceId = spec.externalWorkspaceId ?? null;
     resolvedWorkspaceType = normalizeWorkspaceType(spec.workspaceType ?? 'personal');
-    if (!resolvedExternalWorkspaceId && deps.cloudTracking?.isEnabled()) {
+    if (!resolvedExternalWorkspaceId && (deps.cloudTracking?.isEnabled() || deps.mcpRecovery)) {
       try {
         const query = deps.db
           .select({
@@ -804,12 +859,12 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           resolvedWorkspaceType = normalizeWorkspaceType(ws.workspaceType);
         }
       } catch {
-        // Best-effort workspace lookup for telemetry enrichment
+        // Best-effort workspace lookup for telemetry and recovery enrichment
       }
     }
     const callCtx: GatewayCallContext = {
       workspaceId,
-      externalWorkspaceId: spec.externalWorkspaceId,
+      externalWorkspaceId: resolvedExternalWorkspaceId ?? undefined,
       externalUserId: spec.externalUserId,
       appUserId: spec.appUserId,
       amrWorkspaceMemberId: spec.amrWorkspaceMemberId,
@@ -1248,6 +1303,11 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             stage: 'upstream',
             upstreamErrorCode: pollResult.error?.upstreamCode,
           });
+          await handleConfirmedBalanceFailure(errorCode, pollResult.error?.upstreamCode, {
+            outcomeUnknown,
+            retryable: pollResult.error?.retryable,
+            callCtx,
+          });
         }
         terminalHandled = true;
         throw new GatewayError(errorCode, errorMessage, {
@@ -1416,6 +1476,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
               id: assetId,
               workspaceId,
               ownerUserId: resolvedOwnerUserId,
+              ownerMemberId: spec.amrWorkspaceMemberId ?? null,
               visibility: defaultVisibility,
               name: preparedOutputs.length > 1 ? `${spec.assetName} (${index + 1})` : spec.assetName,
               modality: item.probed.modality,
@@ -1506,6 +1567,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       remoteId,
       libraryAssets: committedResult.libraryAssets,
     };
+    await clearMediaBalanceCircuit(workspaceId, { redis: deps.balanceCircuitRedis });
     await publishProgress('completed', 'completed', 100, { resultJson: finalPayload });
     emitMediaResult('completed', committedResult.libraryAssets.length);
     return { jobId, state: 'completed', ...finalPayload };
@@ -1614,8 +1676,25 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
               : error instanceof ProviderError
                 ? (error.upstreamCode ?? (typeof error.status === 'number' ? `http_${error.status}` : undefined))
                 : undefined;
+          const finalCode = pollTimedOut ? 'UPSTREAM_TIMEOUT' : errorCode;
+          await handleConfirmedBalanceFailure(finalCode, rawUpstreamCode, {
+            outcomeUnknown: error instanceof GatewayError ? Boolean(error.outcomeUnknown) : false,
+            retryable: error instanceof GatewayError ? Boolean(error.retryable) : false,
+            callCtx: parsedSpec
+              ? {
+                  workspaceId,
+                  externalWorkspaceId: resolvedExternalWorkspaceId ?? undefined,
+                  externalUserId: parsedSpec.externalUserId,
+                  appUserId: parsedSpec.appUserId,
+                  amrWorkspaceMemberId: parsedSpec.amrWorkspaceMemberId,
+                  amrWorkspaceRole: parsedSpec.amrWorkspaceRole,
+                  amrWorkspaceLifecycleState: parsedSpec.amrWorkspaceLifecycleState,
+                  signal: abortController.signal,
+                }
+              : undefined,
+          });
           emitMediaResult('failed', 0, {
-            errorCode: pollTimedOut ? 'UPSTREAM_TIMEOUT' : errorCode,
+            errorCode: finalCode,
             stage: currentStage,
             upstreamErrorCode: rawUpstreamCode,
           });

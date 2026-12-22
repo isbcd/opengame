@@ -306,3 +306,15 @@ export const designClient = {
       body: JSON.stringify({ editorId }),
     }),
 };
+
+let pendingDesignRecreateTemplate: DesignTemplateSummary | null = null;
+
+export function setPendingDesignRecreateTemplate(template: DesignTemplateSummary | null): void {
+  pendingDesignRecreateTemplate = template;
+}
+
+export function consumePendingDesignRecreateTemplate(): DesignTemplateSummary | null {
+  const next = pendingDesignRecreateTemplate;
+  pendingDesignRecreateTemplate = null;
+  return next;
+}

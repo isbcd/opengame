@@ -517,7 +517,24 @@ export class WorkspaceService {
             applied: false,
           });
         }
-        // The new project is auto-granted, so it must not open someone else's conversation to the agent.
+        // The new project is auto-granted, so it must not open someone else's conversation to the agent
+        // or let a teammate attach a readable project to another member's private/unowned session (OPEND-8266).
+        const existingSessionProjects = await tx
+          .select()
+          .from(projects)
+          .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, input.sessionId)));
+        if (existingSessionProjects.length > 0) {
+          const readable = existingSessionProjects.filter((row) => canReadWorkspaceResource(ctx, row));
+          if (readable.length === 0) {
+            throw sessionNotFound(input.sessionId);
+          }
+          if (!readable.some((row) => canWriteWorkspaceResource(ctx, row))) {
+            throw new CloudError('FORBIDDEN', 'Only the session owner can attach a project to this session.', {
+              status: 403,
+              applied: false,
+            });
+          }
+        }
         await assertAgentSessionAccess(tx, ctx, input.sessionId);
         sessionId = sessRows[0].id;
       } else {
@@ -550,6 +567,7 @@ export class WorkspaceService {
           asInsert(projects, {
             workspaceId: ctx.workspaceId,
             ownerUserId: ctx.userId,
+            ownerMemberId: ctx.amrWorkspaceMemberId ?? null,
             visibility,
             sessionId,
             artifactId,

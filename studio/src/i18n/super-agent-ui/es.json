@@ -1536,5 +1536,21 @@
   "Generate scenario media": "Generar medios del escenario",
   "Submit transcription": "Enviar transcripción",
   "Run content batch (may generate paid media)": "Ejecutar lote de contenido (puede generar medios de pago)",
-  "Run or enable automation (may generate paid media)": "Ejecutar o activar automatización (puede generar medios de pago)"
+  "Run or enable automation (may generate paid media)": "Ejecutar o activar automatización (puede generar medios de pago)",
+  "Find reference visuals or color palettes for this design…": "Buscar referencias visuales o paletas de color para este diseño…",
+  "Switch this page to dark mode…": "Cambiar esta página al modo oscuro…",
+  "Add mobile responsiveness and micro-interactions…": "Añadir adaptación móvil y microinteracciones…",
+  "Refine typography hierarchy and button contrast…": "Refinar la jerarquía tipográfica y el contraste de los botones…",
+  "Speed up the intro transition with snappier easing…": "Acelerar la transición inicial con una curva más dinámica…",
+  "Swap the soundtrack and adjust caption timing…": "Cambiar la banda sonora y ajustar el ritmo de los subtítulos…",
+  "Adapt the ending scene to vertical 9:16…": "Adaptar la escena final al formato vertical 9:16…",
+  "Add level difficulty progression and combo effects…": "Añadir progresión de dificultad y efectos de combo…",
+  "Tighten player controls and collision feedback…": "Mejorar la precisión de los controles y la respuesta de colisión…",
+  "Add sound effects and a victory summary modal…": "Añadir efectos de sonido y un modal de resumen de victoria…",
+  "Describe your next refinement or iteration…": "Describe tu siguiente ajuste o iteración…",
+  "Try a different visual style or palette…": "Probar un estilo visual o paleta diferente…",
+  "Polish copy, layout details, or export format…": "Pulir textos, detalles de diseño o formato de exportación…",
+  "Saved unsent draft from previous workspace: {preview}": "Borrador sin enviar del espacio de trabajo anterior guardado: {preview}",
+  "{count} unsent attachment(s) cleared after workspace switch": "Se borraron {count} archivo(s) adjunto(s) sin enviar tras cambiar de espacio de trabajo",
+  "Copy draft": "Copiar borrador"
 }

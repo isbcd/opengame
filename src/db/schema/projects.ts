@@ -70,6 +70,7 @@ export const projects = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     ownerUserId: uuid('owner_user_id').references(() => users.id, { onDelete: 'set null' }),
+    ownerMemberId: varchar('owner_member_id', { length: 128 }),
     visibility: varchar('visibility', { length: 16 }).$type<ResourceVisibility>().notNull().default('team'),
     sessionId: uuid('session_id')
       .notNull()

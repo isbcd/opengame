@@ -1536,5 +1536,21 @@
   "Generate scenario media": "Gerar mídia do cenário",
   "Submit transcription": "Enviar transcrição",
   "Run content batch (may generate paid media)": "Executar lote de conteúdo (pode gerar mídia paga)",
-  "Run or enable automation (may generate paid media)": "Executar ou ativar automação (pode gerar mídia paga)"
+  "Run or enable automation (may generate paid media)": "Executar ou ativar automação (pode gerar mídia paga)",
+  "Find reference visuals or color palettes for this design…": "Encontrar referências visuais ou paletas de cores para este design…",
+  "Switch this page to dark mode…": "Alterar esta página para o modo escuro…",
+  "Add mobile responsiveness and micro-interactions…": "Adicionar responsividade móvel e microinterações…",
+  "Refine typography hierarchy and button contrast…": "Refinar a hierarquia tipográfica e o contraste dos botões…",
+  "Speed up the intro transition with snappier easing…": "Acelerar a transição de abertura com easing mais ágil…",
+  "Swap the soundtrack and adjust caption timing…": "Trocar a trilha sonora e ajustar o tempo das legendas…",
+  "Adapt the ending scene to vertical 9:16…": "Adaptar a cena final para o formato vertical 9:16…",
+  "Add level difficulty progression and combo effects…": "Adicionar progressão de dificuldade e efeitos de combo…",
+  "Tighten player controls and collision feedback…": "Aprimorar os controles do jogador e o feedback de colisão…",
+  "Add sound effects and a victory summary modal…": "Adicionar efeitos sonoros e um modal de resumo de vitória…",
+  "Describe your next refinement or iteration…": "Descreva seu próximo ajuste ou iteração…",
+  "Try a different visual style or palette…": "Experimentar outro estilo visual ou paleta de cores…",
+  "Polish copy, layout details, or export format…": "Refinar textos, detalhes de layout ou formato de exportação…",
+  "Saved unsent draft from previous workspace: {preview}": "Rascunho não enviado do espaço de trabalho anterior salvo: {preview}",
+  "{count} unsent attachment(s) cleared after workspace switch": "{count} anexo(s) não enviado(s) limpo(s) após a troca de espaço de trabalho",
+  "Copy draft": "Copiar rascunho"
 }

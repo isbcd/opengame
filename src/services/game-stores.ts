@@ -226,6 +226,7 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
         return asInsert(workspaceGames, {
           workspaceId: owner.workspaceId,
           userId: owner.userId,
+          ownerMemberId: owner.memberId ?? null,
           gameId: game.id,
           visibility,
           data: jsonb(game),

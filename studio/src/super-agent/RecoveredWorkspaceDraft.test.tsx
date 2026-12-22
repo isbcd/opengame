@@ -45,7 +45,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderStream(options: { locale?: 'en' | 'zh-CN'; draftOwner?: string; draftSeed?: { id: number; text: string } }) {
+function renderStream(options: { locale?: 'en' | 'zh-CN' | 'ja'; draftOwner?: string; draftSeed?: { id: number; text: string } }) {
   act(() => {
     root!.render(
       <I18nProvider key={options.locale ?? 'en'} initialLocale={options.locale ?? 'en'}>
@@ -116,22 +116,23 @@ it('surfaces recovered unsent draft after workspace switch with Copy and Clear a
   expect(banner!.textContent).toContain('Keep this unsent pitch after revocation');
 
   const copyBtn = container!.querySelector<HTMLButtonElement>('[data-testid="workspace-recovered-draft-copy"]')!;
-  expect(copyBtn.textContent).toBe('Copy');
+  expect(copyBtn.textContent).toBe('Copy draft');
   await act(async () => {
     copyBtn.click();
   });
   expect(writeText).toHaveBeenCalledWith('Keep this unsent pitch after revocation');
   expect(copyBtn.textContent).toBe('Copied');
 
-  // Clear button removes the recovered draft from state & sessionStorage and hides the banner.
+  // Dismiss button removes the recovered draft from state & sessionStorage and hides the banner.
   const clearBtn = container!.querySelector<HTMLButtonElement>('[data-testid="workspace-recovered-draft-clear"]')!;
+  expect(clearBtn.textContent).toBe('Dismiss');
   await act(async () => {
     clearBtn.click();
   });
   expect(readRecoveredWorkspaceDraft()).toBeNull();
   expect(container!.querySelector('[data-testid="workspace-recovered-draft-banner"]')).toBeNull();
 
-  // Localized Chinese copy when a draft is stashed externally.
+  // Localized Chinese copy via Studio i18n when a draft is stashed externally.
   renderStream({ locale: 'zh-CN', draftOwner: 'cloud:user-a|ws-personal' });
   await act(async () => {
     stashRecoveredWorkspaceDraft({
@@ -144,5 +145,13 @@ it('surfaces recovered unsent draft after workspace switch with Copy and Clear a
   expect(zhBanner).not.toBeNull();
   expect(zhBanner!.textContent).toContain('已保留切换工作空间前的未发送草稿');
   expect(container!.querySelector('[data-testid="workspace-recovered-draft-copy"]')?.textContent).toBe('复制草稿');
-  expect(container!.querySelector('[data-testid="workspace-recovered-draft-clear"]')?.textContent).toBe('清除');
+  expect(container!.querySelector('[data-testid="workspace-recovered-draft-clear"]')?.textContent).toBe('隐藏');
+
+  // Localized Japanese copy via Studio i18n (verifies non-EN/non-ZH locale coverage).
+  renderStream({ locale: 'ja', draftOwner: 'cloud:user-a|ws-personal' });
+  await flush();
+  const jaBanner = container!.querySelector<HTMLElement>('[data-testid="workspace-recovered-draft-banner"]');
+  expect(jaBanner).not.toBeNull();
+  expect(jaBanner!.textContent).toContain('前のワークスペースの未送信下書きを保持しました');
+  expect(container!.querySelector('[data-testid="workspace-recovered-draft-copy"]')?.textContent).toBe('下書きをコピー');
 });

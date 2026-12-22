@@ -99,6 +99,7 @@ export const workspaceGames = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    ownerMemberId: varchar('owner_member_id', { length: 128 }),
     gameId: varchar('game_id', { length: 160 }).notNull(),
     visibility: varchar('visibility', { length: 16 }).$type<ResourceVisibility>().notNull().default('private'),
     /** Grows with every save, so two replicas changing the same game do not overwrite each other. */

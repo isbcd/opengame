@@ -820,7 +820,7 @@ it('follows the Year-End account row checkout as a hosted checkout under Cloud W
   }
 });
 
-it('switches workspaces through a single CAS /motion-api/account/workspaces/switch call and renders the registered workspace icon (OPEND-8266 / OPEND-8285)', async () => {
+it('switches workspaces through a single CAS /api/account/workspaces/switch call and renders the registered workspace icon (OPEND-8266 / OPEND-8285)', async () => {
   const fetchCalls: Array<{ url: string; body: unknown }> = [];
   const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     fetchCalls.push({
@@ -893,7 +893,7 @@ it('switches workspaces through a single CAS /motion-api/account/workspaces/swit
     // Single authoritative write with CAS expectedWorkspaceId; no second Design select call (OPEND-8266 review #01).
     expect(fetchCalls.filter(call => !call.url.startsWith('/motion-api/tracking'))).toEqual([
       {
-        url: '/motion-api/account/workspaces/switch',
+        url: '/api/account/workspaces/switch',
         body: { workspaceId: 'ws-team', expectedWorkspaceId: 'ws-personal' },
       },
     ]);

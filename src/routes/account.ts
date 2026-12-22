@@ -16,7 +16,12 @@ import {
 import type { Logger } from '../infra/logger.ts';
 import { isCloudError } from '../contracts/errors.ts';
 import { isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
-import { gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
+import { clearMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
+import {
+  gatewayCallContextFromAuth,
+  hasSpendableWalletBalance,
+  type PlatformModelGateway,
+} from '../services/model-gateway.ts';
 
 export interface AccountRoutesDeps {
   config: AppConfig;
@@ -26,6 +31,7 @@ export interface AccountRoutesDeps {
   cache?: AuthKeyValueCache;
   logger?: Logger;
   upgradeHandoffEnabled?: boolean;
+  balanceCircuitRedis?: MediaBalanceCircuitRedis;
 }
 
 /**
@@ -68,6 +74,10 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       ]);
       const effectiveWriteAccess =
         auth.effectiveWriteAccess ?? (auth.role === 'viewer' ? 'read_only' : 'writable');
+
+      if (hasSpendableWalletBalance(billing)) {
+        await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
+      }
 
       return c.json({
         authenticated: true,
