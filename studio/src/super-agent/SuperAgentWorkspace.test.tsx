@@ -8218,7 +8218,7 @@ it('switches Design modules from the deck and updates the footer without a dupli
   expectDesignLandingModule('Prototype');
 
   const footerLabels = () => [...footerControls().querySelectorAll('button')].map(button => button.textContent);
-  expect(footerLabels()).toEqual(['Style & Theme']);
+  expect(footerLabels()).toEqual(['Style & Theme', 'Design system']);
   const attach = container.querySelector<HTMLButtonElement>('[data-mention-trigger="plus"]')!;
   await act(async () => attach.click());
   await flushMore();
@@ -8243,7 +8243,7 @@ it('switches Design modules from the deck and updates the footer without a dupli
   expect(container.querySelector('.om-sa-inline-mention[data-kind="brand-kit"]')?.textContent).toBe('Vercel');
 
   await pickModule('Mobile App');
-  expect(footerLabels()).toEqual(['Style & Theme']);
+  expect(footerLabels()).toEqual(['Style & Theme', 'Design system']);
 
   // Slide deck has its own slide count and density controls.
   await pickModule('Slide deck');
@@ -8289,7 +8289,7 @@ it('switches Design modules from the deck and updates the footer without a dupli
   await act(async () => documentButton.click());
 
   await pickModule('Website clone');
-  expect(footerLabels()).toEqual(['Clone settings', 'Style & Theme']);
+  expect(footerLabels()).toEqual(['Clone settings', 'Style & Theme', 'Design system']);
 
   // Live artifact -> shows KPI Dashboard pill
   await pickModule('Live artifact');
@@ -8329,7 +8329,7 @@ it('switches Design modules from the deck and updates the footer without a dupli
   await act(async () => webglButton.click());
   expect(webglButton.hasAttribute('data-active')).toBe(true);
   await pickModule('Prototype');
-  expect(footerLabels()).toEqual(['Style & Theme']);
+  expect(footerLabels()).toEqual(['Style & Theme', 'Design system']);
 });
 
 it.each([

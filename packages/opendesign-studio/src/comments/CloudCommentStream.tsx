@@ -264,6 +264,24 @@ export function CloudCommentStream({
     return handoff.commentIds.filter(id => manageable.has(id)).length;
   }, [handoff, rows]);
 
+  const manageableOpenIds = useMemo(() => {
+    if (!rows) return [];
+    return rows
+      .filter(r => r.status !== 'resolved' && r.canManage === true)
+      .map(r => r.commentId)
+      .slice(0, MAX_CLOUD_COMMENT_BATCH_IDS);
+  }, [rows]);
+
+  async function handleResolveAllOpen() {
+    if (!canWrite || comments.pending || agentBusy || manageableOpenIds.length < 2) return;
+    setActionError('');
+    const updated = await comments.batchSetStatus(manageableOpenIds, 'resolved');
+    if (updated) {
+      setSelectedIds(new Set());
+      setHandoff(null);
+    }
+  }
+
   return (
     <div ref={containerRef} className={editorStyles.commentStream} data-testid="cloud-comment-stream">
       <div className={editorStyles.visualHeader}>
@@ -305,9 +323,23 @@ export function CloudCommentStream({
             />
             <span>{copy.selectAllOpen}</span>
           </label>
-          {selectedIds.size > 0 && (
-            <small>{copy.selectedCount(selectedIds.size)}</small>
-          )}
+          <div className={editorStyles.row}>
+            {selectedIds.size > 0 && (
+              <small>{copy.selectedCount(selectedIds.size)}</small>
+            )}
+            {manageableOpenIds.length >= 2 && (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                data-testid="cloud-comments-resolve-all"
+                disabled={agentBusy || comments.pending}
+                onClick={() => void handleResolveAllOpen()}
+              >
+                {locale === 'zh-CN' ? '全部标为已解决' : 'Resolve all'}
+              </Button>
+            )}
+          </div>
         </div>
       )}
 

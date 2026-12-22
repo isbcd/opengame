@@ -212,6 +212,11 @@ export function ShareTab({
           <div className={styles.linkAccessDescription} title={`${labels.generation} ${publication.generation}`}>
             {labels.revision} <bdi>{publication.sourceRevision}</bdi>
           </div>
+          <div className={styles.linkAccessDescription}>
+            {locale.startsWith('zh')
+              ? '访客打开链接可直接交互，并支持登录打点评论（自动同步回你的项目）。'
+              : 'Visitors can interact with the shared link and sign in to leave pinned comments that sync back to your project.'}
+          </div>
           {canPublish && outdated && <strong>{t('fileViewer.shareUpdateHint')}</strong>}
           {canPublish && action('updatePublication', labels.update, outdated)}
           {canPublish && action('rotatePublication', labels.reset)}
