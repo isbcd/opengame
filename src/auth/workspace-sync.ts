@@ -44,7 +44,7 @@ function collectLiveAmrWorkspaces(
   const live = new Map<string, LiveAmrWorkspaceMeta>();
   if (directory) {
     for (const entry of directory) {
-      if (!entry?.workspaceId) continue;
+      if (!entry?.workspaceId || entry.lifecycleState === 'deleted') continue;
       live.set(entry.workspaceId, {
         externalWorkspaceId: entry.workspaceId,
         workspaceName: entry.workspaceName,
@@ -53,7 +53,7 @@ function collectLiveAmrWorkspaces(
       });
     }
   }
-  if (active?.workspaceId) {
+  if (active?.workspaceId && active.lifecycleState !== 'deleted') {
     live.set(active.workspaceId, {
       externalWorkspaceId: active.workspaceId,
       workspaceName: active.workspaceName,
@@ -85,10 +85,13 @@ export async function syncAmrWorkspacesForUser(
     deps.store.findUserById(auth.userId),
   ]);
 
-  const lookup = await deps.amrIdentity.lookupIdentity(auth.authUserId, {
+  let lookup = await deps.amrIdentity.lookupIdentity(auth.authUserId, {
     externalWorkspaceId: auth.externalWorkspaceId,
     bypassCache: options.bypassCache,
   });
+  if (lookup.kind === 'workspace_not_found' && auth.externalWorkspaceId) {
+    lookup = await deps.amrIdentity.lookupIdentity(auth.authUserId, { bypassCache: true });
+  }
 
   if (lookup.kind === 'inactive' || lookup.kind === 'user_not_found') {
     throw new CloudError('UNAUTHORIZED', 'Account is suspended, deleted, or revoked.', {
@@ -140,6 +143,19 @@ export async function syncAmrWorkspacesForUser(
       .catch(() => {
         // Best-effort lazy projection; existing rows still remain usable.
       });
+  }
+
+  const hasDirectory = Array.isArray(lookup.data.workspaces);
+  if (hasDirectory && liveByExternalId.size > 0) {
+    // Preserve the session's currently bound workspace membership row until safe GET bootstrap
+    // moves the session to Personal; deleting it prematurely causes resolveBrowserSession to 401
+    // instead of failing closed on writes (404) and auto-recovering on GET /summary.
+    const pruneKeep = new Set(liveByExternalId.keys());
+    if (auth.externalWorkspaceId) pruneKeep.add(auth.externalWorkspaceId);
+    const pruned = await deps.store
+      .pruneStaleAmrMemberships?.(auth.userId, [...pruneKeep])
+      .catch(() => 0);
+    if (pruned && pruned > 0) projectedAny = true;
   }
 
   const refreshed = projectedAny ? await deps.store.listUserWorkspaces(auth.userId) : localBefore;
@@ -225,7 +241,8 @@ export async function resolveWorkspaceSwitchTarget(
       effectiveWriteAccess: verified.effectiveWriteAccess,
     };
   } catch (error) {
-    if (isCloudError(error) && error.code === 'PROJECT_NOT_FOUND') {
+    if (isCloudError(error) && (error.code === 'PROJECT_NOT_FOUND' || error.code === 'WORKSPACE_FORBIDDEN')) {
+      await syncAmrWorkspacesForUser(deps, auth, { bypassCache: true }).catch(() => {});
       throw new CloudError('WORKSPACE_FORBIDDEN', 'You do not belong to the requested workspace.', {
         status: 403,
       });

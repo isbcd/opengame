@@ -18,7 +18,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { gameSharePlayCounts } from '../components/webPublishStats';
-import { createDesignCloudClient } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
+import { createDesignCloudClient, resolveDesignCloudRuntime } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { MotionEditorLink } from '../motion/MotionEditorLink';
@@ -1329,23 +1329,12 @@ function DesignEditorLink({
     setOpening(true);
     try {
       if (opendesignCloudEnabled) {
-        const res = await fetch('/api/design/session', { credentials: 'include', cache: 'no-store' });
-        const payload = res.ok
-          ? (await res.json()) as {
-              authenticated?: boolean;
-              activeWorkspaceId?: string | null;
-              workspaces?: Array<{ workspaceId: string; workspaceMemberId: string }>;
-            }
-          : null;
-        if (!payload?.authenticated) {
+        const runtime = await resolveDesignCloudRuntime().catch(() => null);
+        if (!runtime?.workspaceId) {
           void startDirectAccountSignIn('header_signin', chrome?.openAccountSettings);
           return;
         }
-        const ws =
-          payload.workspaces?.find(item => item.workspaceId === payload.activeWorkspaceId)
-          ?? payload.workspaces?.[0];
-        if (!ws) return;
-        const client = createDesignCloudClient(ws.workspaceId, undefined, ws.workspaceMemberId);
+        const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
         const created = await client.createTemplateProject({
           templateId: 'blank',
           requestId: crypto.randomUUID(),

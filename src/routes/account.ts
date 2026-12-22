@@ -66,7 +66,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       const [user, activeWorkspace, workspaces, billing, availableModels] = await Promise.all([
         deps.authStore.findUserById(auth.userId),
         deps.authStore.findWorkspaceById(auth.workspaceId),
-        syncAmrWorkspacesForUser(syncDeps, auth, { bypassCache: refresh }),
+        syncAmrWorkspacesForUser(syncDeps, auth, { bypassCache: true }),
         deps.gateway.getBillingSummary
           ? deps.gateway.getBillingSummary(gatewayCtx, { refresh })
           : Promise.resolve(null),
@@ -74,6 +74,28 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       ]);
       const effectiveWriteAccess =
         auth.effectiveWriteAccess ?? (auth.role === 'viewer' ? 'read_only' : 'writable');
+
+      let resolvedActiveWorkspace = activeWorkspace;
+      let resolvedRole = auth.role;
+      if (
+        deps.config.AUTH_MODE === 'oidc' &&
+        deps.amrIdentity &&
+        workspaces.length > 0 &&
+        !workspaces.some((ws) => ws.id === auth.workspaceId)
+      ) {
+        const fallbackWs = workspaces.find((ws) => ws.workspaceType !== 'team') ?? workspaces[0]!;
+        if (auth.authMethod === 'session_cookie' && auth.sessionId) {
+          await deps.authStore.updateSessionWorkspace(auth.sessionId, fallbackWs.id, auth.workspaceId).catch(() => {});
+          const sessionTokenHash = c.get('sessionTokenHash');
+          await syncSessionCachesAfterWorkspaceSwitch(
+            deps.cache,
+            sessionTokenHash,
+            fallbackWs.externalWorkspaceId,
+          );
+        }
+        resolvedActiveWorkspace = (await deps.authStore.findWorkspaceById(fallbackWs.id)) ?? activeWorkspace;
+        resolvedRole = fallbackWs.role;
+      }
 
       if (hasSpendableWalletBalance(billing)) {
         await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
@@ -94,21 +116,26 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
           avatarUrl: user?.avatarUrl ?? null,
           planTier: billing?.plan ?? user?.planTier ?? null,
         },
-        activeWorkspace: activeWorkspace
+        activeWorkspace: resolvedActiveWorkspace
           ? {
-              id: activeWorkspace.id,
-              slug: activeWorkspace.slug,
-              name: activeWorkspace.name,
-              role: auth.role,
-              externalWorkspaceId: activeWorkspace.externalWorkspaceId,
-              workspaceType: activeWorkspace.workspaceType === 'team' ? 'team' : 'personal',
-              effectiveWriteAccess,
+              id: resolvedActiveWorkspace.id,
+              slug: resolvedActiveWorkspace.slug,
+              name: resolvedActiveWorkspace.name,
+              role: resolvedRole,
+              externalWorkspaceId: resolvedActiveWorkspace.externalWorkspaceId,
+              workspaceType: resolvedActiveWorkspace.workspaceType === 'team' ? 'team' : 'personal',
+              effectiveWriteAccess:
+                resolvedActiveWorkspace.id === auth.workspaceId
+                  ? effectiveWriteAccess
+                  : resolvedRole === 'viewer'
+                    ? 'read_only'
+                    : 'writable',
             }
           : {
               id: auth.workspaceId,
               slug: 'workspace',
               name: 'Workspace',
-              role: auth.role,
+              role: resolvedRole,
               externalWorkspaceId: auth.externalWorkspaceId ?? null,
               workspaceType: auth.workspaceType === 'team' ? 'team' : 'personal',
               effectiveWriteAccess,
@@ -153,7 +180,6 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
   app.get('/workspaces', async (c) => {
     try {
       const auth = getAuthContext(c);
-      const refresh = c.req.query('refresh') === 'true';
       c.header('Cache-Control', 'private, no-store');
       c.header('Vary', 'Cookie, Authorization');
       const workspaces = await syncAmrWorkspacesForUser(
@@ -164,7 +190,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
           cache: deps.cache,
         },
         auth,
-        { bypassCache: refresh },
+        { bypassCache: true },
       );
       return c.json({
         activeWorkspaceId: auth.workspaceId,
