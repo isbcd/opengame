@@ -284,7 +284,7 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
             let source = path.join(MIGRATIONS_DIR, entry.tag + '.sql');
             if (site && entry.idx === 29) {
               entry.tag = '0029_auth_session_lineage';
-              source = path.join(MIGRATIONS_DIR, '0030_auth_session_lineage.sql');
+              source = fileURLToPath(new URL('./fixtures/legacy-site/0029_auth_session_lineage.sql', import.meta.url));
             }
             if (site && entry.idx === 30) {
               entry.tag = '0030_studio_products';

@@ -1,3 +1,27 @@
+-- Writers can reach workspace foreign keys in different orders. A failed attempt releases every partial lock.
+DO $lock$
+DECLARE
+  deadline timestamptz := clock_timestamp() + interval '5 seconds';
+BEGIN
+  LOOP
+    BEGIN
+      LOCK TABLE assets, asset_versions, upload_tickets IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      IF to_regclass('public.library_quota_ledger') IS NOT NULL THEN
+        LOCK TABLE library_quota_ledger IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      END IF;
+      IF to_regclass('public.library_quota_reservations') IS NOT NULL THEN
+        LOCK TABLE library_quota_reservations IN ACCESS EXCLUSIVE MODE NOWAIT;
+      END IF;
+      LOCK TABLE workspaces IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF clock_timestamp() >= deadline THEN RAISE; END IF;
+    END;
+    PERFORM pg_sleep(0.025);
+  END LOOP;
+END;
+$lock$;
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "library_quota_ledger" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
   "workspace_id" uuid NOT NULL REFERENCES "workspaces"("id") ON DELETE CASCADE,
@@ -68,9 +92,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
-DROP TRIGGER IF EXISTS "trg_library_quota_version_insert" ON "asset_versions";
---> statement-breakpoint
-CREATE TRIGGER "trg_library_quota_version_insert" AFTER INSERT ON "asset_versions"
+CREATE OR REPLACE TRIGGER "trg_library_quota_version_insert" AFTER INSERT ON "asset_versions"
   FOR EACH ROW EXECUTE FUNCTION "library_quota_sync_version_insert"();
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION "library_quota_sync_version_update"() RETURNS trigger AS $$
@@ -82,9 +104,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
-DROP TRIGGER IF EXISTS "trg_library_quota_version_update" ON "asset_versions";
---> statement-breakpoint
-CREATE TRIGGER "trg_library_quota_version_update" AFTER UPDATE OF "size_bytes", "shelf_project_id", "shelf_path" ON "asset_versions"
+CREATE OR REPLACE TRIGGER "trg_library_quota_version_update" AFTER UPDATE OF "size_bytes", "shelf_project_id", "shelf_path" ON "asset_versions"
   FOR EACH ROW EXECUTE FUNCTION "library_quota_sync_version_update"();
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION "library_quota_sync_version_delete"() RETURNS trigger AS $$
@@ -95,9 +115,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
-DROP TRIGGER IF EXISTS "trg_library_quota_version_delete" ON "asset_versions";
---> statement-breakpoint
-CREATE TRIGGER "trg_library_quota_version_delete" AFTER DELETE ON "asset_versions"
+CREATE OR REPLACE TRIGGER "trg_library_quota_version_delete" AFTER DELETE ON "asset_versions"
   FOR EACH ROW EXECUTE FUNCTION "library_quota_sync_version_delete"();
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION "library_quota_sync_asset_trashed"() RETURNS trigger AS $$
@@ -109,9 +127,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
-DROP TRIGGER IF EXISTS "trg_library_quota_asset_trashed" ON "assets";
---> statement-breakpoint
-CREATE TRIGGER "trg_library_quota_asset_trashed" AFTER UPDATE OF "trashed" ON "assets"
+CREATE OR REPLACE TRIGGER "trg_library_quota_asset_trashed" AFTER UPDATE OF "trashed" ON "assets"
   FOR EACH ROW WHEN (OLD."trashed" IS DISTINCT FROM NEW."trashed") EXECUTE FUNCTION "library_quota_sync_asset_trashed"();
 --> statement-breakpoint
 -- An upload ticket's capacity hold ends with the ticket: `committed` consumes it (the bytes are now in the ledger),
@@ -125,8 +141,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
-DROP TRIGGER IF EXISTS "trg_library_quota_upload_ticket" ON "upload_tickets";
---> statement-breakpoint
-CREATE TRIGGER "trg_library_quota_upload_ticket" AFTER UPDATE OF "state" ON "upload_tickets"
+CREATE OR REPLACE TRIGGER "trg_library_quota_upload_ticket" AFTER UPDATE OF "state" ON "upload_tickets"
   FOR EACH ROW WHEN (NEW."state" IN ('committed', 'failed', 'expired') AND OLD."state" IS DISTINCT FROM NEW."state")
   EXECUTE FUNCTION "library_quota_sync_upload_ticket"();
