@@ -9,6 +9,7 @@ import type { Media } from '../../pilot/media.ts';
 import { runtime } from '../../runtime.ts';
 import { InvalidGraph } from '../../workers/gen/plan.ts';
 import { channel, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
+import { checkTvProjectAccess, tvProjectReadableSql } from '../projects/common.ts';
 import { cancel, start } from './runs.ts';
 
 export interface GenerationRoutesOptions {
@@ -37,12 +38,16 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     const actor = c.get('actor');
     const cookie = resolveSessionSecret(c);
     if (!cookie || !actor.writable) return c.body(null, 403);
+    const projectId = c.req.param('project')!;
     try {
+      const access = await checkTvProjectAccess(db, actor, projectId);
+      if (access === 'hidden') return c.notFound();
+      if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
       const body = await c.req.json<{ quoteId?: string; quoteConfirmationId?: string; revision?: string }>();
       const quoteId = body?.quoteId ?? body?.quoteConfirmationId;
       if (typeof quoteId !== 'string' || !quoteId) return c.json({ error: 'Quote confirmation required' }, 402);
       const result = await start(db, bus(), actor, {
-        project: c.req.param('project')!, canvas: c.req.param('canvas')!, node: c.req.param('node'),
+        project: projectId, canvas: c.req.param('canvas')!, node: c.req.param('node'),
         quoteId, revision: body.revision, sessionHash: digest(cookie), media: options.media,
       });
       if (!result.jobs) return c.json(result, result.code);
@@ -66,8 +71,10 @@ export function generation(db: Pool, connection?: Transport, options: Generation
   });
   app.get('/events', async c => {
     if (c.req.method === 'HEAD') return c.body(null);
-    const prefix = channel(c.get('actor').workspaceId);
+    const actor = c.get('actor');
+    const prefix = channel(actor.workspaceId);
     const project = c.req.query('projectId');
+    if (project && await checkTvProjectAccess(db, actor, project) === 'hidden') return c.notFound();
     const subscriber = bus().client.duplicate();
     return streamSSE(c, async stream => {
       const { promise, resolve } = Promise.withResolvers<void>();
@@ -109,20 +116,64 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     });
   });
   app.get('/jobs', async c => {
-    const { rows } = await db.query<JobView>(jobView + ` AND ($2::text IS NULL OR r.project_id=$2)
-      AND ($3::text IS NULL OR j.run_id=$3) ORDER BY r.created_at DESC, j.job_id LIMIT 500`,
-      [c.get('actor').workspaceId, c.req.query('projectId'), c.req.query('runId')]);
+    const actor = c.get('actor');
+    const wsType = actor.workspaceType ?? 'personal';
+    const { rows } = await db.query<JobView>(
+      jobView + ` AND ($2::text IS NULL OR r.project_id=$2)
+      AND ($3::text IS NULL OR j.run_id=$3)
+      AND (
+        (r.project_id = 'adapt-studio' AND ($4::text <> 'team' OR j.amr_workspace_member_id = $5))
+        OR EXISTS (
+          SELECT 1 FROM tv_projects p
+          WHERE p.workspace_id = r.workspace_id AND p.project_id = r.project_id
+            AND p.project_id <> 'adapt-studio'
+            AND ${tvProjectReadableSql('p.', '$4', '$5')}
+        )
+      )
+      ORDER BY r.created_at DESC, j.job_id LIMIT 500`,
+      [actor.workspaceId, c.req.query('projectId'), c.req.query('runId'), wsType, actor.memberId],
+    );
     return c.json(rows);
   });
   app.post('/jobs/:id/cancel', async c => {
     const actor = c.get('actor');
     if (!actor.writable) return c.body(null, 403);
-    const job = await cancel(db, bus(), actor.workspaceId, c.req.param('id'));
+    const wsType = actor.workspaceType ?? 'personal';
+    const jobId = c.req.param('id');
+    const { rows: [meta] } = await db.query<{ project_id: string; amr_workspace_member_id: string }>(
+      `SELECT r.project_id, j.amr_workspace_member_id
+       FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
+       WHERE j.workspace_id = $1 AND j.job_id = $2`,
+      [actor.workspaceId, jobId],
+    );
+    if (!meta) return c.notFound();
+    if (meta.project_id === 'adapt-studio') {
+      if (wsType === 'team' && meta.amr_workspace_member_id !== actor.memberId) return c.notFound();
+    } else {
+      const access = await checkTvProjectAccess(db, actor, meta.project_id);
+      if (access === 'hidden') return c.notFound();
+      if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
+    }
+    const job = await cancel(db, bus(), actor.workspaceId, jobId);
     return job ? c.json(job) : c.notFound();
   });
   app.get('/jobs/:id', async c => {
-    const ws = c.get('actor').workspaceId;
-    const { rows: [job] } = await db.query<JobView>(jobView + ' AND j.job_id=$2', [ws, c.req.param('id')]);
+    const actor = c.get('actor');
+    const ws = actor.workspaceId;
+    const wsType = actor.workspaceType ?? 'personal';
+    const { rows: [job] } = await db.query<JobView & { memberId?: string }>(
+      jobView + ` AND j.job_id=$2
+      AND (
+        (r.project_id = 'adapt-studio' AND ($3::text <> 'team' OR j.amr_workspace_member_id = $4))
+        OR EXISTS (
+          SELECT 1 FROM tv_projects p
+          WHERE p.workspace_id = r.workspace_id AND p.project_id = r.project_id
+            AND p.project_id <> 'adapt-studio'
+            AND ${tvProjectReadableSql('p.', '$3', '$4')}
+        )
+      )`,
+      [ws, c.req.param('id'), wsType, actor.memberId],
+    );
     if (!job) return c.notFound();
     c.header('Cache-Control', 'private, no-store');
     if (job.status === 'failed' && job.projectId === 'adapt-studio' && job.nodeId.startsWith('adapt_')) {
@@ -132,9 +183,23 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     return c.json(job);
   });
   return app.get('/:id', async c => {
+    const actor = c.get('actor');
+    const wsType = actor.workspaceType ?? 'personal';
     const { rows } = await db.query(
-      'SELECT job_id, run_id, status FROM tv_jobs WHERE workspace_id = $1 AND job_id = $2',
-      [c.get('actor').workspaceId, c.req.param('id')]);
+      `SELECT j.job_id, j.run_id, j.status
+       FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
+       WHERE j.workspace_id = $1 AND j.job_id = $2
+         AND (
+           (r.project_id = 'adapt-studio' AND ($3::text <> 'team' OR j.amr_workspace_member_id = $4))
+           OR EXISTS (
+             SELECT 1 FROM tv_projects p
+             WHERE p.workspace_id = r.workspace_id AND p.project_id = r.project_id
+               AND p.project_id <> 'adapt-studio'
+               AND ${tvProjectReadableSql('p.', '$3', '$4')}
+           )
+         )`,
+      [actor.workspaceId, c.req.param('id'), wsType, actor.memberId],
+    );
     return rows.length ? c.json(rows[0]) : c.notFound();
   });
 }

@@ -100,6 +100,7 @@ export interface PilotTvActor {
   readonly memberId: string;
   readonly role: string;
   readonly writable: boolean;
+  readonly workspaceType?: 'personal' | 'team';
 }
 
 export interface PilotTvPort {
@@ -459,6 +460,7 @@ export function tvActorFromAuth(auth: AuthContext): PilotTvActor {
     // (`owner` | `admin` | `member`), not OpenGame's capped internal role (`editor`).
     role: auth.amrWorkspaceRole?.trim() || auth.role,
     writable,
+    workspaceType: auth.workspaceType ?? 'personal',
   };
 }
 
@@ -1683,6 +1685,8 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
         'x-od-workspace-id': actor.workspaceId,
         'x-od-member-id': actor.memberId,
         'x-od-member-role': actor.role,
+        'x-od-workspace-type': actor.workspaceType ?? 'personal',
+        'x-od-writable': actor.writable ? '1' : '0',
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),

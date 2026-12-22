@@ -3,13 +3,22 @@ import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { Hono } from 'hono';
 import { Client, Pool } from 'pg';
+import { INTERNAL_SERVICE_TOKEN_HEADER } from '../../../../../../packages/opentv-contracts/index.ts';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { migrate } from '../../../db/migrate.ts';
-import { digest } from '../../auth/amr.ts';
+import { digest, type Amr } from '../../auth/amr.ts';
 import { sessionCookie, type CloudEnv } from '../../auth/session.ts';
 import { Denied, fenceCredential, issue, subject } from '../../pilot/access.ts';
+import { quotes } from '../../pilot/quotes.ts';
 import type { Storage } from '../../storage/index.ts';
+import { adapt } from '../adapt/index.ts';
+import { production as adaptProduction } from '../adapt/production.ts';
+import { addRun, initial as initialAdaptDoc } from '../adapt/store.ts';
+import { build as buildAdaptWorkflow } from '../adapt/workflow.ts';
 import { assets } from '../assets/index.ts';
+import { generation } from '../generation/index.ts';
+import { interactive, projectInteractive } from '../interactive/index.ts';
+import { defaultEstimateNodeCredits, internalSuperAgentRoutes } from '../internal.ts';
 import { projects } from './index.ts';
 
 const TV_DB_URL = process.env.OPENTV_TEST_DATABASE_URL;
@@ -476,6 +485,552 @@ test(
       } finally {
         pgClient.release();
       }
+    } finally {
+      await pool.end();
+    }
+  },
+);
+
+test(
+  'E2E OpenTV Live-PG P0 Visibility Matrix: internal SuperAgent bridge, interactive, adapt/production, pilot quotes, and generation routes',
+  { skip: !TV_DB_URL },
+  async () => {
+    const adminClient = new Client({ connectionString: TV_DB_URL! });
+    await adminClient.connect();
+    try {
+      await migrate(adminClient);
+    } finally {
+      await adminClient.end();
+    }
+
+    const pool = new Pool({ connectionString: TV_DB_URL! });
+    try {
+      const { storage } = createFakeTvStorage();
+      const internalToken = 'internal-e2e-token-' + 'x'.repeat(24);
+      const quoteSecret = 'quote-e2e-secret-' + 'y'.repeat(24);
+      const wsTeam = `tv-p0-${randomUUID().slice(0, 8)}`;
+
+      const alice: WorkspaceActor = {
+        appUserId: 'u-alice',
+        workspaceId: wsTeam,
+        workspaceType: 'team',
+        memberId: 'm-alice',
+        role: 'owner',
+        writable: true,
+      };
+      const bob: WorkspaceActor = {
+        appUserId: 'u-bob',
+        workspaceId: wsTeam,
+        workspaceType: 'team',
+        memberId: 'm-bob',
+        role: 'member',
+        writable: true,
+      };
+      const viewer: WorkspaceActor = {
+        appUserId: 'u-viewer',
+        workspaceId: wsTeam,
+        workspaceType: 'team',
+        memberId: 'm-viewer',
+        role: 'member',
+        writable: false,
+      };
+
+      const secretAlice = 'sess-alice-' + randomUUID();
+      const secretBob = 'sess-bob-' + randomUUID();
+      await pool.query(
+        `INSERT INTO tv_auth_sessions(session_sha256, auth_user_id, app_user_id, workspace_id, expires_at)
+         VALUES($1,'auth-alice','u-alice',$3,now()+interval '1 hour'),
+               ($2,'auth-bob','u-bob',$3,now()+interval '1 hour')`,
+        [digest(secretAlice), digest(secretBob), wsTeam],
+      );
+
+      let currentActor: WorkspaceActor = alice;
+      let currentSecret: string | undefined = secretAlice;
+
+      const amrStub = {
+        async membership(authUserId: string) {
+          return authUserId === 'auth-alice' ? { ...alice } : { ...bob };
+        },
+      } as unknown as Amr;
+      const mediaStub = {
+        async models() { return []; },
+        async catalog() { return []; },
+        async estimate() { return 20n; },
+      };
+
+      const app = new Hono<CloudEnv>();
+      app.use('/api/opentv/*', async (c, next) => {
+        c.set('actor', currentActor);
+        if (currentSecret) c.set('sessionSecret', currentSecret);
+        await next();
+      });
+      app.route('/api/opentv/projects', projects(pool));
+      app.route('/api/opentv/projects/:project/interactive', projectInteractive(pool, 'https://preview.tv.test'));
+      app.route('/api/opentv/interactive', interactive(pool, 'https://preview.tv.test'));
+      app.route('/api/opentv/assets', assets(pool, storage));
+      const filming = adaptProduction(pool, amrStub, { SESSION_SECRET: quoteSecret });
+      const adaptRouter = adapt(pool, async () => {}, filming);
+      app.route('/api/opentv/remake', adaptRouter);
+      app.route('/api/opentv/adapt', adaptRouter);
+      app.route('/api/opentv', quotes(pool, amrStub, mediaStub, quoteSecret));
+      app.route('/api/opentv/generation', generation(pool));
+      app.route(
+        '/api/internal/opentv',
+        internalSuperAgentRoutes(pool, internalToken, {
+          quoteSecret,
+          estimateNodeCredits: defaultEstimateNodeCredits,
+        }),
+      );
+
+      const pubReq = (
+        actor: WorkspaceActor,
+        method: string,
+        path: string,
+        body?: unknown,
+        secret?: string,
+      ) => {
+        currentActor = actor;
+        currentSecret = secret ?? (actor.memberId === alice.memberId ? secretAlice : secretBob);
+        const headers: Record<string, string> = {};
+        if (body !== undefined) headers['Content-Type'] = 'application/json';
+        if (currentSecret) headers.Cookie = `${sessionCookie}=${currentSecret}`;
+        return app.request(`/api/opentv${path}`, {
+          method,
+          headers,
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+      };
+
+      const intReq = (
+        actor: WorkspaceActor,
+        method: string,
+        path: string,
+        body?: unknown,
+      ) =>
+        app.request(`/api/internal/opentv${path}`, {
+          method,
+          headers: {
+            [INTERNAL_SERVICE_TOKEN_HEADER]: internalToken,
+            'x-od-workspace-id': actor.workspaceId,
+            'x-od-member-id': actor.memberId,
+            'x-od-member-role': actor.role,
+            'x-od-workspace-type': actor.workspaceType ?? 'personal',
+            'x-od-writable': actor.writable ? '1' : '0',
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+
+      // Seed two projects owned by Alice in the team workspace:
+      // 1) teamProj (visibility='team')
+      // 2) privProj (visibility='private')
+      const teamCreateRes = await pubReq(alice, 'POST', '/projects', { title: 'Alice Team TV' });
+      assert.equal(teamCreateRes.status, 201);
+      const { project: teamProj, canvas: teamCanvas } = (await teamCreateRes.json()) as {
+        project: { id: string };
+        canvas: { id: string; revision: string };
+      };
+      const privCreateRes = await pubReq(alice, 'POST', '/projects', { title: 'Alice Private TV' });
+      assert.equal(privCreateRes.status, 201);
+      const { project: privProj, canvas: privCanvas } = (await privCreateRes.json()) as {
+        project: { id: string };
+        canvas: { id: string; revision: string };
+      };
+      assert.equal(
+        (await pubReq(alice, 'PATCH', `/projects/${privProj.id}/visibility`, { visibility: 'private' })).status,
+        200,
+      );
+
+      // Put a priced video node on both canvases so quote/import-canvas routes can operate on them.
+      const pricedGraph = {
+        name: 'Canvas 1',
+        nodes: [
+          {
+            id: 'shot-1',
+            type: 'video',
+            position: { x: 100, y: 100 },
+            data: { nodeType: 'video', label: 'Shot 1', prompt: 'Neon rain', model: 'happywan-i2v', durationSec: 5 },
+          },
+        ],
+        edges: [],
+      };
+      const putTeam = await pubReq(alice, 'PUT', `/projects/${teamProj.id}/canvases/${teamCanvas.id}`, {
+        revision: teamCanvas.revision,
+        graph: pricedGraph,
+      });
+      assert.equal(putTeam.status, 200);
+      const teamRev = ((await putTeam.json()) as { revision: string }).revision;
+
+      const putPriv = await pubReq(alice, 'PUT', `/projects/${privProj.id}/canvases/${privCanvas.id}`, {
+        revision: privCanvas.revision,
+        graph: pricedGraph,
+      });
+      assert.equal(putPriv.status, 200);
+      const privRev = ((await putPriv.json()) as { revision: string }).revision;
+
+      // Seed a queued job on both projects so /jobs and /generation/jobs filtering is verified.
+      const teamRunId = randomUUID();
+      const teamJobId = randomUUID();
+      const privRunId = randomUUID();
+      const privJobId = randomUUID();
+      await pool.query(
+        `INSERT INTO tv_dag_runs(workspace_id, project_id, canvas_id, run_id, revision)
+         VALUES ($1,$2,$3,$4,$5), ($1,$6,$7,$8,$9)`,
+        [wsTeam, teamProj.id, teamCanvas.id, teamRunId, teamRev, privProj.id, privCanvas.id, privRunId, privRev],
+      );
+      await pool.query(
+        `INSERT INTO tv_jobs(workspace_id, job_id, run_id, node_id, amr_workspace_member_id, amr_workspace_role)
+         VALUES ($1,$2,$3,'shot-1',$4,'owner'), ($1,$5,$6,'shot-1',$4,'owner')`,
+        [wsTeam, teamJobId, teamRunId, alice.memberId, privJobId, privRunId],
+      );
+
+      // --- A. Internal SuperAgent Contract #2 bridge ---
+      // 1) Project listing hides private project from Bob, includes team project; Alice sees both.
+      const bobList = (await (await intReq(bob, 'GET', `/projects?workspaceId=${wsTeam}`)).json()) as {
+        projects: Array<{ projectId: string }>;
+      };
+      assert.equal(bobList.projects.some(p => p.projectId === teamProj.id), true);
+      assert.equal(bobList.projects.some(p => p.projectId === privProj.id), false);
+
+      const aliceList = (await (await intReq(alice, 'GET', `/projects?workspaceId=${wsTeam}`)).json()) as {
+        projects: Array<{ projectId: string }>;
+      };
+      assert.equal(aliceList.projects.some(p => p.projectId === privProj.id), true);
+
+      // 2) Canvas read: private -> 404 for Bob, 200 for Alice; team -> 200 for Bob.
+      assert.equal((await intReq(bob, 'GET', `/projects/${privProj.id}/canvas?workspaceId=${wsTeam}`)).status, 404);
+      assert.equal((await intReq(bob, 'GET', `/projects/${teamProj.id}/canvas?workspaceId=${wsTeam}`)).status, 200);
+      assert.equal((await intReq(alice, 'GET', `/projects/${privProj.id}/canvas?workspaceId=${wsTeam}`)).status, 200);
+
+      // 3) PATCH project: private -> 404, team non-owner -> 403, owner -> 200.
+      assert.equal(
+        (await intReq(bob, 'PATCH', `/projects/${privProj.id}`, { workspaceId: wsTeam, title: 'Hijack Priv' })).status,
+        404,
+      );
+      assert.equal(
+        (await intReq(bob, 'PATCH', `/projects/${teamProj.id}`, { workspaceId: wsTeam, title: 'Hijack Team' })).status,
+        403,
+      );
+      assert.equal(
+        (await intReq(alice, 'PATCH', `/projects/${privProj.id}`, { workspaceId: wsTeam, title: 'Alice Private Renamed' })).status,
+        200,
+      );
+
+      // 4) Author canvas: private -> 404, team non-owner -> 403, viewer -> 403.
+      assert.equal(
+        (await intReq(bob, 'POST', `/projects/${privProj.id}/canvas/author`, {
+          requestId: 'req-bob-priv',
+          workspaceId: wsTeam,
+          memberId: bob.memberId,
+          projectId: privProj.id,
+          canvasId: privCanvas.id,
+          expectedRevision: privRev,
+          operations: [{ op: 'add_node', node: { id: 'n-x', type: 'text', data: { label: 'X', prompt: 'x' } } }],
+        })).status,
+        404,
+      );
+      assert.equal(
+        (await intReq(bob, 'POST', `/projects/${teamProj.id}/canvas/author`, {
+          requestId: 'req-bob-team',
+          workspaceId: wsTeam,
+          memberId: bob.memberId,
+          projectId: teamProj.id,
+          canvasId: teamCanvas.id,
+          expectedRevision: teamRev,
+          operations: [{ op: 'add_node', node: { id: 'n-x', type: 'text', data: { label: 'X', prompt: 'x' } } }],
+        })).status,
+        403,
+      );
+      assert.equal(
+        (await intReq(viewer, 'POST', '/canvases', {
+          requestId: 'req-viewer-create',
+          workspaceId: wsTeam,
+          memberId: viewer.memberId,
+          name: 'Blocked Viewer Project',
+        })).status,
+        403,
+      );
+
+      // 5) Internal quotes/preview & produce: private -> 404, team non-owner -> 403, owner -> 200 on preview.
+      assert.equal(
+        (await intReq(bob, 'POST', `/projects/${privProj.id}/quotes/preview`, {
+          workspaceId: wsTeam,
+          memberId: bob.memberId,
+          projectId: privProj.id,
+          canvasId: privCanvas.id,
+          expectedRevision: privRev,
+          batchId: 'b-bob-priv',
+        })).status,
+        404,
+      );
+      assert.equal(
+        (await intReq(bob, 'POST', `/projects/${teamProj.id}/quotes/preview`, {
+          workspaceId: wsTeam,
+          memberId: bob.memberId,
+          projectId: teamProj.id,
+          canvasId: teamCanvas.id,
+          expectedRevision: teamRev,
+          batchId: 'b-bob-team',
+        })).status,
+        403,
+      );
+      assert.equal(
+        (await intReq(alice, 'POST', `/projects/${privProj.id}/quotes/preview`, {
+          workspaceId: wsTeam,
+          memberId: alice.memberId,
+          projectId: privProj.id,
+          canvasId: privCanvas.id,
+          expectedRevision: privRev,
+          batchId: 'b-alice-priv',
+        })).status,
+        200,
+      );
+      assert.equal(
+        (await intReq(bob, 'POST', `/projects/${privProj.id}/produce`, {
+          requestId: 'req-prod-priv',
+          workspaceId: wsTeam,
+          memberId: bob.memberId,
+          projectId: privProj.id,
+          canvasId: privCanvas.id,
+          expectedRevision: privRev,
+          batchId: 'b-prod-priv',
+          quoteId: 'a'.repeat(64),
+        })).status,
+        404,
+      );
+      assert.equal(
+        (await intReq(bob, 'POST', `/projects/${teamProj.id}/produce`, {
+          requestId: 'req-prod-team',
+          workspaceId: wsTeam,
+          memberId: bob.memberId,
+          projectId: teamProj.id,
+          canvasId: teamCanvas.id,
+          expectedRevision: teamRev,
+          batchId: 'b-prod-team',
+          quoteId: 'a'.repeat(64),
+        })).status,
+        403,
+      );
+
+      // 6) Internal jobs: Bob sees team job (200), cannot see private job (404/omitted), cannot cancel team job (403).
+      const bobJobs = (await (await intReq(bob, 'GET', `/jobs?workspaceId=${wsTeam}`)).json()) as {
+        jobs: Array<{ jobId: string }>;
+      };
+      assert.equal(bobJobs.jobs.some(j => j.jobId === teamJobId), true);
+      assert.equal(bobJobs.jobs.some(j => j.jobId === privJobId), false);
+      assert.equal((await intReq(bob, 'GET', `/jobs/${privJobId}?workspaceId=${wsTeam}`)).status, 404);
+      assert.equal((await intReq(bob, 'POST', `/jobs/${privJobId}/cancel`, { workspaceId: wsTeam })).status, 404);
+      assert.equal((await intReq(bob, 'POST', `/jobs/${teamJobId}/cancel`, { workspaceId: wsTeam })).status, 403);
+
+      // --- B. Public & Internal Interactive Story routes ---
+      const alicePrivStoryRes = await pubReq(alice, 'POST', `/projects/${privProj.id}/interactive`, {
+        mode: 'blank',
+        title: 'Alice Secret Story',
+      });
+      assert.equal(alicePrivStoryRes.status, 201);
+      const privStory = ((await alicePrivStoryRes.json()) as { story: { id: string; revision: string } }).story;
+
+      const aliceTeamStoryRes = await pubReq(alice, 'POST', `/projects/${teamProj.id}/interactive`, {
+        mode: 'blank',
+        title: 'Alice Team Story',
+      });
+      assert.equal(aliceTeamStoryRes.status, 201);
+      const teamStory = ((await aliceTeamStoryRes.json()) as { story: { id: string; revision: string } }).story;
+
+      // Public interactive reads/writes for Bob
+      const bobStoriesList = (await (await pubReq(bob, 'GET', '/interactive/stories')).json()) as {
+        stories: Array<{ id: string }>;
+      };
+      assert.equal(bobStoriesList.stories.some(s => s.id === teamStory.id), true);
+      assert.equal(bobStoriesList.stories.some(s => s.id === privStory.id), false);
+      assert.equal((await pubReq(bob, 'GET', `/projects/${privProj.id}/interactive`)).status, 404);
+      assert.equal((await pubReq(bob, 'GET', `/projects/${privProj.id}/interactive/${privStory.id}`)).status, 404);
+      assert.equal((await pubReq(bob, 'GET', `/interactive/stories/${privStory.id}`)).status, 404);
+      assert.equal((await pubReq(bob, 'POST', `/projects/${privProj.id}/interactive`, { mode: 'blank', title: 'X' })).status, 404);
+      assert.equal((await pubReq(bob, 'POST', `/projects/${privProj.id}/interactive/import-canvas`, {})).status, 404);
+
+      assert.equal((await pubReq(bob, 'GET', `/projects/${teamProj.id}/interactive/${teamStory.id}`)).status, 200);
+      assert.equal((await pubReq(bob, 'POST', `/projects/${teamProj.id}/interactive`, { mode: 'blank', title: 'X' })).status, 403);
+      assert.equal((await pubReq(bob, 'POST', `/projects/${teamProj.id}/interactive/import-canvas`, {})).status, 403);
+      assert.equal((await pubReq(bob, 'DELETE', `/projects/${teamProj.id}/interactive/${teamStory.id}`)).status, 403);
+
+      // Internal interactive bridge for Bob
+      assert.equal((await intReq(bob, 'GET', `/projects/${privProj.id}/interactive?workspaceId=${wsTeam}&list=1`)).status, 404);
+      assert.equal(
+        (await intReq(bob, 'POST', `/projects/${privProj.id}/interactive`, {
+          workspaceId: wsTeam,
+          memberId: bob.memberId,
+          subAction: 'create',
+          params: { mode: 'blank', title: 'Hijack' },
+        })).status,
+        404,
+      );
+      assert.equal((await intReq(bob, 'GET', `/projects/${teamProj.id}/interactive?workspaceId=${wsTeam}&list=1`)).status, 200);
+      assert.equal(
+        (await intReq(bob, 'POST', `/projects/${teamProj.id}/interactive`, {
+          workspaceId: wsTeam,
+          memberId: bob.memberId,
+          subAction: 'create',
+          params: { mode: 'blank', title: 'Hijack' },
+        })).status,
+        403,
+      );
+
+      // --- C. Public Pilot Quotes & Generation routes ---
+      assert.equal(
+        (await pubReq(bob, 'POST', `/projects/${privProj.id}/quote-confirmations`, {
+          canvasId: privCanvas.id,
+          expectedRevision: privRev,
+          batchId: 'pub-bob-priv',
+        })).status,
+        404,
+      );
+      assert.equal(
+        (await pubReq(bob, 'POST', `/projects/${teamProj.id}/quote-confirmations`, {
+          canvasId: teamCanvas.id,
+          expectedRevision: teamRev,
+          batchId: 'pub-bob-team',
+        })).status,
+        403,
+      );
+      assert.equal(
+        (await pubReq(alice, 'POST', `/projects/${privProj.id}/quote-confirmations`, {
+          canvasId: privCanvas.id,
+          expectedRevision: privRev,
+          batchId: 'pub-alice-priv',
+        })).status,
+        200,
+      );
+
+      assert.equal(
+        (await pubReq(bob, 'POST', `/generation/projects/${privProj.id}/canvases/${privCanvas.id}/run`, {
+          quoteId: 'q-fake',
+        })).status,
+        404,
+      );
+      assert.equal(
+        (await pubReq(bob, 'POST', `/generation/projects/${teamProj.id}/canvases/${teamCanvas.id}/run`, {
+          quoteId: 'q-fake',
+        })).status,
+        403,
+      );
+      const bobGenJobs = (await (await pubReq(bob, 'GET', '/generation/jobs')).json()) as Array<{ id: string }>;
+      assert.equal(bobGenJobs.some(j => j.id === teamJobId), true);
+      assert.equal(bobGenJobs.some(j => j.id === privJobId), false);
+      assert.equal((await pubReq(bob, 'GET', `/generation/jobs/${privJobId}`)).status, 404);
+      assert.equal((await pubReq(bob, 'POST', `/generation/jobs/${privJobId}/cancel`, {})).status, 404);
+      assert.equal((await pubReq(bob, 'POST', `/generation/jobs/${teamJobId}/cancel`, {})).status, 403);
+
+      // --- D. Public & Internal AdaptStudio routes (unbuilt private draft, built team project, flipped to private) ---
+      const unbuiltSourceId = randomUUID();
+      const builtSourceId = randomUUID();
+      let builtRunId = '';
+      let builtProjectId = '';
+      const txClient = await pool.connect();
+      try {
+        await txClient.query('BEGIN');
+        const unbuiltDoc = initialAdaptDoc(
+          unbuiltSourceId,
+          { kind: 'story_text', key: 'k-unbuilt', sha: undefined, videoUrl: undefined, title: 'Alice Secret Draft', aspectRatio: '9:16', storyText: 'secret' },
+          { ownerMemberId: alice.memberId, visibility: 'private' },
+        );
+        await txClient.query(
+          `INSERT INTO tv_adapt_sources(workspace_id, source_id, source_kind, source_key, source_text)
+           VALUES ($1,$2,'story_text','k-unbuilt',$3)`,
+          [wsTeam, unbuiltSourceId, JSON.stringify(unbuiltDoc)],
+        );
+        await addRun(txClient, wsTeam, unbuiltDoc, {
+          analysisId: unbuiltSourceId,
+          adaptedTitle: 'Alice Secret Draft',
+          shots: [{ index: 1, title: 'S1', durationSec: 5, visualPrompt: 'Rain' }],
+        });
+
+        const builtDoc = initialAdaptDoc(
+          builtSourceId,
+          { kind: 'story_text', key: 'k-built', sha: undefined, videoUrl: undefined, title: 'Alice Built Drama', aspectRatio: '9:16', storyText: 'drama' },
+          { ownerMemberId: alice.memberId, visibility: 'private' },
+        );
+        await txClient.query(
+          `INSERT INTO tv_adapt_sources(workspace_id, source_id, source_kind, source_key, source_text)
+           VALUES ($1,$2,'story_text','k-built',$3)`,
+          [wsTeam, builtSourceId, JSON.stringify(builtDoc)],
+        );
+        builtRunId = await addRun(txClient, wsTeam, builtDoc, {
+          analysisId: builtSourceId,
+          adaptedTitle: 'Alice Built Drama',
+          shots: [{ index: 1, title: 'S1', durationSec: 5, visualPrompt: 'City' }],
+        });
+        const wf = await buildAdaptWorkflow(txClient, alice, builtDoc, builtRunId, builtDoc.runs[builtRunId].draft!, 'happywan-i2v');
+        builtProjectId = wf.projectId;
+        await txClient.query('COMMIT');
+      } finally {
+        txClient.release();
+      }
+
+      // 1) Unbuilt draft is hidden from Bob (404 + omitted from /sessions & internal adapt); built team-visible project IS readable by Bob (200) and blocked on writes (403)!
+      const bobAdaptList = (await (await pubReq(bob, 'GET', '/adapt/sessions')).json()) as {
+        sessions: Array<{ analysisId: string }>;
+      };
+      assert.equal(bobAdaptList.sessions.some(s => s.analysisId === unbuiltSourceId), false);
+      assert.equal(bobAdaptList.sessions.some(s => s.analysisId === builtSourceId), true);
+      assert.equal((await pubReq(bob, 'GET', `/adapt/${unbuiltSourceId}`)).status, 404);
+      assert.equal(
+        (await pubReq(bob, 'POST', '/adapt/build-workflow', { analysisId: unbuiltSourceId })).status,
+        404,
+      );
+      assert.equal((await pubReq(bob, 'GET', `/adapt/${builtSourceId}`)).status, 200);
+      assert.equal(
+        (await pubReq(bob, 'PATCH', `/adapt/${builtSourceId}/draft`, { analysisId: builtSourceId, runId: builtRunId })).status,
+        403,
+      );
+      const bobProdGet = await pubReq(bob, 'GET', `/adapt/${builtSourceId}/${builtRunId}/production`);
+      assert.equal(bobProdGet.status, 200);
+      assert.equal(((await bobProdGet.json()) as { reviewEnabled: boolean }).reviewEnabled, false);
+      assert.equal(
+        (await pubReq(bob, 'POST', `/adapt/${builtSourceId}/${builtRunId}/production/stitch`, {})).status,
+        403,
+      );
+
+      // Internal adapt bridge for Bob
+      const bobIntAdaptList = (await (await intReq(bob, 'POST', '/adapt', {
+        workspaceId: wsTeam,
+        memberId: bob.memberId,
+        subAction: 'list',
+      })).json()) as { sessions: Array<{ analysisId: string }> };
+      assert.equal(bobIntAdaptList.sessions.some(s => s.analysisId === unbuiltSourceId), false);
+      assert.equal(bobIntAdaptList.sessions.some(s => s.analysisId === builtSourceId), true);
+      assert.equal(
+        (await intReq(bob, 'POST', '/adapt', {
+          workspaceId: wsTeam,
+          memberId: bob.memberId,
+          subAction: 'get',
+          params: { analysisId: unbuiltSourceId },
+        })).status,
+        404,
+      );
+      assert.equal(
+        (await intReq(bob, 'POST', '/adapt', {
+          workspaceId: wsTeam,
+          memberId: bob.memberId,
+          subAction: 'build_workflow',
+          params: { analysisId: builtSourceId, runId: builtRunId },
+        })).status,
+        403,
+      );
+
+      // 2) Flip builtProjectId to private -> Bob immediately loses /adapt/sessions, GET /adapt/:id, and /production (404)!
+      assert.equal(
+        (await pubReq(alice, 'PATCH', `/projects/${builtProjectId}/visibility`, { visibility: 'private' })).status,
+        200,
+      );
+      const bobAdaptAfter = (await (await pubReq(bob, 'GET', '/adapt/sessions')).json()) as {
+        sessions: Array<{ analysisId: string }>;
+      };
+      assert.equal(bobAdaptAfter.sessions.some(s => s.analysisId === builtSourceId), false);
+      assert.equal((await pubReq(bob, 'GET', `/adapt/${builtSourceId}`)).status, 404);
+      assert.equal((await pubReq(bob, 'GET', `/adapt/${builtSourceId}/${builtRunId}/production`)).status, 404);
+      // Owner Alice still reads her private built adapt session cleanly!
+      assert.equal((await pubReq(alice, 'GET', `/adapt/${builtSourceId}`)).status, 200);
     } finally {
       await pool.end();
     }

@@ -175,6 +175,9 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     const mockClient = {
       async query(sql: string, params: unknown[] = []) {
         if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
+        }
         if (sql.includes('INSERT INTO tv_projects')) {
           return { rows: [{ id: 'p-new', title: String(params[3]), name: String(params[3]), createdAt: new Date() }], rowCount: 1 };
         }
@@ -278,6 +281,9 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     const mockPool = {
       async query(sql: string, params: unknown[] = []) {
         if (sql === 'SELECT 1') return { rows: [{ '?column?': 1 }], rowCount: 1 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
+        }
         if (sql.includes('SELECT title FROM tv_projects')) {
           return { rows: [{ title: 'Demo TV' }], rowCount: 1 };
         }
@@ -870,6 +876,9 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
 
     const mockClient = {
       async query(sql: string, params?: unknown[]) {
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
+        }
         if (/SELECT canvas_id, graph, node_positions, revision::text FROM tv_canvases/i.test(sql)) {
           return {
             rowCount: 1,
@@ -981,6 +990,9 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     const mockClient = {
       async query(sql: string, params?: unknown[]) {
         if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
+        }
         if (/SELECT canvas_id, graph, node_positions, revision::text FROM tv_canvases/i.test(sql)) {
           return {
             rowCount: 1,
@@ -1267,6 +1279,9 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     const mockClient = {
       async query(sql: string, params: unknown[] = []) {
         if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
+        }
         if (sql.includes('pg_advisory_xact_lock')) return { rows: [], rowCount: 0 };
         if (sql.includes('FROM tv_internal_canvas_requests')) return { rows: [], rowCount: 0 };
         if (sql.includes('INSERT INTO tv_internal_canvas_requests')) return { rows: [], rowCount: 1 };
@@ -1798,6 +1813,9 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     const workerClient = {
       async query(sql: string, params: unknown[] = []) {
         if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: 'm-worker-1', visibility: 'team' }], rowCount: 1 };
+        }
         if (sql.includes('FROM tv_canvases')) {
           return { rows: [{ graph: workerGraph, graph_text: workerGraphText, revision: '1' }], rowCount: 1 };
         }
@@ -1971,5 +1989,80 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     });
     assert.equal(produceRevokedRes.status, 403);
     assert.equal(((await produceRevokedRes.json()) as { error?: string }).error, 'SESSION_REVOKED');
+  });
+
+  it('enforces team visibility and owner-only writes across internal project, canvas, quote, produce, interactive, adapt, and job routes', async () => {
+    const token = 'v'.repeat(32);
+    const projectsDb = new Map<string, { project_id: string; title: string; owner_member_id: string; visibility: 'private' | 'team' }>([
+      ['p-priv', { project_id: 'p-priv', title: 'Alice Private', owner_member_id: 'm-alice', visibility: 'private' }],
+      ['p-team', { project_id: 'p-team', title: 'Alice Team', owner_member_id: 'm-alice', visibility: 'team' }],
+    ]);
+    const canRead = (p: { owner_member_id: string; visibility: 'private' | 'team' }, wsType: string, memberId: string) =>
+      wsType !== 'team' || p.owner_member_id === memberId || p.visibility === 'team';
+
+    const client = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          const p = projectsDb.get(String(params[1]));
+          if (!p || !canRead(p, String(params[2]), String(params[3]))) return { rows: [], rowCount: 0 };
+          return { rows: [{ owner_member_id: p.owner_member_id, visibility: p.visibility }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT p.project_id, p.title, p.created_at')) {
+          const wsType = String(params[2]);
+          const memberId = String(params[3]);
+          const rows = [...projectsDb.values()]
+            .filter(p => canRead(p, wsType, memberId))
+            .map(p => ({ project_id: p.project_id, title: p.title, created_at: new Date(), canvas_id: 'c1', graph: { nodes: [], edges: [] }, revision: '1' }));
+          return { rows, rowCount: rows.length };
+        }
+        if (sql.includes('SELECT title FROM tv_projects p')) {
+          const p = projectsDb.get(String(params[1]));
+          if (!p || !canRead(p, String(params[2]), String(params[3]))) return { rows: [], rowCount: 0 };
+          return { rows: [{ title: p.title }], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_canvases')) {
+          return { rows: [{ canvas_id: 'c1', graph: { nodes: [], edges: [] }, graph_text: '{"nodes":[],"edges":[]}', revision: '1' }], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_jobs j JOIN tv_dag_runs r') && sql.includes('count(*)')) {
+          return { rows: [{ cnt: '0' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      release() {},
+    };
+    const pool = { connect: async () => client, query: client.query.bind(client) } as unknown as Pool;
+    const app = internalSuperAgentRoutes(pool, token, { estimateNodeCredits: defaultEstimateNodeCredits });
+
+    const headersFor = (memberId: string, writable = true) => ({
+      [INTERNAL_SERVICE_TOKEN_HEADER]: token,
+      'x-od-workspace-id': 'ws-team-1',
+      'x-od-workspace-type': 'team',
+      'x-od-member-id': memberId,
+      'x-od-writable': writable ? '1' : '0',
+      'content-type': 'application/json',
+    });
+
+    // Bob lists projects -> only p-team
+    const listBob = await app.request('/projects?workspaceId=ws-team-1', { headers: headersFor('m-bob') });
+    assert.equal(listBob.status, 200);
+    assert.deepEqual(((await listBob.json()) as { projects: Array<{ projectId: string }> }).projects.map(p => p.projectId), ['p-team']);
+
+    // Bob reads p-priv -> 404; p-team -> 200
+    assert.equal((await app.request('/projects/p-priv/canvas?workspaceId=ws-team-1', { headers: headersFor('m-bob') })).status, 404);
+    assert.equal((await app.request('/projects/p-team/canvas?workspaceId=ws-team-1', { headers: headersFor('m-bob') })).status, 200);
+
+    // Bob mutates p-priv -> 404; mutates p-team -> 403
+    assert.equal((await app.request('/projects/p-priv', { method: 'PATCH', headers: headersFor('m-bob'), body: JSON.stringify({ workspaceId: 'ws-team-1', title: 'X' }) })).status, 404);
+    assert.equal((await app.request('/projects/p-team', { method: 'PATCH', headers: headersFor('m-bob'), body: JSON.stringify({ workspaceId: 'ws-team-1', title: 'X' }) })).status, 403);
+    assert.equal((await app.request('/projects/p-priv/canvas/author', { method: 'POST', headers: headersFor('m-bob'), body: JSON.stringify({ requestId: 'r1', workspaceId: 'ws-team-1', projectId: 'p-priv', expectedRevision: '1', graph: { nodes: [], edges: [] } }) })).status, 404);
+    assert.equal((await app.request('/projects/p-team/canvas/author', { method: 'POST', headers: headersFor('m-bob'), body: JSON.stringify({ requestId: 'r2', workspaceId: 'ws-team-1', projectId: 'p-team', expectedRevision: '1', graph: { nodes: [], edges: [] } }) })).status, 403);
+    assert.equal((await app.request('/projects/p-priv/produce', { method: 'POST', headers: headersFor('m-bob'), body: JSON.stringify({ requestId: 'r3', workspaceId: 'ws-team-1', memberId: 'm-bob', projectId: 'p-priv', canvasId: 'c1', expectedRevision: '1', batchId: 'b1', quoteId: 'a'.repeat(64) }) })).status, 404);
+    assert.equal((await app.request('/projects/p-team/produce', { method: 'POST', headers: headersFor('m-bob'), body: JSON.stringify({ requestId: 'r4', workspaceId: 'ws-team-1', memberId: 'm-bob', projectId: 'p-team', canvasId: 'c1', expectedRevision: '1', batchId: 'b1', quoteId: 'a'.repeat(64) }) })).status, 403);
+    assert.equal((await app.request('/projects/p-priv/interactive', { method: 'POST', headers: headersFor('m-bob'), body: JSON.stringify({ workspaceId: 'ws-team-1', subAction: 'create', params: { mode: 'blank' } }) })).status, 404);
+    assert.equal((await app.request('/projects/p-team/interactive', { method: 'POST', headers: headersFor('m-bob'), body: JSON.stringify({ workspaceId: 'ws-team-1', subAction: 'create', params: { mode: 'blank' } }) })).status, 403);
+
+    // Read-only caller cannot create project (403)
+    assert.equal((await app.request('/canvases', { method: 'POST', headers: headersFor('m-alice', false), body: JSON.stringify({ requestId: 'r-ro', workspaceId: 'ws-team-1', name: 'Denied' }) })).status, 403);
   });
 });

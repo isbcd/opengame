@@ -83,6 +83,11 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
           }
           return { rows: [], rowCount: 1 };
         }
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return String(params[1]) === 'p1'
+            ? { rows: [{ owner_member_id: 'mem-1', visibility: 'team' }], rowCount: 1 }
+            : { rows: [], rowCount: 0 };
+        }
         if ((sql.includes('SELECT 1 FROM tv_projects') || sql.includes('SELECT owner_member_id FROM tv_projects')) && sql.includes('FOR UPDATE')) {
           return String(params[1]) === 'p1'
             ? { rows: [{ '?column?': 1, owner_member_id: 'mem-1' }], rowCount: 1 }
@@ -136,12 +141,12 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
             rowCount: matching.length,
           };
         }
-        if (sql.includes('SELECT project_id, story_id, draft FROM tv_interactive_stories')) {
+        if (sql.includes('FROM tv_interactive_stories') && sql.includes('story_id=$2')) {
           const storyId = String(params[1]);
           const projectId = params[2] as string | undefined;
           const row = stories.get(storyId);
           if (!row || (projectId && row.project_id !== projectId)) return { rows: [], rowCount: 0 };
-          return { rows: [row], rowCount: 1 };
+          return { rows: [{ ...row, owner_member_id: 'mem-1' }], rowCount: 1 };
         }
         if (sql.includes('INSERT INTO tv_interactive_stories')) {
           const projectId = String(params[1]);
@@ -429,13 +434,16 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     const client = {
       async query(sql: string, params: unknown[] = []) {
         if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: TEST_ACTOR.memberId, visibility: 'team' }], rowCount: 1 };
+        }
         if (sql.includes('SELECT graph::text, revision::text FROM tv_canvases')) {
           return { rows: [{ graph: graphText, revision: '1' }], rowCount: 1 };
         }
         if (sql.includes('SELECT auth_user_id FROM tv_auth_sessions')) {
           return { rows: [{ auth_user_id: 'auth-u-1' }], rowCount: 1 };
         }
-        if (sql.includes('SELECT 1 FROM tv_canvases c JOIN tv_auth_sessions s')) {
+        if (sql.includes('SELECT 1 FROM tv_canvases c') && sql.includes('JOIN tv_auth_sessions s')) {
           return { rows: [{ '?column?': 1 }], rowCount: 1 };
         }
         if (sql.includes('INSERT INTO tv_quote_confirmations')) {
@@ -599,7 +607,7 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     const mockClient = {
       async query(sql: string, params: unknown[] = []) {
         if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
-        if (sql.includes('FROM tv_canvases c JOIN tv_auth_sessions')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
+        if (sql.includes('FROM tv_canvases c') && sql.includes('JOIN tv_auth_sessions')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
         if (sql.includes('INSERT INTO tv_quote_confirmations')) return { rows: [], rowCount: 1 };
         if (sql.includes('SELECT 1 FROM tv_quote_confirmations')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
         if (sql.includes('INSERT INTO tv_dag_runs')) return { rows: [], rowCount: 1 };
@@ -638,6 +646,9 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
         return mockClient;
       },
       async query(sql: string) {
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: TEST_ACTOR.memberId, visibility: 'team' }], rowCount: 1 };
+        }
         if (sql.includes('SELECT graph::text, revision::text FROM tv_canvases')) {
           return { rows: [{ graph: graphText, revision: '1' }], rowCount: 1 };
         }
@@ -715,7 +726,15 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     } as unknown as Transport;
 
     const genApp = withActor(new Hono<CloudEnv>());
-    genApp.route('/generation', generation({} as unknown as Pool, fakeBus, { sseMaxLifetimeMs: 25, sseHeartbeatMs: 1000 }));
+    const sseDb = {
+      async query(sql: string) {
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: TEST_ACTOR.memberId, visibility: 'team' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+    } as unknown as Pool;
+    genApp.route('/generation', generation(sseDb, fakeBus, { sseMaxLifetimeMs: 25, sseHeartbeatMs: 1000 }));
 
     const sseRes = await genApp.request('/generation/events?projectId=p1');
     assert.equal(sseRes.status, 200);

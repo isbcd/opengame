@@ -66,7 +66,7 @@ import {
   save as saveInteractiveStory,
 } from './interactive/stories.ts';
 import { canvasFields } from './projects/canvases.ts';
-import { transaction } from './projects/common.ts';
+import { checkTvProjectAccess, transaction, tvProjectReadableSql } from './projects/common.ts';
 import {
   assignDefaultDagPositions,
   ensureNodeLabel,
@@ -96,12 +96,60 @@ function invalidInputBody(error: z.ZodError) {
 const idStr = z.string().trim().min(1).max(128);
 const quoteNodeIdStr = strictId;
 const workspaceIdStr = z.string().trim().regex(/^[\w-]+$/);
+const workspaceTypeSchema = z.enum(['personal', 'team']);
 const revisionStr = z.string().regex(/^[0-9]{1,19}$/);
 const projectAspectRatioSchema = z.enum(TV_PROJECT_ASPECT_RATIOS);
+
+type InternalScope = {
+  workspaceId: string;
+  memberId: string;
+  workspaceType: 'personal' | 'team';
+  writable: boolean;
+};
+
+function parseWorkspaceType(raw: unknown): 'personal' | 'team' | null {
+  if (raw === undefined || raw === null || raw === '') return 'personal';
+  if (raw === 'personal' || raw === 'team') return raw;
+  return null;
+}
+
+function resolveInternalScope(
+  c: Context,
+  overrides: { workspaceId?: string; memberId?: string; workspaceType?: unknown } = {},
+): { ok: true; scope: InternalScope } | { ok: false; status: 400; error: string } {
+  const workspaceId = overrides.workspaceId || c.req.query('workspaceId') || c.req.header('x-od-workspace-id') || '';
+  if (!workspaceIdStr.safeParse(workspaceId).success) {
+    return { ok: false, status: 400, error: 'invalid_workspace' };
+  }
+  const rawWsType = overrides.workspaceType ?? c.req.query('workspaceType') ?? c.req.header('x-od-workspace-type');
+  const workspaceType = parseWorkspaceType(rawWsType);
+  if (!workspaceType) {
+    return { ok: false, status: 400, error: 'invalid_workspace_type' };
+  }
+  const memberId = (overrides.memberId || c.req.query('memberId') || c.req.header('x-od-member-id') || '').trim();
+  const rawWritable = c.req.header('x-od-writable');
+  const writable = rawWritable === undefined ? true : !['0', 'false'].includes(rawWritable.trim().toLowerCase());
+  return { ok: true, scope: { workspaceId, memberId, workspaceType, writable } };
+}
+
+async function checkInternalProjectAccess(
+  db: Pick<Pool, 'query'> | Pick<PoolClient, 'query'>,
+  scope: InternalScope,
+  projectId: string,
+  mode: 'read' | 'write',
+): Promise<{ ok: true } | { ok: false; status: 403 | 404; body: { error: string } }> {
+  const access = await checkTvProjectAccess(db, scope, projectId);
+  if (access === 'hidden') return { ok: false, status: 404, body: { error: 'PROJECT_NOT_FOUND' } };
+  if (mode === 'write' && (!scope.writable || access !== 'writable')) {
+    return { ok: false, status: 403, body: { error: 'FORBIDDEN' } };
+  }
+  return { ok: true };
+}
 
 const createCanvasSchema = z.strictObject({
   requestId: idStr,
   workspaceId: workspaceIdStr,
+  workspaceType: workspaceTypeSchema.optional(),
   memberId: idStr.optional(),
   name: z.string().trim().min(1).max(120),
   initialPrompt: z.string().max(16_000).optional(),
@@ -114,6 +162,8 @@ const createCanvasSchema = z.strictObject({
 
 const updateProjectSchema = z.strictObject({
   workspaceId: workspaceIdStr,
+  workspaceType: workspaceTypeSchema.optional(),
+  memberId: idStr.optional(),
   title: z.string().trim().min(1).max(120).optional(),
   aspectRatio: projectAspectRatioSchema.optional(),
   canvasId: idStr.optional(),
@@ -160,6 +210,7 @@ const authorOpSchema = z.strictObject({
 const authorRequestSchema = z.strictObject({
   requestId: idStr,
   workspaceId: workspaceIdStr,
+  workspaceType: workspaceTypeSchema.optional(),
   memberId: idStr.optional(),
   projectId: idStr,
   canvasId: idStr.optional(),
@@ -170,6 +221,7 @@ const authorRequestSchema = z.strictObject({
 
 const quotePreviewSchema = z.strictObject({
   workspaceId: workspaceIdStr,
+  workspaceType: workspaceTypeSchema.optional(),
   memberId: idStr,
   projectId: idStr,
   canvasId: idStr,
@@ -183,6 +235,7 @@ const quotePreviewSchema = z.strictObject({
 const produceRequestSchema = z.strictObject({
   requestId: idStr,
   workspaceId: workspaceIdStr,
+  workspaceType: workspaceTypeSchema.optional(),
   memberId: idStr,
   role: z.string().max(64).optional(),
   projectId: idStr,
@@ -509,8 +562,9 @@ export function internalSuperAgentRoutes(
 
   // 1. List TV projects + primary canvas metadata
   app.get('/projects', async c => {
-    const workspaceId = c.req.query('workspaceId') || c.req.header('x-od-workspace-id') || '';
-    if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
+    const resolved = resolveInternalScope(c);
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
     const rawLimit = Number(c.req.query('limit') ?? '50');
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.floor(rawLimit))) : 50;
     const { rows } = await db.query<{
@@ -530,9 +584,10 @@ export function internalSuperAgentRoutes(
          LIMIT 1
        ) c ON true
        WHERE p.workspace_id = $1 AND p.project_id <> 'adapt-studio'
+         AND ${tvProjectReadableSql('p.', '$3', '$4')}
        ORDER BY p.created_at DESC, p.project_id
        LIMIT $2`,
-      [workspaceId, limit],
+      [scope.workspaceId, limit, scope.workspaceType, scope.memberId],
     );
     const projects: TvInternalProjectListItem[] = rows.map(row => {
       const canvasId = row.canvas_id ?? 'default';
@@ -557,8 +612,11 @@ export function internalSuperAgentRoutes(
   app.post('/canvases', async c => {
     const parsed = createCanvasSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json(invalidInputBody(parsed.error), 400);
-    const { requestId, workspaceId, memberId, name, aspectRatio, initialPrompt, scenario, referenceUrl, templateId, locale } =
+    const { requestId, workspaceId, workspaceType, memberId, name, aspectRatio, initialPrompt, scenario, referenceUrl, templateId, locale } =
       parsed.data;
+    const resolvedScope = resolveInternalScope(c, { workspaceId, memberId, workspaceType });
+    if (!resolvedScope.ok) return c.json({ error: resolvedScope.error }, resolvedScope.status);
+    if (!resolvedScope.scope.writable) return c.json({ error: 'FORBIDDEN' }, 403);
     const trimmedPrompt = initialPrompt?.trim();
     const trimmedRefUrl = referenceUrl?.trim();
 
@@ -652,7 +710,13 @@ export function internalSuperAgentRoutes(
         };
       }
 
-      const createdProject = await createProject(client, workspaceId, memberId ?? 'super-agent', name);
+      const createdProject = await createProject(
+        client,
+        workspaceId,
+        resolvedScope.scope.memberId || 'super-agent',
+        name,
+        resolvedScope.scope.workspaceType,
+      );
       let initialNodes: Array<Record<string, unknown>> = [];
       let initialEdges: Array<Record<string, unknown>> = [];
       const nodePositions: Record<string, { x: number; y: number }> = {};
@@ -774,7 +838,12 @@ export function internalSuperAgentRoutes(
     if (!parsed.data.title && !parsed.data.aspectRatio) {
       return c.json({ error: 'invalid_input', message: 'Provide at least title or aspectRatio.' }, 400);
     }
+    const resolved = resolveInternalScope(c, parsed.data);
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
     const updated = await transaction(db, async client => {
+      const access = await checkInternalProjectAccess(client, scope, projectId, 'write');
+      if (!access.ok) return access;
       const projRes = parsed.data.title
         ? await client.query<{ project_id: string; title: string }>(
             `UPDATE tv_projects SET title = $3 WHERE workspace_id = $1 AND project_id = $2 RETURNING project_id, title`,
@@ -784,7 +853,7 @@ export function internalSuperAgentRoutes(
             `SELECT project_id, title FROM tv_projects WHERE workspace_id = $1 AND project_id = $2`,
             [parsed.data.workspaceId, projectId],
           );
-      if (!projRes.rows.length) return null;
+      if (!projRes.rows.length) return { ok: false as const, status: 404 as const, body: { error: 'PROJECT_NOT_FOUND' } };
 
       let revision: string | undefined;
       if (parsed.data.aspectRatio) {
@@ -799,26 +868,33 @@ export function internalSuperAgentRoutes(
       }
 
       return {
-        projectId: projRes.rows[0].project_id,
-        name: projRes.rows[0].title,
-        ...(parsed.data.aspectRatio ? { aspectRatio: parsed.data.aspectRatio } : {}),
-        ...(revision ? { revision } : {}),
+        ok: true as const,
+        body: {
+          projectId: projRes.rows[0].project_id,
+          name: projRes.rows[0].title,
+          ...(parsed.data.aspectRatio ? { aspectRatio: parsed.data.aspectRatio } : {}),
+          ...(revision ? { revision } : {}),
+        },
       };
     });
-    if (!updated) return c.json({ error: 'PROJECT_NOT_FOUND' }, 404);
-    return c.json(updated);
+    if (!updated.ok) return c.json(updated.body, updated.status);
+    return c.json(updated.body);
   });
 
   // 4. Read project canvas (supports optional canvasId; returns graph + active job / quote hints)
   app.get('/projects/:projectId/canvas', async c => {
     const projectId = c.req.param('projectId');
-    const workspaceId = c.req.query('workspaceId') || c.req.header('x-od-workspace-id') || '';
-    if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
+    const resolved = resolveInternalScope(c);
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
+    const workspaceId = scope.workspaceId;
     const requestedCanvasId = c.req.query('canvasId');
 
     const proj = await db.query<{ title: string }>(
-      `SELECT title FROM tv_projects WHERE workspace_id = $1 AND project_id = $2`,
-      [workspaceId, projectId],
+      `SELECT title FROM tv_projects p
+       WHERE p.workspace_id = $1 AND p.project_id = $2
+         AND ${tvProjectReadableSql('p.', '$3', '$4')}`,
+      [workspaceId, projectId, scope.workspaceType, scope.memberId],
     );
     if (!proj.rowCount) return c.json({ error: 'PROJECT_NOT_FOUND' }, 404);
 
@@ -912,6 +988,9 @@ export function internalSuperAgentRoutes(
     const parsed = authorRequestSchema.safeParse(preprocessAuthorRequestBody(rawBody));
     if (!parsed.success) return c.json(invalidInputBody(parsed.error), 400);
     const input = parsed.data;
+    const resolved = resolveInternalScope(c, input);
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
 
     // Defense-in-depth: forbid AI media output slot writes at the OpenTV service layer too.
     if (input.graph) {
@@ -932,6 +1011,8 @@ export function internalSuperAgentRoutes(
     }
 
     const authored = await transaction(db, async client => {
+      const access = await checkInternalProjectAccess(client, scope, input.projectId, 'write');
+      if (!access.ok) return { status: access.status, body: access.body };
       const { rows } = await client.query<{
         canvas_id: string;
         graph: TvCanvasGraphDocument;
@@ -1191,6 +1272,10 @@ export function internalSuperAgentRoutes(
     const parsed = quotePreviewSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json(invalidInputBody(parsed.error), 400);
     const input = parsed.data;
+    const resolved = resolveInternalScope(c, input);
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const access = await checkInternalProjectAccess(db, resolved.scope, input.projectId, 'write');
+    if (!access.ok) return c.json(access.body, access.status);
     const role = c.req.header('x-od-member-role') || 'editor';
 
     const { rows: canvasRows } = await db.query<{
@@ -1339,9 +1424,13 @@ export function internalSuperAgentRoutes(
   app.get('/projects/:projectId/quotes/:quoteId', async c => {
     const projectId = c.req.param('projectId');
     const quoteId = c.req.param('quoteId');
-    const workspaceId = c.req.query('workspaceId') || c.req.header('x-od-workspace-id') || '';
-    const memberId = c.req.query('memberId') || c.req.header('x-od-member-id') || null;
-    if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
+    const resolved = resolveInternalScope(c);
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
+    const workspaceId = scope.workspaceId;
+    const memberId = scope.memberId || null;
+    const access = await checkInternalProjectAccess(db, scope, projectId, 'read');
+    if (!access.ok) return c.json(access.body, access.status);
 
     const normalizedQuoteId = /^[0-9a-f]{128}$/.test(quoteId) ? quoteId.slice(0, 64) : quoteId;
     const { rows } = await db.query<{
@@ -1393,6 +1482,11 @@ export function internalSuperAgentRoutes(
     const parsed = produceRequestSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json(invalidInputBody(parsed.error), 400);
     const input = parsed.data;
+    const resolved = resolveInternalScope(c, input);
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
+    const preAccess = await checkInternalProjectAccess(db, scope, input.projectId, 'write');
+    if (!preAccess.ok) return c.json(preAccess.body, preAccess.status);
     const isRetake = input.stage === 'retake';
     if (isRetake && !input.targetNodeId) {
       return c.json({ error: 'INVALID_RETAKE', code: 'INVALID_RETAKE' }, 400);
@@ -1446,6 +1540,8 @@ export function internalSuperAgentRoutes(
     const dispatchRef: { current: DispatchPlan | null } = { current: null };
 
     const outcome = await transaction(db, async client => {
+      const txAccess = await checkInternalProjectAccess(client, scope, input.projectId, 'write');
+      if (!txAccess.ok) return { status: txAccess.status, body: txAccess.body };
       const { rows: [canvas] } = await client.query<{
         graph: TvCanvasGraphDocument;
         graph_text?: string;
@@ -1842,17 +1938,32 @@ export function internalSuperAgentRoutes(
   async function handleInternalAdapt(c: Context) {
     const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!raw || typeof raw !== 'object') return c.json({ error: 'invalid_input' }, 400);
-    const workspaceId = typeof raw.workspaceId === 'string' ? raw.workspaceId : c.req.header('x-od-workspace-id') ?? '';
-    const memberId = typeof raw.memberId === 'string' ? raw.memberId : c.req.header('x-od-member-id') ?? '';
+    const resolved = resolveInternalScope(c, {
+      workspaceId: typeof raw.workspaceId === 'string' ? raw.workspaceId : undefined,
+      memberId: typeof raw.memberId === 'string' ? raw.memberId : undefined,
+      workspaceType: raw.workspaceType,
+    });
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
+    const { workspaceId, memberId } = scope;
     const role = typeof raw.role === 'string' ? raw.role : c.req.header('x-od-member-role') || 'editor';
-    if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
     if (!idStr.safeParse(memberId).success) return c.json({ error: 'invalid_member' }, 400);
 
     const subAction = typeof raw.subAction === 'string' ? raw.subAction.trim().toLowerCase() : '';
     const params = (raw.params && typeof raw.params === 'object' ? raw.params : {}) as Record<string, unknown>;
+    const routeProjectId = c.req.param('projectId');
+    if (routeProjectId) {
+      const projAccess = await checkInternalProjectAccess(
+        db,
+        scope,
+        routeProjectId,
+        subAction === 'build_workflow' ? 'write' : 'read',
+      );
+      if (!projAccess.ok) return c.json(projAccess.body, projAccess.status);
+    }
 
     if (subAction === 'list') {
-      const listed = await adaptSessions(db, workspaceId);
+      const listed = await adaptSessions(db, workspaceId, undefined, scope);
       return c.json({ sessions: listed });
     }
 
@@ -1860,12 +1971,13 @@ export function internalSuperAgentRoutes(
       const analysisId = typeof params.analysisId === 'string' ? params.analysisId.trim() : '';
       if (!analysisId) return c.json({ error: 'ANALYSIS_ID_REQUIRED' }, 400);
       const runId = typeof params.runId === 'string' && params.runId.trim() ? params.runId.trim() : undefined;
-      const state = await adaptSession(db, workspaceId, analysisId, runId);
+      const state = await adaptSession(db, workspaceId, analysisId, runId, false, scope);
       if (!state) return c.json({ error: 'ADAPT_SESSION_NOT_FOUND' }, 404);
       return c.json(state.detail);
     }
 
     if (subAction === 'build_workflow') {
+      if (!scope.writable) return c.json({ error: 'FORBIDDEN' }, 403);
       const analysisId = typeof params.analysisId === 'string' ? params.analysisId.trim() : '';
       if (!analysisId) return c.json({ error: 'ANALYSIS_ID_REQUIRED' }, 400);
       const runId = typeof params.runId === 'string' && params.runId.trim() ? params.runId.trim() : undefined;
@@ -1877,14 +1989,16 @@ export function internalSuperAgentRoutes(
 
       const actor: WorkspaceActor = {
         workspaceId,
+        workspaceType: scope.workspaceType,
         memberId,
         role,
         appUserId: memberId,
-        writable: true,
+        writable: scope.writable,
       };
       const built = await transaction(db, async tx => {
-        const state = await adaptSession(tx, workspaceId, analysisId, runId, true);
+        const state = await adaptSession(tx, workspaceId, analysisId, runId, true, scope);
         if (!state) return { status: 404 as const, body: { error: 'ADAPT_SESSION_NOT_FOUND' } };
+        if (state.access !== 'writable') return { status: 403 as const, body: { error: 'FORBIDDEN' } };
         const draft = parsedDraft?.data ?? state.detail.draft;
         if (!draft?.shots?.length) {
           return {
@@ -1955,6 +2069,7 @@ export function internalSuperAgentRoutes(
   });
 
   app.post('/projects/:projectId/sculta', async c => {
+    const projectId = c.req.param('projectId');
     const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!raw || typeof raw !== 'object') return c.json({ error: 'invalid_input' }, 400);
     const subAction = typeof raw.subAction === 'string' ? raw.subAction.trim().toLowerCase() : '';
@@ -1963,6 +2078,19 @@ export function internalSuperAgentRoutes(
       return c.json({ ok: true, mode: 'worker-media-offline', ready: false });
     }
     if (subAction === 'create_scene' || subAction === 'update_scene' || subAction === 'render_views') {
+      const resolved = resolveInternalScope(c, {
+        workspaceId: typeof raw.workspaceId === 'string' ? raw.workspaceId : undefined,
+        memberId: typeof raw.memberId === 'string' ? raw.memberId : undefined,
+        workspaceType: raw.workspaceType,
+      });
+      if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+      const access = await checkInternalProjectAccess(
+        db,
+        resolved.scope,
+        projectId,
+        subAction === 'render_views' ? 'read' : 'write',
+      );
+      if (!access.ok) return c.json(access.body, access.status);
       return c.json(
         {
           code: 'SCULTA_CLOUD_UNAVAILABLE',
@@ -2198,10 +2326,14 @@ export function internalSuperAgentRoutes(
 
   app.get('/projects/:projectId/interactive', async c => {
     const projectId = c.req.param('projectId');
-    const workspaceId = c.req.query('workspaceId') || c.req.header('x-od-workspace-id') || '';
+    const resolved = resolveInternalScope(c);
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
+    const workspaceId = scope.workspaceId;
     const storyId = c.req.query('storyId') ?? null;
     const isList = c.req.query('list') === '1';
-    if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
+    const access = await checkInternalProjectAccess(db, scope, projectId, 'read');
+    if (!access.ok) return c.json(access.body, access.status);
     if (isList) {
       const { rows } = await db.query<{ story_id: string; project_id: string; draft: Record<string, unknown> }>(
         `SELECT story_id, project_id, draft FROM tv_interactive_stories
@@ -2225,13 +2357,21 @@ export function internalSuperAgentRoutes(
     const projectId = c.req.param('projectId');
     const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!raw || typeof raw !== 'object') return c.json({ error: 'invalid_input' }, 400);
-    const workspaceId = typeof raw.workspaceId === 'string' ? raw.workspaceId : c.req.header('x-od-workspace-id') ?? '';
-    if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
+    const resolved = resolveInternalScope(c, {
+      workspaceId: typeof raw.workspaceId === 'string' ? raw.workspaceId : undefined,
+      memberId: typeof raw.memberId === 'string' ? raw.memberId : undefined,
+      workspaceType: raw.workspaceType,
+    });
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
+    const workspaceId = scope.workspaceId;
     const subAction = typeof raw.subAction === 'string' ? raw.subAction.trim().toLowerCase() : '';
     const params = (raw.params && typeof raw.params === 'object' ? raw.params : {}) as Record<string, unknown>;
 
     // Defense-in-depth: read-only subActions never mutate tv_interactive_stories.
     if (subAction === 'list') {
+      const access = await checkInternalProjectAccess(db, scope, projectId, 'read');
+      if (!access.ok) return c.json(access.body, access.status);
       const { rows } = await db.query<{ story_id: string; project_id: string; draft: Record<string, unknown> }>(
         `SELECT story_id, project_id, draft FROM tv_interactive_stories
          WHERE workspace_id = $1 AND project_id = $2
@@ -2241,6 +2381,8 @@ export function internalSuperAgentRoutes(
       return c.json({ stories: rows.map(toStoryGraph) });
     }
     if (subAction === 'get') {
+      const access = await checkInternalProjectAccess(db, scope, projectId, 'read');
+      if (!access.ok) return c.json(access.body, access.status);
       const requestedStoryId = typeof params.storyId === 'string' && params.storyId.trim() ? params.storyId.trim() : null;
       const { rows } = await db.query<{ story_id: string; project_id: string; draft: Record<string, unknown> }>(
         `SELECT story_id, project_id, draft FROM tv_interactive_stories
@@ -2261,6 +2403,9 @@ export function internalSuperAgentRoutes(
         400,
       );
     }
+
+    const writeAccess = await checkInternalProjectAccess(db, scope, projectId, 'write');
+    if (!writeAccess.ok) return c.json(writeAccess.body, writeAccess.status);
 
     try {
       const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : undefined;
@@ -2499,8 +2644,9 @@ export function internalSuperAgentRoutes(
 
   // 12. Jobs list, inspect, cancel
   app.get('/jobs', async c => {
-    const workspaceId = c.req.query('workspaceId') || c.req.header('x-od-workspace-id') || '';
-    if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
+    const resolved = resolveInternalScope(c);
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
     const projectId = c.req.query('projectId') ?? null;
     const runId = c.req.query('runId') ?? null;
     const rawLimit = Number(c.req.query('limit') ?? '100');
@@ -2516,8 +2662,17 @@ export function internalSuperAgentRoutes(
       `SELECT j.job_id, j.run_id, r.project_id, r.canvas_id, j.node_id, j.status
        FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
        WHERE r.workspace_id = $1 AND ($2::text IS NULL OR r.project_id = $2) AND ($3::text IS NULL OR j.run_id = $3)
+         AND (
+           (r.project_id = 'adapt-studio' AND ($5::text <> 'team' OR j.amr_workspace_member_id = $6))
+           OR EXISTS (
+             SELECT 1 FROM tv_projects p
+             WHERE p.workspace_id = r.workspace_id AND p.project_id = r.project_id
+               AND p.project_id <> 'adapt-studio'
+               AND ${tvProjectReadableSql('p.', '$5', '$6')}
+           )
+         )
        ORDER BY r.created_at DESC, j.job_id LIMIT $4`,
-      [workspaceId, projectId, runId, limit],
+      [scope.workspaceId, projectId, runId, limit, scope.workspaceType, scope.memberId],
     );
     const jobs: TvInternalJobRecord[] = rows.map(row => ({
       jobId: row.job_id,
@@ -2532,8 +2687,9 @@ export function internalSuperAgentRoutes(
 
   app.get('/jobs/:jobId', async c => {
     const jobId = c.req.param('jobId');
-    const workspaceId = c.req.query('workspaceId') || c.req.header('x-od-workspace-id') || '';
-    if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
+    const resolved = resolveInternalScope(c);
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
     const { rows } = await db.query<{
       job_id: string;
       run_id: string;
@@ -2544,8 +2700,17 @@ export function internalSuperAgentRoutes(
     }>(
       `SELECT j.job_id, j.run_id, r.project_id, r.canvas_id, j.node_id, j.status
        FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
-       WHERE r.workspace_id = $1 AND j.job_id = $2`,
-      [workspaceId, jobId],
+       WHERE r.workspace_id = $1 AND j.job_id = $2
+         AND (
+           (r.project_id = 'adapt-studio' AND ($3::text <> 'team' OR j.amr_workspace_member_id = $4))
+           OR EXISTS (
+             SELECT 1 FROM tv_projects p
+             WHERE p.workspace_id = r.workspace_id AND p.project_id = r.project_id
+               AND p.project_id <> 'adapt-studio'
+               AND ${tvProjectReadableSql('p.', '$3', '$4')}
+           )
+         )`,
+      [scope.workspaceId, jobId, scope.workspaceType, scope.memberId],
     );
     if (!rows.length) return c.json({ error: 'JOB_NOT_FOUND' }, 404);
     const row = rows[0];
@@ -2562,8 +2727,30 @@ export function internalSuperAgentRoutes(
   app.post('/jobs/:jobId/cancel', async c => {
     const jobId = c.req.param('jobId');
     const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
-    const workspaceId = (typeof raw?.workspaceId === 'string' ? raw.workspaceId : c.req.header('x-od-workspace-id')) ?? '';
-    if (!workspaceIdStr.safeParse(workspaceId).success) return c.json({ error: 'invalid_workspace' }, 400);
+    const resolved = resolveInternalScope(c, {
+      workspaceId: typeof raw?.workspaceId === 'string' ? raw.workspaceId : undefined,
+      memberId: typeof raw?.memberId === 'string' ? raw.memberId : undefined,
+      workspaceType: raw?.workspaceType,
+    });
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
+    const meta = await db.query<{ project_id: string; amr_workspace_member_id: string }>(
+      `SELECT r.project_id, j.amr_workspace_member_id
+       FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
+       WHERE j.workspace_id = $1 AND j.job_id = $2`,
+      [scope.workspaceId, jobId],
+    );
+    if (!meta.rows.length) return c.json({ error: 'JOB_NOT_FOUND' }, 404);
+    const jobMeta = meta.rows[0];
+    if (jobMeta.project_id === 'adapt-studio') {
+      if (scope.workspaceType === 'team' && jobMeta.amr_workspace_member_id !== scope.memberId) {
+        return c.json({ error: 'JOB_NOT_FOUND' }, 404);
+      }
+      if (!scope.writable) return c.json({ error: 'FORBIDDEN' }, 403);
+    } else {
+      const access = await checkInternalProjectAccess(db, scope, jobMeta.project_id, 'write');
+      if (!access.ok) return c.json(access.body, access.status);
+    }
     const { rows } = await db.query<{
       job_id: string;
       run_id: string;
@@ -2576,7 +2763,7 @@ export function internalSuperAgentRoutes(
        WHERE j.workspace_id = r.workspace_id AND j.run_id = r.run_id
          AND r.workspace_id = $1 AND j.job_id = $2 AND j.status = 'queued'
        RETURNING j.job_id, j.run_id, r.project_id, r.canvas_id, j.node_id, j.status`,
-      [workspaceId, jobId],
+      [scope.workspaceId, jobId],
     );
     if (!rows.length) return c.json({ error: 'JOB_NOT_QUEUED' }, 409);
     const row = rows[0];

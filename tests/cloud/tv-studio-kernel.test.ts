@@ -1787,10 +1787,11 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     }
   });
 
-  it('propagates verified AMR workspace role and memberId in tvActorFromAuth while preserving writable caps', () => {
+  it('propagates verified AMR workspace role, workspaceType, and memberId in tvActorFromAuth while preserving writable caps', () => {
     const ownerPilot = tvActorFromAuth(
       makePilotAuth({
         externalWorkspaceId: 'amr-ws-99',
+        workspaceType: 'team',
         amrWorkspaceMemberId: 'amr-mem-42',
         amrWorkspaceRole: 'owner',
         role: 'editor',
@@ -1799,6 +1800,7 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     );
     assert.deepEqual(ownerPilot, {
       workspaceId: 'amr-ws-99',
+      workspaceType: 'team',
       memberId: 'amr-mem-42',
       role: 'owner',
       writable: true,
@@ -1815,6 +1817,7 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     );
     assert.deepEqual(readOnlyMember, {
       workspaceId: 'amr-ws-99',
+      workspaceType: 'personal',
       memberId: 'amr-mem-77',
       role: 'member',
       writable: false,
