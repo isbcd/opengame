@@ -59,7 +59,13 @@ FROM (
   FROM "asset_versions" av
   JOIN "assets" a ON a."id" = av."asset_id"
 ) v
-WHERE v."shelf_path" IS NULL OR v."shelf_project_id" IS NULL OR v.rn = 1
+-- After the original backfill, deleting a newer Shelf version must not resurrect its uncharged predecessor.
+WHERE (v."shelf_path" IS NULL OR v."shelf_project_id" IS NULL OR v.rn = 1)
+  AND NOT EXISTS (
+    SELECT 1 FROM drizzle.__drizzle_migrations
+    WHERE created_at = 1798100000000
+      AND hash = 'ad575c02d7499dc3cf3e4f526ae1480d24420d053227f09fefb687d18eba4e9f'
+  )
 ON CONFLICT ("asset_version_id") DO NOTHING;
 --> statement-breakpoint
 -- Ledger sync is done by triggers so that every write path (upload commit, generation, URL import, library copy, Shelf

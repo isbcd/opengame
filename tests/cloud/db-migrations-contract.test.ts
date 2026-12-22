@@ -57,7 +57,9 @@ describe('Database migrations contract', () => {
     let previousWhen = -1;
     for (let i = 0; i < journal.entries.length; i += 1) {
       const entry = journal.entries[i]!;
-      assert.equal(entry.idx, i, `Expected contiguous idx ${i}, got ${entry.idx}`);
+      // Only the pending site migrations may occupy the gap between 0029 and the quota ledger.
+      const pendingSite = i === 30 && entry.tag === '0033_library_quota_ledger';
+      assert.equal(entry.idx, pendingSite ? 33 : i, `Unexpected migration index for ${entry.tag}`);
       assert.ok(
         Number.isFinite(entry.when) && entry.when > previousWhen,
         `Migration ${entry.tag} timestamp ${entry.when} must be strictly greater than ${previousWhen}`,
@@ -83,6 +85,16 @@ describe('Database migrations contract', () => {
         `Migration ${expectedFile} contains destructive TRUNCATE unsafe for rolling two-replica deployments`,
       );
     }
+  });
+
+  it('places the quota ledger after the site reconciliation timestamp even before the site journal lands', async () => {
+    const { entries } = JSON.parse(await readFile(JOURNAL_PATH, 'utf8')) as {
+      entries: Array<{ idx: number; when: number; tag: string }>;
+    };
+    const ledger = entries.find(entry => entry.tag === '0033_library_quota_ledger');
+    assert.ok(ledger);
+    assert.equal(ledger.idx, 33);
+    assert.ok(ledger.when > 1798358400000, 'Drizzle skips migrations at or below the 0032 timestamp');
   });
 
   it('disables the 30s statement_timeout on migration pools unless explicitly overridden', async () => {
