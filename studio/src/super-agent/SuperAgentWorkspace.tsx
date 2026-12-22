@@ -56,7 +56,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { RouteSurfaceFallback } from '../motion/RouteSurfaceFallback';
 import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from '../motion/superAgentHandoff';
-import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
+import { isTvCanvasArtifact, tightenHandoffPermissionMode } from '../../../shared/tv-studio-host';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { bundledGames, communityGames, gameApi, gameRemixIntent, gameTrialPath, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalog';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
@@ -347,6 +347,7 @@ function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentInten
   if (mode === 'design') return 'design';
   if (mode === 'research') return 'research';
   if (mode === 'visualization') return 'visualization';
+  if (mode === 'tv') return 'tv';
   if (mode === 'motion' || mode === 'media') return 'video';
   return undefined;
 }
@@ -1815,6 +1816,7 @@ export function SuperAgentWorkspace({
     initialArtifact?: Partial<SuperAgentArtifact>;
     interactionTrack?: SuperAgentInteractionTrack;
     supportsChoiceCard?: boolean;
+    permissionMode?: SuperAgentPermissionMode;
     /** Creating again with the same ID returns the same conversation. */
     requestId?: string;
     turn?: SuperAgentTurnInput;
@@ -1827,7 +1829,7 @@ export function SuperAgentWorkspace({
       ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
       engine: selection.engine,
       model: selection.model !== 'default' ? selection.model : undefined,
-      permissionMode,
+      permissionMode: init?.permissionMode ?? permissionMode,
       ...(init?.intent ? { intent: init.intent } : {}),
       ...(init?.title ? { title: init.title } : {}),
       ...(init?.initialArtifact ? { initialArtifact: init.initialArtifact } : {}),
@@ -1906,9 +1908,11 @@ export function SuperAgentWorkspace({
 
     if (payload.initialArtifact) {
       const intent = modeChatIntent(payload.mode);
+      const effectivePermissionMode = tightenHandoffPermissionMode(permissionMode, payload.permissionMode);
       void createChat({
         ...(intent ? { intent } : {}),
         ...(payload.title ? { title: payload.title } : {}),
+        permissionMode: effectivePermissionMode,
         initialArtifact: payload.initialArtifact,
       }).catch(() => { /* composer still holds draft + attachments */ });
     }
@@ -3917,6 +3921,7 @@ export function SuperAgentWorkspace({
         const requestId = payload.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+        const effectiveHandoffPermissionMode = tightenHandoffPermissionMode(permissionMode, payload.permissionMode);
         const turn: SuperAgentTurnInput = {
           requestId,
           text: payload.prompt,
@@ -3933,7 +3938,7 @@ export function SuperAgentWorkspace({
             engine: selection.engine,
             model: turnModel,
             reasoning: selection.reasoning,
-            permissionMode,
+            permissionMode: effectiveHandoffPermissionMode,
           }),
           attachments: handoffAttachments,
           interactionTrack: handoffTrack,
@@ -3957,6 +3962,7 @@ export function SuperAgentWorkspace({
             ...(intent ? { intent } : {}),
             ...(payload.title ? { title: payload.title } : {}),
             ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
+            permissionMode: effectiveHandoffPermissionMode,
             interactionTrack: handoffTrack,
             supportsChoiceCard: handoffSupportsChoiceCard,
             ...(payload.requestId ? { requestId } : {}),
