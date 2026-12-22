@@ -1541,7 +1541,7 @@ function GameProjectArtifactView({
   const lastMetaProjectIdRef = useRef(metaIdentity);
 
   useEffect(() => {
-    const instantMeta = deliveryCard ?? matchCurrentFeedGame(artifact, gameFeed?.currentGame) ?? bundledMatch ?? communityMatch ?? null;
+    const instantMeta = deliveryCard ?? matchCurrentFeedGame(artifact, trialPublication ? gameMeta : gameFeed?.currentGame) ?? bundledMatch ?? communityMatch ?? null;
     const switchedProject = lastMetaProjectIdRef.current !== metaIdentity;
     lastMetaProjectIdRef.current = metaIdentity;
     if (switchedProject) {
@@ -1576,8 +1576,8 @@ function GameProjectArtifactView({
         coverUrl: resolvePublishCoverUrl(instantMeta),
       });
       if (deliveryCard) return;
-      // A pinned gallery card and the detail route both represent the same published template.
-      if (trialPublication && instantMeta.source === 'template' && instantMeta.templatePublicationId === trialPublication) return;
+      if (trialPublication && instantMeta.source === 'template' && instantMeta.templatePublicationId === trialPublication
+        && (instantMeta.description || instantMeta.controls || instantMeta.remix)) return;
     }
     let cancelled = false;
     let revoked: string | null = null;
@@ -3930,7 +3930,7 @@ export function ArtifactBrowserPane({
   const sourceCredit = communityMatch?.external;
   const gameSnapshot = deliveryCard ?? gameMeta?.game ?? bundledMatch ?? communityMatch ?? matchingFeedGame;
   const previewBuild = getGamePreviewBuildState(activeArtifact, gameSnapshot, chatId, chatRunning);
-  const trialFeedGame = matchingFeedGame ?? gameSnapshot;
+  const trialFeedGame = requestedPublication ? gameSnapshot : matchingFeedGame ?? gameSnapshot;
   const toolbarGameAction = isGameTrial && !isMultiplayerGame && !trialFeedGame?.multiplayer && !isPlayOnlyExternalGame && onUseGameInAgent
     ? (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides, firstPrompt?: string) => {
       if (overrides || firstPrompt) return onUseGameInAgent(artifact, trialPin, overrides, firstPrompt);

@@ -18,20 +18,10 @@ export class PublicGameCatalog {
 
   private readonly cardLists = new Map<string, { expires: number; visibility: string; body: string }>();
 
-  private readonly pending = new Map<string, Promise<string>>();
-
-  cardList(requested: string): Promise<string> {
+  /** Only reuse projections after this request has read the live publication and visible IDs. */
+  async cardList(requested: string): Promise<string> {
     const normalized = requested.trim().toLowerCase();
     const locale = cardLocales.has(normalized) ? normalized : 'en';
-    const existing = this.pending.get(locale);
-    if (existing) return existing;
-    const request = this.project(locale).finally(() => this.pending.delete(locale));
-    this.pending.set(locale, request);
-    return request;
-  }
-
-  /** Only public templates enter this cache. Recheck the active visibility index even on a hit. */
-  private async project(locale: string): Promise<string> {
     const { games, publicationId, templateSource, issues } = await this.source.catalog();
     const visibility = publicationId && !issues?.length
       ? JSON.stringify([publicationId, templateSource, games.map(game => game.id)])

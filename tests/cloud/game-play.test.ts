@@ -1326,9 +1326,27 @@ it('keeps public card lists scoped to locale, publication and live visibility wi
   const source = new BuiltinTemplateGameSource({ cacheDir: null, resolveTemplatesRoot: async () => root });
   const catalog = new PublicGameCatalog(source);
   const original = JSON.stringify(await source.catalog());
-  const reads = t.mock.method(source, 'catalog');
+  // Hold a completed visibility read while a later request observes a delisting.
+  const snapshot = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const read = source.catalog.bind(source);
+  const reads = t.mock.method(source, 'catalog', async () => {
+    const result = await read();
+    snapshot.resolve();
+    await release.promise;
+    return result;
+  }, { times: 1 });
+  const first = catalog.cardList('en');
+  await snapshot.promise;
+  gameIds.clear();
+  const later = catalog.cardList(' EN ');
+  release.resolve();
+  await first;
+  assert.deepEqual(JSON.parse(await later).games, []);
+  assert.deepEqual(JSON.parse(await catalog.cardList('en')).games, []);
+  reads.mock.restore();
+  gameIds.add(card.id);
   const [french, alias] = await Promise.all([catalog.cardList('fr'), catalog.cardList(' FR ')]);
-  assert.equal(reads.mock.callCount(), 1);
   assert.equal(alias, french);
   assert.deepEqual(JSON.parse(await catalog.cardList('unsupported')).games, JSON.parse(await catalog.cardList('en')).games);
   assert.deepEqual(JSON.parse(french).games, [{
