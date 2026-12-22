@@ -1,7 +1,7 @@
 import { confirmAccountScope, hasAccountHistory, hasConfirmedAccount, resetConfirmedAccountForTest } from './confirmedAccount';
 import { leavePrivatePageAfterMergedLogout } from './mergedLogoutNavigation';
 import { readAccountOnReturn } from './readAccountOnReturn';
-import { useAccountReturn } from './useAccountReturn';
+import { useAccountReturn, type ReturnCheck } from './useAccountReturn';
 import { DEFAULT_PAT_SCOPES, formatTokenDate, type PersonalAccessTokenRecord } from './personalAccessTokens';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
@@ -717,11 +717,11 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const updateAccount = cloud ? publishHostedAccount : setLocalAccount;
   const request = useRef(0);
   const setAccount = useCallback((value: AccountSummary) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); setError(false); }, [updateAccount]);
-  const refresh = useCallback(async (billing = false, coalesce = false, knownGuest = false, returnSignal?: AbortSignal) => {
+  const refresh = useCallback(async (billing = false, coalesce = false, knownGuest = false, returnCheck?: ReturnCheck) => {
     const current = ++request.current;
     // A same-owner probe does not publish a new scope. Retire pre-activation
     // reads now so even a late guest response cannot undo that confirmation.
-    if (returnSignal && hasConfirmedAccount() && (pendingCloudAccountSummary || pendingCloudBillingSummary)) {
+    if (returnCheck && hasConfirmedAccount() && (pendingCloudAccountSummary || pendingCloudBillingSummary)) {
       hostedAccountChange++;
       invalidateCloudAccountSummary();
       invalidateCloudBillingSummary();
@@ -734,7 +734,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       billingEpoch: cloudBillingEpoch,
       isBilling: cloud && (billing || (coalesce && Boolean(pendingCloudBillingSummary))),
     };
-    const superseded = () => returnSignal?.aborted || current !== request.current || (cloud && (
+    const superseded = () => returnCheck?.repeat || returnCheck?.controller.signal.aborted || current !== request.current || (cloud && (
       change !== hostedAccountChange
       || stamp.accountEpoch !== cloudAccountEpoch
       || (stamp.isBilling && stamp.billingEpoch !== cloudBillingEpoch)
@@ -744,9 +744,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       let rawForCache: CloudSummaryApiResponse | null = null;
       let cacheAsBilling = false;
       let silentSignedIn = false;
-      if (cloud && returnSignal) {
+      if (cloud && returnCheck) {
         const snapshot = hostedAccountSummary ?? (hasAccountHistory() ? null : DEFAULT_CLOUD_GUEST_ACCOUNT);
-        const raw = await readAccountOnReturn(snapshot, returnSignal, superseded);
+        const raw = await readAccountOnReturn(snapshot, returnCheck.controller.signal, superseded);
         if (superseded() || !raw) return;
         if (raw === 'signed-out') return finishVerifiedLogout();
         value = normalizeAccountSummary(raw);
@@ -812,7 +812,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       }
       return value;
     } catch (error) {
-      if (superseded() || returnSignal) return;
+      if (superseded() || returnCheck) return;
       if (cloud && error instanceof Error && 'status' in error && error.status === 401) {
         if (hasConfirmedAccount()) return finishVerifiedLogout();
         invalidateCloudAccountSummary();

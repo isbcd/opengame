@@ -28,9 +28,9 @@ let menu: ReturnType<typeof useAccountSummary>;
 let root: Root;
 let restore: () => void;
 
-function Workspace() {
+function Workspace({ active = true }: { active?: boolean }) {
   menu = useAccountSummary({ eager: false });
-  model = useAccountSummary({ eager: false, recheckOnReturn: true });
+  model = useAccountSummary({ eager: false, recheckOnReturn: active });
   const { studioVisit } = useStudioDraftBoundary();
   return <textarea key={studioVisit} />;
 }
@@ -43,7 +43,7 @@ function wake(event: string) {
 async function activate(...events: string[]) {
   await act(async () => {
     events.forEach(wake);
-    await vi.advanceTimersByTimeAsync(1100);
+    await vi.advanceTimersByTimeAsync(101);
   });
 }
 function expectPreserved() {
@@ -102,6 +102,68 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     expect(localStorage.getItem(draft)).toBeNull();
     expect(sessionStorage.getItem(STUDIO_DRAFTS_STORAGE_KEY)).toBeNull();
     expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs exactly one more check after a pending read when focus returns again', async () => {
+    const first = Promise.withResolvers<Response>();
+    probe.mockReturnValueOnce(first.promise).mockResolvedValueOnce(identity('Bob'));
+    request.mockResolvedValueOnce(summary('Bob'));
+    await activate('focus');
+    await activate('focus', 'visibilitychange', 'pageshow');
+    await activate('focus');
+    expect(probe).toHaveBeenCalledOnce();
+    expectPreserved();
+    await act(async () => { first.resolve(logout()); });
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(getPrivateSwrIdentity()).toBe('Bob:Bob');
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])('keeps the next check across navigation with a pending read = %s', async pending => {
+    const first = Promise.withResolvers<Response>();
+    probe.mockReturnValueOnce(first.promise).mockResolvedValueOnce(identity('Bob'));
+    request.mockResolvedValueOnce(summary('Bob'));
+    await act(async () => {
+      wake('focus');
+      if (!pending) first.resolve(identity('Alice'));
+      await vi.advanceTimersByTimeAsync(180);
+    });
+    await act(async () => {
+      wake('focus');
+      wake('visibilitychange');
+      root.render(<Workspace active={false} />);
+    });
+    expect(probe).toHaveBeenCalledTimes(pending ? 1 : 2);
+    if (pending) await act(async () => { first.resolve(logout()); });
+    expect(getPrivateSwrIdentity()).toBe('Bob:Bob');
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('resumes a queued check when navigation replaces the workspace', async () => {
+    const first = Promise.withResolvers<Response>();
+    probe.mockReturnValueOnce(first.promise).mockResolvedValueOnce(identity('Bob'));
+    request.mockResolvedValueOnce(summary('Bob'));
+    await act(async () => {
+      wake('focus');
+      wake('focus');
+      root.render(<Workspace key="editor" />);
+    });
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(getPrivateSwrIdentity()).toBe('Bob:Bob');
+    await act(async () => { first.resolve(logout()); });
+    expect(getPrivateSwrIdentity()).toBe('Bob:Bob');
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('immediately rechecks a distinct focus after a failed read', async () => {
+    probe.mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce(identity('Bob'));
+    request.mockResolvedValueOnce(summary('Bob'));
+    await act(async () => { wake('focus'); });
+    expectPreserved();
+    await act(async () => { wake('focus'); });
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(getPrivateSwrIdentity()).toBe('Bob:Bob');
   });
 
   it('ignores background events and a normal initial pageshow', async () => {
@@ -182,7 +244,7 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     expectPreserved();
   });
 
-  it.each(['identity', 'billing'])('discards late %s results even when transport ignores abort', async stage => {
+  it.each(['identity', 'billing'])('discards superseded %s results before starting the follow-up', async stage => {
     const old = Promise.withResolvers<unknown>();
     if (stage === 'identity') probe.mockReturnValueOnce(old.promise);
     else {
@@ -194,7 +256,8 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     probe.mockResolvedValueOnce(identity('Carol'));
     request.mockResolvedValueOnce(summary('Carol'));
     await activate('focus');
-    expect(model.account?.userId).toBe('Carol');
+    expectPreserved();
+    expect(probe).toHaveBeenCalledOnce();
     await act(async () => { old.resolve(stage === 'identity' ? logout() : summary('Bob')); });
     expect(model.account?.userId).toBe('Carol');
     expect(getPrivateSwrIdentity()).toBe('Carol:Carol');

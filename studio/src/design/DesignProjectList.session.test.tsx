@@ -167,24 +167,40 @@ it.each([true, false])('keeps an account read across navigation from recheckOnRe
   expect(observe.mock.lastCall![0]).toBe(refresh);
 });
 
-it('bounds rapid focus returns and still verifies a switch inside the summary cache window', async () => {
-  await mountList();
-  vi.useFakeTimers();
-  try {
-    probe.mockResolvedValueOnce(identity('first'));
-    await act(async () => { returnToTab('visibilitychange'); });
-    expect(probe).toHaveBeenCalledOnce();
-    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
-    request.mockResolvedValue(account('second'));
-    nextList = async () => cards('Second card');
-    for (let i = 0; i < 5; i++) await act(async () => { returnToTab(); });
-    expect(probe).toHaveBeenCalledOnce();
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(probe).toHaveBeenCalledTimes(2);
-    expect(host.textContent).toContain('Second card');
-  } finally {
-    vi.useRealTimers();
-  }
+it.each(['', '/studio'])('checks a quick return before leaving for Explore under "%s"', async prefix => {
+  await onDesignRoute(prefix, null, async () => {
+    function RoutedList() {
+      const page = readWorkspacePage(location.search, location.hash, location.pathname);
+      const active = page.designScene === 'projects';
+      useAccountSummary({ recheckOnReturn: active });
+      return active ? <I18nProvider><DesignProjectList onOpen={openProject} /></I18nProvider> : null;
+    }
+    const navigate = async (path: string) => {
+      history.replaceState(null, '', prefix + path);
+      await act(async () => root.render(<RoutedList />));
+    };
+    await navigate('/design/projects');
+    expect(host.textContent).toContain('First card');
+    vi.useFakeTimers();
+    try {
+      probe.mockResolvedValueOnce(identity('first'));
+      await act(async () => { returnToTab(); });
+      const before = request.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(180);
+      request.mockResolvedValue(account('second'));
+      nextList = async () => cards('Second card');
+      returnToTab();
+      returnToTab('visibilitychange');
+      await navigate('/explore');
+      expect(probe).toHaveBeenCalledTimes(2);
+      await navigate('/design/projects');
+      expect(host.textContent).toContain('Second card');
+      expect(getPrivateSwrIdentity()).toBe('second:default');
+      expect(request).toHaveBeenCalledTimes(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 it.each(['menu', 'rename'])('closes the previous %s before the new list resolves', async mode => {
@@ -276,16 +292,7 @@ it('loads projects after signing back in from a verified guest state', async () 
   expect(host.textContent).not.toContain('First card');
   request.mockResolvedValue(account('second'));
   nextList = async () => cards('Second card');
-  vi.useFakeTimers();
-  try {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(150);
-      returnToTab();
-      await vi.advanceTimersByTimeAsync(1000);
-    });
-  } finally {
-    vi.useRealTimers();
-  }
+  await act(async () => { returnToTab(); });
   expect(host.textContent).toContain('Second card');
 });
 
