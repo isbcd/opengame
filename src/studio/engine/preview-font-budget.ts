@@ -1,9 +1,10 @@
 import { parseHTMLContent } from '@hyperframes/core/compiler';
 import {
-  collectFontFamilyCustomProperties, GENERIC_FAMILIES, iterateFontFamilyDeclarations,
+  collectFontFamilyCustomProperties, GENERIC_FAMILIES, injectDeterministicFontFaces, iterateFontFamilyDeclarations,
   resolveFontFamilyDeclarationFamilies,
 } from '@hyperframes/core/fonts/embed';
 import { resolveAliasDisplayName } from '@hyperframes/parsers';
+import { trackFontCacheWrites } from '../../infra/font-cache-activity.ts';
 
 // At ~70 KiB per encoded CJK face this keeps a typical build below 9 MiB,
 // leaving room for several previews in the 64 MiB document cache.
@@ -106,7 +107,7 @@ async function captureStyles(sheets: Map<string, string>, fetchImpl: typeof fetc
 
 // Check before calling Hyperframes: its process and disk caches can bypass fetchImpl
 // entirely, including when an earlier capture has already populated both caches.
-export async function previewFontBudget(html: string, fetchImpl: typeof fetch, capture: boolean) {
+async function previewFontBudget(html: string, fetchImpl: typeof fetch, capture: boolean) {
   const { urls, missing } = stylesheetUrls(html);
   const sheets = new Map<string, string>();
   let count = 0;
@@ -122,7 +123,10 @@ export async function previewFontBudget(html: string, fetchImpl: typeof fetch, c
     // Existing links and imports stay in place. CSS-only family declarations
     // need the same Google stylesheet the compiler would otherwise request.
     const links = missing.map(href => `<link rel="stylesheet" href="${href}">`).join('');
-    const style = capture ? await captureStyles(sheets, fetchImpl).catch(() => null) : null;
+    const style = capture ? await captureStyles(sheets, fetchImpl).catch(() => {
+      console.warn('[Preview] Font embedding failed for capture. Using remote stylesheets.');
+      return null;
+    }) : null;
     return { tags: style ?? links, fetchImpl };
   }
   const reuse: typeof fetch = async (input, init) => {
@@ -130,4 +134,21 @@ export async function previewFontBudget(html: string, fetchImpl: typeof fetch, c
     return css === undefined ? fetchImpl(input, init) : new Response(css);
   };
   return { tags: null, fetchImpl: reuse };
+}
+
+export async function preparePreviewFonts(html: string, fetchImpl: typeof fetch, capture: boolean): Promise<{ html: string; tags?: string }> {
+  try {
+    const budget = await previewFontBudget(html, fetchImpl, capture);
+    // Keep large capture data URIs out of subsequent HTML scans.
+    if (budget.tags !== null) return { html, tags: budget.tags };
+    const embedded = await trackFontCacheWrites(({ logger, wrapFetch }) => injectDeterministicFontFaces(html, {
+      allowSystemFontCapture: false, failClosedFontFetch: false,
+      fetchImpl: wrapFetch(budget.fetchImpl),
+      logger,
+    }));
+    return { html: embedded };
+  } catch {
+    console.warn('[Preview] Font preparation failed. Keeping the authored document.');
+    return { html };
+  }
 }

@@ -49,11 +49,7 @@ import {
   injectTagsAtHeadStart,
   isFullHtmlDocument,
 } from '@hyperframes/core/compiler/html-document';
-import {
-  injectDeterministicFontFaces,
-} from '@hyperframes/core/fonts/embed';
-import { previewFontBudget } from './preview-font-budget.ts';
-import { trackFontCacheWrites } from '../../infra/font-cache-activity.ts';
+import { preparePreviewFonts } from './preview-font-budget.ts';
 import {
   GSAP_BASE_URL_META,
   gsapCdnDist,
@@ -647,19 +643,7 @@ export function createCachedFontFetch(
 async function applyDeterministicFonts(html: string, options: BundlePreviewOptions): Promise<{ html: string; tags?: string }> {
   if (options.skipDeterministicFonts) return { html };
   const fetchImpl = createCachedFontFetch(options.fontCssCache, options.fetchImpl);
-  try {
-    const budget = await previewFontBudget(html, fetchImpl, Boolean(options.capture));
-    // Keep large capture data URIs out of subsequent HTML scans.
-    if (budget.tags !== null) return { html, tags: budget.tags };
-    const embedded = await trackFontCacheWrites(({ logger, wrapFetch }) => injectDeterministicFontFaces(html, {
-      allowSystemFontCapture: false, failClosedFontFetch: false,
-      fetchImpl: wrapFetch(budget.fetchImpl),
-      logger,
-    }));
-    return { html: embedded };
-  } catch {
-    return { html };
-  }
+  return preparePreviewFonts(html, fetchImpl, Boolean(options.capture));
 }
 
 // User code can sample timing once at startup. Rebinding the runtime alone cannot replay its effects.
