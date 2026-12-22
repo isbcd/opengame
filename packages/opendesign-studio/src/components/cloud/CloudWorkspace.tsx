@@ -74,6 +74,8 @@ export function CloudWorkspace({
   externalReloadKey,
   onAttachTemplate,
   onAttachSystem,
+  onSelectImageCategory,
+  onSelectScenarioCategory,
   onUnsavedDraftChange,
   onActiveProjectAccessChange,
   ...actions
@@ -90,6 +92,8 @@ export function CloudWorkspace({
   externalReloadKey?: number;
   onAttachTemplate?: (item: DesignTemplate) => void;
   onAttachSystem?: (item: DesignSystemSummary) => void;
+  onSelectImageCategory?: () => void;
+  onSelectScenarioCategory?: (scenario: string) => void;
   onUnsavedDraftChange?: (dirty: boolean) => void;
   onActiveProjectAccessChange?: (access: CloudActiveProjectAccess | null) => void;
 }) {
@@ -115,6 +119,8 @@ export function CloudWorkspace({
         activeScenario={activeScenario}
         onAttachTemplate={onAttachTemplate}
         onAttachSystem={onAttachSystem}
+        onSelectImageCategory={onSelectImageCategory}
+        onSelectScenarioCategory={onSelectScenarioCategory}
         {...actions}
         client={client}
       />
@@ -144,6 +150,8 @@ function Projects({
   activeScenario,
   onAttachTemplate,
   onAttachSystem,
+  onSelectImageCategory,
+  onSelectScenarioCategory,
 }: WorkspaceActions & {
   client: DesignCloudClient;
   authenticated?: boolean;
@@ -154,6 +162,8 @@ function Projects({
   activeScenario?: string;
   onAttachTemplate?: (item: DesignTemplate) => void;
   onAttachSystem?: (item: DesignSystemSummary) => void;
+  onSelectImageCategory?: () => void;
+  onSelectScenarioCategory?: (scenario: string) => void;
 }) {
   const hosted = workbenchHost() !== undefined;
   const oidc = !!client.workspaceMemberId && isBrowserWorkspace(context);
@@ -403,6 +413,7 @@ function Projects({
         projects={projects} trashedProjects={trashedProjects} workspaceReadOnly={workspaceReadOnly} isGuest={isGuest} creating={creating}
         catalogOnly={catalogOnly} activeScenario={activeScenario} headerTools={catalogToolsHost === undefined ? catalogHeaderTools : undefined}
         onAttachTemplate={onAttachTemplate} onAttachSystem={onAttachSystem}
+        onSelectImageCategory={onSelectImageCategory} onSelectScenarioCategory={onSelectScenarioCategory}
         create={create}
         renderTrashedProject={item => {
           const busy = trashBusyId === item.projectId;

@@ -66,6 +66,7 @@ export function ApplicationAccountMenu(props: ApplicationAccountMenuProps) {
   const previous = useRef(account);
   useEffect(() => {
     if (recoveredFromRemovedTeam(previous.current, account)) {
+      notifyProvidersChanged();
       showToast(t('You no longer have access to this team. We switched you to your personal workspace.'), 'info');
     }
     previous.current = account;
@@ -163,7 +164,14 @@ function AccountMenuContent({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ workspaceId }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        // Stale/removed team clicked (403/404): refresh account state so removed team disappears and UI recovers.
+        if (res.status === 403 || res.status === 404) {
+          expireTeamSummaryOnReturn();
+          void refresh(true, true);
+        }
+        return;
+      }
       const payload = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
       const nextWorkspace = payload?.activeWorkspace?.id
         ? payload.activeWorkspace
