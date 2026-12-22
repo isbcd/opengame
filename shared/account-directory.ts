@@ -1,13 +1,13 @@
 import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runtimeEnv } from './runtime-env.ts';
+import { runtimeEnv, type EnvSource } from './runtime-env.ts';
 
 /**
  * The per-user OpenDesign account directory. Every workspace on this computer signs in once here, so a Studio opened on
  * its own and an Agent host started with another `APP_DATA_DIR`, installation or channel see the same account.
  */
-export function sharedAccountDirectory(platform = process.platform, env = process.env, home = os.homedir()) {
+export function sharedAccountDirectory(platform = process.platform, env: EnvSource = runtimeEnv.source, home = os.homedir()) {
   const join = platform === 'win32' ? path.win32.join : path.posix.join;
   const base = platform === 'darwin' ? join(home, 'Library', 'Application Support')
     : platform === 'win32' ? env.LOCALAPPDATA || join(home, 'AppData', 'Local')
@@ -31,7 +31,7 @@ function temporary(directory: string) {
 }
 
 /** Account credentials, session and model catalogue for a workspace. `APP_ACCOUNT_DIR` selects another directory. */
-export function accountDirectory(dataDirectory: string, env = process.env) {
+export function accountDirectory(dataDirectory: string, env: EnvSource = runtimeEnv.source) {
   const configured = runtimeEnv.with(env).get('accountDir');
   if (configured) return path.resolve(configured);
   return temporary(dataDirectory) ? path.join(path.resolve(dataDirectory), 'account') : sharedAccountDirectory(process.platform, env);

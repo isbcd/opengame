@@ -1,10 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import {
-  designScenarios,
-  findDesignScenario,
-  type DesignScenarioId,
-} from '../../../shared/design-project';
+import { designScenarios, findDesignScenario, type DesignScenarioId } from '../../../shared/design-project';
 import {
   gameGenres,
   gameSettings,
@@ -38,9 +34,8 @@ import { MediaModelPopover } from '../motion/MediaModelPopover';
 import { findPreferredTemplateModel } from '../motion/creationModels';
 import { useMediaCatalog } from '../motion/useMediaCatalog';
 import { Toggle } from '../ui';
-import { trackV2ElementClicked } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
+import { trackDesignModuleSwitch } from './designModuleTracking';
 import {
   buildMediaHiddenDirective,
   migrateModelParameters,
@@ -1292,19 +1287,6 @@ export function ModeComposerTopBar({
   >(null);
   const isWebClone = modeId === 'design' && options.designFormat === 'html' && options.designScenario === 'web-clone';
   const routeCtx = useV2RouteContext({ page: 'home', scene: 'design', studio: 'super_agent', workType: 'design' });
-  const trackDesignModuleClick = (moduleId: string) => {
-    if (routeCtx.suppressed) return;
-    trackV2ElementClicked(
-      {
-        page: routeCtx.page,
-        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-        area: 'composer',
-        element: 'category_select',
-        option_value: sanitizeSnakeEnum(moduleId) ?? 'other',
-      },
-      { studio: routeCtx.studio, workType: routeCtx.workType },
-    );
-  };
   const [urlDraft, setUrlDraft] = useState(options.webReferenceUrl);
   const [workdirDraft, setWorkdirDraft] = useState(options.codingWorkdir);
 
@@ -1860,8 +1842,7 @@ export function ModeComposerTopBar({
                   aria-selected={selected}
                   data-active={selected || undefined}
                   className="om-sa-game-choice-row"
-                  onClick={() => {
-                    if (!selected) trackDesignModuleClick(sc.id);
+                  onClick={() => { if (!selected) trackDesignModuleSwitch(routeCtx, sc.id);
                     const nextFilters = preferredImageModelFilters(sc.id, hasInputImage);
                     const nextAuto = resolveEffectiveMediaModel(
                       getModelsFor('image', nextFilters),
@@ -1952,8 +1933,7 @@ export function ModeComposerTopBar({
                   aria-selected={selected}
                   data-active={selected || undefined}
                   className="om-sa-game-choice-row"
-                  onClick={() => {
-                    if (!selected) trackDesignModuleClick(sc.id);
+                  onClick={() => { if (!selected) trackDesignModuleSwitch(routeCtx, sc.id);
                     if (sc.id === 'image') onChange({ designFormat: 'image' });
                     else onChange(designScenarioOptionsPatch(sc.id), ['designScenario']);
                     setOpenMenu(null);
@@ -2177,8 +2157,7 @@ export function ModeComposerTopBar({
                     aria-selected={selected}
                     data-active={selected || undefined}
                     className="om-sa-game-choice-row"
-                    onClick={() => {
-                      if (!selected) trackDesignModuleClick(item.id);
+                    onClick={() => { if (!selected) trackDesignModuleSwitch(routeCtx, item.id);
                       onChange({ designFormat: item.id });
                       setOpenMenu(null);
                     }}
@@ -2249,8 +2228,7 @@ export function ModeComposerTopBar({
                         aria-selected={selected}
                         data-active={selected || undefined}
                         className="om-sa-game-choice-row"
-                        onClick={() => {
-                          if (!selected) trackDesignModuleClick(sc.id);
+                        onClick={() => { if (!selected) trackDesignModuleSwitch(routeCtx, sc.id);
                           onChange(designScenarioOptionsPatch(sc.id), ['designScenario']);
                           setOpenMenu(null);
                         }}

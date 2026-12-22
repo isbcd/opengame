@@ -20,7 +20,7 @@ import { VERSION } from './version.ts';
 import { APP_COMMIT } from './build-info.ts';
 import { resolveProviderSetupEntry } from './workspace-url.ts';
 import type { HostContext } from '../tracking/host.ts';
-import { runtimeEnv } from './runtime-env.ts';
+import { runtimeEnv, type EnvSource } from './runtime-env.ts';
 import { accountDirectory } from './account-directory.ts';
 
 type StoredAccountConfig = {
@@ -40,7 +40,7 @@ type StoredAccountConfig = {
  * account credentials file, caching by `mtimeMs` so batch sends avoid redundant JSON parses
  * and immediately reflect sign-in or sign-out transitions.
  */
-export function createSignedInAccountIdResolver(directory: string, env: NodeJS.ProcessEnv = process.env): () => string | undefined {
+export function createSignedInAccountIdResolver(directory: string, env: EnvSource = runtimeEnv.source): () => string | undefined {
   let cachedPath: string | undefined;
   let cachedMtimeMs = -1;
   let cachedUserId: string | undefined;
@@ -176,7 +176,7 @@ export async function createAppTracking(directory: string, entrypoint: Entry): P
     const tracert = resolveTracertConfig(process.env);
     if (!posthog && !tracert) return disabled();
     const primary = posthog ?? tracert!;
-    const resolveSignedInUserId = createSignedInAccountIdResolver(directory, process.env);
+    const resolveSignedInUserId = createSignedInAccountIdResolver(directory);
     const tracking = createNodeTracking({ registry: omEvents, entrypoint, enabled: true,
       identity: await loadIdentity(path.join(directory, 'tracking')), appVersion: VERSION, appCommit: APP_COMMIT,
       source: () => {

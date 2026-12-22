@@ -1,10 +1,9 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect } from 'react';
 import { designScenarios, type DesignScenarioId } from '../../../shared/design-project';
-import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
-import { trackV2ElementClicked } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
+import { trackDesignModuleSwitch } from './designModuleTracking';
 
 export type DesignDeckModuleId = 'image' | DesignScenarioId;
 
@@ -194,18 +193,7 @@ export function DesignModuleDeck({
             aria-pressed={selected}
             data-active={selected || undefined}
             onClick={() => {
-              if (!selected && !routeCtx.suppressed) {
-                trackV2ElementClicked(
-                  {
-                    page: routeCtx.page,
-                    ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-                    area: 'composer',
-                    element: 'category_select',
-                    option_value: sanitizeSnakeEnum(item.id) ?? 'other',
-                  },
-                  { studio: routeCtx.studio, workType: routeCtx.workType },
-                );
-              }
+              if (!selected) trackDesignModuleSwitch(routeCtx, item.id);
               if (item.id === 'image') onSelectImage();
               else onSelectScenario(item.id);
             }}

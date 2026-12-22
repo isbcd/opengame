@@ -2939,8 +2939,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       await workUsableMilestones
         .recordWorkCreated({
           workId: event.workId,
-          workType: event.workType,
-          workSubCategory: event.workSubCategory ?? null,
+          workType: event.workType, workSubCategory: event.workSubCategory ?? null,
           studio: event.studio,
           authorAccountId: actor.accountId,
           workspaceId: actor.externalWorkspaceId,
@@ -2978,8 +2977,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const milestone = await workUsableMilestones
         .recordUsableReached({
           workId: event.workId,
-          workType: event.workType,
-          workSubCategory: event.workSubCategory ?? null,
+          workType: event.workType, workSubCategory: event.workSubCategory ?? null,
           dedupKey: event.dedupKey,
           verification: event.verification,
           hasManualEdit: event.hasManualEdit,

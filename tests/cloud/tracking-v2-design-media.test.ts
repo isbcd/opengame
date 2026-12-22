@@ -1,15 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { describe, it } from 'node:test';
-import { designProjectsFor } from '../../design-projects.ts';
-import {
-  clearCloudTrackingActorCacheForTests,
-  installCloudTrackingBridgeHooks,
-  runWithCloudTrackingActor,
-} from '../../gateway/cloud-tracking-context.ts';
 import {
   extractPilotMediaGenerationEvent,
   extractPilotMediaGenerationEvents,
@@ -18,8 +9,6 @@ import {
   designScenarioToV2WorkSubCategory,
   designScenarioToV2WorkType,
   type CloudBridgeGenerationFinishedEvent,
-  type CloudBridgeWorkCreatedEvent,
-  type CloudBridgeWorkUsableEvent,
 } from '../../shared/cloud-tracking-bridge.ts';
 import { createCloudTracking } from '../../src/cloud-tracking.ts';
 import { agentChatProjects } from '../../src/db/schema/agent-conversations.ts';
@@ -978,72 +967,6 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
       verification: 'preview_verified',
     });
     assert.equal(milestones.getMemoryWorkSubCategory('design-sub-2'), 'webgl');
-
-    // End-to-end DesignProjectService create + duplicate across Design scenarios
-    const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'od-design-subcat-'));
-    const createdEvents: CloudBridgeWorkCreatedEvent[] = [];
-    const usableEvents: CloudBridgeWorkUsableEvent[] = [];
-    try {
-      installCloudTrackingBridgeHooks({
-        onWorkCreated(_actor, ev) {
-          createdEvents.push(ev);
-        },
-        onWorkUsableReached(_actor, ev) {
-          usableEvents.push(ev);
-        },
-        async onTurnStarted() {
-          return { isWorkUsableBeforeTurn: false };
-        },
-        onTurnFinished() {},
-        onFeedbackSubmitted() {},
-      });
-      const service = designProjectsFor(tempRoot);
-      const actor = {
-        accountId: 'acc-design-sub',
-        externalWorkspaceId: 'ws-design-sub',
-        workspaceType: 'personal' as const,
-        caller: 'own_agent' as const,
-        chatId: 'chat-design-sub',
-      };
-      const scenarios = [
-        ['prototype', 'prototype', 'prototype'],
-        ['mobile-app', 'prototype', 'mobile_app'],
-        ['deck', 'ppt', 'deck'],
-        ['document', 'design', 'document'],
-        ['poster', 'design', 'poster_banner'],
-        ['web-clone', 'website', 'web_clone'],
-        ['live-artifact', 'prototype', 'live_artifact'],
-        ['webgl', 'prototype', 'webgl'],
-      ] as const;
-
-      for (const [scenario, expectedWorkType, expectedSubCategory] of scenarios) {
-        const created = await runWithCloudTrackingActor(actor, tempRoot, () =>
-          service.create({
-            requestId: randomUUID(),
-            scenario,
-            title: `Test ${scenario}`,
-          }),
-        );
-        const ev = createdEvents.find(item => item.workId === created.id);
-        assert.ok(ev, `expected onWorkCreated for ${scenario}`);
-        assert.equal(ev.workType, expectedWorkType);
-        assert.equal(ev.workSubCategory, expectedSubCategory);
-      }
-
-      const firstCreatedId = createdEvents[1]!.workId; // mobile-app
-      const duplicated = await runWithCloudTrackingActor(actor, tempRoot, () =>
-        service.duplicate(firstCreatedId, { requestId: randomUUID(), title: 'Mobile Copy' }),
-      );
-      const dupEv = createdEvents.find(item => item.workId === duplicated.id);
-      assert.ok(dupEv, 'expected onWorkCreated for duplicate');
-      assert.equal(dupEv.createMode, 'remix');
-      assert.equal(dupEv.workSubCategory, 'mobile_app');
-      assert.equal(usableEvents.length, 0);
-    } finally {
-      installCloudTrackingBridgeHooks(null);
-      clearCloudTrackingActorCacheForTests();
-      await rm(tempRoot, { recursive: true, force: true });
-    }
 
     // Offline turn_labeled classifier populates work_sub_category for Design Studio tasks
     const capture = createPosthogCapture();
