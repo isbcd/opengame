@@ -17,7 +17,7 @@ export function confirmCredentialAccount(account: CloudAccountSummary) {
       return;
     }
     owner = { id, email };
-  } else if (account.state === 'signed-out' && owner) {
+  } else if ((account.state === 'signed-out' || account.state === 'reauth-required') && owner) {
     owner = null;
   } else {
     return;

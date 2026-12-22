@@ -204,6 +204,40 @@ it('refreshes the directory and summaries for accepted results', async () => {
   expect([...document.querySelectorAll('.om-runtime-list strong')].map(row => row.textContent)).toEqual(['Client', 'Job']);
 });
 
+it('applies confirmed local session expiry to completed operations', async () => {
+  const local = { email: 'a@example.test' };
+  await mountPanels({ local });
+  expectPanels(true);
+  await update({ state: 'reauth-required', user: local });
+  expectPanels(false);
+});
+
+it('applies confirmed local session expiry to pending operations', async () => {
+  const local = { email: 'a@example.test' };
+  const ready = Promise.withResolvers<void>();
+  const fetcher = await mountPanels({ local, ready: ready.promise });
+  await update({ state: 'reauth-required', user: local });
+  fetcher.mockClear();
+  await act(async () => ready.resolve());
+  expectPanels(false);
+  expect(toast).not.toHaveBeenCalled();
+  expect(refresh).not.toHaveBeenCalled();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('preserves the local session when an account query fails', async () => {
+  await mountPanels({ local: { email: 'a@example.test' } });
+  hooks.request.mockRejectedValueOnce(new Error('Unavailable'));
+  await act(async () => dispatchPrivateAccountChanged(false));
+  expectPanels(true);
+});
+
+it('preserves the local session during authorization', async () => {
+  await mountPanels({ local: { email: 'a@example.test' } });
+  await update({ state: 'authorizing' });
+  expectPanels(true);
+});
+
 it('normalizes local email identifiers', async () => {
   await mountPanels({ local: { email: 'a@example.test' } });
   await update({ state: 'signed-in', user: { email: 'A@example.test' } });
