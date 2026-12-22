@@ -10,11 +10,11 @@ import type {
   DesignSystemPreviewPage,
   DesignSystemSummary as CloudDesignSystemSummary,
 } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
+import { GallerySearchField } from '../components/ui/GallerySearchField';
 import { Popover } from '../components/ui/Popover';
 import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { GallerySearchField } from '../motion/GalleryFilters';
 import styles from './DesignSystemPalettePopover.module.css';
 
 export interface PaletteDesignSystemItem {

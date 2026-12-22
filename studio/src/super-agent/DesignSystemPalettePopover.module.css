@@ -161,7 +161,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .categoryBadge, .previewDesc, .swatchBar, .previewCol:has(.empty) { display: none; }
+  .body :is(.categoryBadge, .previewDesc, .swatchBar, .previewCol:has(.empty)) { display: none; }
 }
 
 .clearChip {
