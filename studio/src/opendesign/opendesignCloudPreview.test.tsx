@@ -1489,3 +1489,169 @@ describe('OPEND-8284 fitFixedDeckStageInDoc scales <deck-stage> decks cleanly in
     expect(deck.getAttribute('data-od-preview-fit-stacked-deck')).toBeNull();
   });
 });
+
+describe('OPEND-8428 Slide Deck paginated comments and OPEND-8441 preview tab recovery', () => {
+  it('enhances interactive SLIDE_REPORTER to track container mutations, clicks, keydown, and scroll events', () => {
+    const html = '<!doctype html><html><body><div class="deck"><section class="slide active">S1</section><section class="slide">S2</section></div></body></html>';
+    const srcDoc = buildInteractivePreviewSrcDoc(html, "default-src 'none'; script-src 'unsafe-inline'", { reportSlides: true });
+    expect(srcDoc).toContain("addEventListener('scroll', schedule, true)");
+    expect(srcDoc).toContain("addEventListener('click', scheduleInteraction, true)");
+    expect(srcDoc).toContain("addEventListener('keydown', scheduleInteraction, true)");
+    expect(srcDoc).toContain("css.display === 'none'");
+  });
+
+  it('preserves slide index when opening comments, provides static slide prev/next navigation, and switches back to HTML preview from CSS source (OPEND-8428, OPEND-8441)', async () => {
+    const projectId = 'proj_deck_8428';
+    const deckHtml = [
+      '<!doctype html><html><head><style>',
+      '.slide { position: absolute; inset: 0; display: none; }',
+      '.slide.active { display: block; }',
+      '</style></head><body>',
+      '<div class="deck">',
+      '  <section class="slide active"><h1 id="s1">Slide One</h1></section>',
+      '  <section class="slide"><h1 id="s2">Slide Two</h1></section>',
+      '  <section class="slide"><h1 id="s3">Slide Three</h1></section>',
+      '</div>',
+      '</body></html>',
+    ].join('\n');
+    const cssText = 'body { color: #111; }';
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'https://studio.test');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId,
+          workspaceId: 'ws_1',
+          ownerMemberId: 'mem_1',
+          visibility: 'private',
+          projectMode: 'editable',
+          isOwner: true,
+          title: 'Deck QA',
+          description: '',
+          templateId: 'deck-pitch',
+          entryPath: 'index.html',
+          headRevision: '1',
+          currentVersionId: 'ver_1',
+          createdAt: '2026-12-22T00:00:00Z',
+          updatedAt: '2026-12-22T00:00:00Z',
+          capabilities: {
+            canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+            canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+          },
+          filesManifest: [
+            { path: 'index.html', sizeBytes: deckHtml.length, blobSha256: 'a'.repeat(64), contentType: 'text/html; charset=utf-8' },
+            { path: 'styles.css', sizeBytes: cssText.length, blobSha256: 'b'.repeat(64), contentType: 'text/css; charset=utf-8' },
+          ],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '1', currentVersionId: 'ver_1', updatedAt: '2026-12-22T00:00:00Z',
+          versionCount: 1, openCommentCount: 0,
+          capabilities: {
+            canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+            canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
+        const reqPath = url.searchParams.get('filePath');
+        const body = reqPath === 'styles.css' ? cssText : deckHtml;
+        return new Response(body, { status: 200, headers: { 'Content-Type': reqPath === 'styles.css' ? 'text/css' : 'text/html' } });
+      }
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/preview-token`) {
+        return new Response(JSON.stringify({ code: 'PREVIEW_UNAVAILABLE' }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    }));
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    activeRoots.push({ root, container });
+
+    const context = {
+      workspaceId: 'ws_1', workspaceName: 'Personal', workspaceType: 'personal' as const,
+      workspaceMemberId: 'mem_1', role: 'owner' as const, memberStatus: 'active' as const,
+      lifecycleState: 'active' as const, effectiveWriteAccess: 'writable' as const,
+      permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+    };
+
+    await act(async () => {
+      root.render(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+            <CloudWorkspace
+              context={context}
+              workspaceMemberId="mem_1"
+              pilotEnabled={false}
+              select={async () => {}}
+              logout={async () => {}}
+              refreshSession={async () => {}}
+            />
+          </OpenDesignRouterProvider>
+        </OpenDesignLocaleProvider>,
+      );
+    });
+    await flushUi();
+    await flushUi();
+    await flushUi();
+
+    const interactiveIframe = container.querySelector('iframe[data-preview-mode="interactive"]') as HTMLIFrameElement;
+    expect(interactiveIframe).not.toBeNull();
+
+    // Simulate interactive deck advancing to slide 2 (index 1) via SLIDE_REPORTER postMessage.
+    await act(async () => {
+      const event = new MessageEvent('message', {
+        data: { type: 'od:preview-slide', index: 1 },
+        origin: 'null',
+        source: interactiveIframe.contentWindow,
+      });
+      window.dispatchEvent(event);
+    });
+    await flushUi();
+
+    // Open Comments panel -> switches to static mode while staying on Slide 2 (2 / 3).
+    const commentsBtn = container.querySelector<HTMLButtonElement>('button[aria-label*="评论"]')!;
+    expect(commentsBtn).not.toBeNull();
+    await act(async () => { commentsBtn.click(); });
+    await flushUi();
+    await flushUi();
+
+    expect(container.querySelector('[data-testid="cloud-slide-counter"]')?.textContent?.trim()).toBe('2 / 3');
+
+    // Next button advances to Slide 3 (3 / 3) while remaining in comment annotation mode.
+    const nextBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-slide-next"]')!;
+    await act(async () => { nextBtn.click(); });
+    await flushUi();
+    expect(container.querySelector('[data-testid="cloud-slide-counter"]')?.textContent?.trim()).toBe('3 / 3');
+    expect(nextBtn.disabled).toBe(true);
+
+    // Keyboard ArrowLeft steps back to Slide 2 (2 / 3).
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    await flushUi();
+    expect(container.querySelector('[data-testid="cloud-slide-counter"]')?.textContent?.trim()).toBe('2 / 3');
+
+    // OPEND-8441: Select styles.css (code-only file), then click Preview tab -> automatically returns to index.html preview.
+    const cssBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('aside nav button')).find(btn => btn.title === 'styles.css')!;
+    expect(cssBtn).toBeTruthy();
+    await act(async () => { cssBtn.click(); });
+    await flushUi();
+    await flushUi();
+    expect(container.querySelector('textarea[aria-label="代码"]')?.textContent).toContain('body { color: #111; }');
+
+    const previewTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.includes('预览'))!;
+    expect(previewTab).toBeTruthy();
+    await act(async () => { previewTab.click(); });
+    await flushUi();
+    await flushUi();
+    expect(container.querySelector('iframe')).not.toBeNull();
+    expect(container.querySelector('textarea[aria-label="代码"]')).toBeNull();
+  });
+});

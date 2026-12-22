@@ -14,7 +14,7 @@ import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
 import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
-import { signOutHostedAccount, useAccountSummary } from './AccountSettings';
+import { signOutHostedAccount, syncHostedActiveWorkspace, useAccountSummary, type CloudWorkspaceSummary } from './AccountSettings';
 import { buildTeamConsoleUrl } from './teamInvite';
 import { startDirectAccountSignIn } from './directSignIn';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
@@ -168,10 +168,21 @@ export function ApplicationAccountMenu({
       if (res.status === 409) {
         // Another tab won the race (0 rows updated): re-read the real active workspace without
         // broadcasting a false switch success.
+        const conflict = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
+        if (conflict?.activeWorkspace?.id) {
+          syncHostedActiveWorkspace(conflict.activeWorkspace);
+        }
         window.dispatchEvent(new Event('motion:account-resync'));
         return;
       }
       if (!res.ok) return;
+      const payload = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
+      const nextWorkspace = payload?.activeWorkspace?.id
+        ? payload.activeWorkspace
+        : workspaces.find(w => w.id === workspaceId) ?? null;
+      if (nextWorkspace) {
+        syncHostedActiveWorkspace(nextWorkspace);
+      }
       window.dispatchEvent(new Event('motion:account-changed'));
       notifyProvidersChanged();
     } catch {

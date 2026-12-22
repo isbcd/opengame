@@ -1100,6 +1100,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const headers = new Headers();
       clearAttemptCookies(headers);
       let silentToken: string | undefined;
+      let sessionWorkspaceId = membership.workspace.id;
+      let effectiveAmrPilotIdentity = amrPilotIdentity;
       if (silentSignIn) {
         const existing = readBrowserSessionToken(cookies);
         const active = existing && await resolveBrowserSession(deps.store, existing, {
@@ -1124,19 +1126,43 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         silentToken = grant.token;
       } else {
         await cancelPendingSilentSignIns(cookies);
+        // Preserve the same user's active workspace when a browser already carries a live
+        // session cookie (e.g. billing reproof from a Team workspace), so concurrent Studio
+        // tabs sharing `om_session` never reset back to the default Personal workspace.
+        const existing = readBrowserSessionToken(cookies);
+        const existingActive = existing
+          ? await resolveBrowserSession(deps.store, existing, {
+              authMode: deps.config.AUTH_MODE, cache: deps.cache,
+            }).catch(() => null)
+          : null;
+        if (
+          existingActive &&
+          existingActive.auth.userId === membership.user.id &&
+          existingActive.auth.workspaceId !== membership.workspace.id
+        ) {
+          const preserved = await deps.store.findMembership(existingActive.auth.workspaceId, membership.user.id).catch(() => null);
+          if (preserved) {
+            sessionWorkspaceId = preserved.workspace.id;
+            if (effectiveAmrPilotIdentity) {
+              effectiveAmrPilotIdentity = preserved.workspace.externalWorkspaceId
+                ? { ...effectiveAmrPilotIdentity, workspace: preserved.workspace.externalWorkspaceId }
+                : undefined;
+            }
+          }
+        }
       }
-      if (amrPilotIdentity && !deps.cache) {
+      if (effectiveAmrPilotIdentity && !deps.cache) {
         throw new CloudError('AUTH_UNAVAILABLE', 'Unable to save your AMR session.', { status: 503 });
       }
       const session = await createBrowserSession(deps.store, {
         userId: membership.user.id,
-        workspaceId: membership.workspace.id,
+        workspaceId: sessionWorkspaceId,
         ttlSec: DEFAULT_SESSION_TTL_SEC,
         token: silentToken,
       });
-      if (amrPilotIdentity) {
+      if (effectiveAmrPilotIdentity) {
         try {
-          await deps.cache!.set(amrPilotSessionCacheKey(session.tokenHash), JSON.stringify(amrPilotIdentity), DEFAULT_SESSION_TTL_SEC);
+          await deps.cache!.set(amrPilotSessionCacheKey(session.tokenHash), JSON.stringify(effectiveAmrPilotIdentity), DEFAULT_SESSION_TTL_SEC);
         } catch {
           await revokeBrowserSession(deps.store, { sessionId: session.sessionId });
           throw new CloudError('AUTH_UNAVAILABLE', 'Unable to save your AMR session.', { status: 503 });

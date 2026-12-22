@@ -1201,3 +1201,213 @@ describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => 
     }
   });
 });
+
+describe('OPEND-7909 Cloud Design Trash tab and restore/delete lifecycle', () => {
+  it('opens on Trash via ?tab=trash, lists trashed projects, restores with verbatim microsecond deletedAt, and permanently deletes after confirmation', async () => {
+    const originalUrl = window.location.href;
+    window.history.replaceState(null, '', '/design?tab=trash');
+    const deletedStamp = '2026-12-22 07:30:12.123456+00';
+    let trashed = [
+      {
+        projectId: 'proj_trash_1',
+        workspaceId: 'ws_1',
+        title: 'Aster Atelier',
+        deletedAt: deletedStamp,
+        canManageProject: true,
+      },
+      {
+        projectId: 'proj_trash_2',
+        workspaceId: 'ws_1',
+        title: 'Temp Draft',
+        deletedAt: '2026-12-22 07:31:00.654321+00',
+        canManageProject: true,
+      },
+    ];
+    const restoreCalls: Array<{ id: string; body: unknown }> = [];
+    const deleteCalls: Array<{ id: string; body: unknown }> = [];
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'https://studio.test');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === '/api/design/templates') {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === '/api/design/workspaces/ws_1/projects') {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === '/api/design/trash') {
+        return new Response(JSON.stringify({ projects: trashed }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      const restoreMatch = /^\/api\/design\/projects\/([^/]+)\/restore$/.exec(url.pathname);
+      if (method === 'POST' && restoreMatch) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        restoreCalls.push({ id: restoreMatch[1]!, body });
+        trashed = trashed.filter(item => item.projectId !== restoreMatch[1]);
+        return new Response(JSON.stringify({ projectId: restoreMatch[1], workspaceId: 'ws_1', action: 'restore', deletedAt: null }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const deleteMatch = /^\/api\/design\/projects\/([^/]+)\/delete$/.exec(url.pathname);
+      if (method === 'POST' && deleteMatch) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        deleteCalls.push({ id: deleteMatch[1]!, body });
+        trashed = trashed.filter(item => item.projectId !== deleteMatch[1]);
+        return new Response(JSON.stringify({ projectId: deleteMatch[1], workspaceId: 'ws_1', action: 'delete', deletedAt: null }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    }));
+
+    try {
+      const { CloudWorkspace } = await import('../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace');
+      const { OpenDesignRouterProvider } = await import('../../../packages/opendesign-studio/src/router');
+      const { container } = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignRouterProvider route={{ kind: 'home', view: 'projects' }} onNavigate={() => {}}>
+            <CloudWorkspace
+              context={{
+                workspaceId: 'ws_1', workspaceName: 'Personal', workspaceType: 'personal',
+                workspaceMemberId: 'mem_1', role: 'owner', memberStatus: 'active',
+                lifecycleState: 'active', effectiveWriteAccess: 'writable',
+                permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+              }}
+              workspaceMemberId="mem_1"
+              authenticated
+              pilotEnabled={false}
+              select={async () => {}}
+              logout={async () => {}}
+              refreshSession={async () => {}}
+            />
+          </OpenDesignRouterProvider>
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      await flushUi();
+
+      const trashTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'))
+        .find(btn => btn.textContent?.includes('回收站'));
+      expect(trashTab?.getAttribute('aria-pressed')).toBe('true');
+      expect(container.querySelectorAll('[data-testid="cloud-trashed-project-card"]')).toHaveLength(2);
+      expect(container.textContent).toContain('Aster Atelier');
+
+      // Restore first trashed project with exact PostgreSQL microsecond deletedAt timestamp.
+      const restoreBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-trash-restore"]')!;
+      await act(async () => { restoreBtn.click(); });
+      await flushUi();
+      await flushUi();
+      expect(restoreCalls).toEqual([{ id: 'proj_trash_1', body: { workspaceId: 'ws_1', deletedAt: deletedStamp } }]);
+      expect(container.querySelectorAll('[data-testid="cloud-trashed-project-card"]')).toHaveLength(1);
+
+      // Permanently delete remaining trashed project via confirmation dialog.
+      const deleteBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-trash-delete"]')!;
+      await act(async () => { deleteBtn.click(); });
+      await flushUi();
+      const confirmBtn = document.querySelector<HTMLButtonElement>('[data-testid="cloud-trash-delete-confirm"]')!;
+      expect(confirmBtn).not.toBeNull();
+      await act(async () => { confirmBtn.click(); });
+      await flushUi();
+      await flushUi();
+      expect(deleteCalls).toEqual([{ id: 'proj_trash_2', body: { workspaceId: 'ws_1', deletedAt: '2026-12-22 07:31:00.654321+00' } }]);
+      expect(container.querySelector('[data-testid="cloud-trash-empty"]')).not.toBeNull();
+    } finally {
+      window.history.replaceState(null, '', originalUrl);
+    }
+  });
+});
+
+describe('OPEND-8435 Companion fullscreen does not oscillate when host bridge updates', () => {
+  it('calls onToggleFullscreen exactly once on enter and once on exit without bouncing on re-renders', async () => {
+    const { CloudFileViewer } = await import('../../../packages/opendesign-studio/src/components/FileViewer');
+    const { installWorkbenchHost } = await import('../../../packages/opendesign-studio/src/platform/hosted-runtime');
+    const calls: boolean[] = [];
+    let toggleFn: (() => void) | null = null;
+    const makeHost = () => ({
+      embedded: true,
+      theme: 'light' as const,
+      apiPrefix: '',
+      assetPrefix: '/',
+      snapshot: () => ({ href: 'https://studio.test/design', theme: 'light' as const, locale: 'zh-CN' as const, locales: ['zh-CN' as const], account: { signedIn: true, email: 'a@b.c' }, tokens: {} }),
+      subscribe: () => () => {},
+      navigate: async () => true,
+      back: async () => true,
+      setLeaveGuard: () => {},
+      fetch: globalThis.fetch,
+      track: () => {},
+      setLocale: () => {},
+      openSettings: () => {},
+      signIn: () => {},
+      registerFullscreenToggle: (fn: (() => void) | null) => { toggleFn = fn; },
+      onToggleFullscreen: (next: boolean) => { calls.push(next); },
+      storage: { migrationDaemonOrigin: () => null, read: async () => null, write: async () => {} },
+    });
+    installWorkbenchHost(makeHost());
+    try {
+      const client = createDesignCloudClient('ws_1', undefined, 'mem_1');
+      const project = {
+        projectId: 'p_fs', workspaceId: 'ws_1', ownerMemberId: 'mem_1', visibility: 'private' as const,
+        projectMode: 'editable' as const, isOwner: true, title: 'FS Demo', description: '',
+        templateId: null, entryPath: 'index.html', headRevision: '1', currentVersionId: 'v1',
+        createdAt: '2026-12-22T00:00:00Z', updatedAt: '2026-12-22T00:00:00Z',
+        capabilities: {
+          canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+          canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+        },
+        filesManifest: [{ path: 'index.html', sizeBytes: 12, blobSha256: 'a'.repeat(64), contentType: 'text/html' }],
+      };
+      const controller = {
+        mutating: false,
+        setViewingFile: vi.fn(),
+        setDirty: vi.fn(),
+        readFileText: vi.fn(async () => '<html><body>Hi</body></html>'),
+        buildFileUrl: () => '/api/design/projects/p_fs/file',
+        restoreVersion: vi.fn(),
+      } as unknown as Parameters<typeof CloudFileViewer>[0]['controller'];
+      const comments = {
+        comments: [], previews: [], unreadCount: 0, openCount: 0, canComment: true, pending: false,
+        save: vi.fn(), resolve: vi.fn(), reopen: vi.fn(), remove: vi.fn(), refresh: vi.fn(),
+      } as unknown as Parameters<typeof CloudFileViewer>[0]['comments'];
+      const baseProps = {
+        controller,
+        state: {
+          project, headRevision: '1', remoteHeadRevision: '1', hasUnsavedChanges: false,
+          conflict: false, busy: false, accessDenied: false, activeViewers: [],
+        } as unknown as Parameters<typeof CloudFileViewer>[0]['state'],
+        cloud: { project, client },
+        fileName: 'index.html',
+        onSelectFile: vi.fn(),
+        source: false,
+        onSourceChange: vi.fn(),
+        comments,
+        onReload: vi.fn(),
+      };
+      const { root, container } = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <CloudFileViewer {...baseProps} />
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      expect(toggleFn).not.toBeNull();
+      await act(async () => { toggleFn!(); });
+      expect(calls).toEqual([true]);
+      // Reinstall a brand-new host object and re-render FileViewer (simulating parent state update)
+      installWorkbenchHost(makeHost());
+      await act(async () => {
+        root.render(
+          <OpenDesignLocaleProvider locale="zh-CN">
+            <CloudFileViewer {...baseProps} />
+          </OpenDesignLocaleProvider>,
+        );
+      });
+      await flushUi();
+      expect(calls).toEqual([true]);
+      // Exit fullscreen via CloudStudio button
+      const exitBtn = container.querySelector<HTMLButtonElement>('button[aria-label="退出全屏"]');
+      expect(exitBtn).not.toBeNull();
+      await act(async () => { exitBtn!.click(); });
+      expect(calls).toEqual([true, false]);
+    } finally {
+      installWorkbenchHost(undefined);
+    }
+  });
+});

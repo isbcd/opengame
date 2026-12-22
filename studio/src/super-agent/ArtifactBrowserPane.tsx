@@ -4006,6 +4006,40 @@ export function ArtifactBrowserPane({
   const isGameStudio = !embeddedEditors || studioMode === 'game';
   const designFullscreen = expanded && activeArtifact?.kind === 'design-project';
   const expandLabel = designFullscreen ? t('Exit fullscreen') : t(expanded ? 'Restore viewer' : 'Expand viewer');
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const onToggleExpandRef = useRef(onToggleExpand);
+  onToggleExpandRef.current = onToggleExpand;
+  const onOpenInDesignStudioRef = useRef(onOpenInDesignStudio);
+  onOpenInDesignStudioRef.current = onOpenInDesignStudio;
+  const onClosePaneRef = useRef(onClosePane);
+  onClosePaneRef.current = onClosePane;
+  const onAttachBrowserAnnotationRef = useRef(onAttachBrowserAnnotation);
+  onAttachBrowserAnnotationRef.current = onAttachBrowserAnnotation;
+  const embeddedDesignChatIdRef = useRef(chatId);
+  embeddedDesignChatIdRef.current = chatId;
+  const handleEmbeddedDesignNavigate = useCallback(({ projectId: nextProjectId }: { projectId?: string | null }) => {
+    if (nextProjectId) {
+      onOpenInDesignStudioRef.current(nextProjectId);
+    } else {
+      onClosePaneRef.current();
+    }
+  }, []);
+  const handleEmbeddedDesignAttach = useCallback((items: SuperAgentResourceAttachment[]) => {
+    const attach = onAttachBrowserAnnotationRef.current;
+    if (!attach) return false;
+    for (const item of items) {
+      attach(item, false, embeddedDesignChatIdRef.current);
+    }
+    return true;
+  }, []);
+  // Respect the explicit desired fullscreen boolean instead of blindly toggling `expanded`,
+  // preventing oscillation loops with FileViewer's companion fullscreen effect (OPEND-8435).
+  const handleEmbeddedDesignFullscreen = useCallback((nextFullscreen: boolean) => {
+    if (nextFullscreen !== expandedRef.current) {
+      onToggleExpandRef.current();
+    }
+  }, []);
   const isOpenDesignCloudArtifact = opendesignCloudEnabled && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
   const mergeDesignTools = !isGameStudio && !isOpenDesignCloudArtifact && !showNewTab && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
@@ -5618,25 +5652,10 @@ export function ArtifactBrowserPane({
                 projectId={activeArtifact.projectId}
                 externalRevision={`${activeArtifact.revision ?? ''}:${activeArtifact.presentedAt ?? activeArtifact.updatedAt ?? ''}`}
                 externalReloadKey={reloadKey}
-                onNavigateDesign={({ projectId: nextProjectId }) => {
-                  if (nextProjectId) {
-                    onOpenInDesignStudio(nextProjectId);
-                  } else {
-                    onClosePane();
-                  }
-                }}
-                onAttachAnnotations={
-                  onAttachBrowserAnnotation
-                    ? items => {
-                        for (const item of items) {
-                          onAttachBrowserAnnotation(item, false, chatId);
-                        }
-                        return true;
-                      }
-                    : undefined
-                }
+                onNavigateDesign={handleEmbeddedDesignNavigate}
+                onAttachAnnotations={onAttachBrowserAnnotation ? handleEmbeddedDesignAttach : undefined}
                 onActiveProjectAccessChange={onActiveDesignProjectAccessChange}
-                onToggleFullscreen={() => onToggleExpand()}
+                onToggleFullscreen={handleEmbeddedDesignFullscreen}
               />
             ) : (
               <EmbeddedDesignProjectEditor
