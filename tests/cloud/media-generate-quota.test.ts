@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { generationThumbnails } from '../../src/workers/generation-thumbnails.ts';
 import { processMediaGenerateJob, type PlatformModelGateway } from '../../src/workers/media-generate.ts';
 import { assets, assetVersions } from '../../src/db/schema/blobs-assets.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
@@ -161,4 +162,15 @@ test('media-generate skips a live claim without releasing its generation hold', 
   } as never, 'generate_media', { jobId, workspaceId: WID_A });
   assert.equal(result.skipped, true);
   assert.equal(executes, 1, 'claim locking SQL ran, but no reservation release SQL was issued');
+});
+
+test('observe-only thumbnail rendering failures remain silent', async () => {
+  const warnings: string[] = [];
+  const thumbnails = generationThumbnails({
+    libraryQuotaHardBlockEnabled: false,
+    logger: { warn: (message: string) => warnings.push(message) },
+  } as never, WID_A);
+  await thumbnails.prepare('test.png', 'a'.repeat(64), { modality: 'image', mimeType: 'image/png' } as never,
+    async () => { throw new Error('Render failed'); });
+  assert.deepEqual(warnings, []);
 });

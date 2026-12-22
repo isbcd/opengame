@@ -1,7 +1,7 @@
 import { expireIssuedUpload } from './upload-ticket-expiry.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
-import { and, asc, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gt, inArray, sql } from 'drizzle-orm';
 import { brandWebsite, publicBrandAddress } from '../../gateway/brand-network.ts';
 import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
 import type { AssetListInput, AssetReference, AssetVersion, LibraryAsset } from '../../shared/asset-library.ts';
@@ -1216,10 +1216,12 @@ export class AssetLibraryService {
       totalParts?: number;
       multipartCompleted?: boolean;
     } | null;
-    if (mp?.multipartCompleted) {
+    const active = ticket.state === 'issued' && ticket.expiresAt.getTime() > Date.now();
+    const confirmed = ['uploaded', 'processing', 'committed'].includes(ticket.state);
+    if (mp?.multipartCompleted && (active || confirmed)) {
       return { uploadId: ticket.id, completed: true, partsCount: mp.totalParts ?? 0 };
     }
-    if (ticket.state !== 'issued' || ticket.expiresAt.getTime() <= Date.now()) {
+    if (!active) {
       await expireIssuedUpload(this.db, this.storage, ticket, 'timeout');
       throw new CloudError('INVALID_ARGUMENT', 'Upload ticket is expired or no longer active', {
         status: 410,
@@ -1273,18 +1275,20 @@ export class AssetLibraryService {
 
     await this.storage.completeMultipartUpload(ticket.s3StagingKey, mp.s3UploadId, ordered);
 
-    await this.db
-      .update(uploadTickets)
-      .set(
-        asUpdate(uploadTickets, {
-          resultPayload: {
-            ...mp,
-            multipartCompleted: true,
-          },
-          updatedAt: new Date(),
-        }),
-      )
-      .where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, ctx.workspaceId)));
+    // Storage can finish after the ticket expires. Never acknowledge a lost or expired ticket.
+    const [completed] = await this.db.update(uploadTickets)
+      .set(asUpdate(uploadTickets, { resultPayload: { ...mp, multipartCompleted: true }, updatedAt: new Date() }))
+      .where(and(
+        eq(uploadTickets.id, ticket.id),
+        eq(uploadTickets.workspaceId, ctx.workspaceId),
+        eq(uploadTickets.state, 'issued'),
+        gt(uploadTickets.expiresAt, sql`clock_timestamp()`),
+      ))
+      .returning({ id: uploadTickets.id });
+    if (!completed) {
+      await expireIssuedUpload(this.db, this.storage, ticket, 'timeout');
+      throw new CloudError('INVALID_ARGUMENT', 'Upload ticket is expired or no longer active', { status: 410, applied: false });
+    }
 
     return {
       uploadId: ticket.id,

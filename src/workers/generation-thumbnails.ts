@@ -25,7 +25,7 @@ async function writeGeneratedThumbnail(
 // Thumbnail keys are shared by content hash. Never delete or overwrite a shared key on quota rejection.
 export function generationThumbnails(deps: MediaGenerateDeps, workspaceId: string) {
   const renderingFailed = () => {
-    deps.logger.warn('Failed to render a generated thumbnail', { workspaceId });
+    if (deps.libraryQuotaHardBlockEnabled) deps.logger.warn('Failed to render a generated thumbnail', { workspaceId });
     return null;
   };
   const pending: Array<() => Promise<void>> = [];

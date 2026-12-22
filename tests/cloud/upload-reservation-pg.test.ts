@@ -104,3 +104,42 @@ test('the expiry sweep aborts abandoned multipart uploads and skips processing t
   assert.deepEqual(await state(), { ticket: 'expired', hold: 'released' });
   assert.deepEqual(aborted, [id]);
 });
+
+for (const sweepFirst of [true, false]) {
+  test(`multipart completion crossing expiry fails consistently (swept: ${sweepFirst})`, options, async t => {
+    const { pool, service, storage, auth, id, state, sweep } = await fixture(t);
+    const key = uploadStagingKey(auth.workspaceId, id);
+    const clock = await pool.connect();
+    try {
+      // Hold the storage response while a separate connection advances the ticket past its deadline.
+      storage.completeMultipartUpload = async () => {
+        await storage.putObject(key, 'assembled', 'image/png');
+        await clock.query("UPDATE upload_tickets SET expires_at=now()-interval '1 minute' WHERE id=$1", [id]);
+        if (sweepFirst) await sweep();
+      };
+      const complete = () => service.completeMultipartTicket(auth, id, { parts: [{ partNumber: 1, etag: 'a' }] });
+      const status = (error: unknown) => (error as { status: number }).status;
+      const results = [
+        await complete().then(() => 200, status),
+        await complete().then(() => 200, status),
+        await service.confirmUploadTicket(auth, id).then(() => 200, status),
+      ];
+      assert.deepEqual(results, [410, 410, 410]);
+      assert.deepEqual(await state(), { ticket: 'expired', hold: 'released' });
+      assert.equal(storage.objects.has(key), false);
+    } finally {
+      clock.release();
+    }
+  });
+}
+
+test('an expired completed multipart ticket cannot replay a stale success', options, async t => {
+  const { service, pool, auth, id, state } = await fixture(t);
+  const complete = () => service.completeMultipartTicket(auth, id, { parts: [{ partNumber: 1, etag: 'a' }] });
+  assert.equal((await complete()).completed, true);
+  assert.equal((await complete()).completed, true);
+  await pool.query("UPDATE upload_tickets SET expires_at=now()-interval '1 minute' WHERE id=$1", [id]);
+  await assert.rejects(complete(), { status: 410 });
+  await assert.rejects(service.confirmUploadTicket(auth, id), { status: 410 });
+  assert.deepEqual(await state(), { ticket: 'expired', hold: 'released' });
+});

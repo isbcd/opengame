@@ -38,12 +38,3 @@ BEGIN
   RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;
---> statement-breakpoint
--- A pre-cutover writer may have finished under the old trigger while the lock group retried.
-UPDATE "library_quota_reservations" r
-SET "state" = 'released', "updated_at" = now()
-FROM "upload_tickets" t
-WHERE r."state" = 'active'
-  AND r."workspace_id" = t."workspace_id"
-  AND r."request_id" = 'project-upload:' || t."id"::text
-  AND t."state" IN ('failed', 'expired');

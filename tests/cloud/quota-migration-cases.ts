@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Hono } from 'hono';
 import { createLibraryUsageRoutes } from '../../src/routes/library-usage.ts';
-import { createLibraryQuotaGuard, reconcileWorkspaceLibraryLedger } from '../../src/services/library-quota-ledger.ts';
+import { DEFAULT_LIBRARY_QUOTA_SETTINGS } from '../../src/services/library-quota-config.ts';
+import { createLibraryQuotaGuard, reconcileWorkspaceLibraryLedger, refreshLibraryCopyReservationLocked, reserveLibraryCapacity } from '../../src/services/library-quota-ledger.ts';
 import { createDb, createDbPool } from '../../src/db/client.ts';
 import { runMigrations } from '../../src/db/migrate.ts';
 
@@ -51,13 +52,15 @@ async function setup(t: TestContext, base: string, length = 30) {
 }
 
 export function registerQuotaMigrationTests(base: string | undefined) {
-  test('0034 drains a legacy upload writer and reconciles its missed release', { skip: !base }, async t => {
+  test('0034 drains a legacy writer without reclaiming a pending project copy', { skip: !base }, async t => {
     const { pool, connectionString } = await setup(t, base!, 34);
     const id = randomUUID();
     await pool.query(`INSERT INTO upload_tickets(id,workspace_id,purpose,filename,max_bytes,s3_staging_key,expires_at)
       SELECT $1,id,'project_asset','a.png',42,'stage',now() FROM workspaces`, [id]);
     await pool.query(`INSERT INTO library_quota_reservations(workspace_id,request_id,reserved_bytes,expires_at)
       SELECT id,$1,42,now()+interval '1 hour' FROM workspaces`, ['project-upload:' + id]);
+    // An old client can overwrite a committed ticket with a stale cancellation.
+    await pool.query("UPDATE upload_tickets SET state='committed' WHERE id=$1", [id]);
     const writer = await pool.connect();
     let finished = false;
     let migration: Promise<void> | undefined;
@@ -76,7 +79,14 @@ export function registerQuotaMigrationTests(base: string | undefined) {
       await writer.query('LOCK TABLE assets IN ROW EXCLUSIVE MODE');
       await writer.query('COMMIT');
       await migration;
-      assert.equal((await pool.query('SELECT state FROM library_quota_reservations')).rows[0].state, 'released');
+      const db = createDb(pool);
+      const workspaceId = (await pool.query('SELECT id FROM workspaces')).rows[0].id;
+      const settings = { ...DEFAULT_LIBRARY_QUOTA_SETTINGS, tiers: { free: 42 }, hardBlockEnabled: true };
+      const competing = await reserveLibraryCapacity(db, {
+        workspaceId, plan: 'free', requestId: 'competing', sizeBytes: 42, settings,
+      }).then(() => 'accepted', error => error.code);
+      const copied = await refreshLibraryCopyReservationLocked(db, workspaceId, id, 42, 1800, 42, true, false);
+      assert.deepEqual({ competing, copied }, { competing: 'LIBRARY_QUOTA_EXCEEDED', copied: true });
     } finally {
       await writer.query('ROLLBACK');
       writer.release();
