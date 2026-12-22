@@ -516,7 +516,7 @@ export function ConversationStream({
   attachments: SuperAgentResourceAttachment[];
   promptDraft?: PromptDraft | null;
   waitingForPromptModel?: boolean;
-  onRestorePromptDraft?: (draft: PromptDraft, restore: () => void) => void;
+  onRestorePromptDraft?: (draft: PromptDraft, restore: () => void, cancel?: () => void) => void;
   onClearPromptDraft?: (draft: null) => void;
   onComposerEdit?: () => void;
   draftSeed?: {
@@ -745,6 +745,7 @@ export function ConversationStream({
   const sampleAttachSeqRef = useRef(0);
   const pendingSampleUploadRef = useRef<Promise<void> | null>(null);
   const submittingRef = useRef(false);
+  const [linkedSubmitPending, setLinkedSubmitPending] = useState(false);
   /**
    * Token of the currently active game scaffold request. Bumped whenever the composer scope changes or a newer
    * scaffold starts, so a late settlement of an older scaffold cannot clear the newer scope's sending state.
@@ -970,6 +971,7 @@ export function ConversationStream({
     scaffoldTokenRef.current += 1;
     setScaffoldingGame(false);
     submittingRef.current = false;
+    setLinkedSubmitPending(false);
     if (!seededThisCommitRef.current && !restoredStudioRef.current) {
       pendingDraftRequestIdRef.current = null;
       exampleDraftRef.current = null;
@@ -1732,10 +1734,11 @@ export function ConversationStream({
   // Use the redirect snapshot for refresh as well. Skip the outgoing editor
   // on a seed or a studio swap until its new text has committed.
   useEffect(() => {
-    if (!promptDraft || !active || chat || seededThisCommitRef.current || restoredStudioRef.current) return;
-    if (text.trim()) saveGuestSendDraft(snapshotGuestDraft());
+    // Optimistic clearing is reversible until the request settles.
+    if (linkedSubmitPending || !promptDraft || !active || seededThisCommitRef.current || restoredStudioRef.current) return;
+    if (!chat && text.trim()) saveGuestSendDraft(snapshotGuestDraft());
     else onClearPromptDraft?.(null);
-  }, [promptDraft, active, chat, text, snapshotGuestDraft, cloudGuest, draftOwner, onClearPromptDraft]);
+  }, [linkedSubmitPending, promptDraft, active, chat, text, snapshotGuestDraft, cloudGuest, draftOwner, onClearPromptDraft]);
 
   useEffect(() => {
     seededThisCommitRef.current = false;
@@ -1812,7 +1815,7 @@ export function ConversationStream({
       onRestorePromptDraft({
         id: link.id, model: typeof link.model === 'string' ? link.model : undefined,
         source: link.source === 'landing_home' ? link.source : undefined,
-      }, () => restoreGuestDraft(saved));
+      }, () => restoreGuestDraft(saved), saveGuestSendDraft(saved));
     } else {
       restoreGuestDraft(saved);
     }
@@ -2202,6 +2205,7 @@ export function ConversationStream({
       }, { studio: routeCtx.studio });
     }
     submittingRef.current = true;
+    if (promptDraft) setLinkedSubmitPending(true);
     const scopeAtStart = effectiveScopeKeyRef.current;
     const submittedDraftRequest = pendingDraftRequestIdRef.current;
     pendingDraftRequestIdRef.current = null;
@@ -2928,7 +2932,10 @@ export function ConversationStream({
     } finally {
       // The scope-change effect already released this flag for the new scope; a late settlement of the previous
       // scope's submit must not unlock a submit that the new scope has started since.
-      if (effectiveScopeKeyRef.current === scopeAtStart) submittingRef.current = false;
+      if (effectiveScopeKeyRef.current === scopeAtStart) {
+        submittingRef.current = false;
+        if (promptDraft) setLinkedSubmitPending(false);
+      }
     }
   };
 

@@ -868,6 +868,7 @@ export function SuperAgentWorkspace({
   const [claim, setClaim] = useState<{
     link: SuperAgentHandoffPayload | PromptDraft;
     restore?: () => void;
+    retire?: () => void;
     scope: number;
     owner: number;
     edit: number;
@@ -875,14 +876,17 @@ export function SuperAgentWorkspace({
   } | null>(null);
   const changePromptDraft = useCallback((draft: PromptDraft | null) => {
     if (!draft) {
+      claim?.retire?.();
       setClaim(null);
       if (linkedDraft) discardGuestSendDraft();
     }
     setLinkedDraft(draft && { ...draft, scope: composerScopeKey, studio });
-  }, [composerScopeKey, studio, linkedDraft]);
-  const beginPromptClaim = useCallback((link: SuperAgentHandoffPayload | PromptDraft, restore?: () => void) => {
+  }, [composerScopeKey, studio, linkedDraft, claim]);
+  const beginPromptClaim = useCallback((
+    link: SuperAgentHandoffPayload | PromptDraft, restore?: () => void, retire?: () => void,
+  ) => {
     setClaim({
-      link, restore, scope: composerScopeKey, owner: getPrivateAccountLeaveEpoch(),
+      link, restore, retire, scope: composerScopeKey, owner: getPrivateAccountLeaveEpoch(),
       edit: editRevision.current, pick: modelRevision.current,
     });
   }, [composerScopeKey]);
@@ -894,10 +898,10 @@ export function SuperAgentWorkspace({
   const selection = useMemo(() => linkedModel
     ? { ...baseSelection, runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: linkedModel.id }
     : baseSelection, [baseSelection, linkedModel]);
-  const warnedDraft = useRef<string | null>(null);
+  const warnedDraft = useRef(false);
   useEffect(() => {
-    if (!promptDraft || !linkedModel?.fallback || warnedDraft.current === promptDraft.id) return;
-    warnedDraft.current = promptDraft.id;
+    if (!promptDraft || !linkedModel?.fallback || warnedDraft.current) return;
+    warnedDraft.current = true;
     showToast(t('The selected model isn’t available. Using the default model instead.'), 'info', 'feedback');
     setLinkedDraft(previous => previous && { ...previous, model: linkedModel.id });
   }, [promptDraft, linkedModel, showToast, t]);
@@ -1969,9 +1973,11 @@ export function SuperAgentWorkspace({
     if (request !== claim) return;
     if (!id || !active || composerScopeKey !== request.scope || getPrivateAccountLeaveEpoch() !== request.owner
       || editRevision.current !== request.edit) {
+      request.retire?.();
       setClaim(null);
       return;
     }
+    warnedDraft.current = false;
     const model = request.pick === modelRevision.current ? request.link.model
       : selection.runtimeId === PILOT_RUNTIME_ID && selection.model !== 'default' ? selection.model : undefined;
     if ('id' in request.link) {
@@ -1981,6 +1987,7 @@ export function SuperAgentWorkspace({
       request.restore?.();
       return;
     }
+    request.retire?.();
     const payload = { ...request.link, model, promptLinkId: id };
     queueSuperAgentHandoff(payload, { announce: false });
     if (chatId) onChatIdChange(null, true, payload.mode ?? null);
@@ -2002,12 +2009,20 @@ export function SuperAgentWorkspace({
     // Mode by itself is ordinary studio navigation.
     if (!SUPER_AGENT_PROMPT_PARAMS.some(key => key !== 'mode' && url.searchParams.has(key))) return;
     const link = readSuperAgentPromptLink(url.search);
-    replaceGameUrl(withoutSuperAgentPromptLink(url.href));
-    if (!link) return;
+    if (!link) {
+      replaceGameUrl(withoutSuperAgentPromptLink(url.href));
+      return;
+    }
     // Supersede a staged internal action synchronously, before the subscription
     // below can dispatch it while the cross-tab claim is pending.
     consumeSuperAgentHandoffEntry();
-    beginPromptClaim(link);
+    // A reload needs the original URL until acquisition completes. Retire it
+    // on settlement or an explicit reset, never on component unmount.
+    let pending = true;
+    beginPromptClaim(link, undefined, () => {
+      if (pending && currentGameUrl().href === url.href) replaceGameUrl(withoutSuperAgentPromptLink(url.href));
+      pending = false;
+    });
   }, [active, chatId, beginPromptClaim, homeVisit, requestedMode]);
   useEffect(() => {
     applyPendingHandoff();

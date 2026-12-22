@@ -93,8 +93,10 @@ export async function gatewayRequest<T>(
     let data: Record<string, unknown> = {};
     try {
       data = (await response.json()) as Record<string, unknown>;
-    } catch {
-      // Non-JSON response body.
+    } catch (error) {
+      // Reload can interrupt the body after a 200. An empty summary would
+      // falsely signal sign-out and discard the account's pending drafts.
+      if (response.ok && path.split('?')[0] === 'account/summary') throw error;
     }
     return { response, data };
   };

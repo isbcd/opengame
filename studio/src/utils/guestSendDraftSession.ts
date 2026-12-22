@@ -50,15 +50,22 @@ function validReturn(draft: GuestDraftReturn | null): draft is GuestDraftReturn 
     && (draft.logoutRevision ?? null) === guestLogoutRevision();
 }
 
-// Consume the session entry before validation, even on the wrong route or an invalid return.
-export function takeGuestSendDraft(): GuestDraftReturn | null {
+// A linked return still needs an asynchronous tab claim after boot. Keep its
+// original expiry and session entry until the composer can start that claim.
+export function takeGuestSendDraft(boot = false): GuestDraftReturn | null {
   const claimed = pendingReturn;
   pendingReturn = null;
   try {
     const raw = readStorage('session', GUEST_SEND_DRAFT_KEY);
-    if (raw !== null) writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-    const draft = raw === null ? claimed : JSON.parse(raw) as GuestDraftReturn;
-    return validReturn(draft) ? draft : null;
+    let preserve = false;
+    try {
+      const draft = raw === null ? claimed : JSON.parse(raw) as GuestDraftReturn;
+      if (!validReturn(draft)) return null;
+      preserve = boot && raw !== null && 'promptLink' in draft;
+      return preserve ? null : draft;
+    } finally {
+      if (raw !== null && !preserve) writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
+    }
   } catch {
     // fail-open: discard unreadable backups and continue with an empty composer.
     return null;
@@ -67,7 +74,7 @@ export function takeGuestSendDraft(): GuestDraftReturn | null {
 
 // The first document must claim the return before any lazy studio route mounts.
 export function claimGuestSendDraft() {
-  pendingReturn = takeGuestSendDraft();
+  pendingReturn = takeGuestSendDraft(true);
 }
 
 export function discardGuestSendDraft() {

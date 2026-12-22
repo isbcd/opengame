@@ -152,3 +152,18 @@ describe('gatewayRequest timeouts and recovery (OPEND-6700)', () => {
     expect(stalledAttempts).toBe(3);
   });
 });
+
+it.each(['account/summary', 'account/summary?refresh=true'])('rejects an interrupted %s body instead of reporting an empty account', async path => {
+  const interrupted = new TypeError('Failed to fetch');
+  vi.stubGlobal('fetch', vi.fn(async () => ({
+    ok: true, status: 200, json: async () => { throw interrupted; },
+  })));
+  await expect(gatewayRequest(path)).rejects.toBe(interrupted);
+});
+
+it('preserves a sign-out response even if the account error body is unreadable', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({
+    ok: false, status: 401, json: async () => { throw new SyntaxError(); },
+  })));
+  await expect(gatewayRequest('account/summary')).rejects.toMatchObject({ status: 401 });
+});
