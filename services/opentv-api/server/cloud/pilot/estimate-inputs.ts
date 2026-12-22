@@ -18,7 +18,7 @@ export async function estimateInputs(
   const nodes = new Map(graph.nodes.map(n => [n.id, n.data]));
   const { assets, missing } = mediaReferences(step, nodes, planned);
   if (missing) {
-    throw new Denied(400, 'MISSING_UPSTREAM_ASSET', `Generate the upstream image "${missing.sourceNodeId}" first or include it in this run.`);
+    throw new Denied(400, 'MISSING_UPSTREAM_ASSET', `Generate the upstream ${missing.role === 'video_ref' ? 'video' : 'image'} "${missing.sourceNodeId}" first or include it in this run.`);
   }
   const videos = assets.filter(asset => asset.role === 'video_ref');
   data.inputImages = assets.length - videos.length;

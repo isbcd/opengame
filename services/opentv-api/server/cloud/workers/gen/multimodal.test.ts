@@ -1,10 +1,11 @@
+import { planMissing } from '../../routes/adapt/shots.ts';
 import { getAllowedResolutions, reconcileNodeParamsForModel } from '../../../../../../packages/opentv-shared/model-capabilities.ts';
 import { estimateInputs } from '../../pilot/estimate-inputs.ts';
 import { signQuoteCard } from '../../pilot/quotes.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Pool } from 'pg';
-import { media as createPilotMedia, normalizeCloudMediaModel } from '../../pilot/media.ts';
+import { catalogResolution, media as createPilotMedia, normalizeCloudMediaModel } from '../../pilot/media.ts';
 import { normalizeGeneratedAssetId } from '../../routes/assets/media.ts';
 import { assets as createAssetsRoutes } from '../../routes/assets/index.ts';
 import { Hono } from 'hono';
@@ -1651,8 +1652,28 @@ describe('Reference video duration sources', () => {
     assert.equal(spec.hasVideoInput, true);
   });
 
+  it('rejects a missing unscheduled upstream video during pricing', async () => {
+    const graph = chain({ model: 'happywan', durationSec: 4 });
+    await assert.rejects(estimateInputs(target, graph), {
+      status: 400, message: 'MISSING_UPSTREAM_ASSET', detail: /video.*prior/,
+    });
+    const planned = await estimateInputs(target, graph, new Set(['prior']));
+    assert.equal(planned.inputVideoSeconds, 4);
+  });
+
   it('persists the requested video duration on the take and reuses it for subsequent quotes', async () => {
     const [step] = planSteps(chain({ model: 'happywan', durationSec: 7 }) as never, 'prior');
+    await verifyDuration(step);
+  });
+
+  it('persists the Adapt shot duration for subsequent reference quotes', async () => {
+    const [step] = planMissing([{
+      id: 'prior', asset: undefined, title: 'Shot', dialogue: '', prompt: 'Pan', aspectRatio: '9:16', durationSec: 7,
+    }], { model: 'happywan', label: 'Video', resolution: '720p', ratios: ['9:16'], durations: [7], audio: false }, false);
+    await verifyDuration(step);
+  });
+
+  async function verifyDuration(step: Plan['steps'][number]) {
     const order = { workspaceId: 'ws', job_id: 'prior-job', node_id: 'prior', task_id: 'task', status: 'running', order_seq: '1' };
     let take: { durationSec: number; outputAssets: { durationSec: number }[] } | undefined;
     const query = async (sql: string, params: unknown[]) => {
@@ -1677,7 +1698,7 @@ describe('Reference video duration sources', () => {
     assert.equal(take?.outputAssets[0].durationSec, 7);
     const spec = await estimateInputs(target, chain({ outputAssets: take?.outputAssets }));
     assert.equal(spec.inputVideoSeconds, 7);
-  });
+  }
 
   it('logs one fallback and omits unknown seconds without rejecting or inventing an input duration', async t => {
     const warning = t.mock.method(console, 'warn', () => {});
@@ -1710,4 +1731,15 @@ it('uses declared video defaults across the catalog, dock and pricing including 
   await pricing.estimate(actor, { model: 'wide', nodeType: 'video', resolution: '4K' });
   await pricing.estimate(actor, { model: 'kling-4.5-preview' });
   assert.deepEqual(resolutions, ['2k', '4k', '1080p']);
+});
+
+it('honors the declared H3 default while mapping explicit 720p to 768p', () => {
+  const catalog: Parameters<typeof catalogResolution>[2] = [{
+    id: 'opendesign:minimax-h3', name: 'H3', displayName: 'H3', modality: 'video', source: 'live',
+    providerId: 'opendesign-account', providerKind: 'opendesign-account', categories: [], description: '', supportedModes: [],
+    capabilities: { resolutions: ['720p', '1080p'], defaultResolution: '1080p' },
+  }];
+  assert.equal(catalogResolution('minimax-h3', undefined, catalog), '1080p');
+  assert.equal(catalogResolution('minimax-h3', '720P', catalog), '768p');
+  assert.equal(catalogResolution('minimax-h3', undefined, []), '768p');
 });

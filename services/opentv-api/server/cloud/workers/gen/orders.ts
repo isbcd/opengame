@@ -125,7 +125,7 @@ function extractPayloadFailure(payload: Record<string, unknown>, state: string):
 }
 
 function requestedDuration(step: Step) {
-  if (step.modality !== 'video') return undefined;
+  if ((step.modality ?? 'video') !== 'video') return undefined;
   const { duration } = JSON.parse(step.body);
   return typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : undefined;
 }

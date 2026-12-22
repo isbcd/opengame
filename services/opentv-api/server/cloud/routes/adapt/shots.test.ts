@@ -105,3 +105,13 @@ it('retains normalized H3 and uppercase tiers and honors an explicit catalog def
   assert.equal(options('other', ['720P', '1080p']), '720p');
   assert.equal(options('other', ['4K', '2K'], '4K'), '4k');
 });
+
+it('accepts array resolution capabilities in Adapt without losing the catalog default', () => {
+  const options = videoOptions([
+    { ...model, model: 'kling-4.5-preview', capabilities: { ...model.capabilities, resolutions: ['1080p', '480p'] } },
+    { ...model, model: 'minimax-h3', capabilities: {
+      ...model.capabilities, resolutions: ['720p', '1080p'], defaultResolution: '1080p',
+    } },
+  ]);
+  assert.deepEqual(options.map(option => option.resolution), ['480p', '1080p']);
+});

@@ -18,7 +18,7 @@ export function mediaReferences(
     const source = nodes.get(sourceNodeId);
     const scheduled = planned?.has(sourceNodeId);
     const resolved = scheduled ? null : resolveNodeOutputAssetId(source);
-    if (!resolved && !scheduled && !(planned && role === 'video_ref')) return { missing: input } as const;
+    if (!resolved && !scheduled) return { missing: input } as const;
     add({
       role,
       assetId: resolved?.assetId ?? `planned:${sourceNodeId}`,

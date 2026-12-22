@@ -30,7 +30,10 @@ const profile = z.object({
   model: z.string(), kind: z.string(), enabled: z.boolean().optional(), display_name: z.string().optional(),
   capabilities: z.object({
     durations: z.object({ values: z.array(z.number()) }),
-    resolutions: z.object({ values: z.array(z.string()), default: z.string().optional() }),
+    resolutions: z.union([
+      z.array(z.string()),
+      z.object({ values: z.array(z.string()), default: z.string().optional() }),
+    ]),
     defaultResolution: z.string().optional(),
     ratios: z.object({ values: z.array(z.string()) }),
     supports_audio_toggle: z.boolean().optional(),

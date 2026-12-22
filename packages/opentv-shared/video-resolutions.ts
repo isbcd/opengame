@@ -23,13 +23,11 @@ export function cloudVideoResolutions(model: string, capability?: unknown, defau
     tiers.add('480p');
     tiers.add('1080p');
   }
-  const first = bare === 'minimax-h3' && tiers.has('768p') ? '768p' : tiers.has(preferred) ? preferred : '720p';
+  const first = tiers.has(preferred) ? preferred : bare === 'minimax-h3' ? '768p' : '720p';
   return [...tiers].sort((a, b) => a === first ? -1 : b === first ? 1 : height(a) - height(b));
 }
 
 export function defaultVideoResolution(model: string, requested?: string, tiers = cloudVideoResolutions(model)) {
-  if (model.replace(/^opendesign:/, '') === 'minimax-h3' && (!requested || requested.toLowerCase() === '720p')) {
-    return '768p';
-  }
-  return requested?.trim().toLowerCase() || tiers[0] || '720p';
+  const resolution = requested?.trim().toLowerCase() || tiers[0] || '720p';
+  return model.replace(/^opendesign:/, '') === 'minimax-h3' && resolution === '720p' ? '768p' : resolution;
 }
