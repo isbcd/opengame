@@ -24,6 +24,7 @@ import {
   getModeComposerPlaceholder,
 } from './ModeComposerControls';
 import { SUPER_AGENT_MODES } from './ModeResourceShowcase';
+import { getDesignScenarioInspirations } from './studioPromptStarters';
 import { registerWorkspaceUploadTests } from './fixtures/workspaceUploadTests';
 import { ConversationStream } from './ConversationStream';
 import { ArtifactBrowserPane } from './ArtifactBrowserPane';
@@ -1378,7 +1379,7 @@ it('shows Chinese image controls and keeps the design draft while docking the co
   expect(slot.contains(composer)).toBe(true);
   const exampleRow = group.querySelector('.om-sa-prompt-starters')!;
   expect(exampleRow.querySelectorAll('.om-sa-prompt-starter-card')).toHaveLength(3);
-  expect(container.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')?.textContent).toBe('随机灵感');
+  expect(slot.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')?.textContent).toBe('随机灵感');
   expect(group.nextElementSibling?.querySelector('h3')?.textContent).toBe('探索模板');
   const scroll = container.querySelector<HTMLElement>('.om-sa-messages')!;
   Object.defineProperty(scroll, 'clientHeight', { value: 600 });
@@ -7984,7 +7985,7 @@ function expectDesignLandingModule(label: string | null) {
   expect(container.querySelector('.om-sa-showcase-bar .om-sa-showcase-more')).toBeNull();
 }
 
-it('enters Design Studio from starter card with all 8 modules, floating option pills, synchronized showcase tabs, and search filtering', async () => {
+it('enters Design Studio from starter card with all modules, floating option pills, synchronized showcase tabs, and search filtering', async () => {
   setupDesignStudioMocks({ assetLoadFailures: 1 });
   const flushMore = async () => {
     await flush();
@@ -8044,6 +8045,7 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
 
     // Bare Design Studio entry starts neutral (no deck card highlighted) with integrated image controls
     expectDesignLandingModule(null);
+    expect(getDesignScenarioInspirations('general', 'en')).toContain(getComposerEditor(container).getAttribute('data-placeholder'));
     const agentPicker = container.querySelector<HTMLButtonElement>('.om-sa-composer-send .om-sa-model-trigger')!;
     expect(agentPicker.title).toBe('Codex · GPT-5');
     expect(agentPicker.hasAttribute('data-compact')).toBe(true);

@@ -298,7 +298,7 @@ it('rotates cross-modality examples on hosted Home and opens the selected exampl
   expect(third).toBe('What can Motion Studio make? Show 3 standout examples');
   await act(async () => host.querySelector<HTMLButtonElement>('.om-home-agent button')!.click());
   await settle(() => Boolean(host.querySelector('.om-sa-stream[data-mode="motion"] .om-sa-composer-editor')?.textContent));
-  expect(host.querySelector('.om-sa-composer-editor')?.textContent).toBe(third);
+  expect(host.querySelector('.om-sa-stream[data-mode="motion"] .om-sa-composer-editor')?.textContent).toBe(third);
   expect(writes).toEqual([]);
 });
 
