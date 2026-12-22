@@ -970,12 +970,38 @@ describe('Diskless Studio HTTP Routes (ETag, HEAD direct, 302 headers, DOM & GSA
         body: JSON.stringify({ projectType }),
       });
       assert.equal(response.status, 400);
-      const body = await response.json();
+      const body = await response.json() as { code: string; applied: boolean; error: string };
       assert.equal(body.code, 'INVALID_ARGUMENT');
       assert.equal(body.applied, false);
       assert.match(body.error, /projectType/);
     }
     assert.equal((await env.workspace.getCatalog(env.auth)).projects.length, 0);
+  });
+
+  it('preserves explicit project types and the default when omitted', async () => {
+    for (const projectType of ['natural_language', 'reference_video', 'legacy', undefined]) {
+      const env = createStudioTestEnv();
+      const response = await env.projectsApp.request('/motion-api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectType }),
+      });
+      assert.equal(response.status, 201);
+      const { projectId } = await response.json() as { projectId: string };
+      const project = await env.workspace.getProject(env.auth, projectId);
+      assert.equal(project.projectType, projectType ?? 'natural_language');
+    }
+  });
+
+  it('keeps the templateId requirement for template projects', async () => {
+    const env = createStudioTestEnv();
+    const response = await env.projectsApp.request('/motion-api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectType: 'template' }),
+    });
+    assert.equal(response.status, 400);
+    assert.match((await response.json() as { error: string }).error, /templateId/);
   });
 
   it('acknowledges the project event stream after its subscriptions are ready', async () => {
