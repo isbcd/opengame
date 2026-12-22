@@ -1,4 +1,4 @@
-import type { Dispatch, FormEvent, SetStateAction } from 'react';
+import { useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import type {
@@ -11,6 +11,7 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
 import { Toggle } from '../settingsPrimitives';
+import { ChannelErrorAlert } from './ChannelErrorAlert';
 import { ChannelSetupGuide } from './ChannelSetupGuide';
 import {
   extractFeishuCredentials,
@@ -31,6 +32,8 @@ export type ChannelEditorFormProps = {
   setTestResult: Dispatch<SetStateAction<ChannelTestResult | null>>;
   saving: boolean;
   formError: string | null;
+  formErrorMeta?: { code?: string; httpStatus?: number } | null;
+  testErrorMeta?: { code?: string; httpStatus?: number } | null;
   setFormError: Dispatch<SetStateAction<string | null>>;
   onClose: () => void;
   onSave: (event: FormEvent) => Promise<void>;
@@ -50,6 +53,8 @@ export function ChannelEditorForm({
   setTestResult,
   saving,
   formError,
+  formErrorMeta,
+  testErrorMeta,
   setFormError,
   onClose,
   onSave,
@@ -57,6 +62,13 @@ export function ChannelEditorForm({
   onCopyText,
 }: ChannelEditorFormProps) {
   const { t } = useI18n();
+  const [guideExpandSignal, setGuideExpandSignal] = useState(0);
+  const guideWrapperRef = useRef<HTMLDivElement>(null);
+
+  const handleOpenGuide = () => {
+    setGuideExpandSignal((prev) => prev + 1);
+    guideWrapperRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  };
 
   return (
     <section className="om-channel-editor" aria-label={form.editingId ? t('Edit channel') : t('Connect channel')}>
@@ -137,12 +149,15 @@ export function ChannelEditorForm({
           )}
         </div>
 
-        <ChannelSetupGuide
-          platform={form.platform}
-          defaultExpanded={!form.editingId}
-          fallbackSteps={activeSpec.setupSteps}
-          onCopyText={onCopyText}
-        />
+        <div ref={guideWrapperRef}>
+          <ChannelSetupGuide
+            platform={form.platform}
+            defaultExpanded={!form.editingId}
+            expandSignal={guideExpandSignal}
+            fallbackSteps={activeSpec.setupSteps}
+            onCopyText={onCopyText}
+          />
+        </div>
 
         <div className="om-channel-fields-stack">
           {activeSpec.fields.map((field) => {
@@ -259,31 +274,40 @@ export function ChannelEditorForm({
         </div>
 
         {testResult && (
-          <div
-            className="om-channel-feedback"
-            role={testResult.ok ? 'status' : 'alert'}
-            data-tone={testResult.ok ? 'success' : 'error'}
-          >
-            <RemixIcon name={testResult.ok ? 'check-line' : 'error-warning-line'} size={15} />
-            <div>
-              <strong>{testResult.ok ? t('Connection verified') : t('Connection test failed.')}</strong>
-              {(testResult.message || testResult.error) && <p>{testResult.message || testResult.error}</p>}
-              {(testResult.botIdentity?.botName || testResult.botIdentity?.botUsername) && (
-                <p>
-                  {t('Bot identity: {name}', {
-                    name: testResult.botIdentity.botName || testResult.botIdentity.botUsername || '',
-                  })}
-                </p>
-              )}
+          testResult.ok ? (
+            <div className="om-channel-feedback" role="status" data-tone="success">
+              <RemixIcon name="check-line" size={15} />
+              <div>
+                <strong>{t('Connection verified')}</strong>
+                {testResult.message && <p>{testResult.message}</p>}
+                {(testResult.botIdentity?.botName || testResult.botIdentity?.botUsername) && (
+                  <p>
+                    {t('Bot identity: {name}', {
+                      name: testResult.botIdentity.botName || testResult.botIdentity.botUsername || '',
+                    })}
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
+          ) : (
+            <ChannelErrorAlert
+              platform={form.platform}
+              rawMessage={testResult.error || testResult.message || t('Connection test failed.')}
+              code={testErrorMeta?.code}
+              httpStatus={testErrorMeta?.httpStatus}
+              onOpenGuide={handleOpenGuide}
+            />
+          )
         )}
 
         {formError && (
-          <div className="om-channel-feedback" role="alert" data-tone="error">
-            <RemixIcon name="error-warning-line" size={15} />
-            <p>{formError}</p>
-          </div>
+          <ChannelErrorAlert
+            platform={form.platform}
+            rawMessage={formError}
+            code={formErrorMeta?.code}
+            httpStatus={formErrorMeta?.httpStatus}
+            onOpenGuide={handleOpenGuide}
+          />
         )}
 
         <div className="om-channel-form-actions">

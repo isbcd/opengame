@@ -4,6 +4,7 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
 import { Toggle } from '../settingsPrimitives';
+import { ChannelErrorAlert } from './ChannelErrorAlert';
 import {
   CLOUD_PLATFORM_BY_ID,
   statusLabel,
@@ -13,6 +14,7 @@ import {
 export type ChannelSavedCardProps = {
   channel: ChannelSummary;
   busy: boolean;
+  savedTestError?: { message: string; code?: string; httpStatus?: number } | null;
   pairingsOpen: boolean;
   confirmingDelete: boolean;
   pairings: ChannelPairingRecord[];
@@ -36,6 +38,7 @@ export type ChannelSavedCardProps = {
 export function ChannelSavedCard({
   channel,
   busy,
+  savedTestError,
   pairingsOpen,
   confirmingDelete,
   pairings,
@@ -126,11 +129,15 @@ export function ChannelSavedCard({
         </span>
       </div>
 
-      {channel.lastError && (
-        <div className="om-channel-feedback" role="alert" data-tone="error">
-          <RemixIcon name="error-warning-line" size={14} />
-          <p>{channel.lastError}</p>
-        </div>
+      {(savedTestError || channel.lastError) && (
+        <ChannelErrorAlert
+          platform={channel.platform}
+          rawMessage={savedTestError?.message ?? channel.lastError}
+          code={savedTestError?.code}
+          httpStatus={savedTestError?.httpStatus}
+          compact
+          onOpenGuide={() => onOpenEdit(channel)}
+        />
       )}
 
       <div className="om-channel-saved-actions">

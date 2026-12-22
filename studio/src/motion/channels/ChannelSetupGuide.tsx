@@ -14,6 +14,7 @@ import { gatewayRequest } from '../gatewayClient';
 export type ChannelSetupGuideProps = {
   platform: ChannelPlatform;
   defaultExpanded: boolean;
+  expandSignal?: number;
   fallbackSteps: readonly string[];
   onCopyText: (text: string, feedback: string) => Promise<void>;
 };
@@ -31,6 +32,7 @@ export function resetChannelSetupGuideCacheForTests(): void {
 export function ChannelSetupGuide({
   platform,
   defaultExpanded,
+  expandSignal,
   fallbackSteps,
   onCopyText,
 }: ChannelSetupGuideProps) {
@@ -51,6 +53,12 @@ export function ChannelSetupGuide({
   useEffect(() => {
     setExpanded(defaultExpanded);
   }, [defaultExpanded, platform]);
+
+  useEffect(() => {
+    if (expandSignal && expandSignal > 0) {
+      setExpanded(true);
+    }
+  }, [expandSignal]);
 
   useEffect(() => {
     const cached = guideCache.get(cacheKey);

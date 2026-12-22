@@ -527,7 +527,11 @@
     "Guide modes": "配置方式",
     "Step {number}": "步骤 {number}",
     "View full screenshot": "查看大图",
-    "Command copied": "命令已复制"
+    "Command copied": "命令已复制",
+    "Show details": "展开排查步骤",
+    "Hide details": "收起排查步骤",
+    "Open setup guide": "查看配置指南",
+    "Raw error": "原始错误"
   },
   "ja": {
     "Channels": "チャネル",
@@ -1057,7 +1061,11 @@
     "Guide modes": "設定方式",
     "Step {number}": "ステップ {number}",
     "View full screenshot": "スクリーンショットを拡大",
-    "Command copied": "コマンドをコピーしました"
+    "Command copied": "コマンドをコピーしました",
+    "Show details": "詳細を表示",
+    "Hide details": "詳細を隠す",
+    "Open setup guide": "設定ガイドを開く",
+    "Raw error": "元のエラー"
   },
   "ko": {
     "Channels": "채널",
@@ -1587,7 +1595,11 @@
     "Guide modes": "설정 방식",
     "Step {number}": "단계 {number}",
     "View full screenshot": "전체 스크린샷 보기",
-    "Command copied": "명령어가 복사되었습니다"
+    "Command copied": "명령어가 복사되었습니다",
+    "Show details": "상세 보기",
+    "Hide details": "상세 숨기기",
+    "Open setup guide": "설정 가이드 열기",
+    "Raw error": "원본 오류"
   },
   "de": {
     "Channels": "Kanäle",
@@ -2117,7 +2129,11 @@
     "Guide modes": "Einrichtungsmodi",
     "Step {number}": "Schritt {number}",
     "View full screenshot": "Vollständigen Screenshot anzeigen",
-    "Command copied": "Befehl kopiert"
+    "Command copied": "Befehl kopiert",
+    "Show details": "Details anzeigen",
+    "Hide details": "Details ausblenden",
+    "Open setup guide": "Einrichtungsanleitung öffnen",
+    "Raw error": "Rohfehler"
   },
   "fr": {
     "Channels": "Canaux",
@@ -2647,7 +2663,11 @@
     "Guide modes": "Modes de configuration",
     "Step {number}": "Étape {number}",
     "View full screenshot": "Voir la capture en grand",
-    "Command copied": "Commande copiée"
+    "Command copied": "Commande copiée",
+    "Show details": "Afficher les détails",
+    "Hide details": "Masquer les détails",
+    "Open setup guide": "Ouvrir le guide de configuration",
+    "Raw error": "Erreur brute"
   },
   "ru": {
     "Channels": "Каналы",
@@ -3177,7 +3197,11 @@
     "Guide modes": "Способы настройки",
     "Step {number}": "Шаг {number}",
     "View full screenshot": "Открыть снимок экрана",
-    "Command copied": "Команда скопирована"
+    "Command copied": "Команда скопирована",
+    "Show details": "Показать подробности",
+    "Hide details": "Скрыть подробности",
+    "Open setup guide": "Открыть руководство по настройке",
+    "Raw error": "Исходная ошибка"
   },
   "es": {
     "Channels": "Canales",
@@ -3707,7 +3731,11 @@
     "Guide modes": "Modos de configuración",
     "Step {number}": "Paso {number}",
     "View full screenshot": "Ver captura completa",
-    "Command copied": "Comando copiado"
+    "Command copied": "Comando copiado",
+    "Show details": "Mostrar detalles",
+    "Hide details": "Ocultar detalles",
+    "Open setup guide": "Abrir guía de configuración",
+    "Raw error": "Error original"
   },
   "pt-BR": {
     "Channels": "Canais",
@@ -4237,7 +4265,11 @@
     "Guide modes": "Modos de configuração",
     "Step {number}": "Passo {number}",
     "View full screenshot": "Ver captura completa",
-    "Command copied": "Comando copiado"
+    "Command copied": "Comando copiado",
+    "Show details": "Mostrar detalhes",
+    "Hide details": "Ocultar detalhes",
+    "Open setup guide": "Abrir guia de configuração",
+    "Raw error": "Erro bruto"
   },
   "it": {
     "Channels": "Canali",
@@ -4767,7 +4799,11 @@
     "Guide modes": "Modalità di configurazione",
     "Step {number}": "Passaggio {number}",
     "View full screenshot": "Visualizza schermata completa",
-    "Command copied": "Comando copiato"
+    "Command copied": "Comando copiato",
+    "Show details": "Mostra dettagli",
+    "Hide details": "Nascondi dettagli",
+    "Open setup guide": "Apri guida di configurazione",
+    "Raw error": "Errore originale"
   },
   "tr": {
     "Channels": "Kanallar",
@@ -5297,6 +5333,10 @@
     "Guide modes": "Kurulum modları",
     "Step {number}": "Adım {number}",
     "View full screenshot": "Tam ekran görüntüsünü gör",
-    "Command copied": "Komut kopyalandı"
+    "Command copied": "Komut kopyalandı",
+    "Show details": "Ayrıntıları göster",
+    "Hide details": "Ayrıntıları gizle",
+    "Open setup guide": "Kurulum kılavuzunu aç",
+    "Raw error": "Ham hata"
   }
 }

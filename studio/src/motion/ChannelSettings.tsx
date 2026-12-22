@@ -9,7 +9,7 @@ import type {
   ChannelTestResult,
   ChannelUpdateInput,
 } from '../../../shared/channels';
-import { gatewayRequest } from './gatewayClient';
+import { gatewayRequest, type CloudApiError } from './gatewayClient';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { StudioToastViewport } from '../components/StudioToastViewport';
@@ -36,6 +36,17 @@ export type ChannelSettingsProps = {
   onNavigateView?: (nextView: 'channels' | 'personal-agent') => void;
 };
 
+type ErrorMeta = { code?: string; httpStatus?: number };
+
+function extractErrorMeta(err: unknown): ErrorMeta | null {
+  if (!err || typeof err !== 'object') return null;
+  const apiErr = err as CloudApiError;
+  const code = apiErr.errorCode ?? apiErr.code;
+  const httpStatus = typeof apiErr.status === 'number' ? apiErr.status : undefined;
+  if (!code && httpStatus === undefined) return null;
+  return { ...(code ? { code } : {}), ...(httpStatus !== undefined ? { httpStatus } : {}) };
+}
+
 export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSettingsProps = {}) {
   const { t } = useI18n();
   const toast = useToast();
@@ -49,8 +60,13 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({});
   const [testingDraft, setTestingDraft] = useState(false);
   const [testResult, setTestResult] = useState<ChannelTestResult | null>(null);
+  const [testErrorMeta, setTestErrorMeta] = useState<ErrorMeta | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [formErrorMeta, setFormErrorMeta] = useState<ErrorMeta | null>(null);
+  const [savedTestErrors, setSavedTestErrors] = useState<
+    Record<string, { message: string; code?: string; httpStatus?: number }>
+  >({});
 
   const [busyChannelId, setBusyChannelId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -139,7 +155,9 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
     setForm(createEmptyForm(platform));
     setRevealedSecrets({});
     setTestResult(null);
+    setTestErrorMeta(null);
     setFormError(null);
+    setFormErrorMeta(null);
     setFormOpen(true);
   }, []);
 
@@ -147,14 +165,18 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
     setForm(formFromChannel(channel));
     setRevealedSecrets({});
     setTestResult(null);
+    setTestErrorMeta(null);
     setFormError(null);
+    setFormErrorMeta(null);
     setFormOpen(true);
   }, []);
 
   const closeForm = useCallback(() => {
     setFormOpen(false);
     setFormError(null);
+    setFormErrorMeta(null);
     setTestResult(null);
+    setTestErrorMeta(null);
   }, []);
 
   const activeSpec = CLOUD_PLATFORM_BY_ID[form.platform];
@@ -182,7 +204,9 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
   const handleTestDraft = async () => {
     setTestingDraft(true);
     setTestResult(null);
+    setTestErrorMeta(null);
     setFormError(null);
+    setFormErrorMeta(null);
     try {
       const result = await gatewayRequest<ChannelTestResult>('channels/test', 'POST', {
         platform: form.platform,
@@ -199,6 +223,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
       }
     } catch (err) {
       if (!mountedRef.current) return;
+      setTestErrorMeta(extractErrorMeta(err));
       setTestResult({
         ok: false,
         error: err instanceof Error ? err.message : t('Connection test failed.'),
@@ -212,6 +237,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
     event.preventDefault();
     setSaving(true);
     setFormError(null);
+    setFormErrorMeta(null);
     try {
       const credentials = buildCleanedCredentials();
       const config = buildConfigPayload();
@@ -251,6 +277,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
       await loadChannels({ silent: true });
     } catch (err) {
       if (!mountedRef.current) return;
+      setFormErrorMeta(extractErrorMeta(err));
       setFormError(err instanceof Error ? err.message : t('Could not save channel.'));
     } finally {
       if (mountedRef.current) setSaving(false);
@@ -289,6 +316,21 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
         {},
       );
       if (!mountedRef.current) return;
+      if (result.ok) {
+        setSavedTestErrors((prev) => {
+          if (!prev[channel.id]) return prev;
+          const next = { ...prev };
+          delete next[channel.id];
+          return next;
+        });
+      } else {
+        setSavedTestErrors((prev) => ({
+          ...prev,
+          [channel.id]: {
+            message: result.error || result.message || t('Connection test failed.'),
+          },
+        }));
+      }
       toast.showToast(
         result.ok
           ? (result.message || t('Connection verified'))
@@ -298,7 +340,13 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
       await loadChannels({ silent: true });
     } catch (err) {
       if (!mountedRef.current) return;
-      toast.showToast(err instanceof Error ? err.message : t('Connection test failed.'), 'error');
+      const message = err instanceof Error ? err.message : t('Connection test failed.');
+      const meta = extractErrorMeta(err);
+      setSavedTestErrors((prev) => ({
+        ...prev,
+        [channel.id]: { message, ...meta },
+      }));
+      toast.showToast(message, 'error');
     } finally {
       if (mountedRef.current) setBusyChannelId(null);
     }
@@ -499,6 +547,8 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
           setTestResult={setTestResult}
           saving={saving}
           formError={formError}
+          formErrorMeta={formErrorMeta}
+          testErrorMeta={testErrorMeta}
           setFormError={setFormError}
           onClose={closeForm}
           onSave={handleSave}
@@ -536,6 +586,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
                 key={channel.id}
                 channel={channel}
                 busy={busyChannelId === channel.id}
+                savedTestError={savedTestErrors[channel.id] ?? null}
                 pairingsOpen={pairingsChannelId === channel.id}
                 confirmingDelete={confirmDeleteId === channel.id}
                 pairings={pairings}

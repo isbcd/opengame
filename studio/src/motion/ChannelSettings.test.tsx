@@ -723,4 +723,143 @@ describe('ChannelSettings pure-cloud channel management', () => {
     await flushMicrotasks();
     expect(writeText).toHaveBeenCalledWith('lark-cli config init --new --brand feishu --name odi-bot');
   });
+
+  it('renders rich ChannelErrorAlert for testDraft, save, and testSaved failures and opens the setup guide on click', async () => {
+    const existing = makeChannel({
+      id: 'ch_discord_1',
+      platform: 'discord',
+      name: 'Discord QA Bot',
+      transport: 'discord_gateway',
+      lastError: null,
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          return jsonResponse({ channels: [existing] });
+        }
+        if (url.endsWith(apiUrl('channels/test')) && method === 'POST') {
+          return jsonResponse({ ok: false, error: 'app do not have bot' });
+        }
+        if (url.endsWith(apiUrl('channels/ch_discord_1/test')) && method === 'POST') {
+          return jsonResponse({ ok: false, error: 'Gateway closed with code 4014: Disallowed intent' });
+        }
+        if (url.endsWith(apiUrl('channels/ch_discord_1')) && method === 'PATCH') {
+          return jsonResponse({ error: 'Daily limit exceeded' }, 422);
+        }
+        if (url.includes(apiUrl('channels/setup-guide')) && method === 'GET') {
+          return jsonResponse({
+            platform: 'feishu',
+            locale: 'en-US',
+            resourceId: 'ada78771-216b-4f24-b793-d447137a382c',
+            source: 'seed-fallback',
+            guide: {
+              title: 'Feishu Guide',
+              summary: 'Enable bot capability first.',
+              modes: [
+                {
+                  id: 'console',
+                  label: 'Console',
+                  steps: [{ stepNumber: 1, title: 'Enable Bot', description: 'Turn on Bot.' }],
+                },
+              ],
+            },
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // Saved card testSaved failure renders compact ChannelErrorAlert with DISCORD_INTENTS_REQUIRED.
+    const savedTestBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-saved-actions button')).find(
+      (btn) => btn.textContent?.includes('Test connection'),
+    );
+    expect(savedTestBtn).toBeDefined();
+    await act(async () => {
+      savedTestBtn!.click();
+    });
+    await flushMicrotasks();
+
+    const savedAlert = container.querySelector('.om-channel-saved-card .om-channel-error-alert');
+    expect(savedAlert).not.toBeNull();
+    expect(savedAlert!.getAttribute('data-error-code')).toBe('DISCORD_INTENTS_REQUIRED');
+    expect(savedAlert!.getAttribute('data-compact')).toBe('true');
+
+    // Expand details inside compact saved card alert.
+    const showDetailsBtn = Array.from(savedAlert!.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('Show details'),
+    );
+    expect(showDetailsBtn).toBeDefined();
+    await act(async () => {
+      showDetailsBtn!.click();
+    });
+    expect(savedAlert!.querySelectorAll('.om-channel-error-alert-bullets li').length).toBeGreaterThan(0);
+
+    // Open Feishu editor, trigger testDraft failure -> FEISHU_BOT_NOT_ENABLED alert with guide action.
+    const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]');
+    await act(async () => {
+      (feishuCard!.querySelector('button') as HTMLButtonElement).click();
+    });
+    await flushMicrotasks();
+
+    // Collapse the setup guide first, then verify clicking "Open setup guide" in the error alert re-expands it.
+    const guideToggle = container.querySelector<HTMLButtonElement>('.om-channel-guide-toggle');
+    expect(guideToggle).not.toBeNull();
+    await act(async () => {
+      guideToggle!.click();
+    });
+    expect(guideToggle!.getAttribute('aria-expanded')).toBe('false');
+
+    const draftTestBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-editor button')).find(
+      (btn) => btn.textContent?.includes('Test connection'),
+    );
+    await act(async () => {
+      draftTestBtn!.click();
+    });
+    await flushMicrotasks();
+
+    const editorAlert = container.querySelector('.om-channel-editor .om-channel-error-alert');
+    expect(editorAlert).not.toBeNull();
+    expect(editorAlert!.getAttribute('data-error-code')).toBe('FEISHU_BOT_NOT_ENABLED');
+    expect(editorAlert!.textContent).toContain('app do not have bot');
+    expect(editorAlert!.querySelectorAll('.om-channel-error-alert-bullets li').length).toBeGreaterThan(0);
+
+    const openGuideBtn = Array.from(editorAlert!.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('Open setup guide'),
+    );
+    expect(openGuideBtn).toBeDefined();
+    await act(async () => {
+      openGuideBtn!.click();
+    });
+    expect(guideToggle!.getAttribute('aria-expanded')).toBe('true');
+
+    // Verify save HTTP 422 error maps to BILLING_DAILY_LIMIT_EXCEEDED.
+    const editBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-saved-actions button')).find(
+      (btn) => btn.textContent?.includes('Edit'),
+    );
+    await act(async () => {
+      editBtn!.click();
+    });
+    await flushMicrotasks();
+    const form = container.querySelector<HTMLFormElement>('.om-channel-form');
+    await act(async () => {
+      form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
+    const saveAlert = container.querySelector('.om-channel-editor .om-channel-error-alert');
+    expect(saveAlert).not.toBeNull();
+    expect(saveAlert!.getAttribute('data-error-code')).toBe('BILLING_DAILY_LIMIT_EXCEEDED');
+  });
 });
