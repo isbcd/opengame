@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test, { type TestContext } from 'node:test';
+import type { AuthContext } from '../../src/contracts/auth.ts';
+import { createDbHandle } from '../../src/db/client.ts';
+import { runMigrations } from '../../src/db/migrate.ts';
+import { parseConfig } from '../../src/infra/config.ts';
+import { createAssetRoutes } from '../../src/routes/assets.ts';
+import { AssetLibraryService } from '../../src/services/asset-library-service.ts';
+import { createLibraryQuotaGuard } from '../../src/services/library-quota-ledger.ts';
+import { MemoryStorage } from './asset-cas-storage-fixture.ts';
+
+const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL;
+const options = { skip: !connectionString };
+
+async function fixture(t: TestContext) {
+  await runMigrations({ connectionString });
+  const handle = createDbHandle({ connectionString: connectionString! });
+  const { db, pool } = handle;
+  const workspaceId = randomUUID();
+  const userId = randomUUID();
+  const auth = { workspaceId, userId, role: 'owner', scopes: ['assets:write'] } as AuthContext;
+  t.after(async () => {
+    await pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+    await pool.query('DELETE FROM users WHERE id=$1', [userId]);
+    await handle.close();
+  });
+  await pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES($1,$2,$2)', [userId, userId]);
+  await pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES($1,$2,$2,$3)', [workspaceId, workspaceId, userId]);
+  const config = parseConfig({
+    APP_PRODUCT: 'opengame', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock',
+    DATABASE_URL: connectionString, REDIS_URL: 'redis://localhost',
+    LIBRARY_QUOTA_HARD_BLOCK_ENABLED: 'true', LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY: 'fail_closed',
+    LIBRARY_QUOTA_TIERS_GIB_JSON: JSON.stringify({ free: 100 / 1024 ** 3 }),
+  } as NodeJS.ProcessEnv);
+  const storage = new MemoryStorage();
+  const queues = { enqueueMediaIngest: async () => ({} as never) };
+  const assetService = new AssetLibraryService({ db, storage, queues, libraryQuota: createLibraryQuotaGuard({ db, config }) });
+  const routes = createAssetRoutes({ assetService, getAuth: () => auth });
+  const post = (path: string, body: object = {}) => routes.request('/uploads/' + path, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const issue = () => post('tickets', { filename: 'a.png', mimeType: 'image/png', sizeBytes: 100, multipart: true });
+  const response = await issue();
+  assert.equal(response.status, 201, await response.clone().text());
+  const { uploadId: id, s3StagingKey: key } = await response.json();
+  const complete = () => post(id + '/complete-multipart', { parts: [{ partNumber: 1, etag: 'a' }] });
+  const confirm = () => post(id + '/confirm');
+  const state = async () => (await pool.query(`SELECT t.state, r.state AS hold,
+    CASE WHEN r.state='active' THEN r.reserved_bytes::int ELSE 0 END AS bytes
+    FROM upload_tickets t JOIN library_quota_reservations r ON r.workspace_id=t.workspace_id
+    AND r.request_id='upload:'||t.id WHERE t.id=$1`, [id])).rows[0];
+  return { pool, storage, id, key, complete, confirm, issue, state };
+}
+
+const released = { state: 'expired', hold: 'released', bytes: 0 };
+
+test('completion queued behind confirmation across expiry returns 410 and frees capacity', options, async t => {
+  const { pool, storage, id, key, complete, confirm, state } = await fixture(t);
+  const writer = await pool.connect();
+  const assembled = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  storage.completeMultipartUpload = async () => {
+    await storage.putObject(key, 'assembled', 'image/png');
+    assembled.resolve();
+    await resume.promise;
+  };
+  try {
+    await pool.query("UPDATE upload_tickets SET expires_at=clock_timestamp()+interval '1 second' WHERE id=$1", [id]);
+    const first = complete();
+    await assembled.promise;
+    await writer.query('BEGIN');
+    await writer.query('SELECT id FROM upload_tickets WHERE id=$1 FOR UPDATE', [id]);
+    const waiting = (count: number) => t.waitFor(async () => {
+      const result = await writer.query(`SELECT DISTINCT pid FROM pg_locks WHERE NOT granted AND (
+        pg_backend_pid()=ANY(pg_blocking_pids(pid)) OR EXISTS (
+          SELECT 1 FROM unnest(pg_blocking_pids(pid)) blocker WHERE pg_backend_pid()=ANY(pg_blocking_pids(blocker))
+        ))`);
+      assert.equal(result.rowCount, count);
+    }, { timeout: 5000 });
+    const confirming = confirm();
+    await waiting(1);
+    resume.resolve();
+    await waiting(2);
+    const deadline = await writer.query('SELECT extract(epoch FROM expires_at-clock_timestamp()) AS seconds FROM upload_tickets WHERE id=$1', [id]);
+    assert.ok(Number(deadline.rows[0].seconds) > 0);
+    await writer.query('SELECT pg_sleep($1)', [Number(deadline.rows[0].seconds) + 0.02]);
+    await writer.query('COMMIT');
+    const statuses = [(await first).status, (await confirming).status];
+    const afterWait = await state();
+    statuses.push((await complete()).status, (await confirm()).status);
+    assert.deepEqual({ statuses, afterWait, ticket: await state() }, { statuses: [410, 410, 410, 410], afterWait: released, ticket: released });
+    assert.equal(storage.objects.has(key), false);
+  } finally {
+    resume.resolve();
+    await writer.query('ROLLBACK');
+    writer.release();
+  }
+});
+
+test('a 250 ms slow application clock cannot retain capacity after a database expiry', options, async t => {
+  const { pool, storage, id, key, complete, issue, state } = await fixture(t);
+  assert.equal((await issue()).status, 413);
+  storage.completeMultipartUpload = async () => {
+    await storage.putObject(key, 'assembled', 'image/png');
+    const { rows } = await pool.query(`UPDATE upload_tickets SET expires_at=clock_timestamp()-interval '10 milliseconds'
+      WHERE id=$1 RETURNING clock_timestamp() AS now`, [id]);
+    t.mock.timers.enable({ apis: ['Date'], now: rows[0].now.getTime() - 250 });
+  };
+  const status = (await complete()).status;
+  t.mock.timers.reset();
+  const ticket = await state();
+  assert.deepEqual({ status, ticket, next: (await issue()).status }, { status: 410, ticket: released, next: 201 });
+});
