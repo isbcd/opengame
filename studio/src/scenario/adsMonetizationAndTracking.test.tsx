@@ -18,12 +18,16 @@ import {
   setCloudAuthHint,
 } from '../utils/cloudRuntime';
 import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { findScenario } from '../../../shared/scenarios';
+import { AdsCinemaLightbox } from './AdsCinemaLightbox';
 import { AdsTemplateCollection } from './AdsTemplateCollection';
 import { AdsTemplateRecreateDialog } from './AdsTemplateRecreateDialog';
-import { reportAdsClick, resolveAdsV2WorkType } from './adsTracking';
+import { reportAdsClick, reportAdsWorkbenchSurfaceShown, resolveAdsV2WorkType } from './adsTracking';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
+import { marketplaceImageTemplates } from './marketplaceImageTemplates';
 import { ScenarioHub } from './ScenarioHub';
-import { scenarioClient } from './scenarioClient';
+import { ScenarioWorkspace } from './ScenarioWorkspace';
+import { clearScenarioListCache, scenarioClient } from './scenarioClient';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,6 +53,7 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
   let originalFetch: typeof globalThis.fetch;
 
   beforeEach(() => {
+    clearScenarioListCache();
     closeMonetizationGate();
     setCachedCloudDisklessMode(false);
     setCloudAuthHint(null);
@@ -390,4 +395,218 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
     expect(trackingV2.trackingV2PendingCount()).toBe(0);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('threads landing template workType website through AdsTemplateRecreateDialog and AdsTemplateCollection', async () => {
+    const v2ViewSpy = vi.spyOn(trackingV2, 'trackV2ElementViewed').mockReturnValue('queued');
+    const v2ClickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
+    const landingTemplate = marketplaceImageTemplates.find(item => item.formatTab === 'landing')!;
+    expect(landingTemplate).toBeTruthy();
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <AdsTemplateRecreateDialog
+            template={landingTemplate}
+            onClose={vi.fn()}
+            onCreateSingle={vi.fn()}
+            onUpgradeToKit={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const copyBtn = document.querySelector<HTMLButtonElement>('.om-hub-lightbox-copy')!;
+    const closeBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+    await act(async () => {
+      copyBtn.click();
+      closeBtn.click();
+    });
+
+    expect(v2ViewSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ area: 'template_detail', element: 'detail', template_id: landingTemplate.id }),
+      expect.objectContaining({ studio: 'motion', workType: 'website' }),
+    );
+    expect(v2ClickSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ area: 'template_detail', element: 'copy_brief', template_id: landingTemplate.id }),
+      expect.objectContaining({ studio: 'motion', workType: 'website' }),
+    );
+    expect(v2ClickSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ area: 'template_detail', element: 'dismiss', template_id: landingTemplate.id }),
+      expect.objectContaining({ studio: 'motion', workType: 'website' }),
+    );
+  });
+
+  it('keeps AdsCinemaLightbox detail modality separate from filter_value and builds distinct viewKeys per scenario/item', async () => {
+    const legacySpy = vi.spyOn(tracking, 'trackMotion').mockResolvedValue('queued');
+    const v2ViewSpy = vi.spyOn(trackingV2, 'trackV2ElementViewed').mockReturnValue('queued');
+    const { loadReportingTransport } = await import('../motion/reporting');
+    await loadReportingTransport();
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <AdsCinemaLightbox
+            scenarioId="black-friday"
+            productLabel="Coffee Mug"
+            state={{
+              index: 0,
+              items: [{
+                id: 'tiktok-reel-1',
+                src: '/demo/reel.mp4',
+                isVideo: true,
+                title: 'TikTok Reel',
+                channel: 'TikTok',
+                size: '1080x1920',
+              }],
+            }}
+            onChange={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    expect(v2ViewSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 'studio', area: 'modal', element: 'detail' }),
+      expect.objectContaining({
+        viewKey: 'ads_workbench:detail:black_friday:tiktok_reel_1',
+        studio: 'motion',
+        workType: 'motion',
+      }),
+    );
+    const surfaceViews = legacySpy.mock.calls.filter(([event]) => event === 'surface_view').map(([, payload]) => payload);
+    expect(surfaceViews.at(-1)).toEqual(expect.objectContaining({
+      area: 'ads_workbench',
+      element: 'detail',
+      scene_id: 'black-friday',
+      filter_value: 'tiktok-reel-1',
+    }));
+
+    reportAdsWorkbenchSurfaceShown('detail', undefined, 'design-full-chain', 'image');
+    expect(v2ViewSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 'studio', area: 'modal', element: 'detail' }),
+      expect.objectContaining({
+        viewKey: 'ads_workbench:detail:design_full_chain:default',
+        studio: 'motion',
+        workType: 'design',
+      }),
+    );
+  });
+
+  it.each([
+    { designEntry: false, expectedStudio: 'ads' },
+    { designEntry: true, expectedStudio: 'design' },
+  ] as const)(
+    'opens MonetizationGateModal with studioId $expectedStudio on ScenarioWorkspace background 403 (designEntry=$designEntry)',
+    async ({ designEntry, expectedStudio }) => {
+      const scenario = findScenario('design-full-chain')!;
+      const steps: Record<string, unknown> = {};
+      for (const step of scenario.steps) {
+        steps[step.id] = {
+          stepId: step.id,
+          status: step.type === 'brief' ? 'in-progress' : 'todo',
+          iterations: [],
+          activeIterationId: null,
+          bindings: {},
+          draft: {},
+          links: {},
+        };
+      }
+      const run = {
+        schemaVersion: 1,
+        id: '11111111-1111-4111-8111-111111111111',
+        scenarioId: 'design-full-chain',
+        title: 'Launch Campaign',
+        locale: 'en',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        archivedAt: null,
+        revision: 1,
+        brief: { productName: 'Ceramic Mug', pageUrl: 'https://shop.example.com/mug' },
+        activeStepId: 'brief',
+        steps,
+        pool: [],
+      };
+      let chatCreateCalls = 0;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/integration')) {
+          return Response.json({
+            name: 'OpenDesign',
+            previewUrl: 'http://127.0.0.1:4173',
+            dataDirectory: '/fixture/data',
+            deployment: { type: 'cloud' },
+            tools: [],
+            transport: {
+              type: 'streamable-http',
+              url: 'https://apps.open-design.ai/mcp',
+              auth: { mode: 'oidc' },
+            },
+          });
+        }
+        if (url.includes('/super-agent/chats') && init?.method === 'POST') {
+          chatCreateCalls += 1;
+          return Response.json({ error: 'Plus plan required', code: 'plan_required' }, { status: 403 });
+        }
+        const parsed = init?.body ? JSON.parse(String(init.body)) as { arguments?: { scenario?: { command?: string } } } : null;
+        const command = parsed?.arguments?.scenario?.command;
+        if (command === 'get' || command === 'create' || command === 'update_step' || command === 'patch') {
+          return Response.json({ run });
+        }
+        if (command === 'list') {
+          return Response.json({ runs: [], nextOffset: null });
+        }
+        return Response.json({ items: [], runs: [], products: [] });
+      }) as typeof fetch;
+
+      const chrome = { openInSuperAgent: vi.fn(), openSuperAgentChat: vi.fn() } as unknown as WorkspaceChrome;
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <WorkspaceChromeContext.Provider value={chrome}>
+              <ScenarioWorkspace
+                scenario={scenario}
+                runId={run.id}
+                designEntry={designEntry}
+                onBack={vi.fn()}
+                onRoute={vi.fn()}
+                onOpenDesignProject={vi.fn()}
+                onOpenMotionProject={vi.fn().mockResolvedValue(true)}
+                onOpenProviders={vi.fn()}
+                onOpenMcp={vi.fn()}
+              />
+              <MonetizationGateModal />
+            </WorkspaceChromeContext.Provider>
+          </I18nProvider>,
+        );
+      });
+
+      await vi.waitFor(() => {
+        const btn = container.querySelector<HTMLButtonElement>('.om-ads-demo-link');
+        expect(btn).toBeTruthy();
+        expect(btn?.disabled).toBe(false);
+      });
+
+      const makeBtn = container.querySelector<HTMLButtonElement>('.om-ads-demo-link')!;
+      await act(async () => {
+        makeBtn.click();
+      });
+
+      await vi.waitFor(() => {
+        expect(chatCreateCalls).toBe(1);
+        expect(getMonetizationGateSnapshot()).toMatchObject({
+          kind: 'plan',
+          pageName: 'creative_studio',
+          studioId: expectedStudio,
+        });
+      });
+
+      const planDialog = document.querySelector('[data-testid="plan-gate-dialog"]');
+      if (expectedStudio === 'ads') {
+        expect(planDialog?.textContent).toContain('全渠道营销海报');
+      } else {
+        expect(planDialog?.textContent).not.toContain('全渠道营销海报');
+      }
+    },
+  );
 });

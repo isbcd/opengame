@@ -24,6 +24,7 @@ import {
   CURATED_SQUARE_IDS,
   interleaveMixedFormats,
   PRODUCT_CINEMA_IDS,
+  resolveCuratedTemplateTrackingModality,
   resolveItemFormat,
   sTierCuratedPool,
   type AdsCollectionTabId,
@@ -330,10 +331,12 @@ export function AdsTemplateCollection({
   );
 
   const handleOpenCurated = (item: CuratedAdTemplate, format: TemplateFormatSpec, position: number) => {
+    const trackingModality = resolveCuratedTemplateTrackingModality(item);
     reportAdsClick('ads_templates', 'open_template', {
       templateId: item.id,
       position,
-      modality: item.createModality === 'video' ? 'video' : 'image',
+      modality: trackingModality === 'video' ? 'video' : 'image',
+      workTypeHint: trackingModality,
     });
     setRecreateTarget({ template: item, aspect: format.ratio });
   };

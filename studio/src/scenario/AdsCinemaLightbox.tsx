@@ -9,6 +9,8 @@ import { mediaEditorDestination, type StudioDestination } from '../motion/creati
 import { reportAdsClick, reportAdsDismiss, reportAdsWorkbenchSurfaceShown } from './adsTracking';
 
 export type CinemaMediaItem = {
+  id?: string;
+  itemId?: string;
   src: string;
   isVideo?: boolean;
   poster?: string;
@@ -72,7 +74,7 @@ export function AdsCinemaLightbox({
     if (!openedRef.current) {
       openedRef.current = true;
       const item = state.items[state.index];
-      reportAdsWorkbenchSurfaceShown('detail', item?.isVideo ? 'video' : 'image', scenarioId);
+      reportAdsWorkbenchSurfaceShown('detail', item?.itemId ?? item?.id, scenarioId, item?.isVideo ? 'video' : 'image');
     }
   }, [state, scenarioId]);
 

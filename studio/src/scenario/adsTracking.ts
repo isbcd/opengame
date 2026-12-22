@@ -20,15 +20,17 @@ const ADS_PAGE = { page_name: 'creative_studio', studio_id: 'ads' } as const;
 const ADS_V2_STUDIO = 'motion' as const;
 
 export type AdsWorkTypeHint = {
+  workTypeHint?: 'image' | 'video' | 'landing';
   modality?: Click['modality'] | 'landing';
   filterValue?: string;
   sceneId?: string;
 };
 
 export function resolveAdsV2WorkType(hints: AdsWorkTypeHint = {}): V2WorkType {
-  if (hints.modality === 'image') return 'design';
-  if (hints.modality === 'video') return 'motion';
-  if (hints.modality === 'landing') return 'website';
+  const hint = hints.workTypeHint ?? hints.modality;
+  if (hint === 'landing') return 'website';
+  if (hint === 'image') return 'design';
+  if (hint === 'video') return 'motion';
   const tag = (hints.filterValue ?? hints.sceneId ?? '').toLowerCase();
   if (tag === 'landing' || tag.includes('landing') || tag.includes('website') || tag.includes('shopify')) return 'website';
   if (tag === 'video' || tag.includes('video') || tag.includes('reel') || tag.includes('cinema')) return 'motion';
@@ -168,6 +170,7 @@ export function reportAdsWorkbenchSurfaceShown(
   element: 'modal' | 'detail',
   filterValue?: string,
   sceneId?: string,
+  modality?: Click['modality'] | 'landing',
 ): void {
   send('surface_view', {
     ...ADS_PAGE,
@@ -181,8 +184,8 @@ export function reportAdsWorkbenchSurfaceShown(
     area: 'modal',
     element: element === 'detail' ? 'detail' : 'open',
   }, {
-    viewKey: `ads_workbench:${element}:${sanitizeSnakeEnum(filterValue) ?? sanitizeSnakeEnum(sceneId) ?? 'default'}`,
-    ...adsV2Context({ filterValue, sceneId }),
+    viewKey: `ads_workbench:${element}:${sanitizeSnakeEnum(sceneId) ?? 'default'}:${sanitizeSnakeEnum(filterValue) ?? 'default'}`,
+    ...adsV2Context({ modality, filterValue, sceneId }),
   });
 }
 
@@ -194,6 +197,7 @@ export type AdsClickFields = {
   position?: number;
   chapterIndex?: number;
   modality?: Click['modality'];
+  workTypeHint?: 'image' | 'video' | 'landing';
   templateAction?: Click['template_action'];
   promptEdited?: boolean;
 };
@@ -212,6 +216,7 @@ export function reportAdsClick(
     position,
     chapterIndex,
     modality,
+    workTypeHint,
     templateAction,
     promptEdited,
   } = fields;
@@ -246,7 +251,7 @@ export function reportAdsClick(
     ...(validTemplateId ? { template_id: validTemplateId } : {}),
     ...(optionValue ? { option_value: optionValue } : {}),
     ...(v2Position !== undefined ? { position: v2Position } : {}),
-  }, adsV2Context({ modality, filterValue: resolvedFilter, sceneId }));
+  }, adsV2Context({ workTypeHint, modality, filterValue: resolvedFilter, sceneId }));
 }
 
 /** Observed reference upload outcome in Ads Studio recreate modal or 3-step workbench. */

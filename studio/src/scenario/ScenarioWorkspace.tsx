@@ -38,6 +38,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { startBackgroundSuperAgentTask } from '../super-agent/backgroundSuperAgentTask';
 import { buildScenarioHandoffPromptAndTitle } from './scenarioLaunch';
@@ -621,12 +622,13 @@ export function ScenarioWorkspace({
       }
       const instructions = scenarioConcisePrompt(scenario, ensuredRun, { locale, integration });
       const { prompt: promptText, title: taskTitle } = buildScenarioHandoffPromptAndTitle({ scenario, run: ensuredRun, idea, t });
+      const handoffStudio: 'design' | 'ads' = designEntry ? 'design' : 'ads';
       const payload = {
         ...buildSuperAgentHandoff(
           { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, ...(ensuredRun ? { runId: ensuredRun.id } : {}) },
           { prompt: promptText, hiddenInstructions: instructions, locale, autoSend: true, newChat: true },
         ),
-        sourceStudio: 'ads' as const,
+        sourceStudio: handoffStudio,
       };
       try {
         const started = await startBackgroundSuperAgentTask(
@@ -637,11 +639,11 @@ export function ScenarioWorkspace({
         chrome?.openInSuperAgent?.(payload);
         return null;
       } catch (error) {
-        toast.showToast(error instanceof Error && error.message ? error.message : t('Could not start Super Agent'), 'error', 'feedback');
+        if (!handleMonetizationGateError(error, { pageName: 'creative_studio', studioId: handoffStudio, modality: 'all' })) toast.showToast(error instanceof Error && error.message ? error.message : t('Could not start Super Agent'), 'error', 'feedback');
         return null;
       }
     },
-    [agentIntegrationBlocked, chrome, ensureRun, integration, locale, scenario, t, toast],
+    [agentIntegrationBlocked, chrome, designEntry, ensureRun, integration, locale, scenario, t, toast],
   );
 
   const handleCopyAgentHandoff = useCallback(
