@@ -57,6 +57,7 @@ import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { communityGames, gameApi, gameRemixIntent, gameTrialPath, loadBundledGames, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalogRuntime';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
+import { currentReturnToPath } from '../motion/authRecoveryStore';
 import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
@@ -3168,8 +3169,27 @@ export function SuperAgentWorkspace({
   const remixInFlightRef = useRef(false);
   const remixedCopyIdRef = useRef<string | null>(null);
 
+  const isUnauthorizedError = useCallback((error: unknown): boolean => {
+    if (!error || typeof error !== 'object') return false;
+    const candidate = error as { status?: unknown; code?: unknown; errorCode?: unknown; authRecovery?: { kind?: unknown } };
+    if (candidate.authRecovery?.kind === 'auth_required') return true;
+    if (candidate.status === 401) return true;
+    const code = typeof candidate.errorCode === 'string' ? candidate.errorCode : typeof candidate.code === 'string' ? candidate.code : '';
+    return /^(?:AUTH_REQUIRED|UNAUTHORIZED|UNAUTHENTICATED|SESSION_EXPIRED|REAUTH_REQUIRED)$/i.test(code);
+  }, []);
+
   const handleRemixGame = useCallback(async (game: GameCard, overrides?: GameRemixOverrides): Promise<GameCard | null> => {
     if (game.multiplayer || isExternalEmbedRemixBlocked(game.id) || remixInFlightRef.current) return null;
+    if (cloud && (cloudGuest || isKnownCloudGuest())) {
+      openEntitlementModal({
+        mode: 'guest',
+        hookId: 'template_use',
+        returnTo: currentReturnToPath(),
+        preferPopup: true,
+        attribution: { studioId: 'game' },
+      });
+      return null;
+    }
     remixInFlightRef.current = true;
     try {
       if (trialRemix.current?.game.id !== game.id || trialRemix.current.game.templatePublicationId !== game.templatePublicationId) {
@@ -3204,12 +3224,22 @@ export function SuperAgentWorkspace({
       return created.game;
     } catch (error) {
       reportGameCreate('remix', { error: error instanceof TypeError ? 'service_unavailable' : 'rejected' }, { source: game });
+      if (cloud && isUnauthorizedError(error)) {
+        openEntitlementModal({
+          mode: 'guest',
+          hookId: 'session_expired_401',
+          returnTo: currentReturnToPath(),
+          preferPopup: true,
+          attribution: { studioId: 'game' },
+        });
+        return null;
+      }
       showToast(t('Could not remix template'), 'error');
       return null;
     } finally {
       remixInFlightRef.current = false;
     }
-  }, [handlePlayGame, locale, showToast, t, updateGameRecord]);
+  }, [cloud, cloudGuest, handlePlayGame, isUnauthorizedError, locale, showToast, t, updateGameRecord]);
 
   // A ready-made edit request about one game: that game is attached whatever the draft currently holds.
   const handleSendGamePrompt = async (artifact: SuperAgentArtifact, prompt: string) => {
@@ -3354,6 +3384,16 @@ export function SuperAgentWorkspace({
     if (!publicationId && game?.multiplayer) return;
     const pin = publicationId ?? game?.templatePublicationId;
     if (pin && gameId) {
+      if (cloud && (cloudGuest || isKnownCloudGuest())) {
+        openEntitlementModal({
+          mode: 'guest',
+          hookId: 'template_use',
+          returnTo: currentReturnToPath(),
+          preferPopup: true,
+          attribution: { studioId: 'game' },
+        });
+        return null;
+      }
       if (remixingTrial.current) return;
       remixingTrial.current = true;
       const sourceChatId = routedChatIdRef.current;
@@ -3398,6 +3438,16 @@ export function SuperAgentWorkspace({
         if (!overrides) showToast(t('Remix - edit in the left input box'), 'info', 'feedback');
         return copy;
       } catch (error) {
+        if (cloud && isUnauthorizedError(error)) {
+          openEntitlementModal({
+            mode: 'guest',
+            hookId: 'session_expired_401',
+            returnTo: currentReturnToPath(),
+            preferPopup: true,
+            attribution: { studioId: 'game' },
+          });
+          return null;
+        }
         showToast(error instanceof Error ? error.message : t('Could not remix template'), 'error', 'feedback');
         return null;
       } finally {
@@ -3428,7 +3478,7 @@ export function SuperAgentWorkspace({
         : [...prev, att].slice(0, 30),
     );
     showToast(t('Attached "{title}" to prompt', { title: att.title }), 'info', 'feedback');
-  }, [handleRemixGame, applyChatSnapshot, locale, onChatIdChange, permissionMode, selection.engine, selection.model, selection.runtimeId, showToast, t]);
+  }, [cloud, cloudGuest, handleRemixGame, isUnauthorizedError, applyChatSnapshot, locale, onChatIdChange, permissionMode, selection.engine, selection.model, selection.runtimeId, showToast, t]);
 
   const externalMirrorGame = useMemo(() => {
     if (cloud || chatId || !requestedMineGame || requestedMineGame.source !== 'mine') return null;
@@ -3701,6 +3751,30 @@ export function SuperAgentWorkspace({
     if (existingChatId && (chatId !== existingChatId || activeChat?.id !== existingChatId)) return;
     const handoffAttachments = payload.attachments ?? [];
 
+    if (!existingChatId && cloud && (cloudGuest || isKnownCloudGuest())) {
+      setAttachments(handoffAttachments);
+      setDraftSeed({
+        id: pendingAutoSend.id,
+        text: payload.prompt,
+        ...(payload.requestId ? { requestId: payload.requestId } : {}),
+        ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),
+        ...(payload.contextTags?.length ? { contextTags: payload.contextTags } : {}),
+        ...(payload.motionOptions ? { motionOptions: payload.motionOptions } : {}),
+        mode: payload.mode,
+        ...(payload.designModule ? { designModule: payload.designModule } : {}),
+      });
+      openEntitlementModal({
+        mode: 'guest',
+        hookId: 'studio_generate',
+        returnTo: currentReturnToPath(),
+        preferPopup: true,
+        ...(payload.mode === 'motion' || payload.mode === 'game' || payload.mode === 'design'
+          ? { attribution: { studioId: payload.mode } }
+          : {}),
+      });
+      return;
+    }
+
     if (!existingChatId && !agentStatus.ready) {
       setDraftSeed({
         id: pendingAutoSend.id,
@@ -3822,6 +3896,8 @@ export function SuperAgentWorkspace({
   }, [
     active,
     chatId,
+    cloud,
+    cloudGuest,
     pendingAutoSend,
     sending,
     agentsLoaded,

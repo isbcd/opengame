@@ -749,8 +749,18 @@ export default function WorkspaceSearchResults({
     [coveredTemplates, t],
   );
 
+  const uniqueStudios = useMemo(() => {
+    const seen = new Set<string>();
+    return creativeStudios.filter(studio => {
+      const label = t(studio.title);
+      if (seen.has(label)) return false;
+      seen.add(label);
+      return true;
+    });
+  }, [t]);
+
   const indexedStudios = useMemo(
-    () => creativeStudios.map(studio => ({
+    () => uniqueStudios.map(studio => ({
       item: studio,
       doc: prepareSearchDocument({
         id: studio.id,
@@ -758,7 +768,7 @@ export default function WorkspaceSearchResults({
         aliases: [studio.title, studio.id],
       }),
     })),
-    [t],
+    [uniqueStudios, t],
   );
 
   const indexedCommunities = useMemo(
@@ -928,7 +938,7 @@ export default function WorkspaceSearchResults({
 
     const studioItems: SearchPaletteItem[] = (query
       ? rankPreparedSearchResults(indexedStudios, query).map(({ item }) => item)
-      : creativeStudios
+      : uniqueStudios
     ).map(studio => ({
       key: `studio:${studio.id}`,
       id: studio.id,
@@ -1108,6 +1118,7 @@ export default function WorkspaceSearchResults({
     indexedCommunities,
     indexedModels,
     indexedQuickActions,
+    uniqueStudios,
     indexedScenes,
     indexedSkills,
     indexedStudios,

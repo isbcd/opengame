@@ -393,8 +393,8 @@
 .om-epm-mrow {
   white-space: nowrap;
   display: grid;
-  grid-template-columns: 72px 1fr auto;
-  gap: 8px;
+  grid-template-columns: minmax(72px, max-content) minmax(0, 1fr) auto;
+  gap: 8px 12px;
   font-size: 12px;
   padding: 6px 0;
   border-top: 1px solid var(--motion-entitlement-border);
@@ -403,6 +403,7 @@
 }
 .om-epm-mrow:first-of-type { border-top: 0; }
 .om-epm-mrow > span:first-child { color: var(--motion-entitlement-ink-muted); }
+.om-epm-mrow > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .om-epm-st {
   font-size: 10.5px;
   font-weight: 700;

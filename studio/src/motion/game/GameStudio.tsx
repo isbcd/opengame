@@ -798,6 +798,10 @@ export function GameStudio({
   const remix = async (game: GameCard) => {
     if (remixPending.current || game.multiplayer || isExternalEmbedRemixBlocked(game.id)) return;
     if (deferred) { notify(t('Game Studio is coming in Phase 2.'), 'info'); return; }
+    if (cloud && (guestNeedsSignIn || isConfirmedCloudGuest())) {
+      requestSignIn({ action: 'remix', hookId: 'template_use', gameId: game.id, onSignedIn: () => remix(game) });
+      return;
+    }
     // Community games are not copied: a new original game is briefed from their genre, style and description.
     if (game.external && briefCloudAgent(communityRemixPrompt(game), { ...game, multiplayer: false })) return;
     remixPending.current = true;

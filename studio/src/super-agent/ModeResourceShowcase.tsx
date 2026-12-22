@@ -1364,12 +1364,19 @@ export function ModeResourceShowcase({
       return [
         { id: 'all', label: 'All', count: hasFull ? motionCatalog.length : undefined },
         { id: 'top-100-brands', label: 'TOP 100 brands' },
-        ...motionPurposes.map(purpose => ({
-          id: `purpose:${purpose}`,
-          label: purpose,
-          count: hasFull ? templatesInCollection(motionCatalog, `purpose:${purpose}` as TemplateCollection).length : undefined,
-        })),
-        { id: 'ai-technology', label: aiTechnologyIndustry, count: hasFull ? templatesInCollection(motionCatalog, 'ai-technology').length : undefined },
+        ...motionPurposes
+          .map(purpose => ({
+            id: `purpose:${purpose}`,
+            label: purpose,
+            count: hasFull ? templatesInCollection(motionCatalog, `purpose:${purpose}` as TemplateCollection).length : undefined,
+          }))
+          .filter(item => item.count === undefined || item.count > 0 || activeFilter === item.id),
+        ...(() => {
+          const aiCount = hasFull ? templatesInCollection(motionCatalog, 'ai-technology').length : undefined;
+          return aiCount === undefined || aiCount > 0 || activeFilter === 'ai-technology'
+            ? [{ id: 'ai-technology', label: aiTechnologyIndustry, count: aiCount }]
+            : [];
+        })(),
         { id: 'skills', label: 'Skill library', count: motionSkills.length },
         { id: 'brand-kit', label: 'Brand Kits' },
       ];
@@ -1517,7 +1524,7 @@ export function ModeResourceShowcase({
         ];
       }
     }
-  }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, libraryCount, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionPurposes, isZh, locale]);
+  }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, libraryCount, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionPurposes, activeFilter, isZh, locale]);
 
   const brandKitList = useWorkspaceResourceList('brand-kit', active && filters.some(filter => filter.id === 'brand-kit'));
   const resourceQuery = mode.id === 'design' || mode.id === 'research' || mode.id === 'visualization'
@@ -2219,7 +2226,7 @@ export function ModeResourceShowcase({
         }}
       >
         <div className="om-sa-game-showcase-nav">
-          <TabsList className="om-sa-game-showcase-tabs flex rounded-none bg-transparent p-0" aria-label={t('Game Studio')}>
+          <TabsList className="om-sa-game-showcase-tabs flex rounded-none bg-transparent" aria-label={t('Game Studio')}>
             <Tab value="leaderboards" className="om-sa-game-showcase-tab">
               <span className="om-sa-tab-rank-icon" aria-hidden="true"><RemixIcon name="bar-chart-fill" size={15} /><RemixIcon name="sparkling-fill" size={8} /></span>
               {t('Leaderboards')}
