@@ -382,11 +382,13 @@ it('shows the Design Skills tab count immediately on initial Design Studio load 
 });
 
 it.each([
+  { prefix: '', text: 'Keep my logo.', interrupted: true },
+  { prefix: '/studio', text: 'Keep my logo.', interrupted: true },
   { prefix: '', text: 'Keep my logo.' },
   { prefix: '/studio', text: 'Keep my logo.' },
   { prefix: '', text: '' },
   { prefix: '/studio', text: '' },
-])('restores the template and draft "$text" through hosted sign-in on $prefix/design', async ({ prefix, text }) => {
+])('restores the template and draft "$text" through hosted sign-in on $prefix/design (interrupted: $interrupted)', async ({ prefix, text, interrupted }) => {
   setCloudFeatureOverridesForTest({ designStudio: true });
   setCloudAuthHint('guest');
   const originalUrl = location.href;
@@ -406,9 +408,13 @@ it.each([
     ...item, kind: 'design-template' as const, scenario: 'prototype', category: 'Web', tags: [],
     description: '', entry: 'index.html', previewUrl: 'about:blank',
   }));
+  let userId = '';
   globalThis.fetch = vi.fn(async input => {
     const url = new URL(String(input), location.origin);
     resourceRequests.push(url.pathname);
+    if (url.pathname.endsWith('/account/summary')) return Response.json({
+      authenticated: Boolean(userId), user: userId ? { id: userId } : null, activeWorkspace: { id: 'workspace' },
+    });
     if (url.pathname.endsWith('/design/catalog/templates')) return Response.json({ items: templates });
     if (url.pathname.endsWith('/super-agent/resources') && url.searchParams.get('kind') === 'design-template') {
       return Response.json(resourceCatalog(templates, url.searchParams));
@@ -418,10 +424,10 @@ it.each([
   const restore = installPublicBaseRouting();
   const modal = vi.fn();
   const unsubscribe = subscribeEntitlementModal(modal);
-  const render = async () => {
+  const render = async (mode: 'design' | 'motion' | null = 'design') => {
     await act(async () => root.render(
       <I18nProvider initialLocale="en">
-        <SuperAgentWorkspace active chatId={null} requestedMode="design" requestedDesignModule="prototype"
+        <SuperAgentWorkspace active chatId={null} requestedMode={mode} requestedDesignModule={mode === 'design' ? 'prototype' : null}
           onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
           onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
       </I18nProvider>,
@@ -451,9 +457,31 @@ it.each([
     expect(editor().textContent).toBe(before);
     await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
     modal.mock.calls[0][0].onBeforeAuthRedirect();
+    expect(JSON.parse(readStorage('session', 'om:sa-guest-send-draft')!)).toMatchObject({ text: before, returnTo: '/design' });
     await act(async () => root.render(null));
+    if (interrupted) history.replaceState(null, '', prefix + '/motion');
     setCloudAuthHint('authenticated');
-    setPrivateSwrIdentity({ userId: 'first', workspaceId: 'workspace' });
+    userId = 'first';
+    setPrivateSwrIdentity({ userId, workspaceId: 'workspace' });
+    if (interrupted) {
+      await render('motion');
+      expect.soft(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
+      await act(async () => root.render(null));
+      dispatchCloudSignOutAccountChanged();
+      setPrivateSwrIdentity(null);
+      setCloudAuthHint('authenticated');
+      userId = 'second';
+      setPrivateSwrIdentity({ userId, workspaceId: 'workspace' });
+      history.replaceState(null, '', prefix + '/agent');
+      await render(null);
+      await act(async () => root.render(null));
+      history.replaceState(null, '', prefix + '/design');
+      await render();
+      expect.soft(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
+      expect.soft(editor().textContent).toBe('');
+      expect(chip()).toBeUndefined();
+      return;
+    }
     await render();
     expect(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
     expect(resourceRequests).toContain(api + SUPER_AGENT_API + '/resources');

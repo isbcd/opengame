@@ -4,6 +4,9 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { claimGuestSendDraft, guestLogoutRevision, takeGuestSendDraft } from './guestSendDraft';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { dispatchCloudSignOutAccountChanged } from '../utils/cloudRuntime';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import * as availability from '../gameHostBoundary/availability';
@@ -219,7 +222,7 @@ it('keeps the picked template and its replaceable example prompt across the sign
 });
 
 it('puts the saved prompt back once and forgets it', async () => {
-  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ text: 'Make a game like Turbo Kart', example: false, gameTemplate: null }));
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ text: 'Make a game like Turbo Kart', example: false, gameTemplate: null, savedAt: Date.now(), returnTo: '/', logoutRevision: guestLogoutRevision() }));
   cloudState.guest = false;
   render();
   await flush();
@@ -345,12 +348,12 @@ it('opens the guest onboarding modal instead of redirecting directly when the mo
 
 it('restores the saved prompt and requires an explicit Send even for legacy auto-send drafts', async () => {
   sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
-    text: 'Make a retro arcade shooter',
+    text: 'Make a retro arcade shooter', returnTo: '/',
     example: false,
     gameTemplate: null,
     modeId: 'game',
     autoSend: true,
-    savedAt: Date.now(),
+    savedAt: Date.now(), logoutRevision: guestLogoutRevision(),
   }));
   const cloudRuntime: AgentRuntimeInfo = {
     id: PILOT_RUNTIME_ID,
@@ -390,12 +393,12 @@ it('restores the saved prompt and requires an explicit Send even for legacy auto
 
 it('restores the prompt without auto-submitting when the guest returns after cancelling sign-in', async () => {
   sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
-    text: 'Make a neon rhythm runner',
+    text: 'Make a neon rhythm runner', returnTo: '/agent',
     example: false,
     gameTemplate: null,
     modeId: 'game',
     autoSend: true,
-    savedAt: Date.now(),
+    savedAt: Date.now(), logoutRevision: guestLogoutRevision(),
   }));
   window.history.replaceState(null, '', '/agent?auth_cancelled=1');
   try {
@@ -431,9 +434,9 @@ it('restores the prompt without auto-submitting when the guest returns after can
   }
 });
 
-it('does not auto-submit a stale saved draft older than 30 minutes', async () => {
+it('discards an expired sign-in backup without restoring or sending it', async () => {
   sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
-    text: 'Old prompt from yesterday',
+    text: 'Old prompt from yesterday', returnTo: '/',
     example: false,
     gameTemplate: null,
     modeId: 'game',
@@ -465,10 +468,11 @@ it('does not auto-submit a stale saved draft older than 30 minutes', async () =>
   await flush();
 
   expect(onSend).not.toHaveBeenCalled();
-  expect(container!.textContent).toContain('Old prompt from yesterday');
+  expect(container!.textContent).not.toContain('Old prompt from yesterday');
+  expect(readStorage('session', DRAFT_KEY)).toBeNull();
 });
 
-it('leaves a redirect draft untouched on a different route', async () => {
+it('discards a redirect draft on a different route', async () => {
   sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
     text: 'Route-specific prompt', example: false, gameTemplate: null,
     modeId: 'game', returnTo: '/studios/game', savedAt: Date.now(),
@@ -478,7 +482,7 @@ it('leaves a redirect draft untouched on a different route', async () => {
     cloudState.guest = false;
     const { onSend } = render();
     await flush();
-    expect(sessionStorage.getItem(DRAFT_KEY)).not.toBeNull();
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
     expect(container!.textContent).not.toContain('Route-specific prompt');
     expect(onSend).not.toHaveBeenCalled();
   } finally {
@@ -511,3 +515,31 @@ it('opens media sign-in in place and preserves the template model if sign-in red
     unsubscribe();
   }
 });
+
+it.each(['sign-out', 'switch', 'other route', 'expired', 'future', 'missing time', 'normal'])(
+  'limits a claimed guest draft to its original sign-in return (%s)',
+  boundary => {
+    const original = location.href;
+    const now = Date.now();
+    const savedAt = boundary === 'expired' ? now - 10 * 60_000
+      : boundary === 'future' ? now + 60_000 : boundary === 'missing time' ? undefined : now;
+    try {
+      setPrivateSwrIdentity(null);
+      history.replaceState(null, '', boundary === 'other route' ? '/motion' : '/design');
+      writeStorage('session', DRAFT_KEY, JSON.stringify({
+        text: 'My draft', returnTo: '/design', savedAt, logoutRevision: guestLogoutRevision(),
+      }));
+      claimGuestSendDraft();
+      expect(readStorage('session', DRAFT_KEY)).toBeNull();
+      setPrivateSwrIdentity({ userId: 'first' });
+      if (boundary === 'sign-out') dispatchCloudSignOutAccountChanged();
+      if (boundary === 'switch') setPrivateSwrIdentity({ userId: 'second' });
+      history.replaceState(null, '', '/design');
+      expect(takeGuestSendDraft()?.text).toBe(boundary === 'normal' ? 'My draft' : undefined);
+      expect(takeGuestSendDraft()).toBeNull();
+    } finally {
+      setPrivateSwrIdentity(null);
+      history.replaceState(null, '', original);
+    }
+  },
+);

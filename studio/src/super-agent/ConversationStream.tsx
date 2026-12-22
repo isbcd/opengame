@@ -170,10 +170,10 @@ import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { startAccountLogin } from '../motion/accountLogin';
-import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
+import { currentReturnToPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
-import { GUEST_SEND_DRAFT_KEY, guestDesignTemplate, type GuestSendDraft } from './guestSendDraft';
+import { GUEST_SEND_DRAFT_KEY, guestDesignTemplate, guestLogoutRevision, takeGuestSendDraft, type GuestSendDraft } from './guestSendDraft';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 
 const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifact['kind']>([
@@ -1482,6 +1482,7 @@ export function ConversationStream({
       ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
       returnTo: currentReturnToPath(),
       savedAt: Date.now(),
+      logoutRevision: guestLogoutRevision(),
     };
     const hasSavedDraft = Boolean(draft.text.trim() || draft.gameTemplate || draft.projectStarterId || cloneUrl);
     const serializedDraft = JSON.stringify(draft);
@@ -1733,15 +1734,8 @@ export function ConversationStream({
   const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
   useEffect(() => {
     if (!active || awaitingCloudIdentity) return;
-    let saved: GuestSendDraft | null = null;
-    try {
-      const raw = readStorage('session', GUEST_SEND_DRAFT_KEY);
-      if (raw === null) return;
-      saved = JSON.parse(raw) as GuestSendDraft;
-      if (!saved || (saved.returnTo && !matchesAuthReturnPath(saved.returnTo))) return;
-      writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
-      if (!saved || typeof saved.text !== 'string') return;
-    } catch { return; }
+    const saved = takeGuestSendDraft();
+    if (!saved) return;
     // A prompt or template handed to this composer now is newer than the one saved before signing in.
     // On in-place sign-in, preserve the live editor (including inline mentions and undo history) rather than
     // overwriting it with the plain-text redirect backup.
@@ -1754,7 +1748,7 @@ export function ConversationStream({
       || selectedStarterId
       || (activeMode?.id === 'design' && designReferenceUrl(modeOptionsRef.current)),
     );
-    if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft || (gameDraftReady && hasDraft)) return;
+    if (chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft || (gameDraftReady && hasDraft)) return;
     if (saved.modeOptions) {
       replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
       appliedMoneyDefaultPortraitRef.current = saved.appliedMoneyDefaultPortrait === true;
