@@ -308,6 +308,31 @@ it('distinguishes an empty history from a load failure and retries when reopened
   expect(listVersions).toHaveBeenCalledTimes(2);
 });
 
+it('opens recent editable projects in update order above the template catalog', async () => {
+  const onOpenProject = vi.fn();
+  const projects = Array.from({ length: 8 }, (_, i) => ({
+    projectId: String(i), title: 'Project ' + i, updatedAt: '2026-01-0' + (i + 1),
+    projectMode: i === 7 ? 'archived' : 'editable',
+  } as DesignProjectSummary));
+  const landing = (items: DesignProjectSummary[]) => (
+    <OpenDesignLocaleProvider locale="zh-CN">
+      <CloudDesignLanding catalogOnly hosted={false} pilotEnabled workspaceReadOnly={false}
+        client={{} as DesignCloudClient} templates={[]} systems={[]} projects={items}
+        create={vi.fn()} onOpenProject={onOpenProject} renderProject={() => null} />
+    </OpenDesignLocaleProvider>
+  );
+  const { container, root } = mount(landing(projects));
+  const all = () => container.querySelector('a[href="/assets?tab=design"]');
+  expect(all()?.textContent).toBe('全部');
+  expect(container.querySelector('h2')?.textContent).toBe('最近项目');
+  const cards = container.querySelectorAll<HTMLButtonElement>('section[aria-label="最近项目"] button');
+  expect(Array.from(cards, card => card.textContent)).toEqual([6, 5, 4, 3, 2, 1].map(i => 'Project ' + i));
+  await act(async () => cards[0]!.click());
+  expect(onOpenProject).toHaveBeenCalledWith(projects[6]);
+  await act(async () => root.render(landing(projects.slice(1))));
+  expect(all()).toBeNull();
+});
+
 it('hides My Designs in the embedded catalog and keeps categories available while searching systems', async () => {
   const { container } = mount(
     <OpenDesignLocaleProvider locale="zh-CN">
@@ -316,7 +341,7 @@ it('hides My Designs in the embedded catalog and keeps categories available whil
         client={{ buildTemplatePreviewUrl: () => 'about:blank' } as DesignCloudClient}
         templates={[{ templateId: 'mobile-app', title: 'Mobile demo', entryPath: 'index.html' }]}
         systems={[{ id: 'sample', name: 'Sample system', category: 'Brand', description: '', swatches: [], previewPages: [], readOnly: true }]}
-        projects={[]} create={vi.fn()} renderProject={() => null}
+        projects={[]} create={vi.fn()} onOpenProject={vi.fn()} renderProject={() => null}
       />
     </OpenDesignLocaleProvider>,
   );

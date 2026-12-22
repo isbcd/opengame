@@ -3558,7 +3558,7 @@ export function ConversationStream({
               onGameLibraryCount={onGameLibraryCount}
               onPreloadGameFeed={onPreloadGameFeed}
               composer={landingComposer}
-              designInspiration={null}
+              designInspiration={designIntegratedComposer && randomInspiration}
               onApplyTemplate={handleApplyTemplate}
               onFocusComposer={focusModeComposer}
               onPickPrompt={(prompt, meta) => {
@@ -4130,6 +4130,7 @@ export function ConversationStream({
             ref={mentionMenuRef}
             open={mentionMenuOpen && !hasPendingApproval}
             source={mentionMenuSource}
+            hideBrandKit={designIntegratedComposer}
             anchorRef={mentionMenuSource === 'design-attachments' ? attachmentTriggerRef : composerShellRef}
             query={mentionQuery}
             category={mentionCategory}
@@ -4483,7 +4484,7 @@ export function ConversationStream({
 
               {!compactAgentPicker && agentModelPicker}
               {designFooterControls}
-              {integratedComposer && randomInspiration}
+              {integratedComposer && !designIntegratedComposer && randomInspiration}
             </div>
 
             <div className="om-sa-composer-send" data-compact-agent={compactAgentPicker || undefined}>

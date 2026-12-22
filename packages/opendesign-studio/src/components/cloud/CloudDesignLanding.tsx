@@ -1,5 +1,5 @@
 import { ArrowUp, Brush, ChevronDown, ChevronLeft, ChevronRight, Plus, Search, Sparkles, X } from '../../shims/lucide-icons';
-import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui-tabs';
+import { Button, Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui-tabs';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n';
 import { workbenchHost } from '../../platform/hosted-runtime';
@@ -12,7 +12,10 @@ import { CloudDesignSystemPopover } from './CloudDesignSystemPopover';
 import { catalogCopy } from './catalog-copy';
 import { categories, category, sceneCopy, scenes, type Scene } from './design-landing-catalog';
 import { DesignDeckArtwork } from './DesignDeckArtwork';
+import { DesignProjectCover } from './DesignProjectCover';
 import styles from './CloudDesignLanding.module.css';
+
+const RECENT_LIMIT = 6;
 
 type Tab = typeof categories[number] | 'all' | 'projects' | 'trash' | 'systems';
 type Gallery = { kind: 'templates' | 'systems'; id?: string };
@@ -34,6 +37,7 @@ interface Props {
   onAttachTemplate?(item: DesignTemplate): void;
   onAttachSystem?(item: DesignSystemSummary): void;
   create(input: Omit<DesignTemplateProjectInput, 'requestId'>, prompt?: string): Promise<void>;
+  onOpenProject(project: DesignProjectSummary): void;
   renderProject(project: DesignProjectSummary): ReactNode;
   renderTrashedProject?(project: DesignTrashedProjectSummary): ReactNode;
 }
@@ -268,6 +272,7 @@ export function CloudDesignLanding({
   onAttachTemplate,
   onAttachSystem,
   create,
+  onOpenProject,
   renderProject,
   renderTrashedProject,
 }: Props) {
@@ -420,6 +425,13 @@ export function CloudDesignLanding({
     for (const item of sorted) (groups[category(item)] ??= []).push(item);
     return { all: sorted, ...groups };
   }, [templates]);
+  const recentProjects = useMemo(() => {
+    if (isGuest || tab === 'projects') return [];
+    return (projects ?? [])
+      .filter(project => project.projectMode === 'editable')
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .slice(0, RECENT_LIMIT + 1);
+  }, [isGuest, projects, tab]);
   const visibleProjects = projects?.filter(item => matches(item.title));
   const visibleTrashed = trashedProjects?.filter(item => matches(item.title));
   const visibleSystems = systems.filter(item => matches(item.name, item.category, item.description));
@@ -516,6 +528,26 @@ export function CloudDesignLanding({
         </button>)}
       </div>
     </section>}
+    {recentProjects.length > 0 && (
+      <section className={styles.panel} aria-label={zh ? '最近项目' : 'Recent projects'}>
+        <div className={styles.panelHeader}>
+          <h2>{zh ? '最近项目' : 'Recent projects'}</h2>
+          {recentProjects.length > RECENT_LIMIT && (
+            <a className={styles.viewAll} href="/assets?tab=design">{zh ? '全部' : 'View all'}</a>
+          )}
+        </div>
+        <div className={styles.recentRow}>
+          {recentProjects.slice(0, RECENT_LIMIT).map(project => (
+            <Button key={project.projectId} type="button" variant="plain" className={styles.recentCard}
+              title={project.title} onClick={() => onOpenProject(project)}>
+              <DesignProjectCover client={client} project={project}
+                key={JSON.stringify([client.workspaceId, project.projectId, project.currentVersionId, project.headRevision, project.updatedAt])} />
+              <span className={styles.recentTitle} dir="auto">{project.title}</span>
+            </Button>
+          ))}
+        </div>
+      </section>
+    )}
     <section className={styles.panel}>
       <div className={styles.panelHeader}>
         <h2>{zh ? '探索模板' : 'Discover templates'}</h2>

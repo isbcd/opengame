@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { DesignProject } from '../../../shared/design-project';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { designClient } from '../design/designClient';
@@ -13,6 +13,17 @@ import { projectHref } from './workspaceRouting';
 import { motionApi, type ProjectCatalog, type SavedProject } from './useWorkspace';
 import './assets.css';
 import './studioProjects.css';
+
+const AssetDesignCover = lazy(() => import('./AssetDesignCover'));
+
+function DesignCover({ project, size }: { project: DesignProject; size: number }) {
+  return (
+    <Suspense fallback={<RemixIcon name="layout-2-line" size={size} />}>
+      <AssetDesignCover key={JSON.stringify([project.id, project.revision, project.versionId, project.updatedAt])}
+        project={project} />
+    </Suspense>
+  );
+}
 
 export type AssetLibraryViewMode = 'grid' | 'list';
 export type AssetVisibilityFilter = 'all' | 'private' | 'team';
@@ -245,8 +256,8 @@ export function DesignProjectsGrid({
           return (
             <div key={project.id} className="om-asset-list-row om-card" role="listitem">
               <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => openDesignProject(project.id)}>
-                <span className="om-asset-list-thumb om-media-surface">
-                  <RemixIcon name="layout-2-line" size={18} />
+                <span className="om-asset-list-thumb om-media-surface" data-kind="design">
+                  <DesignCover project={project} size={18} />
                 </span>
                 <span className="om-asset-list-main">
                   <strong title={project.title}>{project.title}</strong>
@@ -292,7 +303,7 @@ function DesignProjectTile({
     <div className="om-asset-tile om-card">
       <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => openDesignProject(project.id)}>
         <span className="om-asset-preview om-media-surface" data-kind="design">
-          <RemixIcon name="layout-2-line" size={30} />
+          <DesignCover project={project} size={30} />
         </span>
         <span className="om-asset-tile-caption">
           <strong title={project.title}>{project.title}</strong>

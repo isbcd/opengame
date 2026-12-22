@@ -431,6 +431,7 @@ function Projects({
             </div>
           </article>;
         }}
+        onOpenProject={openProject}
         renderProject={project => {
           const matchedTemplate = project.templateId ? templates.find(item => item.templateId === project.templateId) : undefined;
           const posterUrl = matchedTemplate?.previewPosterUrl;

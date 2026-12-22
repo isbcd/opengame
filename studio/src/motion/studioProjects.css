@@ -23,3 +23,18 @@
   gap: var(--motion-space-6);
   flex: none;
 }
+
+.om-asset-list-thumb[data-kind="design"] { position: relative; }
+:is(.om-asset-list-thumb, .om-asset-preview)[data-kind="design"] > span {
+  display: grid;
+  place-items: center;
+}
+.om-asset-list-thumb[data-kind="design"] svg { width: 18px; height: 18px; }
+:is(.om-asset-list-thumb, .om-asset-preview)[data-kind="design"] > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: left top;
+}
