@@ -1,3 +1,4 @@
+import { withScenarioOwner } from './withScenarioOwner';
 import { buildScenarioRunProgress, type ScenarioLifecycleStatus } from '../../../shared/scenario-delivery';
 import { peekAdsStudioSeed, writeSavedOutputsPanelPref } from './adsStudioSeed';
 import {
@@ -127,26 +128,25 @@ function StepIterationsBridge({
   return null;
 }
 
-export function ScenarioWorkspace({
-  scenarioId,
-  designEntry = false,
-  runId,
-  stepId,
+export const ScenarioWorkspace = withScenarioOwner(AccountScenarioWorkspace);
+
+function AccountScenarioWorkspace({
+  canResume, scenarioId, designEntry = false,
+  runId, stepId,
   mode: routedMode,
   active,
   onRoute,
   onExplore,
   onOpenHub,
   breadcrumb,
-  onOpenDesignProject,
-  onOpenMotionProject,
+  onOpenDesignProject, onOpenMotionProject,
   onOpenModelHub,
   onOpenBlackFriday,
   onOpenTemplateLibrary,
   onOpenStudioScene,
   onOpenProviders,
   onOpenMcp,
-}: ScenarioWorkspaceProps) {
+}: ScenarioWorkspaceProps & { canResume: boolean }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const { info: integration, failed: integrationFailed } = useIntegrationInfo();
@@ -390,7 +390,7 @@ export function ScenarioWorkspace({
     onToast: handleRunToast,
     onNewPoolItems: highlight,
     briefSaveRef,
-    resumeLatest: !designEntry && !seededEntry,
+    resumeLatest: canResume && !designEntry && !seededEntry,
   });
 
   const { scenario, run, loading, deferred, error, busy, ensureRun, mutate, refresh, startNewRun, reload } = runState;
