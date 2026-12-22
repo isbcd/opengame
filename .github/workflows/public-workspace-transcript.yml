@@ -16,7 +16,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     env:
-      TARGET: '7e982e750e065a0d4bc0d857f4539fb9792ccaeb'
+      TARGET: '25e204511285f8f2b4b4ff99eeb1d77c177b96ec'
     steps:
       - &checkout
         uses: actions/checkout@v6.0.2
@@ -58,8 +58,7 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - '7e982e750e065a0d4bc0d857f4539fb9792ccaeb'
-          - '08a122c1031c78bc086af21f37a42c68ccd286d8'
+          - '25e204511285f8f2b4b4ff99eeb1d77c177b96ec'
         attempt: [1, 2, 3, 4, 5]
     env:
       TARGET: ${{ matrix.target }}
