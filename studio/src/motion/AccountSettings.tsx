@@ -251,9 +251,11 @@ const DEFAULT_CLOUD_GUEST_ACCOUNT: CloudAccountSummary = Object.freeze({
 
 let hostedAccountSummary: CloudAccountSummary | null = null;
 let hostedAccountChange = 0;
+let awaitingSilentSummary = false;
 let pendingMergedSessionSignOut: { source: MergedSessionSource | null; consumed: boolean } | null = null;
 const hostedAccountListeners = new Set<() => void>();
 function publishHostedAccount(value: CloudAccountSummary | null) {
+  awaitingSilentSummary = false;
   if (value !== null) pendingMergedSessionSignOut = null;
   if (value !== null) bindStudioSignoutOwner(value.state === 'signed-in' ? value.appUserId : null);
   if (value?.state === 'signed-in') {
@@ -491,7 +493,7 @@ async function readHostedAccountSummaryWithRaw(
   const checkingLogout = pendingMergedSessionSignOut, change = hostedAccountChange;
   let signedOut = DEFAULT_CLOUD_GUEST_ACCOUNT;
   let confirmedGuest = false;
-  if (!knownGuest) {
+  if (!knownGuest || awaitingSilentSummary) {
     try {
       const fromBilling = billing || (coalesce && Boolean(pendingCloudBillingSummary || readFreshCloudSummary(true)));
       const raw = await fetchCloudAccountSummary({ billing, coalesce }, stamp);
@@ -500,6 +502,7 @@ async function readHostedAccountSummaryWithRaw(
         return { account, raw, isBilling: fromBilling, silentSignedIn: false };
       }
       if (change !== hostedAccountChange) return { account, raw: null, isBilling: false, silentSignedIn: false };
+      if (awaitingSilentSummary && raw.authenticated !== false) throw new Error('Unconfirmed guest after silent sign-in');
       if (pending && raw.authenticated === false) finishLaneLogout(pending.raw);
       // Clear cached settled summaries without bumping epochs so the caller's own
       // `superseded()` check does not discard this `signed-out` result.
@@ -519,6 +522,7 @@ async function readHostedAccountSummaryWithRaw(
   const silentAttempt = !checkingLogout && startOdSilentSignInIfEligible();
   if (silentAttempt && stamp) stamp.resumeOneTap = pauseAutomaticOneTap();
   if (silentAttempt && await silentAttempt) {
+    if (change === hostedAccountChange) awaitingSilentSummary = true;
     if (!invalidatedSilentSignInPromises.has(silentAttempt)) {
       invalidatedSilentSignInPromises.add(silentAttempt);
       invalidateCloudAccountSummary();
@@ -526,10 +530,7 @@ async function readHostedAccountSummaryWithRaw(
     }
     const raw = await fetchCloudAccountSummary({ coalesce: true }, stamp);
     const account = normalizeAccountSummary(raw);
-    if (account.state === 'signed-out' && raw.authenticated !== false &&
-        !(raw.authenticated == null && raw.state === 'signed-out')) {
-      throw new Error('Unconfirmed account state after silent sign-in');
-    }
+    if (account.state === 'signed-out' && raw.authenticated !== false) throw new Error('Unconfirmed guest after silent sign-in');
     return { account, raw, isBilling: false, silentSignedIn: true };
   }
   return { account: signedOut, raw: null, isBilling: false, silentSignedIn: false, confirmedGuest };

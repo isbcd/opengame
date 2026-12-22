@@ -633,16 +633,16 @@ export function useMotionGoogleOneTap({
   pageAgeRef.current = pageAgeMs;
   const [retrySeq, setRetrySeq] = useState(0);
   const [documentVisible, setDocumentVisible] = useState(() => !isDocumentHidden());
+  const sessionConflict = useRef(false);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onVisibilityChange = () => {
+      if (isDocumentHidden()) sessionConflict.current = false;
       setDocumentVisible(!isDocumentHidden());
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
   }, []);
 
   // Capture landing attribution on initial mount before user navigates within Studio.
@@ -673,6 +673,7 @@ export function useMotionGoogleOneTap({
       }
     };
     const onRetry = () => {
+      sessionConflict.current = false;
       setRetrySeq(prev => prev + 1);
     };
 
@@ -713,8 +714,7 @@ export function useMotionGoogleOneTap({
     account.state === 'signed-out' &&
     account.authMode !== 'dev';
 
-  // A gateway timeout releases the shared check but leaves the previous guest
-  // snapshot unverified. Retry once on error and when this tab becomes visible.
+  // Retry an unverified guest snapshot once on error and when this tab becomes visible.
   useEffect(() => {
     if (oneTapSupported && documentVisible && !explicitButton && accountError &&
         accountRef.current?.state === 'signed-out' && !isOdSilentSignInOptedOut()) {
@@ -744,7 +744,7 @@ export function useMotionGoogleOneTap({
   }, [eligible, bfBannerVisible]);
 
   useEffect(() => {
-    if (!eligible) {
+    if (!eligible || (sessionConflict.current && !explicitButton)) {
       if (accountRef.current?.state === 'signed-out' && (!oneTapSupported || accountRef.current.authMode === 'dev')) {
         onPromptSettledRef.current?.(true);
       }
@@ -834,6 +834,7 @@ export function useMotionGoogleOneTap({
     ));
     const settleWithoutSignIn = () => { if (!isStale()) onPromptSettledRef.current?.(true); };
     const syncExistingSession = () => {
+      sessionConflict.current = true; // A recovered summary must not restart the challenge in this visit.
       settleWithoutSignIn();
       cancelRun();
       void refreshRef.current();

@@ -230,6 +230,44 @@ it('rechecks a returning tab through the challenge and refreshes a newly active 
   expect(visible).toBe(false);
 });
 
+it('keeps a session conflict settled across alternating summary failures and guest responses', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  await act(async () => root.render(<Hosted />));
+  await act(async () => visibility('hidden'));
+  challenge.mockClear();
+  for (let i = 0; i < 5; i++) {
+    challenge.mockResolvedValueOnce(Response.json({ code: 'SESSION_ACTIVE' }, { status: 409 }));
+  }
+  summary.mockImplementation(async () => summary.mock.calls.length % 2
+    ? Response.json({}, { status: 503 }) : Response.json({ authenticated: false }));
+  try {
+    await act(async () => visibility('visible'));
+    await act(async () => vi.advanceTimersByTimeAsync(3500));
+    expect([challenge.mock.calls.length, summary.mock.calls.length]).toEqual([1, 2]);
+    expect(visible).toBe(false);
+  } finally {
+    challenge.mockReset();
+  }
+  await act(async () => visibility('hidden'));
+  await act(async () => visibility('visible'));
+  expect(visible).toBe(true);
+});
+
+it.each(['html', 'empty', 'state-only', '401', 'guest'] as const)('requires a confirmed guest on silent retry (%s)', async kind => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(true);
+  summary.mockResolvedValueOnce(Response.json({}, { status: 503 })).mockResolvedValueOnce({
+    html: new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } }),
+    empty: Response.json({}),
+    'state-only': Response.json({ state: 'signed-out' }),
+    '401': Response.json({}, { status: 401 }),
+    guest: Response.json({ authenticated: false }),
+  }[kind]);
+  await act(async () => root.render(<Hosted />));
+  expect(summary).toHaveBeenCalledTimes(2);
+  expect(isOneTapAccountCheckPending()).toBe(false);
+  expect(prompt).toHaveBeenCalledTimes(kind === '401' || kind === 'guest' ? 1 : 0);
+});
+
 it('keeps account A when a stale guest tab receives a Google credential for B', async () => {
   vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
   await act(async () => root.render(<Hosted />));
