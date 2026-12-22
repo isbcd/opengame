@@ -180,7 +180,7 @@ export function amrIdentityCacheKey(authUserId: string, externalWorkspaceId?: st
 
 export interface AmrIdentityClientOptions {
   apiUrl: string;
-  identityInternalUrl?: string;
+  rejectReadRedirects?: boolean;
   internalToken: string;
   /** Dedicated internal-only AMR base URL for One Tap S2S endpoints (required for One Tap; never falls back to apiUrl). */
   oneTapApiUrl?: string;
@@ -194,15 +194,10 @@ export interface AmrIdentityClientOptions {
 }
 
 export function amrIdentityClientFromAppConfig(
-  config: Pick<
-    AppConfig,
-    | 'OPENDESIGN_API_URL'
-    | 'OPENDESIGN_INTERNAL_API_TOKEN'
-    | 'OPENDESIGN_S2S_API_KEY'
-    | 'OPENDESIGN_ONE_TAP_INTERNAL_URL'
-    | 'OPENDESIGN_ONE_TAP_INTERNAL_TOKEN'
-    | 'AMR_IDENTITY_INTERNAL_URL'
-    | 'AMR_IDENTITY_CACHE_TTL_SEC'
+  config: Pick<AppConfig,
+    | 'OPENDESIGN_API_URL' | 'OPENDESIGN_INTERNAL_API_TOKEN' | 'OPENDESIGN_S2S_API_KEY'
+    | 'OPENDESIGN_ONE_TAP_INTERNAL_URL' | 'OPENDESIGN_ONE_TAP_INTERNAL_TOKEN'
+    | 'AMR_IDENTITY_INTERNAL_URL' | 'AMR_IDENTITY_CACHE_TTL_SEC'
   >,
   cache?: AuthKeyValueCache,
   logger?: Pick<Logger, 'warn'>,
@@ -211,8 +206,8 @@ export function amrIdentityClientFromAppConfig(
   const token = config.OPENDESIGN_INTERNAL_API_TOKEN ?? config.OPENDESIGN_S2S_API_KEY;
   if (!token) return undefined;
   return new AmrIdentityClient({
-    apiUrl: config.OPENDESIGN_API_URL,
-    identityInternalUrl: config.AMR_IDENTITY_INTERNAL_URL,
+    apiUrl: config.AMR_IDENTITY_INTERNAL_URL ?? config.OPENDESIGN_API_URL,
+    rejectReadRedirects: Boolean(config.AMR_IDENTITY_INTERNAL_URL),
     internalToken: token,
     oneTapApiUrl: config.OPENDESIGN_ONE_TAP_INTERNAL_URL,
     oneTapInternalToken: config.OPENDESIGN_ONE_TAP_INTERNAL_TOKEN,
@@ -233,7 +228,7 @@ export function amrIdentityClientFromAppConfig(
  */
 export class AmrIdentityClient {
   private readonly apiUrl: string;
-  private readonly internalOrigin: boolean;
+  private readonly rejectReadRedirects: boolean;
   private readonly internalToken: string;
   private readonly oneTapApiUrl: string | undefined;
   private readonly oneTapInternalToken: string | undefined;
@@ -244,8 +239,8 @@ export class AmrIdentityClient {
   private readonly logger: Pick<Logger, 'warn'>;
 
   constructor(options: AmrIdentityClientOptions) {
-    this.internalOrigin = Boolean(options.identityInternalUrl);
-    this.apiUrl = (options.identityInternalUrl ?? options.apiUrl).replace(/\/$/, '');
+    this.rejectReadRedirects = options.rejectReadRedirects ?? false;
+    this.apiUrl = options.apiUrl.replace(/\/$/, '');
     this.internalToken = options.internalToken;
     const rawOneTapUrl = options.oneTapApiUrl?.trim();
     const rawOneTapToken = options.oneTapInternalToken?.trim();
@@ -309,7 +304,7 @@ export class AmrIdentityClient {
     try {
       response = await this.fetcher(url.toString(), {
         method: 'GET',
-        ...((this.internalOrigin || options.strictGame) && { redirect: 'error' }),
+        ...((this.rejectReadRedirects || options.strictGame) && { redirect: 'error' }),
         headers: {
           'x-internal-token': this.internalToken,
           Accept: 'application/json',
@@ -766,7 +761,7 @@ export class AmrIdentityClient {
     try {
       response = await this.fetcher(url, {
         method: 'GET',
-        ...(this.internalOrigin && { redirect: 'error' }),
+        ...(this.rejectReadRedirects && { redirect: 'error' }),
         headers: {
           'x-internal-token': this.internalToken,
           Accept: 'application/json',
