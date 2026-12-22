@@ -207,19 +207,38 @@ it('falls back from videoHd to video and then poster when non-X lightbox streams
   }
 });
 
+it('provides self-contained text prompts for every Seedance 2.6 remix', () => {
+  const cases = findModelHub('seedance-2-6')!.cases!;
+  const wrappers = /seedance\s*2\.[05]\b|^prompt\s*[:：\n]|[⬇👇⤵]/iu;
+  const missingInputs = /@|(?:image|video)\s*#?\d+\b|image reference \d|(?:start(?:ing)?|initial|reference|uploaded|supplied|provided)[ -]+(?:images?|frames?)\b|参考图|参考帧|首帧/i;
+  const thirdPartyMarks = /\bhiggs(?:field|\s+soup)?\b|happy\s*wan|\b(?:libtv|tapnow|oiioii)\b/i;
+  for (const { id, prompt } of cases) {
+    expect(prompt?.trim(), id).toBeTruthy();
+    expect(prompt, id).not.toMatch(wrappers);
+    expect(prompt, id).not.toMatch(missingInputs);
+    expect(prompt, id).not.toMatch(thirdPartyMarks);
+  }
+});
+
 it('serves all curated Seedance and GPT Image showcase media exclusively from first-party assets', () => {
   const locked = __MODEL_HUB_PREVIEW_URLS__;
   const firstPartyCdn = /^https:\/\/releases\.open-design\.ai\/open-motion\/media\/sha256\/[a-f0-9]{64}\.(webp|mp4)$/;
   const seedance = findModelHub('seedance-2-5')!;
   const gptImage = findModelHub('gpt-image-2-6')!;
+  const studioCdn = /^https:\/\/releases\.open-design\.ai\/open-game\/media\/sha256\/[a-f0-9]{64}\.(webp|mp4)$/;
+  const seedance26 = findModelHub('seedance-2-6')!;
   expect(seedance.cases).toHaveLength(70);
+  expect(seedance26.cases).toHaveLength(106);
+  expect(new Set(seedance26.cases!.map(item => item.video)).size).toBe(106);
+  expect(seedance26.cases!.some(item => item.id === 'sd26-hfl-567')).toBe(false);
   expect(gptImage.cases).toHaveLength(35);
 
-  for (const item of seedance.cases!) {
+  for (const item of [...seedance.cases!, ...seedance26.cases!]) {
     expect(item.poster).toBe(locked[`hub-${item.id}.webp`]);
     expect(item.video).toBe(locked[`hub-${item.id}.mp4`]);
-    expect(item.poster, `${item.id} poster`).toMatch(firstPartyCdn);
-    expect(item.video, `${item.id} video`).toMatch(firstPartyCdn);
+    const cdn = item.id.startsWith('sd26-') ? studioCdn : firstPartyCdn;
+    expect(item.poster, `${item.id} poster`).toMatch(cdn);
+    expect(item.video, `${item.id} video`).toMatch(cdn);
     expect(item.videoHd, `${item.id} videoHd`).toBeUndefined();
   }
   for (const item of gptImage.cases!) {
@@ -545,10 +564,9 @@ it('localizes the Nano Banana 3 workbench and template controls in German', asyn
   expect(container.querySelector('[aria-label="Zoomstufe beim Hochskalieren"]')).not.toBeNull();
 });
 
-it('renders Nano Banana 3 and Happywan hubs first with remix handoff and empty-state fallback', async () => {
+it('leads with Seedance 2.6 and renders Nano Banana 3 and Happywan hubs with remix handoff and empty-state fallback', async () => {
   const { modelHubs } = await import('./modelHubs');
-  expect(modelHubs[0].id).toBe('nano-banana-3');
-  expect(modelHubs[1].id).toBe('happywan');
+  expect(modelHubs.slice(0, 3).map(hub => hub.id)).toEqual(['seedance-2-6', 'nano-banana-3', 'happywan']);
 
   // Nano Banana 3 uses the dedicated interactive NanoBananaModelHubView.
   container = document.createElement('div'); document.body.append(container);
@@ -815,4 +833,64 @@ it('hides the Model Hub Year-End discount pill and skips its impression for Ultr
     account.plan = prevPlan;
     vi.useRealTimers();
   }
+});
+
+it('preserves Seedance 2.6 preview selection when remixing from Model Hub in standalone signed-out mode', async () => {
+  const standaloneSignedOutCatalog = {
+    models: [
+      { id: 'atlascloud:seedance-2.0', provider: 'atlascloud', modelId: 'seedance-2.0', label: 'Seedance 2.0', modality: 'video', mode: 'text-to-video', source: 'builtin' },
+      { id: 'fal:wan-2.2', provider: 'fal', modelId: 'wan-2.2', label: 'Wan 2.2', modality: 'video', mode: 'text-to-video', source: 'builtin' },
+    ],
+    status: {
+      providers: [
+        { id: 'account', label: 'OpenDesign', configured: false, available: false },
+        { id: 'opendesign', label: 'OpenDesign Cloud', configured: false, available: false },
+        { id: 'atlascloud', label: 'Atlas Cloud', configured: false, available: false },
+        { id: 'fal', label: 'fal.ai', configured: false, available: false },
+      ],
+      routes: {},
+      agents: [],
+      capabilities: [],
+    },
+  };
+  catalogState.catalog = standaloneSignedOutCatalog;
+  const onScene = vi.fn();
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <ModelHub id="seedance-2-6" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onScene} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
+
+  // 1. Clicking Remix this preserves hub:seedance-2-6 and resolves to Seedance 2.6 preview (not Seedance 2.5).
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!.click());
+  const [remixDest, remixDraft] = onScene.mock.calls[0];
+  expect(remixDest.model).toBeNull();
+  expect(remixDraft.preferredModel).toBe('hub:seedance-2-6');
+  const remixResolved = creationModels(
+    standaloneSignedOutCatalog as Parameters<typeof creationModels>[0],
+    'video',
+    remixDest.model,
+    remixDest,
+    0,
+    remixDraft.preferredModel,
+  );
+  expect(remixResolved.preferred?.id).toBe('account:doubao-seedance-2-6-261215');
+
+  // 2. Clicking the primary hub CTA also preserves hub:seedance-2-6 instead of falling back to Seedance 2.5.
+  onScene.mockClear();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-editorial-cta')!.click());
+  const [heroDest, heroDraft] = onScene.mock.calls[0];
+  expect(heroDest.model).toBeNull();
+  expect(heroDraft.preferredModel).toBe('hub:seedance-2-6');
+  const heroResolved = creationModels(
+    standaloneSignedOutCatalog as Parameters<typeof creationModels>[0],
+    'video',
+    heroDest.model,
+    heroDest,
+    0,
+    heroDraft.preferredModel,
+  );
+  expect(heroResolved.preferred?.id).toBe('account:doubao-seedance-2-6-261215');
 });

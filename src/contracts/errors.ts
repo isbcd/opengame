@@ -17,6 +17,7 @@ export const CLOUD_ERROR_CODES = [
   'ASSET_VERSION_UNAVAILABLE',
   'ASSET_TOO_LARGE',
   'LIBRARY_STORAGE_LIMIT',
+  'LIBRARY_QUOTA_EXCEEDED',
   'EXPORT_BUSY',
   'PROJECT_AGENT_ACTIVE',
   'AGENT_TURN_CHECK_UNAVAILABLE',
@@ -29,6 +30,7 @@ export const CLOUD_ERROR_CODES = [
   'RATE_LIMITED',
   'STORAGE_ERROR',
   'SERVICE_UNAVAILABLE',
+  'TIMEOUT',
   'BLOB_GC_IN_PROGRESS',
   'TEMPLATE_NOT_COPYABLE',
   'TEMPLATE_MEDIA_UNAVAILABLE',
@@ -119,6 +121,7 @@ export function defaultStatusForErrorCode(code: CloudErrorCode): number {
       return 404;
     case 'ASSET_TOO_LARGE':
     case 'LIBRARY_STORAGE_LIMIT':
+    case 'LIBRARY_QUOTA_EXCEEDED':
       return 413;
     case 'GAME_LOCKED':
       return 423;
@@ -129,6 +132,8 @@ export function defaultStatusForErrorCode(code: CloudErrorCode): number {
     case 'AUTH_UNAVAILABLE':
     case 'AGENT_TURN_CHECK_UNAVAILABLE':
       return 503;
+    case 'TIMEOUT':
+      return 504;
     case 'STORAGE_ERROR':
       return 502;
     case 'INVALID_ARGUMENT':

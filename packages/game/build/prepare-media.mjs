@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { normalizePath } from "vite";
 import { mediaDigest } from "../../../shared/repository-media.ts";
 import { COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE } from "../../../shared/community-games.ts";
-import { inlineArtwork, mediaUrl, root } from "./media-path.ts";
+import { inlineArtwork, mediaUrl, promoMedia, root } from "./media-path.ts";
 
 const creators = new Map([...CURATED_COMMUNITY_SHOWCASE, ...COMMUNITY_MORE_GAMES].map(item => [item.id, item]));
 // The same artwork can be both a genre cover and a figure.
@@ -18,7 +18,9 @@ const sources = [
   "studio/src/super-agent/art/{brass-screw,pegboard,wooden-plank}.webp",
   "studio/src/super-agent/starter-thumbs/{apex-drift-3d,archero-bow-legend,ninja-parkour-run,watermelon-merge-3d}.webp",
   "templates/games/{catch-fish,catch-piggy,snow-dash-runner,ball-match}/cover.webp",
+  ...promoMedia,
 ];
+const videoTypes = { webm: "video/webm", mp4: "video/mp4" };
 
 function licenseSource(path, sha256) {
   if (path.includes("/starter-thumbs/")) {
@@ -56,10 +58,16 @@ for (const path of globSync(sources, { cwd: root }).map(normalizePath).sort()) {
   const sha256 = mediaDigest(data);
   const license = licenseSource(path, sha256);
   if (!license) continue;
+  const url = mediaUrl(path, sha256);
+  const video = videoTypes[path.split(".").pop()];
+  if (video) {
+    // Sharp does not read video. The promo layout sizes each clip from its poster.
+    files.push({ path, sha256, bytes: data.length, contentType: video, license, url });
+    continue;
+  }
   const { width, height, format } = await sharp(data).metadata();
   assert.ok(width && height && (format === "svg" || format === "webp"), path);
   const contentType = format === "svg" ? "image/svg+xml" : "image/webp";
-  const url = mediaUrl(path, sha256);
   files.push({ path, sha256, bytes: data.length, contentType, width, height, license, url });
 }
 const manifest = { schemaVersion: 1, files };

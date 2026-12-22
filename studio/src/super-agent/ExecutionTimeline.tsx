@@ -1,8 +1,10 @@
+import { resolveLiveMediaStudioId } from './chatStudioId';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE, isPilotModelAuthFailedMessage } from '../../../shared/pilot-errors';
+import { stripWorkflowSummaryForDisplay } from '../../../shared/workflow-summary';
 import {
   APPROVAL_CONNECTION_MESSAGE,
   describeSuperAgentApproval,
@@ -17,7 +19,6 @@ import {
   type SuperAgentApproval,
   type SuperAgentArtifact,
   type SuperAgentChat,
-  type SuperAgentPilotFailure,
   type SuperAgentFeedbackReason,
   type SuperAgentFeedbackScene,
   type SuperAgentFileOperation,
@@ -41,20 +42,21 @@ import { isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../motion/yearEnd
 import { yearEndFields } from '../motion/yearEndTracking';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
+import { PilotFailureCard } from './PilotFailureCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
 import { useAccountSummary } from '../motion/AccountSettings';
-import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useGameBillingAvailable } from '../gameHostBoundary/availability';
 import { focusRunningTask } from '../gameHostBoundary/chrome';
 import { formatBalance, quotaShare } from '../motion/BalanceEntry';
 import { reportAgentGateClickV2, reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
-import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
+import { DeliverablesTurnGroup } from './DeliverableKitBundleCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
-import { LiveMediaShelf, SupportingAssetsSection, formatLiveMediaStageLabel } from './SupportingAssetsSection';
+import { LiveMediaShelf, formatLiveMediaStageLabel } from './SupportingAssetsSection';
 import { dedupeTurnProjectArtifacts, presentedAssetIds } from './assetPresentation';
 import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
@@ -158,6 +160,10 @@ function localizeToolLabel(rawLabel: string, t: Translate): string {
   return direct;
 }
 
+function isActivelyGeneratingMediaJob(job: SuperAgentLiveMediaJob): boolean {
+  return (job.state === 'running' || job.state === 'queued') && job.stage !== 'remote_ready';
+}
+
 function resolveLiveTurnStatusText(
   t: Translate,
   options: { chat: SuperAgentChat | null; sending?: boolean; engineLabel?: string },
@@ -171,9 +177,7 @@ function resolveLiveTurnStatusText(
   if (phase === 'connecting') return t('Connecting to {agent}…', { agent: targetLabel });
   if (phase === 'waiting_approval') return t('Waiting for approval…');
   if (phase === 'streaming') return t('Writing response…');
-  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(
-    job => job.state === 'running' || job.state === 'queued',
-  );
+  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(isActivelyGeneratingMediaJob);
   if (activeMediaJob) {
     return `${formatLiveMediaStageLabel(t, activeMediaJob)} · ${activeMediaJob.title}`;
   }
@@ -1049,9 +1053,7 @@ function resolveConsumerLiveActivity(
       text: presentProgressiveToolStatus(t, runningNonMediaSubstantive.tool, runningNonMediaSubstantive),
     };
   }
-  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(
-    job => job.state === 'running' || job.state === 'queued',
-  );
+  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(isActivelyGeneratingMediaJob);
   if (activeMediaJob) {
     const stageLabel = formatLiveMediaStageLabel(t, activeMediaJob);
     const title = activeMediaJob.title?.trim();
@@ -1261,7 +1263,7 @@ function ProgressNoteStepRow({
   onOpenFilePath?: (filePath: string, label?: string) => void;
 }) {
   const { t } = useI18n();
-  const cleaned = normalizeInternalJargon(stripStreamingChoiceCardFence(message.text).trim(), t);
+  const cleaned = normalizeInternalJargon(stripWorkflowSummaryForDisplay(stripStreamingChoiceCardFence(message.text), true).trim(), t);
   if (!cleaned) return null;
   return (
     <div className="om-sa-progress-note-row">
@@ -1653,7 +1655,7 @@ function WorkLogSection({
           {consumerDigest.blocks.map(block => {
             if (block.kind === 'commentary') {
               const msg = block.message;
-              const commentaryContent = normalizeInternalJargon(stripStreamingChoiceCardFence(msg.text).trim(), t);
+              const commentaryContent = normalizeInternalJargon(stripWorkflowSummaryForDisplay(stripStreamingChoiceCardFence(msg.text), true).trim(), t);
               if (!commentaryContent) return null;
               return (
                 <article
@@ -1944,25 +1946,6 @@ function WorkLogSection({
       )}
     </div>
   );
-}
-
-export function resolveLiveMediaStudioId(
-  chat: Pick<SuperAgentChat, 'projectKind' | 'intent'>,
-): 'game' | 'motion' | 'design' | 'super_agent' {
-  if (chat.projectKind === 'game' || chat.intent === 'game') return 'game';
-  if (chat.projectKind === 'motion' || chat.intent === 'video' || chat.intent === 'audio') return 'motion';
-  if (
-    chat.projectKind === 'design'
-    || chat.intent === 'design'
-    || chat.intent === 'website'
-    || chat.intent === 'slides'
-    || chat.intent === 'poster'
-    || chat.intent === 'brand'
-    || chat.intent === 'image'
-  ) {
-    return 'design';
-  }
-  return 'super_agent';
 }
 
 function LivePlanCard({ plan }: { plan: NonNullable<SuperAgentChat['turnActivity']>['plan'] }) {
@@ -2852,46 +2835,24 @@ export function ExecutionTimeline({
               ) : null;
 
               const deliverablesSection = deliverableArtifacts.length > 0 ? (
-                <div
-                  className="om-sa-deliverables-group"
-                  data-layout={useHeroSingleLayout ? 'hero' : undefined}
-                >
-                  {heroDeliverables.length > 0 && (
-                    <div
-                      className="om-sa-deliverables"
-                      data-count={heroDeliverables.length === 1 ? 'single' : 'multi'}
-                      data-layout={useHeroSingleLayout ? 'hero' : undefined}
-                    >
-                      {heroDeliverables.map(artifact => (
-                        <ArtifactDeliverableCard
-                          key={artifact.id}
-                          artifact={artifact}
-                          previewGallery={heroPreviewGallery}
-                          chatId={chat.id}
-                          layout={useHeroSingleLayout ? 'hero' : 'default'}
-                          isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
-                          onOpenArtifactId={onOpenArtifactId}
-                          onCopyText={onCopyText}
-                          onNotify={onNotify}
-                          onOpenAccountSettings={onOpenAccountSettings}
-                          onOpenInDesignStudio={onOpenInDesignStudio}
-                          onOpenInMotionStudio={onOpenInMotionStudio}
-                          onOpenInAssets={onOpenInAssets}
-                          onOpenInBrandKit={onOpenInBrandKit}
-                        />
-                      ))}
-                    </div>
-                  )}
-
-                  {supportingAssets.length > 0 && (
-                    <SupportingAssetsSection
-                      assets={supportingAssets}
-                      onOpenArtifactId={onOpenArtifactId}
-                      onNotify={onNotify}
-                      onOpenInAssets={onOpenInAssets}
-                    />
-                  )}
-                </div>
+                <DeliverablesTurnGroup
+                  deliverableArtifacts={deliverableArtifacts}
+                  heroDeliverables={heroDeliverables}
+                  supportingAssets={supportingAssets}
+                  heroPreviewGallery={heroPreviewGallery}
+                  useHeroSingleLayout={useHeroSingleLayout}
+                  chatId={chat.id}
+                  chatTitle={chat.title}
+                  activeViewerArtifactId={activeViewerArtifactId}
+                  onOpenArtifactId={onOpenArtifactId}
+                  onCopyText={onCopyText}
+                  onNotify={onNotify}
+                  onOpenAccountSettings={onOpenAccountSettings}
+                  onOpenInDesignStudio={onOpenInDesignStudio}
+                  onOpenInMotionStudio={onOpenInMotionStudio}
+                  onOpenInAssets={onOpenInAssets}
+                  onOpenInBrandKit={onOpenInBrandKit}
+                />
               ) : null;
 
               return (
@@ -2900,13 +2861,10 @@ export function ExecutionTimeline({
                     const translatedNotice = msg.text === 'Delivery failed: no playable or previewable project card was created this turn. Ask the Agent to create a new project and deliver again.'
                       ? t(msg.text)
                       : msg.text;
-                    const withoutChoiceFence = stripStreamingChoiceCardFence(translatedNotice);
-                    const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(
-                      withoutChoiceFence, [...deliverableArtifacts, ...presentations],
-                    );
-                    const cleanedContent = normalizeInternalJargon(
-                      stripRedundantMotionEditorLinks(withoutDuplicateLinks, primaryArtifacts), t,
-                    );
+                    const withoutChoiceFence = stripWorkflowSummaryForDisplay(stripStreamingChoiceCardFence(translatedNotice), msg.status === 'streaming');
+                    const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(withoutChoiceFence, [...deliverableArtifacts, ...presentations]);
+                    const cleanedContent = normalizeInternalJargon(stripRedundantMotionEditorLinks(withoutDuplicateLinks, primaryArtifacts), t);
+                    if (!cleanedContent.trim() && !msg.choiceCard) return null;
                     return (
                       <article key={msg.id} className="om-sa-message" data-role="assistant">
                         <div className="om-sa-message-body">
@@ -3200,7 +3158,14 @@ export function ExecutionTimeline({
         />
       )}
 
-      {pilotFailure && <PilotFailureCard failure={pilotFailure} message={chat.error} onChooseModel={onChooseModel} />}
+      {pilotFailure && (
+        <PilotFailureCard
+          key={`pilot-failure:${chat.id}:${chat.updatedAt}`}
+          failure={pilotFailure}
+          message={chat.error}
+          onChooseModel={onChooseModel}
+        />
+      )}
 
       {chat.error && !pilotFailure && !showAgentAuthError && !(chat.errorCode === 'TIMEOUT' && chat.turnLimitReached) && !suppressMonetizationErrorCard && (() => {
         const quotaOrRateLimited = isQuotaOrRateLimitedTurnError(chat.error, chat.errorCode);
@@ -3318,47 +3283,6 @@ function isQuotaOrRateLimitedTurnError(
     return 'rate_limited';
   }
   return null;
-}
-
-function PilotFailureCard({ failure, message, onChooseModel }: {
-  failure: SuperAgentPilotFailure;
-  message?: string;
-  onChooseModel?: () => void;
-}) {
-  const { t } = useI18n();
-  const chrome = useOptionalWorkspaceChrome();
-  const topUp = failure.guidance === 'top_up';
-  const title = topUp ? t('Top up OpenDesign balance') : t('Upgrade plan for this model');
-  const primaryAction = topUp
-    ? () => openBalanceGate({ reason: 'insufficient_balance', hookId: 'failure_card_topup' })
-    : onChooseModel;
-  return (
-    <div className="om-sa-action-card om-sa-action-card-structured" data-kind={topUp ? 'top_up' : 'upgrade_tier'} role="group" aria-label={title}>
-      <div className="om-sa-action-card-head">
-        <div className="om-sa-action-card-title">
-          <span className="om-sa-action-card-icon" aria-hidden="true">
-            <RemixIcon name={topUp ? 'error-warning-line' : 'flashlight-line'} size={15} />
-          </span>
-          <strong>{title}</strong>
-        </div>
-      </div>
-      {message && <div className="om-sa-action-card-body om-sa-action-card-copy"><p>{t(message)}</p></div>}
-      <div className="om-sa-action-card-foot">
-        <div className="om-sa-action-card-actions">
-          {chrome?.openSubscriptionSettings && (
-            <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={chrome.openSubscriptionSettings}>
-              {topUp ? t('Subscription & usage') : t('Upgrade plan')}
-            </Button>
-          )}
-          {primaryAction && (
-            <Button variant="plain" type="button" className="om-sa-deliverable-btn om-sa-action-card-btn" data-primary onClick={primaryAction}>
-              {topUp ? t('Top up credits') : t('Choose model')}
-            </Button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function isBillingActionCard(card: SuperAgentActionCard) {
@@ -3636,6 +3560,8 @@ export function GateActionCard({
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'chat' });
+  const resolvedStudio = routeCtx.studio !== 'none' ? routeCtx.studio : 'game';
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const descriptionId = useId();
   const meta = actionCardMeta(card);
@@ -3667,7 +3593,7 @@ export function GateActionCard({
     if (hidden || !hookId || reportedRef.current || recovered) return;
     reportedRef.current = true;
     reportEntitlementGateView('creative_studio', hookId, {
-      studio_id: 'game',
+      studio_id: resolvedStudio,
       entry_id: entryId,
       ...yearEnd,
     });
@@ -3679,9 +3605,9 @@ export function GateActionCard({
         hook_id: normalizeHookId(hookId),
         entry_id: entryId,
       },
-      { studio: 'game' },
+      { studio: resolvedStudio },
     );
-  }, [hookId, entryId, campaign, recovered, hidden]);
+  }, [hookId, entryId, campaign, recovered, resolvedStudio, hidden]);
 
   const isTopUp = card.kind === 'top_up';
   const isConcurrency = card.kind === 'concurrency_limit';
@@ -3735,7 +3661,7 @@ export function GateActionCard({
         'creative_studio',
         isSignIn ? 'start_sign_in' : 'open_pricing',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...yearEnd },
+        { studio_id: resolvedStudio, entry_id: entryId, ...yearEnd },
       );
       trackV2ElementClicked(
         {
@@ -3745,7 +3671,7 @@ export function GateActionCard({
           hook_id: normalizeHookId(hookId),
           entry_id: entryId,
         },
-        { studio: 'game' },
+        { studio: resolvedStudio },
       );
     }
     if (isTopUp) {
@@ -3753,7 +3679,7 @@ export function GateActionCard({
       openBalanceGate({
         reason: 'insufficient_balance',
         pageName: 'creative_studio',
-        studioId: 'game',
+        studioId: resolvedStudio,
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_topup',
         ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
@@ -3766,7 +3692,7 @@ export function GateActionCard({
       openConcurrencyGate({
         reason: 'concurrency_limit',
         pageName: 'creative_studio',
-        studioId: 'game',
+        studioId: resolvedStudio,
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_concurrency',
         ...(card.activeCount != null ? { activeCount: card.activeCount } : {}),
@@ -3781,7 +3707,7 @@ export function GateActionCard({
       openBalanceGate({
         reason: 'plan_not_included',
         pageName: 'creative_studio',
-        studioId: 'game',
+        studioId: resolvedStudio,
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_tier_upgrade',
         ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
@@ -3794,7 +3720,7 @@ export function GateActionCard({
       openBalanceGate({
         reason: 'billing_past_due',
         pageName: 'creative_studio',
-        studioId: 'game',
+        studioId: resolvedStudio,
         entryId: clickedId,
         hookId: hookId ?? 'failure_card_billing_attention',
         ...(handleRecovered ? { onRecovered: handleRecovered } : {}),
@@ -3811,7 +3737,7 @@ export function GateActionCard({
         'creative_studio',
         'view_running_tasks',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...yearEnd },
+        { studio_id: resolvedStudio, entry_id: entryId, ...yearEnd },
       );
       trackV2ElementClicked(
         {
@@ -3821,7 +3747,7 @@ export function GateActionCard({
           hook_id: normalizeHookId(hookId),
           entry_id: entryId,
         },
-        { studio: 'game' },
+        { studio: resolvedStudio },
       );
     }
     focusRunningTask();
@@ -3829,12 +3755,12 @@ export function GateActionCard({
 
   function handleViewBilling() {
     if (hookId) {
-      reportAgentGateClickV2('view_billing', hookId, entryId);
+      reportAgentGateClickV2('view_billing', hookId, entryId, { studio: resolvedStudio });
       reportEntitlementGateClick(
         'creative_studio',
         'view_billing',
         hookId,
-        { studio_id: 'game', entry_id: entryId, ...yearEnd },
+        { studio_id: resolvedStudio, entry_id: entryId, ...yearEnd },
       );
     }
     if (onOpenSettings) {
@@ -3844,7 +3770,7 @@ export function GateActionCard({
     openBalanceGate({
       reason: 'billing_past_due',
       pageName: 'creative_studio',
-      studioId: 'game',
+      studioId: resolvedStudio,
       entryId,
       hookId: hookId ?? 'failure_card_billing_attention',
       ...(handleRecovered ? { onRecovered: handleRecovered } : {}),

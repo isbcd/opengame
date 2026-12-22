@@ -1,4 +1,5 @@
 import { NB3_LITE_MODEL } from '../../../shared/signup-grant';
+import { defaultSignupGrantImageModel, signupGrantImageModel, type SignupGrantOffer, type SignupGrantUsage } from '../../../shared/signup-grant';
 import { capabilitySupportsModel, findCapability, type CapabilityDefinition } from '../../../shared/capability-registry';
 import { isModelRunnableOnProvider, modelReferenceLimit, type Modality, type Model, type ProviderState } from '../../../shared/gateway';
 import { imageFeatures } from '../../../shared/image-features';
@@ -49,6 +50,20 @@ export function selectModelForHub(
   )[0];
 }
 
+/** Whether a signed-out or locked local catalog will synthesize an OpenDesign preview model for `hubId`. */
+export function hasOpenDesignPreviewForHub(
+  hubId: string,
+  catalog: Awaited<ReturnType<typeof loadGateway>> | undefined,
+  scene?: StudioScene,
+): boolean {
+  if (!catalog || catalog.mode) return false;
+  const providers = catalog.status.providers;
+  const accountPrompt = generationAccountPrompt(providers);
+  if (!accountPrompt && (providerReady(providers, 'opendesign') || providerReady(providers, 'account'))) return false;
+  const previewModels = withOpenDesignModels(catalog.models, providers, accountPrompt === 'upgrade');
+  return Boolean(selectModelForHub(hubId, previewModels, scene, providers));
+}
+
 export function findPreferredTemplateModel(
   models: readonly Model[],
   templateModelSpec?: string,
@@ -86,6 +101,8 @@ export function creationModels(
   destination?: StudioDestination,
   referenceCount = 0,
   templateModelId?: string,
+  signupGrant?: SignupGrantUsage,
+  guestGrant?: SignupGrantOffer,
 ) {
   const providers = gateway?.status.providers ?? [];
   const scene = destination?.scene;
@@ -112,8 +129,25 @@ export function creationModels(
   // Keep the chosen hub model visible when attached references exceed its limits; the composer
   // validates the references rather than switching a restored draft to another model.
   const compatible = fitting.length && templateModelId !== 'hub:nano-banana-3' ? fitting : listed;
-  const available = compatible.filter(model => isModelRunnableOnProvider(model, providers));
-  const pinned = modelId ? compatible.find(model => model.id === modelId) : undefined;
+  const grant = scene?.id === 'text-to-image' ? signupGrant : undefined;
+  const liveGrantModels = compatible.filter(model => model.provider === 'opendesign' && model.source === 'live'
+    && signupGrantImageModel(grant, model.modelId));
+  const usesLiveOpenDesignCatalog = Boolean(grant) || gateway?.mode === 'opendesign';
+  const available = compatible.filter(model => {
+    if (liveGrantModels.includes(model)) return true;
+    if (usesLiveOpenDesignCatalog && model.provider === 'opendesign' && model.source !== 'live') return false;
+    return isModelRunnableOnProvider(model, providers);
+  });
+
+  // Older hosted links carry the desktop account prefix through sign-in.
+  // Keep the exact variant and use the same eligibility checks as the picker.
+  const hostedId = usesLiveOpenDesignCatalog && modelId?.startsWith('account:')
+    ? 'opendesign:' + modelId.slice('account:'.length) : undefined;
+  const pinned = modelId ? compatible.find(model => model.id === modelId) ?? compatible.find(model => {
+    if (!hostedId || model.id !== hostedId || model.provider !== 'opendesign') return false;
+    if (!providers.length && model.source === 'builtin') return true;
+    return scene?.id === 'text-to-image' && model.source === 'live' && available.includes(model);
+  }) : undefined;
   const capRecommended = activeCap && (activeCap.executor.kind === 'prompt-preset' || activeCap.executor.kind === 'dedicated-model')
     ? activeCap.executor.recommendedModel
     : undefined;
@@ -121,17 +155,26 @@ export function creationModels(
   const recommended = (models: typeof listed) => recommendedId ? models.find(model => model.modelId === recommendedId) : undefined;
   const accountPreviews = accountPrompt ? compatible.filter(model => model.provider === 'account') : [];
   const liveIds = new Set(gateway?.models.map(model => model.id));
-  const templateMatch = (models: Model[]) => templateModelId
-    ? findPreferredTemplateModel(models.filter(model => liveIds.has(model.id)), templateModelId, scene, providers)
+  const templateMatch = (models: Model[], allowPreviewPlaceholders = false) => templateModelId
+    ? findPreferredTemplateModel(
+      allowPreviewPlaceholders ? models : models.filter(model => liveIds.has(model.id)),
+      templateModelId,
+      scene,
+      providers,
+    )
     : undefined;
   const nb3Hub = templateModelId === 'hub:nano-banana-3';
   const nb3Provider = providers.find(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment');
   const nb3Strict = nb3Hub && (!nb3Provider || nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free');
+  const grantDefault = defaultSignupGrantImageModel(grant ?? guestGrant);
+  const grantPreferred = grantDefault && (guestGrant ? compatible : liveGrantModels).find(model =>
+    model.provider === 'opendesign' && (model.modelId === grantDefault.modelId || model.modelId === grantDefault.publicModelId));
+  const allowScenePlaceholders = Boolean(previewLocalSetup && !providerReady(providers, 'opendesign') && !providerReady(providers, 'account'));
   const automatic = nb3Strict ? templateMatch(available) ?? templateMatch(compatible)
-    : templateMatch(available) ?? recommended(available)
+    : templateMatch(available) ?? grantPreferred ?? recommended(available)
       ?? available.find(model => model.id === gateway?.status.routes[modality]) ?? available[0]
-      ?? templateMatch(accountPreviews) ?? recommended(accountPreviews) ?? accountPreviews[0]
-      ?? (scene ? templateMatch(compatible) ?? recommended(compatible) ?? compatible[0] : undefined);
+      ?? templateMatch(accountPreviews, true) ?? recommended(accountPreviews) ?? accountPreviews[0]
+      ?? (scene ? templateMatch(compatible) ?? templateMatch(compatible, allowScenePlaceholders) ?? recommended(compatible) ?? compatible[0] : undefined);
   const preferred = pinned ?? (modelId && !featureScene ? undefined : automatic);
   const selected = available.find(model => model.id === preferred?.id);
   const choices = scene ? compatible : available;

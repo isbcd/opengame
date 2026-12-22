@@ -22,10 +22,18 @@
 import type { AttachmentRef } from '@powerformer-internal/pilot-sdk';
 import { sanitizeBrowserAnnotation } from '../../../shared/preview-bridge.ts';
 import { isUuid } from '../../../shared/project-validation.ts';
-import type { SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
+import type { ScenarioRun } from '../../../shared/scenario-runs.ts';
+import { findScenario, type ScenarioDefinition } from '../../../shared/scenarios.ts';
+import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
 import { SANDBOX_WORKSPACE_ROOT } from '../../../shared/agent-projects.ts';
 import { gameAttachmentPath, type GameAttachmentCopy } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
+import {
+  buildPilotWorkflowContext,
+  buildPilotWorkflowTemplateContext,
+  prioritizeWorkflowPoolAssets,
+  WORKFLOW_POOL_MOUNT_LIMIT,
+} from './workflow-context.ts';
 
 /** Upper bound for the attachment list, in UTF-8 bytes. */
 export const PILOT_ATTACHMENTS_MAX_BYTES = 16 * 1024;
@@ -39,7 +47,7 @@ const MODEL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'imag
 /** The attachment kinds a cloud turn accepts; a game attachment only picks the turn's game. */
 const CLOUD_ATTACHMENT_KINDS = new Set([
   'file', 'folder', 'browser-annotation', 'game-project', 'design-project', 'motion-project', 'asset', 'skill', 'motion-template',
-  'design-template', 'design-skill', 'brand-kit',
+  'design-template', 'design-skill', 'brand-kit', 'workflow',
 ]);
 
 export const ATTACHMENTS_TAG = 'opendesign_turn_attachments';
@@ -56,6 +64,8 @@ export const PILOT_ATTACHMENT_MESSAGES = {
   motionProjectNotFound: 'The attached Motion project is not in this workspace, or it is in the trash. Remove it and send again.',
   motionProjectsUnavailable: 'Motion projects cannot be checked right now. Try again in a moment.',
   catalogUnavailable: 'Skills and templates cannot be checked right now. Try again in a moment.',
+  workflowNotFound: 'The attached workflow draft could not be found in this workspace. Save or reopen it and try again.',
+  workflowUnavailable: 'Workflow drafts cannot be checked right now. Try again in a moment.',
 } as const;
 
 export type ShelfLocation = { projectId: string; path: string };
@@ -94,11 +104,23 @@ export type PilotAttachmentSources = {
   catalogEntry?(kind: CatalogKind, id: string): Promise<{ title: string; technique?: string; repository?: string; scenario?: string } | null | undefined>;
   /** Whether the design project belongs to this workspace (OPEND-6489). Absent when the deployment keeps no design projects. */
   hasDesign?(projectId: string): Promise<boolean>;
+  /** Explicit cloud Design Studio enablement flag for unbound workflow templates (when `hasDesign` is always bound). */
+  designStudioEnabled?: boolean;
   /**
    * A Motion project of this workspace that is not in the trash, by its ID; null when there is none (OPEND-6673).
    * Absent when the deployment keeps no cloud Motion projects.
    */
   motionProject?(projectId: string): Promise<{ title: string } | null>;
+  /**
+   * A saved OpenAds / Scenario workflow run of this user, checked against the cloud scenario store; null when missing
+   * or mismatched. Absent when cloud scenario persistence is unavailable.
+   */
+  workflowRun?(scenarioId: string, runId: string): Promise<{
+    scenario: ScenarioDefinition;
+    run: ScenarioRun;
+    designStudioEnabled: boolean;
+    locale?: string;
+  } | null>;
   /** Copies files into a game's or a conversation's attachments project at `gameAttachmentPath(<path, or their own path>)`. */
   copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<void>;
 };
@@ -284,19 +306,100 @@ function catalogOf(attachment: SuperAgentResourceAttachment): { kind: CatalogKin
   }
 }
 
+type ResolvedWorkflowPoolFile = {
+  assetId: string;
+  versionId: string;
+  file: Stored & { sizeBytes: number };
+};
+
 type Resolved =
   | { kind: 'upload'; name: string; file: Stored & { sizeBytes: number } }
   | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
   | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
   | { kind: 'motion-project'; projectId: string; title?: string; checked: boolean }
   | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string; motionProjectId?: string }
-  | { kind: 'catalog'; type: CatalogKind; id: string; title: string; technique?: string; repository?: string; scenario?: string };
+  | { kind: 'catalog'; type: CatalogKind; id: string; title: string; technique?: string; repository?: string; scenario?: string }
+  | {
+      kind: 'workflow';
+      scenario: ScenarioDefinition;
+      run: ScenarioRun;
+      designStudioEnabled: boolean;
+      locale?: string;
+      poolFiles: ResolvedWorkflowPoolFile[];
+    }
+  | {
+      kind: 'workflow-template';
+      scenario: ScenarioDefinition;
+      designStudioEnabled: boolean;
+    };
 
 /** Checks every attachment against what the server stored; throws a `CloudTurnError` for one it cannot hand over. */
 async function resolve(attachments: readonly SuperAgentResourceAttachment[], sources: PilotAttachmentSources): Promise<Resolved[]> {
   const resolved: Resolved[] = [];
+  let sawWorkflow = false;
   for (const attachment of attachments) {
     if (!attachment || !CLOUD_ATTACHMENT_KINDS.has(attachment.kind)) throw unsupported();
+    if (attachment.kind === 'workflow') {
+      if (sawWorkflow || !attachment.id) {
+        throw unsupported();
+      }
+      sawWorkflow = true;
+      if (attachment.runId === undefined) {
+        const scenario = findScenario(attachment.id);
+        if (!scenario) throw unsupported();
+        resolved.push({
+          kind: 'workflow-template',
+          scenario,
+          designStudioEnabled: sources.designStudioEnabled ?? Boolean(sources.hasDesign),
+        });
+        continue;
+      }
+      if (!isUuid(attachment.runId) || !sources.workflowRun) {
+        throw unsupported();
+      }
+      let bound: Awaited<ReturnType<NonNullable<PilotAttachmentSources['workflowRun']>>>;
+      try {
+        bound = await sources.workflowRun(attachment.id, attachment.runId);
+      } catch (error) {
+        if (error instanceof CloudTurnError) throw error;
+        throw new CloudTurnError(503, 'workflow_unavailable', PILOT_ATTACHMENT_MESSAGES.workflowUnavailable);
+      }
+      if (!bound) {
+        throw new CloudTurnError(404, 'workflow_not_found', PILOT_ATTACHMENT_MESSAGES.workflowNotFound);
+      }
+      const poolFiles: ResolvedWorkflowPoolFile[] = [];
+      if (sources.libraryVersion) {
+        const assetPoolItems = prioritizeWorkflowPoolAssets(bound.run.pool, WORKFLOW_POOL_MOUNT_LIMIT);
+        for (const item of assetPoolItems) {
+          const ref = item.ref;
+          try {
+            const version = await sources.libraryVersion(ref.assetId, ref.versionId);
+            if (!version) continue;
+            poolFiles.push({
+              assetId: ref.assetId,
+              versionId: ref.versionId,
+              file: {
+                shelf: version.shelf,
+                mimeType: version.mimeType,
+                sizeBytes: version.sizeBytes,
+                target: libraryAttachmentPath(ref.assetId, ref.versionId, version.filename),
+              },
+            });
+          } catch {
+            // fail-open: skip unavailable historical pool assets without blocking the workflow turn.
+          }
+        }
+      }
+      resolved.push({
+        kind: 'workflow',
+        scenario: bound.scenario,
+        run: bound.run,
+        designStudioEnabled: bound.designStudioEnabled,
+        ...(bound.locale ? { locale: bound.locale } : {}),
+        poolFiles,
+      });
+      continue;
+    }
     // An attached game or design project joins the conversation's projects and is mounted, not handed over as a file.
     if (attachment.kind === 'game-project') continue;
     if (attachment.kind === 'design-project') {
@@ -402,7 +505,11 @@ function placedFields(file: Stored, placed: Placed): Entry {
 }
 
 function render(resolved: Resolved[], placed: Placed, max: number): string {
-  const entries: Entry[] = resolved.map(item => {
+  const standard = resolved.filter(
+    (item): item is Exclude<Resolved, { kind: 'workflow' | 'workflow-template' }> =>
+      item.kind !== 'workflow' && item.kind !== 'workflow-template',
+  );
+  const entries: Entry[] = standard.map(item => {
     if (item.kind === 'upload') {
       return {
         type: 'uploaded-file',
@@ -445,7 +552,7 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
     const shot = item.screenshot ? placedFields(item.screenshot, placed) : null;
     return annotationEntry(item.attachment, max, shot && Object.keys(shot).length ? shot : null, { gameId: item.gameId, motionProjectId: item.motionProjectId });
   });
-  return `<${ATTACHMENTS_TAG}>\n${JSON.stringify(entries, null, 2)}\n</${ATTACHMENTS_TAG}>`;
+  return entries.length ? `<${ATTACHMENTS_TAG}>\n${JSON.stringify(entries, null, 2)}\n</${ATTACHMENTS_TAG}>` : '';
 }
 
 /** The images the model is shown: model-readable types, in order, within Pilot's limits. */
@@ -470,40 +577,84 @@ function shownImages(files: readonly Stored[]): Set<Stored> {
 export async function preparePilotAttachments(
   attachments: readonly SuperAgentResourceAttachment[] | undefined,
   sources: PilotAttachmentSources,
+  options?: { contextTags?: readonly SuperAgentContextTag[] },
 ): Promise<PilotTurnAttachments | undefined> {
   const resolved = await resolve(attachments ?? [], sources);
   if (!resolved.length) return undefined;
   const motionTitles = new Map(resolved.flatMap(item => item.kind === 'motion-project' && item.checked && item.title ? [[item.projectId, item.title] as const] : []));
   const stored = resolved.flatMap(item =>
-    item.kind === 'upload' || item.kind === 'asset' ? [item.file] : item.kind === 'annotation' && item.screenshot ? [item.screenshot] : []);
+    item.kind === 'upload' || item.kind === 'asset'
+      ? [item.file]
+      : item.kind === 'annotation' && item.screenshot
+        ? [item.screenshot]
+        : item.kind === 'workflow'
+          ? item.poolFiles.map(entry => entry.file)
+          : []);
+  const workflowItem = resolved.find((item): item is Extract<Resolved, { kind: 'workflow' }> => item.kind === 'workflow');
+  const workflowTemplateItem = resolved.find((item): item is Extract<Resolved, { kind: 'workflow-template' }> => item.kind === 'workflow-template');
   return {
     hasImages: stored.some(file => MODEL_IMAGE_TYPES.has(file.mimeType)),
     hasFiles: stored.some(file => file.shelf),
     motionTitles,
     async handOver({ target, showImages }) {
       const copied = target ? stored.filter(file => file.shelf) : [];
-      if (target && copied.length) {
-        await sources.copyToGame(target.shelfProjectId, copied.map(file => ({
+      // Deduplicate files landing at the exact same sandbox path (e.g. a product photo attached
+      // both as a library asset and inside a workflow run pool) so we copy once and send 1 image ref.
+      const uniqueByPath = new Map<string, Stored>();
+      const pathOf = new Map<Stored, string>();
+      for (const file of copied) {
+        const sandboxPath = `${target!.mountDir}${gameAttachmentPath(file.target ?? file.shelf!.path)}`;
+        pathOf.set(file, sandboxPath);
+        if (!uniqueByPath.has(sandboxPath)) uniqueByPath.set(sandboxPath, file);
+      }
+      const uniqueFiles = [...uniqueByPath.values()];
+      if (target && uniqueFiles.length) {
+        await sources.copyToGame(target.shelfProjectId, uniqueFiles.map(file => ({
           from: file.shelf!,
           contentType: file.mimeType,
           ...(file.target ? { path: file.target } : {}),
         })));
       }
-      const shown = showImages ? shownImages(copied) : new Set<Stored>();
+      const shownUnique = showImages ? shownImages(uniqueFiles) : new Set<Stored>();
+      const shownPaths = new Set([...shownUnique].map(file => pathOf.get(file)!));
       // The path in the sandbox, so the Agent and Pilot find the file whichever projects the session mounts.
-      const placed: Placed = new Map(copied.map(file => [
-        file,
-        { path: `${target!.mountDir}${gameAttachmentPath(file.target ?? file.shelf!.path)}`, shown: shown.has(file) },
-      ]));
+      const placed: Placed = new Map(copied.map(file => {
+        const sandboxPath = pathOf.get(file)!;
+        return [file, { path: sandboxPath, shown: shownPaths.has(sandboxPath) }];
+      }));
       // Long texts (element markup, code, error lines) are cut until the list fits; no attachment is left out.
-      let text = '';
+      let attachmentsText = '';
       for (const max of [4000, 1000, 300, 80]) {
-        text = render(resolved, placed, max);
-        if (Buffer.byteLength(text, 'utf8') <= PILOT_ATTACHMENTS_MAX_BYTES) break;
+        attachmentsText = render(resolved, placed, max);
+        if (Buffer.byteLength(attachmentsText, 'utf8') <= PILOT_ATTACHMENTS_MAX_BYTES) break;
       }
-      const references = copied.filter(file => shown.has(file)).map((file): AttachmentRef => ({
+      const blocks: string[] = [];
+      if (attachmentsText) blocks.push(attachmentsText);
+      if (workflowItem) {
+        const poolAssetPaths = new Map<string, string>();
+        for (const entry of workflowItem.poolFiles) {
+          const at = placed.get(entry.file);
+          if (at?.path) poolAssetPaths.set(`${entry.assetId}:${entry.versionId}`, at.path);
+        }
+        blocks.push(buildPilotWorkflowContext({
+          scenario: workflowItem.scenario,
+          run: workflowItem.run,
+          designStudioEnabled: workflowItem.designStudioEnabled,
+          locale: workflowItem.locale,
+          poolAssetPaths,
+          ...(options?.contextTags?.length ? { contextTags: options.contextTags } : {}),
+        }));
+      } else if (workflowTemplateItem) {
+        blocks.push(buildPilotWorkflowTemplateContext({
+          scenario: workflowTemplateItem.scenario,
+          designStudioEnabled: workflowTemplateItem.designStudioEnabled,
+          ...(options?.contextTags?.length ? { contextTags: options.contextTags } : {}),
+        }));
+      }
+      const text = blocks.join('\n\n');
+      const references = uniqueFiles.filter(file => shownUnique.has(file)).map((file): AttachmentRef => ({
         kind: 'image',
-        uri: `shelf://${placed.get(file)!.path.slice(SANDBOX_WORKSPACE_ROOT.length + 1)}`,
+        uri: `shelf://${pathOf.get(file)!.slice(SANDBOX_WORKSPACE_ROOT.length + 1)}`,
         mimeType: file.mimeType,
         name: (file.target ?? file.shelf!.path).split('/').pop()!,
         ...(file.sizeBytes ? { sizeBytes: file.sizeBytes } : {}),

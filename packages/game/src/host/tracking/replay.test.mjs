@@ -303,3 +303,16 @@ test("deduplicate admitted result IDs per account without replaying refused repo
   ]);
   assert.deepEqual(calls.at(-2).properties, { studio_id: "game", outcome: "success" });
 });
+
+test("guest modal legacy exposures and actions reach the shell with entry attribution", t => {
+  const { calls } = mount(t);
+  const fields = { page_name: "studio", area: "entitlement_modal", hook_id: "community_signin",
+    gate_reason: "guest_signin", entry_id: crypto.randomUUID() };
+  send("surface_view", { ...fields, element: "modal" });
+  send("ui_click", { ...fields, element: "sign_in" });
+  send("ui_click", { ...fields, element: "close_detail" });
+  send("surface_view", { ...fields, element: "modal", entry_id: crypto.randomUUID() });
+  assert.deepEqual(calls.map(call => call.properties.element), ["modal", "sign_in", "close_detail", "modal"]);
+  assert.equal(calls[0].properties.entry_id, fields.entry_id);
+  assert.equal(calls[1].properties.hook_id, fields.hook_id);
+});

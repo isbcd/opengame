@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { buildCloudIntegrationInfo } from '../../../shared/integration';
+import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { ConnectionDialog } from './ConnectionDialog';
 
@@ -59,7 +60,7 @@ it('keeps template browsing separate from connection setup', async () => {
   await mount('templates'); expect(document.body.textContent).toBe('Template library fixture'); expect(fetcher).not.toHaveBeenCalled();
 });
 
-it('opens the external connection dialog with hosted OpenGame discovery', async () => {
+it.each(['', '/studio', '/studio/_api/site'])('shows and copies the advertised OpenGame endpoint with prefix "%s"', async apiPrefix => {
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCachedCloudDisklessMode(true);
   const integration = buildCloudIntegrationInfo({
@@ -67,9 +68,24 @@ it('opens the external connection dialog with hosted OpenGame discovery', async 
   });
   const fetcher = vi.fn(async (_url: string) => Response.json(integration));
   vi.stubGlobal('fetch', fetcher);
-  await mount();
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Workspace reachable');
-  expect(fetcher.mock.calls[0][0]).toBe('/motion-api/account/integration');
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+  if (apiPrefix) {
+    document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+      origin: 'https://design.example.test', pagePrefix: '/studio', apiPrefix, authPrefix: '/studio', assetPrefix: '/assets',
+    }));
+  }
+  resetPublicBaseCache();
+  try {
+    await mount();
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Workspace reachable');
+    expect(fetcher.mock.calls[0][0]).toBe('/motion-api/account/integration');
+    expect(document.querySelector('.om-settings-tags .om-badge')?.textContent).toBe('https://game.example.test/mcp');
+    await act(async () => button('Copy connection instruction').click());
+    expect(copy).toHaveBeenCalledWith(expect.stringContaining('https://game.example.test/mcp'));
+  } finally {
+    document.head.querySelector('meta[name="od-public-base"]')?.remove();
+    resetPublicBaseCache();
+  }
 });
 
 it('recovers from an unavailable integration without showing stale configuration', async () => {

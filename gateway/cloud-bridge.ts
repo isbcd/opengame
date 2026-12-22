@@ -31,6 +31,7 @@ import type {
 import type { ConversationStoresByOwner } from '../src/contracts/agent-conversations.ts';
 import type { SuperAgentCluster } from '../src/contracts/super-agent-cluster.ts';
 import type { GameStoresByOwner } from '../src/contracts/game-store.ts';
+import type { ScenarioStoresByOwner } from '../src/contracts/scenario-store.ts';
 import type { GameTrailerStoresByOwner } from '../src/contracts/game-media.ts';
 import type { DesignRecordsByOwner } from '../src/contracts/design-store.ts';
 import type { CloudAssetIndexCall } from '../src/mcp/tool-dispatcher.ts';
@@ -52,6 +53,11 @@ import { remixStateCustomization } from '../shared/game-remix-inject.ts';
 import { createPilotAuthorization } from './cloud/pilot/authorization.ts';
 import { setPilotCatalog, type PilotCatalog } from './cloud/pilot/catalog.ts';
 import { checkPilotDelivery } from './cloud/pilot/delivery.ts';
+import {
+  setPilotMediaTaskObserver,
+  type ObservedRemoteMediaTask,
+  type PilotMediaTaskObserver,
+} from './cloud/pilot/media-observer.ts';
 import { setLibraryAccess, type LibraryIndexInput, type LibraryVersionFile } from './cloud/shelf/library-index.ts';
 import {
   runWithMotionProjectScope,
@@ -60,6 +66,7 @@ import {
   type CloudMotionProjectScope,
   type CloudMotionProjectSummary,
 } from './cloud/motion-projects.ts';
+import { setScenarioAccess, type ResolvedCloudScenarioAsset } from './cloud/scenario-runs.ts';
 import { shelfGameMediaStore } from './cloud/shelf/game-media.ts';
 import { cloudTrailerRunner, serveCloudTrailerMedia, type CloudTrailerServices } from './cloud/game-trailer.ts';
 import { configuredRemixShelf } from './cloud/shelf-remix.ts';
@@ -87,7 +94,7 @@ export type CloudBridgeOptions = {
    * Rebuilds a signed-in session from its token hash, so a cloud turn left by a restart is picked up and its Pilot
    * grant renewed while nobody has the conversation open (OPEND-6259). Without it turns are picked up on request only.
    */
-  pilotSession?: (sessionKey: string) => AmrPilotSession;
+  pilotSession?: (sessionKey: string, owner?: CloudDataOwner) => AmrPilotSession;
   /** Issues each Pilot turn's OpenGame MCP tokens (OPEND-6188); without it turns run without them. */
   pilotTurnTokens?: PilotTurnTokenIssuer;
   /** Hard limit of one Pilot turn (`PILOT_TURN_TIMEOUT_MINUTES`); `SUPER_AGENT_TURN_TIMEOUT_MS` without it. */
@@ -146,7 +153,10 @@ export type CloudBridgeOptions = {
     index(workspaceId: string, input: LibraryIndexInput): Promise<unknown>;
     queueCancelledOutputs(workspaceId: string, projectId: string): Promise<void>;
     versionFile(workspaceId: string, assetId: string, versionId: string): Promise<LibraryVersionFile | null>;
+    resolveAsset?(workspaceId: string, ref: { assetId: string; versionId?: string }): Promise<ResolvedCloudScenarioAsset | null>;
   };
+  /** Saved OpenAds / Scenario workflow runs in PostgreSQL; enables Cloud Pilot workflow context and writeback. */
+  scenarios?: ScenarioStoresByOwner;
   /** The Motion Skill and template catalog of the api's MCP tools (OPEND-6350); attached Skills and templates are checked against it. */
   motionCatalog?: PilotCatalog;
   /**
@@ -162,6 +172,11 @@ export type CloudBridgeOptions = {
   trackingHooks?: CloudTrackingBridgeHooks;
   /** Resolves tracking actor identity for an owner during background Pilot turn recovery after restart. */
   resolveTrackingActor?: (owner: CloudDataOwner) => Promise<CloudTrackingBridgeActor | null | undefined>;
+  /** Observes an upstream AMR media task for live Cloud Pilot progress sync (OPEND-7941). */
+  observeMediaTask?: (
+    owner: CloudDataOwner,
+    input: Parameters<PilotMediaTaskObserver>[0],
+  ) => Promise<ObservedRemoteMediaTask | null>;
   /** Shared distributed rate limiter (Redis-backed in cloud) for game logic execution quotas across replicas. */
   rateLimiter?: RateLimitConsumer;
 };
@@ -366,10 +381,14 @@ export async function createCloudBridge(
       const pilotWriteAccess = options.pilotWriteAccess;
       if (pilotWriteAccess) setPilotWriteAccess(store.directory, () => pilotWriteAccess(owner));
       if (options.cluster) superAgent.setSuperAgentCluster(store.directory, options.cluster.forOwner(owner));
+      if (options.observeMediaTask) {
+        const observe = options.observeMediaTask;
+        setPilotMediaTaskObserver(store.directory, input => observe(owner, input));
+      }
       if (pilotAuthorization && pilotSession) {
         superAgent.setSuperAgentPilotAccessResolver(
           store.directory,
-          sessionKey => pilotAuthorization.access(pilotSession(sessionKey)),
+          sessionKey => pilotAuthorization.access(pilotSession(sessionKey, owner)),
         );
       }
       if (shelf) {
@@ -420,6 +439,17 @@ export async function createCloudBridge(
           versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId),
         });
       }
+      const scenarios = options.scenarios;
+      if (scenarios) {
+        setScenarioAccess(store.directory, {
+          records: scenarios.forOwner(owner),
+          designStudioEnabled: Boolean(designStores),
+          publicOrigin: publicOrigin.origin,
+          ...(library?.resolveAsset
+            ? { resolveAsset: ref => library.resolveAsset!(owner.workspaceId, ref) }
+            : {}),
+        });
+      }
       stores.set(key, store);
     }
     await mkdir(store.directory, { recursive: true });
@@ -452,14 +482,14 @@ export async function createCloudBridge(
     }
     return undefined;
   };
-  const resumeDetachedPilotTurns = async (session: (sessionKey: string) => AmrPilotSession) => {
+  const resumeDetachedPilotTurns = async (session: (sessionKey: string, owner?: CloudDataOwner) => AmrPilotSession) => {
     for (const owner of await ownersWithDetachedTurns()) {
       if (closing || draining) return;
       const store = await storeFor(owner);
       const recoveredActor = await ensureOwnerTrackingActor(owner, store.directory);
       await runWithCloudTrackingActor(recoveredActor, store.directory, () =>
         superAgent.superAgentConversations(store).resumeDetachedPilotTurns(sessionKey =>
-          server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(session(sessionKey)))));
+          server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(session(sessionKey, owner)))));
     }
   };
   const scanPilotTurns = () => {
@@ -490,13 +520,13 @@ export async function createCloudBridge(
       await runWithCloudTrackingActor(recoveredActor, store.directory, () =>
         superAgent.superAgentConversations(store).resumePilot(
           chatId,
-          server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(storedGrant.sessionKey))),
+          server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(storedGrant.sessionKey, owner))),
         ));
       return;
     }
     await runWithCloudTrackingActor(recoveredActor, store.directory, () =>
       superAgent.superAgentConversations(store).resumeDetachedPilotTurns(sessionKey =>
-        server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(sessionKey)))));
+        server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(sessionKey, owner)))));
   };
 
   const [releaseSessionRevoked, releaseTurnDetached] = await Promise.all([
@@ -741,6 +771,9 @@ export async function createCloudBridge(
       await Promise.allSettled(
         [...stores.values()].map(store => superAgent.superAgentConversations(store).close()),
       );
+      for (const store of stores.values()) {
+        setPilotMediaTaskObserver(store.directory, undefined);
+      }
       await Promise.allSettled([
         releaseSessionRevoked?.(),
         releaseTurnDetached?.(),

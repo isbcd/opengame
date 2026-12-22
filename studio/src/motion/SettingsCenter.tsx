@@ -29,6 +29,7 @@ import { AgentSettings, DefaultAgentCard } from './AgentSettings';
 import { DiagnosticExport } from './DiagnosticExport';
 import { discord, feishu } from './CommunityLink';
 import { GITHUB_REPOSITORY, repositorySupportLinks } from './githubRepository';
+import { openDesignLocalizedUrl } from './navigationUrls';
 import { SettingsSurfaceBoundary } from './SettingsSurfaceBoundary';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
@@ -42,7 +43,7 @@ import { visibleSettingsCenterSections, settingsSectionLabel } from './settingsM
 
 const cloudModelKinds = ['image', 'video', 'audio'] as const;
 
-export function SettingsCenter({ section: requestedSection, onSection: onSectionRaw, onBack, onHome, openConnections, providerId, onProviderChange, mcp, hasProject = false }: { hasProject?: boolean; section: SettingsSection; onSection: (section: SettingsSection) => void; onBack?: () => void; onHome?: () => void; openConnections: (entry: McpEntry) => void; providerId?: string | null; onProviderChange?: (id: string | null) => void; mcp?: ReactNode }) {
+export function SettingsCenter({ openFreeImages, section: requestedSection, onSection: onSectionRaw, onBack, onHome, openConnections, providerId, onProviderChange, mcp, hasProject = false }: { openFreeImages?: (modelId: string) => void; hasProject?: boolean; section: SettingsSection; onSection: (section: SettingsSection) => void; onBack?: () => void; onHome?: () => void; openConnections: (entry: McpEntry) => void; providerId?: string | null; onProviderChange?: (id: string | null) => void; mcp?: ReactNode }) {
   const localAgentsEnabled = useCloudFeatureEnabled('localAgents');
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const cloudDiskless = useCloudDisklessMode();
@@ -73,7 +74,7 @@ export function SettingsCenter({ section: requestedSection, onSection: onSection
     <main key={section} className="om-settings-main" aria-label={t(settingsSectionLabel(section, localAgentsEnabled, modelProvidersEnabled, cloudDiskless))}>
       <SettingsSurfaceBoundary>
       {section === 'mcp' ? mcp : section === 'local' ? <AgentSettings /> : section === 'providers' ? <ModelSettings key={section} openAccount={() => onSection('account')} providerId={providerId} onProviderChange={onProviderChange} />
-        : section === 'account' || section === 'subscription' ? <AccountSettings key={section} subscription={section === 'subscription'} openProviders={() => onSection('providers')} onHome={onHome} />
+        : section === 'account' || section === 'subscription' ? <AccountSettings openFreeImages={openFreeImages} key={section} subscription={section === 'subscription'} openProviders={() => onSection('providers')} onHome={onHome} />
         : section === 'models' && !localAgentsEnabled ? <CloudDefaultModels openProviders={modelProvidersEnabled ? () => onSection('providers') : undefined} openAccount={() => onSection('subscription')} openSignIn={() => onSection('account')} />
         : section === 'models' ? <DefaultModels openProviders={modelProvidersEnabled ? () => onSection('providers') : undefined} />
         : section === 'appearance' ? <AppearanceSettings />
@@ -278,7 +279,12 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
     });
     return () => { active = false; };
   }, [desktopApp, cloud]);
-  const links = [{ label: 'Documentation', href: `${GITHUB_REPOSITORY}/tree/main/docs`, icon: 'file-text-line' }, ...repositorySupportLinks, { label: 'View source code', href: GITHUB_REPOSITORY, icon: 'code-s-slash-line' }];
+  const links = [
+    { label: 'Documentation', href: `${GITHUB_REPOSITORY}/tree/main/docs`, icon: 'file-text-line' },
+    { label: "What's new", href: openDesignLocalizedUrl(locale, '/updates/'), icon: 'history-line' },
+    ...repositorySupportLinks,
+    { label: 'View source code', href: GITHUB_REPOSITORY, icon: 'code-s-slash-line' },
+  ];
   const updateStatusLabel =
     updater.state?.status === 'available'
       ? t('Update available: {version}', { version: updater.state.availableVersion || '' })

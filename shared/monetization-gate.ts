@@ -50,7 +50,7 @@ export function accountNotEntitledMessage(options?: { codexHint?: boolean }): st
 export const PLAN_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>([
   'account_not_entitled',
   'plan_not_entitled',
-  'tier_model_not_entitled',
+  'tier_model_not_entitled', 'signup_grant_restricted',
   'tier_request_kind_not_entitled',
   'model_access_denied',
   'plan_required',
@@ -71,6 +71,9 @@ export const BALANCE_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>([
   'insufficient_balance',
   'insufficient_credits',
   'credits_exhausted',
+  'signup_grant_exhausted',
+  'signup_grant_expired',
+  'signup_grant_insufficient',
   'quota_exceeded',
   ...BILLING_ATTENTION_ERROR_CODES,
 ]);
@@ -79,7 +82,6 @@ export const CONCURRENCY_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>
   'concurrency_limit',
   'concurrency_limit_exceeded',
   'video_concurrency_limit_exceeded',
-  'provider_concurrency_exceeded',
   'too_many_concurrent_tasks',
   'tier_limit_exceeded',
 ]);

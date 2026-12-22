@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   peekCachedAssetHistory, peekCachedAssetList, runCachedAssetHistory, runCachedAssetList, saveCachedAssetHistory,
@@ -6,7 +7,10 @@ import {
 import {
   clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache,
 } from './swrCache';
+import { armGuestStudioAutoSubmit, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
+import { clearPrivateAccountStorage, PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
 import { getHostedAccountState, signOutHostedAccount } from './AccountSettings';
+import { loadCoveredTemplates } from './useCoveredTemplates';
 import { motionApi } from './useWorkspace';
 import { loadGateway, peekCachedGateway } from './gatewayClient';
 import {
@@ -126,6 +130,33 @@ describe('private account cache invalidation', () => {
 
     setCachedCloudDisklessMode(true);
     expect(peekCachedSuperAgentExternalTasks()).toBeUndefined();
+  });
+
+  it.each(['anonymous', 'first binding', 'workspace switch'])('keeps the public template page during %s', async transition => {
+    if (transition !== 'workspace switch') setPrivateSwrIdentity(null);
+    const epoch = getPrivateCacheEpoch();
+    const items = [{ id: 'public-template', title: 'Public template', tags: [] }];
+    fetchMock.mockResolvedValueOnce(Response.json({ items, next: 60, total: 349 }));
+    const display = vi.fn();
+    const pending = loadCoveredTemplates('en', newSignal(), display, { firstPageOnly: true });
+    if (transition !== 'anonymous') {
+      setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-b' });
+      expect(getPrivateCacheEpoch()).toBeGreaterThan(epoch);
+    }
+    await expect(pending).resolves.toMatchObject({ items });
+    expect(display).toHaveBeenCalledWith(expect.objectContaining({ items }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refetches private assets for the same user in a different workspace', async () => {
+    const next = { ...list, total: 0 };
+    const load = vi.fn().mockResolvedValueOnce(list).mockResolvedValueOnce(next);
+    await runCachedAssetList({}, load);
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-b' });
+    expect(peekCachedAssetList({})).toBeUndefined();
+    await runCachedAssetList({}, load);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(peekCachedAssetList({})).toEqual(next);
   });
 
   it('rejects late workspace failures and mutations without clearing or writing the new owner', async () => {
@@ -254,16 +285,51 @@ describe('private account cache invalidation', () => {
     }
   });
 
+  function sendStorage(key: string, value: string | null, queued = false) {
+    const oldValue = safeLocalStorage()?.getItem(key) ?? null;
+    if (!queued) {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+    window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue: value, storageArea: localStorage }));
+  }
+
+  it.each(['switch', 'logout', 'queued logout after re-login', 'queued switch back'])('drops Studio drafts and intent on remote %s without a mounted workspace', mode => {
+    const key = 'design/text-to-image';
+    savePersistedStudioDraft(key, { modality: 'image', prompt: 'private A', references: [] });
+    armGuestStudioAutoSubmit(key);
+    expect(hasPendingGuestStudioAutoSubmit(key)).toBe(true);
+    sendStorage(PRIVATE_SCOPE_STORAGE_KEY, mode.includes('switch') ? 'user-b:workspace-b' : null, mode.startsWith('queued'));
+    expect(readPersistedStudioDrafts()[key]).toBeUndefined();
+    expect(hasPendingGuestStudioAutoSubmit(key)).toBe(false);
+  });
+
+  it('rejects unowned drafts and submission markers from an earlier client', () => {
+    const key = 'assets/create';
+    const storage = safeSessionStorage()!;
+    storage.removeItem('om:studio-draft-owner');
+    storage.setItem('openmotion.studio.drafts.v1', JSON.stringify({ [key]: { prompt: 'private' } }));
+    storage.setItem('om:guest-studio-autosubmit', JSON.stringify({ draftKey: key, savedAt: Date.now() }));
+    expect(readPersistedStudioDrafts()[key]).toBeUndefined();
+    expect(hasPendingGuestStudioAutoSubmit(key)).toBe(false);
+  });
+
+  it('checks the logout revision when a returning tab missed all events and the same user signed in again', () => {
+    const key = 'design/text-to-image';
+    savePersistedStudioDraft(key, { modality: 'image', prompt: 'private A', references: [] });
+    armGuestStudioAutoSubmit(key);
+    expect(hasPendingGuestStudioAutoSubmit(key)).toBe(true);
+    clearPrivateAccountStorage(safeLocalStorage()!, true);
+    expect(getPrivateSwrIdentity()).toBe('user-a:workspace-a');
+    expect(readPersistedStudioDrafts()[key]).toBeUndefined();
+    expect(hasPendingGuestStudioAutoSubmit(key)).toBe(false);
+  });
+
   it('adopts a remote identity and clears in-memory caches on remote account events without echoing', async () => {
     const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {});
     await populate();
     const scopeKey = 'om:swr:v1:private-scope';
     const changeKey = 'om:account-change';
-    const sendStorage = (key: string, value: string | null) => {
-      if (value === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, value);
-      window.dispatchEvent(new StorageEvent('storage', { key, newValue: value, storageArea: localStorage }));
-    };
     sendStorage(scopeKey, 'user-b:workspace-b');
     expect(getPrivateSwrIdentity()).toBe('user-b:workspace-b');
     expectRetired();

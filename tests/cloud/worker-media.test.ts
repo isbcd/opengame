@@ -119,18 +119,11 @@ import {
   processMediaIngestJob,
   safePublicHttpsFetchToFile,
 } from '../../src/workers/media-ingest.ts';
-
+import { createFakeDb, InMemoryStorage, JID_A, PID_A, UID_A, WID_A } from './worker-media-fixtures.ts';
 const execFileAsync = promisify(execFile);
-
-const WID_A = '11111111-1111-4111-8111-111111111111';
-const PID_A = '22222222-2222-4222-8222-222222222222';
-const UID_A = '33333333-3333-4333-8333-333333333333';
-const JID_A = '44444444-4444-4444-8444-444444444444';
 const JID_B = '55555555-5555-4555-8555-555555555555';
 const SHA_A = 'a'.repeat(64);
-
 const SILENT_LOGGER = createLogger({ level: 'error', sink: () => {} });
-
 function crc32(buf: Buffer): number {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i += 1) {
@@ -141,7 +134,6 @@ function crc32(buf: Buffer): number {
   }
   return (c ^ 0xffffffff) >>> 0;
 }
-
 function makePngChunk(type: string, data: Buffer): Buffer {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(data.length, 0);
@@ -150,7 +142,6 @@ function makePngChunk(type: string, data: Buffer): Buffer {
   crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
-
 /** Build a valid PNG with an explicit SDR gAMA chunk so stripSdrPngColourTags actually transforms it. */
 async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   const basePng = await sharp({
@@ -158,7 +149,6 @@ async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   })
     .png()
     .toBuffer();
-
   // Insert gAMA chunk right after PNG signature (8 bytes) + IHDR chunk (25 bytes = 4 len + 4 type + 13 data + 4 crc).
   const gamaData = Buffer.alloc(4);
   gamaData.writeUInt32BE(45455, 0); // standard sRGB gamma 1/2.2
@@ -166,186 +156,6 @@ async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   const insertOffset = 8 + 25;
   return Buffer.concat([basePng.subarray(0, insertOffset), gamaChunk, basePng.subarray(insertOffset)]);
 }
-
-class InMemoryStorage implements StoragePort {
-  readonly objects = new Map<string, { bytes: Buffer; contentType: string }>();
-  readonly trace: string[] = [];
-  failDeleteKey?: string;
-  copyObject?: (sourceKey: string, destinationKey: string, contentType?: string) => Promise<void>;
-
-  async putObject(
-    key: string,
-    body: Buffer | Uint8Array | Readable | string,
-    contentType: string,
-  ): Promise<void> {
-    this.trace.push(`put:${key}`);
-    const bytes = Buffer.isBuffer(body)
-      ? Buffer.from(body)
-      : body instanceof Uint8Array
-        ? Buffer.from(body)
-        : typeof body === 'string'
-          ? Buffer.from(body, 'utf8')
-          : await (async () => {
-              const chunks: Buffer[] = [];
-              for await (const chunk of body) {
-                chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
-              }
-              return Buffer.concat(chunks);
-            })();
-    this.objects.set(key, { bytes, contentType });
-  }
-
-  async putBlobIfAbsent(key: string, body: Buffer, contentType: string): Promise<{ uploaded: boolean }> {
-    this.trace.push(`putBlobIfAbsent:${key}`);
-    if (this.objects.has(key)) return { uploaded: false };
-    this.objects.set(key, { bytes: Buffer.from(body), contentType });
-    return { uploaded: true };
-  }
-
-  async getObjectBuffer(key: string): Promise<Buffer> {
-    const item = this.objects.get(key);
-    if (!item) throw new Error(`NoSuchKey: ${key}`);
-    return Buffer.from(item.bytes);
-  }
-
-  async getObjectStream(key: string) {
-    const item = this.objects.get(key);
-    if (!item) throw new Error(`NoSuchKey: ${key}`);
-    return {
-      stream: Readable.from([Buffer.from(item.bytes)]),
-      contentLength: item.bytes.byteLength,
-      contentType: item.contentType,
-    };
-  }
-
-  async headObject(key: string) {
-    const item = this.objects.get(key);
-    if (!item) return null;
-    return { contentLength: item.bytes.byteLength, contentType: item.contentType };
-  }
-
-  async deleteObject(key: string): Promise<void> {
-    this.trace.push(`deleteObject:${key}`);
-    if (this.failDeleteKey === key) {
-      throw new Error(`Simulated S3 delete error for ${key}`);
-    }
-    this.objects.delete(key);
-  }
-
-  async deletePrefix(prefix: string): Promise<number> {
-    this.trace.push(`deletePrefix:${prefix}`);
-    let count = 0;
-    for (const key of [...this.objects.keys()]) {
-      if (key.startsWith(prefix)) {
-        this.objects.delete(key);
-        count += 1;
-      }
-    }
-    return count;
-  }
-
-  async presignPut(key: string): Promise<string> {
-    return `https://s3.test/${key}`;
-  }
-
-  async presignGet(key: string): Promise<string> {
-    return `https://s3.test/${key}`;
-  }
-
-  async ensureBucketAndCors(): Promise<void> {}
-}
-
-function createFakeDb(options: {
-  selectQueue?: unknown[][];
-  onUpdate?: (table: unknown, values: unknown) => unknown[];
-  onInsert?: (table: unknown, values: unknown) => unknown[];
-  trace?: string[];
-}) {
-  const queue = [...(options.selectQueue ?? [])];
-  const trace = options.trace ?? [];
-  const makeSelect = () => {
-    let rows: unknown[] | null = null;
-    const resolve = () => {
-      if (rows === null) rows = queue.shift() ?? [];
-      return Promise.resolve(rows);
-    };
-    const chain: Record<string, unknown> = {
-      from() {
-        return chain;
-      },
-      innerJoin() {
-        return chain;
-      },
-      leftJoin() {
-        return chain;
-      },
-      where() {
-        return chain;
-      },
-      orderBy() {
-        return chain;
-      },
-      limit() {
-        return chain;
-      },
-      for() {
-        return chain;
-      },
-      then(ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) {
-        return resolve().then(ok, err);
-      },
-    };
-    return chain;
-  };
-
-  const exec: Record<string, unknown> = {
-    select: () => makeSelect(),
-    execute: async () => {
-      trace.push('db:execute');
-      return [];
-    },
-    insert: (table: unknown) => ({
-      values(values: unknown) {
-        trace.push(`db:insert`);
-        const run = () => Promise.resolve(options.onInsert ? options.onInsert(table, values) : [values]);
-        const chain: Record<string, unknown> = {
-          onConflictDoUpdate: () => chain,
-          returning: () => run(),
-          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => run().then(ok, err),
-        };
-        return chain;
-      },
-    }),
-    update: (table: unknown) => ({
-      set(values: unknown) {
-        trace.push(`db:update`);
-        const run = () => Promise.resolve(options.onUpdate ? options.onUpdate(table, values) : [{ id: JID_A }]);
-        const chain: Record<string, unknown> = {
-          where: () => chain,
-          returning: () => run(),
-          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => run().then(ok, err),
-        };
-        return chain;
-      },
-    }),
-    delete: () => {
-      const chain: Record<string, unknown> = {
-        where: () => chain,
-        returning: () => Promise.resolve([]),
-        then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => Promise.resolve([]).then(ok, err),
-      };
-      return chain;
-    },
-    transaction: async <T>(fn: (tx: Database) => Promise<T>): Promise<T> => {
-      trace.push('db:tx:begin');
-      const res = await fn(exec as unknown as Database);
-      trace.push('db:tx:commit');
-      return res;
-    },
-  };
-  return exec as unknown as Database;
-}
-
 describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Reference CAS & /tmp cleanup', () => {
   it('streams staged PNG, strips SDR gAMA tag, writes the library file to Shelf BEFORE PG tx, deletes staging, and cleans /tmp', async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-media-'));
@@ -354,11 +164,9 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
       const rawPng = await buildPngWithSdrGamaChunk();
       assert.ok(rawPng.includes(Buffer.from('gAMA', 'ascii')), 'Test fixture must contain gAMA chunk');
       const rawSha = createHash('sha256').update(rawPng).digest('hex');
-
       const stagingKey = uploadStagingKey(WID_A, UID_A);
       await storage.putObject(stagingKey, rawPng, 'image/png');
       storage.trace.length = 0;
-
       const published: Array<{ channel: string; payload: unknown }> = [];
       const orderTrace: string[] = [];
       const library = new FakeLibraryFileStore();
@@ -367,7 +175,6 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
         orderTrace.push(`shelf:put:${input.versionId}`);
         return libraryPut(input);
       };
-
       const ticketRow = {
         id: UID_A,
         workspaceId: WID_A,
@@ -391,12 +198,10 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
         error: null,
         expiresAt: new Date(Date.now() + 60_000),
       };
-
       const db = createFakeDb({
         selectQueue: [[ticketRow]],
         trace: orderTrace,
       });
-
       const result = await handleUploadCommitJob(
         {
           db,
@@ -431,10 +236,8 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
           name: 'Hero Photo',
         },
       );
-
       const finalSha = String(result.sha256);
       assert.notEqual(finalSha, rawSha, 'Stripping SDR gAMA chunk must change the recorded sha256');
-
       // The library file is in Shelf, without the gAMA chunk; nothing is written to the S3 blob store.
       const stored = library.bytesAt(`${result.assetId}/${result.versionId}/media.png`);
       assert.ok(stored);
@@ -443,7 +246,6 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
       assert.equal(storage.objects.has(workspaceBlobKey(WID_A, finalSha)), false);
       assert.equal(storage.objects.has(thumbnailKey(WID_A, finalSha, 'w320')), false);
       assert.equal(result.thumbnailKey, undefined);
-
       // Write-Before-Reference: the Shelf write happens before the PG transaction, and no CAS reference is taken.
       const shelfPutIdx = orderTrace.findIndex((entry) => entry.startsWith('shelf:put:'));
       const txBeginIdx = orderTrace.indexOf('db:tx:begin');
@@ -931,11 +733,8 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       };
 
       let capturedClaimToken = '';
-      const db = createFakeDb({
-        selectQueue: [
-          // Transaction fencing check: returns claimToken captured during claim update
-          [{ state: 'running', get claimToken() { return capturedClaimToken; } }],
-        ],
+      // Wait for claim token capture; prepend running-count check row.
+      const db = createFakeDb({ selectQueue: [[{ count: 0 }], [{ state: 'running', get claimToken() { return capturedClaimToken; } }]],
         onUpdate(table, values) {
           const v = values as Record<string, unknown>;
           if (table === jobs && typeof v.claimToken === 'string') {
@@ -1108,7 +907,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       ) => {
         let claimToken = '';
         const db = createFakeDb({
-          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          selectQueue: [[{ count: 0 }], [{ state: 'running', get claimToken() { return claimToken; } }]],
           onUpdate(table, values) {
             const v = values as Record<string, unknown>;
             if (table === jobs && typeof v.claimToken === 'string') {
@@ -2375,23 +2174,18 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       ) => {
         let claimToken = '';
         const failedUpdates: Array<Record<string, unknown>> = [];
+        const jobName = options.name ?? 'generate_media';
+        const jobPayload =
+          jobName === 'resume_generation'
+            ? { jobId, workspaceId: WID_A, remoteId: options.remoteId! }
+            : { jobId, workspaceId: WID_A };
         const db = createFakeDb({
-          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          selectQueue: [...(jobName === 'generate_media' && !options.remoteId ? [[{ count: 0 }]] : []), [{ state: 'running', get claimToken() { return claimToken; } }]],
           onUpdate(table, values) {
             const v = values as Record<string, unknown>;
             if (table === jobs && typeof v.claimToken === 'string') {
               claimToken = v.claimToken;
-              return [
-                {
-                  id: jobId,
-                  workspaceId: WID_A,
-                  projectId: null,
-                  state: 'running',
-                  claimToken,
-                  remoteId: options.remoteId ?? null,
-                  inputPayload,
-                },
-              ];
+              return [{ id: jobId, workspaceId: WID_A, projectId: null, state: 'running', claimToken, remoteId: options.remoteId ?? null, inputPayload }];
             }
             if (table === jobs && v.state === 'failed') {
               failedUpdates.push(v);
@@ -2399,11 +2193,6 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
             return [{ id: jobId }];
           },
         });
-        const jobName = options.name ?? 'generate_media';
-        const jobPayload =
-          jobName === 'resume_generation'
-            ? { jobId, workspaceId: WID_A, remoteId: options.remoteId! }
-            : { jobId, workspaceId: WID_A };
         const result = await processMediaGenerateJob(
           {
             db,
@@ -3519,8 +3308,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
           throw new Error('not used');
         },
       };
-
-      const enqueued: Array<{ name: MediaIngestJobName; payload: MediaIngestPayloadMap[MediaIngestJobName] }> = [];
+      const enqueued: Array<{ name: MediaIngestJobName; payload: MediaIngestPayloadMap[MediaIngestJobName] }> = [], quotaGates: string[] = [];
       const importService = new CloudImportAssetsService({
         store,
         storage,
@@ -3536,6 +3324,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
           S3_PRESIGN_PUT_TTL_SEC: 900,
           ALLOW_DOH_FAKEIP_FALLBACK: false,
         },
+        libraryQuota: { gateUpload: async (_auth: unknown, uploadId: string) => { quotaGates.push(uploadId); } } as never,
         urlValidation: {
           resolveDns: true,
           dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
@@ -3594,7 +3383,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
             licenseBytes: licenseBytes.byteLength,
           },
         ],
-      });
+      }); assert.equal(quotaGates.length, 2, 'MCP prepare_upload routes project tickets through the quota gate');
 
       const imgTicket = ticketMap.get(prepared.tickets[0].ticketId)!;
       const fontTicket = ticketMap.get(prepared.tickets[1].ticketId)!;
@@ -3626,7 +3415,10 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
       assert.equal(enqueued.length, 3);
       assert.equal(enqueued[0].name, 'upload_commit');
       assert.equal(enqueued[1].name, 'upload_commit');
-      assert.equal(enqueued[2].name, 'url_fetch');
+      assert.equal(enqueued[2].name, 'url_fetch'); assert.equal(quotaGates.length, 3, 'MCP URL project imports reserve through the quota gate'); assert.equal(quotaGates[2], (enqueued[2].payload as { jobId: string }).jobId);
+      const blockedImport = new CloudImportAssetsService({ store, storage, queues: { enqueueMediaIngest: async () => ({}) as never }, config: { S3_PRESIGN_PUT_TTL_SEC: 900, ALLOW_DOH_FAKEIP_FALLBACK: false }, libraryQuota: { gateUpload: async () => { throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'full', { status: 413 }); } } as never, urlValidation: { resolveDns: true, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }] } });
+      const blocked = await blockedImport.importItems(auth, { projectId: PID_A, requestId: 'req-hard-block-url', items: [{ itemId: 'url-blocked', source: { kind: 'url', url: 'https://cdn.example.com/full.png' } }] });
+      assert.equal(blocked.status, 'failed'); assert.equal(blocked.items[0]?.error?.code, 'LIBRARY_QUOTA_EXCEEDED');
 
       const workerDeps = {
         db: statefulDb,
@@ -4779,7 +4571,7 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
       const shelf: NonNullable<MediaIngestDeps['shelf']> = {
         getLockState: async () => ({ locked: false }),
         list: async () => ({ revision: file.revision, entries: [{ kind: 'file', ...input.files[0] }] }),
-        stat: async ({ projectId, path }) => {
+        stat: async ({ projectId, path }: { projectId: string; path: string }) => {
           assert.deepEqual([projectId, path], [file.projectId, file.path]);
           return input.files[0];
         },
@@ -5126,6 +4918,7 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
     streamError?: Error;
     isFinalAttempt?: boolean;
     libraryFailure?: Error;
+    libraryQuotaLimitBytes?: number;
   }) {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-archive-'));
     const storage = new InMemoryStorage();
@@ -5184,6 +4977,8 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
         }),
         applyBlobDeltas: async () => {},
         library,
+        libraryQuotaHardBlockEnabled: options.libraryQuotaLimitBytes !== undefined,
+        libraryQuotaLimitBytes: options.libraryQuotaLimitBytes,
       },
       { jobId: ARCHIVE_JOB, workspaceId: WID_A, exportJobId: EXPORT_JOB },
     );
@@ -5258,6 +5053,16 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
     } finally {
       await rm(ctx.tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it('permanently rejects an export archive that exceeds the hard library quota', async () => {
+    const ctx = await runArchive({ libraryQuotaLimitBytes: Buffer.from('rendered mp4 bytes').byteLength - 1, isFinalAttempt: false });
+    try {
+      await assert.rejects(() => ctx.run(), (err: unknown) => err instanceof Error && err.name === 'UnrecoverableError' && (err as { code?: string }).code === 'LIBRARY_QUOTA_EXCEEDED');
+      assert.deepEqual([ctx.updates.at(-1)?.state, ctx.updates.at(-1)?.errorCode], ['failed', 'LIBRARY_QUOTA_EXCEEDED']);
+      assert.equal(ctx.inserts.filter((entry) => entry.table === assetVersions).length, 0);
+      assert.equal(ctx.library.files.size, 0);
+    } finally { await rm(ctx.tmpRoot, { recursive: true, force: true }); }
   });
 
   it('records ASSET_TOO_LARGE when the streamed size check rejects an export with no recorded size', async () => {
@@ -5444,7 +5249,7 @@ describe('worker-media: project uploads join the workspace library (OPEND-6773)'
       assert.deepEqual(library.trace, [], 'the upload never waits on Shelf');
       assert.deepEqual(
         queued.find((job) => job.name === 'library_copy')?.payload,
-        { workspaceId: WID_A, sha256: clipSha, sourceId: JID_A, name: 'Clip' },
+        { workspaceId: WID_A, sha256: clipSha, sourceId: UID_A, name: 'Clip' },
       );
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });

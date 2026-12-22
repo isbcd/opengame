@@ -741,7 +741,7 @@ it('opens hosted /auth/upgrade-handoff for Manage subscription and openPlansDial
     expect(document.body.textContent).not.toContain('无法打开浏览器，请重试。');
 
     // openPlansDialogWith also avoids local settings/account/subscription in cloud mode,
-    // and rejects on popup block so callers can fall back cleanly.
+    // and falls back to a same-tab handoff when the popup is blocked.
     openSpy.mockClear();
     openSpy.mockReturnValueOnce(openedTab as unknown as Window);
     await openPlansDialogWith({ hookId: 'studio_free_gate', entryId: crypto.randomUUID(), studioId: 'assets', modality: 'audio' });
@@ -750,9 +750,10 @@ it('opens hosted /auth/upgrade-handoff for Manage subscription and openPlansDial
     expect(new URL(String(openSpy.mock.calls[0][0])).pathname).toBe('/auth/upgrade-handoff');
 
     openSpy.mockReturnValueOnce(null);
-    await expect(
-      openPlansDialogWith({ hookId: 'studio_free_gate', entryId: crypto.randomUUID(), studioId: 'assets', modality: 'audio' }),
-    ).rejects.toThrow('Popup blocked');
+    const assignSpy = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+    await openPlansDialogWith({ hookId: 'studio_free_gate', entryId: crypto.randomUUID(), studioId: 'assets', modality: 'audio' });
+    expect(new URL(String(assignSpy.mock.calls[0][0])).pathname).toBe('/auth/upgrade-handoff');
+    assignSpy.mockRestore();
   } finally {
     sessionStorage.clear();
     window.history.replaceState(null, '', originalUrl);
@@ -1394,5 +1395,55 @@ it('refreshes billing on a Studio return and keeps previously armed drafts manua
     setCachedCloudDisklessMode(null);
     window.history.replaceState({}, '', original);
     vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  ['0.2000', '$0.20'],
+  ['0.0674', '$0.07'],
+  ['0.005', '$0.01'],
+  ['0.0049', '<$0.01'],
+])('formats signup credit %s like the wallet and keeps billing actions available', async (amount, formatted) => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  const openFreeImages = vi.fn();
+  const openExternal = vi.spyOn(window, 'open').mockReturnValue(null);
+  try {
+    hooks.request.mockResolvedValue({
+      authenticated: true, authMode: 'oidc', user: { id: 'test-new-user' },
+      billing: {
+        plan: 'free', balanceUsd: amount, signupGrantUsage: {
+          enabled: true, status: 'active', balanceUsd: amount, expiresAt: null, defaultImageModelId: 'image-rule',
+          models: [{ publicModelId: 'image-rule', modelId: 'configured-image', requestKind: 'image_generations' }],
+        },
+      },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(<I18nProvider initialLocale="en"><AccountSettings subscription openProviders={() => {}} openFreeImages={openFreeImages} /></I18nProvider>));
+    expect(container.querySelector('.om-account-balance-value')?.textContent).toBe(formatted);
+    expect(container.querySelector('.om-account-bonus-copy')?.textContent).toBe(`Sign-in trial credit granted, ${formatted}`);
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="subscription-login-bonus-cta"]')?.click());
+    expect(openFreeImages).toHaveBeenCalledExactlyOnceWith('configured-image');
+    const subscription = container.querySelector('[data-testid="subscription-current-plan"]')!;
+    const balance = container.querySelector('[data-testid="subscription-available-balance"]')!;
+    expect(subscription.compareDocumentPosition(balance) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const upgrade = [...subscription.querySelectorAll('button')].find(item => item.textContent === 'Go to upgrade')!;
+    await act(async () => upgrade.click());
+    expect(new URL(String(openExternal.mock.calls[0]?.[0])).searchParams.get('billing')).toBe('plan');
+    openExternal.mockClear();
+    const recharge = [...balance.querySelectorAll('button')].find(item => item.textContent === 'Go to top up')!;
+    await act(async () => recharge.click());
+    const url = new URL(String(openExternal.mock.calls[0]?.[0]));
+    expect(url.pathname).toBe('/auth/upgrade-handoff');
+    expect(url.searchParams.get('billing')).toBe('recharge');
+    expect(url.searchParams.get('targetPath')).toBe('/dashboard');
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+    openExternal.mockRestore();
   }
 });

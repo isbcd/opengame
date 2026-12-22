@@ -9,6 +9,7 @@ const STATES = ['idle', 'running', 'waiting', 'failed', 'cancelled'];
 const POLL_INTERVAL_MS = 4000;
 const MAX_BACKOFF_MS = 30_000;
 const MAX_TRANSIENT_ERRORS = 5;
+const POST_IDLE_TAIL_DELAYS_MS = [8_000, 14_000, 22_000, 20_000] as const;
 
 class PermanentTaskError extends Error {
   constructor(message: string) {
@@ -42,13 +43,17 @@ export function readAgentTask(runId: string | null | undefined): AgentTask | nul
   return null;
 }
 
-function writeAgentTask(task: AgentTask): void {
+export function writeAgentTask(task: AgentTask): void {
   if (!task.runId) return;
   try {
     safeLocalStorage()?.setItem(KEY + task.runId, JSON.stringify(task));
   } catch {
     // fail-open: Persisting the task locator is optional when storage is full or restricted.
   }
+}
+
+export function isAgentTaskActive(task: AgentTask | null | undefined): boolean {
+  return task?.state === 'running' || task?.state === 'waiting';
 }
 
 function removeAgentTask(runId: string): void {
@@ -59,111 +64,178 @@ function removeAgentTask(runId: string): void {
   }
 }
 
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden;
+}
+
+function startVisibilityScheduledLoop(config: {
+  run: (alive: () => boolean) => Promise<void>;
+  getDelayMs: () => number | null;
+  immediate: boolean;
+  runOnVisible: boolean;
+}): () => void {
+  let cancelled = false;
+  let inFlight = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const epoch = getPrivateStorageEpoch();
+  const alive = () => !cancelled && isCurrentPrivateStorageEpoch(epoch);
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  const schedule = () => {
+    clearTimer();
+    if (!alive() || isDocumentHidden()) return;
+    const delay = config.getDelayMs();
+    if (delay === null) return;
+    timer = setTimeout(() => void tick(), delay);
+  };
+  const tick = async () => {
+    if (!alive() || inFlight || isDocumentHidden()) return;
+    inFlight = true;
+    try {
+      await config.run(alive);
+    } finally {
+      inFlight = false;
+      schedule();
+    }
+  };
+  const onVisibilityChange = () => {
+    if (!alive()) return;
+    if (isDocumentHidden()) clearTimer();
+    else if (config.runOnVisible && config.getDelayMs() !== null) {
+      clearTimer();
+      void tick();
+    } else {
+      schedule();
+    }
+  };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+  if (config.immediate) {
+    if (!isDocumentHidden()) void tick();
+  } else {
+    schedule();
+  }
+  return () => {
+    cancelled = true;
+    clearTimer();
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+  };
+}
+
 /** Cached task state is a locator, never evidence that generation is still running. */
-export function useScenarioAgentTask(runId: string | null, refresh: (options?: { throwOnError?: boolean }) => Promise<void>) {
+export function useScenarioAgentTask(
+  runId: string | null,
+  refresh: (options?: { throwOnError?: boolean }) => Promise<void>,
+  options?: { tailRefresh?: boolean },
+) {
   const [task, setTask] = useState<AgentTask | null>(() => readAgentTask(runId));
   const [sync, setSync] = useState<'checking' | 'verified' | 'error'>('checking');
   const [attempt, setAttempt] = useState(0);
+  const [tailRefreshSeq, setTailRefreshSeq] = useState(0);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
+  const sawActiveChatRef = useRef(false);
+  const tailRefreshEnabled = Boolean(options?.tailRefresh);
   const current = task?.runId === runId ? task : null;
   const chatId = current?.chatId;
 
   useEffect(() => {
+    sawActiveChatRef.current = false;
+    setTailRefreshSeq(0);
     setTask(readAgentTask(runId));
     setSync('checking');
   }, [runId]);
 
   useEffect(() => subscribePrivateStorageInvalidation(() => {
+    sawActiveChatRef.current = false;
+    setTailRefreshSeq(0);
     setTask(null);
     setSync('checking');
   }), []);
 
   useEffect(() => {
     if (!runId || !chatId) return;
-    let cancelled = false;
     let stopped = false;
     let terminal = false;
     let transientErrors = 0;
-    let inFlight = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const epoch = getPrivateStorageEpoch();
-    const active = () => !cancelled && isCurrentPrivateStorageEpoch(epoch);
-    const hidden = () => typeof document !== 'undefined' && document.hidden;
-    const clearTimer = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-    };
-    const scheduleNext = () => {
-      clearTimer();
-      if (!active() || stopped || terminal || hidden()) return;
-      const delay = transientErrors <= 0
-        ? POLL_INTERVAL_MS
-        : Math.min(POLL_INTERVAL_MS * (2 ** Math.min(transientErrors - 1, 3)), MAX_BACKOFF_MS);
-      timer = setTimeout(() => void poll(), delay);
-    };
-    const poll = async () => {
-      if (!active() || stopped || terminal || inFlight || hidden()) return;
-      inFlight = true;
-      try {
-        const { conversation } = await readScenarioAgentChat(chatId);
-        if (!active()) return;
-        if (conversation.id !== chatId || !STATES.includes(conversation.state)) {
-          throw new PermanentTaskError('Invalid task snapshot');
-        }
-        const messages = conversation.messages ?? [];
-        const hasBoundWorkflow = messages.some(message => message.attachments?.some(item => item.kind === 'workflow' && item.runId));
-        if (hasBoundWorkflow && !messages.some(message => message.attachments?.some(item => item.kind === 'workflow' && item.runId === runId))) {
-          throw new PermanentTaskError('Workflow task association mismatch');
-        }
-        const next = { chatId, runId, state: conversation.state };
-        writeAgentTask(next);
-        setTask(next);
-        terminal = next.state !== 'running' && next.state !== 'waiting';
-        // A finished conversation is not a finished kit: only workflow outputs establish delivery.
-        await refreshRef.current({ throwOnError: true });
-        if (!active()) return;
-        transientErrors = 0;
-        setSync('verified');
-      } catch (error) {
-        if (!active()) return;
-        setSync('error');
-        if (isPermanentTaskError(error)) {
-          removeAgentTask(runId);
-          setTask(null);
-          stopped = true;
-        } else if (!terminal) {
-          transientErrors += 1;
-          if (transientErrors >= MAX_TRANSIENT_ERRORS) stopped = true;
-        }
-      } finally {
-        inFlight = false;
-        scheduleNext();
-      }
-    };
-    const onVisibilityChange = () => {
-      if (!active() || stopped || terminal) return;
-      if (hidden()) clearTimer();
-      else {
-        clearTimer();
-        void poll();
-      }
-    };
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', onVisibilityChange);
-    }
     setSync('checking');
-    if (!hidden()) void poll();
-    return () => {
-      cancelled = true;
-      clearTimer();
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', onVisibilityChange);
-      }
-    };
+    return startVisibilityScheduledLoop({
+      immediate: true,
+      runOnVisible: true,
+      getDelayMs: () => {
+        if (stopped || terminal) return null;
+        return transientErrors <= 0
+          ? POLL_INTERVAL_MS
+          : Math.min(POLL_INTERVAL_MS * (2 ** Math.min(transientErrors - 1, 3)), MAX_BACKOFF_MS);
+      },
+      run: async active => {
+        if (stopped || terminal) return;
+        try {
+          const { conversation } = await readScenarioAgentChat(chatId);
+          if (!active()) return;
+          if (conversation.id !== chatId || !STATES.includes(conversation.state)) {
+            throw new PermanentTaskError('Invalid task snapshot');
+          }
+          const messages = conversation.messages ?? [];
+          const hasBoundWorkflow = messages.some(message => message.attachments?.some(item => item.kind === 'workflow' && item.runId));
+          if (hasBoundWorkflow && !messages.some(message => message.attachments?.some(item => item.kind === 'workflow' && item.runId === runId))) {
+            throw new PermanentTaskError('Workflow task association mismatch');
+          }
+          const next = { chatId, runId, state: conversation.state };
+          writeAgentTask(next);
+          setTask(next);
+          terminal = next.state !== 'running' && next.state !== 'waiting';
+          if (!terminal) sawActiveChatRef.current = true;
+          // A finished conversation is not a finished kit: only workflow outputs establish delivery.
+          await refreshRef.current({ throwOnError: true });
+          if (!active()) return;
+          transientErrors = 0;
+          setSync('verified');
+          if (next.state === 'idle' && sawActiveChatRef.current) {
+            sawActiveChatRef.current = false;
+            setTailRefreshSeq(value => value + 1);
+          }
+        } catch (error) {
+          if (!active()) return;
+          setSync('error');
+          if (isPermanentTaskError(error)) {
+            removeAgentTask(runId);
+            setTask(null);
+            stopped = true;
+          } else if (!terminal) {
+            transientErrors += 1;
+            if (transientErrors >= MAX_TRANSIENT_ERRORS) stopped = true;
+          }
+        }
+      },
+    });
   }, [runId, chatId, attempt]);
+
+  useEffect(() => {
+    if (!runId || tailRefreshSeq === 0 || !tailRefreshEnabled) return;
+    let index = 0;
+    return startVisibilityScheduledLoop({
+      immediate: false,
+      runOnVisible: false,
+      getDelayMs: () => (index < POST_IDLE_TAIL_DELAYS_MS.length ? POST_IDLE_TAIL_DELAYS_MS[index] : null),
+      run: async () => {
+        if (index >= POST_IDLE_TAIL_DELAYS_MS.length) return;
+        index += 1;
+        try {
+          await refreshRef.current({ throwOnError: false });
+        } catch {
+          // fail-open: Bounded tail refresh surfaces late-indexed outputs opportunistically.
+        }
+      },
+    });
+  }, [runId, tailRefreshSeq, tailRefreshEnabled]);
 
   return {
     task: current,
@@ -171,6 +243,11 @@ export function useScenarioAgentTask(runId: string | null, refresh: (options?: {
     working: sync === 'verified' && (current?.state === 'running' || current?.state === 'waiting'),
     pending: Boolean(current && sync !== 'verified'),
     retry: () => setAttempt(value => value + 1),
-    start: (next: AgentTask) => { writeAgentTask(next); setSync('checking'); setTask(next); },
+    start: (next: AgentTask) => {
+      sawActiveChatRef.current = next.state === 'running' || next.state === 'waiting';
+      writeAgentTask(next);
+      setSync('checking');
+      setTask(next);
+    },
   };
 }

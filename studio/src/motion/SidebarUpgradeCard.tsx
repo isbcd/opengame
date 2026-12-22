@@ -1,8 +1,12 @@
+import { LEGACY_STORAGE_NAMESPACE } from '../../../shared/product-identity';
+import { safeLocalStorage } from '../utils/safeStorage';
 import { Button } from 'open-design-ui/button';
 import { Fragment, useEffect, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';
+import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { useSignupGrantOffer } from './useSignupGrantOffer';
 import { useAccountSummary } from './AccountSettings';
 import {
   campaignPricingHref,
@@ -38,7 +42,7 @@ const STRATEGY_VARIANT = {
   'annual-max': 'annual_max',
 } as const;
 
-const COLLAPSED_STORAGE_KEY = 'openmotion.sidebar-upgrade.collapsed';
+const COLLAPSED_STORAGE_KEY = `${LEGACY_STORAGE_NAMESPACE}.sidebar-upgrade.collapsed`;
 const AUTO_COLLAPSE_DELAY_MS = 60_000;
 
 // The sidebar can remount during navigation. Only a page reload resets this choice.
@@ -47,18 +51,19 @@ let createCardMode: CreateCardMode = 'pending';
 
 function readCollapsed(): boolean {
   try {
-    const raw = localStorage.getItem(COLLAPSED_STORAGE_KEY);
+    const raw = safeLocalStorage()?.getItem(COLLAPSED_STORAGE_KEY);
     return raw === '1' || raw === 'true';
   } catch {
+    console.warn('Unable to read the sidebar collapse preference.');
     return false;
   }
 }
 
 function saveCollapsed(collapsed: boolean) {
   try {
-    localStorage.setItem(COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
+    safeLocalStorage()?.setItem(COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
   } catch {
-    /* Ignore unavailable storage. */
+    console.warn('Unable to save the sidebar collapse preference.');
   }
 }
 
@@ -107,8 +112,8 @@ export function SidebarUpgradeCard({
   const isGoOrPlusPlan = isGoOrPlusPlanTier(rawPlan);
   const isPaidPlan = isGoOrPlusPlan || isProPlan || isMaxPlan || isUltraPlan;
 
-  // Hide only for annual Ultra (or Ultra when billing cadence is unreported); monthly Ultra still sees the annual-switch offer.
-  const hidden = isUltraPlan && billingInterval !== 'month';
+  const guestOffer = useSignupGrantOffer(cloudWeb && account?.state === 'signed-out');
+  const hidden = Boolean(defaultSignupGrantImageModel(guestOffer)) || (isUltraPlan && billingInterval !== 'month');
   const isYearEndActive = campaign;
 
   useEffect(() => {

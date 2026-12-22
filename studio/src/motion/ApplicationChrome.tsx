@@ -4,7 +4,7 @@ import { setTrackingV2IdentityPending, trackV2ElementClicked } from './trackingV
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
-import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { usesHostedStudioAccount, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -19,6 +19,7 @@ import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
 import { send } from './reporting';
 import { repositorySupportLinks } from './githubRepository';
+import { openDesignLocalizedUrl, siteOrigin } from './navigationUrls';
 import type { SettingsSection } from './workspacePageRouting';
 import { useEffect, useRef } from 'react';
 import { StartEntry } from './StartEntry';
@@ -67,6 +68,8 @@ export function ApplicationAccountMenu({
   const desktopApp = isDesktopApp();
   const silentSignInPending = useOdSilentSignInPending();
   const { account, refresh } = useAccountSummary();
+  const cloudWeb = useCloudWebMode();
+  const showGuestAvatar = usesHostedStudioAccount(cloudWeb) && account?.state === 'signed-out';
   useEffect(() => {
     if (!account?.authMode) {
       setTrackingV2IdentityPending(true);
@@ -109,7 +112,7 @@ export function ApplicationAccountMenu({
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
   async function signOut() {
     try {
-      await signOutHostedAccount();
+      await signOutHostedAccount({ account });
     } catch {
       openSettings('account');
     }
@@ -120,7 +123,6 @@ export function ApplicationAccountMenu({
   const quota = signedIn ? account.quota : undefined, share = quotaShare(quota);
   const planText = signedIn && account.plan && !account.billingUnavailable ? planLabel(account.plan, t) : null;
   const campaignActive = useBlackFridayActive();
-  const cloudWeb = useCloudWebMode();
   const billingAvailable = signedIn && !account.billingUnavailable;
   const showYearEndMenuItem = campaignActive && billingAvailable && !isUltraPlanTier(account.plan);
   // Touchpoint 06 outcome: the menu row is gone by the time the visitor returns from checkout, so the chrome listens.
@@ -138,10 +140,10 @@ export function ApplicationAccountMenu({
   const menuBody = (
     <>
       <MenuItem onClick={() => {
-        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'open_account', nav_target: 'account' });
-        if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_account' });
-        openSettings('account');
-      }}><span className="om-menu-label"><RemixIcon name="user-3-line" size={16} /><span className={balanceStyles.identity}><strong>{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span></span></MenuItem>
+        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'manage_subscription', nav_target: 'account' });
+        if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });
+        openSettings('subscription');
+      }}><span className="om-menu-label"><RemixIcon name="user-3-line" size={16} /><span className={balanceStyles.identity}><strong>{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span><RemixIcon className="om-menu-external" name="arrow-right-s-line" size={14} /></span></MenuItem>
       {canUpgrade && <MenuItem className="om-account-upgrade" onClick={() => {
         trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'upgrade', hook_id: 'plan_tier_gate', nav_target: 'account' });
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_upgrade' });
@@ -149,12 +151,19 @@ export function ApplicationAccountMenu({
       }}><span className="om-menu-label"><RemixIcon name="sparkling-line" size={16} />{t('Upgrade')}</span></MenuItem>}
       {(balance !== null || share !== null) && <BalanceMenuItem balance={balance} quota={quota} trackingPage={trackingPage} openUsage={() => openSettings('subscription')} />}
       {showYearEndMenuItem && <YearEndAccountMenuItem plan={account.plan} billingInterval={account.billingInterval} share={share} trackingPage={trackingPage} onCheckout={markYearEndCheckoutReturn} />}
-      {!showYearEndMenuItem && <MenuSeparator />}
-      <MenuItem onClick={() => {
-        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'manage_subscription', hook_id: 'workspace_upgrade', nav_target: 'account' });
-        if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });
-        openSettings('subscription');
-      }}><span className="om-menu-label"><RemixIcon name="bank-card-line" size={16} />{t('Subscription & usage')}</span></MenuItem>
+      <MenuSeparator />
+      <MenuItem
+        render={<a href={`${siteOrigin()}/cloud/api-keys`} target="_blank" rel="noopener noreferrer" />}
+        onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'api_keys' })}
+      ><span className="om-menu-label"><RemixIcon name="code-s-slash-line" size={16} />{t('Get API')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
+      <MenuItem
+        render={<a href={`${siteOrigin()}/cloud/dashboard`} target="_blank" rel="noopener noreferrer" />}
+        onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'console' })}
+      ><span className="om-menu-label"><RemixIcon name="computer-line" size={16} />{t('Console')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
+      <MenuItem
+        render={<a href={openDesignLocalizedUrl(locale, '/affiliates/')} target="_blank" rel="noopener noreferrer" />}
+        onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'affiliates' })}
+      ><span className="om-menu-label"><RemixIcon name="group-line" size={16} />{t('Affiliate Program')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
       {brandKitEnabled && <MenuItem onClick={() => openSettings('brand-kit')}><span className="om-menu-label"><RemixIcon name="palette-line" size={16} />{t('Brand Kit')}</span></MenuItem>}
       <MenuSeparator />
       <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RemixIcon name="settings-3-line" size={16} />{t('Settings')}</span></MenuItem>
@@ -176,7 +185,14 @@ export function ApplicationAccountMenu({
         <MenuRadioGroup value={locale} onValueChange={value => setLocale(value as Locale)}>{languages.map(language => <MenuRadioItem key={language.locale} value={language.locale} closeOnClick>{language.label}</MenuRadioItem>)}</MenuRadioGroup>
       </MenuSubmenu>
       <MenuSeparator />
+      <MenuItem
+        render={<a href={openDesignLocalizedUrl(locale, '/updates/')} target="_blank" rel="noopener noreferrer" />}
+      ><span className="om-menu-label"><RemixIcon name="history-line" size={16} />{t("What's new")}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
       {repositorySupportLinks.map(link => <MenuItem key={link.href} render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>)}
+      <MenuItem
+        render={<a href={openDesignLocalizedUrl(locale, '/help/')} target="_blank" rel="noopener noreferrer" />}
+        onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'help' })}
+      ><span className="om-menu-label"><RemixIcon name="question-line" size={16} />{t('Help')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
       {desktopApp && (
         <>
           <MenuItem onClick={() => { void getDesktopBridge()?.checkForUpdates(); openSettings('about'); }}>
@@ -187,8 +203,12 @@ export function ApplicationAccountMenu({
           </MenuItem>
         </>
       )}
-      {account?.authMode === 'oidc' && signedIn && <MenuItem onClick={() => void signOut()}><span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{t('Sign out')}</span></MenuItem>}
-      <MenuItem onClick={() => openSettings('help')}><span className="om-menu-label"><RemixIcon name="question-line" size={16} />{t('Help')}</span></MenuItem>
+      {account?.authMode === 'oidc' && signedIn && (
+        <>
+          <MenuSeparator />
+          <MenuItem onClick={() => void signOut()}><span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{t('Sign out')}</span></MenuItem>
+        </>
+      )}
     </>
   );
 
@@ -204,7 +224,7 @@ export function ApplicationAccountMenu({
   );
 
   if (variant === 'sidebar') {
-    if (trackingPage && account && account.state !== 'signed-in' && !silentSignInPending) {
+    if (trackingPage && account && account.state !== 'signed-in' && !silentSignInPending && !showGuestAvatar) {
       return (
         <div className="om-app-sidebar-auth-row">
           <div className="om-app-sidebar-start-wrap">
@@ -246,7 +266,7 @@ export function ApplicationAccountMenu({
           <Button
             variant="plain"
             type="button"
-            className="om-nav-item om-account-trigger om-app-sidebar-account-btn"
+            className={showGuestAvatar ? "om-nav-item om-account-trigger om-app-sidebar-guest-btn" : "om-nav-item om-account-trigger om-app-sidebar-account-btn"}
             aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined}
             aria-label={t('Account menu')}
             onPointerEnter={() => preloadWorkspacePage('settings')}
@@ -255,11 +275,11 @@ export function ApplicationAccountMenu({
             <span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>
               {avatarGlyph}
             </span>
-            <span className="om-app-sidebar-account-copy">
+            {!showGuestAvatar && <span className="om-app-sidebar-account-copy">
               <strong>{userName}</strong>
               {planText && <small>{planText}</small>}
-            </span>
-            <RemixIcon name="more-2-line" size={14} className="om-app-sidebar-account-chevron" />
+            </span>}
+            {!showGuestAvatar && <RemixIcon name="more-2-line" size={14} className="om-app-sidebar-account-chevron" />}
           </Button>
         }
       >
