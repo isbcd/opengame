@@ -207,8 +207,8 @@
   color: var(--motion-strong);
 }
 
-/* Keep the bottom /settings/subscription bar clear of the fixed bottom-right Help FAB (right: 18px, bottom: 18px, 36x36). */
-@media (max-width: 768px) {
+/* Keep the compact /settings/subscription bar clear of the fixed bottom-right Help FAB (right: 18px, bottom: 18px, 36x36). */
+@container app-stage (max-width: 780px) {
   .bar[data-surface="account"] {
     flex-direction: column;
     align-items: flex-start;

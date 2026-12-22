@@ -584,14 +584,15 @@ describe('E25 + E26 high-ARPU upsell resolvers & components', () => {
       }
     });
 
-    it('reserves mobile scroll clearance and left-aligned actions so the fixed bottom-right Help FAB never covers dismiss or CTA', () => {
+    it('reserves compact-stage scroll clearance and left-aligned actions so the fixed bottom-right Help FAB never covers dismiss or CTA', () => {
       const css = readFileSync(resolve(import.meta.dirname, 'HighArpuUpsellBar.module.css'), 'utf8');
-      const mobileBlock = css.match(/@media\s*\(max-width:\s*768px\)\s*\{[\s\S]*\}\s*$/)?.[0] ?? '';
-      expect(mobileBlock).toContain('.bar[data-surface="account"]');
-      expect(mobileBlock).toContain('margin-bottom: calc(var(--motion-space-64)');
-      expect(mobileBlock).toContain('.bar[data-surface="account"] .actions');
-      expect(mobileBlock).toContain('justify-content: flex-start');
-      expect(mobileBlock).toContain('padding-right: var(--motion-space-56)');
+      const compactBlock = css.match(/@container\s+app-stage\s*\(max-width:\s*780px\)\s*\{[\s\S]*\}\s*$/)?.[0] ?? '';
+      expect(compactBlock).toContain('.bar[data-surface="account"]');
+      expect(compactBlock).toContain('margin-bottom: calc(var(--motion-space-64)');
+      expect(compactBlock).toContain('.bar[data-surface="account"] .actions');
+      expect(compactBlock).toContain('justify-content: flex-start');
+      expect(compactBlock).toContain('padding-right: var(--motion-space-56)');
+      expect(css).not.toContain('@media (max-width: 768px)');
     });
   });
 
