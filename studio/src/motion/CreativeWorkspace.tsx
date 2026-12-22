@@ -6,7 +6,7 @@ import { studioComingSoon } from './creativeStudios';
 import { Button } from 'open-design-ui/button';
 import { createPortal } from 'react-dom';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { WorkspaceResourceActions } from './WorkspaceResourceActions';
@@ -22,7 +22,7 @@ import { isFeatureScene, mediaEditorDestination, mediaLabels, scenesForStudio, s
 import { DesignSceneTabs, type DesignTabId } from '../design/scenes/DesignSceneTabs';
 import { SoundSceneTabs } from './SoundSceneTabs';
 import { findSoundTab, isSfxModel, type SoundLiveTabId, type SoundTabId } from './soundTabs';
-import { readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
+import { clearGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 import { applyStudioUrlPrefill, clearStudioUrlPrefillParams, readStudioUrlPrefill } from './studioUrlPrefill';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import type { MediaShowcaseHubId } from './mediaHubTargets';
@@ -104,6 +104,12 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
   const urlPrefill = active && destination && !destination.home && typeof window !== 'undefined'
     ? readStudioUrlPrefill(new URLSearchParams(window.location.search), destination.scene.modality)
     : null;
+  // Revoke the previous intent before the composer's passive sign-in effect can run.
+  useLayoutEffect(() => {
+    if (active && draftKey && (urlPrefill || new URLSearchParams(window.location.search).has('remix'))) {
+      clearGuestStudioAutoSubmit(draftKey);
+    }
+  });
   const baseInitialDraft: AssetDraft | undefined = storedDraft
     ? (cinemaTemplate && !storedDraft.preferredModel
       ? { ...storedDraft, preferredModel: cinemaTemplate.model.id }

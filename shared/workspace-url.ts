@@ -36,11 +36,17 @@ export function sessionPath(sessionId: string, projectId?: string, options: { op
   }
   return `/editor?${query}`;
 }
+export function copyPresentationParams(target: URLSearchParams, current: URLSearchParams) {
+  for (const key of ['embed', 'sidebar', 'conversation']) {
+    const value = current.get(key);
+    if (value !== null) target.set(key, value);
+  }
+  const tracking = current.get('tracking_context');
+  if (tracking && /^[0-9a-f-]{36}$/i.test(tracking) && !target.has('tracking_context')) target.set('tracking_context', tracking);
+}
 export function preservePresentation(target: string, search: string) {
   const url = new URL(target, 'http://workspace.local'), current = new URLSearchParams(search);
-  for (const key of ['embed', 'sidebar', 'conversation']) if (current.has(key)) url.searchParams.set(key, current.get(key)!);
-  const tracking = current.get('tracking_context');
-  if (tracking && /^[0-9a-f-]{36}$/i.test(tracking) && !url.searchParams.has('tracking_context')) url.searchParams.set('tracking_context', tracking);
+  copyPresentationParams(url.searchParams, current);
   return url.pathname + url.search + url.hash;
 }
 

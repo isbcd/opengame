@@ -22,6 +22,7 @@ import { FirstExportUpsellBar } from "../../motion/monetization/FirstExportUpsel
 import { trackV2ElementClicked, trackV2ElementViewed } from "../../motion/trackingV2";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from "../../../../tracking/v2/contract.ts";
+import { publicUrl } from '../../utils/publicBase';
 
 const EXPORT_UPSELL_DISMISSED_KEY = 'openmotion.export-upsell.dismissed';
 function isExportUpsellDismissed(): boolean {
@@ -171,7 +172,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
       return;
     }
     if (tab) {
-      tab.location.href = fileSrc;
+      tab.location.href = publicUrl(fileSrc);
       finish({ outcome: 'success', file_status: fileStatus, delivery_status: 'opened' });
     } else {
       finish({ outcome: 'failure', file_status: fileStatus, delivery_status: 'popup_blocked' });

@@ -2,7 +2,8 @@ import type { Model } from '../../../shared/gateway';
 import { isStandaloneSpaPath } from '../../../shared/spa-routes';
 import { isWorkspaceSettingsPage } from '../../../shared/workspace-url';
 import { creativeStudios, studioScenes, sceneDestination, modelDestination, mediaEditorDestination } from './creativeStudios';
-import { expect, it } from 'vitest';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { expect, it, vi } from 'vitest';
 import { isLegacyWorkspaceHref, readWorkspacePage, settingsSections, workspacePageHref } from './workspacePageRouting';
 
 it.each(settingsSections)('round-trips the %s destination without changing editor or host context', settings => {
@@ -653,4 +654,16 @@ it('opens the short drama preview from Create and clears it on studio navigation
     shortDrama: true, superAgent: false, templates: false, notFound: false,
   });
   expect(workspacePageHref(preview.href, { motion: true })).toBe('/motion');
+});
+
+it('redirects legacy cloud model links to English for an unsupported browser locale', () => {
+  setCachedCloudDisklessMode(true);
+  vi.stubGlobal('navigator', { languages: ['nl-NL'] });
+  try {
+    expect(workspacePageHref('https://studio.test/model-hub/nano-banana-3?q=1#demo', {}))
+      .toBe('/en/models/nano-banana-3?q=1#demo');
+  } finally {
+    vi.unstubAllGlobals();
+    setCachedCloudDisklessMode(null);
+  }
 });

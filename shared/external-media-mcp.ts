@@ -1,3 +1,5 @@
+const mediaBatchGuidance = 'Check job.state and job.errorCode before starting another batch. On error.stopBatch=true or insufficient_balance in error.code or job.errorCode, stop submitting new jobs. Keep tracking jobs already submitted. Do not retry automatically. Ask the user to check available credits. Only after the user confirms they want to try again, submit a new generation with a new requestId. Reusing the original requestId returns the failed job.';
+
 /** Tools offered to external clients of hosted OpenGame. Pilot uses its own turn-scoped contract. */
 export const externalMediaTools = [
   {
@@ -13,7 +15,9 @@ export const externalMediaTools = [
     fields: ['requestId', 'assetId', 'versionId', 'parentVersionId', 'jobId', 'model', 'modality',
       'mode', 'audioKind', 'prompt', 'name', 'parameters', 'references', 'requireSignupGrant', 'offset', 'limit'],
   },
-];
+].map(tool => tool.actions.includes('generate')
+  ? { ...tool, description: `${tool.description} ${mediaBatchGuidance}` }
+  : tool);
 
 export const signupCreditLimit = 'Signup limits also apply when requireSignupGrant is omitted.';
 
