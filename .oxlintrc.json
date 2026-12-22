@@ -25,6 +25,7 @@
     "od/no-raw-storage": ["error", { "wrapper": "studio/src/utils/safeStorage.ts" }]
   },
   "overrides": [
+    { "files": ["src/workers/sharp-input-error.ts"], "rules": { "od/no-error-message-match": "off" } },
     { "files": ["studio/src/utils/safeStorage.ts"], "rules": { "od/no-raw-storage": "off" } },
     {
       "files": ["shared/studio-products.ts"],
