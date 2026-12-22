@@ -51,7 +51,7 @@ export function planExample(
   const suffix = append ? (addedBreak ? '\n' : '') + next : '';
   return {
     source: 'structured',
-    example: append ? { source: 'appended', text: next, addedBreak } : null,
+    example: append ? { source: 'appended' as const, text: next, addedBreak } : null,
     text: manual.text + suffix,
     segments: [...manual.segments, ...(suffix ? [{ type: 'text' as const, text: suffix }] : [])],
     mentions: manual.mentions,
