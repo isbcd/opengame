@@ -27,6 +27,7 @@ export function registerWorkspacePromptTests(
     chat?: SuperAgentChat;
     onTurn?: (body: unknown) => void;
     gameMode?: boolean;
+    requestedMode?: 'website' | 'research' | 'audio';
     directoryGate?: Promise<void>;
     homeVisit?: number;
     createFailure?: () => Promise<Response> | undefined;
@@ -93,7 +94,7 @@ export function registerWorkspacePromptTests(
       return fallback(input, init);
     };
     await act(async () => current().root.render(<I18nProvider initialLocale="en">
-      <SuperAgentWorkspace active homeVisit={options.homeVisit} chatId={options.chat?.id ?? null} {...(options.gameMode === false ? {} : { requestedMode: 'game' as const })}
+      <SuperAgentWorkspace active homeVisit={options.homeVisit} chatId={options.chat?.id ?? null} requestedMode={options.requestedMode ?? (options.gameMode === false ? undefined : 'game')}
         onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
         onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
     </I18nProvider>));
@@ -346,7 +347,7 @@ export function registerWorkspacePromptTests(
   });
 
   it.each(['/agent', '/studio/agent'].flatMap(path =>
-    ['model', 'text', 'mode'].map(edit => ({ path, edit })),
+    ['model', 'text', 'mode', 'module'].map(edit => ({ path, edit })),
   ))('keeps a pending $edit edit through reload on $path without changing the link lock', async ({ path, edit }) => {
     openPromptLink('provider/c');
     history.replaceState(null, '', path + location.search);
@@ -359,8 +360,8 @@ export function registerWorkspacePromptTests(
       return digest(algorithm, data);
     });
     const create = vi.fn();
-    const render = () => renderCloudModelPicker(undefined, { gameMode: false, onCreate: create });
-    const { triggerName } = await render();
+    const render = (requestedMode?: 'website') => renderCloudModelPicker(undefined, { gameMode: false, onCreate: create, requestedMode });
+    const { triggerName } = await render(edit === 'module' ? 'website' : undefined);
     await vi.waitFor(() => expect(triggerName()).toBe('Model A'));
     const initial = JSON.parse(readStorage('session', pendingLinkKey)!);
     const mode = () => current().container.querySelector('.om-sa-stream')?.getAttribute('data-mode');
@@ -373,6 +374,11 @@ export function registerWorkspacePromptTests(
     } else if (edit === 'text') {
       await typeInComposer(getComposerEditor(), 'My own idea');
       expect(getComposerEditor().textContent).toBe('My own idea');
+    } else if (edit === 'module') {
+      const deck = [...current().container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
+        .find(el => el.textContent?.trim() === 'Slide deck');
+      await act(async () => deck!.click());
+      expect(deck?.getAttribute('aria-pressed')).toBe('true');
     } else {
       await act(async () => current().container.querySelector<HTMLButtonElement>('[data-starter="motion"]')!.click());
       expect(mode()).toBe('motion');
@@ -391,6 +397,7 @@ export function registerWorkspacePromptTests(
     expect.soft(JSON.parse(readStorage('session', linkBackupKey)!)).toMatchObject({
       text: edit === 'text' ? 'My own idea' : 'Linked draft',
       modeId: edit === 'mode' ? 'motion' : 'design',
+      ...(edit === 'module' ? { modeOptions: { designScenario: 'deck' } } : {}),
       promptLink: { model: edit === 'model' ? 'provider/b' : 'provider/c' },
     });
     expect(create).not.toHaveBeenCalled();
@@ -399,6 +406,32 @@ export function registerWorkspacePromptTests(
       await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
       expect(create.mock.calls[0][0]).toMatchObject({ model: 'provider/b', turn: { model: 'provider/b' } });
     }
+  });
+
+  it('keeps pending edits together when the router commits a mode pick before reload', async () => {
+    openPromptLink('provider/c');
+    const gate = Promise.withResolvers<void>();
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (...args) => {
+      await gate.promise;
+      return digest(...args);
+    });
+    await renderCloudModelPicker(undefined, { gameMode: false, requestedMode: 'research' });
+    const picker = current().container.querySelector<HTMLButtonElement>('.om-sa-active-mode-pill [role="combobox"]')!;
+    await act(async () => picker.click());
+    const audio = document.querySelectorAll<HTMLElement>('.om-sa-creation-mode-menu [role="option"]')[4];
+    await act(async () => audio.click());
+    expect(current().container.querySelector('.om-sa-stream')?.getAttribute('data-mode')).toBe('audio');
+    history.replaceState(null, '', '/agent?mode=audio');
+    const render = () => renderCloudModelPicker(undefined, { gameMode: false, requestedMode: 'audio' });
+    await render();
+    await typeInComposer(getComposerEditor(), 'Soundtrack');
+    expect.soft(readStorage('session', pendingLinkKey)).toContain('Soundtrack');
+    await act(async () => current().root.render(null));
+    await render();
+    await act(async () => gate.resolve());
+    await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Soundtrack'));
+    expect(JSON.parse(readStorage('session', linkBackupKey)!)).toMatchObject({ text: 'Soundtrack', modeId: 'audio' });
   });
 
   it('keeps the linked URL until settlement when pending storage is blocked', async () => {

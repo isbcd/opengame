@@ -19,11 +19,10 @@ type Visit = {
   owner: string | null;
   controller: AbortController;
   retire?: () => void;
-  model?: string;
 };
 type Claim =
   | { phase: 'cancelled' }
-  | (Visit & { phase: 'pending'; entry?: PendingPrompt })
+  | (Visit & { phase: 'pending'; entry?: PendingPrompt; model?: string })
   | (Visit & { phase: 'claimed'; draft: PromptDraft; link?: LinkedSeed });
 
 function ownsVisit(visit: Visit) {
@@ -70,9 +69,8 @@ export function usePromptClaim(active: boolean, homeVisit: number | undefined, r
       visitId, epoch: getPrivateAccountLeaveEpoch(),
       storageEpoch: getPrivateStorageEpoch(), owner: getPrivateSwrIdentity(),
       controller: new AbortController(), retire: entry?.retire ?? retire,
-      model: entry?.edits.model === undefined ? original.model : entry.edits.model ?? undefined,
     };
-    live.current = { ...visit, phase: 'pending', entry };
+    live.current = { ...visit, phase: 'pending', entry, model: original.model };
     const pending = () => live.current.phase === 'pending' && live.current.visitId === visitId && !visit.controller.signal.aborted && ownsVisit(visit);
     void claimPromptLink(key, visit.controller.signal, pending).then(id => {
       const current = live.current;
@@ -84,14 +82,21 @@ export function usePromptClaim(active: boolean, homeVisit: number | undefined, r
         designModule: entry.edits.designModule ?? undefined,
       };
       entry?.retire();
-      const draft = { id, model: current.model, source: original.source };
+      const model = entry?.edits.model === undefined ? current.model : entry.edits.model ?? undefined;
+      const draft = { id, model, source: original.source };
       live.current = { ...visit, phase: 'claimed', draft, link };
       setClaimed(live.current);
       restore?.();
     });
   }, [cancel]);
 
+  const previous = useRef({ route, homeVisit, mode });
   useLayoutEffect(() => {
+    const prior = previous.current;
+    previous.current = { route, homeVisit, mode };
+    // A picker selection may update the router without opening another draft.
+    if (active && prior.route === route && prior.homeVisit === homeVisit && prior.mode !== mode
+      && live.current.phase === 'pending' && live.current.entry?.edits.mode === mode) return;
     // Leaving the composer while the lock is in flight invalidates its continuation.
     if (live.current.phase === 'pending') cancel();
     if (!active) return;
@@ -107,9 +112,9 @@ export function usePromptClaim(active: boolean, homeVisit: number | undefined, r
     const current = live.current;
     if (current.phase !== 'pending') return;
     if (!patch || !ownsVisit(current)) return cancel();
-    if (!current.entry && patch.model === undefined) return cancel();
-    current.entry?.update(patch);
-    if (patch.model !== undefined) current.model = patch.model ?? undefined;
+    if (current.entry) current.entry.update(patch);
+    else if (patch.model !== undefined) current.model = patch.model ?? undefined;
+    else cancel();
   }, [cancel]);
   const pick = useCallback((model?: string) => {
     const current = live.current;
