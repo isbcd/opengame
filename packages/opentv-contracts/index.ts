@@ -163,6 +163,45 @@ export interface TvInternalAuthorResponse {
   graph?: TvCanvasGraphDocument;
 }
 
+export const TV_ASSET_SHA256_RE = /^[a-f0-9]{64}$/i;
+const TV_EXTERNAL_ASSET_URL_RE = /^(?:https?:|data:|file:|ftp:|javascript:|blob:)/i;
+const TV_UNSAFE_ASSET_PATH_RE = /(?:^|\/)\.\.(?:\/|$)|\\|[\x00-\x1f]/;
+
+/**
+ * SSOT guard shared across MCP kernel and OpenTV cloud routes: returns true when
+ * a caller-supplied asset reference looks like an external URL or unsafe path traversal
+ * rather than a workspace-verified asset identifier (OPEND-8432).
+ */
+export function isUnsafeExternalAssetRef(ref: string): boolean {
+  return TV_EXTERNAL_ASSET_URL_RE.test(ref) || TV_UNSAFE_ASSET_PATH_RE.test(ref);
+}
+
+export interface TvInternalBindNodeAssetRequest {
+  requestId?: string;
+  workspaceId: string;
+  memberId?: string;
+  projectId: string;
+  canvasId: string;
+  nodeId: string;
+  expectedRevision?: string;
+  assetId?: string;
+  sourceProjectId?: string;
+  blobSha256?: string;
+  kind?: 'image' | 'video' | 'audio';
+  name?: string;
+}
+
+export interface TvInternalBindNodeAssetResponse {
+  projectId: string;
+  canvasId: string;
+  nodeId: string;
+  revision: string;
+  assetId: string;
+  kind: 'image' | 'video' | 'audio';
+  activeTakeIndex: number;
+  embedPath: string;
+}
+
 export interface TvInternalQuotePreviewRequest {
   workspaceId: string;
   memberId: string;

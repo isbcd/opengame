@@ -7,7 +7,10 @@ import type { CloudEnv } from '../../auth/session.ts';
 import { readCanvas } from '../../db/index.ts';
 import { redis } from '../../runtime.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
+import { transport, type Transport } from '../../workers/gen/queue.ts';
 import { normalizeGeneratedAssetId, signed, stores } from '../assets/media.ts';
+import { bindNodeAssetInputSchema, bindVerifiedWorkspaceAssetToNode } from './bind-asset.ts';
+import { applyNodeMutationWithDownstreamStale, publishCanvasUpdated } from './canvas-mutations.ts';
 import { body, checkTvProjectAccess, router, transaction, tvProjectReadableSql } from './common.ts';
 
 const positions = z.record(z.string().min(1), z.strictObject({ x: z.number(), y: z.number() }));
@@ -23,6 +26,7 @@ export interface StitchQueueLike {
 export interface CanvasRouteOptions {
   env?: NodeJS.ProcessEnv;
   stitchQueue?: StitchQueueLike;
+  bus?: Transport;
 }
 
 type CanvasNodeLike = {
@@ -130,21 +134,6 @@ function resolveNodeAssetIds(node: CanvasNodeLike): string[] {
   return ids;
 }
 
-function collectDownstreamIds(edges: CanvasEdgeLike[], startId: string): Set<string> {
-  const visited = new Set<string>();
-  const queue = [startId];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    for (const edge of edges) {
-      if (edge.source === current && typeof edge.target === 'string' && edge.target && !visited.has(edge.target)) {
-        visited.add(edge.target);
-        queue.push(edge.target);
-      }
-    }
-  }
-  return visited;
-}
-
 export async function selectCanvasNodeTake(
   c: Context<CloudEnv>,
   db: Pool,
@@ -232,21 +221,9 @@ export async function selectCanvasNodeTake(
         ...dataPatch,
       },
     };
-    const downstreamIds = collectDownstreamIds(edges, nodeId);
     const label = (typeof existingData.label === 'string' && existingData.label.trim()) || existing.type || nodeId;
     const staleReason = `上游节点「${label}」已切换至版本 v${index + 1}`;
-    const nextNodes = nodes.map((node, idx) => {
-      if (idx === targetIdx) return nextNode;
-      if (downstreamIds.has(node.id) && node.data && typeof node.data === 'object') {
-        const hasOutput =
-          (Array.isArray(node.data.outputAssets) && node.data.outputAssets.length > 0)
-          || Boolean(node.data.outputText);
-        if (hasOutput) {
-          return { ...node, data: { ...node.data, stale: true, staleReason } };
-        }
-      }
-      return node;
-    });
+    const nextNodes = applyNodeMutationWithDownstreamStale(nodes, edges, targetIdx, nextNode, staleReason);
 
     const nextGraph = { ...baseGraph, nodes: nextNodes };
     const updated = await client.query(
@@ -263,6 +240,18 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
   const app = router();
   const list = '/:project/canvases';
   const item = '/:project/canvases/:canvas';
+  let sharedBus: Transport | undefined = opts.bus;
+  const getBus = (): Transport | null => {
+    if (sharedBus) return sharedBus;
+    const env = opts.env ?? process.env;
+    if (!env.REDIS_URL) return null;
+    try {
+      sharedBus = transport(env);
+      return sharedBus;
+    } catch {
+      return null;
+    }
+  };
   let sharedStitchQueue: StitchQueueLike | undefined = opts.stitchQueue;
   const getStitchQueue = (): StitchQueueLike | null => {
     if (sharedStitchQueue) return sharedStitchQueue;
@@ -659,6 +648,43 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
         progress: row.status === 'running' ? 50 : 10,
       },
     });
+  });
+
+  app.post(item + '/nodes/:node/bind-asset', async c => {
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
+    const input = await body(c, bindNodeAssetInputSchema);
+    const workspaceId = actor.workspaceId;
+    const projectId = c.req.param('project') ?? '';
+    const canvasId = c.req.param('canvas') ?? '';
+    const nodeId = c.req.param('node') ?? '';
+    if (!projectId || !canvasId || !nodeId) return c.notFound();
+    const access = await checkProjectAccess(workspaceId, projectId, actor.workspaceType, actor.memberId);
+    if (access === 'hidden') return c.notFound();
+    if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
+    if (input.sourceProjectId && input.sourceProjectId !== projectId) {
+      const sourceAccess = await checkProjectAccess(workspaceId, input.sourceProjectId, actor.workspaceType, actor.memberId);
+      if (sourceAccess === 'hidden') return c.json({ error: 'WORKSPACE_ASSET_NOT_FOUND', code: 'WORKSPACE_ASSET_NOT_FOUND' }, 404);
+    }
+    const outcome = await bindVerifiedWorkspaceAssetToNode(
+      db,
+      { workspaceId, projectId, canvasId, nodeId },
+      input,
+    );
+    if (!outcome.ok) {
+      return c.json(
+        { error: outcome.error, code: outcome.error, ...(outcome.details ?? {}) },
+        outcome.status,
+      );
+    }
+    await publishCanvasUpdated(getBus(), {
+      workspaceId,
+      projectId,
+      canvasId: outcome.body.canvasId,
+      revision: outcome.body.revision,
+      nodeId,
+    });
+    return c.json({ ...outcome.body, node: outcome.node, canvas: outcome.canvas }, 200);
   });
 
   app.delete(item, async c => {
