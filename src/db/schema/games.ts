@@ -111,6 +111,9 @@ export const workspaceGames = pgTable(
     primaryKey({ name: 'pk_games', columns: [t.workspaceId, t.userId, t.gameId] }),
     index('idx_games_game_id').on(t.gameId),
     index('idx_games_workspace_visibility').on(t.workspaceId, t.visibility, t.gameId),
+    uniqueIndex('uq_games_workspace_game_team')
+      .on(t.workspaceId, t.gameId)
+      .where(sql`${t.visibility} = 'team'`),
     check('chk_games_visibility', sql`${t.visibility} IN ('private', 'team')`),
   ],
 );

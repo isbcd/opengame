@@ -279,7 +279,21 @@ test(
           (await req(denied, 'DELETE', `/projects/${projP.id}/assets/${assetPId}`)).status,
           403,
         );
+        // Review P1: from-template canvas creation into another member's project is also owner-only (403)!
+        assert.equal(
+          (await req(denied, 'POST', `/projects/${projP.id}/canvases/from-template`, { templateId: 'any-template' })).status,
+          403,
+        );
       }
+      // Read-only viewer/frozenOwner cannot create a new project from template either (403 read_only).
+      assert.equal(
+        (await req(viewer, 'POST', '/projects/from-template', { templateId: 'any-template' })).status,
+        403,
+      );
+      assert.equal(
+        (await req(frozenOwnerA, 'POST', '/projects/from-template', { templateId: 'any-template' })).status,
+        403,
+      );
 
       // 6. Cross-project asset copy while P is 'team':
       //    - B can copy A's shared asset into B's own project Q (201),
@@ -366,6 +380,10 @@ test(
         assert.equal(listProj.projects.some((p) => p.id === projP.id), false);
         assert.equal((await req(teammate, 'GET', `/projects/${projP.id}`)).status, 404);
         assert.equal((await req(teammate, 'GET', `/projects/${projP.id}/canvases`)).status, 404);
+        assert.equal(
+          (await req(teammate, 'POST', `/projects/${projP.id}/canvases/from-template`, { templateId: 'any-template' })).status,
+          teammate.writable ? 404 : 403,
+        );
         const listA = (await (await req(teammate, 'GET', '/assets')).json()) as {
           assets: Array<{ assetId: string }>;
         };

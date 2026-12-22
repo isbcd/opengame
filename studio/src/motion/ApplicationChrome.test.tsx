@@ -10,7 +10,7 @@ import {
   readRecoveredWorkspaceDraft,
   registerWorkspaceSwitchDirtyCheck,
   stashRecoveredWorkspaceDraft,
-} from './workspaceSwitchGuard';
+} from '../../../shared/workspace-switch-guard';
 import { getHostedAccountState, resetAccountSummaryCacheForTest } from './AccountSettings';
 import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_STARTS_AT } from './campaignAttribution';
 import { SettingsCenter } from './SettingsCenter';

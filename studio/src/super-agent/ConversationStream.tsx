@@ -190,9 +190,13 @@ import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecove
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
 import {
+  clearRecoveredWorkspaceDraft,
+  readRecoveredWorkspaceDraft,
   registerWorkspaceSwitchDirtyCheck,
   stashRecoveredWorkspaceDraft,
-} from '../motion/workspaceSwitchGuard';
+  subscribeRecoveredWorkspaceDraft,
+  type RecoveredWorkspaceDraft,
+} from '../../../shared/workspace-switch-guard';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 
 // A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
@@ -1329,6 +1333,19 @@ export function ConversationStream({
     focusComposerAfterModeChange();
   };
 
+  const [recoveredWorkspaceDraft, setRecoveredWorkspaceDraft] = useState<RecoveredWorkspaceDraft | null>(() =>
+    readRecoveredWorkspaceDraft(),
+  );
+  const [copiedRecoveredDraft, setCopiedRecoveredDraft] = useState(false);
+
+  useEffect(() => {
+    setRecoveredWorkspaceDraft(readRecoveredWorkspaceDraft());
+    return subscribeRecoveredWorkspaceDraft(() => {
+      setRecoveredWorkspaceDraft(readRecoveredWorkspaceDraft());
+      setCopiedRecoveredDraft(false);
+    });
+  }, []);
+
   // Protect unsent text & attachments across workspace switches (OPEND-8266 review #03).
   useEffect(() => {
     if (!active) return;
@@ -1352,21 +1369,24 @@ export function ConversationStream({
   useLayoutEffect(() => {
     const previous = previousDraft.current;
     previousDraft.current = { draftStudio, draftOwner, effectiveScopeKey, attachments };
-    if (previous.effectiveScopeKey === effectiveScopeKey) return;
+    if (previous.effectiveScopeKey === effectiveScopeKey && previous.draftOwner === draftOwner) return;
     const drafts = studioDrafts.current;
     const starter = pendingStarter.current;
     pendingStarter.current = null;
     if (previous.draftOwner !== draftOwner) {
-      const content = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
-      const manualText = exampleDraftRef.current && hasUntouchedExample(content, exampleDraftRef.current)
-        ? ''
-        : content.text.trim();
-      if (manualText || previous.attachments.length > 0) {
-        stashRecoveredWorkspaceDraft({
-          text: manualText,
-          attachmentCount: previous.attachments.length,
-          sourceOwner: previous.draftOwner ?? '',
-        });
+      const leavingConcreteOwner = Boolean(previous.draftOwner && !previous.draftOwner.startsWith('cloud:|'));
+      if (leavingConcreteOwner) {
+        const content = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
+        const manualText = exampleDraftRef.current && hasUntouchedExample(content, exampleDraftRef.current)
+          ? ''
+          : content.text.trim();
+        if (manualText || previous.attachments.length > 0) {
+          stashRecoveredWorkspaceDraft({
+            text: manualText,
+            attachmentCount: previous.attachments.length,
+            sourceOwner: previous.draftOwner ?? '',
+          });
+        }
       }
       drafts.clear();
     } else if (previous.draftStudio === draftStudio) {
@@ -4007,6 +4027,61 @@ export function ConversationStream({
               </Button>
             </div>
           )}
+          {active && recoveredWorkspaceDraft && !hasPendingApproval && !editingQueuedId && (() => {
+            const isZhLocale = locale.toLowerCase().startsWith('zh');
+            const trimmedDraft = recoveredWorkspaceDraft.text.trim();
+            const preview = trimmedDraft.length > 64 ? `${trimmedDraft.slice(0, 64)}…` : trimmedDraft;
+            const summary = trimmedDraft
+              ? (isZhLocale
+                  ? `已保留切换工作空间前的未发送草稿：${preview}`
+                  : `Saved unsent draft from previous workspace: ${preview}`)
+              : (isZhLocale
+                  ? `切换工作空间前有 ${recoveredWorkspaceDraft.attachmentCount} 个未发送附件已清空`
+                  : `${recoveredWorkspaceDraft.attachmentCount} unsent attachment(s) cleared after workspace switch`);
+            return (
+              <div
+                className="om-sa-composer-edit-banner"
+                data-testid="workspace-recovered-draft-banner"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="om-sa-composer-edit-info">
+                  <RemixIcon name="file-copy-line" size={14} />
+                  <span>{summary}</span>
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  {trimmedDraft && (
+                    <Button
+                      variant="plain"
+                      type="button"
+                      className="om-sa-composer-edit-cancel"
+                      data-testid="workspace-recovered-draft-copy"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(recoveredWorkspaceDraft.text).catch(() => {});
+                        setCopiedRecoveredDraft(true);
+                      }}
+                    >
+                      {isZhLocale
+                        ? (copiedRecoveredDraft ? '已复制' : '复制草稿')
+                        : (copiedRecoveredDraft ? 'Copied' : 'Copy')}
+                    </Button>
+                  )}
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="om-sa-composer-edit-cancel"
+                    data-testid="workspace-recovered-draft-clear"
+                    onClick={() => {
+                      clearRecoveredWorkspaceDraft();
+                      setCopiedRecoveredDraft(false);
+                    }}
+                  >
+                    {isZhLocale ? '清除' : 'Clear'}
+                  </Button>
+                </span>
+              </div>
+            );
+          })()}
           {(() => {
             const inlineKeySet = new Set(inlineMentions.map(resourceKey));
             const trayAttachments = attachments.filter(att => !inlineKeySet.has(resourceKey(att)));

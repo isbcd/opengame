@@ -5,6 +5,7 @@ import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
 import {
   canManageWorkspaceResourceVisibility,
   canReadWorkspaceResource,
+  canWriteWorkspaceResource,
   resolveVisibilityForWorkspace,
   type ResourceVisibility,
 } from '../auth/resource-visibility.ts';
@@ -1521,10 +1522,11 @@ export class WorkspaceService {
       .from(projects)
       .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, sess.id)))
       .orderBy(asc(projects.createdAt));
+    const readableProjectRows = sessionProjectRows.filter((row) => canReadWorkspaceResource(ctx, row));
     const agentFilter = await agentProjectFilter(this.db, ctx);
-    const projRows = agentFilter ? sessionProjectRows.filter(agentFilter) : sessionProjectRows;
-    // The conversation belongs to its projects: agents need a grant on at least one of them.
-    if (agentFilter && sessionProjectRows.length > 0 && projRows.length === 0) throw sessionNotFound(sessionId);
+    const projRows = agentFilter ? readableProjectRows.filter(agentFilter) : readableProjectRows;
+    // The conversation belongs to its projects: callers must be allowed to read at least one of them.
+    if (sessionProjectRows.length > 0 && projRows.length === 0) throw sessionNotFound(sessionId);
 
     const msgRows = await this.db
       .select()
@@ -1536,9 +1538,9 @@ export class WorkspaceService {
       .filter((p) => !p.trashed)
       .map(projectArtifact);
     const activeArtifactId =
-      agentFilter && !activeArtifacts.some((a) => a.id === sess.activeArtifactId)
-        ? activeArtifacts[0]?.id
-        : sess.activeArtifactId;
+      activeArtifacts.some((a) => a.id === sess.activeArtifactId)
+        ? sess.activeArtifactId
+        : (activeArtifacts[0]?.id ?? (sessionProjectRows.length === 0 ? sess.activeArtifactId : undefined));
 
     return {
       id: sess.id,
@@ -1631,6 +1633,21 @@ export class WorkspaceService {
     await assertAgentSessionAccess(this.db, ctx, sessionId);
     const clean = safeTitle(title);
 
+    const sessionProjectRows = await this.db
+      .select()
+      .from(projects)
+      .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, sessionId)));
+    if (sessionProjectRows.length > 0) {
+      const readable = sessionProjectRows.filter((row) => canReadWorkspaceResource(ctx, row));
+      if (readable.length === 0) throw sessionNotFound(sessionId);
+      if (!readable.some((row) => canWriteWorkspaceResource(ctx, row))) {
+        throw new CloudError('FORBIDDEN', 'Only the project owner can rename this session.', {
+          status: 403,
+          applied: false,
+        });
+      }
+    }
+
     const rows = await this.db
       .update(sessions)
       .set(asUpdate(sessions, { title: clean, updatedAt: new Date() }))
@@ -1675,25 +1692,47 @@ export class WorkspaceService {
         });
       }
 
-      const projRows = await tx
+      const sessionProjectRows = await tx
         .select()
         .from(projects)
-        .where(
-          and(
-            eq(projects.workspaceId, ctx.workspaceId),
-            eq(projects.sessionId, sess.id),
-            eq(projects.trashed, false),
-            editor && projectId ? eq(projects.id, projectId) : undefined,
-          ),
-        )
+        .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, sessionId)));
+      if (sessionProjectRows.length > 0) {
+        const readable = sessionProjectRows.filter((row) => canReadWorkspaceResource(ctx, row));
+        if (readable.length === 0) {
+          throw sessionNotFound(sessionId);
+        }
+        if (!readable.some((row) => canWriteWorkspaceResource(ctx, row))) {
+          throw new CloudError('FORBIDDEN', 'Only the project owner can post messages to this session.', {
+            status: 403,
+            applied: false,
+          });
+        }
+      }
+
+      const allSessionProjects = await tx
+        .select()
+        .from(projects)
+        .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, sess.id)))
         .orderBy(desc(projects.openedAt));
+      const readableSessionProjects = allSessionProjects.filter((row) => canReadWorkspaceResource(ctx, row));
+      if (allSessionProjects.length > 0 && readableSessionProjects.length === 0) {
+        throw sessionNotFound(sessionId);
+      }
+
+      const projRows = readableSessionProjects.filter(
+        (row) => !row.trashed && (!editor || !projectId || row.id === projectId),
+      );
 
       // Agents never get an ungranted project chosen for them; one they name still fails its grant check.
       const agentFilter = await agentProjectFilter(tx, ctx);
       if (agentFilter && projectId === undefined) await assertAgentSessionAccess(tx, ctx, sess.id);
       const candidates = agentFilter ? projRows.filter(agentFilter) : projRows;
+      const requestedProj = projectId ? projRows.find((p) => p.id === projectId) : undefined;
+      if (projectId !== undefined && !requestedProj) {
+        throw new CloudError('PROJECT_NOT_FOUND', 'Project is unavailable in this session.', { status: 404, applied: false });
+      }
       const activeProj =
-        (projectId ? projRows.find((p) => p.id === projectId) : undefined) ??
+        requestedProj ??
         candidates.find((p) => p.artifactId === sess.activeArtifactId) ??
         candidates[0] ??
         null;
@@ -1784,6 +1823,23 @@ export class WorkspaceService {
           status: 404,
           applied: false,
         });
+      }
+
+      const sessionProjectRows = await tx
+        .select()
+        .from(projects)
+        .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, sessionId)));
+      if (sessionProjectRows.length > 0) {
+        const readable = sessionProjectRows.filter((row) => canReadWorkspaceResource(ctx, row));
+        if (readable.length === 0) {
+          throw sessionNotFound(sessionId);
+        }
+        if (!readable.some((row) => canWriteWorkspaceResource(ctx, row))) {
+          throw new CloudError('FORBIDDEN', 'Only the project owner can post messages to this session.', {
+            status: 403,
+            applied: false,
+          });
+        }
       }
 
       const existing = await tx

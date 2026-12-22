@@ -30,7 +30,30 @@ import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { useCloudWebMode } from './entitlementModalBus';
 import { isUltraPlanTier, normalizePlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
-import { confirmWorkspaceSwitchIfDirty } from './workspaceSwitchGuard';
+import {
+  configureWorkspaceSwitchDraftStorage,
+  confirmWorkspaceSwitchIfDirty,
+} from '../../../shared/workspace-switch-guard';
+
+if (typeof window !== 'undefined') {
+  configureWorkspaceSwitchDraftStorage({
+    read: (key) => {
+      try {
+        return window.sessionStorage?.getItem(key) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    write: (key, value) => {
+      try {
+        if (value === null) window.sessionStorage?.removeItem(key);
+        else window.sessionStorage?.setItem(key, value);
+      } catch {
+        // Best-effort persistence in standalone Studio.
+      }
+    },
+  });
+}
 import { preloadWorkspacePage } from '../router/lazyPages';
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });

@@ -2,6 +2,10 @@
  * Coordinates workspace-switch draft protection across studios (OPEND-8266 review #03):
  * - Active switches prompt before discarding unsent composer text/attachments or unsaved edits.
  * - Unconfirmed / revoked switches stash non-empty unsent text so the user can still copy it.
+ *
+ * Kept free of raw browser storage APIs so standalone bundles (e.g. `@opendesignai/game`)
+ * satisfy strict host-storage boundary checks while still allowing the host shell to plug in
+ * session persistence via `configureWorkspaceSwitchDraftStorage`.
  */
 
 export interface WorkspaceDirtyDraftSummary {
@@ -17,12 +21,24 @@ export interface RecoveredWorkspaceDraft {
   readonly sourceOwner: string;
 }
 
+export interface WorkspaceSwitchDraftStorage {
+  read(key: string): string | null;
+  write(key: string, value: string | null): void;
+}
+
 type DirtyDraftChecker = () => WorkspaceDirtyDraftSummary | null;
 
 const dirtyCheckers = new Map<string, DirtyDraftChecker>();
 const RECOVERED_DRAFT_STORAGE_KEY = 'om:workspace-switch-recovered-draft:v1';
 let recoveredDraftMemory: RecoveredWorkspaceDraft | null = null;
+let persistenceAdapter: WorkspaceSwitchDraftStorage | null = null;
 const recoveredDraftListeners = new Set<() => void>();
+
+export function configureWorkspaceSwitchDraftStorage(
+  adapter: WorkspaceSwitchDraftStorage | null,
+): void {
+  persistenceAdapter = adapter;
+}
 
 export function registerWorkspaceSwitchDirtyCheck(
   id: string,
@@ -72,9 +88,7 @@ export function stashRecoveredWorkspaceDraft(draft: Omit<RecoveredWorkspaceDraft
   };
   recoveredDraftMemory = entry;
   try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.setItem(RECOVERED_DRAFT_STORAGE_KEY, JSON.stringify(entry));
-    }
+    persistenceAdapter?.write(RECOVERED_DRAFT_STORAGE_KEY, JSON.stringify(entry));
   } catch {
     // Best-effort persistence for copyable recovery.
   }
@@ -84,19 +98,17 @@ export function stashRecoveredWorkspaceDraft(draft: Omit<RecoveredWorkspaceDraft
 export function readRecoveredWorkspaceDraft(): RecoveredWorkspaceDraft | null {
   if (recoveredDraftMemory) return recoveredDraftMemory;
   try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      const raw = window.sessionStorage.getItem(RECOVERED_DRAFT_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<RecoveredWorkspaceDraft>;
-        if (typeof parsed.text === 'string' && typeof parsed.savedAt === 'number') {
-          recoveredDraftMemory = {
-            text: parsed.text,
-            attachmentCount: typeof parsed.attachmentCount === 'number' ? parsed.attachmentCount : 0,
-            sourceOwner: typeof parsed.sourceOwner === 'string' ? parsed.sourceOwner : '',
-            savedAt: parsed.savedAt,
-          };
-          return recoveredDraftMemory;
-        }
+    const raw = persistenceAdapter?.read(RECOVERED_DRAFT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<RecoveredWorkspaceDraft>;
+      if (typeof parsed.text === 'string' && typeof parsed.savedAt === 'number') {
+        recoveredDraftMemory = {
+          text: parsed.text,
+          attachmentCount: typeof parsed.attachmentCount === 'number' ? parsed.attachmentCount : 0,
+          sourceOwner: typeof parsed.sourceOwner === 'string' ? parsed.sourceOwner : '',
+          savedAt: parsed.savedAt,
+        };
+        return recoveredDraftMemory;
       }
     }
   } catch {
@@ -108,9 +120,7 @@ export function readRecoveredWorkspaceDraft(): RecoveredWorkspaceDraft | null {
 export function clearRecoveredWorkspaceDraft(): void {
   recoveredDraftMemory = null;
   try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.removeItem(RECOVERED_DRAFT_STORAGE_KEY);
-    }
+    persistenceAdapter?.write(RECOVERED_DRAFT_STORAGE_KEY, null);
   } catch {
     // Ignore storage removal errors.
   }

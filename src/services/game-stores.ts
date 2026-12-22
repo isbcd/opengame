@@ -42,6 +42,15 @@ const jsonb = (value: unknown): SQL => sql`${jsonbText(value)}::jsonb`;
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 const conflict = () =>
   Object.assign(new Error('requestId was already used for a different game'), { code: GAME_RECEIPT_CONFLICT });
+const isPgUniqueViolation = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { code?: unknown; cause?: unknown };
+  if (record.code === '23505') return true;
+  if (record.cause && typeof record.cause === 'object' && (record.cause as { code?: unknown }).code === '23505') {
+    return true;
+  }
+  return false;
+};
 
 /**
  * Keeps every person's game metadata in the `games` table and their create and remix receipts in
@@ -359,11 +368,14 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
               )
               .where(receiptRow(key));
             // Atomic game reservation inside the completion transaction (OPEND-8266 review #05):
-            // In a team workspace, prevent a concurrent teammate from silently colliding on the same
-            // shared gameId. If another teammate already holds a 'team'-visible game with this ID,
-            // roll back the receipt transaction so the caller can retry with a fresh unique ID.
+            // Serialize concurrent team completions on (workspace_id, game_id) with an advisory xact
+            // lock + partial unique index `uq_games_workspace_game_team` so two teammates can never
+            // both insert a 'team'-visible game with the same gameId.
             const insertValues = buildInsertValues(game, team);
             if (team && insertValues.visibility === 'team') {
+              await tx.execute(
+                sql`SELECT pg_advisory_xact_lock(hashtextextended(${`og-game-team:${owner.workspaceId}:${game.id}`}, 0))`,
+              );
               const [teammateConflict] = await tx
                 .select({ userId: workspaceGames.userId })
                 .from(workspaceGames)
@@ -375,17 +387,22 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
                     sql`${workspaceGames.userId} <> ${owner.userId}`,
                   ),
                 )
-                .for('share')
                 .limit(1);
               if (teammateConflict) {
                 throw conflict();
               }
             }
-            const inserted = await tx
-              .insert(workspaceGames)
-              .values(insertValues)
-              .onConflictDoNothing()
-              .returning({ gameId: workspaceGames.gameId });
+            let inserted: Array<{ gameId: string }>;
+            try {
+              inserted = await tx
+                .insert(workspaceGames)
+                .values(insertValues)
+                .onConflictDoNothing({ target: [workspaceGames.workspaceId, workspaceGames.userId, workspaceGames.gameId] })
+                .returning({ gameId: workspaceGames.gameId });
+            } catch (error) {
+              if (isPgUniqueViolation(error)) throw conflict();
+              throw error;
+            }
             if (inserted.length === 0) {
               // Existing row under this owner+gameId: keep idempotent behavior if the same game
               // already exists, otherwise surface conflict rather than silently losing the completion.
@@ -407,7 +424,12 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
 
         async place(game) {
           const team = await isTeamWorkspace(owner.workspaceId);
-          await executor().insert(workspaceGames).values(buildInsertValues(game, team));
+          try {
+            await executor().insert(workspaceGames).values(buildInsertValues(game, team));
+          } catch (error) {
+            if (isPgUniqueViolation(error)) throw conflict();
+            throw error;
+          }
         },
 
         async withDeliveryLock(gameId, work) {
@@ -476,22 +498,33 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
       }
       if (!target) return null;
 
-      const [updated] = await executor()
-        .update(workspaceGames)
-        .set(asUpdate(workspaceGames, { visibility, updatedAt: sql`now()` }))
-        .where(
-          and(
-            eq(workspaceGames.workspaceId, workspaceId),
-            eq(workspaceGames.userId, target.userId),
-            eq(workspaceGames.gameId, gameId),
-          ),
-        )
-        .returning({
-          gameId: workspaceGames.gameId,
-          workspaceId: workspaceGames.workspaceId,
-          ownerUserId: workspaceGames.userId,
-          visibility: workspaceGames.visibility,
-        });
+      let updated: GameVisibilityRecord | undefined;
+      try {
+        [updated] = await executor()
+          .update(workspaceGames)
+          .set(asUpdate(workspaceGames, { visibility, updatedAt: sql`now()` }))
+          .where(
+            and(
+              eq(workspaceGames.workspaceId, workspaceId),
+              eq(workspaceGames.userId, target.userId),
+              eq(workspaceGames.gameId, gameId),
+            ),
+          )
+          .returning({
+            gameId: workspaceGames.gameId,
+            workspaceId: workspaceGames.workspaceId,
+            ownerUserId: workspaceGames.userId,
+            visibility: workspaceGames.visibility,
+          });
+      } catch (error) {
+        if (isPgUniqueViolation(error)) {
+          throw Object.assign(
+            new Error('Another team member already owns a team-visible game with this ID.'),
+            { code: GAME_RECEIPT_CONFLICT, status: 409 },
+          );
+        }
+        throw error;
+      }
       return updated ?? null;
     },
   };

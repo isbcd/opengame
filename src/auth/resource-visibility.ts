@@ -100,8 +100,9 @@ export function canWriteWorkspaceResource(
   ) {
     return false;
   }
-  if (ctx.workspaceType === 'team' && resource.ownerUserId) {
-    return resource.ownerUserId === ctx.userId;
+  if (ctx.workspaceType === 'team') {
+    if (resource.ownerUserId) return resource.ownerUserId === ctx.userId;
+    return hasMinRole(ctx, 'admin');
   }
   return true;
 }

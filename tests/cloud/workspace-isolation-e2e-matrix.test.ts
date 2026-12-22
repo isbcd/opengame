@@ -38,6 +38,7 @@ import { createProjectsRouter } from '../../src/routes/projects.ts';
 import { createPgConversationStores } from '../../src/services/agent-conversations.ts';
 import { AssetLibraryService } from '../../src/services/asset-library-service.ts';
 import { AssetNamesService } from '../../src/services/asset-names-service.ts';
+import { createCloudLibraryBridge } from '../../src/services/cloud-scenario-bridge.ts';
 import { ProjectArchiveService } from '../../src/services/project-archive-service.ts';
 import { createPgGameStores } from '../../src/services/game-stores.ts';
 import type { PlatformModelGateway } from '../../src/services/model-gateway.ts';
@@ -731,7 +732,7 @@ test(
         'turning X private must detach X from the session shared with team project Y (Review #06)',
       );
 
-      // F. Once X is private: Admin, Editor B, and Viewer CANNOT see X in list, detail, or files (404), while Y stays visible.
+      // F. Once X is private: Admin, Editor B, and Viewer CANNOT see X in list, detail, files, getFile, or hasFile (404/false), while Y stays visible.
       for (const teammate of [teamAdmin, teamEditorB, teamViewer]) {
         const listRes = await reqJson(teammate, 'GET', '/motion-api/projects');
         const catalog = (await listRes.json()) as { projects: Array<{ id: string }> };
@@ -746,7 +747,53 @@ test(
           files.listFiles(teammate, projX.projectId),
           (err: { status?: number }) => err?.status === 404,
         );
+        // Review P0: direct getFile & hasFile must also reject private projects!
+        await assert.rejects(
+          files.getFile(teammate, projX.projectId, 'index.html'),
+          (err: { status?: number }) => err?.status === 404,
+        );
+        assert.equal(await files.hasFile(teammate, projX.projectId, 'index.html'), false);
       }
+      // Owner A can still read X via getFile & hasFile.
+      assert.equal(await files.hasFile(teamOwnerA, projX.projectId, 'index.html'), true);
+      assert.equal((await files.getFile(teamOwnerA, projX.projectId, 'index.html'))?.path, 'index.html');
+
+      // G. Review P1 (session visibility): single-project session flipped to private must 404 on
+      //    getSession / openSession / renameSession / appendMessage for teammates, while team-visible
+      //    sessions remain readable for teammates but reject non-owner rename/append (403).
+      const soloProj = await workspace.createProject(teamOwnerA, { title: 'Solo Session Film' });
+      await workspace.appendMessage(teamOwnerA, soloProj.sessionId, { role: 'user', content: 'Owner prompt' });
+      const bReadsTeamSession = await workspace.getSession(teamEditorB, soloProj.sessionId);
+      assert.equal(bReadsTeamSession.messages.length, 1);
+      await assert.rejects(
+        workspace.renameSession(teamEditorB, soloProj.sessionId, 'Hijacked Session'),
+        (err: { status?: number }) => err?.status === 403,
+      );
+      await assert.rejects(
+        workspace.appendMessage(teamEditorB, soloProj.sessionId, { role: 'user', content: 'Teammate hijack' }),
+        (err: { status?: number }) => err?.status === 403,
+      );
+      await workspace.updateProjectVisibility(teamOwnerA, soloProj.projectId, 'private');
+      for (const teammate of [teamAdmin, teamEditorB, teamViewer]) {
+        await assert.rejects(
+          workspace.getSession(teammate, soloProj.sessionId),
+          (err: { status?: number }) => err?.status === 404,
+        );
+        await assert.rejects(
+          workspace.openSession(teammate, soloProj.sessionId),
+          (err: { status?: number }) => err?.status === 404,
+        );
+        await assert.rejects(
+          workspace.renameSession(teammate, soloProj.sessionId, 'Steal'),
+          (err: { status?: number }) => err?.status === 404,
+        );
+        await assert.rejects(
+          workspace.appendMessage(teammate, soloProj.sessionId, { role: 'user', content: 'Steal' }),
+          (err: { status?: number }) => err?.status === 404,
+        );
+      }
+      // Owner A keeps full read/write access to their own private session.
+      assert.equal((await workspace.getSession(teamOwnerA, soloProj.sessionId)).messages.length, 1);
       // Frozen Owner A can still READ their private X, but still CANNOT write or toggle it back!
       assert.equal((await reqJson(frozenOwnerA, 'GET', `/motion-api/projects/${projX.projectId}`)).status, 200);
       assert.equal(
@@ -999,6 +1046,54 @@ test(
         }),
         (err: { status?: number }) => err?.status === 404,
       );
+
+      // 6. Review P1 (fail-closed asset version reads via CloudLibraryBridge & missing userId):
+      //    - Missing userId on a team workspace must fail closed (404 / null).
+      //    - Teammate B cannot read A's private asset via CloudLibraryBridge.versionFile or resolveAsset.
+      await assert.rejects(
+        assetService.getAssetVersionMetadata(
+          { workspaceId: teamA.workspace.id, userId: '' },
+          { assetId, versionId },
+        ),
+        (err: { status?: number }) => err?.status === 404,
+      );
+      const bridge = createCloudLibraryBridge(() => assetService, 'oidc');
+      assert.equal(await bridge.versionFile(teamA.workspace.id, assetId, versionId), null);
+      assert.equal(await bridge.versionFile(teamA.workspace.id, assetId, versionId, teamEditorB.userId), null);
+      assert.equal(await bridge.resolveAsset(teamA.workspace.id, { assetId, versionId }), null);
+      assert.equal(await bridge.resolveAsset(teamA.workspace.id, { assetId, versionId }, teamEditorB.userId), null);
+      const ownerResolved = await bridge.resolveAsset(teamA.workspace.id, { assetId, versionId }, teamOwnerA.userId);
+      assert.equal(ownerResolved?.asset.id, assetId);
+
+      // 7. Review P1 (legacy ownerless team asset gating): non-admin editor cannot mutate an ownerless team asset (403),
+      //    while workspace admin can manage it.
+      const legacyAssetId = randomUUID();
+      const legacyVersionId = randomUUID();
+      await handle.db.insert(assets).values(
+        asInsert(assets, {
+          id: legacyAssetId,
+          workspaceId: teamA.workspace.id,
+          ownerUserId: null,
+          visibility: 'team',
+          modality: 'image',
+          name: 'Legacy Ownerless Asset',
+          currentVersionId: legacyVersionId,
+        }),
+      );
+      await handle.db.insert(assetVersions).values(
+        asInsert(assetVersions, {
+          id: legacyVersionId,
+          assetId: legacyAssetId,
+          workspaceId: teamA.workspace.id,
+          source: 'upload',
+          filename: 'legacy.png',
+          mimeType: 'image/png',
+          sizeBytes: payload.byteLength,
+          sha256,
+        }),
+      );
+      assert.equal((await reqJson(teamEditorB, 'PATCH', `/motion-api/assets/${legacyAssetId}`, { name: 'Hijack' })).status, 403);
+      assert.equal((await reqJson(teamAdmin, 'PATCH', `/motion-api/assets/${legacyAssetId}`, { name: 'Admin Managed' })).status, 200);
     } finally {
       await handle.close();
     }
@@ -1115,6 +1210,42 @@ test(
         { code: GAME_RECEIPT_CONFLICT },
       );
       assert.equal(await storeTeamB.readCompletion(collideKey), undefined);
+
+      // 3b. Review P2: True concurrent race — two teammates racing `complete()` on the same fresh gameId
+      //     must serialize via advisory xact lock + partial unique index so exactly ONE wins and ONE gets GAME_RECEIPT_CONFLICT.
+      const raceGameId = randomUUID();
+      const raceKeyA = 'a'.repeat(64);
+      const raceKeyB = 'b'.repeat(64);
+      const raceIntentA = { fingerprint: 'race-a', gameId: raceGameId, shelfRequestId: 'sh-race-a' };
+      const raceIntentB = { fingerprint: 'race-b', gameId: raceGameId, shelfRequestId: 'sh-race-b' };
+      await Promise.all([
+        storeTeamA.installIntent(raceKeyA, raceIntentA),
+        storeTeamB.installIntent(raceKeyB, raceIntentB),
+      ]);
+      const raceOutcomes = await Promise.allSettled([
+        storeTeamA.complete(
+          raceKeyA,
+          { ...raceIntentA, attemptId: 'att-ra', result: { game: { id: raceGameId } } },
+          { id: raceGameId, title: 'Race A' },
+          '/unused',
+        ),
+        storeTeamB.complete(
+          raceKeyB,
+          { ...raceIntentB, attemptId: 'att-rb', result: { game: { id: raceGameId } } },
+          { id: raceGameId, title: 'Race B' },
+          '/unused',
+        ),
+      ]);
+      const fulfilled = raceOutcomes.filter((r) => r.status === 'fulfilled');
+      const rejected = raceOutcomes.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+      assert.equal(fulfilled.length, 1, 'exactly one concurrent teammate completion must succeed');
+      assert.equal(rejected.length, 1, 'the losing concurrent teammate completion must fail');
+      assert.equal((rejected[0].reason as { code?: string })?.code, GAME_RECEIPT_CONFLICT);
+      const teamRowsForRace = await handle.pool.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM games WHERE workspace_id = $1 AND game_id = $2 AND visibility = 'team'`,
+        [teamA.workspace.id, raceGameId],
+      );
+      assert.equal(Number(teamRowsForRace.rows[0].count), 1);
 
       // 4. Legacy / old-pod raw insert without visibility column stays 'private' (Review #10).
       const legacyId = randomUUID();

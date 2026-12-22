@@ -1555,6 +1555,10 @@ function createCloudMediaJobsPort(deps: {
       );
     }
 
+    if (typeof input.assetId === 'string' && isUuid(input.assetId)) {
+      await deps.assets.assertAssetWritable(auth, input.assetId);
+    }
+
     const jobId = randomUUID();
     const inputPayload: Record<string, unknown> = {
       ...(grantOnly ? { requireSignupGrant: true } : {}),
@@ -1574,6 +1578,7 @@ function createCloudMediaJobsPort(deps: {
       ...(turnId ? { turnId } : {}),
       traceId: requestId,
       accountId: actorUserId,
+      ownerUserId: auth.userId,
       workspaceType: auth.workspaceType ?? 'personal',
       prompt,
       parameters,

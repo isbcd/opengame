@@ -10,7 +10,7 @@ import type { CanvasDocument, CanvasNode, WorkflowTemplate } from '../../../../.
 import { archiveEntries, isSafeArchiveRelativePath, readDocument, withArchive } from '../../../projects/archive-reader.ts';
 import { blobKey, type Storage } from '../../storage/index.ts';
 import { stores } from '../assets/media.ts';
-import { body, name, router, transaction } from './common.ts';
+import { body, name, router, transaction, tvProjectReadableSql } from './common.ts';
 import { canvasFields } from './canvases.ts';
 
 export const projectFields = 'project_id AS id, title, title AS name, visibility, owner_member_id AS "ownerMemberId", created_at AS "createdAt"';
@@ -426,7 +426,22 @@ export function templates(db: Pool, request = fetch) {
   app.get('/templates', async c => c.json({ templates: await catalog(c.req.query('locale')) }));
   app.on('POST', ['/from-template', '/:project/canvases/from-template'], async c => {
     const input = await body(c, z.object({ templateId: name, name: name.optional(), locale: name.optional() }));
-    const { workspaceId, memberId, workspaceType } = c.get('actor');
+    const { workspaceId, memberId, workspaceType, writable } = c.get('actor');
+    if (!writable) return c.json({ error: 'read_only' }, 403);
+    const wsType = workspaceType ?? 'personal';
+    const id = c.req.param('project');
+    if (id) {
+      const precheck = await db.query<{ owner_member_id: string }>(
+        `SELECT owner_member_id FROM tv_projects
+        WHERE workspace_id = $1 AND project_id = $2
+          AND ${tvProjectReadableSql('', '$3', '$4')}`,
+        [workspaceId, id, wsType, memberId],
+      );
+      if (!precheck.rows.length) return c.notFound();
+      if (wsType === 'team' && precheck.rows[0].owner_member_id !== memberId) {
+        return c.json({ error: 'forbidden' }, 403);
+      }
+    }
     const template = (await catalog(input.locale)).find(t => t.id === input.templateId);
     if (!template) return c.notFound();
 
@@ -440,15 +455,17 @@ export function templates(db: Pool, request = fetch) {
       }
     }
 
-    const id = c.req.param('project');
     return transaction(db, async client => {
       const project = id
         ? (await client.query(`SELECT ${projectFields} FROM tv_projects
             WHERE workspace_id = $1 AND project_id = $2
-              AND ($3::text <> 'team' OR owner_member_id = $4 OR visibility = 'team')
-            FOR KEY SHARE`, [workspaceId, id, workspaceType ?? 'personal', memberId])).rows[0]
+              AND ${tvProjectReadableSql('', '$3', '$4')}
+            FOR KEY SHARE`, [workspaceId, id, wsType, memberId])).rows[0]
         : await createProject(client, workspaceId, memberId, input.name ?? template.name, workspaceType);
       if (!project) return c.notFound();
+      if (id && wsType === 'team' && project.ownerMemberId !== memberId) {
+        return c.json({ error: 'forbidden' }, 403);
+      }
       return c.json({ project, ...await createCanvas(client, workspaceId, project.id, template, extracted) }, 201);
     });
   });
