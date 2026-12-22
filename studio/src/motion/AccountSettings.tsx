@@ -19,8 +19,8 @@ import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
-import { isSigningOut, requestStudioLogout, shareHostedSignout, useSigningOut } from './hostedSignout';
-import { mergedSignoutEnabled, announceOdSessionChange, bindStudioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
+import { finishHostedSignoutNavigation, isSigningOut, releaseHostedSignout, requestStudioLogout, shareHostedSignout, useSigningOut } from './hostedSignout';
+import { mergedSignoutEnabled, bindStudioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -251,6 +251,7 @@ const DEFAULT_CLOUD_GUEST_ACCOUNT: CloudAccountSummary = Object.freeze({
 
 let hostedAccountSummary: CloudAccountSummary | null = null;
 let hostedAccountChange = 0;
+function advanceHostedAccount(login = false) { releaseHostedSignout(login); return ++hostedAccountChange; }
 let pendingMergedSessionSignOut: { source: MergedSessionSource | null; consumed: boolean } | null = null;
 const hostedAccountListeners = new Set<() => void>();
 function publishHostedAccount(value: CloudAccountSummary | null) {
@@ -563,7 +564,7 @@ function confirmHostedLogout() {
 }
 
 export function markHostedAccountSignedOut(): void {
-  hostedAccountChange++;
+  advanceHostedAccount();
   syncAccountAttributionBoundary(DEFAULT_CLOUD_GUEST_ACCOUNT);
   invalidateCloudAccountSummary();
   invalidateCloudBillingSummary();
@@ -574,8 +575,8 @@ export function markHostedAccountSignedOut(): void {
 }
 
 /** Rejects summary reads from the previous account generation and makes the mounted hooks read the session again. */
-function rereadHostedAccount(): void {
-  hostedAccountChange++;
+function rereadHostedAccount(login = false): void {
+  advanceHostedAccount(login);
   invalidateCloudAccountSummary();
   invalidateCloudBillingSummary();
   publishHostedAccount(null);
@@ -589,7 +590,7 @@ function checkMergedSession(state: MergedSessionState, source: MergedSessionSour
   const rechecking = state === 'changed' && (pending || hostedAccountSummary?.state === 'signed-in' || hadAuthenticatedSession());
   pendingMergedSessionSignOut = state === 'signed_out' || rechecking
     ? { source: state === 'signed_out' ? source : null, consumed: false } : null;
-  rereadHostedAccount();
+  rereadHostedAccount(state === 'signed_in');
   dispatchPrivateAccountChanged(false, true);
 }
 subscribeMergedSessionChanges(checkMergedSession, {
@@ -615,9 +616,11 @@ subscribeRemoteAccountChange(change => {
 type SignoutOptions = { skipProviderRefresh?: boolean; account?: CloudAccountSummary | null };
 export const signOutHostedAccount = (options?: SignoutOptions) => shareHostedSignout(() => performHostedSignout(options));
 async function performHostedSignout(options?: SignoutOptions): Promise<CloudAccountSummary> {
-  const account = options?.account ?? hostedAccountSummary;
-  const change = hostedAccountChange;
-  const { owner, pending, outcome, remaining, mode } = await requestStudioLogout(account, hostedAccountSummary?.appUserId, () => change === hostedAccountChange);
+  const account = options?.account ?? hostedAccountSummary, merged = mergedSignoutEnabled();
+  let change = hostedAccountChange;
+  const current = () => !merged || change === hostedAccountChange;
+  const { owner, pending, outcome, remaining, mode } = await requestStudioLogout(account, hostedAccountSummary?.appUserId, current);
+  if (!current() || outcome === 'superseded') return hostedAccountSummary ?? account ?? DEFAULT_CLOUD_GUEST_ACCOUNT;
   if (outcome === 'conflict') {
     finishLaneLogout(pending);
     rereadHostedAccount();
@@ -627,19 +630,18 @@ async function performHostedSignout(options?: SignoutOptions): Promise<CloudAcco
   const notice = await deferLogoutNavigation(async () => {
     finishLaneLogout(pending);
     confirmHostedLogout();
+    change = hostedAccountChange;
     if (!options?.skipProviderRefresh) notifyProvidersChanged();
     dispatchCloudSignOutAccountChanged();
     return signOutMergedSiteAmrSessionBeforeNavigation(owner, fetch, remaining(), mode).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
   });
-  if (notice === 'logout') announceOdSessionChange('logout');
-  // Replace the private page only after retiring local account state.
-  if (!isDesktopApp()) redirectAfterLogout();
-  return DEFAULT_CLOUD_GUEST_ACCOUNT;
+  if (current()) finishHostedSignoutNavigation(notice);
+  return hostedAccountSummary ?? DEFAULT_CLOUD_GUEST_ACCOUNT;
 }
 
 /** Refresh account state after popup sign-in, preserving caches on transient failure. */
 export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummary | null> {
-  const change = ++hostedAccountChange, pending = pendingGameLogout();
+  const change = advanceHostedAccount(true), pending = pendingGameLogout();
   invalidateCloudBillingSummary();
   try {
     const raw = await gatewayRequest<CloudSummaryApiResponse>(
@@ -777,7 +779,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         if (motionLaneEnabled() && value.state === 'signed-in' && rawForCache?.authenticated === true) {
           resetOdSilentSignInAfterSignIn(pending, value.userId);
         }
-        hostedAccountChange++;
+        advanceHostedAccount();
         invalidateCloudAccountSummary();
         invalidateCloudBillingSummary();
         if (rawForCache && value.state === 'signed-in') {
@@ -957,14 +959,12 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
         ...(attribution.gameId ? { gameId: attribution.gameId } : {}) }, 'agent_media_sign_in');
     }
     if (!cardAttribution) trackAction(name === 'login' ? 'sign_in' : name === 'logout' ? 'sign_out' : 'cancel_sign_in', true, attribution, false, options?.v2Area);
-    setBusy(true);
+    const shared = name === 'logout' && mergedSignoutEnabled();
+    if (!shared) setBusy(true);
     try {
-      if (name === 'logout' && (mergedSignoutEnabled() || await resolvePendingCloudDisklessMode())) {
-        try {
-          await signOutHostedAccount({ skipProviderRefresh: inGenerator, account: state.account });
-        } catch {
-          showToast(mergedSignoutEnabled() ? t('Sign-out failed. Please try again.') : t('Could not sign out'), 'error');
-        }
+      if (shared || (name === 'logout' && await resolvePendingCloudDisklessMode())) {
+        await signOutHostedAccount({ skipProviderRefresh: inGenerator, account: state.account }).catch(() =>
+          showToast(shared ? t('Sign-out failed. Please try again.') : t('Could not sign out'), 'error'));
         return;
       }
       const updated = attribution ? await startAccountLogin(attribution)
@@ -975,7 +975,7 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
       window.dispatchEvent(new Event('motion:account-changed'));
     }
     catch (error) { showToast(error instanceof Error ? error.message : t('Could not update account'), 'error'); }
-    finally { setBusy(false); }
+    finally { if (!shared) setBusy(false); }
   }
   const trackBrowserSignIn = () => trackAction('open_browser_signin', false, lastSignInAttributionRef.current);
   return { state, busy, action, subscription, refreshBilling, trackBrowserSignIn };

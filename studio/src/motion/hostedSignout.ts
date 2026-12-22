@@ -1,14 +1,17 @@
 import { useSyncExternalStore } from 'react';
+import { redirectAfterLogout } from '../utils/motionLane';
+import { isDesktopApp } from '../utils/platformHost';
 import { postStudioLogout } from '../api/amrSession';
 import { runWithRequestTimeout } from './requestTimeout';
 import type { CloudAccountSummary } from './cloudAccountTypes';
 import { beginLaneLogout } from './odSilentSignIn';
 import {
-  AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS, mergedSignoutEnabled, pendingStudioSignoutOwner, studioSignoutOwner, type SignoutMode,
+  AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS, announceOdSessionChange, bindStudioSignoutOwner, mergedSignoutEnabled, pendingStudioSignoutOwner, studioSignoutOwner, type SignoutMode,
 } from './odSessionChannel';
 
-// Settings and the account menu can be open at the same time. Keep one
-// operation per page, including when a second control mounts during the wait.
+const BOUND_STUDIO_LOGOUT_TIMEOUT_MS = 10_000;
+
+// Settings and the account menu share one operation per hosted login.
 let active: Promise<CloudAccountSummary> | undefined;
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
@@ -19,15 +22,25 @@ function subscribe(listener: () => void) {
 export const isSigningOut = () => active !== undefined;
 export const useSigningOut = () => useSyncExternalStore(subscribe, isSigningOut, () => false);
 
+export function releaseHostedSignout(login = false) {
+  if (!active) return;
+  // A new login superseding this action must establish its own binding, even
+  // for the same account. Ordinary summary refreshes keep the verified owner.
+  if (login) bindStudioSignoutOwner(null);
+  active = undefined;
+  listeners.forEach(listener => listener());
+}
+
 export function shareHostedSignout(start: () => Promise<CloudAccountSummary>) {
   if (!mergedSignoutEnabled()) return start();
   if (active) return active;
-  active = start().finally(() => {
-    active = undefined;
-    listeners.forEach(listener => listener());
+  const operation = start().finally(() => {
+    // A later login may already own the controls.
+    if (active === operation) releaseHostedSignout();
   });
+  active = operation;
   listeners.forEach(listener => listener());
-  return active;
+  return operation;
 }
 
 /** Wait before creating the local logout marker. Only a matching pre-click request can unblock this action. */
@@ -41,7 +54,8 @@ export async function requestStudioLogout(
   const switched = currentAppUserId && owner && currentAppUserId !== owner.appUserId;
   let deadline: number | undefined;
   let mode: SignoutMode = 'recheck';
-  if (!switched && !owner?.sessionId && mergedSignoutEnabled()) {
+  const merged = mergedSignoutEnabled();
+  if (!switched && !owner?.sessionId && merged) {
     deadline = performance.now() + AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS;
     mode = 'studio-only';
     if (owner) {
@@ -55,11 +69,20 @@ export async function requestStudioLogout(
   }
 
   const remaining = () => deadline === undefined ? undefined : Math.max(0, Math.ceil(deadline - performance.now()));
-  const budget = remaining();
+  const budget = remaining() ?? (merged && owner?.sessionId ? BOUND_STUDIO_LOGOUT_TIMEOUT_MS : undefined);
   if (budget === 0) throw new Error('Could not sign out');
   const pending = beginLaneLogout(account?.userId);
-  const outcome = budget === undefined
-    ? await postStudioLogout(fetch, owner, Boolean(pending))
-    : await runWithRequestTimeout(signal => postStudioLogout(fetch, owner, Boolean(pending), signal), budget);
+  const post = (signal?: AbortSignal) => postStudioLogout(fetch, owner, Boolean(pending), signal);
+  const outcome = budget === undefined ? await post() : await runWithRequestTimeout(post, budget).catch(error => {
+    // A late failure belongs to the old login. Only its own page state may report it.
+    if (isCurrent()) throw error;
+    return 'superseded' as const;
+  });
   return { owner, pending, outcome, remaining, mode };
+}
+
+/** Replace the private page only after retiring local account state. */
+export function finishHostedSignoutNavigation(notice: 'logout' | 'changed' | void) {
+  if (notice === 'logout') announceOdSessionChange('logout');
+  if (!isDesktopApp()) redirectAfterLogout();
 }

@@ -6,6 +6,7 @@ import { resetPublicBaseCache } from '../../../shared/public-base';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { AccountStatus, getHostedAccountState, resetAccountSummaryCacheForTest, signOutHostedAccount, syncHostedAccountAfterSignIn } from './AccountSettings';
+import { isSigningOut } from './hostedSignout';
 import { OD_AUTH_SESSION_CHANNEL_NAME, OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest, studioSignoutOwner } from './odSessionChannel';
 
 const request = vi.hoisted(() => vi.fn());
@@ -341,4 +342,87 @@ it('releases the shared sign-out after failure so either entry point can retry',
   await act(async () => { button.click(); await flush(); });
   expect(action).toHaveBeenCalledExactlyOnceWith('logout');
   expect(posts()).toHaveLength(2);
+});
+
+it.each([
+  ['different account', 'second', 200],
+  ['different account', 'second', 503],
+  ['different account', 'second', 409],
+  ['same account', owner.appUserId, 200],
+  ['same account', owner.appUserId, 503],
+] as const)('isolates a new login (%s) from the previous local response (%s, %i)', async (_, appUserId, status) => {
+  const previous = Promise.withResolvers<Response>();
+  const current = Promise.withResolvers<Response>();
+  const next = { appUserId, sessionId: 'next' };
+  await signIn();
+  await flush();
+  expect(studioSignoutOwner(owner.appUserId)).toEqual(owner);
+  fetcher.mockReturnValueOnce(previous.promise);
+  const old = signOutHostedAccount().catch(() => 'stale failure');
+  await flush();
+  expect(isSigningOut()).toBe(true);
+  fetcher.mockImplementation(async (url, init) => {
+    if (url === '/auth/logout') return current.promise;
+    return init?.method === 'GET' ? resolve(next) : Response.json({ ok: true });
+  });
+  await signIn(appUserId);
+  await flush();
+  const blocked = isSigningOut();
+  const bound = studioSignoutOwner(appUserId);
+  const settings = signOutHostedAccount({ skipProviderRefresh: true });
+  const menu = signOutHostedAccount();
+  const result = Promise.allSettled([settings, menu]);
+  await flush();
+  const marker = safeLocalStorage()?.getItem('ogsd.logoutPending.v1');
+  previous.resolve(Response.json({ ok: true }, { status }));
+  await flush();
+  const late = await old;
+  const busy = isSigningOut();
+  const state = getHostedAccountState();
+  const notices = sent.mock.calls.slice();
+  const navigations = replace.mock.calls.length;
+  const remaining = safeLocalStorage()?.getItem('ogsd.logoutPending.v1');
+  current.resolve(Response.json({ ok: true }));
+  await flush();
+  expect(blocked).toBe(false);
+  expect(bound).toEqual(next);
+  expect(late).not.toBe('stale failure');
+  expect(busy).toBe(true);
+  expect(state).toBe('signed-in');
+  expect(notices).toEqual([]);
+  expect(navigations).toBe(0);
+  expect(remaining).toBe(marker);
+  expect(menu).toBe(settings);
+  expect((await result).map(item => item.status)).toEqual(['fulfilled', 'fulfilled']);
+  expect(posts().map(([url]) => url)).toEqual(['/auth/logout', '/auth/logout', 'https://accounts.example.test/api/auth/sign-out']);
+  expect(posts()[1][1]?.headers).toEqual({ 'x-expected-app-user-id': appUserId });
+  expect(JSON.parse(String(posts()[2][1]?.body))).toEqual({ expectedAppUserId: appUserId, expectedSessionId: next.sessionId });
+  expect(replace).toHaveBeenCalledOnce();
+  expect(isSigningOut()).toBe(false);
+});
+
+it('gives an already-bound local request ten seconds and allows a retry without announcing success', async () => {
+  await signIn();
+  await flush();
+  const local = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(local.promise);
+  const attempt = signOutHostedAccount();
+  const outcome = attempt.then(() => 'done', () => 'failed');
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(signOutHostedAccount()).toBe(attempt);
+  expect(isSigningOut()).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  const released = !isSigningOut();
+  local.resolve(Response.json({ ok: true }));
+  await flush();
+  expect(released).toBe(true);
+  expect(await outcome).toBe('failed');
+  expect(posts()[0][1]?.signal?.aborted).toBe(true);
+  expect(posts()).toHaveLength(1);
+  expect(getHostedAccountState()).toBe('signed-in');
+  expect(sent).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+  expect(safeLocalStorage()?.getItem('ogsd.logoutPending.v1')).not.toBeNull();
+  expect((await signOutHostedAccount()).state).toBe('signed-out');
+  expect(posts()).toHaveLength(3);
 });
