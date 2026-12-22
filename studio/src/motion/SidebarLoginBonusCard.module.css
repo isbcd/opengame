@@ -27,15 +27,6 @@
   text-align: center;
 }
 
-.card .dismiss {
-  position: absolute;
-  inset-block-start: var(--motion-space-4);
-  inset-inline-end: var(--motion-space-4);
-  width: 24px;
-  height: 24px;
-  color: var(--motion-text);
-}
-
 .body {
   display: flex;
   flex-direction: column;
