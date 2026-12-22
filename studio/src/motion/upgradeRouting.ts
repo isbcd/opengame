@@ -54,13 +54,13 @@ async function openCloudPlansHandoff(
   }
   const canNavigateSameTab = !pricingLinkTargetProps().target;
   if (options.navigateSameTab && canNavigateSameTab) {
-    window.location.assign(url);
+    window.location.assign(publicUrl(url));
     return 'sign_in';
   }
   const page = window.open(url, '_blank');
   if (!page) {
     if (canNavigateSameTab) {
-      window.location.assign(url);
+      window.location.assign(publicUrl(url));
       return options.navigateSameTab ? 'sign_in' : 'amr_plans';
     }
     throw new Error('Popup blocked');
