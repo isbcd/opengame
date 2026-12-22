@@ -79,6 +79,14 @@ async function readAdaptResult(read: CloudRequest, submission: Submission, signa
 
 type Snapshot<T> = { status: JobStatus; errorCode?: string | null; errorMessage?: string | null; result?: T; result_payload?: T; job?: JobRow };
 
+// Adapt screens translate terminal failures from codes only, including legacy snapshots.
+export class AdaptJobError extends ApiError {
+  constructor(kind?: string, code?: string | null) {
+    const videoOnly = code === 'ADAPT_ANALYSIS_FAILED' && kind !== 'adapt_analyze';
+    super('', 500, { code: videoOnly || !code ? 'GENERATION_FAILED' : code });
+  }
+}
+
 export async function pollCloudResult<T>(
   read: CloudRequest, submission: Submission, signal: AbortSignal, interval = 1000, onTerminal?: () => void,
 ) {
@@ -92,11 +100,6 @@ export async function pollCloudResult<T>(
     const status = snapshot.job?.status ?? snapshot.status;
     if (status === 'cancelled' || status === 'failed' || status === 'skipped_upstream_failed') onTerminal?.();
     if (status === 'cancelled') throw new JobCancelledError();
-    const errorCode = snapshot.errorCode ?? snapshot.job?.errorCode ?? undefined;
-    const errorMessage = snapshot.errorMessage ?? snapshot.job?.errorMessage ?? undefined;
-    if (status === 'failed' && submission.kind?.startsWith('adapt_')) {
-      throw new ApiError(errorMessage || 'Job failed', 500, errorCode ? { code: errorCode } : undefined);
-    }
     if (status === 'succeeded') {
       const result = snapshot.result ?? snapshot.result_payload ?? await readAdaptResult(read, submission, lifetime);
       if (result === undefined) throw new Error('Missing job result');
@@ -110,7 +113,7 @@ export async function pollCloudResult<T>(
       return result as T;
     }
     if (!['queued', 'running', 'submitting', 'cancelling'].includes(status)) {
-      throw new ApiError(errorMessage || 'Job failed', 500, errorCode ? { code: errorCode } : undefined);
+      throw new AdaptJobError(submission.kind, snapshot.errorCode ?? snapshot.job?.errorCode);
     }
     await new Promise<void>(resolve => setTimeout(resolve, interval));
   }

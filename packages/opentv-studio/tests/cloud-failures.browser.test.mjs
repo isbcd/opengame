@@ -18,7 +18,9 @@ before(async () => {
         import { NodeFrame } from './components/canvas/nodes/NodeFrame';
         import { initializeStore, useAppStore as store } from './store/useAppStore';
         import { switchWorkspace } from './api/cloud';
-        import { workflowJob } from './api/cloudJobs';
+        import { getTranslations } from "./i18n";
+        import { remakeErrorMessage } from "./api/remake";
+        import { pollCloudResult, workflowJob } from './api/cloudJobs';
         import { api } from './api/client';
         switchWorkspace('workspace');
         const mount = initializeStore({ get: () => null, set() {} });
@@ -35,7 +37,7 @@ before(async () => {
         });
         api.getCanvas = async () => { throw Error('offline'); };
         api.listJobs = async projectId => [workflowJob({ ...row, projectId })];
-        Object.assign(window, { store, send, mount });
+        Object.assign(window, { store, send, mount, getTranslations, remakeErrorMessage, pollCloudResult });
         createRoot(document.querySelector('#root')).render(
           <ReactFlowProvider><NodeFrame id="n" nodeType="image" selected={false}
             data={{status:'completed',label:'Previous image'}}>
@@ -140,5 +142,32 @@ test('preserve structured recovery actions and distinguish input from output pol
       assert.match(result.strip, /generated content did not pass/);
       assert.equal(result.strip, result.messages[0]);
     }
+  }
+});
+
+test('all Adapt jobs localize terminal codes and hide missing or unrecognized reasons', async t => {
+  const page = await fixture(t);
+  for (const locale of ['en-US', 'zh-CN']) {
+    const messages = await page.evaluate(async locale => {
+      const copy = window.getTranslations(locale).remake.studio.linkErrors;
+      const results = [];
+      for (const kind of ['adapt_analyze', 'adapt_regenerate_suggestions', 'adapt_draft_script',
+        'adapt_replan', 'adapt_revise_shot', 'adapt_cast_generate']) {
+        for (const snapshot of [
+          { status: 'failed', errorMessage: null },
+          { job: { status: 'failed', errorCode: 'UNKNOWN_ID', errorMessage: '内部编号 incident-123' } },
+          { status: 'failed', errorCode: 'MODEL_TIMEOUT', errorMessage: 'private' },
+        ]) {
+          try {
+            await window.pollCloudResult(async () => snapshot, { kind, jobId: 'j' }, new AbortController().signal);
+          } catch (error) {
+            results.push(window.remakeErrorMessage(error, 'unexpected fallback', copy));
+          }
+        }
+      }
+      return { results, timeout: copy.MODEL_TIMEOUT };
+    }, locale);
+    const generic = locale === 'en-US' ? 'Generation failed. Please try again.' : '生成失败，请重试';
+    assert.deepEqual(messages.results, Array(6).fill([generic, generic, messages.timeout]).flat());
   }
 });

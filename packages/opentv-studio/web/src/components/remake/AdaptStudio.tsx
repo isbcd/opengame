@@ -45,6 +45,7 @@ import type {
 } from '@shared/remake-types';
 import { productMediaUrl } from '../../api/transport';
 import { draftSaver } from '../../api/adaptDraftSave';
+import { AdaptJobError } from '../../api/cloudJobs';
 import { formatCopy, remakeApi, remakeErrorMessage } from '../../api/remake';
 import { editedPortraitRisk, hasLiveCast, LIVE_ACTION_STYLE, liveGenre, preferDirectScene, recommendProductionVideo, recommendScriptVideo, supportsCastPortrait } from '@shared/adapt-production';
 import {
@@ -1107,7 +1108,7 @@ export function AdaptStudio() {
             await openSession(boot.id, { runId, landing: 'latest' });
           }
         } catch (err) {
-          if (!disposed && request === sessionRequestRef.current) setDraftError(remakeErrorMessage(err, t.openFailed));
+          if (!disposed && request === sessionRequestRef.current) setDraftError(remakeErrorMessage(err, t.openFailed, t.linkErrors));
         } finally {
           if (!disposed) setRecoveringDraft(undefined);
         }
@@ -1544,7 +1545,10 @@ export function AdaptStudio() {
     if (failed) {
       const { item: char, error, remaining } = failed;
       setPortraitErrors(prev => new Map(prev).set(char.id, {
-        name: char.name, model: castModel.displayName, message: portraitError(error), remaining,
+        name: char.name, model: castModel.displayName, remaining,
+        message: error instanceof AdaptJobError
+          ? remakeErrorMessage(error, t.linkErrors.GENERATION_FAILED, t.linkErrors)
+          : portraitError(error),
       }));
       requestAnimationFrame(() => document.getElementById('adapt-cast-error-' + char.id)?.scrollIntoView({ block: 'center' }));
     }
