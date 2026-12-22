@@ -3242,6 +3242,7 @@ it.each([
   setCloudAuthHint('authenticated');
   onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
   setPrivateSwrIdentity({ userId: 'first', workspaceId: 'one' });
+  const writes = vi.spyOn(Storage.prototype, 'setItem');
   const gate = Promise.withResolvers<void>();
   const digest = crypto.subtle.digest.bind(crypto.subtle);
   const pending = vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (...args) => {
@@ -3265,8 +3266,55 @@ it.each([
   expect.soft(pending).toHaveBeenCalledTimes(1);
   expect.soft(getComposerEditor().textContent).toBe('');
   expect.soft(readStorage('session', linkBackupKey)).toBeNull();
+  expect(writes.mock.calls.some(([key, value]) => key === linkBackupKey && value.includes('Linked draft'))).toBe(false);
   expect(triggerName()).not.toBe('Model C');
   expect(create).not.toHaveBeenCalled();
+});
+
+it('keeps a pending linked visit through guest sign-in and binds it to the verified owner', async () => {
+  openPromptLink('provider/c');
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
+  const gate = Promise.withResolvers<void>();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  const pending = vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+    await gate.promise;
+    return digest(...args);
+  });
+  const { triggerName } = await renderCloudModelPicker('provider/b', { gameMode: false });
+  expect(pending).toHaveBeenCalledOnce();
+  await act(async () => {
+    setPrivateSwrIdentity({ userId: 'first', workspaceId: 'one' });
+    setCloudAuthHint('authenticated');
+    gate.resolve();
+  });
+  await vi.waitFor(() => expect(triggerName()).toBe('Model C'));
+  expect(getComposerEditor().textContent).toBe('Linked draft');
+  expect(JSON.parse(readStorage('session', linkBackupKey)!)).toMatchObject({ promptLink: { owner: 'first:one' } });
+});
+
+it('ignores a late linked lock after the same owner returns and opens another link', async () => {
+  openPromptLink('provider/c');
+  const owner = { userId: 'first', workspaceId: 'one' };
+  setPrivateSwrIdentity(owner);
+  const locks = await import('./promptDraft');
+  const gate = Promise.withResolvers<string | null>();
+  const acquire = vi.spyOn(locks, 'claimPromptLink').mockReturnValueOnce(gate.promise);
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  expect(acquire).toHaveBeenCalledOnce();
+  await act(async () => {
+    setPrivateSwrIdentity(null);
+    setPrivateSwrIdentity(owner);
+  });
+  expect(location.search).toBe('');
+  history.replaceState(null, '', '/agent?prompt=Newer&model=provider/b');
+  const { triggerName } = await renderCloudModelPicker(undefined, { gameMode: false, homeVisit: 2 });
+  await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Newer'));
+  await act(async () => gate.resolve('stale'));
+  expect(getComposerEditor().textContent).toBe('Newer');
+  expect(triggerName()).toBe('Model B');
+  expect(JSON.parse(readStorage('session', linkBackupKey)!)).toMatchObject({ text: 'Newer', promptLink: { model: 'provider/b' } });
 });
 
 it.each(['text', 'model'])('preserves a manual %s edit during a delayed linked claim', async edit => {

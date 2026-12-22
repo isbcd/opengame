@@ -1934,7 +1934,6 @@ export function SuperAgentWorkspace({
     }
   }, [active, chatId, composerScopeKey, cancelPrompt, attachments, createChat, onChatIdChange, showToast, t]);
 
-
   // Keep the URL payload local to this visit, including the transition out of
   // a routed conversation. Internal handoffs alone use the shared send queue.
   useLayoutEffect(() => {

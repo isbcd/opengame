@@ -517,7 +517,7 @@ export function ConversationStream({
   promptDraft?: PromptDraft | null;
   waitingForPromptModel?: boolean;
   onRestorePromptDraft?: (draft: PromptDraft, restore: () => void, cancel?: () => void) => void;
-  onClearPromptDraft?: (draft: null) => void;
+  onClearPromptDraft?: () => void;
   onComposerEdit?: () => void;
   draftSeed?: {
     id: number;
@@ -1737,7 +1737,7 @@ export function ConversationStream({
     // Optimistic clearing is reversible until the request settles.
     if (linkedSubmitPending || !promptDraft || !active || seededThisCommitRef.current || restoredStudioRef.current) return;
     if (!chat && text.trim()) saveGuestSendDraft(snapshotGuestDraft());
-    else onClearPromptDraft?.(null);
+    else onClearPromptDraft?.();
   }, [linkedSubmitPending, promptDraft, active, chat, text, snapshotGuestDraft, cloudGuest, draftOwner, onClearPromptDraft]);
 
   useEffect(() => {

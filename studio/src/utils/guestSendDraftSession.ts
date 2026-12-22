@@ -1,13 +1,14 @@
 import { CARRY_GUEST_SEND_DRAFT_KEY as GUEST_SEND_DRAFT_KEY, STUDIO_LOGOUT_REVISION } from '../../../shared/draft-carry';
 import { readStorage, storageLifetime, writeStorage } from '../gameHostBoundary/storage';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
-import { subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 
 export type GuestDraftReturn = {
   text: string;
   returnTo: string;
   savedAt: number;
   logoutRevision?: string | null;
+  promptLink?: { owner: string | null };
 };
 
 const RETURN_TTL_MS = 10 * 60_000;
@@ -42,11 +43,11 @@ export function saveGuestSendDraft<T extends { text: string }>(draft: T) {
   };
 }
 
-function validReturn(draft: GuestDraftReturn | null): draft is GuestDraftReturn {
+function unexpiredReturn(draft: GuestDraftReturn | null): draft is GuestDraftReturn {
   if (!draft || typeof draft.text !== 'string' || !Number.isFinite(draft.savedAt)) return false;
   const age = Date.now() - draft.savedAt;
   return age >= 0 && age < RETURN_TTL_MS && typeof draft.returnTo === 'string'
-    && draft.returnTo.startsWith('/') && matchesAuthReturnPath(draft.returnTo)
+    && draft.returnTo.startsWith('/')
     && (draft.logoutRevision ?? null) === guestLogoutRevision();
 }
 
@@ -60,9 +61,13 @@ export function takeGuestSendDraft(boot = false): GuestDraftReturn | null {
     let preserve = false;
     try {
       const draft = raw === null ? claimed : JSON.parse(raw) as GuestDraftReturn;
-      if (!validReturn(draft)) return null;
-      preserve = boot && raw !== null && 'promptLink' in draft;
-      return preserve ? null : draft;
+      if (!unexpiredReturn(draft)) return null;
+      const here = matchesAuthReturnPath(draft.returnTo);
+      // Back can cross another Studio page, but a guest login on that other
+      // page must still consume the unrelated return before it can be reused.
+      const link = draft.promptLink;
+      preserve = raw !== null && Boolean(link && (here ? boot : link.owner === getPrivateSwrIdentity()));
+      return here && !preserve ? draft : null;
     } finally {
       if (raw !== null && !preserve) writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
     }

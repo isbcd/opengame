@@ -1,6 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { currentGameUrl, replaceGameUrl } from '../gameHostBoundary/chrome';
-import { getPrivateAccountLeaveEpoch, getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import {
+  getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, getPrivateSwrIdentity,
+  isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation,
+} from '../motion/swrCache';
 import { consumeSuperAgentHandoffEntry } from '../motion/superAgentHandoff';
 import { discardGuestSendDraft } from '../utils/guestSendDraftSession';
 import { claimPromptLink, type PromptDraft } from './promptDraft';
@@ -9,6 +12,7 @@ import { readSuperAgentPromptLink, SUPER_AGENT_PROMPT_PARAMS, withoutSuperAgentP
 type Visit = {
   number: number;
   epoch: number;
+  storageEpoch: number;
   owner: string | null;
   controller: AbortController;
   retire?: () => void;
@@ -21,7 +25,7 @@ type Claim =
 
 function ownsVisit(visit: Visit) {
   return visit.epoch === getPrivateAccountLeaveEpoch()
-    && (visit.owner === null || visit.owner === getPrivateSwrIdentity());
+    && (visit.owner === null || (visit.owner === getPrivateSwrIdentity() && isCurrentPrivateStorageEpoch(visit.storageEpoch)));
 }
 
 // Keep the live transition synchronous. A storage notification can arrive between
@@ -57,7 +61,8 @@ export function usePromptClaim(active: boolean, homeVisit: number | undefined, r
   const begin = useCallback((input: PromptLink | PromptDraft, restore?: () => void, retire?: () => void) => {
     cancel();
     const visit: Visit = {
-      number: ++serial.current, epoch: getPrivateAccountLeaveEpoch(), owner: getPrivateSwrIdentity(),
+      number: ++serial.current, epoch: getPrivateAccountLeaveEpoch(),
+      storageEpoch: getPrivateStorageEpoch(), owner: getPrivateSwrIdentity(),
       controller: new AbortController(), retire, model: input.model,
     };
     live.current = { ...visit, phase: 'pending' };
@@ -77,10 +82,9 @@ export function usePromptClaim(active: boolean, homeVisit: number | undefined, r
   }, [cancel]);
 
   useLayoutEffect(() => {
-    if (!active) {
-      if (live.current.phase === 'pending') cancel();
-      return;
-    }
+    // Leaving the composer while the lock is in flight invalidates its continuation.
+    if (live.current.phase === 'pending') cancel();
+    if (!active) return;
     const url = currentGameUrl();
     if (!SUPER_AGENT_PROMPT_PARAMS.some(key => key !== 'mode' && url.searchParams.has(key))) return;
     const retire = () => {

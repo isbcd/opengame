@@ -569,3 +569,23 @@ it('restores public catalog chips without private references and cancels only th
   expect(attachments[0]).not.toHaveProperty('filePath');
   expect(takeGuestSendDraft()).toBeNull();
 });
+
+it.each(['Back', 'unrelated login'])('keeps linked drafts on their original route during %s', action => {
+  const original = location.href;
+  try {
+    setPrivateSwrIdentity(null);
+    history.replaceState(null, '', '/agent');
+    saveGuestSendDraft({ text: 'Edited link', promptLink: { id: 'back', owner: null } });
+    history.replaceState(null, '', '/explore');
+    claimGuestSendDraft();
+    if (action === 'unrelated login') setPrivateSwrIdentity({ userId: 'first' });
+    expect(takeGuestSendDraft()).toBeNull();
+    history.replaceState(null, '', '/agent');
+    claimGuestSendDraft();
+    expect(takeGuestSendDraft()?.text).toBe(action === 'Back' ? 'Edited link' : undefined);
+    expect(takeGuestSendDraft()).toBeNull();
+  } finally {
+    setPrivateSwrIdentity(null);
+    history.replaceState(null, '', original);
+  }
+});
