@@ -24,10 +24,12 @@ const probe = vi.fn();
 const changed = vi.fn();
 const draft = 'motion.conversation.draft.v1:game';
 let model: ReturnType<typeof useAccountSummary>;
+let menu: ReturnType<typeof useAccountSummary>;
 let root: Root;
 let restore: () => void;
 
 function Workspace() {
+  menu = useAccountSummary({ eager: false });
   model = useAccountSummary({ eager: false, recheckOnReturn: true });
   const { studioVisit } = useStudioDraftBoundary();
   return <textarea key={studioVisit} />;
@@ -167,6 +169,17 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     }
     await activate('focus');
     expect(model.account?.userId).toBe('Bob');
+  });
+
+  it('retires a menu summary started before a newer confirmation of the current owner', async () => {
+    const old = Promise.withResolvers<unknown>();
+    request.mockReturnValueOnce(old.promise);
+    const pending = menu.refresh(true);
+    probe.mockResolvedValueOnce(identity('Alice'));
+    await activate('focus');
+    expectPreserved();
+    await act(async () => { old.resolve({ authenticated: false }); await pending; });
+    expectPreserved();
   });
 
   it.each(['identity', 'billing'])('discards late %s results even when transport ignores abort', async stage => {

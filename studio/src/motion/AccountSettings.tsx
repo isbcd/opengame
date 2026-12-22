@@ -719,6 +719,13 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const setAccount = useCallback((value: AccountSummary) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); setError(false); }, [updateAccount]);
   const refresh = useCallback(async (billing = false, coalesce = false, knownGuest = false, returnSignal?: AbortSignal) => {
     const current = ++request.current;
+    // A same-owner probe does not publish a new scope. Retire pre-activation
+    // reads now so even a late guest response cannot undo that confirmation.
+    if (returnSignal && hasConfirmedAccount() && (pendingCloudAccountSummary || pendingCloudBillingSummary)) {
+      hostedAccountChange++;
+      invalidateCloudAccountSummary();
+      invalidateCloudBillingSummary();
+    }
     const checkingLogout = pendingMergedSessionSignOut;
     const pending = cloud ? pendingGameLogout() : null;
     const change = hostedAccountChange;
