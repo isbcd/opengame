@@ -513,3 +513,17 @@ it('carries a long linked prompt, its model and its public chips on one clean re
   expect(takeGuestSendDraft()).toBeNull();
   expect(host.sessionStorage.getItem(GUEST)).toBeNull();
 });
+
+it.each(['logout', 'switch'])('retires a pending prompt on %s before the composer loads', async action => {
+  const { setPrivateSwrIdentity } = await import('../motion/swrCache');
+  land('/explore');
+  setPrivateSwrIdentity({ userId: 'first', workspaceId: 'one' });
+  const key = 'om:sa-pending-prompt-link';
+  session().setItem(key, JSON.stringify({ owner: 'first:one', params: 'prompt=Linked+draft' }));
+  try {
+    setPrivateSwrIdentity(action === 'logout' ? null : { userId: 'second', workspaceId: 'two' });
+    expect(session().getItem(key)).toBeNull();
+  } finally {
+    setPrivateSwrIdentity(null);
+  }
+});

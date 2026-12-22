@@ -11,6 +11,7 @@ export type GuestDraftReturn = {
   promptLink?: { owner: string | null };
 };
 
+export const PENDING_PROMPT_LINK_KEY = 'om:sa-pending-prompt-link';
 const RETURN_TTL_MS = 10 * 60_000;
 let pendingReturn: GuestDraftReturn | null = null;
 
@@ -90,6 +91,10 @@ export function discardGuestSendDraft() {
 }
 
 subscribePrivateStorageInvalidation(leavingAccount => {
-  if (leavingAccount) discardGuestSendDraft();
-  else claimGuestSendDraft();
+  if (!leavingAccount) return claimGuestSendDraft();
+  discardGuestSendDraft();
+  // This module boots on every page, including routes that never load the composer.
+  try { writeStorage('session', PENDING_PROMPT_LINK_KEY, null); } catch {
+    // fail-open: unavailable storage must not interrupt account teardown.
+  }
 });

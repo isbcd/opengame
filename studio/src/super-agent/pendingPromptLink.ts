@@ -1,11 +1,10 @@
 import { currentGameUrl, replaceGameUrl } from '../gameHostBoundary/chrome';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
-import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { generateId } from '../utils/generateId';
-import { guestLogoutRevision } from '../utils/guestSendDraftSession';
+import { guestLogoutRevision, PENDING_PROMPT_LINK_KEY } from '../utils/guestSendDraftSession';
 import { readSuperAgentPromptLink, SUPER_AGENT_PROMPT_PARAMS, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 
-const KEY = 'om:sa-pending-prompt-link';
 type PendingLink = {
   visit: string;
   owner: string | null;
@@ -16,7 +15,7 @@ type PendingLink = {
 
 function readPending(): PendingLink | null {
   try {
-    const raw = readStorage('session', KEY);
+    const raw = readStorage('session', PENDING_PROMPT_LINK_KEY);
     return raw ? JSON.parse(raw) as PendingLink : null;
   } catch {
     // fail-open: an unreadable session cannot restore a previous visit.
@@ -26,19 +25,13 @@ function readPending(): PendingLink | null {
 
 function storePending(record: PendingLink | null) {
   try {
-    writeStorage('session', KEY, record && JSON.stringify(record));
+    writeStorage('session', PENDING_PROMPT_LINK_KEY, record && JSON.stringify(record));
     return record === null || readPending()?.visit === record.visit;
   } catch {
     // fail-open: keep the URL until settlement if storage is unavailable.
     return false;
   }
 }
-
-// This subscription outlives the composer. A departure on another page must
-// invalidate the entry even if the same account returns before Back.
-subscribePrivateStorageInvalidation(leaving => {
-  if (leaving) storePending(null);
-});
 
 function promptParams(url: URL) {
   const params = new URLSearchParams();
