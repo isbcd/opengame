@@ -71,7 +71,7 @@ try {
   });
   await suppressCampaignLaunchModal(page, origin);
   await page.goto(`${origin}/#project/${store.projectId}`, { waitUntil: 'domcontentloaded' });
-  const click = async (selector, text) => {
+  const click = async (selector, text, beforeClick) => {
     await page.bringToFront();
     console.log('Click:', text);
     if (['Edit text', 'Done editing', 'Caption styles', 'Import SRT / VTT', 'Show pauses'].includes(text)) {
@@ -101,7 +101,9 @@ try {
       for (let x = Math.max(1, r.x + 2); x < Math.min(innerWidth, r.right); x += 5) if (node.contains(document.elementFromPoint(x, y))) return { x, y };
       return false;
     }, { polling: 100, timeout: 10000 }, handle);
-    const { x, y } = await point.jsonValue(); await page.mouse.click(x, y); await handle.dispose(); await point.dispose();
+    const { x, y } = await point.jsonValue();
+    if (beforeClick) await beforeClick();
+    await page.mouse.click(x, y); await handle.dispose(); await point.dispose();
   };
   await page.waitForSelector('button[aria-label="Expand left panel"]');
   await assertCampaignLaunchModalAbsent(page);
@@ -442,7 +444,20 @@ try {
   box = await (await page.$(textClip)).boundingBox();
   const ruler = await (await page.$('[data-timeline-ruler]')).boundingBox();
   await page.mouse.click(box.x + box.width / 2, ruler.y + ruler.height / 2);
-  await click('button', 'Split');
+  // An empty selection intentionally splits every eligible track at the playhead.
+  const splitSelection = () => page.evaluate(selector => {
+    const selected = document.querySelectorAll('[data-clip][aria-pressed="true"]');
+    return { count: selected.length, targetSelected: [...selected].some(clip => clip.matches(selector)) };
+  }, textClip);
+  const afterSeek = await splitSelection();
+  if (afterSeek.count !== 1 || !afterSeek.targetSelected) {
+    await click(textClip, await page.$eval(textClip, n => n.getAttribute('aria-label')));
+  }
+  await click('button', 'Split', async () => {
+    const beforeSplit = await splitSelection();
+    console.log('Manual split selection', { afterSeek, beforeSplit });
+    assert.deepEqual(beforeSplit, { count: 1, targetSelected: true }, 'Split requires only the manual caption selected');
+  });
   await waitNative(rows => rows.length === 2);
   assert.deepEqual(await sceneStarts(), beforeScenes, 'Moving and trimming text must never carry underlying video clips');
   console.log('PASS manual text, pointer drag, trim and split with durable native source');

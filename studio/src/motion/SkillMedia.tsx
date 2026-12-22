@@ -7,6 +7,7 @@ import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { ExploreCoverImage } from './ExploreCoverImage';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
 import './skills.css';
+import { publicUrl } from '../utils/publicBase';
 
 /** Upstream demo media when available; otherwise the package-token illustration. */
 export const SkillMedia = memo(function SkillMedia({ skill, playing = false, large = false, brandedFallback = false }: { skill: MotionSkill; playing?: boolean; large?: boolean; brandedFallback?: boolean }) {
@@ -42,7 +43,7 @@ function CoverMedia({ cover, video, play, large, motif, name, onFail, brandedFal
     const element = player.current;
     if (!element || !video || videoFailed) return;
     // Restore src when an <Activity> or StrictMode cycle re-attaches after releaseMediaElement().
-    if (element.getAttribute('src') !== video) {
+    if (element.getAttribute('src') !== publicUrl(video)) {
       setReadyVideo(undefined);
       element.setAttribute('src', video);
     }

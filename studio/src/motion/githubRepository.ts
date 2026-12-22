@@ -1,7 +1,6 @@
 import type { GalleryTemplate } from '../../../shared/catalog';
 export const GITHUB_REPOSITORY = 'https://github.com/nexu-io/openmotion';
 export const repositorySupportLinks = [
-  { label: "What's new", href: `${GITHUB_REPOSITORY}/releases`, icon: 'history-line' },
   { label: 'Feedback', href: `${GITHUB_REPOSITORY}/issues/new/choose`, icon: 'chat-1-line' },
 ] as const;
 const OPENDESIGN_REPOSITORY_SLUG = 'nexu-io/open-design';

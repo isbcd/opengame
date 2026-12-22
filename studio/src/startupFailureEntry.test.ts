@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-vi.mock('./i18n/localePreference', () => ({ readLocale: () => 'en' }));
+vi.mock('./i18n/initialLocale', () => ({ readInitialLocaleChoice: () => ({ locale: 'en' }) }));
 vi.mock('./router/initialExplore', () => ({ initialLandingPage: () => 'explore' }));
 vi.mock('./router/pageImports', () => ({
   loadExplorePage: () => new Promise(() => {}),
@@ -79,6 +79,24 @@ it('OPEND-6657: automatically reloads once when main dynamic import fails with a
       expect(document.querySelector('#root > .motion-loading[role="alert"] button')?.textContent)
         .toBe('Failed to load · Click to reload');
     });
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+it('delays manual startup recovery until a legacy handoff is abandoned', async () => {
+  const { beginLegacyHandoff } = await import('./utils/chunkLoadRecovery');
+  const release = beginLegacyHandoff();
+  const failed = Promise.withResolvers<void>();
+  vi.doMock('./main', () => {
+    failed.resolve();
+    throw new Error('Startup failed');
+  });
+  await startAndCheck(async reload => {
+    await failed.promise;
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(document.querySelector('#root > .motion-loading')?.getAttribute('role')).toBe('status');
+    release();
+    await vi.waitFor(() => expect(document.querySelector('#root > .motion-loading[role="alert"] button')).not.toBeNull());
     expect(reload).not.toHaveBeenCalled();
   });
 });

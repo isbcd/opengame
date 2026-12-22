@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 
+import { resetPublicBaseCache } from "../../../shared/public-base";
+import { publicUrl } from "../utils/publicBase";
 import React, { act, isValidElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
@@ -188,6 +190,29 @@ describe("useRenderClipContent", () => {
         sourceWindow: { mediaStart: 2, sourceSpan: 6 },
         gain: 2,
       });
+    }
+  });
+
+  it.each(["", "/studio", "/studio/_api/site"])("routes preview and waveform once with API prefix %j", (prefix) => {
+    const meta = document.createElement("meta");
+    if (prefix) {
+      meta.name = "od-public-base";
+      meta.content = "/studio";
+      Object.assign(meta.dataset, { origin: location.origin, api: prefix, auth: prefix, assets: prefix });
+      document.head.append(meta);
+    }
+    resetPublicBaseCache();
+    try {
+      const preview = `${prefix}/api/projects/my-project/preview/assets/a%20b.mp3`;
+      const content = renderClipContent({
+        id: "audio", tag: "audio", start: 0, duration: 4, track: 1, src: location.origin + preview,
+      });
+      if (!isValidElement<{ audioUrl: string; waveformUrl: string }>(content)) throw new Error("Missing waveform");
+      expect(new URL(publicUrl(content.props.audioUrl), location.origin).pathname).toBe(preview);
+      expect(publicUrl(content.props.waveformUrl)).toBe(`${prefix}/api/projects/my-project/waveform/assets/a%20b.mp3`);
+    } finally {
+      meta.remove();
+      resetPublicBaseCache();
     }
   });
 

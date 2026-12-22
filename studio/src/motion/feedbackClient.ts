@@ -7,6 +7,7 @@ import {
   trackV2ElementClicked,
   trackV2ElementViewed,
 } from './trackingV2';
+import { studioPathname } from '../utils/publicBase';
 
 export interface FeedbackDraft {
   message: string;
@@ -22,7 +23,7 @@ export type FeedbackSubmissionPayload = FeedbackDraft & {
 
 export function createFeedbackContext(locale: string) {
   const deviceId = isTrackingV2Active() ? getOrCreateV2DeviceId() : null;
-  const path = window.location.pathname;
+  const path = studioPathname();
   return {
     clientType: 'cloud' as const,
     locale,
