@@ -12,15 +12,14 @@ export interface RunMigrationsOptions {
   migrationsFolder?: string;
   /**
    * PostgreSQL statement timeout in ms for the migration pool.
-   * Defaults to `0` (disabled) so `pg_advisory_lock` waits and long DDL statements
+   * Defaults to `0` (disabled) so long DDL statements
    * use `MIGRATION_TIMEOUT_MS` rather than the 30s request-pool default.
    */
   statementTimeoutMs?: number;
 }
 
 /**
- * Build the dedicated migration pool with `statement_timeout` disabled (`0`) by default
- * so `pg_advisory_lock` waits and long DDL statements follow `MIGRATION_TIMEOUT_MS`.
+ * Bound each lock wait independently of the time needed to run a large backfill.
  */
 export function createMigrationPool(options: {
   connectionString: string;
@@ -29,6 +28,7 @@ export function createMigrationPool(options: {
   return createDbPool({
     connectionString: options.connectionString,
     max: 2,
+    lockTimeoutMs: 5_000,
     statementTimeoutMs: options.statementTimeoutMs ?? 0,
     allowExitOnIdle: true,
   });

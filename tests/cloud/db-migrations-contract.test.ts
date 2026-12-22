@@ -93,6 +93,16 @@ describe('Database migrations contract', () => {
     }
   });
 
+  it('places the quota ledger after the site reconciliation timestamp', async () => {
+    const { entries } = JSON.parse(await readFile(JOURNAL_PATH, 'utf8')) as {
+      entries: Array<{ idx: number; when: number; tag: string }>;
+    };
+    const ledger = entries.find(entry => entry.tag === '0033_library_quota_ledger');
+    assert.ok(ledger);
+    assert.equal(ledger.idx, 33);
+    assert.ok(ledger.when > 1798358400000, 'Drizzle skips migrations at or below the 0032 timestamp');
+  });
+
   it('disables the 30s statement_timeout on migration pools unless explicitly overridden', async () => {
     const connectionString = 'postgres://postgres:postgres@127.0.0.1:5432/opengame';
     const defaultMigrationPool = createMigrationPool({ connectionString });
@@ -230,7 +240,7 @@ describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
  */
 const ROLLBACK_SQL = [
   'DROP TABLE IF EXISTS "studio_products"',
-  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000)`,
+  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000)`,
 ];
 
 const product = (id: string, overrides: Partial<StudioProduct> = {}): StudioProduct => ({
@@ -313,7 +323,7 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
           await runMigrations({ connectionString });
           const migrated = await journalRows();
           assert.deepEqual(migrated.slice(0, original.length), original);
-          assert.equal(Number(migrated.at(-1)?.created_at), 1798358400000);
+          assert.deepEqual(migrated.slice(-2).map(row => Number(row.created_at)), [1798358400000, 1798444800000]);
           await runMigrations({ connectionString });
           assert.deepEqual(await journalRows(), migrated);
           assert.deepEqual(await products(), existing);

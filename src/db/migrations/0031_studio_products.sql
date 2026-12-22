@@ -22,6 +22,9 @@ BEGIN
   IF history IS DISTINCT FROM ARRAY[
     '1798012800000:d721a77c19d001bcfabed852c916bb02a556ff9bcf7e300d20138ec9c794edf3'
   ] AND history IS DISTINCT FROM ARRAY[
+    '1798012800000:d721a77c19d001bcfabed852c916bb02a556ff9bcf7e300d20138ec9c794edf3',
+    '1798100000000:ad575c02d7499dc3cf3e4f526ae1480d24420d053227f09fefb687d18eba4e9f'
+  ] AND history IS DISTINCT FROM ARRAY[
     '1798012800000:d0cfa12454c182771ccd41921ecb8f507d0f4de0a7d8c1f77c99568ec15bde3a'
   ] THEN
     RAISE EXCEPTION 'Unknown migration history at the workspace shard and session lineage fork';

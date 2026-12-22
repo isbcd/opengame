@@ -408,6 +408,8 @@ describe('hosted OpenGame MCP onboarding', () => {
     expect(faq?.textContent).toContain('open your project in Game Studio and play the current save on the right');
     expect(faq?.textContent).toContain('If your Agent cannot open a browser, it gives you a clickable Studio link');
     expect(faq?.textContent).toContain('Saving and previewing are private');
+    expect(faq?.textContent).toContain('check or retrieve saved results in Assets');
+    expect(faq?.textContent).not.toContain('pause the batch');
     expect(faq?.textContent).toContain('anyone with the link can play without signing in');
     expect(faq?.textContent).toContain('stop sharing to disable the link');
     expect(faq?.textContent).toContain('Resuming restores the same link and version');

@@ -610,6 +610,7 @@ describe('OPEND-8056 & OPEND-8135: Image param compat, preflight guidance, cross
     })) as { isError: boolean; structuredContent: { error: Record<string, unknown> } };
     assert.equal(mcpRejected.isError, true);
     assert.equal(mcpRejected.structuredContent.error.status, 402);
+    assert.equal(mcpRejected.structuredContent.error.stopBatch, true);
     assert.equal(mcpRejected.structuredContent.error.retryable, false);
     const mcpDetails = mcpRejected.structuredContent.error.details as Record<string, unknown>;
     assert.equal(mcpDetails.retryable, false);
@@ -659,6 +660,33 @@ describe('OPEND-8056 & OPEND-8135: Image param compat, preflight guidance, cross
     await clearMediaBalanceCircuit(WID_A, { redis: sharedRedis });
   });
 
+  it('replays an accepted request during the balance cooldown without re-enqueueing or masking a payload conflict', async () => {
+    resetMediaBalanceCircuitForTests();
+    const api = createLightweightCloudApi();
+    const call = await api.connectMcp();
+    const args = {
+      action: 'generate', requestId: 'req-circuit-replay', model: 'opendesign:seedream-5.0-flash',
+      modality: 'image', prompt: 'Original request',
+    };
+    const original = await call(externalMediaTools[1].name, args);
+    assert.equal(original.isError, undefined);
+    const [row] = api.jobRows;
+    Object.assign(row, { state: 'failed', errorCode: 'insufficient_balance' });
+    await tripMediaBalanceCircuit(WID_A);
+    try {
+      const replay = await call(externalMediaTools[1].name, args);
+      assert.equal(replay.isError, true);
+      assert.partialDeepStrictEqual(replay.structuredContent, {
+        replayed: true, job: { jobId: row.id, state: 'failed' }, error: { retryable: false, stopBatch: true },
+      });
+      const conflict = await call(externalMediaTools[1].name, { ...args, prompt: 'Changed request' });
+      assert.partialDeepStrictEqual(conflict.structuredContent, { error: { code: 'REQUEST_ID_CONFLICT' } });
+      assert.equal(api.enqueuedMedia.length, 1);
+    } finally {
+      resetMediaBalanceCircuitForTests();
+    }
+  });
+
   it('6. returns retryable=false, clickable attributed topup link & stop instruction on failed insufficient_balance job status (HTTP + MCP) and documents compat in MCP schemas', async () => {
     resetMediaBalanceCircuitForTests();
     const now = new Date();
@@ -689,7 +717,10 @@ describe('OPEND-8056 & OPEND-8135: Image param compat, preflight guidance, cross
       isError?: boolean;
       structuredContent: Record<string, unknown>;
     };
-    assert.equal(mcpStatus.isError, undefined);
+    assert.equal(mcpStatus.isError, true);
+    assert.partialDeepStrictEqual(mcpStatus.structuredContent.error, {
+      code: 'insufficient_balance', retryable: false, stopBatch: true,
+    });
     assert.equal(mcpStatus.structuredContent.retryable, false);
     assert.match(String(mcpStatus.structuredContent.topupUrl), /^https:\/\//);
     assert.match(String(mcpStatus.structuredContent.guidance), /stop retrying/i);

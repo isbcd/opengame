@@ -63,13 +63,13 @@ import {
 } from './media-worker-logging.ts';
 import { gameShelf } from '../../gateway/cloud/shelf/client.ts';
 import { ShelfLibraryFileStore } from '../services/shelf-asset-store.ts';
+import { createLibraryQuotaGuard } from '../services/library-quota-ledger.ts';
 import {
   processRenderExportQueueJob,
   startRenderHealthHeartbeat,
   sweepStaleRenderTempDirs,
   type RenderHealthHeartbeatHandle,
 } from './render-export.ts';
-
 export interface WorkerRuntimeHandle {
   readonly role: 'media' | 'render';
   readonly workerId: string;
@@ -78,7 +78,6 @@ export interface WorkerRuntimeHandle {
   readonly shutdown: ShutdownCoordinator;
   close(reason?: string): Promise<boolean>;
 }
-
 export interface StartWorkerRuntimeOptions {
   readonly config: AppConfig;
   readonly logger?: Logger;
@@ -92,13 +91,11 @@ export interface StartWorkerRuntimeOptions {
   readonly installSignals?: boolean;
   readonly onShutdownComplete?: (clean: boolean) => void;
 }
-
 export interface WorkerMetricsServerHandle {
   readonly server: http.Server;
   readonly port: number;
   close(): Promise<void>;
 }
-
 /**
  * Starts a lightweight HTTP server exposing Prometheus `/metrics` and `/healthz` for worker processes.
  * Pass `port: 0` (e.g. `WORKER_METRICS_PORT=0`) to disable binding in tests.
@@ -114,16 +111,13 @@ export async function startWorkerMetricsServer(options: {
   if (!Number.isInteger(options.port) || options.port <= 0) {
     return null;
   }
-
   const unregisterQueues = options.queues?.length
     ? registerBullMqQueuesForMetrics(options.queues)
     : undefined;
-
   const server = http.createServer((req, res) => {
     void (async () => {
       const method = (req.method ?? 'GET').toUpperCase();
       const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
-
       if (method === 'GET' && pathname === '/metrics') {
         if (
           !isMetricsScrapeAuthorized({
@@ -327,6 +321,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   const generateConcurrency = config.MEDIA_GENERATE_CONCURRENCY ?? Math.max(config.MEDIA_CONCURRENCY, 40);
   // Library files live in Shelf (OPEND-6234); the media process needs SHELF_BASE_URL and its service token.
   const library = new ShelfLibraryFileStore({ db, client: gameShelf });
+  const libraryQuota = createLibraryQuotaGuard({ db, gateway: modelGateway, config, logger });
 
   const ingestConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const prismPublicationIndex = new RedisPrismPublicationIndex(ingestConn);
@@ -351,11 +346,13 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
               eventBus,
               queues,
               library,
+              libraryQuota,
               ...(name === 'index_chat_outputs' || name === 'shelf_index' ? { shelf: gameShelf() } : {}),
               prismPublicationIndex,
               logger: logger.child({ queue: QUEUE_NAMES.mediaIngest, bullJobId: job.id, jobName: name }),
               workerId,
               allowDohFakeIpFallback: config.ALLOW_DOH_FAKEIP_FALLBACK,
+              libraryQuotaReservationTtlSec: config.LIBRARY_QUOTA_RESERVATION_TTL_SEC, libraryQuotaHardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED, libraryQuotaFailOpen: config.LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY === 'fail_open',
               isFinalAttempt: (job.attemptsMade + 1) >= (job.opts?.attempts ?? 1),
             },
             name,
@@ -384,6 +381,9 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
             const result = await processMediaGenerateJob(
               {
                 db, storage, eventBus, workerId, gateway: modelGateway, library, cloudTracking,
+                libraryQuota, libraryQuotaHardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED,
+                libraryQuotaReservationTtlSec: config.LIBRARY_QUOTA_RESERVATION_TTL_SEC,
+                libraryQuotaFailOpen: config.LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY === 'fail_open',
                 balanceCircuitRedis: generateStateConn, coordination, downloadSemaphore,
                 logger: logger.child({ queue: QUEUE_NAMES.mediaGenerate, bullJobId: job.id, jobName: name }),
                 maxRunningPerWorkspace: config.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE,
