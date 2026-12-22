@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { workflowJob, type JobRow } from '../../packages/opentv-studio/web/src/api/cloudJobs.ts';
+import { cloudFailures, failureMessage } from '../../packages/opentv-studio/web/src/store/cloudFailures.ts';
+
+function job(fields: Partial<JobRow> = {}) {
+  return workflowJob({
+    projectId: 'project', canvasId: 'canvas', nodeId: 'image', id: 'job', runId: 'run',
+    status: 'failed', runCreatedAt: new Date().toISOString(), ...fields,
+  });
+}
+
+const old = new Date(0).toISOString();
+
+for (const path of ['SSE', 'reconnect', 'reload']) {
+  test(path + ' reports the failed run once, including replayed snapshots', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const messages: string[] = [];
+    const receive = cloudFailures(path, new AbortController().signal, jobs => {
+      messages.push(failureMessage(jobs[0], 'zh-CN'));
+      return true;
+    });
+    const runCreatedAt = path === 'reload' ? new Date().toISOString() : old;
+    const running = job({ status: 'running', runCreatedAt });
+    if (path === 'reconnect') receive(undefined, running, false);
+    const failed = job({ runCreatedAt, errorCode: 'insufficient_balance' });
+    assert.ok(receive(path === 'reconnect' ? running : undefined, failed, path === 'SSE'));
+    t.mock.timers.tick(300);
+    receive(failed, failed, true);
+    receive(undefined, failed, false);
+    t.mock.timers.tick(300);
+    assert.equal(messages.length, 1);
+    assert.match(messages[0], /额度不足/);
+  });
+}
+
+test('reload restores the latest node error without announcing history or overriding a newer take', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const receive = cloudFailures('history', new AbortController().signal, () => assert.fail('stale toast'));
+  const failure = job({ runCreatedAt: old });
+  const retry = job({ status: 'succeeded', id: 'retry', runId: 'new' });
+  assert.ok(receive(undefined, failure, false));
+  assert.ok(receive(failure, retry, true));
+  assert.equal(receive(retry, failure, false), false);
+  assert.equal(receive(retry, job({ id: 'retry', status: 'running' }), true), false);
+  t.mock.timers.tick(300);
+});
+
+test('a canvas run groups failures, excludes skipped nodes and cancels on unmount', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const controller = new AbortController();
+  const sizes: number[] = [];
+  const receive = cloudFailures('canvas', controller.signal, jobs => {
+    sizes.push(jobs.length);
+    return true;
+  });
+  receive(undefined, job(), true);
+  receive(undefined, job({ id: '2', nodeId: 'video' }), true);
+  receive(undefined, job({ id: '3', nodeId: 'skip', status: 'skipped_upstream_failed' }), true);
+  t.mock.timers.tick(300);
+  receive(undefined, job({ id: '4', nodeId: 'late' }), true);
+  receive(undefined, job({ id: '5', nodeId: 'other', runId: 'other' }), true);
+  controller.abort();
+  t.mock.timers.tick(300);
+  assert.deepEqual(sizes, [2]);
+});
+
+test('localizes codes and messages without showing internal identifiers', () => {
+  assert.equal(failureMessage(job(), 'zh-CN'), '生成失败，请重试');
+  assert.equal(failureMessage(job({ errorCode: 'UNKNOWN_CODE' }), 'en-US'), 'Generation failed. Please try again.');
+  assert.match(failureMessage(job({ errorMessage: 'HTTP 429' }), 'en-US'), /Too many requests/);
+  assert.match(failureMessage(job({ errorCode: 'video_concurrency_limit_exceeded' }), 'zh-CN'), /并发/);
+});
+
+test('a second page load restores the strip but only a different workspace can announce the same run again', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const data = new Map<string, string>();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+    getItem: (key: string) => data.get(key),
+    setItem: (key: string, value: string) => data.set(key, value),
+  } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  });
+  const notices: string[] = [];
+  for (const workspace of ['first', 'first', 'second']) {
+    const receive = cloudFailures(workspace, new AbortController().signal, () => {
+      notices.push(workspace);
+      return true;
+    });
+    assert.ok(receive(undefined, job(), false));
+    t.mock.timers.tick(300);
+  }
+  assert.deepEqual(notices, ['first', 'second']);
+});

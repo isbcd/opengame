@@ -29,19 +29,19 @@ export function failureMessage(job: CloudJob, locale: Locale) {
 // The jobs menu discards older terminal jobs. Keep the latest outcome per node
 // separately so a large canvas cannot lose failure strips as other jobs finish.
 export function cloudFailures(workspace: string, signal: AbortSignal,
-  notify: (jobs: CloudJob[]) => void) {
+  notify: (jobs: CloudJob[]) => boolean) {
   const key = JSON.stringify(['opentv-run-notices', workspace]);
   const pending = new Map<string, CloudJob[]>();
-  const seen = new Map<string, number>();
-  const active = new Set<string>();
+  const seen = new Map<string, { time: number; notified: boolean }>();
   const recent = 10 * 60_000;
   try {
-    for (const [id, time] of JSON.parse(sessionStorage.getItem(key) ?? '[]')) {
-      if (typeof time === 'number' && Math.abs(time) > Date.now() - recent) seen.set(id, time);
+    for (const [id, record] of JSON.parse(sessionStorage.getItem(key) ?? '[]')) {
+      if (record?.time > Date.now() - recent) seen.set(id, record);
     }
   } catch { /* Storage is optional. */ }
-  function remember(id: string, time: number) {
-    seen.set(id, time);
+  function remember(id: string, notified: boolean) {
+    seen.delete(id);
+    seen.set(id, { time: Date.now(), notified });
     try {
       sessionStorage.setItem(key, JSON.stringify([...seen].slice(-500)));
     } catch { /* In-memory deduplication remains available. */ }
@@ -56,13 +56,11 @@ export function cloudFailures(workspace: string, signal: AbortSignal,
     const run = job.runId;
     const recorded = seen.get(run);
     if (!job.finishedAt) {
-      active.add(job.id);
-      if (!recorded) remember(run, -Date.now());
+      if (!recorded) remember(run, false);
       return true;
     }
-    const observed = active.delete(job.id);
-    if (job.status !== 'error' || job.message === 'skipped_upstream_failed' || (recorded && recorded > 0)) return true;
-    if (!live && !observed && !recorded && !(Date.parse(job.runCreatedAt ?? '') >= Date.now() - recent)) return true;
+    if (job.status !== 'error' || job.message === 'skipped_upstream_failed' || recorded?.notified) return true;
+    if (!live && !recorded && !(Date.parse(job.runCreatedAt ?? '') >= Date.now() - recent)) return true;
 
     const batch = pending.get(run);
     if (batch) batch.push(job);
@@ -72,8 +70,7 @@ export function cloudFailures(workspace: string, signal: AbortSignal,
         timers.delete(timer);
         const jobs = pending.get(run)!;
         pending.delete(run);
-        remember(run, Date.now());
-        notify(jobs);
+        if (notify(jobs)) remember(run, true);
       }, 200);
       timers.add(timer);
     }

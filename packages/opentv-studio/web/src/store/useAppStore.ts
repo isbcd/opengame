@@ -1658,9 +1658,13 @@ function createAppStore(
 
   const receive = isCloud() && cloudFailures(cloudScope()!.id, signal, jobs => {
     const state = store.getState();
-    if (state.activeProjectId !== jobs[0].projectId) return;
+    if (state.activeProjectId !== jobs[0].projectId) return false;
+    const current = jobs.filter(job =>
+      state.cloudOutcomes.get(nodeKey(job.projectId, job.canvasId, job.nodeId!))?.id === job.id);
+    if (!current.length) return false;
     const copy = state.locale === 'zh-CN' ? cloudZh : cloudEn;
-    state.pushToast(jobs.length > 1 ? copy.batchFailure : failureMessage(jobs[0], state.locale), 'error');
+    state.pushToast(current.length > 1 ? copy.batchFailure : failureMessage(current[0], state.locale), 'error');
+    return true;
   });
 
   function applyCloudJobs(jobs: WorkflowJob[], live = false) {
