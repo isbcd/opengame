@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { clearAuthPendingDraft } from './authRecoveryStore';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -34,7 +35,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   setCachedCloudDisklessMode(null);
-  sessionStorage.clear();
+  clearAuthPendingDraft();
   vi.restoreAllMocks();
 });
 
