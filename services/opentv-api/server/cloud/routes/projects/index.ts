@@ -8,6 +8,7 @@ import type { Storage } from '../../storage/index.ts';
 import { canvases, selectCanvasNodeTake, type StitchQueueLike } from './canvases.ts';
 import { body, checkTvProjectAccess, name, router, transaction, tvProjectReadableSql } from './common.ts';
 import { exportCloudProjectBundle, type CloudProjectExportOptions } from './export.ts';
+import { mediaDiagnostics } from './media-diagnostics.ts';
 import { createCanvas, createProject, projectFields, templates } from './templates.ts';
 import { recoverCloudVideoOrder } from './video-orders.ts';
 
@@ -30,10 +31,13 @@ const projectPatch = z.object({
   title: name.optional(),
   name: name.optional(),
   aspectRatio: aspectRatio.optional(),
+  kind: projectKind.optional(),
+  activeCanvasId: name.optional(),
   canvasId: name.optional(),
-}).refine(input => Boolean(input.title || input.name || input.aspectRatio), {
-  message: 'At least one of title, name, or aspectRatio is required',
-});
+}).refine(
+  input => Boolean(input.title || input.name || input.aspectRatio || input.kind || input.activeCanvasId),
+  { message: 'At least one of title, name, aspectRatio, kind, or activeCanvasId is required' },
+);
 const visibilityBody = z.object({
   visibility: z.enum(['private', 'team']),
   expectedVisibility: z.enum(['private', 'team']).optional(),
@@ -55,6 +59,7 @@ export function projects(
   const app = router();
   app.route('/', templates(db, fetchTemplates, cloudMedia));
   app.route('/', canvases(db, { env: opts.env, stitchQueue: opts.stitchQueue }));
+  app.route('/', mediaDiagnostics(db, { storage: opts.storage }));
   app.route('/', projectAssets(db));
 
   app.get('/', async c => {
@@ -74,7 +79,11 @@ export function projects(
     if (!writable) return c.json({ error: 'read_only' }, 403);
     const value = await body(c, projectCreate);
     return transaction(db, async client => {
-      const project = await createProject(client, workspaceId, memberId, value.title, workspaceType);
+      const project = await createProject(client, workspaceId, memberId, value.title, {
+        aspectRatio: value.aspectRatio,
+        kind: value.kind,
+        workspaceType,
+      });
       const { canvas } = await createCanvas(client, workspaceId, project.id, undefined, undefined, {
         aspectRatio: value.aspectRatio,
         kind: value.kind,
@@ -82,6 +91,7 @@ export function projects(
       return c.json({
         project: {
           ...project,
+          ...(canvas?.id ? { activeCanvasId: canvas.id } : {}),
           ...(value.aspectRatio ? { aspectRatio: value.aspectRatio } : {}),
           ...(value.kind ? { kind: value.kind } : {}),
         },
@@ -151,20 +161,35 @@ export function projects(
       const access = await checkTvProjectAccess(client, actor, projectId);
       if (access === 'hidden') return c.notFound();
       if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
-      if (patch.aspectRatio && patch.canvasId) {
+      const canvasIdsToVerify = [...new Set([
+        ...(patch.aspectRatio && patch.canvasId ? [patch.canvasId] : []),
+        ...(patch.activeCanvasId ? [patch.activeCanvasId] : []),
+      ])];
+      for (const targetId of canvasIdsToVerify) {
         const targetCanvas = await client.query(
           `SELECT 1 FROM tv_canvases WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
-          [workspaceId, projectId, patch.canvasId],
+          [workspaceId, projectId, targetId],
         );
         if (!targetCanvas.rowCount) return c.notFound();
       }
-      const { rows } = nextTitle
-        ? await client.query(`UPDATE tv_projects SET title = $3
-            WHERE workspace_id = $1 AND project_id = $2 RETURNING ${projectFields}`,
-            [workspaceId, projectId, nextTitle])
-        : await client.query(`SELECT ${projectFields} FROM tv_projects
-            WHERE workspace_id = $1 AND project_id = $2`,
-            [workspaceId, projectId]);
+      const { rows } = await client.query(
+        `UPDATE tv_projects
+         SET
+           title = COALESCE($3, title),
+           aspect_ratio = COALESCE($4, aspect_ratio),
+           kind = COALESCE($5, kind),
+           active_canvas_id = COALESCE($6, active_canvas_id)
+         WHERE workspace_id = $1 AND project_id = $2
+         RETURNING ${projectFields}`,
+        [
+          workspaceId,
+          projectId,
+          nextTitle ?? null,
+          patch.aspectRatio ?? null,
+          patch.kind ?? null,
+          patch.activeCanvasId ?? null,
+        ],
+      );
       if (!rows.length) return c.notFound();
       if (patch.aspectRatio) {
         // The tv_canvas_revision BEFORE UPDATE trigger automatically bumps revision when graph changes.
@@ -179,6 +204,8 @@ export function projects(
         project: {
           ...rows[0],
           ...(patch.aspectRatio ? { aspectRatio: patch.aspectRatio } : {}),
+          ...(patch.kind ? { kind: patch.kind } : {}),
+          ...(patch.activeCanvasId ? { activeCanvasId: patch.activeCanvasId } : {}),
         },
       });
     });

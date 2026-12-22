@@ -747,6 +747,8 @@ export interface AppState extends ConfirmationState {
   activeProjectId: string | null;
   activeCanvasId: string | null;
   canvases: Record<string, CanvasDocument>;
+  remoteCanvasSyncSeq: number;
+  lastRemoteCanvasSyncKey: string | null;
   selectedNodeId: string | null;
   selectedNodeIds: string[];
   selectedEdgeIds: string[];
@@ -1311,7 +1313,11 @@ function createAppStore(
     if (current && canvas.updatedAt < current.updatedAt) return;
     if (isCloud() && current?.revision && canvas.revision && BigInt(canvas.revision) < BigInt(current.revision)) return;
     rememberCanvasBase(undefined, canvas);
-    store.setState(state => ({ canvases: { ...state.canvases, [key]: canvas } }));
+    store.setState(state => ({
+      canvases: { ...state.canvases, [key]: canvas },
+      remoteCanvasSyncSeq: state.remoteCanvasSyncSeq + 1,
+      lastRemoteCanvasSyncKey: key,
+    }));
     const active = store.getState();
     if (active.activeProjectId === projectId && active.activeCanvasId === canvasId) {
       void active.refreshCanvasMediaHealth(projectId, canvasId, canvas);
@@ -1721,6 +1727,8 @@ function createAppStore(
   activeProjectId: null,
   activeCanvasId: null,
   canvases: {},
+  remoteCanvasSyncSeq: 0,
+  lastRemoteCanvasSyncKey: null,
   selectedNodeId: null,
   selectedNodeIds: [],
   selectedEdgeIds: [],
@@ -2291,6 +2299,7 @@ function createAppStore(
       if (navSeq !== workspaceNavSeq || signal.aborted) {
         return { ok: false, stale: true };
       }
+      const previousProjectActiveCanvasId = get().projects.find((p) => p.id === projectId)?.activeCanvasId;
       set((state) => {
         const key = canvasKey(projectId, canvasId);
         rememberCanvasBase(undefined, canvas);
@@ -2311,7 +2320,9 @@ function createAppStore(
         };
       });
       void get().refreshCanvasMediaHealth(projectId, canvasId);
-      if (!isCloud()) void api.updateProject(projectId, { activeCanvasId: canvasId }).catch(() => {});
+      if (previousProjectActiveCanvasId !== canvasId) {
+        void api.updateProject(projectId, { activeCanvasId: canvasId }).catch(() => {});
+      }
       void get().loadSessions(projectId, canvasId);
       return { ok: true, canvas };
     } catch (err) {
@@ -2355,6 +2366,9 @@ function createAppStore(
       while (taken.has(`canvas ${nextIdx}`)) nextIdx += 1;
       const resolvedName = name?.trim() || `Canvas ${nextIdx}`;
       const canvas = await api.createCanvas(projectId, resolvedName);
+      if (isCloud()) {
+        await api.updateProject(projectId, { activeCanvasId: canvas.id }).catch(() => {});
+      }
       const { project } = await api.getProject(projectId);
       set((state) => ({
         projects: state.projects.map((p) => (p.id === projectId ? project : p)),
