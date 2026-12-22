@@ -49,25 +49,31 @@ describe('teamInvite helpers', () => {
     expect(buildTeamInviteUrl(makeAccount({ consoleUrl: 'https://account.opendesign.ai/settings/' }))).toBe(
       'https://account.opendesign.ai/team?workspaceId=ext-ws-1&invite=auto&workspaceScope=invite',
     );
-    expect(buildTeamInviteUrl(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 'p', name: 'P', role: 'owner', externalWorkspaceId: null } }))).toBe(
+    expect(buildTeamInviteUrl(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 'p', name: 'P', role: 'owner', externalWorkspaceId: null } }))).toBeNull();
+    expect(buildTeamConsoleUrl(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 'p', name: 'P', role: 'owner', externalWorkspaceId: null } }), 'members')).toBeNull();
+    expect(buildTeamConsoleUrl(makeAccount({ activeWorkspace: null }), 'create')).toBe(
       'https://account.opendesign.ai/team',
     );
     expect(buildTeamInviteUrl(makeAccount({ consoleUrl: 'javascript:alert(1)' }))).toBeNull();
   });
 
-  it('checks role eligibility and hides solo prompts when memberCount >= 2', () => {
+  it('requires hosted workspace with externalWorkspaceId, checks roles, and hides solo prompts when memberCount >= 2', () => {
     expect(canInviteToWorkspace(makeAccount())).toBe(true);
-    expect(canInviteToWorkspace(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'admin' } }))).toBe(true);
-    expect(canInviteToWorkspace(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'editor' } }))).toBe(false);
-    expect(canInviteToWorkspace(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'viewer' } }))).toBe(false);
+    expect(canInviteToWorkspace(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'admin', externalWorkspaceId: 'ext-ws-2' } }))).toBe(true);
+    expect(canInviteToWorkspace(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'owner', externalWorkspaceId: null } }))).toBe(false);
+    expect(canInviteToWorkspace(makeAccount({ activeWorkspace: null }))).toBe(false);
+    expect(canInviteToWorkspace(makeAccount({ activeWorkspace: undefined }))).toBe(false);
+    expect(canInviteToWorkspace(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'editor', externalWorkspaceId: 'ext-ws-2' } }))).toBe(false);
+    expect(canInviteToWorkspace(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'viewer', externalWorkspaceId: 'ext-ws-2' } }))).toBe(false);
     expect(canInviteToWorkspace(makeAccount({ state: 'signed-out' }))).toBe(false);
 
     expect(shouldShowSoloTeamInvitePrompt(makeAccount())).toBe(true);
+    expect(shouldShowSoloTeamInvitePrompt(makeAccount({ activeWorkspace: null }))).toBe(false);
     expect(shouldShowSoloTeamInvitePrompt(makeAccount({
-      activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'owner', memberCount: 1 },
+      activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'owner', externalWorkspaceId: 'ext-ws-1', memberCount: 1 },
     }))).toBe(true);
     expect(shouldShowSoloTeamInvitePrompt(makeAccount({
-      activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'owner', memberCount: 2 },
+      activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'owner', externalWorkspaceId: 'ext-ws-1', memberCount: 2 },
     }))).toBe(false);
   });
 

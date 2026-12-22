@@ -123,7 +123,7 @@ export function ApplicationAccountMenu({
   const signedIn = account?.state === 'signed-in';
   const activeWorkspace = signedIn ? account?.activeWorkspace ?? null : null;
   const workspaces = signedIn ? (account?.workspaces ?? (activeWorkspace ? [activeWorkspace] : [])) : [];
-  const canInviteMembers = canInviteWorkspaceMembers(signedIn, activeWorkspace);
+  const canInviteMembers = Boolean(activeWorkspace) && canInviteWorkspaceMembers(signedIn, activeWorkspace);
   const switchWorkspace = async (workspaceId: string, externalWorkspaceId?: string | null) => {
     if (!workspaceId || workspaceId === activeWorkspace?.id) return;
     trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });

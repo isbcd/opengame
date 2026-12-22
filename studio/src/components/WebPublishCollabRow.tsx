@@ -2,8 +2,9 @@ import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { CloudAccountSummary } from '../motion/cloudAccountTypes';
-import { canInviteToWorkspace, openTeamInvitePage } from '../motion/teamInvite';
+import { openTeamInvitePage, shouldShowSoloTeamInvitePrompt } from '../motion/teamInvite';
 import type { V2ClientEventContext } from '../motion/trackingV2';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import './webPublishCollabRow.css';
 
 export function WebPublishCollabRow({
@@ -18,7 +19,8 @@ export function WebPublishCollabRow({
   workType: V2ClientEventContext['workType'];
 }) {
   const { t } = useI18n();
-  if (!canInviteToWorkspace(account)) return null;
+  const cloudMode = useCloudDisklessMode();
+  if (!cloudMode || !shouldShowSoloTeamInvitePrompt(account)) return null;
   return (
     <div className="om-web-publish-collab-row" data-testid="web-publish-invite-row">
       <span className="om-web-publish-collab-copy">

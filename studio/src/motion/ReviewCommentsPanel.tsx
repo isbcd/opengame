@@ -13,6 +13,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from './AccountSettings';
 import { openTeamInvitePage, shouldShowSoloTeamInvitePrompt } from './teamInvite';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { elementHandleMatchesProject, parseElementHandle, resolveElementHandle } from '../webmcp/handles';
 import { captureReviewAnchor, reviewTime } from './reviewCommentsClient';
 import { useReviewComments } from './useReviewComments';
@@ -36,8 +37,9 @@ export function ReviewCommentsPanel() {
 
 function ProjectReviewComments() {
   const { t } = useI18n();
+  const cloudMode = useCloudDisklessMode();
   const { account } = useAccountSummary({ eager: false, enabled: false });
-  const showSoloInvite = shouldShowSoloTeamInvitePrompt(account);
+  const showSoloInvite = cloudMode && shouldShowSoloTeamInvitePrompt(account);
   const { projectId, activeCompPath, setActiveCompPath, waitForPendingDomEditSaves, writeBlockedReason, previewIframeRef, showToast } = useStudioShellContext();
   const { domEditSelectionRef, buildDomSelectionFromTarget, applyDomSelection } = useDomEditContext();
   const visible = useDockLayoutStore(state => state.visiblePanels.has('comments') && !state.collapsedZones?.includes('right'));

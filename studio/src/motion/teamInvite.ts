@@ -10,16 +10,24 @@ export const TEAM_INVITE_COOLDOWN_KEYS = {
   exportBanner: 'od:team-invite-export-dismissed-until',
 } as const;
 
+/**
+ * Collaborative workspace invites require a signed-in hosted workspace with a valid
+ * consoleUrl, externalWorkspaceId (needed to build `/team?workspaceId=...&invite=auto`),
+ * and owner/admin role. Local/desktop accounts without an activeWorkspace return false so
+ * invite prompts never render broken parameter-less `/team` links.
+ */
 export function canInviteToWorkspace(account: CloudAccountSummary | null | undefined): boolean {
   if (!account || account.state !== 'signed-in') return false;
   if (!account.consoleUrl?.trim()) return false;
-  const role = account.activeWorkspace?.role;
-  return !role || role === 'owner' || role === 'admin';
+  const ws = account.activeWorkspace;
+  if (!ws?.externalWorkspaceId?.trim()) return false;
+  return ws.role === 'owner' || ws.role === 'admin';
 }
 
 /**
- * Shows solo-workspace collaboration prompts until backend reports >= 2 members
- * (OPEND-8266 adds `memberCount` to workspace summaries; undefined falls back to eligible).
+ * Shows solo-workspace collaboration prompts until backend reports >= 2 members.
+ * Forward-compatible with OPEND-8266 (which adds `memberCount` to `/motion-api/account/summary`
+ * workspace summaries; undefined falls back to eligible until that backend change lands).
  */
 export function shouldShowSoloTeamInvitePrompt(account: CloudAccountSummary | null | undefined): boolean {
   if (!canInviteToWorkspace(account)) return false;
@@ -37,6 +45,7 @@ export function buildTeamConsoleUrl(
   const rawBase = account?.consoleUrl?.trim();
   if (!rawBase) return null;
   const externalWsId = account?.activeWorkspace?.externalWorkspaceId?.trim();
+  if (intent !== 'create' && !externalWsId) return null;
   try {
     const url = new URL(rawBase);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;

@@ -3,6 +3,7 @@ import { RemixIcon } from "../../icons/RemixIcons";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n, type Translate } from "../../i18n/I18n";
 import { useAccountSummary } from "../../motion/AccountSettings";
+import { useCloudDisklessMode } from "../../utils/cloudRuntime";
 import {
   TEAM_INVITE_COOLDOWN_KEYS,
   dismissInvitePrompt,
@@ -466,6 +467,7 @@ export const RenderQueue = memo(function RenderQueue({
   onClose,
 }: RenderQueueProps) {
   const { t } = useI18n();
+  const cloudMode = useCloudDisklessMode();
   const { account } = useAccountSummary({ eager: false, enabled: false });
   const [inviteDismissed, setInviteDismissed] = useState(() =>
     isInvitePromptDismissed(TEAM_INVITE_COOLDOWN_KEYS.exportBanner),
@@ -485,7 +487,7 @@ export const RenderQueue = memo(function RenderQueue({
   }, [newestJobId]);
 
   const completedCount = jobs.filter((j) => !isPendingRender(j)).length;
-  const showExportInvite = completedCount > 0 && !inviteDismissed && shouldShowSoloTeamInvitePrompt(account);
+  const showExportInvite = cloudMode && completedCount > 0 && !inviteDismissed && shouldShowSoloTeamInvitePrompt(account);
   const lastRenderDurationMs = sortedJobs
     .find((j) => j.status === "complete" && j.durationMs !== undefined)?.durationMs;
 
