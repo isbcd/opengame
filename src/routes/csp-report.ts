@@ -13,10 +13,10 @@ const DIRECTIVES = new Set([
 ]);
 const SPECIAL_RESOURCES = new Set(['inline', 'eval', 'wasm-eval', 'data', 'data:', 'blob', 'blob:', 'about', 'about:', 'self']);
 
-function isBodyDisconnect(error: unknown): boolean {
+function isBodyDisconnect(error: unknown, request: Request): boolean {
   return error instanceof Error && (
     error.name === 'AbortError' ||
-    (error.message === 'aborted' && 'code' in error && error.code === 'ECONNRESET')
+    ('code' in error && error.code === 'ECONNRESET' && request.signal.aborted)
   );
 }
 
@@ -63,7 +63,7 @@ export function cspReportRoutes(options: {
         return next();
       });
     } catch (error) {
-      if (reading && isBodyDisconnect(error)) return c.body(null, 204);
+      if (reading && isBodyDisconnect(error, c.req.raw)) return c.body(null, 204);
       throw error;
     }
   }, async (c) => {
@@ -81,7 +81,7 @@ export function cspReportRoutes(options: {
     try {
       json = await c.req.json();
     } catch (error) {
-      if (isBodyDisconnect(error)) return c.body(null, 204);
+      if (isBodyDisconnect(error, c.req.raw)) return c.body(null, 204);
       if (!(error instanceof SyntaxError)) throw error;
     }
     const modern = contentType === 'application/reports+json';

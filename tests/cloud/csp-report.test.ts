@@ -117,14 +117,15 @@ it('only ignores disconnects while reading the body, including requests with Con
     unexpected.push(error);
     return c.body(null, 500);
   });
-  const aborted = Object.assign(new Error('aborted'), { code: 'ECONNRESET' });
-  const otherReset = Object.assign(new Error('upstream reset'), { code: 'ECONNRESET' });
+  const aborted = Object.assign(new Error('connection lost'), { code: 'ECONNRESET' });
+  const otherReset = Object.assign(new Error('aborted'), { code: 'ECONNRESET' });
   const otherAbort = new Error('aborted');
   for (const headers of [new Headers(), new Headers({ 'content-length': '32' })]) {
     headers.set('content-type', 'application/reports+json');
     for (const error of [aborted, otherReset, otherAbort]) {
       const body = new ReadableStream({ start(controller) { controller.error(error); } });
-      const init = { method: 'POST', headers, body, duplex: 'half' };
+      const signal = error === otherReset ? undefined : AbortSignal.abort();
+      const init = { method: 'POST', headers, body, signal, duplex: 'half' };
       assert.equal((await router.request('/', init)).status, error === aborted ? 204 : 500);
     }
   }
