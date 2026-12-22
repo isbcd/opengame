@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button as StudioButton } from 'open-design-ui-tabs/button';
-import { type CloudProjectContext } from '../collab/cloud-project';
+import { cloudProjectAccess, type CloudProjectContext } from '../collab/cloud-project';
 import { readCloudCommentAnchorMeta, type CloudCommentBatchSendHandler } from '../comments/cloud-comment-handoff';
 import { CloudCommentStream } from '../comments/CloudCommentStream';
 import type { CloudCommentController } from '../comments/useCloudComments';
@@ -28,6 +28,7 @@ import { CloudDocument, type CloudLocateRequest } from './cloud/CloudDocument';
 import type { DirtySpeakerNotesMap } from './cloud/CloudSpeakerNotes';
 import { CloudStudio, type CloudPanel } from './cloud/CloudStudio';
 import { DeleteImportedCopy } from './cloud/DeleteImportedCopy';
+import { isSketchJsonFileName } from './sketch-model';
 import { editorCopy } from './cloud/editor-copy';
 import { migrationCopy } from './cloud/migration-copy';
 import { workspaceReadOnlyCopy, workspaceReadOnlyMessage } from './cloud/workspace-readonly-copy';
@@ -119,6 +120,22 @@ async function triggerCloudDownload(
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+}
+
+function isPreviewableDesignFile(
+  filePath: string | undefined,
+  manifest: readonly DesignManifestFile[],
+  options: { archived: boolean; writable: boolean },
+): boolean {
+  if (!filePath) return false;
+  if (/\.(?:html?|md|markdown)$/i.test(filePath)) return true;
+  if (options.writable && isSketchJsonFileName(filePath)) return true;
+  if (options.archived && /\.(?:svg|png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(filePath)) return true;
+  const file = manifest.find(item => item.path === filePath);
+  if (!file) return false;
+  const isTextLike = /\.(?:html?|md|markdown|css|tsx?|jsx?|mjs|json|svg|txt|xml|csv|ya?ml|excalidraw)$/i.test(filePath)
+    || Boolean(file.contentType?.startsWith('text/'));
+  return !isTextLike;
 }
 
 export function CloudFileViewer(props: CloudEditorProps) {
@@ -255,12 +272,30 @@ export function CloudFileViewer(props: CloudEditorProps) {
     return true;
   }
 
+  const canWriteFile = !archived && !version && !cloudProjectAccess(project).viewerOnly;
+
   function selectFile(next: string) {
     if (next === path) return true;
     if (!manifest.some((file: DesignManifestFile) => file.path === next) || !canLeaveDocument()) return false;
     onSelectFile(next);
+    if (!source && !isPreviewableDesignFile(next, manifest, { archived, writable: canWriteFile })) {
+      setSource(true);
+    }
     setError('');
     return true;
+  }
+
+  function handleSourceChange(nextSource: boolean) {
+    if (!nextSource && !isPreviewableDesignFile(path, manifest, { archived, writable: canWriteFile })) {
+      const candidates = [project.entryPath, ...manifest.map(item => item.path)];
+      const previewTarget =
+        candidates.find(candidate => candidate && manifest.some(item => item.path === candidate) && /\.(?:html?|md|markdown)$/i.test(candidate))
+        ?? candidates.find(candidate => candidate && manifest.some(item => item.path === candidate) && isPreviewableDesignFile(candidate, manifest, { archived, writable: canWriteFile }));
+      if (previewTarget && previewTarget !== path) {
+        if (!selectFile(previewTarget)) return;
+      }
+    }
+    setSource(nextSource);
   }
 
   const toggle = useCallback((next: CloudPanel) => {
@@ -402,39 +437,43 @@ export function CloudFileViewer(props: CloudEditorProps) {
   }
 
   const [fileDrawer, setFileDrawer] = useState(false);
+  const hostRef = useRef(host);
+  hostRef.current = host;
+  const hasFullscreenRegister = Boolean(host?.registerFullscreenToggle);
   const fullscreenToggle = useRef(toggleFullscreen);
   useEffect(() => {
     fullscreenToggle.current = toggleFullscreen;
   });
   useEffect(() => {
-    if (!companion || !host?.registerFullscreenToggle) return;
-    host.registerFullscreenToggle(() => fullscreenToggle.current());
-    return () => host.registerFullscreenToggle?.(null);
-  }, [companion, host]);
+    if (!companion || !hasFullscreenRegister) return;
+    hostRef.current?.registerFullscreenToggle?.(() => fullscreenToggle.current());
+    return () => hostRef.current?.registerFullscreenToggle?.(null);
+  }, [companion, hasFullscreenRegister]);
   const collapseNavigation = fullscreen || fileDrawer || (!!panel && panel !== 'inspect');
   useEffect(() => {
-    if (companion) host?.onCompanionEvent?.({ type: 'layout', fullscreen, collapseNavigation });
-  }, [companion, host, fullscreen, collapseNavigation]);
+    if (companion) hostRef.current?.onCompanionEvent?.({ type: 'layout', fullscreen, collapseNavigation });
+  }, [companion, fullscreen, collapseNavigation]);
   useEffect(
     () => () => {
-      if (companion) host?.onCompanionEvent?.({ type: 'layout', fullscreen: false, collapseNavigation: false });
+      if (companion) hostRef.current?.onCompanionEvent?.({ type: 'layout', fullscreen: false, collapseNavigation: false });
     },
-    [companion, host],
+    [companion],
   );
   useEffect(() => {
     if (!companion || !collapseNavigation) return;
-    host?.onRequestHostSidebarCollapse?.(true);
-    return () => host?.onRequestHostSidebarCollapse?.(false);
-  }, [companion, host, collapseNavigation]);
+    hostRef.current?.onRequestHostSidebarCollapse?.(true);
+    return () => hostRef.current?.onRequestHostSidebarCollapse?.(false);
+  }, [companion, collapseNavigation]);
   useEffect(() => {
     if (!companion || !fullscreen) return;
-    host?.onToggleFullscreen?.(true);
-    return () => host?.onToggleFullscreen?.(false);
-  }, [companion, host, fullscreen]);
+    hostRef.current?.onToggleFullscreen?.(true);
+    return () => hostRef.current?.onToggleFullscreen?.(false);
+  }, [companion, fullscreen]);
 
   return (
     <CloudStudio
       {...props}
+      onSourceChange={handleSourceChange}
       editorRef={editorRef}
       onFilesOpenChange={setFileDrawer}
       embedded={embedded}
@@ -674,12 +713,23 @@ export function CloudFileViewer(props: CloudEditorProps) {
               setFocusedCommentId(row.commentId);
               setSource(false);
               const meta = readCloudCommentAnchorMeta(row);
+              if (targetFilePath && meta.slideIndex !== undefined) {
+                const targetNotesKey = version
+                  ? `${projectId}:${targetFilePath}:hist:${version.version_id}`
+                  : `${projectId}:${targetFilePath}`;
+                setSpeakerNotesByKey(prev => {
+                  const cur = prev[targetNotesKey] ?? { slideIndex: 0, dirtyDrafts: {} as DirtySpeakerNotesMap };
+                  if (cur.slideIndex === meta.slideIndex) return prev;
+                  return { ...prev, [targetNotesKey]: { ...cur, slideIndex: meta.slideIndex! } };
+                });
+              }
               const drawing = meta.region || (meta.hasMarks && meta.position);
-              setLocateRequest(targetFilePath && (drawing || (meta.selector && meta.selector !== 'body')) ? {
+              setLocateRequest(targetFilePath && (drawing || meta.slideIndex !== undefined || (meta.selector && meta.selector !== 'body')) ? {
                 commentId: row.commentId,
                 filePath: targetFilePath,
                 selector: meta.selector ?? 'body',
                 elementId: meta.elementId,
+                slideIndex: meta.slideIndex,
                 seq: Date.now(),
               } : null);
             }}

@@ -6,6 +6,7 @@ import {
 } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
+import { recordOAuthTokenRevocation } from '../observability/metrics.ts';
 import { verifyPkceS256 } from './oidc.ts';
 import {
   intersectScopesWithRole,
@@ -676,7 +677,10 @@ async function revokeConnectionOnRefreshReuse(
   if (!prior?.revokedAt || prior.clientId !== clientId) return;
   if (!prior.refreshExpiresAt || prior.refreshExpiresAt.getTime() <= Date.now()) return;
   if (Date.now() - prior.revokedAt.getTime() < REFRESH_REUSE_GRACE_SEC * 1000) return;
-  await store.revokeOAuthClientForUser(prior.userId, prior.clientId);
+  const revokedCount = await store.revokeOAuthClientForUser(prior.userId, prior.clientId);
+  if (revokedCount > 0) {
+    recordOAuthTokenRevocation('refresh_reuse');
+  }
 }
 
 async function mintOAuthTokenPair(
@@ -718,7 +722,10 @@ async function mintOAuthTokenPair(
 
 export async function revokeOAuthToken(store: AuthStore, token: string): Promise<void> {
   if (!token) return;
-  await store.revokeOAuthTokenByHash(sha256Hex(token));
+  const revoked = await store.revokeOAuthTokenByHash(sha256Hex(token));
+  if (revoked) {
+    recordOAuthTokenRevocation('explicit_revoke');
+  }
 }
 
 /**

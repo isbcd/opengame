@@ -51,6 +51,7 @@ export function TvCanvasArtifactView({
     const params = new URLSearchParams(rawSearch);
     params.set('cloud', '1');
     params.set('embed', 'studio');
+    params.set('pane', '1');
     params.set('theme', readTvHostTheme());
     params.set('locale', toTvLocale(locale));
     if (effectiveWorkspaceId && !params.get('workspaceId')) {

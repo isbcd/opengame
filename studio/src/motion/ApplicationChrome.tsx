@@ -14,7 +14,8 @@ import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
 import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
-import { signOutHostedAccount, useAccountSummary } from './AccountSettings';
+import { signOutHostedAccount, syncHostedActiveWorkspace, useAccountSummary, type CloudWorkspaceSummary } from './AccountSettings';
+import { buildTeamConsoleUrl } from './teamInvite';
 import { startDirectAccountSignIn } from './directSignIn';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
@@ -31,7 +32,7 @@ import { useCloudWebMode } from './entitlementModalBus';
 import { isUltraPlanTier, normalizePlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
-import { canInviteWorkspaceMembers, openWorkspaceInvite } from './workspaceInvite';
+import { canInviteWorkspaceMembers } from './workspaceInvite';
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
@@ -122,7 +123,7 @@ export function ApplicationAccountMenu({
   const signedIn = account?.state === 'signed-in';
   const activeWorkspace = signedIn ? account?.activeWorkspace ?? null : null;
   const workspaces = signedIn ? (account?.workspaces ?? (activeWorkspace ? [activeWorkspace] : [])) : [];
-  const canInviteMembers = canInviteWorkspaceMembers(signedIn, activeWorkspace);
+  const canInviteMembers = Boolean(activeWorkspace) && canInviteWorkspaceMembers(signedIn, activeWorkspace);
   const switchWorkspace = async (workspaceId: string, externalWorkspaceId?: string | null) => {
     if (!workspaceId || workspaceId === activeWorkspace?.id) return;
     trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
@@ -134,6 +135,13 @@ export function ApplicationAccountMenu({
         body: JSON.stringify({ workspaceId }),
       });
       if (!res.ok) return;
+      const payload = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
+      const nextWorkspace = payload?.activeWorkspace?.id
+        ? payload.activeWorkspace
+        : workspaces.find(w => w.id === workspaceId) ?? null;
+      if (nextWorkspace) {
+        syncHostedActiveWorkspace(nextWorkspace);
+      }
       if (externalWorkspaceId) {
         await fetch('/api/design/workspaces/select', {
           method: 'POST',
@@ -148,9 +156,25 @@ export function ApplicationAccountMenu({
       // Keep menu resilient on transient network errors.
     }
   };
-  const openInviteMembers = () => {
-    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'open_external', nav_target: 'external' });
-    openWorkspaceInvite(account?.consoleUrl, activeWorkspace, () => openSettings('account'));
+  const openTeamConsole = (intent: 'members' | 'invite' | 'create') => {
+    trackV2ElementClicked({
+      ...v2RouteFields,
+      area: 'user_menu',
+      element: 'open_external',
+      nav_target: 'external',
+      option_value:
+        intent === 'create'
+          ? 'create_workspace'
+          : intent === 'members'
+            ? 'manage_members'
+            : 'invite_teammates',
+    });
+    const href = buildTeamConsoleUrl(account, intent);
+    if (href) {
+      window.open(href, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    openSettings('account');
   };
   const balance = signedIn && !account.billingUnavailable && account.balance != null ? account.balance : null;
   const quota = signedIn ? account.quota : undefined, share = quotaShare(quota);
@@ -215,15 +239,33 @@ export function ApplicationAccountMenu({
                   </MenuRadioItem>
                 ))}
               </MenuRadioGroup>
+              <MenuSeparator />
+              <MenuItem onClick={() => openTeamConsole('create')}>
+                <span className="om-menu-label">
+                  <RemixIcon name="add-line" size={16} />
+                  {t('Create workspace')}
+                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+                </span>
+              </MenuItem>
             </MenuSubmenu>
           )}
           {canInviteMembers && (
-            <MenuItem onClick={openInviteMembers}>
-              <span className="om-menu-label">
-                <RemixIcon name="user-add-line" size={16} />
-                {t('Invite members')}
-              </span>
-            </MenuItem>
+            <>
+              <MenuItem onClick={() => openTeamConsole('members')}>
+                <span className="om-menu-label">
+                  <RemixIcon name="group-line" size={16} />
+                  {t('Members')}
+                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+                </span>
+              </MenuItem>
+              <MenuItem onClick={() => openTeamConsole('invite')}>
+                <span className="om-menu-label">
+                  <RemixIcon name="user-add-line" size={16} />
+                  {t('Invite members')}
+                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+                </span>
+              </MenuItem>
+            </>
           )}
         </>
       )}

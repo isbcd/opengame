@@ -565,20 +565,21 @@ const SLIDE_REPORTER = `<script data-od-preview-slides>(function () {
     if (slides.length) break;
   }
   if (slides.length < 2) return;
-  let last = -1, pending = false;
+  let last = -1, pending = false, timer = 0;
   function report() {
     pending = false;
     let index = -1, best = 0;
     slides.forEach((el, i) => {
       if (el.hidden || el.getAttribute('aria-hidden') === 'true') return;
+      const css = getComputedStyle(el);
+      const opacity = Number(css.opacity);
+      if (css.display === 'none' || css.visibility === 'hidden' || (Number.isFinite(opacity) && opacity <= 0.01)) return;
       const rect = el.getBoundingClientRect();
       const width = Math.min(innerWidth, rect.right) - Math.max(0, rect.left);
       const height = Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top);
       if (width <= 0 || height <= 0) return;
-      const css = getComputedStyle(el);
-      if (css.visibility === 'hidden') return;
-      const active = el.matches('.active,.is-active,.current,[aria-current="true"],[data-active="true"]');
-      const score = width * height * Number(css.opacity) * (active ? 2 : 1);
+      const active = el.matches('.active,.is-active,.current,.visible,[aria-current="true"],[data-active="true"],[data-current="true"]');
+      const score = width * height * (Number.isFinite(opacity) ? opacity : 1) * (active ? 2 : 1);
       if (score > best) { best = score; index = i; }
     });
     if (index >= 0 && index !== last) {
@@ -589,12 +590,30 @@ const SLIDE_REPORTER = `<script data-od-preview-slides>(function () {
   function schedule() {
     if (!pending) { pending = true; requestAnimationFrame(report); }
   }
+  function scheduleInteraction() {
+    schedule();
+    clearTimeout(timer);
+    timer = setTimeout(schedule, 120);
+  }
   const changes = new MutationObserver(schedule);
   const visibility = new IntersectionObserver(schedule, {threshold:[0, .5, 1]});
   slides.forEach(el => {
-    changes.observe(el, {attributes:true, attributeFilter:['class','style','hidden','aria-hidden','aria-current','data-active']});
+    changes.observe(el, {attributes:true, attributeFilter:['class','style','hidden','aria-hidden','aria-current','data-active','data-current']});
     visibility.observe(el);
   });
+  const containers = new Set();
+  for (let node = slides[0].parentElement, depth = 0; node && depth < 3; node = node.parentElement, depth++) {
+    containers.add(node);
+  }
+  if (document.body) containers.add(document.body);
+  containers.forEach(node => {
+    changes.observe(node, {attributes:true, attributeFilter:['class','style','data-slide','data-index','data-active','data-current']});
+  });
+  addEventListener('scroll', schedule, true);
+  addEventListener('click', scheduleInteraction, true);
+  addEventListener('keydown', scheduleInteraction, true);
+  addEventListener('keyup', scheduleInteraction, true);
+  addEventListener('hashchange', scheduleInteraction);
   addEventListener('transitionend', schedule, true);
   addEventListener('animationend', schedule, true);
   addEventListener('resize', schedule);

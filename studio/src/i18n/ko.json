@@ -1826,5 +1826,11 @@
   "Zoom to selected clips": "선택한 클립 확대",
   "Zoom to selected clips ({value0})": "선택한 클립 확대({value0})",
   "Workspace": "워크스페이스",
-  "Invite members": "멤버 초대"
+  "Invite members": "멤버 초대",
+  "Create workspace": "워크스페이스 만들기",
+  "Members": "멤버",
+  "Need to edit together?": "팀원과 함께 편집할까요?",
+  "Invite teammates (publish popover)": "팀원 초대",
+  "Sharing with teammates? Invite them to collaborate": "팀원과 공유하나요? 초대해서 함께 편집하세요",
+  "Invite teammates to review": "팀원을 리뷰에 초대"
 }

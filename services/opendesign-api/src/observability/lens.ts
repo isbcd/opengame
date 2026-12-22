@@ -44,6 +44,7 @@ const STATIC_EXACT_ROUTES = new Set([
   '/api/health/ready',
   '/api/analytics/config',
   '/metrics',
+  '/mcp',
   '/api/design/templates',
   '/api/design/design-systems',
   '/api/design/trash',
@@ -360,6 +361,7 @@ export function createCloudObservability(
   }
 
   const app = firstNonEmpty(env.LENS_APP_NAME) ?? 'open-design-cloud-api';
+  const product = firstNonEmpty(env.APP_PRODUCT)?.toLowerCase() ?? 'opendesign';
   const environment = firstNonEmpty(env.LENS_ENVIRONMENT, env.NODE_ENV) ?? 'production';
   const release = firstNonEmpty(env.LENS_RELEASE, env.APP_VERSION) ?? pkg.version;
   const rawScopeId = firstNonEmpty(env.LENS_SCOPE_ID, env.TRACERT_SCOPE_ID);
@@ -548,6 +550,7 @@ export function createCloudObservability(
           if (accessLogs && !(HEALTH_SILENT_PATHS.has(route) && status < 400 && !aborted)) {
             const level = status >= 500 ? 'error' : (status >= 400 || aborted) ? 'warn' : 'info';
             lens.log(level, 'http_request', {
+              product,
               method,
               route,
               status,

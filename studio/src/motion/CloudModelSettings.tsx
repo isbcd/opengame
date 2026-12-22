@@ -13,10 +13,11 @@ import { ProviderAvatar, ModelAvatar, SettingsError, SettingsLoading } from './s
 import { modelKindLabel } from './ModelEditor';
 import { modelDisplayLabel, modelMediaCapabilities, shouldShowInlineModelId } from './modelMediaCapabilities';
 import { ModelCatalog } from './ModelCatalog';
+import { navigateToHostedLogin } from './accountLogin';
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
-import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
+import { isDesktopApp } from '../utils/platformHost';
 
 export function CloudModelSettings({
   onClose,
@@ -178,11 +179,7 @@ export function ModelSettingsSignInGuide({ openAccount }: { openAccount?: () => 
       return;
     }
     const loginUrl = buildLoginUrl(undefined, tracking.reportSignInClick('settings_signin', 'provider_list'));
-    if (isDesktopApp()) {
-      void startDesktopBrowserLogin({ loginUrl });
-      return;
-    }
-    window.location.assign(loginUrl);
+    void navigateToHostedLogin(loginUrl, { hookId: 'settings_signin' });
   };
   return (
     <div className="om-empty om-asset-empty" data-guest-auth-guide="true">

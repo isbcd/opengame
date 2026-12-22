@@ -1886,5 +1886,11 @@
   "Zoom to selected clips": "Приблизить выбранный клип",
   "Zoom to selected clips ({value0})": "Масштабирование выбранного клипа ({value0})",
   "Workspace": "Рабочее пространство",
-  "Invite members": "Пригласить участников"
+  "Invite members": "Пригласить участников",
+  "Create workspace": "Создать рабочее пространство",
+  "Members": "Участники",
+  "Need to edit together?": "Нужно редактировать вместе?",
+  "Invite teammates (publish popover)": "Пригласить коллег",
+  "Sharing with teammates? Invite them to collaborate": "Делитесь с коллегами? Пригласите их к совместной работе",
+  "Invite teammates to review": "Пригласить коллег на проверку"
 }

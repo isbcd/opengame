@@ -518,6 +518,8 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Rename asset',
   'Restore',
   'Select all',
+  'Invite',
+  'Invite teammates',
 ];
 
 /**
