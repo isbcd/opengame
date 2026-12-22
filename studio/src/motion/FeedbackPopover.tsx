@@ -18,11 +18,19 @@ export interface FeedbackPopoverProps {
   tooltipSide?: 'top' | 'bottom';
   /** Visual density: labeled pill for top bars, compact icon for tight sidebars. */
   triggerVariant?: 'pill' | 'icon';
+  /** Controlled open state when triggered from an external menu (e.g., floating help widget). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Hide the built-in trigger button when opened externally. */
+  hideTrigger?: boolean;
 }
 
 export function FeedbackPopover({
   tooltipSide = 'bottom',
   triggerVariant = 'pill',
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
 }: FeedbackPopoverProps) {
   const { locale } = useI18n();
   const copy = getFeedbackCopy(locale);
@@ -31,7 +39,13 @@ export function FeedbackPopover({
   const [verify, setVerify] = useState(false);
   useEffect(() => () => inFlight.current?.abort(), []);
 
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    if (!isControlled) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
   const [view, setView] = useState<'form' | 'submitted'>('form');
   const [message, setMessage] = useState('');
   const [source, setSource] = useState<FeedbackSourceId | null>(null);
@@ -291,33 +305,35 @@ export function FeedbackPopover({
 
   return (
     <>
-      <Tooltip label={copy.triggerLabel} side={tooltipSide}>
-        {triggerVariant === 'pill' ? (
-          <Button
-            variant="plain"
-            type="button"
-            className={styles.pillTrigger}
-            aria-label={copy.triggerLabel}
-            aria-haspopup="dialog"
-            aria-expanded={open}
-            onClick={openDialog}
-          >
-            <RemixIcon name="chat-1-line" size={14} />
-            <span className={styles.pillLabel}>{copy.pillLabel}</span>
-          </Button>
-        ) : (
-          <IconButton
-            variant="ghost"
-            type="button"
-            className={`motion-icon-button ${styles.trigger}`}
-            aria-label={copy.triggerLabel}
-            aria-haspopup="dialog"
-            aria-expanded={open}
-            onClick={openDialog}
-            icon={<RemixIcon name="chat-1-line" size={16} />}
-          />
-        )}
-      </Tooltip>
+      {!hideTrigger && (
+        <Tooltip label={copy.triggerLabel} side={tooltipSide}>
+          {triggerVariant === 'pill' ? (
+            <Button
+              variant="plain"
+              type="button"
+              className={styles.pillTrigger}
+              aria-label={copy.triggerLabel}
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              onClick={openDialog}
+            >
+              <RemixIcon name="chat-1-line" size={14} />
+              <span className={styles.pillLabel}>{copy.pillLabel}</span>
+            </Button>
+          ) : (
+            <IconButton
+              variant="ghost"
+              type="button"
+              className={`motion-icon-button ${styles.trigger}`}
+              aria-label={copy.triggerLabel}
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              onClick={openDialog}
+              icon={<RemixIcon name="chat-1-line" size={16} />}
+            />
+          )}
+        </Tooltip>
+      )}
       {modal}
       <StudioToastViewport {...toast} />
     </>

@@ -1,3 +1,5 @@
+import { studioRouterBasename } from '../utils/publicBase';
+import { mergedStudioPath } from '../../../shared/merged-studio-path';
 import { Navigate, useLocation } from 'react-router';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { gameBookmarkRedirect } from '../../../shared/spa-routes';
@@ -100,5 +102,7 @@ export function LegacyQueryRedirect() {
     capabilities,
   );
   if (!target) return null;
-  return <Navigate to={target} replace state={routerLocation.state} />;
+  const href = studioRouterBasename() ? mergedStudioPath(target) : target;
+  if (href === routerLocation.pathname + routerLocation.search + routerLocation.hash) return null;
+  return <Navigate to={href} replace state={routerLocation.state} />;
 }

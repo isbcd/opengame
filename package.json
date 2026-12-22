@@ -76,6 +76,7 @@
     "test:preview-collaboration": "node studio/tests/e2e/preview-receipt-ownership.mjs && node studio/tests/e2e/preview-peer-recovery.mjs && node studio/tests/e2e/ordered-canvas-drags.mjs --lose-first-response",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --experimental-strip-types src/db/migrate.ts",
+    "db:reconcile-library-quota": "node scripts/reconcile-library-quota.ts",
     "s3:init": "node --experimental-strip-types scripts/init-s3.ts",
     "library:migrate-to-shelf": "node --experimental-strip-types scripts/migrate-library-to-shelf.ts",
     "start:cloud": "node --experimental-strip-types src/entrypoints/api.ts",

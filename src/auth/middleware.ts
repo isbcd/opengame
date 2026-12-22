@@ -40,6 +40,7 @@ import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore } from 
 export type AuthEnv = {
   Variables: {
     auth: AuthContext;
+    previewStudioOrigin?: string;
     previewAssetBase?: string;
     csrfTokenHash?: string;
     sessionTokenHash?: string;
