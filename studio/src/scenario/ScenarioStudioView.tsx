@@ -10,6 +10,8 @@ import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { uploadLibraryAsset } from '../motion/assetClient';
+import { prepareReferenceImage, ReferenceImageError } from '../motion/compressReferenceImage';
+import { assetUploadMessage, recordAssetUploadFailure, type AssetUploadSummary } from '../i18n/assetUploadMessages';
 import type { PoolExportOptions } from './AssetPoolPanel';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { scenarioStudio, studioDeliverables } from './scenarioStudios';
@@ -1063,9 +1065,28 @@ export function ScenarioStudioView({
       await api.ensureRun();
       const uploadRoleTag = scenario.briefFields.some(field => field.id === 'personaName') ? 'persona' : 'product';
       const items: { ref: PoolRef; label: string; tags: string[]; stepId: null; source: 'upload' }[] = [];
+      const uploadSummary: AssetUploadSummary = { uploaded: 0, failed: 0, unknown: 0, reasons: new Set() };
+      const failedNames: string[] = [];
       for (const file of files) {
+        let ready = file;
+        if (file.type.startsWith('image/') || /\.(?:png|jpe?g|webp|gif|avif|heic|heif|bmp|tiff?)$/i.test(file.name)) {
+          try {
+            ({ file: ready } = await prepareReferenceImage(file));
+          } catch (error) {
+            uploadSummary.failed += 1;
+            if (error instanceof ReferenceImageError && error.code === 'too-large') {
+              uploadSummary.reasons.add('size');
+            } else {
+              uploadSummary.reasons.add('unsupported');
+              uploadSummary.imageFormatHelp = true;
+            }
+            failedNames.push(file.name);
+            continue;
+          }
+        }
         try {
-          const asset = await uploadLibraryAsset(file);
+          const asset = await uploadLibraryAsset(ready);
+          uploadSummary.uploaded += 1;
           items.push({
             ref: { type: 'asset', assetId: asset.id, versionId: asset.currentVersionId },
             label: asset.name || file.name,
@@ -1073,9 +1094,19 @@ export function ScenarioStudioView({
             stepId: null,
             source: 'upload',
           });
-        } catch {
-          toast.showToast(t('Could not upload {name}', { name: file.name }), 'error', 'feedback');
+        } catch (error) {
+          recordAssetUploadFailure(uploadSummary, ready, error);
+          failedNames.push(file.name);
         }
+      }
+      if (failedNames.length > 0) {
+        const detail = uploadSummary.reasons.size > 0 || uploadSummary.unknown > 0
+          ? assetUploadMessage(uploadSummary, t)
+          : '';
+        const headline = failedNames.length === 1
+          ? t('Could not upload {name}', { name: failedNames[0] })
+          : '';
+        toast.showToast([headline, detail].filter(Boolean).join(' '), 'error', 'feedback');
       }
       reportAdsReferenceUpload(files.length, items.length);
       if (items.length) await onAddPoolItems(items);

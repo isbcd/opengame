@@ -235,7 +235,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : undefined;
   const nb3SingleImage = (hostedGuest && nb3Hub) || (nb3FreeContext && nb3Provider?.plan === 'free');
   const {
-    currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
+    currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, openGrantTopUp, isLockedGrantParameter, showGrantWarning,
   } = useComposerGrant({
     grant, activeGrant, account, model: selected ?? preferred, available, locale, trackingPage, effectiveStudioId, onError,
   });
@@ -951,8 +951,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           setSyncing(true);
           void refreshAccount(true).then(() => notifyProvidersChanged()).finally(() => { if (mounted.current) setSyncing(false); });
         }}>{t(syncing ? 'Working…' : refreshGift ? 'Refresh account' : 'Sync models')}</Button>}
-        {(nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted' || giftDoesNotCoverLite)) &&
-          <Button variant="plain" className="om-nav-item" onClick={openSubscriptionSettings ?? openAccountSettings ?? openModelSettings}>{t('View plans')}</Button>}
+        {(nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted' || giftDoesNotCoverLite)) && <>
+          <Button variant="plain" className="om-nav-item" onClick={openSubscriptionSettings ?? openAccountSettings ?? openModelSettings}>{t('View plans')}</Button>
+          <Button variant="plain" className="om-nav-item" data-testid="grant-exhausted-topup" onClick={openGrantTopUp}>{t('Go to top up')}</Button>
+        </>}
       </div>}
     </div> : undefined;
   const requestedHubId = isModelHubId(draft.source?.hubId)
@@ -1054,9 +1056,15 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     {failed
       ? <Button variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>
       : !gateway ? <Skeleton className="om-asset-model-skeleton" />
-        : exhaustedGrant ? <p className="om-muted" role="status">
-          {imageGrantState === 'expired' ? t('Your signup gift has expired.') : t('No active signup gift remains.')}
-        </p>
+        : exhaustedGrant ? <div role="status">
+          <p className="om-muted">
+            {imageGrantState === 'expired' ? t('Your signup gift has expired.') : t('No active signup gift remains.')}
+          </p>
+          <div className="om-control-row">
+            <Button variant="plain" className="om-nav-item" onClick={() => openGrantPricing('quota_exhausted')}>{t('View plans')}</Button>
+            <Button variant="plain" className="om-nav-item" data-testid="grant-exhausted-topup" onClick={openGrantTopUp}>{t('Go to top up')}</Button>
+          </div>
+        </div>
         : nb3Notice ? null : cloudUpgradeNeeded ? subscriptionNotice
           : cloudFeatureUnavailable ? cloudFeatureNotice
             : openDesignMissing ? openDesignSetup
@@ -1641,8 +1649,20 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     {!scene && !cloudWeb && <div className="om-asset-chat-panel" hidden={mode !== 'agent'}><AssetConversation conversationId={taskIds.agent} onChanged={onChatChanged} onStarted={onChatStarted} onSending={setAgentSending} active={active && mode === 'agent'} references={agentReferences.map(r => r.reference)} referenceControls={referenceControls(agentReferences, setAgentReferences)} jobs={jobs} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} onError={onError} /></div>}{mode === 'direct' && <>
       {isVideoSidebar ? (
         <>
-          <div className="om-asset-direct-scroll">
+          <div ref={directScrollRef} className="om-asset-direct-scroll">
             {showCurrentJob && latest && <div className="om-asset-current-job"><ConcurrencyQueueUpgradeBar jobs={jobs} pageName={trackingPage} studioId={effectiveStudioId} /><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
+            {submitError && (
+              <div className="om-composer-submit-error" role="alert">
+                <div className="om-composer-submit-error-head">
+                  <RemixIcon name="error-warning-line" size={16} />
+                  <p>{submitError}</p>
+                </div>
+                <div className="om-composer-submit-error-actions">
+                  <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
+                  <Button variant="plain" className="om-nav-item" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
+                </div>
+              </div>
+            )}
             <div className="om-asset-direct om-video-sidebar-stack">
               <div className="om-creation-model">{modelPicker}</div>
               {renderReferenceSection()}

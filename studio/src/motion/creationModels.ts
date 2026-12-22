@@ -155,7 +155,15 @@ export function creationModels(
       ?? available.find(model => model.id === gateway?.status.routes[modality]) ?? available[0]
       ?? templateMatch(accountPreviews) ?? recommended(accountPreviews) ?? accountPreviews[0]
       ?? (scene ? templateMatch(compatible) ?? recommended(compatible) ?? compatible[0] : undefined);
-  const preferred = pinned ?? (modelId && !featureScene ? undefined : automatic);
+  const staleCloudPreviewPin = Boolean(
+    modelId
+    && !pinned
+    && usesLiveOpenDesignCatalog
+    && modelId.startsWith('opendesign:')
+    && !compatible.some(model => model.id === modelId)
+    && automatic,
+  );
+  const preferred = pinned ?? (modelId && !featureScene && !staleCloudPreviewPin ? undefined : automatic);
   const selected = available.find(model => model.id === preferred?.id);
   const choices = scene ? compatible : available;
   return { available, selected, choices, compatible, preferred, automatic, accountPrompt };

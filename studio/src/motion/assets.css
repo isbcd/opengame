@@ -3610,14 +3610,14 @@ video.om-step-output-art {
   font-size: var(--motion-text-xs);
   color: var(--motion-muted);
 }
-[data-motion-studio] .om-image-setting button[aria-pressed]:hover:enabled {
-  background: var(--motion-hover);
+[data-motion-studio] .om-image-setting button[aria-pressed]:not([aria-pressed="true"]):is(:hover:enabled, :focus-visible:enabled) {
+  background: light-dark(var(--motion-chrome-active), var(--motion-raised));
   color: var(--motion-strong);
 }
 [data-motion-studio] .om-image-setting button[aria-pressed="true"] {
-  background: light-dark(var(--motion-raised), var(--motion-chrome-active));
-  border-color: var(--motion-border);
-  color: var(--motion-strong);
+  background: var(--motion-accent-soft);
+  border-color: color-mix(in srgb, var(--motion-accent) 42%, transparent);
+  color: var(--motion-accent);
   font-weight: var(--motion-weight-semibold);
 }
 .om-image-settings-more {

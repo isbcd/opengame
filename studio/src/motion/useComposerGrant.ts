@@ -4,6 +4,7 @@ import type { useCreationModels } from './useCreationModels';
 import type { useAccountSummary } from './AccountSettings';
 import type { useI18n } from '../i18n/I18n';
 import { markExternalCheckoutPending } from './entitlementModalBus';
+import { buildCloudSubscriptionUrl } from './accountOffer';
 import { campaignPricingUrl, studioFreeGateSource } from './campaignAttribution';
 import { openExternalUrl } from '../utils/platformHost';
 import * as tracking from './pageTracking';
@@ -51,6 +52,21 @@ export function useComposerGrant({
     });
     void openExternalUrl(url).catch(error => onError((error as Error).message));
   };
+  const openGrantTopUp = () => {
+    const entryId = grantExhaustedEntryId;
+    send('ui_click', {
+      page_name: trackingPage, area: 'entitlement_gate', element: 'open_pricing',
+      hook_id: 'balance_gate_topup', entry_id: entryId, studio_id: effectiveStudioId,
+      modality: 'image', destination: 'amr_plans', gate_reason: 'quota_exhausted',
+    });
+    const url = buildCloudSubscriptionUrl({ hookId: 'balance_gate_topup', entryId }, account, {
+      requireAuth: true, billing: 'recharge',
+    });
+    markExternalCheckoutPending('signup_grant_exhausted', entryId, {
+      studioId: effectiveStudioId, modality: 'image', userPlan: account?.plan, gateReason: 'quota_exhausted',
+    });
+    void openExternalUrl(url).catch(error => onError((error as Error).message));
+  };
   const isLockedGrantParameter = (field: string, value: string) => Boolean(
     currentGrantModel && !signupImageParameters(currentGrantModel, { [field]: value }, false),
   );
@@ -67,6 +83,6 @@ export function useComposerGrant({
   }, [showGrantWarning, exhaustedGrant, trackingPage, grantWarningEntryId, grantExhaustedEntryId, effectiveStudioId]);
 
   return {
-    currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
+    currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, openGrantTopUp, isLockedGrantParameter, showGrantWarning,
   };
 }

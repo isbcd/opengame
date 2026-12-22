@@ -11,7 +11,7 @@ import { HAPPYWAN_TEMPLATE_ENTRIES } from '../motion/model-hubs/happywanCases';
 import nanoCatalog from '../motion/model-hubs/nano-banana-3/catalog.json';
 import { mediaEditorDestination } from '../motion/studioDestinations';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
-import { HomeTemplateGallery } from './HomeTemplateGallery';
+import { HomeTemplateGallery, selectRecommendedGames } from './HomeTemplateGallery';
 
 const catalog = Array.from({ length: 12 }, (_, i) => ({
   id: 'motion-' + i, title: 'Film ' + i, tags: [], description: '', previewUrl: '/film-' + i + '.mp4',
@@ -414,4 +414,46 @@ test('PromptCard stops playing when a focused video card leaves the message scro
   expect(card.querySelector('video')).not.toBeNull();
   await act(async () => visibility(false));
   expect(card.querySelector('video')).toBeNull();
+});
+
+test('selectRecommendedGames backfills 8 cloud games when bundled templates are stripped in Docker builds (OPEND-8529)', () => {
+  const makeGame = (id: string) => ({
+    id,
+    title: id,
+    description: '',
+    genre: 'casual' as const,
+    orientation: 'landscape' as const,
+    multiplayer: false,
+    maxPlayers: 1,
+    status: 'published' as const,
+    source: 'template' as const,
+    playUrl: `/motion-api/games/${id}/play/index.html`,
+    cover: `/motion-api/games/${id}/play/cover.webp`,
+    plays: 0,
+    likes: 0,
+    dislikes: 0,
+    reaction: 0,
+    favorite: false,
+    remixOf: null,
+    createdAt: '',
+    updatedAt: '',
+  });
+  const liveGames = [
+    makeGame('live-1'),
+    makeGame('gold-miner'),
+    makeGame('live-2'),
+    makeGame('plants-vs-zombies'),
+    makeGame('live-3'),
+    makeGame('live-4'),
+    makeGame('live-5'),
+    makeGame('live-6'),
+    makeGame('live-7'),
+  ];
+  const picks = selectRecommendedGames([], liveGames, true, 8);
+  expect(picks).toHaveLength(8);
+  expect(picks.slice(0, 2).map(g => g.id)).toEqual(['plants-vs-zombies', 'gold-miner']);
+  // Even when only 1 bundled game survives, cloud mode still fills all 8 slots without duplicates.
+  const partialPicks = selectRecommendedGames([makeGame('gold-miner')], liveGames, true, 8);
+  expect(partialPicks).toHaveLength(8);
+  expect(new Set(partialPicks.map(g => g.id)).size).toBe(8);
 });

@@ -292,6 +292,19 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (!loadedCatalog) return;
     const matchedModelId = matchHubModelId(pendingHub);
     if (!matchedModelId) return;
+    const matchedModel = loadedCatalog.models.find(item => item.id === matchedModelId);
+    // Never pin a guest/preview/builtin hub model ID (such as opendesign:wan-2.7) into the URL or
+    // persisted draft on cloud web: after sign-in the live workspace catalog may expose a different
+    // model ID (e.g. opendesign:happywan), which would strand the composer with no runnable model (OPEND-8523).
+    if (cloudWeb && (studio.guestPreview || matchedModel?.source !== 'live')) {
+      pendingBannerHubRef.current = null;
+      const hubPreferred = `hub:${pendingHub}`;
+      if (studio.destination.model || draft.model || draft.preferredModel !== hubPreferred) {
+        setDraft(current => ({ ...current, preferredModel: hubPreferred, model: undefined, parameters: undefined }));
+        if (studio.destination.model) studio.chooseModel(null, true);
+      }
+      return;
+    }
     pendingBannerHubRef.current = null;
     const currentModelId = studio.destination.model ?? draft.model;
     if (currentModelId !== matchedModelId) {

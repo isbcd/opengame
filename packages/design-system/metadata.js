@@ -23,7 +23,7 @@ export const socialImage = Object.freeze({
   alt: 'OpenMotion video recreation: a reference beside its remake, with the editable Studio timeline below.',
 });
 
-export function pageMetadata(locale = 'zh-CN', cloudDiskless = false) {
+export function pageMetadata(locale = 'en', cloudDiskless = false) {
   const [ossIntro, cloudIntro, details, ogLocale] = copy[locale] ?? copy.en;
   const description = (cloudDiskless ? cloudIntro : ossIntro) + details;
   const tagline = cloudDiskless ? copy.en[1] : brand.website.tagline;
@@ -43,15 +43,20 @@ export function pageMetadata(locale = 'zh-CN', cloudDiskless = false) {
 }
 
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-/** Replace the product copy in the built Studio head before it is served by Cloud. */
-export function injectCloudPageMetadata(html, locale = 'zh-CN') {
-  const meta = pageMetadata(locale, true);
-  return html.replace(
-    /<title>[^<]*<\/title>|(<meta (?:name|property)="(?:description|og:description|twitter:description)" content=")[^"]*(")/g,
-    (_match, prefix, suffix) => prefix
-      ? `${prefix}${escape(meta.name.description)}${suffix}`
-      : `<title>${escape(meta.title)}</title>`,
-  );
+/** Replace the product copy and document locale in the built Studio head before it is served by Cloud. */
+export function injectCloudPageMetadata(html, locale = 'en') {
+  const resolvedLocale = Object.hasOwn(copy, locale) ? locale : 'en';
+  const meta = pageMetadata(resolvedLocale, true);
+  return html
+    .replace(/(<html\b[^>]*\blang=")[^"]*"/, `$1${escape(resolvedLocale)}"`)
+    .replace(
+      /<title>[^<]*<\/title>|(<meta (?:name|property)="(?:description|og:description|twitter:description)" content=")[^"]*(")|(<meta property="og:locale" content=")[^"]*(")/g,
+      (_match, descPrefix, descSuffix, localePrefix, localeSuffix) => {
+        if (descPrefix) return `${descPrefix}${escape(meta.name.description)}${descSuffix}`;
+        if (localePrefix) return `${localePrefix}${escape(meta.property['og:locale'])}${localeSuffix}`;
+        return `<title>${escape(meta.title)}</title>`;
+      },
+    );
 }
 
 export const faviconLinks = () => [
@@ -61,7 +66,7 @@ export const faviconLinks = () => [
 ].join('\n');
 
 /** Static HTML and the hydrated UI use the same copy, including no-JS startup/errors. */
-export function renderPageMetadata(locale = 'zh-CN', surface = 'studio') {
+export function renderPageMetadata(locale = 'en', surface = 'studio') {
   const meta = pageMetadata(locale);
   if (surface === 'design-system') {
     meta.title = `${brand.website.name} · Design System`;

@@ -13,7 +13,7 @@ import { TRAILER_ENDPOINT } from '../contracts/trailer-recording.ts';
 import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
-import { renderRoutePreloadHints, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
+import { renderRoutePreloadHints, resolvePreloadLocale, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
 import { mountOpentvStaticApp } from '../opentv/static-app.ts';
 import { injectCloudPageMetadata } from '../../packages/design-system/metadata.js';
 import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type PublishApprovalStore } from '../../shared/publish-approval.ts';
@@ -3208,6 +3208,9 @@ export function createMcpDomainPorts(deps: {
       async importFromPublicUrl(auth, input) {
         const res = await deps.assets.importFromPublicUrl(auth, input);
         return res as unknown as Record<string, unknown>;
+      },
+      async readAssetBytes(auth, input) {
+        return deps.assets.readAssetVersionBytes(auth, input, { maxBytes: input.maxBytes });
       },
     },
 
@@ -6748,9 +6751,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
     try {
       const rawHtml = await readFile(path.join(studioBuildDir, 'index.html'), 'utf8');
       const modelHubLocale = parseLocalizedModelHubPath(pathname)?.locale;
+      const pageLocale = modelHubLocale ?? resolvePreloadLocale(c.req.header('accept-language')) ?? 'en';
       const localizedHtml = injectLocalizedModelHubSeo(rawHtml, pathname, config.APP_PUBLIC_ORIGIN);
       const renderedHtml = injectTrackingRuntimeConfigIntoHtml(
-        injectRuntimeConfigIntoHtml(injectCloudPageMetadata(localizedHtml, modelHubLocale), browserObservabilityConfig),
+        injectRuntimeConfigIntoHtml(injectCloudPageMetadata(localizedHtml, pageLocale), browserObservabilityConfig),
         cloudTracking.browserConfig(),
       );
       const preconnectHints = [
