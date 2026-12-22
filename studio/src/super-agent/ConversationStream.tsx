@@ -173,7 +173,7 @@ import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
-import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
+import { hasUntouchedExample, planExample, type ComposerExample } from './composerExample';
 
 // A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
 const GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
@@ -1044,32 +1044,16 @@ export function ConversationStream({
     const editor = composerRef.current;
     if (!editor) return '';
     const draft = editor.getSnapshot();
-    if (action === 'template') {
-      const example = exampleDraftRef.current;
-      if (draft.mentions.length || (draft.text.trim() && !(example?.source === 'template' && hasUntouchedExample(draft, example)))) {
-        return draft.text;
-      }
-      fillExampleDraft(next, 'template');
+    const plan = planExample(draft, exampleDraftRef.current, next, action);
+    if (!plan) return draft.text;
+    if (plan.source !== 'structured') {
+      fillExampleDraft(next, plan.source);
       return next;
     }
-    const manual = manualDraft(draft, exampleDraftRef.current);
-    if (!manual.text.trim() && !manual.mentions.length) {
-      fillExampleDraft(next, action === 'remix' ? 'game' : 'suggestion');
-      return next;
-    }
-    // A normal game remix keeps the user's draft as-is. Home and studio examples add a line.
-    const append = action === 'append';
-    if (!append && manual === draft) return draft.text;
-    const addedBreak = !manual.text.endsWith('\n');
-    const suffix = append ? (addedBreak ? '\n' : '') + next : '';
-    const combined = manual.text + suffix;
-    exampleDraftRef.current = append ? { source: 'appended', text: next, addedBreak } : null;
-    setText(combined);
-    editor.setStructuredContent(combined, [
-      ...manual.segments,
-      ...(suffix ? [{ type: 'text' as const, text: suffix }] : []),
-    ], manual.mentions);
-    return combined;
+    exampleDraftRef.current = plan.example;
+    setText(plan.text);
+    editor.setStructuredContent(plan.text, [...plan.segments], plan.mentions);
+    return plan.text;
   }, [fillExampleDraft]);
 
   const clearExampleContext = useCallback(() => {
