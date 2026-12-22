@@ -35,6 +35,29 @@ async function mount(wait: () => Promise<void>, projectId?: string, sessionId?: 
 }
 const writes = () => fetcher.mock.calls.filter(call => call[1]?.method === 'POST');
 
+it.each(['cloud', 'local'])('shows trashed projects and refreshes after restore in the %s catalog', async mode => {
+  const live = { id: first, title: 'Live' };
+  const restored = { id: second, title: 'Renamed' };
+  const removed = { ...restored, trashedAt: 10 };
+  let trashed = true;
+  fetcher.mockImplementation(async (url: string) => {
+    if (!url.endsWith('/projects')) return Response.json(status);
+    const projects = trashed ? [live] : [live, restored];
+    const trash = trashed ? [removed] : [];
+    return Response.json(mode === 'cloud'
+      ? { projects, trashedProjects: trash }
+      : { projects: [...projects, ...trash] });
+  });
+  await mount(async () => {});
+  expect(workspace.projects).toEqual([live]);
+  expect(workspace.trashedProjects).toEqual([removed]);
+
+  trashed = false;
+  await act(async () => workspace.retryConnection());
+  expect(workspace.projects).toEqual([live, restored]);
+  expect(workspace.trashedProjects).toEqual([]);
+});
+
 it('keeps drafts and mixed sessions in recent conversations but hides sessions with only trashed projects', async () => {
   const live = { id: first, title: 'Live' }, removed = { id: second, title: 'Removed', trashedAt: 10 };
   const other = { id: 'third', title: 'Also removed', trashedAt: 20 };
