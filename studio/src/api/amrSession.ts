@@ -30,10 +30,10 @@ function parseAmrSession(raw: unknown): AmrSessionTarget | null {
     : null;
 }
 
-export async function resolveAmrSession(fetcher: typeof fetch, origin: string): Promise<{ target: AmrSessionTarget | null; failed: boolean }> {
+export async function resolveAmrSession(fetcher: typeof fetch, origin: string, redirect?: RequestRedirect): Promise<{ target: AmrSessionTarget | null; failed: boolean }> {
   try {
     const response = await fetchWithTimeout(fetcher, `${origin}/api/auth/account/resolve`, {
-      method: 'GET', credentials: 'include', cache: 'no-store', redirect: 'error', headers: { Accept: 'application/json' },
+      method: 'GET', credentials: 'include', cache: 'no-store', ...(redirect && { redirect }), headers: { Accept: 'application/json' },
     }, AMR_RESOLVE_TIMEOUT_MS);
     if (response.status === 401 || response.status === 404) return { target: null, failed: false };
     if (!response.ok) throw new Error(`AMR account resolve failed (${response.status})`);
@@ -70,4 +70,18 @@ export async function postMergedStudioLogout(fetcher: typeof fetch, url: string,
   } catch {
     console.warn('[auth] Studio logout unavailable');
   }
+}
+
+export async function postStudioLogout(fetcher: typeof fetch, owner: StudioSignoutOwner | null, requireConfirmation: boolean, signal?: AbortSignal) {
+  const headers = owner ? { 'x-expected-app-user-id': encodeURIComponent(owner.appUserId) } : undefined;
+  const response = await fetcher('/auth/logout', {
+    method: 'POST', credentials: 'same-origin', ...(headers && { headers }), ...(signal && { signal }),
+  });
+  if (owner && response.status === 409) return 'conflict';
+  if (!response.ok) throw new Error('Could not sign out');
+  if (requireConfirmation) {
+    const result = await response.json().catch(cause => { throw new Error('Could not sign out', { cause }); });
+    if (result?.ok !== true) throw new Error('Could not sign out');
+  }
+  return 'confirmed';
 }

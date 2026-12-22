@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetPublicBaseCache } from '../../../shared/public-base';
+import { safeLocalStorage } from '../utils/safeStorage';
 import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { getHostedAccountState, resetAccountSummaryCacheForTest, signOutHostedAccount, syncHostedAccountAfterSignIn } from './AccountSettings';
 import { OD_AUTH_SESSION_CHANNEL_NAME, OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest, studioSignoutOwner } from './odSessionChannel';
@@ -27,7 +28,7 @@ async function signIn(appUserId = owner.appUserId) {
 function expectRetained() {
   expect(posts()).toEqual([]);
   expect(getHostedAccountState()).toBe('signed-in');
-  expect(localStorage.getItem('ogsd.logoutPending.v1')).toBeNull();
+  expect(safeLocalStorage()?.getItem('ogsd.logoutPending.v1')).toBeNull();
   expect(replace).not.toHaveBeenCalled();
   expect(sent).not.toHaveBeenCalled();
 }
@@ -63,7 +64,7 @@ afterEach(() => {
   resetOdSessionChannelForTest();
   document.head.querySelector('meta[name="od-public-base"]')?.remove();
   resetPublicBaseCache();
-  localStorage.clear();
+  safeLocalStorage()?.clear();
   channels.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -203,4 +204,37 @@ it('keeps a later same-account session when the original request finishes after 
   await logout;
   expect(posts().map(([url]) => url)).toEqual(['/auth/logout']);
   expect(sent).toHaveBeenCalledExactlyOnceWith('changed');
+});
+
+it('prepares the next click when the automatic retry fails during this click', async () => {
+  const retry = Promise.withResolvers<Response>();
+  fetcher.mockResolvedValueOnce(new Response(null, { status: 503 })).mockReturnValueOnce(retry.promise);
+  await signIn();
+  await flush();
+  const logout = signOutHostedAccount();
+  retry.resolve(new Response(null, { status: 503 }));
+  await expect(logout).rejects.toThrow('Could not sign out');
+  await flush();
+  expectRetained();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect((await signOutHostedAccount()).state).toBe('signed-out');
+  expect(posts()).toHaveLength(2);
+});
+
+it('bounds the local request too and ignores a late response', async () => {
+  const lookup = Promise.withResolvers<Response>();
+  const local = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(lookup.promise).mockReturnValueOnce(local.promise);
+  await signIn();
+  const logout = signOutHostedAccount().then(() => 'done', () => 'failed');
+  await vi.advanceTimersByTimeAsync(1000);
+  lookup.resolve(resolve());
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(posts()[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(await logout).toBe('failed');
+  local.resolve(Response.json({ ok: true }));
+  await flush();
+  expect(posts()).toHaveLength(1);
+  expect(sent).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
 });

@@ -11,7 +11,7 @@ import {
   resolvePendingCloudDisklessMode, setCloudAuthHint, useCloudDisklessMode, useIsKnownCloudGuest,
 } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
+import { finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
 import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
@@ -19,7 +19,8 @@ import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
-import { AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS, mergedSignoutEnabled, pendingStudioSignoutOwner, announceOdSessionChange, bindStudioSignoutOwner, studioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
+import { requestStudioLogout } from './hostedSignout';
+import { mergedSignoutEnabled, announceOdSessionChange, bindStudioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -613,32 +614,13 @@ subscribeRemoteAccountChange(change => {
 
 export async function signOutHostedAccount(options?: { skipProviderRefresh?: boolean; account?: CloudAccountSummary | null }): Promise<CloudAccountSummary> {
   const account = options?.account ?? hostedAccountSummary;
-  let owner = studioSignoutOwner(account?.appUserId);
-  let deadline: number | undefined;
-  // Preserve the existing guarded conflict path for an already switched Studio account.
-  const switched = hostedAccountSummary?.appUserId && hostedAccountSummary.appUserId !== account?.appUserId;
-  if (!switched && !owner?.sessionId && mergedSignoutEnabled()) {
-    if (!owner?.appUserId) throw new Error('Could not sign out');
-    deadline = Date.now() + AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS;
-    const change = hostedAccountChange;
-    owner = await pendingStudioSignoutOwner(owner.appUserId);
-    if (!owner || change !== hostedAccountChange || Date.now() >= deadline) throw new Error('Could not sign out');
-  }
-  const remaining = () => deadline === undefined ? undefined : Math.max(0, deadline - Date.now());
-  const signal = deadline === undefined ? undefined : AbortSignal.timeout(remaining()!);
-  const pending = beginLaneLogout(account?.userId);
-  const headers = owner ? { 'x-expected-app-user-id': encodeURIComponent(owner.appUserId) } : undefined;
-  const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', ...(headers && { headers }), ...(signal && { signal }) });
-  if (owner && response.status === 409) {
+  const change = hostedAccountChange;
+  const { owner, pending, outcome, remaining } = await requestStudioLogout(account, hostedAccountSummary?.appUserId, () => change === hostedAccountChange);
+  if (outcome === 'conflict') {
     finishLaneLogout(pending);
     rereadHostedAccount();
     dispatchPrivateAccountChanged(false, true);
     return readHostedAccountSummary(false, true);
-  }
-  if (!response.ok) throw new Error('Could not sign out');
-  if (pending) {
-    const result = await response.json().catch(cause => { throw new Error('Could not sign out', { cause }); });
-    if (result?.ok !== true) throw new Error('Could not sign out');
   }
   const notice = await deferLogoutNavigation(async () => {
     finishLaneLogout(pending);
@@ -974,11 +956,11 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
     if (!cardAttribution) trackAction(name === 'login' ? 'sign_in' : name === 'logout' ? 'sign_out' : 'cancel_sign_in', true, attribution, false, options?.v2Area);
     setBusy(true);
     try {
-      if (name === 'logout' && await resolvePendingCloudDisklessMode()) {
+      if (name === 'logout' && (mergedSignoutEnabled() || await resolvePendingCloudDisklessMode())) {
         try {
           await signOutHostedAccount({ skipProviderRefresh: inGenerator, account: state.account });
         } catch {
-          showToast(t('Could not sign out'), 'error');
+          showToast(mergedSignoutEnabled() ? t('Sign-out failed. Please try again.') : t('Could not sign out'), 'error');
         }
         return;
       }
@@ -1068,7 +1050,7 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
     {authUrl && <><p className="om-muted">{t('Or copy this link to open it in another browser:')}</p><pre className="om-code-block" data-account-auth-url>{authUrl}</pre></>}
     {account.error && <p className="om-muted" role="alert">{t(account.error)}</p>}
     {command && <pre className="om-code-block">{command}</pre>}</div>
-    <div className="om-settings-actions">{signedIn ? <Button variant="ghost" className="om-button h-auto" onClick={() => void action('logout')} disabled={busy}>{t('Sign out')}</Button> : pending ? <>{browserLink}{copyAuthLinkButton}<Button variant="ghost" className="om-button h-auto" disabled={busy || syncing} onClick={() => void action('cancel')}>{t('Cancel')}</Button></> : expired ? <>{signIn}<Button variant="ghost" className="om-button h-auto" onClick={() => void action('logout')} disabled={busy}>{t('Sign out')}</Button></> : <>{signIn}{command && <Button variant="ghost" className="om-button h-auto" onClick={() => void copyCommand()}>{t('Copy command')}</Button>}{failure === 'credentials_rejected' && <a className="om-button" href={`${GITHUB_REPOSITORY}/issues/new/choose`} target="_blank" rel="noreferrer">{t('Report an issue')}<RemixIcon name="external-link-line" size={15} /></a>}</>}</div>
+    <div className="om-settings-actions">{signedIn ? <Button variant="ghost" className="om-button h-auto" onClick={() => void action('logout')} disabled={busy}>{busy && mergedSignoutEnabled() ? t('Signing out…') : t('Sign out')}</Button> : pending ? <>{browserLink}{copyAuthLinkButton}<Button variant="ghost" className="om-button h-auto" disabled={busy || syncing} onClick={() => void action('cancel')}>{t('Cancel')}</Button></> : expired ? <>{signIn}<Button variant="ghost" className="om-button h-auto" onClick={() => void action('logout')} disabled={busy}>{busy && mergedSignoutEnabled() ? t('Signing out…') : t('Sign out')}</Button></> : <>{signIn}{command && <Button variant="ghost" className="om-button h-auto" onClick={() => void copyCommand()}>{t('Copy command')}</Button>}{failure === 'credentials_rejected' && <a className="om-button" href={`${GITHUB_REPOSITORY}/issues/new/choose`} target="_blank" rel="noreferrer">{t('Report an issue')}<RemixIcon name="external-link-line" size={15} /></a>}</>}</div>
   </section>;
 }
 

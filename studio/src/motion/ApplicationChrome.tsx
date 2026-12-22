@@ -21,7 +21,10 @@ import { send } from './reporting';
 import { repositorySupportLinks } from './githubRepository';
 import { openDesignLocalizedUrl, siteOrigin } from './navigationUrls';
 import type { SettingsSection } from './workspacePageRouting';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useToast } from '../hooks/useToast';
+import { StudioToastViewport } from '../components/StudioToastViewport';
+import { mergedSignoutEnabled } from './odSessionChannel';
 import { StartEntry } from './StartEntry';
 import { AccountAvatar, BalanceMenuItem, YearEndAccountMenuItem, planLabel, quotaShare } from './BalanceEntry';
 import balanceStyles from './BalanceEntry.module.css';
@@ -110,11 +113,19 @@ export function ApplicationAccountMenu({
   }, [showAccountBilling, accountState, refresh]);
   const userName = account?.user?.name?.trim() || account?.user?.email?.trim() || t('Account');
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
+  const merged = mergedSignoutEnabled();
+  const [signingOut, setSigningOut] = useState(false);
+  const toast = useToast();
   async function signOut() {
+    if (signingOut) return;
+    if (merged) setSigningOut(true);
     try {
       await signOutHostedAccount({ account });
     } catch {
-      openSettings('account');
+      if (merged) toast.showToast(t('Sign-out failed. Please try again.'), 'error');
+      else openSettings('account');
+    } finally {
+      if (merged) setSigningOut(false);
     }
   }
 
@@ -206,7 +217,9 @@ export function ApplicationAccountMenu({
       {account?.authMode === 'oidc' && signedIn && (
         <>
           <MenuSeparator />
-          <MenuItem onClick={() => void signOut()}><span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{t('Sign out')}</span></MenuItem>
+          <MenuItem closeOnClick={!merged} disabled={signingOut} aria-busy={signingOut} onClick={() => void signOut()}>
+            <span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{signingOut ? t('Signing out…') : t('Sign out')}</span>
+          </MenuItem>
         </>
       )}
     </>
@@ -255,7 +268,8 @@ export function ApplicationAccountMenu({
       );
     }
 
-    return (
+    return (<>
+      <StudioToastViewport {...toast} />
       <Menu
         modal={false}
         side="top"
@@ -285,7 +299,7 @@ export function ApplicationAccountMenu({
       >
         {menuBody}
       </Menu>
-    );
+    </>);
   }
 
   // Not signed in: the avatar becomes the sign-in call to action. While the account loads the avatar stays, so it never flashes.
@@ -293,7 +307,10 @@ export function ApplicationAccountMenu({
   const headerTooltip = signedIn && share !== null
     ? `${t('Plan quota')} · ${t('Remaining')} ${Math.round(share * 100)}%`
     : t('Account menu');
-  return <Menu tooltip={headerTooltip} modal={false} side="bottom" align="end" aria-label={t('Account menu')} className="om-account-menu om-selection-panel om-menu-panel" trigger={<Button variant="plain" type="button" className="om-nav-item om-account-trigger" aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined} aria-label={t('Account menu')} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')}><span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>{avatarGlyph}</span></Button>}>
+  return <>
+    <StudioToastViewport {...toast} />
+    <Menu tooltip={headerTooltip} modal={false} side="bottom" align="end" aria-label={t('Account menu')} className="om-account-menu om-selection-panel om-menu-panel" trigger={<Button variant="plain" type="button" className="om-nav-item om-account-trigger" aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined} aria-label={t('Account menu')} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')}><span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>{avatarGlyph}</span></Button>}>
       {menuBody}
-    </Menu>;
+    </Menu>
+  </>;
 }

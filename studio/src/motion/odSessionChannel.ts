@@ -192,6 +192,7 @@ interface SignoutBinding {
   sessionId?: string;
   pending?: Promise<AmrSessionTarget | null>;
   cancel?: () => void;
+  requested?: boolean;
 }
 let binding: SignoutBinding | null = null;
 
@@ -200,6 +201,7 @@ export function mergedSignoutEnabled(): boolean {
 }
 
 function startBinding(entry: SignoutBinding, origin: string, fetcher: typeof fetch, retry: boolean): void {
+  entry.requested = false;
   let timer: ReturnType<typeof setTimeout>;
   const interrupted = new Promise<null | { target: null }>(resolve => {
     entry.cancel = () => resolve(null);
@@ -207,7 +209,7 @@ function startBinding(entry: SignoutBinding, origin: string, fetcher: typeof fet
     timer = setTimeout(() => resolve({ target: null }), AMR_RESOLVE_TIMEOUT_MS);
   });
   const unsubscribe = subscribeMergedSessionChanges(() => entry.cancel?.());
-  entry.pending = Promise.race([resolveAmrSession(fetcher, origin), interrupted]).then(result => {
+  entry.pending = Promise.race([resolveAmrSession(fetcher, origin, readPublicBase() ? 'error' : undefined), interrupted]).then(result => {
     clearTimeout(timer);
     unsubscribe();
     if (binding !== entry) return null;
@@ -219,7 +221,7 @@ function startBinding(entry: SignoutBinding, origin: string, fetcher: typeof fet
     }
     // A retry owns a separate promise. A click waiting on this one cannot
     // follow it into a login that happened after the click.
-    if (retry && result && !result.target) startBinding(entry, origin, fetcher, false);
+    if ((retry || entry.requested) && result && !result.target) startBinding(entry, origin, fetcher, false);
     return null;
   });
 }
@@ -237,14 +239,18 @@ export function bindStudioSignoutOwner(appUserId: string | null | undefined, fet
 /** Snapshot Studio's verified owner before local logout clears the account store. */
 export function studioSignoutOwner(appUserId?: string | null): StudioSignoutOwner | null {
   if (!appUserId) return null;
-  const sessionId = binding?.appUserId === appUserId && binding.sessionId;
+  const sessionId = binding?.appUserId === appUserId ? binding.sessionId : undefined;
   return sessionId ? { appUserId, sessionId } : { appUserId };
 }
 
 /** Only the request already running at click time may authorize this logout. */
 export function pendingStudioSignoutOwner(appUserId: string): Promise<AmrSessionTarget | null> {
   const entry = binding;
-  if (entry?.appUserId === appUserId && entry.pending) return entry.pending;
+  if (entry?.appUserId === appUserId && entry.pending) {
+    // If this attempt fails, prepare one fresh binding for the next click.
+    entry.requested = true;
+    return entry.pending;
+  }
   const config = readAmrSignoutConfig();
   if (config && (!entry || entry.appUserId === appUserId && !entry.sessionId)) {
     binding = { appUserId };
