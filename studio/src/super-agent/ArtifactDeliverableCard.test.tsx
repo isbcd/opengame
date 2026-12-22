@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { I18nProvider } from '../i18n/I18n';
+import { designClient } from '../design/designClient';
 import { persistGameCopy, resetGameSkinsForTest } from '../motion/game/gameSkins';
 import { bundledGames, communityGames, gameApi } from '../motion/game/gameCatalog';
 import { ArtifactDeliverableCard, artifactDeliverableMeta } from './ArtifactDeliverableCard';
@@ -72,6 +73,28 @@ function renderCard(artifact: SuperAgentArtifact, handlers: Partial<Parameters<t
     onOpenInAssets,
     onOpenInBrandKit,
   };
+}
+
+async function openDesignExportMenu(container: HTMLElement) {
+  await flush();
+  const trigger = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-deliverable-btn')]
+    .find(btn => btn.textContent?.includes('Export'))!;
+  await act(async () => trigger.click());
+  await flush();
+  const menu = document.querySelector('[role="menu"][data-menu-panel]');
+  expect(menu?.getAttribute('aria-label')).toBe('Export formats');
+  const items = [...menu!.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items.every(item => item.querySelector('.motion-menu-icon'))).toBe(true);
+  return { trigger, items };
+}
+
+async function openExportMenuLabels(artifact: SuperAgentArtifact) {
+  const { container, root } = renderCard(artifact);
+  const { items } = await openDesignExportMenu(container);
+  const labels = items.map(item => item.textContent?.trim() ?? '');
+  act(() => root.unmount());
+  container.remove();
+  return labels;
 }
 
 describe('ArtifactDeliverableCard', () => {
@@ -1116,22 +1139,27 @@ describe('ArtifactDeliverableCard', () => {
     expect(artifactDeliverableMeta(docArtifact)).toMatchObject({ icon: 'file-text-line', typeLabel: 'Document' });
     expect(artifactDeliverableMeta(posterArtifact)).toMatchObject({ icon: 'file-image-line', typeLabel: 'Poster' });
 
-    const openExportMenuLabels = async (artifact: SuperAgentArtifact) => {
-      const { container, root } = renderCard(artifact);
-      await flush();
-      const exportBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-deliverable-btn')]
-        .find(btn => btn.textContent?.includes('Export'))!;
-      await act(async () => exportBtn.click());
-      await flush();
-      const labels = [...document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim() ?? '');
-      act(() => root.unmount());
-      container.remove();
-      return labels;
-    };
-
     expect(await openExportMenuLabels(deckArtifact)).toEqual(['Export PDF', 'Export PPTX', 'Export HTML', 'Export ZIP']);
     expect(await openExportMenuLabels(docArtifact)).toEqual(['Export PDF', 'Export HTML', 'Export ZIP']);
     expect(await openExportMenuLabels(posterArtifact)).toEqual(['Export PNG', 'Export PDF', 'Export HTML', 'Export ZIP']);
+  });
+
+  it('closes the cloud prototype menu and exports the selected format once', async () => {
+    setCachedCloudDisklessMode(true);
+    const download = vi.spyOn(designClient, 'downloadExport').mockResolvedValue('prototype.html');
+    const { container, root } = renderCard({
+      id: 'design:d-prototype', kind: 'design-project', title: 'Prototype', scenario: 'prototype',
+      projectId: 'd-prototype', entry: 'index.html', createdAt: 1, updatedAt: 2,
+    });
+    const { trigger, items } = await openDesignExportMenu(container);
+    const html = items.find(item => item.textContent?.trim() === 'Export HTML')!;
+    await act(async () => html.click());
+    await flush();
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledWith('d-prototype', { format: 'html', filePath: 'index.html' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    act(() => root.unmount());
+    container.remove();
   });
 
   it('OPEND-6865: hides local-only PDF/PNG/PPTX design exports in cloud mode while keeping HTML/ZIP and workspace-file downloads', async () => {
@@ -1172,19 +1200,6 @@ describe('ArtifactDeliverableCard', () => {
       projectId: 'd-cloud-web',
       createdAt: 1,
       updatedAt: 2,
-    };
-
-    const openExportMenuLabels = async (artifact: SuperAgentArtifact) => {
-      const { container, root } = renderCard(artifact);
-      await flush();
-      const exportBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-deliverable-btn')]
-        .find(btn => btn.textContent?.includes('Export'))!;
-      await act(async () => exportBtn.click());
-      await flush();
-      const labels = [...document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim() ?? '');
-      act(() => root.unmount());
-      container.remove();
-      return labels;
     };
 
     expect(await openExportMenuLabels(deckArtifact)).toEqual(['Export HTML', 'Export ZIP']);

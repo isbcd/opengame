@@ -24,7 +24,7 @@ const saved = z.union([z.strictObject({ story: storySchema }).transform(v => v.s
 const project = { projectId: name.optional() };
 const node = z.strictObject({ nodeId: name });
 
-export function interactive(db: Pool, origin: string) {
+function createInteractiveBaseApp() {
   const app = new Hono<CloudEnv>();
   app.onError((error, c) => {
     const detail = error as Error & { status?: number; code?: string };
@@ -38,10 +38,11 @@ export function interactive(db: Pool, origin: string) {
     throw error;
   });
   app.use('*', bodyLimit({ maxSize: 8 * 1024 * 1024, onError: c => c.body(null, 413) }));
-  app.get('/templates', c => c.json({ templates: INTERACTIVE_TEMPLATES }));
-  app.on('GET', ['/stories', collection], c => list(db, c));
+  return app;
+}
 
-  const createStory = async (c: Request, action: 'create' | 'manifest' | 'canvas') => {
+function createStoryAction(db: Pool) {
+  return async (c: Request, action: 'create' | 'manifest' | 'canvas') => {
     const ws = workspace(c);
     const body = await input(c, z.looseObject(project));
     const projectId = name.parse(c.req.param('project') ?? body.projectId);
@@ -60,10 +61,9 @@ export function interactive(db: Pool, origin: string) {
     });
     return c.json({ ...await view(db, ws, story), importedNodes: action === 'canvas' ? story.nodes.length : undefined }, 201);
   };
-  app.on('POST', ['/stories', collection], c => createStory(c, 'create'));
-  app.on('POST', ['/stories/import-canvas', collection + '/import-canvas'], c => createStory(c, 'canvas'));
-  app.on('POST', ['/stories/import-manifest', collection + '/import-manifest'], c => createStory(c, 'manifest'));
+}
 
+function buildStoryItemsRouter(db: Pool, origin: string) {
   const items = new Hono<CloudEnv>();
   items.get(item, async c => c.json(await view(db, workspace(c), await read(db, c))));
   items.put(item, async c => {
@@ -113,6 +113,39 @@ export function interactive(db: Pool, origin: string) {
   }));
   releases(items, db, origin);
   jobs(items, db);
+  return items;
+}
+
+/**
+ * Project-scoped interactive story router mounted at `/projects/:project/interactive`.
+ * Excludes global `/templates`, `/stories`, and top-level story wildcards so project routes
+ * such as `GET/DELETE /projects/:project` and `/projects/templates` are never hijacked.
+ */
+export function projectInteractive(db: Pool, origin: string) {
+  const app = createInteractiveBaseApp();
+  const createStory = createStoryAction(db);
+  app.use('*', async (c, next) => {
+    if (c.req.param('project') === 'adapt-studio') return c.notFound();
+    await next();
+  });
+  app.get('/', c => list(db, c));
+  app.post('/', c => createStory(c, 'create'));
+  app.post('/import-canvas', c => createStory(c, 'canvas'));
+  app.post('/import-manifest', c => createStory(c, 'manifest'));
+  app.route('/', buildStoryItemsRouter(db, origin));
+  return app;
+}
+
+export function interactive(db: Pool, origin: string) {
+  const app = createInteractiveBaseApp();
+  const createStory = createStoryAction(db);
+  app.get('/templates', c => c.json({ templates: INTERACTIVE_TEMPLATES }));
+  app.on('GET', ['/stories', collection], c => list(db, c));
+  app.on('POST', ['/stories', collection], c => createStory(c, 'create'));
+  app.on('POST', ['/stories/import-canvas', collection + '/import-canvas'], c => createStory(c, 'canvas'));
+  app.on('POST', ['/stories/import-manifest', collection + '/import-manifest'], c => createStory(c, 'manifest'));
+
+  const items = buildStoryItemsRouter(db, origin);
   // The registry mounts this module at /interactive. Keep the original
   // /:story/releases route alongside the collection and scoped project URLs.
   app.route(collection, items);

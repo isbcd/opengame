@@ -1549,5 +1549,16 @@
   "Add sound effects and a victory summary modal…": "Soundeffekte und ein Sieges-Zusammenfassungsmodal hinzufügen…",
   "Describe your next refinement or iteration…": "Beschreibe deine nächste Verfeinerung oder Iteration…",
   "Try a different visual style or palette…": "Einen anderen visuellen Stil oder eine neue Farbpalette ausprobieren…",
-  "Polish copy, layout details, or export format…": "Texte, Layout-Details oder Exportformat verfeinern…"
+  "Polish copy, layout details, or export format…": "Texte, Layout-Details oder Exportformat verfeinern…",
+  "Archived project — read-only. You can ask Super Agent to inspect or explain it.": "Archiviertes Projekt — schreibgeschützt. Sie können Super Agent bitten, es zu prüfen oder zu erklären.",
+  "Read-only workspace — you can ask Super Agent questions, but edits are disabled.": "Schreibgeschützter Arbeitsbereich — Sie können Super Agent Fragen stellen, aber Änderungen sind deaktiviert.",
+  "Read-only project — Super Agent can inspect or explain it. Fork to make edits.": "Schreibgeschütztes Projekt — Super Agent kann es prüfen oder erklären. Zum Bearbeiten forken.",
+  "Read-only project — Super Agent can inspect or explain it, but cannot modify it directly.": "Schreibgeschütztes Projekt — Super Agent kann es prüfen oder erklären, aber nicht direkt ändern.",
+  "Fork to edit": "Zum Bearbeiten forken",
+  "Forking…": "Wird geforkt…",
+  "Could not fork this project. Try again.": "Projekt konnte nicht geforkt werden. Bitte erneut versuchen.",
+  "Ask Super Agent about \"{title}\", or Fork first to request edits…": "Fragen Sie Super Agent zu „{title}“ oder forken Sie zuerst, um Änderungen anzufordern…",
+  "Ask Super Agent to inspect or explain \"{title}\"…": "Bitten Sie Super Agent, „{title}“ zu prüfen oder zu erklären…",
+  "Ask Super Agent about this project, or Fork first to request edits…": "Fragen Sie Super Agent zu diesem Projekt oder forken Sie zuerst, um Änderungen anzufordern…",
+  "Ask Super Agent to inspect or explain this read-only project…": "Bitten Sie Super Agent, dieses schreibgeschützte Projekt zu prüfen oder zu erklären…"
 }

@@ -39,6 +39,7 @@ export interface WorkspaceCollabContext {
   workspaceType: WorkspaceType;
   workspaceMemberId: string;
   appUserId?: string | null;
+  selfAvatarUrl?: string | null;
   role: WorkspaceRole;
   memberStatus: 'active' | 'invited' | 'removed' | 'disabled';
   lifecycleState: WorkspaceLifecycleState;

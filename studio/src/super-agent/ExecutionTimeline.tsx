@@ -3015,6 +3015,8 @@ export function ExecutionTimeline({
                     const showInlineTokens = Boolean(tokenDetail && (!chat.intent || chat.intent === 'coding'));
                     const currentFeedback = getTurnFeedback(turn.id);
                     const activeRating = currentFeedback?.rating ?? null;
+                    const likeLabel = t(activeRating === 'positive' ? 'Remove like' : 'Helpful');
+                    const dislikeLabel = t(activeRating === 'negative' ? 'Remove dislike' : 'Not helpful');
                     const feedbackScene: SuperAgentFeedbackScene =
                       chat.intent === 'game'
                       || turn.artifacts.some(artifact => artifact.kind === 'game-project')
@@ -3043,37 +3045,40 @@ export function ExecutionTimeline({
                           </span>
                           <div className="om-sa-turn-actions" role="group" aria-label={t('Response actions')}>
                             {combinedAssistantText && (
+                              <Tooltip label={t('Copy response')}>
+                                <IconButton
+                                  variant="plain"
+                                  className="om-sa-turn-action-btn"
+                                  aria-label={t('Copy response')}
+                                  onClick={() => onCopyText(combinedAssistantText)}
+                                  icon={<RemixIcon name="file-copy-line" size={13} />}
+                                />
+                              </Tooltip>
+                            )}
+                            <Tooltip label={likeLabel}>
                               <IconButton
                                 variant="plain"
-                                className="om-sa-turn-action-btn"
-                                aria-label={t('Copy response')}
-                                title={t('Copy response')}
-                                onClick={() => onCopyText(combinedAssistantText)}
-                                icon={<RemixIcon name="file-copy-line" size={13} />}
+                                className="om-sa-turn-action-btn om-sa-turn-rate-btn"
+                                data-rating="positive"
+                                data-active={activeRating === 'positive' ? 'positive' : undefined}
+                                aria-label={likeLabel}
+                                aria-pressed={activeRating === 'positive'}
+                                onClick={() => handleThumbClick(turn.id, 'positive', feedbackScene, primaryArtifactKind)}
+                                icon={<RemixIcon name={activeRating === 'positive' ? 'thumb-up-fill' : 'thumb-up-line'} size={13} />}
                               />
-                            )}
-                            <IconButton
-                              variant="plain"
-                              className="om-sa-turn-action-btn om-sa-turn-rate-btn"
-                              data-rating="positive"
-                              data-active={activeRating === 'positive' ? 'positive' : undefined}
-                              aria-label={t(activeRating === 'positive' ? 'Remove like' : 'Helpful')}
-                              title={t(activeRating === 'positive' ? 'Remove like' : 'Helpful')}
-                              aria-pressed={activeRating === 'positive'}
-                              onClick={() => handleThumbClick(turn.id, 'positive', feedbackScene, primaryArtifactKind)}
-                              icon={<RemixIcon name={activeRating === 'positive' ? 'thumb-up-fill' : 'thumb-up-line'} size={13} />}
-                            />
-                            <IconButton
-                              variant="plain"
-                              className="om-sa-turn-action-btn om-sa-turn-rate-btn"
-                              data-rating="negative"
-                              data-active={activeRating === 'negative' ? 'negative' : undefined}
-                              aria-label={t(activeRating === 'negative' ? 'Remove dislike' : 'Not helpful')}
-                              title={t(activeRating === 'negative' ? 'Remove dislike' : 'Not helpful')}
-                              aria-pressed={activeRating === 'negative'}
-                              onClick={() => handleThumbClick(turn.id, 'negative', feedbackScene, primaryArtifactKind)}
-                              icon={<RemixIcon name={activeRating === 'negative' ? 'thumb-down-fill' : 'thumb-down-line'} size={13} />}
-                            />
+                            </Tooltip>
+                            <Tooltip label={dislikeLabel}>
+                              <IconButton
+                                variant="plain"
+                                className="om-sa-turn-action-btn om-sa-turn-rate-btn"
+                                data-rating="negative"
+                                data-active={activeRating === 'negative' ? 'negative' : undefined}
+                                aria-label={dislikeLabel}
+                                aria-pressed={activeRating === 'negative'}
+                                onClick={() => handleThumbClick(turn.id, 'negative', feedbackScene, primaryArtifactKind)}
+                                icon={<RemixIcon name={activeRating === 'negative' ? 'thumb-down-fill' : 'thumb-down-line'} size={13} />}
+                              />
+                            </Tooltip>
                           </div>
                         </div>
 
@@ -3094,14 +3099,15 @@ export function ExecutionTimeline({
                               <span className="om-sa-turn-feedback-title">
                                 {t(openFeedback.rating === 'positive' ? 'What worked well?' : 'What could be better?')}
                               </span>
-                              <IconButton
-                                variant="plain"
-                                className="om-sa-turn-feedback-close"
-                                aria-label={t('Close')}
-                                title={t('Close')}
-                                onClick={() => setOpenFeedback(null)}
-                                icon={<RemixIcon name="close-line" size={14} />}
-                              />
+                              <Tooltip label={t('Close')}>
+                                <IconButton
+                                  variant="plain"
+                                  className="om-sa-turn-feedback-close"
+                                  aria-label={t('Close')}
+                                  onClick={() => setOpenFeedback(null)}
+                                  icon={<RemixIcon name="close-line" size={14} />}
+                                />
+                              </Tooltip>
                             </div>
                             <div className="om-sa-feedback-tags" role="group" aria-label={t('Quick feedback tags')}>
                               {trayTags.map(tag => {
@@ -3495,14 +3501,15 @@ function AgentAuthErrorCard({
           <div className="om-sa-recovery-command">
             <span className="om-muted">{t('Run in a terminal:')}</span>
             <code>{recovery.loginCommand}</code>
-            <IconButton
-              variant="plain"
-              className="om-sa-recovery-copy"
-              aria-label={t('Copy command')}
-              title={t('Copy command')}
-              onClick={() => onCopyText(recovery.loginCommand!)}
-              icon={<RemixIcon name="file-copy-line" size={14} />}
-            />
+            <Tooltip label={t('Copy command')}>
+              <IconButton
+                variant="plain"
+                className="om-sa-recovery-copy"
+                aria-label={t('Copy command')}
+                onClick={() => onCopyText(recovery.loginCommand!)}
+                icon={<RemixIcon name="file-copy-line" size={14} />}
+              />
+            </Tooltip>
           </div>
         ) : recovery.loginHint ? (
           <p className="om-muted">{t(recovery.loginHint)}</p>
