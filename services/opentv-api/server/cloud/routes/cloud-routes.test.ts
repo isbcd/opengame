@@ -9,7 +9,7 @@ import type { InteractiveStoryDocument } from '../../../../../packages/opentv-sh
 import { digest, type Amr } from '../auth/amr.ts';
 import type { CloudEnv } from '../auth/session.ts';
 import { Denied } from '../pilot/access.ts';
-import { media as pilotMedia } from '../pilot/media.ts';
+import { media as pilotMedia, resolveCloudTextModels } from '../pilot/media.ts';
 import { canonicalQuoteNodeScope, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
 import type { Storage } from '../storage/index.ts';
 import type { Transport } from '../workers/gen/queue.ts';
@@ -501,7 +501,9 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
         return [];
       },
       async catalog() {
-        return [];
+        return pilotMedia({ AMR_API_INTERNAL_URL: 'https://media.invalid', AMR_INTERNAL_TOKEN: 'test' },
+          async () => Response.json({ models: [{ model: 'happywan', kind: 'video' }] })
+        ).catalog(TEST_ACTOR);
       },
       async estimate(_actor: WorkspaceActor, data: unknown) {
         const dur = Number((data as { durationSec?: number }).durationSec ?? 5);
@@ -1095,3 +1097,31 @@ it('returns the same actionable media errors for Studio preview and confirmation
     }
   }
 });
+
+for (const [type, model] of [['video', 'happywan'], ['image', 'libtv/image']] as const) {
+  for (const failure of ['empty', 'text-only', 'offline']) {
+    it(`stops Studio preview and confirmation for ${model} when the catalog is ${failure}`, async () => {
+      const graph = { nodes: [{ id: 'shot', type, data: { model, durationSec: 5, prompt: 'rain' } }], edges: [] };
+      const db = { query: async () => ({ rows: [{ graph: JSON.stringify(graph), revision: '1' }] }) } as unknown as Pool;
+      let estimates = 0;
+      const app = withActor(new Hono<CloudEnv>());
+      app.route('/', quotes(db, {} as Amr, {
+        async catalog() {
+          if (failure === 'offline') throw new Error('upstream unavailable');
+          return failure === 'empty' ? [] : resolveCloudTextModels({});
+        },
+        async estimate() { estimates++; return 10n; },
+      }, 'fixture'));
+      for (const suffix of ['', '/previous/confirm']) {
+        const res = await app.request('/projects/p1/quote-confirmations' + suffix, {
+          method: 'POST', body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'batch' }),
+        });
+        assert.equal(res.status, 503);
+        const body = await res.json() as { error: string; message: string };
+        assert.equal(body.error, 'MEDIA_UNAVAILABLE');
+        assert.match(body.message, /retry/i);
+      }
+      assert.equal(estimates, 0);
+    });
+  }
+}

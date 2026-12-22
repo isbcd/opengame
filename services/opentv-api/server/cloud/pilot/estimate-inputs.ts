@@ -3,6 +3,7 @@ import { InvalidGraph, planSteps } from '../workers/gen/plan.ts';
 import { mediaReferences } from '../workers/gen/references.ts';
 import { catalogResolution, normalizeCloudMediaModel, type CloudCatalogModelEntry } from './media.ts';
 import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
+import { hasMediaModels } from '../auth/sessionCoalesce.ts';
 import { Denied } from './access.ts';
 
 // Never trust quote hints on a saved node. Include outputs that the batch has yet to generate.
@@ -77,19 +78,29 @@ export function validateQuoteGraph(graph: {
   for (const curr of nodeIds) checkAcyclic(curr);
 }
 
+type CatalogLoader = () => Promise<readonly CloudCatalogModelEntry[] | undefined> | undefined;
+
+export async function requirePaidCatalog(load: CatalogLoader) {
+  const models = await Promise.resolve().then(load).catch(() => undefined);
+  if (!models || !hasMediaModels(models)) {
+    throw new Denied(503, 'MEDIA_UNAVAILABLE', 'Model catalog is unavailable. Please retry.');
+  }
+  return models;
+}
+
 // Resolve every node before grouping prices so identical specs share a lookup but retain their own tier.
 export async function quoteInputs(
   selected: TvCanvasGraphNode[],
   graph: TvCanvasGraphDocument,
   resolutions: Map<string, string>,
-  loadCatalog: () => Promise<readonly CloudCatalogModelEntry[] | undefined> | undefined,
+  loadCatalog: CatalogLoader,
 ) {
   validateQuoteGraph(graph);
   const planned = new Set(selected.map(node => node.id));
   const hasVideo = selected.some(node => String(node.type ?? node.data.nodeType).trim().toLowerCase() === 'video');
   const hasLegacy = selected.some(node =>
     typeof node.data.model === 'string' && resolveKnownLegacyTemplateModelSlug(node.data.model));
-  const catalog = hasVideo ? await loadCatalog() : hasLegacy ? await loadCatalog()?.catch(() => undefined) : undefined;
+  const catalog = hasVideo || hasLegacy ? await requirePaidCatalog(loadCatalog) : undefined;
   const items = await Promise.all(selected.map(async node => {
     const data: Record<string, unknown> = await estimateInputs(node, graph, planned);
     if (typeof data.model === 'string') {

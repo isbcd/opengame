@@ -1,4 +1,4 @@
-import { quoteInputs } from '../pilot/estimate-inputs.ts';
+import { quoteInputs, requirePaidCatalog } from '../pilot/estimate-inputs.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
@@ -452,12 +452,7 @@ export function internalSuperAgentRoutes(
   // Authoring tolerates a catalog outage. Paid paths must never resolve aliases from fallback defaults.
   async function paidCatalog(actor: Parameters<NonNullable<InternalSuperAgentRoutesOptions['listCloudModels']>>[0]) {
     if (!options.listCloudModels) throw new Denied(503, 'PRICING_UNAVAILABLE', 'Pricing is unavailable. Please retry.');
-    const models = await options.listCloudModels(actor).catch(() => undefined);
-    // The catalog also includes locally configured text models when AMR returns no media rows.
-    if (!models?.some(model => model.modality !== 'text')) {
-      throw new Denied(503, 'MEDIA_UNAVAILABLE', 'Model catalog is unavailable. Please retry.');
-    }
-    return models;
+    return requirePaidCatalog(() => options.listCloudModels?.(actor));
   }
 
   let sharedBus: Transport | undefined = options.bus;

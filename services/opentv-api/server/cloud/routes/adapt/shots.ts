@@ -32,10 +32,10 @@ const profile = z.object({
     durations: z.object({ values: z.array(z.number()) }),
     resolutions: z.union([
       z.array(z.string()),
-      z.object({ values: z.array(z.string()), default: z.string().optional() }),
+      z.object({ values: z.array(z.string()), default: z.string().nullish() }),
     ]),
-    defaultResolution: z.string().optional(),
-    default_resolution: z.string().optional(),
+    defaultResolution: z.string().nullish(),
+    default_resolution: z.string().nullish(),
     ratios: z.object({ values: z.array(z.string()) }),
     supports_audio_toggle: z.boolean().optional(),
   }),

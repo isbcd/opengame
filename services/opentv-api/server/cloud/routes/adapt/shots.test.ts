@@ -123,3 +123,23 @@ it('honors the snake_case catalog default for adaptation quotes and orders', () 
   assert.equal(choice.resolution, '1080p');
   assert.equal(JSON.parse(planMissing(orderedShots(script, { nodes }), choice, true)[0].body).resolution, '1080p');
 });
+
+it('prefers 1080p over 2K regardless of catalog order unless 2K is the declared default', () => {
+  const option = (resolutions: string[], defaultResolution?: string) =>
+    videoOptions([{ ...model, capabilities: { ...model.capabilities, resolutions, defaultResolution } }])[0];
+  assert.equal(option(['2K', '1080p']).resolution, '1080p');
+  assert.equal(option(['1080p', '2K']).resolution, '1080p');
+  assert.equal(option(['1080p', '2K'], '2K').resolution, '2k');
+});
+
+it('keeps video rows with null resolution defaults and honors the next available default', () => {
+  const [choice] = videoOptions([{ ...model, capabilities: {
+    ...model.capabilities, resolutions: { values: ['480p', '1080p'], default: null },
+    defaultResolution: null, default_resolution: null,
+  } }]);
+  assert.equal(choice?.resolution, '480p');
+  const [snake] = videoOptions([{ ...model, capabilities: {
+    ...model.capabilities, resolutions: ['480p', '1080p'], defaultResolution: null, default_resolution: '1080p',
+  } }]);
+  assert.equal(snake?.resolution, '1080p');
+});

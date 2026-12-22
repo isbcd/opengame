@@ -24,7 +24,11 @@ export function cloudVideoResolutions(model: string, capability?: unknown, defau
     tiers.add('1080p');
   }
   const first = tiers.has(preferred) ? preferred : bare === 'minimax-h3' ? '768p' : '720p';
-  return [...tiers].sort((a, b) => a === first ? -1 : b === first ? 1 : height(a) - height(b));
+  return [...tiers].sort((a, b) => {
+    if (a === first || b === first) return a === first ? -1 : 1;
+    // At equal nominal heights, prefer the p tier (1080p before 2K).
+    return height(a) - height(b) || Number(a.endsWith('k')) - Number(b.endsWith('k'));
+  });
 }
 
 export function defaultVideoResolution(model: string, requested?: string, tiers = cloudVideoResolutions(model)) {
