@@ -65,6 +65,8 @@ describe('teamInvite helpers', () => {
     expect(canInviteToWorkspace(makeAccount({ activeWorkspace: undefined }))).toBe(false);
     expect(canInviteToWorkspace(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'editor', externalWorkspaceId: 'ext-ws-2' } }))).toBe(false);
     expect(canInviteToWorkspace(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'viewer', externalWorkspaceId: 'ext-ws-2' } }))).toBe(false);
+    expect(canInviteToWorkspace(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'owner', externalWorkspaceId: 'ext-ws-2', effectiveWriteAccess: 'read_only' } }))).toBe(false);
+    expect(canInviteToWorkspace(makeAccount({ activeWorkspace: { id: 'ws-1', slug: 't', name: 'T', role: 'admin', externalWorkspaceId: 'ext-ws-2', effectiveWriteAccess: 'read_only' } }))).toBe(false);
     expect(canInviteToWorkspace(makeAccount({ state: 'signed-out' }))).toBe(false);
 
     expect(shouldShowSoloTeamInvitePrompt(makeAccount())).toBe(true);

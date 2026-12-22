@@ -21,6 +21,7 @@ export function canInviteToWorkspace(account: CloudAccountSummary | null | undef
   if (!account.consoleUrl?.trim()) return false;
   const ws = account.activeWorkspace;
   if (!ws?.externalWorkspaceId?.trim()) return false;
+  if (ws.effectiveWriteAccess === 'read_only') return false;
   return ws.role === 'owner' || ws.role === 'admin';
 }
 

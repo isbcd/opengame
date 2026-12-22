@@ -189,6 +189,12 @@ test('OPEND-8402: GET /:project/media/probe and GET|POST /:project/canvases/:can
 
   const db = {
     async query(sql: string, params: unknown[] = []) {
+      if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+        if (params[1] === 'private-other' && params[2] === 'team' && params[3] !== 'owner-1') {
+          return { rows: [] };
+        }
+        return { rows: [{ owner_member_id: 'owner-1', visibility: 'team' }] };
+      }
       if (sql.includes('FROM tv_project_assets') && sql.includes('LIMIT 1')) {
         const candidates = params[2] as string[];
         if (candidates.includes(assetUuid)) {

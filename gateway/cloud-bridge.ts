@@ -157,10 +157,19 @@ export type CloudBridgeOptions = {
   designPreviewBase?: (owner: CloudDataOwner, projectId: string) => string;
   /** The workspace's asset library (OPEND-6234); the api binds it to its asset library service. */
   library?: {
-    index(workspaceId: string, input: LibraryIndexInput): Promise<unknown>;
-    queueCancelledOutputs(workspaceId: string, projectId: string): Promise<void>;
-    versionFile(workspaceId: string, assetId: string, versionId: string): Promise<LibraryVersionFile | null>;
-    resolveAsset?(workspaceId: string, ref: { assetId: string; versionId?: string }): Promise<ResolvedCloudScenarioAsset | null>;
+    index(workspaceId: string, input: LibraryIndexInput, ownerUserId?: string): Promise<unknown>;
+    queueCancelledOutputs(workspaceId: string, projectId: string, ownerUserId?: string): Promise<void>;
+    versionFile(
+      workspaceId: string,
+      assetId: string,
+      versionId: string,
+      userId?: string,
+    ): Promise<LibraryVersionFile | null>;
+    resolveAsset?(
+      workspaceId: string,
+      ref: { assetId: string; versionId?: string },
+      userId?: string,
+    ): Promise<ResolvedCloudScenarioAsset | null>;
   };
   /** Saved OpenAds / Scenario workflow runs in PostgreSQL; enables Cloud Pilot workflow context and writeback. */
   scenarios?: ScenarioStoresByOwner;
@@ -422,7 +431,7 @@ export async function createCloudBridge(
             previewBase: projectId => designStores.previewBase(owner, projectId),
             // A library asset placed in a design is read from the person's library in Shelf.
             readAsset: library ? designStores.files.shelfDesignAssets({
-              client: shelf, versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId),
+              client: shelf, versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId, owner.userId),
             }) : undefined,
             local: false,
           });
@@ -445,7 +454,7 @@ export async function createCloudBridge(
           readAsset: shelf && library && remoteDesignStores.files
             ? remoteDesignStores.files.shelfDesignAssets({
                 client: shelf,
-                versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId),
+                versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId, owner.userId),
               })
             : undefined,
           local: false,
@@ -462,9 +471,9 @@ export async function createCloudBridge(
       const library = options.library;
       if (library) {
         setLibraryAccess(store.directory, {
-          index: input => library.index(owner.workspaceId, input),
-          queueCancelledOutputs: projectId => library.queueCancelledOutputs(owner.workspaceId, projectId),
-          versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId),
+          index: input => library.index(owner.workspaceId, input, owner.userId),
+          queueCancelledOutputs: projectId => library.queueCancelledOutputs(owner.workspaceId, projectId, owner.userId),
+          versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId, owner.userId),
         });
       }
       const scenarios = options.scenarios;
@@ -474,7 +483,7 @@ export async function createCloudBridge(
           designStudioEnabled: designEnabled,
           publicOrigin: publicOrigin.origin,
           ...(library?.resolveAsset
-            ? { resolveAsset: ref => library.resolveAsset!(owner.workspaceId, ref) }
+            ? { resolveAsset: ref => library.resolveAsset!(owner.workspaceId, ref, owner.userId) }
             : {}),
         });
       }

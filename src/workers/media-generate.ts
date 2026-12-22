@@ -16,6 +16,7 @@ import {
   PLAN_GATE_ERROR_CODES,
 } from '../../shared/monetization-gate.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
+import { defaultVisibilityForWorkspace } from '../auth/resource-visibility.ts';
 import { workspaces } from '../db/schema/auth.ts';
 import {
   normalizeClientApp,
@@ -227,6 +228,7 @@ interface ParsedGenerationInput {
   externalWorkspaceId?: string;
   externalUserId?: string;
   appUserId?: string;
+  ownerUserId?: string;
   accountId?: string;
   amrWorkspaceMemberId?: string;
   amrWorkspaceRole?: 'owner' | 'admin' | 'member';
@@ -498,6 +500,10 @@ function parseGenerationInput(raw: Record<string, unknown>): ParsedGenerationInp
     externalWorkspaceId: typeof raw.externalWorkspaceId === 'string' ? raw.externalWorkspaceId : undefined,
     externalUserId: typeof raw.externalUserId === 'string' ? raw.externalUserId : undefined,
     appUserId: typeof raw.appUserId === 'string' ? raw.appUserId : undefined,
+    ownerUserId:
+      typeof raw.ownerUserId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw.ownerUserId)
+        ? raw.ownerUserId
+        : undefined,
     accountId: typeof raw.accountId === 'string' ? raw.accountId : undefined,
     amrWorkspaceMemberId: typeof raw.amrWorkspaceMemberId === 'string' ? raw.amrWorkspaceMemberId : undefined,
     amrWorkspaceRole:
@@ -1473,6 +1479,16 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       }
 
       const commitNow = new Date();
+      const [wsMeta] = await tx
+        .select({ workspaceType: workspaces.workspaceType, ownerUserId: workspaces.ownerUserId })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1);
+      const defaultVisibility = defaultVisibilityForWorkspace(
+        wsMeta?.workspaceType === 'team' ? 'team' : 'personal',
+      );
+      const resolvedOwnerUserId =
+        spec.ownerUserId ?? (wsMeta?.workspaceType !== 'team' ? wsMeta?.ownerUserId ?? null : null);
       const libraryAssets: Array<{ assetId: string; versionId: string; sha256: string }> = [];
 
       for (const [index, item] of preparedOutputs.entries()) {
@@ -1490,6 +1506,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             asInsert(assets, {
               id: assetId,
               workspaceId,
+              ownerUserId: resolvedOwnerUserId,
+              ownerMemberId: spec.amrWorkspaceMemberId ?? null,
+              visibility: defaultVisibility,
               name: preparedOutputs.length > 1 ? `${spec.assetName} (${index + 1})` : spec.assetName,
               modality: item.probed.modality,
               trashed: false,

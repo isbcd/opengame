@@ -24,7 +24,9 @@ export function CommentAvatarProvider({ context, viewers, children }: {
   return <AvatarUrls.Provider value={urls}>{children}</AvatarUrls.Provider>;
 }
 
-const tones = ['--motion-selected', '--motion-attribution-link', '--motion-success', '--motion-warning', '--motion-danger'];
+const tones = ['--motion-selected', '--motion-success', '--motion-warning', '--motion-danger'];
+// Preserve existing assignments and redistribute only the former blue slot.
+const legacySlots = [tones[0], null, ...tones.slice(1)];
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 export function CommentAvatar({ author, size = 24 }: {
@@ -39,7 +41,8 @@ export function CommentAvatar({ author, size = 24 }: {
   let hash = 0;
   for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
 
+  const tone = legacySlots[hash % legacySlots.length] ?? tones[hash % tones.length];
   return <Avatar size={size} src={src} fallback={initial} aria-hidden="true"
     imgProps={{ referrerPolicy: 'no-referrer', draggable: false }}
-    style={{ backgroundColor: `var(${tones[hash % tones.length]})`, color: 'var(--motion-on-action)' }} />;
+    style={{ backgroundColor: `var(${tone})`, color: 'var(--motion-on-action)' }} />;
 }

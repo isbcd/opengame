@@ -489,6 +489,8 @@ export function describeVisualElement(
   const htmlEl = el as HTMLElement;
   const win = doc.defaultView;
   const cs = win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(htmlEl) : null;
+  const textAlign = cs?.textAlign || htmlEl.style.textAlign || 'start';
+  const rtl = cs?.direction === 'rtl';
   const rect = typeof el.getBoundingClientRect === 'function'
     ? el.getBoundingClientRect()
     : { x: 0, y: 0, width: 0, height: 0 };
@@ -513,7 +515,8 @@ export function describeVisualElement(
       backgroundColor: htmlEl.style.backgroundColor || cs?.backgroundColor || '',
       fontSize: htmlEl.style.fontSize || cs?.fontSize || '',
       fontWeight: htmlEl.style.fontWeight || cs?.fontWeight || '',
-      textAlign: htmlEl.style.textAlign || cs?.textAlign || '',
+      textAlign: textAlign === 'start' ? (rtl ? 'right' : 'left')
+        : textAlign === 'end' ? (rtl ? 'left' : 'right') : textAlign,
       lineHeight: htmlEl.style.lineHeight || cs?.lineHeight || '',
       padding: htmlEl.style.padding || cs?.padding || '',
       margin: htmlEl.style.margin || cs?.margin || '',

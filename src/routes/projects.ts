@@ -305,6 +305,20 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
     );
   };
 
+  // PATCH /motion-api/projects/:id/visibility — Switch project visibility (`private` | `team`).
+  app.patch('/motion-api/projects/:id/visibility', async (c) => {
+    const auth = await requireAuth(c, deps, WRITE_REQ);
+    const projectId = c.req.param('id');
+    await assertNoActiveAgentTurn(
+      auth,
+      projectId,
+      'Super Agent is updating this project. Wait for the run to finish before changing visibility.',
+    );
+    const body = (await c.req.json().catch(() => ({}))) as { visibility?: unknown };
+    const project = await deps.workspace.updateProjectVisibility(auth, projectId, body.visibility);
+    return c.json({ ok: true, project });
+  });
+
   // PATCH /motion-api/projects/:id — Rename project.
   app.patch('/motion-api/projects/:id', async (c) => {
     const auth = await requireAuth(c, deps, WRITE_REQ);

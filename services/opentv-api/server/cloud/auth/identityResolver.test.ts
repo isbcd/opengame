@@ -80,6 +80,7 @@ test('createOpengameSessionResolver forwards om_session cookie + internal servic
     actor: {
       appUserId: 'app-u1',
       workspaceId: 'ws-1',
+      workspaceType: 'personal',
       memberId: 'mem-1',
       role: 'owner',
       writable: true,
@@ -156,6 +157,7 @@ test('createOpengameSessionResolver parses canonical unified Contract 1 OpenGame
     actor: {
       appUserId: 'app-u2',
       workspaceId: 'ws-team-1',
+      workspaceType: 'team',
       memberId: 'mem-team-1',
       role: 'member',
       writable: true,
@@ -171,6 +173,7 @@ test('createOpengameSessionResolver parses canonical unified Contract 1 OpenGame
     actor: {
       appUserId: 'app-u2',
       workspaceId: 'ws-locked-1',
+      workspaceType: 'team',
       memberId: 'mem-locked-1',
       role: 'owner',
       writable: false,
@@ -492,6 +495,7 @@ test('createOpengameSessionResolver forwards Bearer PAT without CSRF Origin and 
   assert.deepEqual(okBody.actor, {
     appUserId: 'app-u1',
     workspaceId: 'ws-1',
+    workspaceType: 'personal',
     memberId: 'mem-1',
     role: 'editor',
     writable: true,

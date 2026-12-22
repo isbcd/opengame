@@ -12,9 +12,10 @@ import {
 } from './schema.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { InvalidGraph } from '../../workers/gen/plan.ts';
-import { name, transaction } from '../projects/common.ts';
+import { checkTvProjectAccess, name, transaction } from '../projects/common.ts';
 import { findNode, importCanvas, link, sync } from './canvas.ts';
 import { jobs } from './jobs.ts';
+import { fail } from './media.ts';
 import { releases, revoke } from './releases.ts';
 import { collection, create, input, item, list, read, save, view, workspace, type Request } from './stories.ts';
 
@@ -30,6 +31,7 @@ function createInteractiveBaseApp() {
     const detail = error as Error & { status?: number; code?: string };
     if (error instanceof z.ZodError || error instanceof SyntaxError || detail.status === 400)
       return c.json({ error: 'invalid_input' }, 400);
+    if (detail.status === 403) return c.json({ error: detail.code ?? 'forbidden' }, 403);
     if (detail.status === 404) return c.notFound();
     if (detail.status === 413) return c.json({ error: detail.code }, 413);
     if (detail.status === 422 || error instanceof InvalidGraph) return c.json({ error: detail.code ?? 'invalid_graph' }, 422);
@@ -43,11 +45,16 @@ function createInteractiveBaseApp() {
 
 function createStoryAction(db: Pool) {
   return async (c: Request, action: 'create' | 'manifest' | 'canvas') => {
-    const ws = workspace(c);
+    const actor = c.get('actor');
+    if (!actor.writable) fail(403, 'read_only');
+    const ws = actor.workspaceId;
     const body = await input(c, z.looseObject(project));
     const projectId = name.parse(c.req.param('project') ?? body.projectId);
     if (body.projectId && body.projectId !== projectId) return c.json({ error: 'project_mismatch' }, 400);
     const story = await transaction(db, async tx => {
+      const access = await checkTvProjectAccess(tx, actor, projectId);
+      if (access === 'hidden') fail(404, 'project_not_found');
+      if (access !== 'writable') fail(403, 'forbidden');
       if (action === 'canvas') {
         const options = importSchema.extend(project).strict().parse(body);
         return save(tx, ws, await importCanvas(tx, ws, projectId, options));

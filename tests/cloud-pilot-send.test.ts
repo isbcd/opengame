@@ -5,6 +5,7 @@ import {
   buildPilotInput,
   conversationEntryMode,
   formatTurnContext,
+  hasTvCanvasProject,
   isTvPilotConversation,
   pilotDesignRuntimeGuidance,
   pilotPublishInstructions,
@@ -2498,6 +2499,141 @@ test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested de
     tools: [{ callId: 'dc1', name: 'mcp__open_design__opendesign_capability_run', text: 'Generating video' }],
   } as StreamUpdate);
   assert.equal(reconnectDraftTriggered, 1, 'reconnected translator must guard MCP-prefixed opendesign_capability_run in draft progress');
+
+  // 6. OPEND-8432: Active TV canvas session in 'ask' mode cancels standalone visual fallback outside canvas
+  const askBypass = setup({ session: { game: undefined } });
+  const askBypassEmitted: unknown[] = [];
+  askBypass.deps.onEvent = async ev => { askBypassEmitted.push(ev); };
+  askBypass.deps.streamSettleMs = 50;
+  askBypass.turn.chat.remote = { ...(askBypass.turn.chat.remote ?? {}), hasTvProject: true };
+  askBypass.turn.chat.messages.push({ id: 'u-zh', role: 'user', text: '给陆离出定妆照', createdAt: Date.now() });
+  const askBypassUpdates: StreamUpdate[] = [
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'ab-1',
+        type: 'assistant',
+        text: '画布报价异常，尝试独立生成陆离定妆照',
+        calls: [
+          { id: 'ab-c1', name: 'opendesign_capability_run', arguments: { capabilityId: 'text-to-image', prompt: '陆离角色定妆照', dryRun: false } },
+        ],
+        usage: { input: 10, output: 10, total: 20 },
+      },
+    } as StreamUpdate,
+  ];
+  askBypass.pilot.events = (async function* () {
+    for (const u of askBypassUpdates) yield u;
+  }) as unknown as typeof askBypass.pilot.events;
+  let resolveAskCancel!: (v: { requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }) => void;
+  const askCancelPromise = new Promise<{ requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }>(r => { resolveAskCancel = r; });
+  const origAskCancel = askBypass.pilot.cancel.bind(askBypass.pilot);
+  askBypass.pilot.cancel = (sid: string, rid = 'cancel') => {
+    const cmd = origAskCancel(sid, rid);
+    return {
+      requestId: cmd.requestId,
+      execute: async () => {
+        const res = await cmd.execute();
+        resolveAskCancel({ requestId: '', state: 'cancelled', finalCursor: 'ab-1', reason: null });
+        return res;
+      },
+    };
+  };
+  askBypass.pilot.waitForInput = async (_sid: string, rid: string) => ({ ...(await askCancelPromise), requestId: rid });
+  const askBypassOutcome = await runPilotTurn(
+    askBypass.turn,
+    { requestId: 'req-ask-bypass', text: '给陆离出定妆照', mediaPolicy: { version: 1, mode: 'ask' } },
+    askBypass.deps,
+  );
+  assert.equal(askBypassOutcome.state, 'idle');
+  assert.equal(askBypass.pilot.cancellations.length, 1, 'standalone visual media in ask-mode TV canvas session must cancel');
+  assert.ok(
+    askBypassEmitted.some((ev: any) => ev?.type === 'message.complete' && typeof ev.text === 'string' && ev.text.includes('stage_produce')),
+    'must emit localized canvas bypass guard notice',
+  );
+
+  // 7. OPEND-8432: explicit audio/ASR capabilities and text-to-audio modes pass in ask-mode TV canvas chats,
+  //    while any fallback after stage_produce is blocked (and canvas-free TV chats still allow standalone media)
+  const freshTvChat = { messages: [{ role: 'user' as const, mode: 'tv' as const, text: '5s rain sfx' }] };
+  assert.equal(isTvPilotConversation(freshTvChat), true);
+  assert.equal(hasTvCanvasProject(freshTvChat), false);
+  assert.equal(hasTvCanvasProject({ ...freshTvChat, remote: { hasTvProject: true } }), true);
+
+  const audioAllowedReasons: string[] = [];
+  const audioTranslator = createPilotEventTranslator(async () => {}, 'turn-ask-audio-asr', undefined, {
+    isTvConversation: () => true,
+    hasTvCanvasProject: () => true,
+    activeMediaPolicyMode: 'ask',
+    onTvCanvasBypassGuard: async ({ reason }) => { audioAllowedReasons.push(reason); },
+  });
+  await audioTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'au-1',
+      type: 'assistant',
+      text: 'Running ASR and audio calls',
+      calls: [
+        { id: 'au-c1', name: 'opendesign_capability_run', arguments: { capabilityId: 'sound-effects', modality: 'audio', dryRun: false } },
+        { id: 'au-c2', name: 'opendesign_capability_run', arguments: { capabilityId: 'asr-transcribe', modality: 'audio', dryRun: false } },
+        { id: 'au-c3', name: 'opendesign_capability_run', arguments: { mode: 'text-to-audio', model: 'elevenlabs-v3', dryRun: false } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  assert.deepEqual(audioAllowedReasons, [], 'standalone SFX, ASR transcribe, and text-to-audio must not trigger canvas bypass');
+
+  // 7b. OPEND-8432 hardening: video-with-audio capabilities (`native-audio`, `native_audio`, `veo-native-audio`)
+  //     MUST be classified as visual media and blocked by the ask-mode TV canvas bypass guard (never exempted as audio-only).
+  const nativeAudioBlocked: string[] = [];
+  const nativeAudioTranslator = createPilotEventTranslator(async () => {}, 'turn-ask-native-audio', undefined, {
+    isTvConversation: () => true,
+    hasTvCanvasProject: () => true,
+    activeMediaPolicyMode: 'ask',
+    onTvCanvasBypassGuard: async ({ reason }) => { nativeAudioBlocked.push(reason); },
+  });
+  await nativeAudioTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'na-1',
+      type: 'assistant',
+      text: 'Generating video with native audio outside canvas',
+      calls: [
+        { id: 'na-c1', name: 'opendesign_capability_run', arguments: { capabilityId: 'native-audio', prompt: 'stormy ocean waves', dryRun: false } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  assert.deepEqual(
+    nativeAudioBlocked,
+    ['standalone_visual_media_bypass_in_tv_canvas_session'],
+    'native-audio (video modality) must trigger canvas bypass guard in ask-mode TV canvas chats',
+  );
+
+  const postQuoteReasons: string[] = [];
+  const postQuoteTranslator = createPilotEventTranslator(async () => {}, 'turn-post-quote', undefined, {
+    isTvConversation: () => true,
+    hasTvCanvasProject: () => true,
+    activeMediaPolicyMode: 'ask',
+    onTvCanvasBypassGuard: async ({ reason }) => { postQuoteReasons.push(reason); },
+  });
+  await postQuoteTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'pq-1',
+      type: 'assistant',
+      text: 'Trying stage_produce first',
+      calls: [
+        { id: 'pq-sp', name: 'opendesign_studio_action', arguments: { studio: 'tv', action: 'stage_produce', projectId: 'p1', params: { dryRun: true } } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  await postQuoteTranslator.apply({
+    kind: 'draft',
+    text: '',
+    reset: false,
+    tools: [{ callId: 'pq-fb', name: 'mcp__open_design__opendesign_capability_run', text: 'Fallback media' }],
+  } as unknown as StreamUpdate);
+  assert.deepEqual(postQuoteReasons, ['standalone_media_fallback_after_stage_produce']);
 });
 
 test('pilotDesignReadSchema accepts pagination limit and cursor for list action (OPEND-8313)', () => {
