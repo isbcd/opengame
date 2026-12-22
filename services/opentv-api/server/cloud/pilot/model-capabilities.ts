@@ -483,3 +483,214 @@ export function resolveCloudVideoAudioParam(
   if (!audioCap.values.includes(token)) return { handled: true, value: undefined };
   return { handled: true, value: requestedGenerateAudio };
 }
+
+export type CloudVideoImageRole = 'first_frame' | 'last_frame' | 'reference';
+
+export interface CloudVideoImageInput {
+  role: CloudVideoImageRole;
+  key?: string;
+}
+
+const REFERENCE_PREFERRING_VIDEO_MODES = new Set([
+  'reference-to-video',
+  'omni-reference',
+  'video-to-video',
+  'video-extend',
+]);
+
+/**
+ * Reconciles video image & video inputs against AMR `/v1/media/videos/tasks` global wire rules:
+ * AMR strictly forbids mixing `first_frame`/`last_frame` with `reference` images or `videos`.
+ *
+ * Driven purely by live AMR `capabilities.maxInputImages` and node `mode` (zero model hardcoding):
+ * 1. Deduplicates identical assets (preferring frame role over redundant reference).
+ * 2. When no conflict exists, preserves roles and caps image count to `maxInputImages`.
+ * 3. When both frame role(s) and reference/video inputs exist:
+ *    - If `videos` are present or `mode` prefers reference/V2V/extend -> promotes all images to `reference`.
+ *    - Else if there is NO `last_frame` and the model publishes `maxInputImages > 2` (multi-ref capable) ->
+ *      promotes `first_frame` to `reference` (placed first) so keyframe + style/character refs all survive.
+ *    - Else (explicit first+last frame transition, or frame-only model with `maxInputImages <= 2`) ->
+ *      preserves frame roles (`first_frame` / `last_frame`) and drops conflicting `reference` images & `videos`.
+ */
+export function reconcileCloudVideoMediaInputs<
+  TImage extends CloudVideoImageInput,
+  TVideo = unknown,
+>(
+  images: readonly TImage[],
+  videos: readonly TVideo[],
+  opts?: {
+    mode?: string;
+    maxInputImages?: number;
+  },
+): { images: TImage[]; videos: TVideo[]; hasFrameInput: boolean } {
+  const maxImages =
+    typeof opts?.maxInputImages === 'number' && Number.isInteger(opts.maxInputImages) && opts.maxInputImages > 0
+      ? opts.maxInputImages
+      : undefined;
+  const cap = <T>(list: T[]): T[] => (maxImages !== undefined ? list.slice(0, maxImages) : list);
+
+  // 1. Deduplicate by asset key, letting first_frame/last_frame supersede a duplicate reference.
+  const deduped: TImage[] = [];
+  const keyToIndex = new Map<string, number>();
+  for (const img of images) {
+    if (!img.key) {
+      deduped.push(img);
+      continue;
+    }
+    const existingIdx = keyToIndex.get(img.key);
+    if (existingIdx === undefined) {
+      keyToIndex.set(img.key, deduped.length);
+      deduped.push(img);
+    } else if (
+      deduped[existingIdx].role === 'reference'
+      && (img.role === 'first_frame' || img.role === 'last_frame')
+    ) {
+      deduped[existingIdx] = img;
+    }
+  }
+
+  const frames = deduped.filter(img => img.role === 'first_frame' || img.role === 'last_frame');
+  const refs = deduped.filter(img => img.role === 'reference');
+  const hasLastFrame = frames.some(img => img.role === 'last_frame');
+  const hasConflict = frames.length > 0 && (refs.length > 0 || videos.length > 0);
+
+  if (!hasConflict) {
+    const finalImages = cap(deduped);
+    const hasFrameInput = finalImages.some(img => img.role === 'first_frame' || img.role === 'last_frame');
+    return { images: finalImages, videos: [...videos], hasFrameInput };
+  }
+
+  const normMode = (opts?.mode ?? '').trim().toLowerCase();
+  const promoteAllToReference =
+    videos.length > 0
+    || REFERENCE_PREFERRING_VIDEO_MODES.has(normMode)
+    || (!hasLastFrame && maxImages !== undefined && maxImages > 2);
+
+  if (promoteAllToReference) {
+    // Keep first_frame leading the reference array so shot composition stays anchored.
+    const ordered: TImage[] = [
+      ...frames.map(img => ({ ...img, role: 'reference' as const })),
+      ...refs,
+    ];
+    return { images: cap(ordered), videos: [...videos], hasFrameInput: false };
+  }
+
+  const finalFrames = cap(frames);
+  return {
+    images: finalFrames,
+    videos: [],
+    hasFrameInput: finalFrames.length > 0,
+  };
+}
+
+/**
+ * Defense-in-depth Layer 2 (pre-billing, synchronous HTTP 400):
+ * Dynamically adapts a cloud video submission JSON body based on AMR's synchronous 400
+ * validation error message so future model schema changes or unexpected role/param rules
+ * self-heal without billing or hardcoded model allowlists.
+ */
+export function adaptVideoBodyFromAmrError(bodyStr: string, errorMessage: string): string | null {
+  if (!errorMessage.trim()) return null;
+  let parsed: Record<string, unknown>;
+  try {
+    const raw = JSON.parse(bodyStr);
+    if (!isRecord(raw)) return null;
+    parsed = raw;
+  } catch {
+    return null;
+  }
+
+  const lower = errorMessage.toLowerCase();
+  const next: Record<string, unknown> = { ...parsed };
+  let changed = false;
+
+  // 1. Mixed frame + reference/video conflict
+  if (
+    /first_frame.*cannot be combined|last_frame.*cannot be combined|cannot be combined with reference/i.test(errorMessage)
+    && Array.isArray(parsed.images)
+  ) {
+    const imgs = (parsed.images as Array<Record<string, unknown>>)
+      .filter(isRecord)
+      .map(item => ({
+        ...item,
+        role: (item.role === 'first_frame' || item.role === 'last_frame' ? item.role : 'reference') as CloudVideoImageRole,
+        key: typeof item.asset_id === 'string' ? item.asset_id : undefined,
+      }));
+    const vids = Array.isArray(parsed.videos) ? parsed.videos : [];
+    const hasLast = imgs.some(i => i.role === 'last_frame');
+    // Prefer promoting to all-reference when videos exist or only first_frame + refs exist;
+    // preserve explicit first+last frames otherwise.
+    const reconciled = reconcileCloudVideoMediaInputs(imgs, vids, {
+      mode: vids.length > 0 || !hasLast ? 'reference-to-video' : 'first-last-frame',
+    });
+    next.images = reconciled.images.map(({ key: _k, ...rest }) => rest);
+    if (reconciled.videos.length > 0) next.videos = reconciled.videos;
+    else delete next.videos;
+    changed = true;
+  }
+
+  // 2. Model rejected `reference` image role (frame-only model whose catalog lacked max_input_images <= 2)
+  if (
+    !changed
+    && /reference.*not supported|does not support reference|unsupported.*role.*reference/i.test(errorMessage)
+    && Array.isArray(parsed.images)
+    && parsed.images.length > 0
+  ) {
+    const first = parsed.images.find(isRecord);
+    if (first && typeof first.asset_id === 'string') {
+      next.images = [{ asset_id: first.asset_id, role: 'first_frame' }];
+      delete next.videos;
+      changed = true;
+    }
+  }
+
+  // 3. Too many input images (e.g. "at most 2 images" / "max_input_images: 2")
+  if (!changed && Array.isArray(parsed.images)) {
+    const limitMatch = /(?:at most|max(?:imum)?|up to|limit(?:ed)? to|max_input_images\s*[:=]?)\s*(\d+)\s*(?:input\s*)?images?/i.exec(errorMessage);
+    if (limitMatch) {
+      const limit = Number(limitMatch[1]);
+      if (Number.isInteger(limit) && limit >= 1 && parsed.images.length > limit) {
+        next.images = parsed.images.slice(0, limit);
+        changed = true;
+      }
+    }
+  }
+
+  // 4. Unsupported generate_audio parameter or value
+  if ('generate_audio' in next && /generate_audio|audio.*not supported|unsupported.*audio/i.test(errorMessage)) {
+    delete next.generate_audio;
+    changed = true;
+  }
+
+  // 5. Ratio rejected when frame inputs are attached (or must be omitted / adaptive)
+  if (
+    'ratio' in next
+    && lower.includes('ratio')
+    && (lower.includes('first_frame') || lower.includes('last_frame') || lower.includes('adaptive') || lower.includes('not supported') || lower.includes('unsupported'))
+  ) {
+    if (lower.includes('adaptive') && next.ratio !== 'adaptive') {
+      next.ratio = 'adaptive';
+    } else {
+      delete next.ratio;
+    }
+    changed = true;
+  }
+
+  // 6. Resolution rejected with supported list in message (e.g. "supported resolutions: 480p, 1080p")
+  if (typeof next.resolution === 'string' && lower.includes('resolution')) {
+    const matches = [...errorMessage.matchAll(/\b(\d{3,4}p|\d+k)\b/gi)]
+      .map(m => m[1])
+      .filter(r => r.toLowerCase() !== String(next.resolution).toLowerCase());
+    if (matches.length > 0) {
+      const snapped = resolveCloudVideoResolution(String(next.resolution), { resolutions: [...new Set(matches)] });
+      if (snapped && snapped.toLowerCase() !== String(next.resolution).toLowerCase()) {
+        next.resolution = snapped;
+        changed = true;
+      }
+    }
+  }
+
+  if (!changed) return null;
+  const serialized = JSON.stringify(next);
+  return serialized === bodyStr ? null : serialized;
+}

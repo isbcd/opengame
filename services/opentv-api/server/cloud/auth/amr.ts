@@ -208,7 +208,7 @@ export function amr(
     async submit(actor: Attribution, key: string, body: string, modality: AmrMediaModality = 'video') {
       let targetPath = videoPath;
       let targetOrigin = base;
-      let timeoutMs = 30_000;
+      let timeoutMs = 90_000;
       let includeRole = true;
       if (modality === 'image') {
         let hasReferenceImages = false;
