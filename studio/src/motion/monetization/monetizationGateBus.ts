@@ -75,6 +75,24 @@ export function failureCardHookId(gate: Pick<MonetizationGateRequest, 'kind' | '
   return gate.reason === 'billing_past_due' ? 'failure_card_billing_attention' : 'failure_card_topup';
 }
 
+export function resolveGateWorkType(
+  gate: Pick<MonetizationGateRequest, 'workType' | 'modality' | 'studioId'> | null | undefined,
+): V2WorkType | undefined {
+  if (gate?.workType) return gate.workType;
+  if (gate?.studioId === 'game') return undefined;
+  if (gate?.modality === 'image') return 'design';
+  if (gate?.modality === 'video') return 'motion';
+  if (gate?.modality === 'audio') return 'other';
+  return undefined;
+}
+
+export function gateV2Context(
+  gate: Pick<MonetizationGateRequest, 'workType' | 'modality' | 'studioId'> | null | undefined,
+): { studio: string | undefined; workType?: V2WorkType } {
+  const workType = resolveGateWorkType(gate);
+  return { studio: gate?.studioId, ...(workType ? { workType } : {}) };
+}
+
 /** Broadcasts that local provider catalog and account summary caches should refresh their entitlement state. */
 export function notifyEntitlementStateChanged() {
   if (typeof window === 'undefined') return;

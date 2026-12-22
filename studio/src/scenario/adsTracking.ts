@@ -34,10 +34,13 @@ export function resolveAdsV2WorkType(hints: AdsWorkTypeHint = {}): V2WorkType {
   if (hint === 'image') return 'design';
   if (hint === 'video') return 'motion';
   if (hint === 'audio') return 'other';
-  const tag = (hints.filterValue ?? hints.sceneId ?? '').toLowerCase();
-  if (tag === 'landing' || tag.includes('landing') || tag.includes('website') || tag.includes('shopify')) return 'website';
-  if (tag === 'video' || tag.includes('video') || tag.includes('reel') || tag.includes('cinema')) return 'motion';
-  if (tag === 'image' || tag.includes('poster') || tag.includes('photo') || tag.includes('image') || tag.includes('design')) return 'design';
+  for (const candidate of [hints.filterValue, hints.sceneId]) {
+    const tag = (candidate ?? '').toLowerCase();
+    if (!tag) continue;
+    if (tag === 'landing' || tag.includes('landing') || tag.includes('website') || tag.includes('shopify')) return 'website';
+    if (tag === 'video' || tag.includes('video') || tag.includes('reel') || tag.includes('cinema') || tag.includes('motion') || tag === 'gemini-4-neon') return 'motion';
+    if (tag === 'image' || tag.includes('poster') || tag.includes('photo') || tag.includes('image') || tag.includes('design')) return 'design';
+  }
   return 'none';
 }
 
@@ -178,7 +181,7 @@ export function reportAdsWorkbenchSurfaceShown(
   sceneId?: string,
   modalityOrOptions?: Click['modality'] | 'landing' | 'all' | AdsWorkTypeHint,
 ): void {
-  const options: AdsWorkTypeHint = typeof modalityOrOptions === 'string'
+  const hints: AdsWorkTypeHint = typeof modalityOrOptions === 'string'
     ? { modality: modalityOrOptions }
     : (modalityOrOptions ?? {});
   send('surface_view', {
@@ -188,7 +191,7 @@ export function reportAdsWorkbenchSurfaceShown(
     ...slugField('scene_id', sceneId),
     ...(filterValue === undefined ? {} : optionId(filterValue)),
   });
-  const inferredModality = options.modality ?? (filterValue === 'video' || filterValue === 'image' ? filterValue : undefined);
+  const inferredModality = hints.modality ?? (filterValue === 'video' || filterValue === 'image' ? filterValue : undefined);
   trackV2ElementViewed({
     page: 'studio',
     area: 'modal',
@@ -198,7 +201,7 @@ export function reportAdsWorkbenchSurfaceShown(
     ...adsV2Context({
       filterValue,
       sceneId,
-      ...options,
+      ...hints,
       ...(inferredModality ? { modality: inferredModality } : {}),
     }),
   });

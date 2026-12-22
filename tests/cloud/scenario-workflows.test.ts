@@ -696,6 +696,36 @@ test('runCloudScenario emits authoritative OpenDesign 2.0 work_created (deduped 
     ),
   );
 
+  // 4. Export failure on bundle LIMIT_EXCEEDED -> HTTP 400 INVALID_ARGUMENT + validation/invalid_project/user
+  const { BundleBuildError } = await import(
+    new URL('../../gateway/scenario-bundle.ts', import.meta.url).href
+  );
+  const { isCloudError } = await import('../../src/contracts/errors.ts');
+  const limitStore: ScenarioRecordStore = {
+    ...store,
+    bundles: {
+      ...store.bundles!,
+      async saveBundle() {
+        throw new BundleBuildError('LIMIT_EXCEEDED', 'Scenario bundle exceeds 500 MB limit');
+      },
+    },
+  };
+  await assert.rejects(
+    runCloudScenario(
+      { ...deps, scenarioStores: { forOwner: () => limitStore } },
+      auth,
+      {
+        command: 'export',
+        runId: createdRun.id,
+        requestId: 'req-v2-export-limit',
+        locale: 'en',
+      },
+      async () => ({}),
+      () => ({ previewUrl: '' }),
+    ),
+    (err: unknown) => isCloudError(err) && err.code === 'INVALID_ARGUMENT' && err.status === 400,
+  );
+
   await cloudTracking.flush();
   await cloudTracking.shutdown();
 
@@ -711,7 +741,7 @@ test('runCloudScenario emits authoritative OpenDesign 2.0 work_created (deduped 
   assert.equal(workCreatedProps.trace_id, createReqId);
 
   const exportEvents = captured.filter(evt => evt.event === 'export_finished');
-  assert.equal(exportEvents.length, 2);
+  assert.equal(exportEvents.length, 3);
   const successExport = exportEvents.find(evt => (evt.properties as Record<string, unknown>).outcome === 'success')!;
   assert.equal((successExport.properties as Record<string, unknown>).export_id, bundle.bundleId);
   assert.equal((successExport.properties as Record<string, unknown>).work_id, createdRun.id);
@@ -720,10 +750,19 @@ test('runCloudScenario emits authoritative OpenDesign 2.0 work_created (deduped 
   assert.equal((successExport.properties as Record<string, unknown>).work_type, 'design');
   assert.equal((successExport.properties as Record<string, unknown>).trace_id, 'req-v2-export-ok');
 
-  const failExport = exportEvents.find(evt => (evt.properties as Record<string, unknown>).outcome === 'failure')!;
+  const failExport = exportEvents.find(evt => (evt.properties as Record<string, unknown>).trace_id === 'req-v2-export-fail')!;
+  assert.equal((failExport.properties as Record<string, unknown>).outcome, 'failure');
   assert.equal((failExport.properties as Record<string, unknown>).format, 'source_zip');
   assert.equal((failExport.properties as Record<string, unknown>).failure_stage, 'validation');
   assert.equal((failExport.properties as Record<string, unknown>).failure_code, 'invalid_project');
   assert.equal((failExport.properties as Record<string, unknown>).failure_category, 'user');
-  assert.equal((failExport.properties as Record<string, unknown>).trace_id, 'req-v2-export-fail');
+
+  const limitExport = exportEvents.find(evt => (evt.properties as Record<string, unknown>).trace_id === 'req-v2-export-limit')!;
+  assert.equal((limitExport.properties as Record<string, unknown>).outcome, 'failure');
+  assert.equal((limitExport.properties as Record<string, unknown>).work_id, createdRun.id);
+  assert.equal((limitExport.properties as Record<string, unknown>).work_type, 'design');
+  assert.equal((limitExport.properties as Record<string, unknown>).format, 'source_zip');
+  assert.equal((limitExport.properties as Record<string, unknown>).failure_stage, 'validation');
+  assert.equal((limitExport.properties as Record<string, unknown>).failure_code, 'invalid_project');
+  assert.equal((limitExport.properties as Record<string, unknown>).failure_category, 'user');
 });

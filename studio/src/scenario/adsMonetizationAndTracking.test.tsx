@@ -23,6 +23,7 @@ import { AdsCinemaLightbox } from './AdsCinemaLightbox';
 import { AdsEditorialBlueprint } from './AdsEditorialBlueprint';
 import { AdsTemplateCollection } from './AdsTemplateCollection';
 import { AdsTemplateRecreateDialog } from './AdsTemplateRecreateDialog';
+import { handleAdsMonetizationError } from './adsMonetization';
 import { reportAdsClick, reportAdsWorkbenchSurfaceShown, resolveAdsV2WorkType } from './adsTracking';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 import { marketplaceImageTemplates } from './marketplaceImageTemplates';
@@ -772,4 +773,161 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
       }
     },
   );
+
+  it('derives MonetizationGateModal v2 workType from modality (image->design, video->motion) across gate view, pricing click, and dismiss', async () => {
+    const v2ViewSpy = vi.spyOn(trackingV2, 'trackV2ElementViewedWithEntryId').mockImplementation(props => ({
+      status: 'queued',
+      entryId: props.entry_id ?? 'entry-fallback',
+    }));
+    const v2ClickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <MonetizationGateModal />
+        </I18nProvider>,
+      );
+    });
+
+    for (const [modality, expectedWorkType] of [
+      ['image', 'design'],
+      ['video', 'motion'],
+    ] as const) {
+      v2ViewSpy.mockClear();
+      v2ClickSpy.mockClear();
+
+      await act(async () => {
+        handleAdsMonetizationError(
+          Object.assign(new Error('Insufficient credits'), { status: 402 }),
+          { modality },
+        );
+      });
+
+      expect(v2ViewSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ area: 'entitlement_gate', element: 'gate' }),
+        expect.objectContaining({ studio: 'ads', workType: expectedWorkType }),
+      );
+
+      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      cta.addEventListener('click', event => event.preventDefault());
+      await act(async () => {
+        cta.click();
+      });
+      expect(v2ClickSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ area: 'entitlement_gate', element: 'recharge' }),
+        expect.objectContaining({ studio: 'ads', workType: expectedWorkType }),
+      );
+
+      const closeBtn = document.querySelector<HTMLButtonElement>('.om-mg-close')!;
+      await act(async () => {
+        closeBtn.click();
+      });
+      expect(v2ClickSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ area: 'entitlement_gate', element: 'dismiss', option_value: 'close_button' }),
+        expect.objectContaining({ studio: 'ads', workType: expectedWorkType }),
+      );
+    }
+  });
+
+  it('emits download_package element_clicked from the manual-mode last-step Export all footer button in ScenarioWorkspace', async () => {
+    const v2ClickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
+    const scenario = findScenario('design-full-chain')!;
+    const lastStep = scenario.steps.at(-1)!;
+    const steps: Record<string, unknown> = {};
+    for (const step of scenario.steps) {
+      steps[step.id] = {
+        stepId: step.id,
+        status: 'done',
+        iterations: [],
+        activeIterationId: null,
+        bindings: {},
+        draft: {},
+        links: {},
+      };
+    }
+    const run = {
+      schemaVersion: 1,
+      id: '33333333-3333-4333-8333-333333333333',
+      scenarioId: 'design-full-chain',
+      title: 'Footer Export Check',
+      locale: 'en',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      archivedAt: null,
+      revision: 1,
+      brief: { productName: 'Ceramic Mug' },
+      activeStepId: lastStep.id,
+      steps,
+      pool: [],
+    };
+    let exportCalls = 0;
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const parsed = init?.body ? JSON.parse(String(init.body)) as { arguments?: { scenario?: { command?: string } } } : null;
+      const command = parsed?.arguments?.scenario?.command;
+      if (command === 'export') {
+        exportCalls += 1;
+        return Response.json({
+          bundle: {
+            bundleId: '44444444-4444-4444-8444-444444444444',
+            runId: run.id,
+            filename: 'kit.zip',
+            bytes: 128,
+            sha256: 'abc',
+            archivePath: '/kit.zip',
+            downloadUrl: '/kit.zip',
+            signedDownloadUrl: '/kit.zip?sig=fresh',
+            downloadExpiresAt: Date.now() + 60_000,
+            entries: 1,
+          },
+        });
+      }
+      if (command === 'get' || command === 'create' || command === 'update_step' || command === 'patch') {
+        return Response.json({ run });
+      }
+      if (command === 'list') {
+        return Response.json({ runs: [run], nextOffset: null });
+      }
+      return Response.json({ items: [], runs: [], products: [] });
+    }) as typeof fetch;
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ScenarioWorkspace
+            scenarioId={scenario.id}
+            runId={run.id}
+            stepId={lastStep.id}
+            onRoute={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn().mockResolvedValue(true)}
+            onOpenProviders={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const footerBtn = await vi.waitFor(() => {
+      const btn = container.querySelector<HTMLButtonElement>('footer .om-scenario-primary-cta');
+      expect(btn?.textContent).toContain('Export all');
+      return btn!;
+    });
+
+    await act(async () => {
+      footerBtn.click();
+    });
+
+    await vi.waitFor(() => {
+      expect(exportCalls).toBe(1);
+    });
+    expect(v2ClickSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'studio',
+        area: 'studio_toolbar',
+        element: 'download_package',
+        option_value: 'zip',
+      }),
+      expect.objectContaining({ studio: 'motion', workType: 'design' }),
+    );
+  });
 });

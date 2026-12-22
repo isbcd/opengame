@@ -110,7 +110,18 @@ function classifyScenarioExportFailure(error: unknown): {
   if (code === 'POOL_ITEM_NOT_FOUND' || code === 'ASSET_NOT_FOUND' || code === 'ASSET_VERSION_UNAVAILABLE' || code === 'EMPTY_BUNDLE' || code === 'NO_EXPORTABLE_ITEMS') {
     return { stage: 'validation', code: 'missing_assets', category: 'user' };
   }
-  if (code === 'INVALID_ARGUMENT' || code === 'RUN_NOT_FOUND' || code === 'SCENARIO_NOT_FOUND' || code === 'STEP_NOT_FOUND' || code === 'NOT_FOUND' || code === 'SCENARIO_CONFLICT' || code === 'DESIGN_CONFLICT' || code === 'VERSION_CONFLICT') {
+  if (
+    code === 'INVALID_ARGUMENT' ||
+    code === 'LIMIT_EXCEEDED' ||
+    code === 'REQUEST_ID_CONFLICT' ||
+    code === 'RUN_NOT_FOUND' ||
+    code === 'SCENARIO_NOT_FOUND' ||
+    code === 'STEP_NOT_FOUND' ||
+    code === 'NOT_FOUND' ||
+    code === 'SCENARIO_CONFLICT' ||
+    code === 'DESIGN_CONFLICT' ||
+    code === 'VERSION_CONFLICT'
+  ) {
     return { stage: 'validation', code: 'invalid_project', category: 'user' };
   }
   return { stage: 'package', code: 'package_failed', category: 'infra' };
