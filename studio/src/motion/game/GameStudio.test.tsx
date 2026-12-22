@@ -196,7 +196,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
         };
         return jsonResponse(currentAccount);
       }
-      if (url === '/cloud-api/games' && method === 'GET') {
+      if (url.split('?')[0] === '/cloud-api/games' && method === 'GET') {
         return jsonResponse({ games: [templateGame, myGame] });
       }
       if (/^\/motion-api\/games\/[^/]+\/preview-url/.test(url) && method === 'GET') {
@@ -699,7 +699,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
       closeMonetizationGate();
     });
     customFetchHandler = (url, method) => {
-      if (url === '/cloud-api/games' && method === 'GET') {
+      if (url.split('?')[0] === '/cloud-api/games' && method === 'GET') {
         return Promise.reject(new TypeError('Failed to fetch'));
       }
       return null;
@@ -818,7 +818,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     });
     currentAccount = { state: 'signed-out', consoleUrl: 'https://open-design.ai' };
     customFetchHandler = (url, method) => {
-      if (url === '/cloud-api/games' && method === 'GET') {
+      if (url.split('?')[0] === '/cloud-api/games' && method === 'GET') {
         return jsonResponse({ games: [templateGame, myGame, remixedMine] });
       }
       return null;

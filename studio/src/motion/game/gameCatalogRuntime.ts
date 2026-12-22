@@ -1,3 +1,4 @@
+import { readLocale } from '../../i18n/localePreference';
 import { normalizeGameCatalog } from './gameCatalogValidation';
 import type { GameTrialRequest } from '../../../../shared/game-trial-request';
 import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
@@ -846,14 +847,12 @@ const inflightGameCatalog = new Map<string, Promise<GameCatalog>>();
 
 export const gameApi = {
   randomTrial: (request: GameTrialRequest) => motionApi<SelectRandomGameFeedResult>('/games/random-trial', json(request)),
-  catalog: async (locale?: string) => {
+  catalog: async (locale?: string, view: 'cards' | 'search' = 'cards') => {
     const cloud = getCachedCloudDisklessMode();
-    const localeKey = locale?.trim() || '';
-    if (!cloud) {
-      const existing = inflightGameCatalog.get(localeKey);
-      if (existing) return existing;
-    }
-    const path = localeKey ? `/games?locale=${encodeURIComponent(localeKey)}` : '/games';
+    const localeKey = locale?.trim() || (cloud ? readLocale() : '');
+    const existing = !cloud && inflightGameCatalog.get(localeKey);
+    if (existing) return existing;
+    const path = localeKey ? `/games?locale=${encodeURIComponent(localeKey)}${cloud && view === 'cards' ? '&view=cards' : ''}` : '/games';
     const run = retryOnTimeout(
       () => runWithRequestTimeout(
         signal => motionApi<GameCatalog>(path, { signal }),

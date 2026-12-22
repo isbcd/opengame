@@ -15,6 +15,7 @@ import {
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
 import { parseConfig } from '../../src/infra/config.ts';
+import { PublicGameCatalog } from '../../src/routes/games/public-catalog.ts';
 import { createGamesRouter } from '../../src/routes/games/index.ts';
 import { createGamePlayRoutes } from '../../src/routes/games/play.ts';
 import {
@@ -1306,4 +1307,29 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     assert.equal(r3.status, 200);
     assert.equal(readCount, 1);
   });
+});
+
+it('keeps public card lists scoped to locale, publication and live visibility without mutating details', async () => {
+  const card = {
+    id: 'space-race', title: 'Race', source: 'template', status: 'published', description: 'Speed', controls: 'Tap',
+    i18n: { fr: { title: 'Course', description: 'Vitesse' }, de: { title: 'Rennen' } },
+  } as import('../../shared/game-contract.ts').GameCard;
+  const gameIds = new Set([card.id]);
+  const root = { dir: '', fromPrism: true, publicationId: 'first', gameIds, cards: new Map([[card.id, card]]) };
+  const source = new BuiltinTemplateGameSource({ cacheDir: null, resolveTemplatesRoot: async () => root });
+  const catalog = new PublicGameCatalog(source);
+  const original = JSON.stringify(await source.catalog());
+  const french = await catalog.cardList('fr');
+  assert.deepEqual(JSON.parse(french).games, [{
+    id: card.id, title: 'Race', source: 'template', status: 'published', i18n: { fr: { title: 'Course' } },
+  }]);
+  assert.equal(await catalog.cardList('fr'), french);
+  assert.deepEqual(JSON.parse(await catalog.cardList('de')).games[0].i18n, { de: { title: 'Rennen' } });
+  assert.equal(JSON.stringify(await source.catalog()), original);
+  gameIds.clear();
+  assert.deepEqual(JSON.parse(await catalog.cardList('fr')).games, []);
+  root.publicationId = 'second';
+  gameIds.add(card.id);
+  root.cards.set(card.id, { ...card, title: 'New race' });
+  assert.equal(JSON.parse(await catalog.cardList('fr')).games[0].title, 'New race');
 });
