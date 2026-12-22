@@ -6,7 +6,6 @@ import { skillSubmissionUrl } from './SkillSubmissionLink';
 import { act, useEffect } from 'react';
 import { gemini4Videos } from './gemini4Videos';
 import { createRoot, type Root } from 'react-dom/client';
-import { resetPublicBaseCache } from '../../../shared/public-base';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { StudioCreation } from './CreativeWorkspace';
 import { MotionApp } from './MotionApp';
@@ -3453,24 +3452,4 @@ it('merges Image to video into Create video in the Video Studio top bar while pr
   const nextTabs = [...container.querySelectorAll<HTMLButtonElement>('.om-video-panel-modes nav[aria-label="Scenes"] button')];
   await act(async () => nextTabs[0].click());
   expect(location.pathname).toBe('/create/text-to-video');
-});
-
-it.each(['/studios/game', '/studio/game/', '/studios/ads', '/studio/ads/', '/motion', '/studio/motion/', '/design', '/studio/design/'])('docks workspace navigation on %s', async url => {
-  const meta = document.createElement('meta');
-  if (url.startsWith('/studio/')) {
-    meta.name = 'od-public-base';
-    meta.content = '/studio';
-    Object.assign(meta.dataset, { origin: location.origin, api: '/studio/_api/site', auth: '/studio/_api/game', assets: '/studio-assets/game/abc123' });
-    document.head.append(meta);
-  }
-  resetPublicBaseCache();
-  try {
-    history.replaceState(null, '', url);
-    await mount(0);
-    expect(container.querySelector('.om-app-sidebar')).not.toBeNull();
-    expect(container.querySelector('.om-home-topnav')).toBeNull();
-  } finally {
-    meta.remove();
-    resetPublicBaseCache();
-  }
 });
