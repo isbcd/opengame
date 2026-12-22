@@ -18,7 +18,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { pluginRoot } from '../hyperframes.ts';
 import { redactDiagnostic } from '../scripts/diagnostic-redaction.mjs';
 import { zip } from '../scripts/zip.mjs';
-import { DesignError, designProjectsFor, designScenarioToV2WorkType, hasPersistedDesignEntry, isAuthoredDesignProject } from '../design-projects.ts';
+import { DesignError, designProjectsFor, designScenarioToV2WorkSubCategory, designScenarioToV2WorkType, hasPersistedDesignEntry, isAuthoredDesignProject } from '../design-projects.ts';
 import { GameError, gameProjectsFor } from '../game-projects.ts';
 import type { Phase1Service } from '../phase1.ts';
 import { assetMediaUrl, assetReadToolResult, assetVersion, type AssetReadResult, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
@@ -9071,6 +9071,7 @@ export class SuperAgentConversations {
             void Promise.resolve(bridge.hooks.onWorkUsableReached(deliveryActor, {
               workId: project.projectId,
               workType: designScenarioToV2WorkType(detail.scenario),
+              workSubCategory: designScenarioToV2WorkSubCategory(detail.scenario),
               studio: 'design',
               dedupKey: `design:${revisionKey}`.slice(0, 200),
               verification: 'preview_verified',
@@ -13401,12 +13402,28 @@ export class SuperAgentConversations {
         occurredAt: new Date(finishedAt),
       };
     } else {
+      const latestTouchedDesignId = [...(active.touchedDesignIds ?? [])].at(-1);
+      const matchedDesignArtifact = latestTouchedDesignId
+        ? [...active.chat.artifacts].reverse().find(a => a.kind === 'design-project' && a.projectId === latestTouchedDesignId)
+        : [...active.chat.artifacts].reverse().find(a => a.kind === 'design-project');
+      let v1DesignScenario = matchedDesignArtifact?.scenario;
+      const fallbackDesignId = latestTouchedDesignId ?? matchedDesignArtifact?.projectId;
+      if (!v1DesignScenario && fallbackDesignId) {
+        v1DesignScenario = (await designProjectsFor(this.store.directory).get(fallbackDesignId).catch(() => null))?.scenario;
+      }
+      const turnUserMsg = active.turnUserMessageId
+        ? active.chat.messages.find(m => m.id === active.turnUserMessageId)
+        : [...active.chat.messages].reverse().find(m => m.role === 'user');
+      const safeDesignScenario = isDesignScenario(v1DesignScenario)
+        ? v1DesignScenario
+        : (safeIntent === 'image' && /^\[Mode:\s*Design Studio\b/i.test((turnUserMsg?.text ?? '').trim()) ? 'image' : undefined);
       this.options.tracking?.track('super_agent_turn_result', {
         runtime_kind: runtimeKind,
         engine: safeEngine,
         ...(safeModelId ? { model_id: safeModelId } : {}),
         permission_mode: this.resolveEffectivePermissionMode(active) === 'auto' ? 'auto' : 'on-request',
         intent: safeIntent,
+        ...(safeDesignScenario ? { design_scenario: safeDesignScenario } : {}),
         outcome: turnOutcome,
         duration_ms: Math.min(86_400_000, active.chat.lastTurnDurationMs ?? 0),
         tool_call_count: turnToolCallCount,
@@ -13826,11 +13843,17 @@ export class SuperAgentConversations {
             turnId: canonicalFeedbackTurnId,
           })).catch(() => {});
         } else {
+          const fbDesignArtifact = [...(chat?.artifacts ?? [])].reverse().find(a => a.kind === 'design-project');
+          const fbFirstUserText = (chat?.messages ?? []).find(m => m.role === 'user')?.text ?? '';
+          const fbDesignScenario = isDesignScenario(fbDesignArtifact?.scenario)
+            ? fbDesignArtifact.scenario
+            : (safeIntent === 'image' && /^\[Mode:\s*Design Studio\b/i.test(fbFirstUserText.trim()) ? 'image' : undefined);
           this.options.tracking?.track('super_agent_turn_feedback', {
             runtime_kind: superAgentRuntimeKind(chat?.runtimeId),
             engine: safeEngine,
             ...(safeModelId ? { model_id: safeModelId } : {}),
             intent: safeIntent,
+            ...(fbDesignScenario ? { design_scenario: fbDesignScenario } : {}),
             feedback_scene: inferredScene,
             action: resolvedAction,
             rating: nextRating,

@@ -2940,6 +2940,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         .recordWorkCreated({
           workId: event.workId,
           workType: event.workType,
+          workSubCategory: event.workSubCategory ?? null,
           studio: event.studio,
           authorAccountId: actor.accountId,
           workspaceId: actor.externalWorkspaceId,
@@ -2978,6 +2979,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         .recordUsableReached({
           workId: event.workId,
           workType: event.workType,
+          workSubCategory: event.workSubCategory ?? null,
           dedupKey: event.dedupKey,
           verification: event.verification,
           hasManualEdit: event.hasManualEdit,

@@ -60,6 +60,8 @@ import { HomeTopNav } from './HomeTopNav';
 import { BlackFridayTopBanner, resetBlackFridayImpression } from './BlackFridayTopBanner';
 import { McpTemplateShowcase } from './McpTemplateShowcase';
 import { findSuperAgentMode, ModeResourceShowcase } from '../super-agent/ModeResourceShowcase';
+import { DesignModuleDeck } from '../super-agent/DesignModuleDeck';
+import { DEFAULT_MODE_COMPOSER_OPTIONS, ModeComposerTopBar } from '../super-agent/ModeComposerControls';
 import { ConversationStream } from '../super-agent/ConversationStream';
 import { clearCommunityTabRequest, requestCommunityFeed } from './game/gameCommunityFeedData';
 import { GameCommunityFeed } from './game/GameCommunityFeed';
@@ -1711,6 +1713,36 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
       });
     }
 
+    const designModuleExpectations: ReadonlyArray<[string, string, string]> = [
+      ['image', 'image', 'design'],
+      ['prototype', 'prototype', 'prototype'],
+      ['mobile-app', 'mobile_app', 'prototype'],
+      ['deck', 'deck', 'ppt'],
+      ['document', 'document', 'design'],
+      ['poster', 'poster', 'design'],
+      ['web-clone', 'web_clone', 'website'],
+      ['live-artifact', 'live_artifact', 'prototype'],
+      ['webgl', 'webgl', 'prototype'],
+    ];
+    for (const [designModule, expectedScene, expectedWorkType] of designModuleExpectations) {
+      const arrival = resolveV2PageArrival(
+        {
+          ...readWorkspacePage('', '', '/agent'),
+          superAgent: true,
+          superAgentMode: 'design',
+          superAgentDesignModule: designModule as never,
+        },
+        baseCtx,
+      );
+      expect(arrival).toMatchObject({
+        page: 'home',
+        scene: expectedScene,
+        studio: 'super_agent',
+        workType: expectedWorkType,
+        arrivalKey: `home:agent:design:${designModule}`,
+      });
+    }
+
     // Default Super Agent composer vs active chat
     expect(resolveV2PageArrival(readWorkspacePage('', '', '/agent'), baseCtx)).toMatchObject({
       page: 'home',
@@ -2849,5 +2881,111 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
       e => e.event_name === 'element_viewed' && e.properties.area === 'game_community',
     );
     expect(postHideCommunityViews).toHaveLength(1);
+  });
+
+  it('tracks Design Studio task switching across DesignModuleDeck and ModeComposerTopBar while ignoring already-selected tasks and suppressed slots', async () => {
+    const { events } = stubTrackingFetch();
+    configureTrackingV2(v2RuntimeConfig());
+    const designCtx: V2RouteContextValue = {
+      arrival: { arrivalKey: 'home:agent:design:prototype', page: 'home', scene: 'prototype', studio: 'super_agent', workType: 'prototype' },
+      suppressed: false,
+    };
+    const onSelectImage = vi.fn();
+    const onSelectScenario = vi.fn();
+
+    await act(async () => {
+      root!.render(
+        createElement(
+          V2RouteContext.Provider,
+          { value: designCtx },
+          createElement(DesignModuleDeck, {
+            isHtml: true,
+            activeScenario: 'prototype',
+            onSelectImage,
+            onSelectScenario,
+          }),
+        ),
+      );
+    });
+
+    const deckButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-design-deck-card'));
+    expect(deckButtons.length).toBeGreaterThanOrEqual(9);
+    // Slot 0 is 'prototype' (already selected) -> should NOT emit a click event
+    await act(async () => { deckButtons[0]!.click(); });
+    await flushTrackingV2();
+    expect(events.filter(e => e.event_name === 'element_clicked')).toHaveLength(0);
+
+    // Slot 2 is 'mobile-app', Slot 1 is 'image', Slot 7 is 'poster'
+    await act(async () => {
+      deckButtons[2]!.click();
+      deckButtons[1]!.click();
+      deckButtons[7]!.click();
+    });
+    await flushTrackingV2();
+
+    const deckClicks = events.filter(e => e.event_name === 'element_clicked');
+    expect(deckClicks.map(e => e.properties.option_value)).toEqual(['mobile_app', 'image', 'poster']);
+    expect(deckClicks[0]).toMatchObject({
+      studio: 'super_agent',
+      work_type: 'prototype',
+      properties: { page: 'home', scene: 'prototype', area: 'composer', element: 'category_select', option_value: 'mobile_app' },
+    });
+
+    // Suppressed context -> zero extra clicks
+    await act(async () => {
+      root!.render(
+        createElement(
+          V2RouteContext.Provider,
+          { value: { ...designCtx, suppressed: true } },
+          createElement(DesignModuleDeck, {
+            isHtml: true,
+            activeScenario: 'prototype',
+            onSelectImage,
+            onSelectScenario,
+          }),
+        ),
+      );
+    });
+    const suppressedButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-design-deck-card'));
+    await act(async () => { suppressedButtons[3]!.click(); });
+    await flushTrackingV2();
+    expect(events.filter(e => e.event_name === 'element_clicked')).toHaveLength(3);
+
+    // ModeComposerTopBar header module picker -> open menu and pick 'web-clone'
+    const onChange = vi.fn();
+    await act(async () => {
+      root!.render(
+        createElement(
+          V2RouteContext.Provider,
+          { value: designCtx },
+          createElement(ModeComposerTopBar, {
+            modeId: 'design',
+            designSlot: 'header',
+            options: { ...DEFAULT_MODE_COMPOSER_OPTIONS, designFormat: 'html', designScenario: 'prototype' },
+            onChange,
+            onOpenResourcePicker: () => {},
+            onOpenModelSettings: () => {},
+          }),
+        ),
+      );
+    });
+    const headerTrigger = document.querySelector<HTMLButtonElement>('.om-sa-design-inner-pill');
+    expect(headerTrigger).not.toBeNull();
+    await act(async () => { headerTrigger!.click(); });
+    const menuOptions = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    const webCloneOption = menuOptions.find(btn => btn.textContent?.includes('Website clone'));
+    expect(webCloneOption).toBeDefined();
+    await act(async () => { webCloneOption!.click(); });
+    await flushTrackingV2();
+
+    const allClicks = events.filter(e => e.event_name === 'element_clicked');
+    expect(allClicks).toHaveLength(4);
+    expect(allClicks[3]!.properties).toMatchObject({
+      page: 'home',
+      scene: 'prototype',
+      area: 'composer',
+      element: 'category_select',
+      option_value: 'web_clone',
+    });
   });
 });

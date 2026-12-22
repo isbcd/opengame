@@ -45,6 +45,8 @@ import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import { resolveCodexTraceSampleRate, shouldSampleCodexTurn } from '../shared/codex-session-tracking.ts';
 import { providerTrackingMeta, recordMediaGenerationResult, resolveResultErrorFields, sanitizeScriptTelemetryAttribution, scriptProviderTrackingMeta } from '../gateway/media-telemetry.ts';
 import { productionApi } from '../gateway/opendesign.ts';
+import { createSignedInAccountIdResolver } from '../shared/tracking.ts';
+import { createNodeTracking } from '../tracking/node.ts';
 
 function fakeTracker() {
   const events: any[] = [];
@@ -3170,4 +3172,164 @@ test('media_generation_result records bounded invalid_param and invalid_reason o
   assert.equal(validProperties(omEvents, 'media_generation_result', { ...baseValid, invalid_param: 'model', invalid_reason: 'model_unavailable' }), true);
   assert.equal(validProperties(omEvents, 'media_generation_result', { ...baseValid, invalid_param: 'secret_raw_field' }), false);
   assert.equal(validProperties(omEvents, 'media_generation_result', { ...baseValid, invalid_reason: 'other' }), false);
+});
+
+test('Design Studio scenario telemetry & signed-in amr_user_id propagation on Node PostHog events', async () => {
+  // 1) Signed-in account resolver attaches amr_user_id & user_id while signed in, and drops them immediately on sign-out / pendingLogin
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'om-account-telemetry-'));
+  try {
+    const credentialsDir = path.join(tempDir, 'account', 'credentials');
+    await mkdir(credentialsDir, { recursive: true });
+    const configPath = path.join(credentialsDir, 'config.json');
+    const resolveUserId = createSignedInAccountIdResolver(tempDir, {});
+
+    // Unsigned / no config file
+    assert.equal(resolveUserId(), undefined);
+
+    const sentBatches: any[] = [];
+    const nodeTracker = createNodeTracking({
+      registry: omEvents,
+      identity: { installation_id: randomUUID(), utm_source: null, created_at: new Date().toISOString() },
+      host: 'https://us.i.posthog.com',
+      token: ['phc', 'testtoken123456'].join('_'),
+      appVersion: '2.0.0-test',
+      env: 'test',
+      testRunId: randomUUID(),
+      entrypoint: 'worker',
+      enabled: true,
+      flushIntervalMs: 0,
+      resolveEventIdentity: () => {
+        const uid = resolveUserId();
+        return uid ? { user_id: uid } : undefined;
+      },
+      fetch: async (_url, init) => {
+        const parsed = JSON.parse(String(init?.body ?? '{}'));
+        sentBatches.push(...(parsed.batch ?? []));
+        return new Response(JSON.stringify({ status: 1 }), { status: 200 });
+      },
+    });
+
+    // Pending login must NOT leak unconfirmed user_id
+    await writeFile(configPath, JSON.stringify({
+      profiles: {
+        prod: {
+          controlKey: 'ck_1',
+          controlKeyId: 'ckid_1',
+          runtimeKey: 'rk_1',
+          pendingLogin: true,
+          user: { id: 'amr_pending_user' },
+        },
+      },
+    }), 'utf8');
+    nodeTracker.track('super_agent_turn_result', {
+      runtime_kind: 'local-direct',
+      engine: 'codex',
+      permission_mode: 'auto',
+      intent: 'website',
+      design_scenario: 'prototype',
+      outcome: 'completed',
+      duration_ms: 1200,
+      tool_call_count: 2,
+      approval_count: 0,
+      artifact_count: 1,
+    });
+    await nodeTracker.flush();
+    assert.equal(sentBatches.length, 1);
+    assert.equal('amr_user_id' in sentBatches[0].properties, false);
+    assert.equal('user_id' in sentBatches[0].properties, false);
+    assert.equal(sentBatches[0].properties.design_scenario, 'prototype');
+
+    // Confirmed active sign-in -> attaches amr_user_id and user_id while keeping distinct_id = installation_id
+    await delay(15);
+    await writeFile(configPath, JSON.stringify({
+      profiles: {
+        prod: {
+          controlKey: 'ck_1',
+          controlKeyId: 'ckid_1',
+          runtimeKey: 'rk_1',
+          pendingLogin: false,
+          user: { id: 'usr_cloud_98765', email: 'private@example.com', name: 'Private Name' },
+        },
+      },
+    }), 'utf8');
+    nodeTracker.track('super_agent_turn_result', {
+      runtime_kind: 'local-direct',
+      engine: 'codex',
+      permission_mode: 'auto',
+      intent: 'image',
+      design_scenario: 'image',
+      outcome: 'completed',
+      duration_ms: 800,
+      tool_call_count: 1,
+      approval_count: 0,
+      artifact_count: 1,
+    });
+    await nodeTracker.flush();
+    assert.equal(sentBatches.length, 2);
+    assert.equal(sentBatches[1].properties.amr_user_id, 'usr_cloud_98765');
+    assert.equal(sentBatches[1].properties.user_id, 'usr_cloud_98765');
+    assert.equal(sentBatches[1].properties.design_scenario, 'image');
+    assert.equal('email' in sentBatches[1].properties, false);
+
+    // Sign-out (config removed) -> immediately clears amr_user_id
+    await rm(configPath, { force: true });
+    nodeTracker.track('super_agent_turn_result', {
+      runtime_kind: 'local-direct',
+      engine: 'codex',
+      permission_mode: 'auto',
+      intent: 'slides',
+      design_scenario: 'deck',
+      outcome: 'completed',
+      duration_ms: 950,
+      tool_call_count: 2,
+      approval_count: 0,
+      artifact_count: 1,
+    });
+    await nodeTracker.flush();
+    assert.equal(sentBatches.length, 3);
+    assert.equal('amr_user_id' in sentBatches[2].properties, false);
+    assert.equal(sentBatches[2].properties.design_scenario, 'deck');
+    nodeTracker.close();
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+
+  // 2) Design tool input/result extraction across all 8 Design tasks + rejection of arbitrary values
+  const allScenarios = ['prototype', 'mobile-app', 'deck', 'document', 'web-clone', 'live-artifact', 'webgl', 'image'] as const;
+  for (const sc of allScenarios) {
+    assert.deepEqual(
+      toolInputFields('openmotion_design_project', { action: 'create', scenario: sc }),
+      { action: 'create', design_scenario: sc },
+    );
+    assert.deepEqual(
+      toolInputFields('opendesign_project_write', { studio: 'design', action: 'create', params: { scenario: sc } }),
+      { action: 'create', design_scenario: sc },
+    );
+    assert.deepEqual(
+      toolResultFields('openmotion_design_edit', { action: 'write', projectId: 'p1' }, { project: { id: 'p1', scenario: sc } }),
+      { design_scenario: sc },
+    );
+    assert.deepEqual(
+      toolResultFields('opendesign_file_write', { studio: 'design', action: 'write', projectId: 'p1' }, { project: { id: 'p1', scenario: sc } }),
+      { design_scenario: sc },
+    );
+  }
+  assert.deepEqual(
+    toolInputFields('openmotion_design_project', { action: 'create', scenario: 'unlisted-free-text' }),
+    { action: 'create' },
+  );
+  assert.equal(
+    validProperties(omEvents, 'super_agent_turn_result', {
+      runtime_kind: 'local-direct',
+      engine: 'codex',
+      permission_mode: 'auto',
+      outcome: 'completed',
+      duration_ms: 100,
+      tool_call_count: 0,
+      approval_count: 0,
+      artifact_count: 0,
+      design_scenario: 'unlisted-scenario',
+    }),
+    false,
+  );
 });

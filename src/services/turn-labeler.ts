@@ -348,6 +348,21 @@ export const heuristicTurnClassifier: TurnClassifier = {
       else if (/(?:chart|data|数据)/i.test(text)) workSubCategory = 'data_story';
       else if (/(?:short|tiktok|reels|短视频)/i.test(text)) workSubCategory = 'social_short';
       else workSubCategory = 'explainer';
+    } else if (record.work_type === 'ppt') {
+      workSubCategory = 'deck';
+    } else if (record.work_type === 'website') {
+      workSubCategory = /(?:clone|rebuild|复刻|克隆|还原.*网)/i.test(text) ? 'web_clone' : 'landing_page';
+    } else if (record.work_type === 'prototype') {
+      if (/(?:mobile[\s-]*app|ios|android|phone|手机端|移动应用|小程序界面)/i.test(text)) workSubCategory = 'mobile_app';
+      else if (/(?:webgl|shader|3d|three\.?js|粒子)/i.test(text)) workSubCategory = 'webgl';
+      else if (/(?:live[\s-]*artifact|data\.json|实时数据|动态数据看板)/i.test(text)) workSubCategory = 'live_artifact';
+      else workSubCategory = 'prototype';
+    } else if (record.work_type === 'design') {
+      if (/(?:resume|report|document|cv|paper|简历|报告|文档|排印)/i.test(text)) workSubCategory = 'document';
+      else if (/(?:poster|banner|cover|海报|横幅|封面)/i.test(text)) workSubCategory = 'poster_banner';
+      else workSubCategory = 'image_design';
+    } else if (record.studio === 'design' && record.work_type === 'none') {
+      workSubCategory = 'image_design';
     }
 
     const hasUnmetTemplateNeed = /(?:template|模板|没有.*模板|缺少.*模板)/i.test(text);

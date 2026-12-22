@@ -14,6 +14,7 @@ import {
   actionSets,
   assetImportErrorCodes,
   capabilityExecutorKinds,
+  designScenarioIds,
   invalidFields,
   kernelStudioIds,
   mediaModalities,
@@ -296,6 +297,8 @@ export function toolInputFields(tool: string, input: unknown) {
       subAction?: unknown;
       verifier?: unknown;
       target?: unknown;
+      studio?: unknown;
+      scenario?: unknown;
       kind?: unknown;
       id?: unknown;
       params?: unknown;
@@ -309,7 +312,7 @@ export function toolInputFields(tool: string, input: unknown) {
     }
     : {};
   const params = args.params && typeof args.params === 'object' && !Array.isArray(args.params)
-    ? args.params as { subAction?: unknown; action?: unknown; command?: unknown }
+    ? args.params as { subAction?: unknown; action?: unknown; command?: unknown; scenario?: unknown }
     : undefined;
   const actions: readonly typeof toolDimensions.action[number][] = Object.hasOwn(actionSets, tool) ? actionSets[tool as keyof typeof actionSets] : [];
   const defaultAction =
@@ -367,12 +370,22 @@ export function toolInputFields(tool: string, input: unknown) {
   const templateId = templateRead && typeof rawTemplateId === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(rawTemplateId) ? rawTemplateId : undefined;
   const copyAttemptId = templateRead && typeof args.copyAttemptId === 'string' && uuid.test(args.copyAttemptId) ? args.copyAttemptId : undefined;
   const templateEntry = templateRead ? templateEntries.find(value => value === args.templateEntry) : undefined;
+  const supportsDesignScenario = tool === 'openmotion_design_project'
+    || tool === 'motion_design_project'
+    || tool === 'openmotion_design_edit'
+    || tool === 'motion_design_edit'
+    || ((tool === 'opendesign_project_write' || tool === 'opendesign_file_write' || tool === 'opendesign_present' || tool === 'opendesign_studio_action' || tool === 'opendesign_verify' || tool === 'opendesign_project_read') && args.studio === 'design');
+  const rawDesignScenario = args.scenario ?? params?.scenario;
+  const design_scenario = supportsDesignScenario
+    ? designScenarioIds.find(value => value === rawDesignScenario)
+    : undefined;
   return {
     ...(templateId ? { template_id: templateId } : {}), ...(copyAttemptId ? { copy_attempt_id: copyAttemptId } : {}),
     ...(templateEntry ? { template_entry: templateEntry } : {}),
     ...(action ? { action } : {}),
     ...(target ? { target } : {}),
     ...(modality ? { modality } : {}),
+    ...(design_scenario ? { design_scenario } : {}),
     ...(capability_id ? { capability_id } : {}),
     ...(dry_run !== undefined ? { dry_run } : {}),
     ...(fallback_raw_model !== undefined ? { fallback_raw_model } : {}),
@@ -381,11 +394,19 @@ export function toolInputFields(tool: string, input: unknown) {
 
 export function toolResultFields(tool: string, input: unknown, result: unknown) {
   const args = input && typeof input === 'object' && !Array.isArray(input)
-    ? input as { capabilityId?: unknown; id?: unknown; target?: unknown; model?: unknown; modality?: unknown }
+    ? input as { capabilityId?: unknown; id?: unknown; target?: unknown; studio?: unknown; scenario?: unknown; params?: { scenario?: unknown }; model?: unknown; modality?: unknown }
     : {};
   const value = result && typeof result === 'object' && !Array.isArray(result)
-    ? result as { capabilityId?: unknown; executorKind?: unknown; dryRun?: unknown; modality?: unknown; job?: { modality?: unknown } }
+    ? result as { capabilityId?: unknown; executorKind?: unknown; dryRun?: unknown; modality?: unknown; scenario?: unknown; project?: { scenario?: unknown }; job?: { modality?: unknown } }
     : {};
+  const supportsDesignScenario = tool === 'openmotion_design_project'
+    || tool === 'motion_design_project'
+    || tool === 'openmotion_design_edit'
+    || tool === 'motion_design_edit'
+    || ((tool === 'opendesign_project_write' || tool === 'opendesign_file_write' || tool === 'opendesign_present' || tool === 'opendesign_studio_action' || tool === 'opendesign_verify' || tool === 'opendesign_project_read') && args.studio === 'design');
+  const design_scenario = supportsDesignScenario
+    ? designScenarioIds.find(s => s === (value.project?.scenario ?? value.scenario ?? args.scenario ?? args.params?.scenario))
+    : undefined;
   const supportsModality = tool === 'openmotion_media_use'
     || tool === 'openmotion_assets_use'
     || tool === 'openmotion_assets'
@@ -403,7 +424,10 @@ export function toolResultFields(tool: string, input: unknown, result: unknown) 
   const isCapRun = tool === 'openmotion_capability_run' || tool === 'opendesign_capability_run';
   const isCapDiscover = tool === 'openmotion_capability_discover' || (tool === 'opendesign_discover' && args.target === 'capabilities');
   if (!isCapRun && !isCapDiscover) {
-    return modality ? { modality } : {};
+    return {
+      ...(modality ? { modality } : {}),
+      ...(design_scenario ? { design_scenario } : {}),
+    };
   }
   const capabilitySource = tool === 'opendesign_discover' ? (value.capabilityId ?? args.id) : (value.capabilityId ?? args.capabilityId);
   const capability_id = safeCapabilityId(capabilitySource);
@@ -414,6 +438,7 @@ export function toolResultFields(tool: string, input: unknown, result: unknown) 
     : undefined;
   return {
     ...(modality ? { modality } : {}),
+    ...(design_scenario ? { design_scenario } : {}),
     ...(capability_id ? { capability_id } : {}),
     ...(executor_kind ? { executor_kind } : {}),
     ...(dry_run !== undefined ? { dry_run } : {}),

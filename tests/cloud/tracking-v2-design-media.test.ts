@@ -1,12 +1,25 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
+import { designProjectsFor } from '../../design-projects.ts';
+import {
+  clearCloudTrackingActorCacheForTests,
+  installCloudTrackingBridgeHooks,
+  runWithCloudTrackingActor,
+} from '../../gateway/cloud-tracking-context.ts';
 import {
   extractPilotMediaGenerationEvent,
   extractPilotMediaGenerationEvents,
 } from '../../gateway/cloud/pilot/media-tracking.ts';
 import {
+  designScenarioToV2WorkSubCategory,
   designScenarioToV2WorkType,
   type CloudBridgeGenerationFinishedEvent,
+  type CloudBridgeWorkCreatedEvent,
+  type CloudBridgeWorkUsableEvent,
 } from '../../shared/cloud-tracking-bridge.ts';
 import { createCloudTracking } from '../../src/cloud-tracking.ts';
 import { agentChatProjects } from '../../src/db/schema/agent-conversations.ts';
@@ -17,6 +30,8 @@ import {
   resolveCloudProjectMediaAttribution,
   resolveMediaGenerateTrackingAttribution,
 } from '../../src/services/media-tracking-attribution.ts';
+import { runOfflineTurnLabelingBatch } from '../../src/services/turn-labeler.ts';
+import type { TurnColdArchiveRecord } from '../../src/services/turn-cold-archive.ts';
 import { WorkUsableMilestoneService } from '../../src/services/work-usable-milestones.ts';
 import { deterministicV2EventId, validateV2Event } from '../../tracking/v2/contract.ts';
 
@@ -921,6 +936,176 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
       const captured = capture.events[i]!;
       assert.equal(captured.properties.capability_id, cases[i]!.expected);
       assert.equal(captured.properties.$insert_id, captured.uuid);
+    }
+  });
+
+  it('maps every Design Studio task to its canonical v2 work_sub_category and threads it through DesignProjectService + offline labeling', async () => {
+    assert.equal(designScenarioToV2WorkSubCategory('prototype'), 'prototype');
+    assert.equal(designScenarioToV2WorkSubCategory('mobile-app'), 'mobile_app');
+    assert.equal(designScenarioToV2WorkSubCategory('deck'), 'deck');
+    assert.equal(designScenarioToV2WorkSubCategory('slides'), 'deck');
+    assert.equal(designScenarioToV2WorkSubCategory('document'), 'document');
+    assert.equal(designScenarioToV2WorkSubCategory('web-clone'), 'web_clone');
+    assert.equal(designScenarioToV2WorkSubCategory('live-artifact'), 'live_artifact');
+    assert.equal(designScenarioToV2WorkSubCategory('webgl'), 'webgl');
+    assert.equal(designScenarioToV2WorkSubCategory('image'), 'image_design');
+    assert.equal(designScenarioToV2WorkSubCategory('poster'), 'poster_banner');
+    assert.equal(designScenarioToV2WorkSubCategory('unknown-custom'), 'other');
+
+    const milestones = new WorkUsableMilestoneService(null);
+    await milestones.recordWorkCreated({
+      workId: 'design-sub-1',
+      workType: 'prototype',
+      workSubCategory: 'mobile_app',
+      studio: 'design',
+      createMode: 'brief',
+    });
+    assert.equal(milestones.getMemoryWorkSubCategory('design-sub-1'), 'mobile_app');
+
+    // Backfills workSubCategory on recordUsableReached if creation did not populate one
+    await milestones.recordWorkCreated({
+      workId: 'design-sub-2',
+      workType: 'prototype',
+      studio: 'design',
+      createMode: 'blank',
+    });
+    assert.equal(milestones.getMemoryWorkSubCategory('design-sub-2'), null);
+    await milestones.recordUsableReached({
+      workId: 'design-sub-2',
+      workType: 'prototype',
+      workSubCategory: 'webgl',
+      dedupKey: 'design:rev-1',
+      verification: 'preview_verified',
+    });
+    assert.equal(milestones.getMemoryWorkSubCategory('design-sub-2'), 'webgl');
+
+    // End-to-end DesignProjectService create + duplicate across Design scenarios
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'od-design-subcat-'));
+    const createdEvents: CloudBridgeWorkCreatedEvent[] = [];
+    const usableEvents: CloudBridgeWorkUsableEvent[] = [];
+    try {
+      installCloudTrackingBridgeHooks({
+        onWorkCreated(_actor, ev) {
+          createdEvents.push(ev);
+        },
+        onWorkUsableReached(_actor, ev) {
+          usableEvents.push(ev);
+        },
+        async onTurnStarted() {
+          return { isWorkUsableBeforeTurn: false };
+        },
+        onTurnFinished() {},
+        onFeedbackSubmitted() {},
+      });
+      const service = designProjectsFor(tempRoot);
+      const actor = {
+        accountId: 'acc-design-sub',
+        externalWorkspaceId: 'ws-design-sub',
+        workspaceType: 'personal' as const,
+        caller: 'own_agent' as const,
+        chatId: 'chat-design-sub',
+      };
+      const scenarios = [
+        ['prototype', 'prototype', 'prototype'],
+        ['mobile-app', 'prototype', 'mobile_app'],
+        ['deck', 'ppt', 'deck'],
+        ['document', 'design', 'document'],
+        ['poster', 'design', 'poster_banner'],
+        ['web-clone', 'website', 'web_clone'],
+        ['live-artifact', 'prototype', 'live_artifact'],
+        ['webgl', 'prototype', 'webgl'],
+      ] as const;
+
+      for (const [scenario, expectedWorkType, expectedSubCategory] of scenarios) {
+        const created = await runWithCloudTrackingActor(actor, tempRoot, () =>
+          service.create({
+            requestId: randomUUID(),
+            scenario,
+            title: `Test ${scenario}`,
+          }),
+        );
+        const ev = createdEvents.find(item => item.workId === created.id);
+        assert.ok(ev, `expected onWorkCreated for ${scenario}`);
+        assert.equal(ev.workType, expectedWorkType);
+        assert.equal(ev.workSubCategory, expectedSubCategory);
+      }
+
+      const firstCreatedId = createdEvents[1]!.workId; // mobile-app
+      const duplicated = await runWithCloudTrackingActor(actor, tempRoot, () =>
+        service.duplicate(firstCreatedId, { requestId: randomUUID(), title: 'Mobile Copy' }),
+      );
+      const dupEv = createdEvents.find(item => item.workId === duplicated.id);
+      assert.ok(dupEv, 'expected onWorkCreated for duplicate');
+      assert.equal(dupEv.createMode, 'remix');
+      assert.equal(dupEv.workSubCategory, 'mobile_app');
+      assert.equal(usableEvents.length, 0);
+    } finally {
+      installCloudTrackingBridgeHooks(null);
+      clearCloudTrackingActorCacheForTests();
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+
+    // Offline turn_labeled classifier populates work_sub_category for Design Studio tasks
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking(
+      '2.2.0',
+      {
+        APP_TRACKING_ENABLED: '1',
+        APP_TRACKING_ENV: 'test',
+        APP_POSTHOG_TOKEN: ['phc', 'testtoken123456'].join('_'),
+      },
+      { posthogFetch: capture.fetchFn },
+    );
+    const labelSamples: Array<{
+      turnId: string;
+      workType: 'ppt' | 'website' | 'prototype' | 'design' | 'none';
+      studio: 'design';
+      userText: string;
+      expected: string;
+    }> = [
+      { turnId: randomUUID(), workType: 'ppt', studio: 'design', userText: 'Create a 10-slide investor deck', expected: 'deck' },
+      { turnId: randomUUID(), workType: 'website', studio: 'design', userText: 'Clone https://linear.app homepage', expected: 'web_clone' },
+      { turnId: randomUUID(), workType: 'prototype', studio: 'design', userText: 'Design an iOS mobile app for fitness', expected: 'mobile_app' },
+      { turnId: randomUUID(), workType: 'prototype', studio: 'design', userText: 'Build an interactive WebGL particle hero', expected: 'webgl' },
+      { turnId: randomUUID(), workType: 'prototype', studio: 'design', userText: 'Build a clickable CRM prototype', expected: 'prototype' },
+      { turnId: randomUUID(), workType: 'design', studio: 'design', userText: 'Format a two-page resume document', expected: 'document' },
+      { turnId: randomUUID(), workType: 'design', studio: 'design', userText: 'Design a vertical 3:4 launch poster', expected: 'poster_banner' },
+      { turnId: randomUUID(), workType: 'none', studio: 'design', userText: 'Generate a minimalist product illustration', expected: 'image_design' },
+    ];
+    const nowIso = new Date().toISOString();
+    const expiresIso = new Date(Date.now() + 30 * 86_400_000).toISOString();
+    const archiveRecords: TurnColdArchiveRecord[] = labelSamples.map((sample, idx) => ({
+      turn_id: sample.turnId,
+      chat_id: `chat-label-${idx}`,
+      anon_session_key: `anon_design_label_${idx}`,
+      work_id: sample.workType === 'none' ? null : `work-label-${idx}`,
+      work_type: sample.workType,
+      studio: sample.studio,
+      turn_index: 1,
+      occurred_at: nowIso,
+      expires_at: expiresIso,
+      workspace_type: 'personal',
+      outcome: 'failure',
+      failure_stage: 'model',
+      is_work_modified: false,
+      is_usable_after_turn: false,
+      is_work_usable_before_turn: false,
+      tool_sequence: [],
+      attachment_kinds: [],
+      redacted_user_intent: sample.userText,
+      redacted_assistant_summary: '',
+    }));
+    const batchRes = await runOfflineTurnLabelingBatch({
+      records: archiveRecords,
+      cloudTracking: tracking,
+      labelVersion: 'v2.1-design-subcat',
+    });
+    await tracking.shutdown({ timeoutMs: 2000 });
+    assert.equal(batchRes.emitted, labelSamples.length);
+    for (const sample of labelSamples) {
+      const ev = capture.events.find(item => item.event === 'turn_labeled' && item.properties.turn_id === sample.turnId);
+      assert.ok(ev, `expected turn_labeled for ${sample.expected}`);
+      assert.equal(ev.properties.work_sub_category, sample.expected);
     }
   });
 });
