@@ -111,6 +111,8 @@ it.each([false, true])('corrects out-of-range music durations on blur and submit
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }); };
+  expect(input.closest('.om-sound-param-field')?.textContent).toContain('3–300 s');
+  expect([input.min, input.max]).toEqual(['3', '300']);
   await edit('2');
   await act(async () => prompt.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })));
   expect(generate).not.toHaveBeenCalled();

@@ -198,7 +198,7 @@ export function accountResumableMedia(job: GenerationJob): boolean {
   return job.model.provider === 'account' && ['image', 'video', 'audio'].includes(job.modality);
 }
 export const SETTLED_AUDIO_MESSAGE =
-  'OpenDesign could not confirm whether this audio was generated. The original task has ended and cannot be checked again. Generate again to create a new request.';
+  'The original task has ended without a confirmed audio result. Generate again to create a new request.';
 
 /** A failed audio task can be settled even when the provider cannot confirm its output. */
 export function settledAudioOutcome(job: {

@@ -1618,6 +1618,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
 
       const runCase = async (options: {
         remoteId: string;
+        modality?: 'audio' | 'image';
         pollResult: Awaited<ReturnType<PlatformModelGateway['pollTask']>>;
         library?: FakeLibraryFileStore;
         storage?: StoragePort;
@@ -1640,9 +1641,9 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
                   claimToken: v.claimToken,
                   remoteId: options.remoteId,
                   inputPayload: {
-                    modality: 'image',
-                    mode: 'text-to-image',
-                    modelId: 'nano-banana-3-lite',
+                    modality: options.modality ?? 'image',
+                    mode: options.modality === 'audio' ? 'text-to-audio' : 'text-to-image',
+                    modelId: options.modality === 'audio' ? 'elevenlabs-music-v2' : 'nano-banana-3-lite',
                     prompt: CANARY_PROMPT,
                     parameters: {},
                     assetName: 'OPEND-6961 Test',
@@ -1716,6 +1717,19 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
         const workerLog = captureWorkerLog(jobId, thrown);
         return { thrown, terminalDb, failedSse: failedSse[0]!, tracked: tracked[0]!, workerLog };
       };
+
+      for (const modality of ['audio', 'image'] as const) {
+        const code = modality === 'audio' ? 'audio_outcome_unknown' : 'media_execution_unknown';
+        const failed = await runCase({
+          modality, remoteId: 'original_task',
+          pollResult: {
+            remoteTaskId: 'original_task', status: 'failed',
+            error: { code, message: GATEWAY_ERROR_MESSAGES[code], outcomeUnknown: true },
+          },
+        });
+        assert.equal(failed.terminalDb.remoteTerminal, modality === 'audio');
+        assert.equal(failed.failedSse.remoteTerminal, modality === 'audio');
+      }
 
       // 1a. Provider failure (poll terminal failure) -> GatewayError('provider_error'), never STORAGE_ERROR
       const providerFail = await runCase({

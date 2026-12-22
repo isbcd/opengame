@@ -360,9 +360,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     });
     return () => { selectionRequest.current++; };
   }, [active, routeId, routeVersion, onAssetRoute, onError, clearPreview, selectVersion, missingVersion]);
+  const checkedJobs = useRef(new Set<string>());
   const knownConversations = useRef<AssetChatSummary[]>(initialHistory?.conversations ?? []);
   knownConversations.current = conversations;
   useEffect(() => subscribePrivateCacheInvalidation(() => {
+    checkedJobs.current.clear();
     knownJobs.current = [];
     knownConversations.current = [];
     jobsHydrated.current = false;
@@ -518,7 +520,6 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       return true;
     } catch (error) { tracking.reportAssetUpdate(changes, 'failure', modality); onError((error as Error).message); return false; }
   };
-  const checkedJobs = useRef(new Set<string>());
   const cancelJob = (job: GenerationJob) => { checkedJobs.current.delete(job.id); tracking.reportAssetsClick('asset_tasks', 'cancel_task', { modality: job.modality }); void assetRequest({ action: 'cancel', jobId: job.id }).then(() => setHistoryRetry(value => value + 1)).catch(error => onError(error.message)); };
   const retrySave = async (job: GenerationJob) => {
     tracking.reportAssetsClick('asset_tasks', 'retry_save', { modality: job.modality });
@@ -528,10 +529,12 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     } catch (error) { onError((error as Error).message.startsWith('SAVE_NOT_AVAILABLE:') ? t('The retained files are missing, changed or unreadable. Saving cannot be retried. No new generation was requested.') : (error as Error).message); }
   };
   const resumeJob = async (job: GenerationJob) => {
+    const epoch = getPrivateCacheEpoch();
     tracking.reportAssetsClick('asset_tasks', 'resume_task', { modality: job.modality });
     try {
       const { job: next } = await assetRequest<{ job: GenerationJob }>({ action: 'resume', jobId: job.id, requestId: `resume-${job.id}` });
-      checkedJobs.current.add(next.id);
+      if (epoch !== getPrivateCacheEpoch()) return;
+      if (job.model.provider === 'opendesign') checkedJobs.current.add(next.id);
       knownJobs.current = mergeAssetJobs(knownJobs.current, [next]); setJobs(knownJobs.current);
     } catch (error) { onError((error as Error).message); }
   };

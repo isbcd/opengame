@@ -1,6 +1,6 @@
 {
   "zh-CN": {
-    "OpenDesign could not confirm whether this audio was generated. The original task has ended and cannot be checked again. Generate again to create a new request.": "OpenDesign 无法确认该音频是否已生成。原任务已结束，无法再次查询。如需成品，请重新生成（将作为新请求提交）。",
+    "The original task has ended without a confirmed audio result. Generate again to create a new request.": "原任务已结束，无法确认音频是否已生成。重新生成将提交新请求。",
     "Original task checked. The result has been saved to your assets.": "已查询原任务：结果已保存到资产。",
     "Original task checked. The result is ready but could not be saved. Retry saving.": "已查询原任务：结果已生成，但未能保存。请重试保存。",
     "Original task checked. Its result is still not confirmed. You can check again later.": "已查询原任务：结果仍未确认，可稍后再查。",
@@ -532,7 +532,7 @@
     "Character reference": "人物参考"
   },
   "ja": {
-    "OpenDesign could not confirm whether this audio was generated. The original task has ended and cannot be checked again. Generate again to create a new request.": "OpenDesign はこのオーディオが生成されたかどうかを確認できませんでした。元のタスクは終了しており、再度確認することはできません。新しいリクエストとして再生成してください。",
+    "The original task has ended without a confirmed audio result. Generate again to create a new request.": "OpenDesign はこのオーディオが生成されたかどうかを確認できませんでした。元のタスクは終了しており、再度確認することはできません。新しいリクエストとして再生成してください。",
     "Original task checked. The result has been saved to your assets.": "元のタスクを確認しました。結果はアセットに保存されました。",
     "Original task checked. The result is ready but could not be saved. Retry saving.": "元のタスクを確認しました。結果は生成されましたが、保存できませんでした。保存を再試行してください。",
     "Original task checked. Its result is still not confirmed. You can check again later.": "元のタスクを確認しました。結果はまだ確定していません。しばらくしてから再度確認してください。",
@@ -1066,7 +1066,7 @@
     "Suspended silver cameras": "宙に吊るされたシルバーのコンパクトカメラ"
   },
   "ko": {
-    "OpenDesign could not confirm whether this audio was generated. The original task has ended and cannot be checked again. Generate again to create a new request.": "OpenDesign에서 이 오디오의 생성 여부를 확인할 수 없습니다. 원본 작업이 종료되어 다시 확인할 수 없습니다. 새 요청으로 다시 생성하세요.",
+    "The original task has ended without a confirmed audio result. Generate again to create a new request.": "OpenDesign에서 이 오디오의 생성 여부를 확인할 수 없습니다. 원본 작업이 종료되어 다시 확인할 수 없습니다. 새 요청으로 다시 생성하세요.",
     "Original task checked. The result has been saved to your assets.": "원본 작업을 확인했습니다. 결과가 에셋에 저장되었습니다.",
     "Original task checked. The result is ready but could not be saved. Retry saving.": "원본 작업을 확인했습니다. 결과는 생성되었지만 저장하지 못했습니다. 저장을 다시 시도하세요.",
     "Original task checked. Its result is still not confirmed. You can check again later.": "원본 작업을 확인했습니다. 결과가 아직 확인되지 않았습니다. 잠시 후 다시 확인하세요.",
@@ -1265,7 +1265,7 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "모델 제공업체의 처리 용량이 일시적으로 가득 찼습니다. 잠시 후 다시 시도하세요."
   },
   "de": {
-    "OpenDesign could not confirm whether this audio was generated. The original task has ended and cannot be checked again. Generate again to create a new request.": "OpenDesign konnte nicht bestätigen, ob dieses Audio erzeugt wurde. Die ursprüngliche Aufgabe ist beendet und kann nicht erneut geprüft werden. Erzeuge es erneut, um eine neue Anfrage zu senden.",
+    "The original task has ended without a confirmed audio result. Generate again to create a new request.": "OpenDesign konnte nicht bestätigen, ob dieses Audio erzeugt wurde. Die ursprüngliche Aufgabe ist beendet und kann nicht erneut geprüft werden. Erzeuge es erneut, um eine neue Anfrage zu senden.",
     "Original task checked. The result has been saved to your assets.": "Ursprüngliche Aufgabe geprüft. Das Ergebnis wurde in deinen Assets gespeichert.",
     "Original task checked. The result is ready but could not be saved. Retry saving.": "Ursprüngliche Aufgabe geprüft. Das Ergebnis ist fertig, konnte aber nicht gespeichert werden. Versuche erneut zu speichern.",
     "Original task checked. Its result is still not confirmed. You can check again later.": "Ursprüngliche Aufgabe geprüft. Das Ergebnis ist noch nicht bestätigt. Prüfe es später erneut.",
@@ -1464,7 +1464,7 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "Der Modellanbieter ist vorübergehend ausgelastet. Bitte warte einen Moment und versuche es erneut."
   },
   "fr": {
-    "OpenDesign could not confirm whether this audio was generated. The original task has ended and cannot be checked again. Generate again to create a new request.": "OpenDesign n’a pas pu confirmer si cet audio a été généré. La tâche d’origine est terminée et ne peut plus être vérifiée. Relancez la génération pour envoyer une nouvelle demande.",
+    "The original task has ended without a confirmed audio result. Generate again to create a new request.": "OpenDesign n’a pas pu confirmer si cet audio a été généré. La tâche d’origine est terminée et ne peut plus être vérifiée. Relancez la génération pour envoyer une nouvelle demande.",
     "Original task checked. The result has been saved to your assets.": "Tâche d’origine vérifiée. Le résultat a été enregistré dans vos ressources.",
     "Original task checked. The result is ready but could not be saved. Retry saving.": "Tâche d’origine vérifiée. Le résultat est prêt mais n’a pas pu être enregistré. Réessayez l’enregistrement.",
     "Original task checked. Its result is still not confirmed. You can check again later.": "Tâche d’origine vérifiée. Son résultat n’est pas encore confirmé. Vous pourrez la vérifier à nouveau plus tard.",
@@ -1663,7 +1663,7 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "Le fournisseur du modèle est temporairement saturé. Patientez un instant, puis réessayez."
   },
   "ru": {
-    "OpenDesign could not confirm whether this audio was generated. The original task has ended and cannot be checked again. Generate again to create a new request.": "OpenDesign не смог подтвердить, было ли создано это аудио. Исходная задача завершена, и проверить её повторно нельзя. Создайте аудио заново, чтобы отправить новый запрос.",
+    "The original task has ended without a confirmed audio result. Generate again to create a new request.": "OpenDesign не смог подтвердить, было ли создано это аудио. Исходная задача завершена, и проверить её повторно нельзя. Создайте аудио заново, чтобы отправить новый запрос.",
     "Original task checked. The result has been saved to your assets.": "Исходная задача проверена. Результат сохранён в ресурсах.",
     "Original task checked. The result is ready but could not be saved. Retry saving.": "Исходная задача проверена. Результат готов, но сохранить его не удалось. Повторите сохранение.",
     "Original task checked. Its result is still not confirmed. You can check again later.": "Исходная задача проверена. Результат ещё не подтверждён. Проверьте позже.",
@@ -1862,7 +1862,7 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "Провайдер модели временно перегружен. Подождите немного и попробуйте снова."
   },
   "es": {
-    "OpenDesign could not confirm whether this audio was generated. The original task has ended and cannot be checked again. Generate again to create a new request.": "OpenDesign no pudo confirmar si este audio se generó. La tarea original terminó y no se puede volver a consultar. Genera de nuevo para enviar una nueva solicitud.",
+    "The original task has ended without a confirmed audio result. Generate again to create a new request.": "OpenDesign no pudo confirmar si este audio se generó. La tarea original terminó y no se puede volver a consultar. Genera de nuevo para enviar una nueva solicitud.",
     "Original task checked. The result has been saved to your assets.": "Tarea original consultada. El resultado se guardó en tus recursos.",
     "Original task checked. The result is ready but could not be saved. Retry saving.": "Tarea original consultada. El resultado está listo, pero no se pudo guardar. Vuelve a intentar guardarlo.",
     "Original task checked. Its result is still not confirmed. You can check again later.": "Tarea original consultada. Su resultado aún no está confirmado. Vuelve a consultarla más tarde.",
@@ -2061,7 +2061,7 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "El proveedor del modelo está temporalmente al límite de su capacidad. Espera un momento e inténtalo de nuevo."
   },
   "pt-BR": {
-    "OpenDesign could not confirm whether this audio was generated. The original task has ended and cannot be checked again. Generate again to create a new request.": "O OpenDesign não pôde confirmar se este áudio foi gerado. A tarefa original foi encerrada e não pode ser consultada novamente. Gere novamente para enviar uma nova solicitação.",
+    "The original task has ended without a confirmed audio result. Generate again to create a new request.": "O OpenDesign não pôde confirmar se este áudio foi gerado. A tarefa original foi encerrada e não pode ser consultada novamente. Gere novamente para enviar uma nova solicitação.",
     "Original task checked. The result has been saved to your assets.": "Tarefa original consultada. O resultado foi salvo nos seus recursos.",
     "Original task checked. The result is ready but could not be saved. Retry saving.": "Tarefa original consultada. O resultado está pronto, mas não pôde ser salvo. Tente salvar novamente.",
     "Original task checked. Its result is still not confirmed. You can check again later.": "Tarefa original consultada. O resultado ainda não foi confirmado. Consulte novamente mais tarde.",
@@ -2272,7 +2272,7 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "O provedor do modelo está temporariamente na capacidade máxima. Aguarde um instante e tente novamente."
   },
   "it": {
-    "OpenDesign could not confirm whether this audio was generated. The original task has ended and cannot be checked again. Generate again to create a new request.": "OpenDesign non ha potuto confermare se questo audio è stato generato. L’attività originale è terminata e non può essere controllata di nuovo. Genera di nuovo per inviare una nuova richiesta.",
+    "The original task has ended without a confirmed audio result. Generate again to create a new request.": "OpenDesign non ha potuto confermare se questo audio è stato generato. L’attività originale è terminata e non può essere controllata di nuovo. Genera di nuovo per inviare una nuova richiesta.",
     "Original task checked. The result has been saved to your assets.": "Attività originale controllata. Il risultato è stato salvato nelle tue risorse.",
     "Original task checked. The result is ready but could not be saved. Retry saving.": "Attività originale controllata. Il risultato è pronto ma non è stato possibile salvarlo. Riprova a salvare.",
     "Original task checked. Its result is still not confirmed. You can check again later.": "Attività originale controllata. Il risultato non è ancora confermato. Controlla di nuovo più tardi.",
@@ -2471,7 +2471,7 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "Il provider del modello è temporaneamente al massimo della capacità. Attendi un momento e riprova."
   },
   "tr": {
-    "OpenDesign could not confirm whether this audio was generated. The original task has ended and cannot be checked again. Generate again to create a new request.": "OpenDesign bu sesin oluşturulup oluşturulmadığını doğrulayamadı. Orijinal görev sona erdi ve yeniden kontrol edilemez. Yeni bir istek göndermek için yeniden oluşturun.",
+    "The original task has ended without a confirmed audio result. Generate again to create a new request.": "OpenDesign bu sesin oluşturulup oluşturulmadığını doğrulayamadı. Orijinal görev sona erdi ve yeniden kontrol edilemez. Yeni bir istek göndermek için yeniden oluşturun.",
     "Original task checked. The result has been saved to your assets.": "Orijinal görev kontrol edildi. Sonuç varlıklarınıza kaydedildi.",
     "Original task checked. The result is ready but could not be saved. Retry saving.": "Orijinal görev kontrol edildi. Sonuç hazır ancak kaydedilemedi. Kaydetmeyi yeniden deneyin.",
     "Original task checked. Its result is still not confirmed. You can check again later.": "Orijinal görev kontrol edildi. Sonuç henüz doğrulanmadı. Daha sonra yeniden kontrol edin.",
