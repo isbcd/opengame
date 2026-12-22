@@ -11,7 +11,7 @@ import {
   resolveCloudQuoteScope,
   TV_CLOUD_QUOTE_MAX_NODES,
 } from '../web/src/store/cloudQuotePlan.ts';
-import { isArtifactPaneEmbed, isStudioEmbed, resetStudioEmbedCache } from '../web/src/utils/studioEmbed.ts';
+import { isArtifactPaneEmbed, isStudioEmbed, isStudioPaneEmbed, resetStudioEmbedCache } from '../web/src/utils/studioEmbed.ts';
 
 function makeNode(
   id: string,
@@ -244,7 +244,7 @@ describe('OPEND-8406: Artifact pane embed detection and attach message builder',
         configurable: true,
         writable: true,
         value: {
-          location: { search: '?cloud=1&embed=studio&pane=artifact' },
+          location: { search: '?cloud=1&embed=studio&pane=1' },
           sessionStorage: fakeStorage,
           self: {},
           top: parentWin,
@@ -252,20 +252,31 @@ describe('OPEND-8406: Artifact pane embed detection and attach message builder',
       });
       resetStudioEmbedCache();
       assert.equal(isStudioEmbed(), true);
+      assert.equal(isStudioPaneEmbed(), true);
       assert.equal(isArtifactPaneEmbed(), true);
 
-      // Client-side navigation dropping search params inside the same artifact iframe keeps pane=artifact
+      // Client-side navigation dropping search params inside the same artifact iframe keeps pane=1
       (globalThis.window as unknown as { location: { search: string } }).location = { search: '' };
       resetStudioEmbedCache();
+      assert.equal(isStudioPaneEmbed(), true);
       assert.equal(isArtifactPaneEmbed(), true);
 
-      // Explicit standalone TV Studio entry (`embed=studio` without `pane=artifact`) clears artifact latch
+      // Explicit standalone TV Studio entry (`embed=studio` without pane) clears pane latch
       (globalThis.window as unknown as { location: { search: string } }).location = {
         search: '?cloud=1&embed=studio',
       };
       resetStudioEmbedCache();
       assert.equal(isStudioEmbed(), true);
+      assert.equal(isStudioPaneEmbed(), false);
       assert.equal(isArtifactPaneEmbed(), false);
+
+      // Legacy `pane=artifact` alias remains accepted for split-pane embed detection
+      (globalThis.window as unknown as { location: { search: string } }).location = {
+        search: '?cloud=1&embed=studio&pane=artifact',
+      };
+      resetStudioEmbedCache();
+      assert.equal(isStudioPaneEmbed(), true);
+      assert.equal(isArtifactPaneEmbed(), true);
     } finally {
       resetStudioEmbedCache();
       if (origWindow === undefined) {

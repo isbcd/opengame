@@ -64,7 +64,7 @@ afterEach(() => {
 describe('TvCanvasArtifactView', () => {
   const canvasUrl = '/opentv-app/projects/proj-1/canvas/canvas-1?cloud=1&embed=studio';
 
-  it('renders iframe with pane=artifact and handles opentv:attach-nodes and opentv:super-agent', () => {
+  it('renders iframe with pane=1 and handles opentv:attach-nodes and opentv:super-agent', () => {
     const onAttachTvContext = vi.fn();
     const onFocusComposer = vi.fn();
 
@@ -86,7 +86,7 @@ describe('TvCanvasArtifactView', () => {
     const src = new URL(iframe!.getAttribute('src')!, window.location.origin);
     expect(src.searchParams.get('cloud')).toBe('1');
     expect(src.searchParams.get('embed')).toBe('studio');
-    expect(src.searchParams.get('pane')).toBe('artifact');
+    expect(src.searchParams.get('pane')).toBe('1');
 
     const postMessageSpy = vi.fn();
     const fakeFrameWindow = { postMessage: postMessageSpy } as unknown as Window;

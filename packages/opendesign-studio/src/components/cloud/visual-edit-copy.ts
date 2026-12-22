@@ -2,14 +2,13 @@ import type { Locale } from '../../i18n/types';
 
 export interface CloudVisualEditStrings {
   title: string;
+  movePanel: string;
   unsaved: string;
   undo: string;
   redo: string;
   empty: string;
   deleteEl: string;
   cannotDeleteLastEl: string;
-  selectParent: string;
-  hierarchy: string;
   text: string;
   imageUrl: string;
   imagePlaceholder: string;
@@ -33,6 +32,9 @@ export interface CloudVisualEditStrings {
   opacity: string;
   padding: string;
   margin: string;
+  sides: Record<'top' | 'right' | 'bottom' | 'left', string>;
+  increase: string;
+  decrease: string;
   discard: string;
   saveVersion: string;
   retrySave: string;
@@ -46,14 +48,13 @@ export interface CloudVisualEditStrings {
 
 const en: CloudVisualEditStrings = {
   title: 'Visual Edit',
+  movePanel: 'Move properties panel with the arrow keys or drag',
   unsaved: 'Unsaved',
   undo: 'Undo',
   redo: 'Redo',
   empty: 'Select an element',
   deleteEl: 'Delete',
   cannotDeleteLastEl: 'Keep at least one visible element on the page',
-  selectParent: 'Parent',
-  hierarchy: 'Element hierarchy',
   text: 'Text',
   imageUrl: 'Image path',
   imagePlaceholder: 'assets/hero.png',
@@ -77,6 +78,9 @@ const en: CloudVisualEditStrings = {
   opacity: 'Opacity',
   padding: 'Padding',
   margin: 'Margin',
+  sides: { top: 'Top', right: 'Right', bottom: 'Bottom', left: 'Left' },
+  increase: 'Increase',
+  decrease: 'Decrease',
   discard: 'Discard',
   saveVersion: 'Save',
   retrySave: 'Retry save',
@@ -90,14 +94,13 @@ const en: CloudVisualEditStrings = {
 
 const zhCN: CloudVisualEditStrings = {
   title: '可视化手改',
+  movePanel: '拖动或用方向键移动属性面板',
   unsaved: '未保存',
   undo: '撤销',
   redo: '重做',
   empty: '选择画布元素',
   deleteEl: '删除元素',
   cannotDeleteLastEl: '页面至少需保留一个可见元素，无法删除最后一个元素',
-  selectParent: '选父级',
-  hierarchy: '元素层级',
   text: '文本内容',
   imageUrl: '图片路径',
   imagePlaceholder: 'assets/hero.png',
@@ -121,6 +124,9 @@ const zhCN: CloudVisualEditStrings = {
   opacity: '透明度',
   padding: '内边距',
   margin: '外边距',
+  sides: { top: '上', right: '右', bottom: '下', left: '左' },
+  increase: '增加',
+  decrease: '减少',
   discard: '放弃',
   saveVersion: '保存',
   retrySave: '重试保存',
@@ -134,14 +140,13 @@ const zhCN: CloudVisualEditStrings = {
 
 const zhTW: CloudVisualEditStrings = {
   title: '視覺化手改',
+  movePanel: '拖曳或用方向鍵移動屬性面板',
   unsaved: '未儲存',
   undo: '復原',
   redo: '重做',
   empty: '選取畫布元素',
   deleteEl: '刪除元素',
   cannotDeleteLastEl: '頁面至少需保留一個可見元素，無法刪除最後一個元素',
-  selectParent: '選父層',
-  hierarchy: '元素層級',
   text: '文字內容',
   imageUrl: '圖片路徑',
   imagePlaceholder: 'assets/hero.png',
@@ -165,6 +170,9 @@ const zhTW: CloudVisualEditStrings = {
   opacity: '不透明度',
   padding: '內距',
   margin: '外距',
+  sides: { top: '上', right: '右', bottom: '下', left: '左' },
+  increase: '增加',
+  decrease: '減少',
   discard: '捨棄',
   saveVersion: '儲存',
   retrySave: '重試儲存',

@@ -11,7 +11,7 @@ import type { DesignExportFormat } from '../../../shared/design-project';
 import { gameGenreLabels, type GameGenre } from '../../../shared/game-contract';
 import { isPlayableAdArtifact, type SuperAgentArtifact } from '../../../shared/super-agent';
 import type { WebPublishTargetKind } from '../../../shared/web-publish';
-import { Popover } from '../components/ui/Popover';
+import { Menu, MenuItem } from '../components/ui/Menu';
 import { WebPublishPopover } from '../components/WebPublishPopover';
 import { resolveRemixOutputRevision } from '../motion/game/gameSkins';
 import { designClient } from '../design/designClient';
@@ -489,7 +489,6 @@ export function ArtifactDeliverableCard({
 }: ArtifactDeliverableCardProps) {
   const { t } = useI18n();
   const [exportBusy, setExportBusy] = useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [coverIdx, setCoverIdx] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
@@ -616,7 +615,6 @@ export function ArtifactDeliverableCard({
 
   const handleDesignExport = async (format: DesignExportFormat) => {
     if (!artifact.projectId || exportBusy) return;
-    setExportMenuOpen(false);
     setExportBusy(true);
     try {
       const filename = await designClient.downloadExport(artifact.projectId, {
@@ -766,21 +764,18 @@ export function ArtifactDeliverableCard({
       )}
 
       {embeddedEditors && artifact.kind === 'design-project' && artifact.projectId && (
-        <Popover
-          open={exportMenuOpen}
-          onOpenChange={setExportMenuOpen}
+        <Menu
+          presentation="panel"
+          modal={false}
           side="top"
-          align="start"
-          initialFocus={false}
-          aria-label={t('Export')}
-          className="om-sa-browser-menu-popover"
+          align="end"
+          aria-label={t('Export formats')}
           trigger={
             <Button
               variant="plain"
               type="button"
               className="om-sa-deliverable-btn"
               disabled={exportBusy}
-              aria-expanded={exportMenuOpen}
             >
               <RemixIcon name={exportBusy ? 'loader-4-line' : 'download-2-line'} size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />
               <span>{t('Export')}</span>
@@ -788,22 +783,16 @@ export function ArtifactDeliverableCard({
             </Button>
           }
         >
-          <div className="om-sa-browser-menu" role="menu" aria-label={t('Export formats')}>
-            {designExportOptions.map(option => (
-              <Button
-                key={option.format}
-                variant="plain"
-                type="button"
-                role="menuitem"
-                className="om-sa-browser-menu-item"
-                onClick={() => void handleDesignExport(option.format)}
-              >
-                <RemixIcon name={option.icon} size={14} />
-                <span>{t(option.label)}</span>
-              </Button>
-            ))}
-          </div>
-        </Popover>
+          {designExportOptions.map(option => (
+            <MenuItem
+              key={option.format}
+              icon={<RemixIcon name={option.icon} size={14} />}
+              onClick={() => void handleDesignExport(option.format)}
+            >
+              {t(option.label)}
+            </MenuItem>
+          ))}
+        </Menu>
       )}
 
       {mediaDownloadUrl && !isDirectExportDownload && (

@@ -1,8 +1,12 @@
 const EMBED_STORAGE_KEY = 'opentv.studio.embed';
-const ARTIFACT_PANE_STORAGE_KEY = 'opentv.studio.artifactPane';
+const EMBED_PANE_STORAGE_KEY = 'opentv.studio.embed.pane';
 
 let cachedStudioEmbed: boolean | null = null;
-let cachedArtifactPane: boolean | null = null;
+let cachedStudioPaneEmbed: boolean | null = null;
+
+function isPaneQueryValue(value: string | null): boolean {
+  return value === '1' || value === 'artifact';
+}
 
 export function isStudioEmbed(): boolean {
   if (cachedStudioEmbed !== null) return cachedStudioEmbed;
@@ -19,46 +23,48 @@ export function isStudioEmbed(): boolean {
       return true;
     }
   } catch {
-    // Ignore storage restriction.
+    // fail-open: restricted storage falls back to non-pane embed detection
   }
   cachedStudioEmbed = false;
   return false;
 }
 
 /**
- * Returns true only when OpenTV Studio is embedded inside SuperAgent's right-hand
- * split-pane artifact viewer (`embed=studio&pane=artifact`), distinguishing it
- * from the standalone full-page TV Studio route (`/studios/tv`).
+ * True when running inside SuperAgent's right-hand TV Canvas companion pane
+ * (`embed=studio&pane=1`), rather than the standalone TV Studio hub iframe.
  */
-export function isArtifactPaneEmbed(): boolean {
-  if (cachedArtifactPane !== null) return cachedArtifactPane;
-  if (typeof window === 'undefined') return false;
+export function isStudioPaneEmbed(): boolean {
+  if (cachedStudioPaneEmbed !== null) return cachedStudioPaneEmbed;
+  if (!isStudioEmbed() || typeof window === 'undefined') {
+    cachedStudioPaneEmbed = false;
+    return false;
+  }
   try {
     const params = new URLSearchParams(window.location.search);
-    const pane = params.get('pane');
-    if (pane === 'artifact') {
-      window.sessionStorage?.setItem(ARTIFACT_PANE_STORAGE_KEY, '1');
-      cachedArtifactPane = true;
+    if (isPaneQueryValue(params.get('pane'))) {
+      window.sessionStorage?.setItem(EMBED_PANE_STORAGE_KEY, '1');
+      cachedStudioPaneEmbed = true;
       return true;
     }
-    // Explicit studio entry without `pane=artifact` belongs to standalone TV Studio.
-    if (params.get('embed') === 'studio') {
-      window.sessionStorage?.removeItem(ARTIFACT_PANE_STORAGE_KEY);
-      cachedArtifactPane = false;
+    if (params.has('embed') && !isPaneQueryValue(params.get('pane'))) {
+      window.sessionStorage?.removeItem(EMBED_PANE_STORAGE_KEY);
+      cachedStudioPaneEmbed = false;
       return false;
     }
-    if (window.self !== window.top && window.sessionStorage?.getItem(ARTIFACT_PANE_STORAGE_KEY) === '1') {
-      cachedArtifactPane = true;
+    if (window.self !== window.top && window.sessionStorage?.getItem(EMBED_PANE_STORAGE_KEY) === '1') {
+      cachedStudioPaneEmbed = true;
       return true;
     }
   } catch {
-    // Ignore storage restriction.
+    // fail-open: restricted storage falls back to non-pane embed detection
   }
-  cachedArtifactPane = false;
+  cachedStudioPaneEmbed = false;
   return false;
 }
 
+export const isArtifactPaneEmbed = isStudioPaneEmbed;
+
 export function resetStudioEmbedCache(): void {
   cachedStudioEmbed = null;
-  cachedArtifactPane = null;
+  cachedStudioPaneEmbed = null;
 }
