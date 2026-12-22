@@ -198,6 +198,34 @@ it.each(['uploads', 'complete'])('falls back with the same request ID when an ol
   }
 });
 
+it.each(['uploads', 'complete', 'storage', 'business', 'network'])(
+  'does not send a second ZIP for an unsafe %s fallback',
+  async failure => {
+    await act(async () => setCachedCloudDisklessMode(true));
+    try {
+      const put = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: failure === 'storage' ? 404 : 200 }));
+      const api = vi.mocked(motionApi);
+      if (failure !== 'uploads') api.mockResolvedValueOnce({ id: 'ticket', url: 'https://storage.example.test/upload' });
+      if (failure !== 'storage') api.mockRejectedValueOnce(Object.assign(new Error('Import unavailable'), {
+        status: failure === 'network' ? 503 : 404, code: failure === 'business' ? 'PROJECT_NOT_FOUND' : undefined,
+      }));
+      const file = new File(['zip'], 'example.zip');
+      const tooLarge = failure === 'uploads' || failure === 'complete';
+      if (tooLarge) Object.defineProperty(file, 'size', { value: 99_000_001 });
+      const input = document.querySelector<HTMLInputElement>('input[type=file]')!;
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+      expect(api.mock.calls.map(([path]) => path)).not.toContainEqual(expect.stringMatching(/^\/project-archives\/import/));
+      expect(put).toHaveBeenCalledTimes(failure === 'uploads' ? 0 : 1);
+      expect(refresh).not.toHaveBeenCalled();
+      const message = document.querySelector('.motion-feedback-layer')?.textContent;
+      expect(message).toContain(tooLarge ? '99 MB' : failure === 'storage' ? 'ZIP upload failed' : 'Import unavailable');
+    } finally {
+      await act(async () => setCachedCloudDisklessMode(null));
+    }
+  },
+);
+
 it('rejects oversized or non-ZIP selections locally with floating feedback', async () => {
   const input = document.querySelector<HTMLInputElement>('input[type=file]')!;
   Object.defineProperty(input, 'files', { configurable: true, value: [new File(['text'], 'note.txt')] });

@@ -131,6 +131,37 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
     assert.deepEqual(await submit(), { ...result, replayed: true });
   });
 
+  it('rolls back a project whose checkpoint fails and resumes after a lost completion response', async (t) => {
+    const h = createHarness();
+    const zipBytes = buildProjectZip(new Map([['index.html', Buffer.from('ok')]]));
+    const requestId = randomUUID();
+    const original = h.workspace.createProject.bind(h.workspace);
+    let attempt = 0;
+    t.mock.method(h.workspace, 'createProject', async (...args: Parameters<typeof original>) => {
+      attempt++;
+      if (attempt === 1) {
+        const context = args[2]!;
+        return original(args[0], args[1], { ...context, async checkpoint(tx, project) {
+          await context.checkpoint(tx, project);
+          throw new Error('Checkpoint transaction failed');
+        } });
+      }
+      await original(...args);
+      throw new Error('Lost project response');
+    });
+    const submit = () => h.archives.importProjects(h.authA, { zipBytes, requestId });
+    await assert.rejects(submit(), /Checkpoint transaction failed/);
+    assert.equal(h.pgClient.rows('projects').length, 0);
+    await assert.rejects(submit(), /Lost project response/);
+    assert.equal(h.pgClient.rows('projects').length, 1);
+    await assert.rejects(h.archives.importProjects(h.authA, { requestId, zipBytes: Buffer.from('different') }),
+      { code: 'REQUEST_ID_CONFLICT' });
+    const result = await submit();
+    assert.equal(result.imported[0].projectId, h.pgClient.rows('projects')[0].id);
+    assert.equal(attempt, 2);
+    assert.equal(h.pgClient.rows('idempotency_receipts').length, 1);
+  });
+
   it('binds uploads across replicas, rejects interrupted reads, replays completed imports and sweeps expiry',
     async () => {
       const redis = uploadRegistry();
