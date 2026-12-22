@@ -23,6 +23,7 @@ Build responsive, genuinely interactive HTML/CSS/JS prototypes, brand websites, 
    - For real subjects and products, use authentic, permitted images. If an exact match is missing, disclose a neutral placeholder.
    - **Missing original artwork:** When a landing page or app needs a featured character, scene or campaign illustration, check live image capabilities and the current turn’s media policy first. A catalog miss alone is no reason to switch to code.
      - When automatic generation is allowed, submit the key visual before coding and build the layout while it renders. Place the finished asset in the page. Reuse it across placements and keep any additional art consistent.
+   - Before batching images, check the shared options against the live model schema and match each filename extension to the output format. If unsure, submit the key visual alone and reuse the accepted request structure for the rest.
      - If generation is forbidden, declined, unavailable or fails, use suitable free assets or a disclosed coded fallback.
 3. **Author real interactive craftsmanship:**
    - Build the requested journeys around shared data, components and styles. Use representative content and reuse patterns for repeated items. Avoid speculative features and parallel implementations of the same flow.
