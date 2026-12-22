@@ -37,12 +37,15 @@ const STANDALONE_MEDIA_KIT_KINDS = new Set<SuperAgentArtifact['kind']>([
  * a multi-deliverable kit:
  * - a turn containing a pre-packaged `.zip` bundle alongside other deliverables,
  * - cross-modality primary projects (Design landing page + Motion film), or
- * - a cross-modality standalone media kit (e.g. images + video + audio in one turn).
+ * - a standalone multi-asset media kit (mixed modalities like images + video/audio,
+ *   or 3+ generated media deliverables in a single turn).
  */
 export function shouldRenderDeliverableKitBundle(
   heroDeliverables: SuperAgentArtifact[],
   supportingAssets: SuperAgentArtifact[] = [],
+  options: { preserveIndividualCards?: boolean } = {},
 ): boolean {
+  if (options.preserveIndividualCards) return false;
   if (heroDeliverables.length < 2) return false;
   const hasZip = heroDeliverables.some(isZipBundleArtifact);
   const hasDesign = heroDeliverables.some(a => a.kind === 'design-project' || a.kind === 'web');
@@ -55,9 +58,11 @@ export function shouldRenderDeliverableKitBundle(
     const mediaItems = [...heroDeliverables, ...supportingAssets].filter(item =>
       STANDALONE_MEDIA_KIT_KINDS.has(item.kind),
     );
-    const distinctMediaKinds = new Set(mediaItems.map(item => item.kind));
-    if (distinctMediaKinds.size >= 2) {
-      return true;
+    if (mediaItems.length >= 2) {
+      const distinctMediaKinds = new Set(mediaItems.map(item => item.kind));
+      if (distinctMediaKinds.size >= 2 || mediaItems.length >= 3) {
+        return true;
+      }
     }
   }
 
@@ -73,6 +78,7 @@ export type DeliverablesTurnGroupProps = Omit<
   supportingAssets: SuperAgentArtifact[];
   heroPreviewGallery: SuperAgentArtifact[];
   useHeroSingleLayout: boolean;
+  preserveIndividualCards?: boolean;
   chatTitle?: string;
   activeViewerArtifactId?: string | null;
 };
@@ -355,68 +361,13 @@ function DeliverableKitBundleCard({
   );
 }
 
-function DeliverableBatchZipBar({
-  artifacts,
-  chatTitle,
-  onNotify,
-}: {
-  artifacts: SuperAgentArtifact[];
-  chatTitle?: string;
-  onNotify?: (message: string, tone?: 'info' | 'error') => void;
-}) {
-  const { t } = useI18n();
-  const cloud = useCloudDisklessMode();
-  const [downloadingZip, setDownloadingZip] = useState(false);
-
-  const packableArtifacts = useMemo(
-    () => artifacts.filter(item => resolveDeliverableDownloadSpec(item, { cloud }) !== null),
-    [artifacts, cloud],
-  );
-
-  const kitTitle = chatTitle?.trim() || artifacts[0]?.title || t('Full-channel kit');
-
-  const handleDownloadZip = useCallback(async () => {
-    if (packableArtifacts.length < 2 || downloadingZip) return;
-    setDownloadingZip(true);
-    try {
-      const result = await downloadDeliverableKitZip(packableArtifacts, { kitTitle, cloud });
-      onNotify?.(t('Downloaded {name}', { name: result.filename }), 'info');
-    } catch (error) {
-      onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
-    } finally {
-      setDownloadingZip(false);
-    }
-  }, [cloud, downloadingZip, kitTitle, onNotify, packableArtifacts, t]);
-
-  if (packableArtifacts.length < 3) return null;
-
-  return (
-    <div className="om-sa-kit-batch-bar" data-kit-batch-zip-bar="">
-      <span className="om-sa-kit-batch-bar-meta">
-        {t('{count} deliverables', { count: packableArtifacts.length })}
-      </span>
-      <Button
-        type="button"
-        variant="plain"
-        size="sm"
-        className="om-sa-kit-bundle-cta"
-        loading={downloadingZip}
-        disabled={downloadingZip}
-        onClick={() => void handleDownloadZip()}
-      >
-        <RemixIcon name="download-2-line" size={13} aria-hidden="true" />
-        <span>{downloadingZip ? t('Downloading…') : t('Download ZIP')}</span>
-      </Button>
-    </div>
-  );
-}
-
 export function DeliverablesTurnGroup({
   deliverableArtifacts,
   heroDeliverables,
   supportingAssets,
   heroPreviewGallery,
   useHeroSingleLayout,
+  preserveIndividualCards = false,
   chatId,
   chatTitle,
   activeViewerArtifactId,
@@ -430,11 +381,9 @@ export function DeliverablesTurnGroup({
   onOpenInBrandKit,
 }: DeliverablesTurnGroupProps) {
   if (deliverableArtifacts.length === 0) return null;
-  const useKitBundle = shouldRenderDeliverableKitBundle(heroDeliverables, supportingAssets);
-  const showBatchZipBar =
-    !useKitBundle
-    && heroDeliverables.length >= 3
-    && heroDeliverables.every(item => STANDALONE_MEDIA_KIT_KINDS.has(item.kind));
+  const useKitBundle = shouldRenderDeliverableKitBundle(heroDeliverables, supportingAssets, {
+    preserveIndividualCards,
+  });
 
   return (
     <div
@@ -453,39 +402,30 @@ export function DeliverablesTurnGroup({
           onOpenInMotionStudio={onOpenInMotionStudio}
         />
       ) : heroDeliverables.length > 0 ? (
-        <>
-          {showBatchZipBar && (
-            <DeliverableBatchZipBar
-              artifacts={heroDeliverables}
-              chatTitle={chatTitle}
+        <div
+          className="om-sa-deliverables"
+          data-count={heroDeliverables.length === 1 ? 'single' : 'multi'}
+          data-layout={useHeroSingleLayout ? 'hero' : undefined}
+        >
+          {heroDeliverables.map(artifact => (
+            <ArtifactDeliverableCard
+              key={artifact.id}
+              artifact={artifact}
+              previewGallery={heroPreviewGallery}
+              chatId={chatId}
+              layout={useHeroSingleLayout ? 'hero' : 'default'}
+              isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
+              onOpenArtifactId={onOpenArtifactId}
+              onCopyText={onCopyText}
               onNotify={onNotify}
+              onOpenAccountSettings={onOpenAccountSettings}
+              onOpenInDesignStudio={onOpenInDesignStudio}
+              onOpenInMotionStudio={onOpenInMotionStudio}
+              onOpenInAssets={onOpenInAssets}
+              onOpenInBrandKit={onOpenInBrandKit}
             />
-          )}
-          <div
-            className="om-sa-deliverables"
-            data-count={heroDeliverables.length === 1 ? 'single' : 'multi'}
-            data-layout={useHeroSingleLayout ? 'hero' : undefined}
-          >
-            {heroDeliverables.map(artifact => (
-              <ArtifactDeliverableCard
-                key={artifact.id}
-                artifact={artifact}
-                previewGallery={heroPreviewGallery}
-                chatId={chatId}
-                layout={useHeroSingleLayout ? 'hero' : 'default'}
-                isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
-                onOpenArtifactId={onOpenArtifactId}
-                onCopyText={onCopyText}
-                onNotify={onNotify}
-                onOpenAccountSettings={onOpenAccountSettings}
-                onOpenInDesignStudio={onOpenInDesignStudio}
-                onOpenInMotionStudio={onOpenInMotionStudio}
-                onOpenInAssets={onOpenInAssets}
-                onOpenInBrandKit={onOpenInBrandKit}
-              />
-            ))}
-          </div>
-        </>
+          ))}
+        </div>
       ) : null}
 
       {supportingAssets.length > 0 && (

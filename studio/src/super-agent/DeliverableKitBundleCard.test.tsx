@@ -159,7 +159,7 @@ describe('DeliverableKitBundleCard', () => {
     vi.restoreAllMocks();
   });
 
-  it('activates for full kits including cross-modality media kits while leaving single, same-modality image grids, or plain motion runs untouched', () => {
+  it('activates for full kits including multi-asset media kits while leaving single, 2-image, preserveIndividualCards, or plain motion runs untouched', () => {
     const secondImage: SuperAgentArtifact = { ...imageArtifact, id: 'img:2', title: 'Detail Shot' };
     const thirdImage: SuperAgentArtifact = { ...imageArtifact, id: 'img:3', title: 'Lifestyle Shot' };
     const videoArtifact: SuperAgentArtifact = coffeeKitArtifacts[6];
@@ -167,17 +167,18 @@ describe('DeliverableKitBundleCard', () => {
     expect(shouldRenderDeliverableKitBundle([prototypeArtifact])).toBe(false);
     expect(shouldRenderDeliverableKitBundle([motionProjectArtifact, motionExportArtifact])).toBe(false);
     expect(shouldRenderDeliverableKitBundle([imageArtifact, secondImage])).toBe(false);
-    expect(shouldRenderDeliverableKitBundle([imageArtifact, secondImage, thirdImage])).toBe(false);
+    expect(shouldRenderDeliverableKitBundle([imageArtifact, secondImage, thirdImage], [], { preserveIndividualCards: true })).toBe(false);
 
     expect(shouldRenderDeliverableKitBundle([prototypeArtifact, motionProjectArtifact])).toBe(true);
     expect(shouldRenderDeliverableKitBundle([motionProjectArtifact, zipArtifact])).toBe(true);
     expect(shouldRenderDeliverableKitBundle([imageArtifact, zipArtifact])).toBe(true);
     expect(shouldRenderDeliverableKitBundle([imageArtifact, videoArtifact])).toBe(true);
+    expect(shouldRenderDeliverableKitBundle([imageArtifact, secondImage, thirdImage])).toBe(true);
     expect(shouldRenderDeliverableKitBundle(coffeeKitArtifacts)).toBe(true);
     expect(shouldRenderDeliverableKitBundle([prototypeArtifact, motionProjectArtifact, motionExportArtifact, zipArtifact])).toBe(true);
   });
 
-  it('keeps individual cards and adds a 1-click batch ZIP bar for 3+ same-modality media deliverables', async () => {
+  it('unifies 3+ same-modality posters into the single DeliverableKitBundleCard with 1-click ZIP download', async () => {
     const packSpy = vi.spyOn(DeliverableKitZipModule, 'downloadDeliverableKitZip').mockResolvedValue({
       filename: 'poster-set.zip',
       includedCount: 3,
@@ -204,14 +205,13 @@ describe('DeliverableKitBundleCard', () => {
       );
     });
 
-    expect(host.querySelector('[data-kit-bundle-card]')).toBeNull();
-    expect(host.querySelectorAll('.om-sa-deliverable-card')).toHaveLength(3);
-    const bar = host.querySelector('[data-kit-batch-zip-bar]');
-    expect(bar).not.toBeNull();
-    expect(bar?.textContent).toContain('3 项产物');
-    expect(bar?.textContent).toContain('下载 ZIP');
+    const bundle = host.querySelector('[data-kit-bundle-card]');
+    expect(bundle).not.toBeNull();
+    expect(host.querySelectorAll('.om-sa-deliverable-card')).toHaveLength(0);
+    expect(bundle?.textContent).toContain('全套营销产物 · 3 项');
+    expect(bundle?.textContent).toContain('下载 ZIP');
 
-    const zipBtn = bar!.querySelector<HTMLButtonElement>('.om-sa-kit-bundle-cta')!;
+    const zipBtn = bundle!.querySelector<HTMLButtonElement>('.om-sa-kit-bundle-cta')!;
     await act(async () => zipBtn.click());
     expect(packSpy).toHaveBeenCalledWith(posters, { kitTitle: 'Poster Set', cloud: false });
     expect(onNotify).toHaveBeenCalledWith(expect.stringContaining('poster-set.zip'), 'info');

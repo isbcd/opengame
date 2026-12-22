@@ -366,18 +366,3 @@
     opacity: 1;
   }
 }
-
-.om-sa-kit-batch-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  padding: 6px 2px;
-}
-
-.om-sa-kit-batch-bar-meta {
-  font-size: 12px;
-  font-weight: 500;
-  color: color-mix(in srgb, var(--motion-strong) 56%, transparent);
-}
