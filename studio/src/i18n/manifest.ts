@@ -117,6 +117,11 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/desktop-platform-ui.json', namespace: 'core' },
 ];
 
+export const COMPOSITION_ERROR_MESSAGES: readonly string[] = [
+  'The project HTML is nested too deeply. Reduce the nesting and try again.',
+  'Cannot read composition HTML. Check the root element in index.html and its linked compositions.',
+];
+
 /**
  * Keys defined in a single feature-scoped JSON file that are also rendered in
  * the always-mounted global shell (sidebar, workspace frame, account/balance
@@ -228,6 +233,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Could not create token',
   'Could not delete conversation',
   'Could not export projects: {message}',
+  ...COMPOSITION_ERROR_MESSAGES,
   'Could not import projects: {message}',
   'Could not load conversation',
   'Could not load personal access tokens.',
