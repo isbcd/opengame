@@ -96,7 +96,7 @@ function DetailMedia({ template }: { template: GalleryTemplate }) {
 }
 
 
-type Props = { detailOnly?: boolean; initialTemplate?: GalleryTemplate; collection?: TemplateCollection | null; industry?: string; onCollectionChange?: (value: TemplateCollection | null) => void; collectionSkillOpen?: boolean; onBrowseTemplates?: () => void; onOpenSkill?: (id: string, trigger: HTMLButtonElement) => void; onStartScenario?: () => void; inWorkspace?: boolean; returnFocus?: HTMLElement | null; open: boolean; busy: boolean; openingDisabled?: boolean; guestMode?: boolean; onGuestTemplateSignIn?: (templateId: string, requestId: string) => void; error: string; onClose: () => void; onOpen: (id: string) => void; creators?: boolean; creator?: string | null; onCreatorChange?: (creator: string | null) => void; templateId?: string | null; onTemplateChange?: (id: string | null) => void; projectId?: string; onPrepareTemplate?: (template: GalleryTemplate, requestId: string) => Promise<PreparedTemplateProject>; onOpenProject?: (id: string) => Promise<boolean> };
+type Props = { detailOnly?: boolean; initialTemplate?: GalleryTemplate; collection?: TemplateCollection | null; industry?: string; onCollectionChange?: (value: TemplateCollection | null) => void; collectionSkillOpen?: boolean; onBrowseTemplates?: () => void; onOpenSkill?: (id: string, trigger: HTMLButtonElement) => void; onStartScenario?: () => void; inWorkspace?: boolean; returnFocus?: HTMLElement | null; open: boolean; busy: boolean; openingDisabled?: boolean; guestMode?: boolean; onGuestTemplateSignIn?: (templateId: string, requestId: string, projectId?: string) => void; error: string; onClose: () => void; onOpen: (id: string) => void; creators?: boolean; creator?: string | null; onCreatorChange?: (creator: string | null) => void; templateId?: string | null; onTemplateChange?: (id: string | null) => void; projectId?: string; onPrepareTemplate?: (template: GalleryTemplate, requestId: string) => Promise<PreparedTemplateProject>; onOpenProject?: (id: string) => Promise<boolean> };
 
 /** Full-window discovery using the existing catalog and guarded editable-project actions. */
 function DetailScroll({ enabled, container, children }: { enabled: boolean; container: RefObject<HTMLDivElement | null>; children: ReactNode }) {
@@ -237,6 +237,11 @@ export function TemplateLibraryDialog(props: Props) {
     setProjectProgress(progressRef.current);
   };
   async function revealProject(template: GalleryTemplate, result: PreparedTemplateProject, view = detailView.current) {
+    if (props.guestMode || (cloudWeb && account?.state === 'signed-out')) {
+      if (props.onGuestTemplateSignIn) props.onGuestTemplateSignIn(template.id, result.requestId, result.projectId);
+      else openEntitlementModal({ mode: 'guest', hookId: 'template_use' });
+      return;
+    }
     const attemptId = tracking.newTrackingId();
     const progress = { requestId: result.requestId, result };
     writeProgress(template.id, { ...progress, state: 'opening' });
@@ -247,18 +252,16 @@ export function TemplateLibraryDialog(props: Props) {
   }
   async function prepareProject(template: GalleryTemplate) {
     if (!isEditableTemplate(template) || props.openingDisabled || props.busy) return;
-    if (props.guestMode && props.onGuestTemplateSignIn) {
-      const requestId = progressRef.current[template.id]?.requestId ?? crypto.randomUUID();
-      tracking.reportUseClicked(template, 'open_edit', detailView.current, undefined, requestId);
-      props.onGuestTemplateSignIn(template.id, requestId);
-      return;
-    }
-    if (!props.onPrepareTemplate) return;
     const previous = progressRef.current[template.id];
     if (previous?.state === 'creating' || previous?.state === 'opening' || previous?.state === 'unknown') return;
     const requestId = previous?.requestId ?? crypto.randomUUID();
     tracking.reportUseClicked(template, 'open_edit', detailView.current, undefined, requestId);
     if (previous?.result) { void revealProject(template, previous.result); return; }
+    if (props.guestMode && props.onGuestTemplateSignIn) {
+      props.onGuestTemplateSignIn(template.id, requestId);
+      return;
+    }
+    if (!props.onPrepareTemplate) return;
     const attemptId = tracking.newTrackingId(), view = detailView.current;
     rememberTemplateRequest({ templateId: template.id, originalProjectId: props.projectId, requestId });
     writeProgress(template.id, { requestId, state: 'creating' });

@@ -31,6 +31,7 @@ export interface AuthPendingDraft {
     | 'create_game'
     | 'start_session'
     | 'use_template'
+    | 'open_template_project'
     | 'open_editor'
     | 'save_edit'
     | 'game_reaction'
