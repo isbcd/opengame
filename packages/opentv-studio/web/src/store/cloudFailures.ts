@@ -117,7 +117,9 @@ export function cloudFailures(workspace: string, signal: AbortSignal,
   }
 
   function receive(previous: CloudJob | undefined, job: CloudJob, live: boolean) {
-    if (signal.aborted || !job.runId || !job.nodeId || job.nodeId === '__stitch__') return false;
+    if (signal.aborted || !job.runId || !job.nodeId) return false;
+    // These synthetic jobs report failures in their own production views.
+    if (job.nodeId === '__stitch__' || job.nodeId.startsWith('adapt-film/') || job.nodeId.startsWith('interactive/')) return false;
     if (previous?.id === job.id && previous.finishedAt) return false;
     if (previous?.runId === job.runId && previous.id !== job.id && !preferTake(previous, job)) return false;
     if (previous?.runCreatedAt && job.runCreatedAt && previous.runCreatedAt > job.runCreatedAt) return false;

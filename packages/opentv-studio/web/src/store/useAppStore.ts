@@ -104,7 +104,7 @@ import { pricingPageAreas, type OpenPricingPage } from '../tracking/pricing';
 import { api, ApiError, JobCancelledError, observeJobs, type AgentTurnInput, type HealthResponse, type McpConfigResponse } from '../api/client';
 import { matchLanguage, systemLocale, type LanguagePreference, type Locale } from '../i18n/locale';
 import { pricingUnavailable, workspaceUnavailable } from '../i18n/pricing';
-import { buildSettingsPath, buildWorkspacePath, homeTabToPath, type HomeTab, type ViewMode } from '../router/paths';
+import { buildSettingsPath, buildWorkspacePath, homeTabToPath, parseWorkspacePath, type HomeTab, type ViewMode } from '../router/paths';
 import { navigateApp } from '../router/navigation';
 import { parseOpenTvHookId, parseTrackingUuid, type OpenTvHookId } from '@shared/tracking-config';
 import {
@@ -1099,6 +1099,7 @@ export interface AppState extends ConfirmationState {
   pushToast: (message: string, kind?: ToastItem['kind'], billing?: LinkBilling) => void;
   dismissToast: (id: string) => void;
   clearToasts: () => void;
+  syncToastRoute: (pathname: string) => void;
   markCheckoutOutbound: (plan?: typeof planCheckout) => void;
   clearSessionExpired: () => void;
   syncAccountOnReturn: (fromOtherTab?: boolean) => Promise<void>;
@@ -1664,8 +1665,15 @@ function createAppStore(
     });
   }
 
+  // Closing a tab activates the next project before React Router commits its URL.
+  // Wait for both the active canvas and the mounted route before consuming a notice.
+  let toastRoute: ReturnType<typeof parseWorkspacePath> | undefined;
   const receive = isCloud() && cloudFailures(cloudScope()!.id, signal, jobs => {
     const state = store.getState();
+    if (state.route !== 'workspace' || state.viewMode !== 'canvas') return;
+    if (toastRoute !== undefined && (toastRoute?.viewMode !== 'canvas' ||
+        toastRoute.projectId !== state.activeProjectId ||
+        toastRoute.canvasId !== state.activeCanvasId)) return;
     if (state.activeProjectId !== jobs[0].projectId || state.activeCanvasId !== jobs[0].canvasId) return;
     const current = jobs.filter(job =>
       state.cloudOutcomes.get(nodeKey(job.projectId, job.canvasId, job.nodeId!))?.id === job.id);
@@ -5003,6 +5011,12 @@ function createAppStore(
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
   },
 
+  syncToastRoute: pathname => {
+    toastRoute = parseWorkspacePath(pathname);
+    get().clearToasts();
+    if (receive) receive.revisit();
+  },
+
   clearToasts: () => {
     for (const timer of toastTimers.values()) window.clearTimeout(timer);
     toastTimers.clear();
@@ -5251,7 +5265,8 @@ function createAppStore(
 }));
 
   store.subscribe((state, previous) => {
-    if (receive && (state.activeCanvasId !== previous.activeCanvasId || state.activeProjectId !== previous.activeProjectId)) {
+    if (receive && (state.activeCanvasId !== previous.activeCanvasId || state.activeProjectId !== previous.activeProjectId ||
+        state.route !== previous.route || state.viewMode !== previous.viewMode)) {
       for (const toast of state.toasts) if (toast.canvasFailure) state.dismissToast(toast.id);
       receive.revisit();
     }

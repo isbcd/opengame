@@ -204,3 +204,117 @@ test('reconnecting preserves partial failures in either list order and leaves ex
       ['export', 'failed', 'success']);
   }
 });
+
+test('film and interactive jobs leave notifications to their own views', async t => {
+  const page = await fixture(t);
+  await page.evaluate(() => {
+    for (const nodeId of ['adapt-film/clip', 'interactive/scene']) {
+      window.send({ id: nodeId, nodeId, runId: nodeId });
+    }
+  });
+  assert.deepEqual(await feedback(page), { messages: [], strip: '' });
+});
+
+let routeScript;
+async function routedFixture(t) {
+  if (!routeScript) {
+    const bundle = await build({
+      stdin: {
+        resolveDir: src, loader: 'tsx',
+        contents: `
+          import React from 'react';
+          import { createRoot } from 'react-dom/client';
+          import { createMemoryRouter, RouterProvider } from 'react-router';
+          import { RootLayout } from './layouts/RootLayout';
+          import { WorkspaceLayout } from './layouts/WorkspaceLayout';
+          import { ProjectTabBar } from './components/chrome/ProjectTabBar';
+          import { initializeStore, useAppStore as store } from './store/useAppStore';
+          import { switchWorkspace } from './api/cloud';
+          import { workflowJob } from './api/cloudJobs';
+          import { api } from './api/client';
+          switchWorkspace('workspace');
+          initializeStore({ get: () => null, set() {} }).setLocale('en-US');
+          const projects = ['p', 'q'].map(id => ({ id, name: id, activeCanvasId: 'b',
+            canvases: ['a', 'b'].map(id => ({ id, name: id })) }));
+          const canvas = (projectId, id) => ({ projectId, id, name: id, nodes: [], edges: [] });
+          store.setState({
+            projects, openProjectIds: ['p', 'q'], bootstrapped: true, projectsLoaded: true, agentDock: 'closed',
+            route: 'workspace', activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': canvas('p', 'a') },
+            bootstrap: async () => {}, loadAgentTasks: async () => {}, loadSessions: async () => {},
+            refreshProjectAssets: async () => {}, refreshCanvasMediaHealth: async () => {},
+          });
+          api.cloudFeatures = async () => ({ SingleMainShell: true, InteractiveStudio: true });
+          api.getCanvas = async (pid, cid) => canvas(pid, cid);
+          api.getProject = async pid => ({ project: projects.find(p => p.id === pid), canvases: [canvas(pid, 'b')] });
+          api.listJobs = async () => [];
+          // Mount the tab controls explicitly because the cloud shell normally supplies them.
+          const router = createMemoryRouter([{ element: <RootLayout />, children: [{
+            path: '/projects/:projectId/:mode/:canvasId?',
+            element: <><ProjectTabBar /><WorkspaceLayout /></>,
+          }] }], { initialEntries: ['/projects/p/canvas/a'] });
+          const fail = canvasId => store.getState().handleAppEvent({ type: 'job:progress', payload: {
+            job: workflowJob({ id: 'j', runId: 'r', projectId: 'p', canvasId, nodeId: 'n',
+              status: 'failed', runCreatedAt: new Date().toISOString() }),
+          } });
+          Object.assign(window, { router, store, fail });
+          createRoot(document.querySelector('#root')).render(<RouterProvider router={router} />);
+        `,
+      },
+      tsconfig: src + '../tsconfig.json', bundle: true, write: false, format: 'esm',
+      define: { 'import.meta.env': '{}', 'process.env.NODE_ENV': '"production"' },
+      logOverride: { 'ignored-bare-import': 'silent' },
+      loader: { '.css': 'text', '.svg': 'empty', '.png': 'empty' },
+    });
+    routeScript = bundle.outputFiles[0].text;
+  }
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  page.setDefaultTimeout(4000);
+  await page.route('**/*', route => route.request().isNavigationRequest()
+    ? route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }) : route.abort());
+  await page.goto('http://localhost/');
+  await page.addScriptTag({ type: 'module', content: routeScript });
+  await page.getByTestId('project-tab-bar').waitFor();
+  return page;
+}
+
+async function visibleFailures(page) {
+  await page.waitForTimeout(400);
+  return page.locator('.otv-toast:visible').allTextContents();
+}
+
+for (const action of ['switch', 'close']) {
+  test('the deferred failure stays visible after tab ' + action, async t => {
+    const page = await routedFixture(t);
+    await page.evaluate(() => window.fail('b'));
+    assert.deepEqual(await visibleFailures(page), []);
+    await page.getByRole('tab', { name: 'q', exact: true }).click();
+    await page.waitForFunction(() => window.store.getState().activeProjectId === 'q');
+    if (action === 'switch') {
+      // A project summary without a canvas ID navigates twice as its default canvas loads.
+      await page.evaluate(() => window.store.setState(state => ({
+        projects: state.projects.map(p => p.id === 'p' ? { id: p.id, name: p.name } : p),
+      })));
+      await page.getByRole('tab', { name: 'p', exact: true }).click();
+    } else {
+      await page.getByRole('tab', { name: 'q', exact: true }).locator('.otv-tab-close').click();
+    }
+    await page.waitForFunction(() => window.router.state.location.pathname === '/projects/p/canvas/b');
+    assert.deepEqual(await visibleFailures(page), ['Generation failed. Please try again.']);
+  });
+}
+
+for (const mode of ['interactive', 'storyboard']) {
+  test('the ' + mode + ' route defers failures until the canvas returns', async t => {
+    const page = await routedFixture(t);
+    await page.evaluate(mode => window.router.navigate('/projects/p/' + mode + '/a'), mode);
+    await page.waitForFunction(mode => window.store.getState().viewMode === mode, mode);
+    await page.evaluate(() => window.fail('a'));
+    assert.deepEqual(await visibleFailures(page), []);
+    await page.evaluate(() => window.router.navigate('/projects/p/canvas/a'));
+    assert.deepEqual(await visibleFailures(page), ['Generation failed. Please try again.']);
+    await page.evaluate(() => window.router.navigate('/projects/p/storyboard/a'));
+    await page.evaluate(() => window.router.navigate('/projects/p/canvas/a'));
+    assert.deepEqual(await visibleFailures(page), []);
+  });
+}
