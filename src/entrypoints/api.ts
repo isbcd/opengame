@@ -366,7 +366,7 @@ import { createDbHandle, type Database, type DbHandle } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { projects } from '../db/schema/projects.ts';
-import { cloudDataRoot, gamePlayOrigins, getConfig, isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
+import { cloudDataRoot, gamePlayOrigins, getConfig, isCloudBridgeEnabled, isProductionCloudConfig, type AppConfig } from '../infra/config.ts';
 import type { NodeLensClient } from '@powerformer/lens/node';
 import { createLogger, type Logger } from '../infra/logger.ts';
 import {
@@ -387,6 +387,7 @@ import {
   initBrowserStabilitySignals,
   isBrowserStabilitySignal,
   isMetricsScrapeAuthorized,
+  isSyntheticTraffic,
   normalizeHttpRouteLabel,
   normalizeProductLabel,
   observeDependencyOp,
@@ -4427,20 +4428,32 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.res?.status ?? 500;
   };
 
+  const isTrustedSynthetic = (c: Context<AuthEnv>): boolean =>
+    isSyntheticTraffic({
+      url: c.req.url,
+      headers: c.req.raw.headers,
+      remoteAddress: (c.env as Partial<HttpBindings> | undefined)?.incoming?.socket?.remoteAddress,
+      authToken: config.SYNTHETIC_PROBE_TOKEN,
+      allowUntrustedMarkers: !isProductionCloudConfig(config),
+    });
+
   app.use('*', async (c, next) => {
     const endInFlight = beginHttpInFlight();
     const startNs = process.hrtime.bigint();
+    const synthetic = isTrustedSynthetic(c);
     try {
       await next();
     } finally {
       endInFlight();
-      const status = resolveResponseStatus(c);
-      recordHttpRequest({
-        method: c.req.method,
-        route: normalizeHttpRouteLabel(routePath(c), c.req.path, status),
-        status,
-        durationSeconds: elapsedSecondsSince(startNs),
-      });
+      if (!synthetic) {
+        const status = resolveResponseStatus(c);
+        recordHttpRequest({
+          method: c.req.method,
+          route: normalizeHttpRouteLabel(routePath(c), c.req.path, status),
+          status,
+          durationSeconds: elapsedSecondsSince(startNs),
+        });
+      }
     }
   });
 
@@ -4460,6 +4473,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       return;
     }
     const startedAt = Date.now();
+    const synthetic = isTrustedSynthetic(c);
     await next();
     const auth = c.get('auth') as AuthContext | undefined;
     if (auth) {
@@ -4475,6 +4489,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     logger.info('HTTP request completed', {
       product: normalizeProductLabel(config.APP_PRODUCT),
       method: c.req.method, path: routePath(c), route, status, durationMs, duration_ms: durationMs,
+      ...(synthetic ? { is_synthetic: true } : {}),
       ...(isMcpTraffic && auth ? { caller_source: resolveMcpCallerSource(auth) } : {}),
       ...(safeSessionId ? { session_id: safeSessionId } : {}),
       ...(auth

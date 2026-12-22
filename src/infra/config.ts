@@ -95,6 +95,7 @@ const rawConfigSchema = z.object({
   BIND_HOST: z.string().min(1).default('0.0.0.0'),
   WORKER_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9090),
   METRICS_AUTH_TOKEN: optionalNonEmptyString,
+  SYNTHETIC_PROBE_TOKEN: optionalNonEmptyString,
   // Optional outbound feedback delivery. Supply only to media workers.
   FEISHU_APP_ID: optionalNonEmptyString,
   FEISHU_APP_SECRET: optionalNonEmptyString,
@@ -271,6 +272,8 @@ export type AppConfig = z.infer<typeof rawConfigSchema> & {
   readonly objectStorageConfigured?: boolean;
   /** Shelf, where cloud games and their media are kept, is configured; it enables the cloud game routes. */
   readonly gameShelfConfigured?: boolean;
+  /** Fail-closed production cloud latch resolved from deployment, tracking environment, and NODE_ENV. */
+  readonly isProductionCloud?: boolean;
 };
 
 /**
@@ -569,7 +572,14 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ...(gameTestVerifier && { gameTestVerifier }),
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
     gameShelfConfigured,
+    isProductionCloud,
   });
+}
+
+export function isProductionCloudConfig(config: Pick<AppConfig, 'APP_DEPLOYMENT_MODE' | 'APP_TRACKING_ENV' | 'NODE_ENV' | 'isProductionCloud'>): boolean {
+  if (typeof config.isProductionCloud === 'boolean') return config.isProductionCloud;
+  const tracking = (config.APP_TRACKING_ENV ?? '').trim().toLowerCase();
+  return config.APP_DEPLOYMENT_MODE === 'cloud' && (tracking === 'production' || tracking === 'prod' || (!NON_PROD_CLOUD_TRACKING_ENVS.has(tracking) && config.NODE_ENV === 'production'));
 }
 
 export function gamePlayOrigins(config: AppConfig) {
