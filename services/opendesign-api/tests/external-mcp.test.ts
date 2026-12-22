@@ -1318,3 +1318,91 @@ test('10-01/04/05/06/07 F runtime enforces admission and accounts once through a
     await f.db.query("UPDATE design_projects SET current_version_id=NULL WHERE project_id='chain-10'");
     denied(await call(read), 'VERSION_NOT_FOUND');
   });
+
+test('unified MCP pins its HTTPS origin and requires the session resolver', async t => {
+  const config = {
+    NODE_ENV: 'test', AUTH_MODE: 'oidc', DATABASE_URL: 'postgres://localhost/unused',
+    SHELF_BASE_URL: 'https://shelf.invalid', AMR_API_INTERNAL_URL: 'https://amr.test',
+    OPENDESIGN_INTERNAL_API_TOKEN: randomToken(), DESIGN_EXTERNAL_MCP_ENABLED: 'true',
+    DESIGN_EXTERNAL_MCP_PROJECT_IDS: ref.projectId, APP_PUBLIC_ORIGIN: origin,
+    DESIGN_EXTERNAL_MCP_PUBLIC_ORIGIN: origin,
+  };
+  const unified = { ...config, OPENGAME_INTERNAL_BASE_URL: 'https://host.test', OPENGAME_SESSION_RESOLVE_TOKEN: randomToken() };
+  t.mock.method(console, 'error', () => {});
+  for (const env of [config, { ...unified, DESIGN_EXTERNAL_MCP_ENABLED: 'false' },
+    { ...unified, DESIGN_EXTERNAL_MCP_PUBLIC_ORIGIN: '' }, { ...unified, APP_PUBLIC_ORIGIN: 'https://other.test' },
+    ...['http://design.test', origin + '/', origin + '/path', origin + '?query', origin + '#fragment']
+      .map(value => ({ ...unified, APP_PUBLIC_ORIGIN: value, DESIGN_EXTERNAL_MCP_PUBLIC_ORIGIN: value })),
+  ]) {
+    const runtime = createRuntimeFromEnv(env);
+    t.after(runtime.close);
+    assert.ok(runtime.design);
+    assert.equal(runtime.design.mcp, undefined);
+  }
+});
+
+test('unified MCP uses browser sessions for management and a project bearer for Streamable HTTP', pg, async t => {
+  const f = await fixture(t);
+  const amr = globalThis.fetch;
+  const host = 'https://host.test';
+  let lookups = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init: RequestInit) => {
+    if (url !== host + '/api/internal/session/resolve') return amr(url, init);
+    lookups++;
+    const payload = JSON.parse(String(init.body));
+    if (payload.cookie !== f.headers.cookie) return Response.json({ authenticated: false }, { status: 401 });
+    return Response.json({ authenticated: true, mode: 'oidc', sessionId: 'test', credentialRevision: '1',
+      activeWorkspaceId: ref.workspaceId, user: f.identity, workspaces: [f.member] });
+  });
+  const env = { ...f.env, OIDC_CLIENT_SECRET: '', OPENGAME_INTERNAL_BASE_URL: host,
+    OPENGAME_SESSION_RESOLVE_TOKEN: randomToken(), DESIGN_EXTERNAL_MCP_PUBLIC_ORIGIN: origin,
+    SHELF_BASE_URL: 'https://shelf.invalid', DESIGN_EXTERNAL_MCP_PROJECT_IDS: ref.projectId };
+  const probes = { postgres: undefined, redis: undefined, storage: undefined };
+  const path = '/api/design/mcp';
+  const manage = api + '/mcp-tokens';
+  const off = createRuntimeFromEnv({ ...env, DESIGN_EXTERNAL_MCP_ENABLED: 'false' });
+  f.beforeDrop.push(off.close);
+  const disabled = await listen(t, createApp('https://preview.test', probes, off.design));
+  assert.equal((await disabled(path, 'POST', rpc('tools/list'))).status, 404);
+  assert.equal((await disabled(manage, 'POST', { scopes }, f.headers)).status, 404);
+  const runtime = createRuntimeFromEnv(env);
+  f.beforeDrop.push(runtime.close);
+  assert.ok(runtime.design?.mcp);
+  const shelf = runtime.design.shelf;
+  t.mock.method(shelf, 'commitEntry', f.store.shelf.commitEntry);
+  t.mock.method(shelf, 'listFiles', f.store.shelf.listFiles);
+  const send = await listen(t, createApp('https://preview.test', probes, runtime.design));
+  assert.equal((await send('/mcp', 'POST', rpc('tools/list'), f.authorization)).status, 404);
+  assert.equal((await send(path, 'GET')).status, 405);
+  assert.equal((await send(path, 'POST', rpc('tools/list'), f.headers)).headers['www-authenticate'], 'Bearer');
+  assert.equal((await send(path, 'POST', rpc('tools/list'), { ...f.authorization, host: 'other.test' })).status, 403);
+  assert.equal(lookups, 0);
+  assert.equal((await send(manage, 'POST', { scopes }, f.authorization)).status, 401);
+  assert.equal((await send(manage, 'POST', { scopes }, { ...f.headers, origin: host })).status, 403);
+  assert.equal((await send(manage, 'GET', undefined, { ...f.headers, referer: host })).status, 403);
+  assert.equal((await send(manage.replace(ref.projectId, 'other'), 'POST', { scopes }, f.headers)).status, 404);
+  const issue = await send(manage, 'POST', { scopes }, f.headers);
+  assert.equal(issue.status, 201);
+  const { token, bearer } = issue.json();
+  const access = { authorization: 'Bearer ' + bearer };
+  const before = lookups;
+  const init = await send(path, 'POST', rpc('initialize', {
+    clientInfo: { name: 'test', version: '1' }, capabilities: {}, protocolVersion: '2025-06-18',
+  }), access);
+  assert.equal(init.json().result.serverInfo.name, 'opendesign');
+  const list = await send(path, 'POST', rpc('tools/list'), access);
+  assert.deepEqual(list.json().result.tools.map((tool: { name: string }) => tool.name), tools);
+  const state = result(await send(path, 'POST', rpc('tools/call', { name: tools[0] }), access));
+  assert.equal(state.currentVersionId, 'v1');
+  const submit = () => send(path, 'POST', rpc('tools/call', { name: write, arguments: f.input }), access);
+  const saved = result(await submit());
+  assert.equal(saved.idempotentReplay, false);
+  assert.deepEqual(result(await submit()), { ...saved, idempotentReplay: true });
+  const registered = await f.observe();
+  assert.deepEqual([registered.v, registered.n, registered.r, registered.attempts], [saved.versionId, 2, '2', 1]);
+  assert.equal(lookups, before);
+  assert.equal((await send(manage + '/' + token.credentialId, 'DELETE', undefined, f.headers)).status, 200);
+  assert.equal((await send(path, 'POST', rpc('tools/list'), access)).status, 401);
+  assert.equal((await submit()).status, 401);
+  assert.deepEqual(await f.observe(), registered);
+});
