@@ -1,3 +1,4 @@
+import { failureMessage, nodeKey } from '@/store/cloudFailures';
 import { cloudNodeBusy, isCloud } from '@/api/cloud';
 import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
@@ -65,10 +66,13 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   children,
 }) => {
   const safeData = (data && typeof data === 'object' ? data : {}) as CanvasNodeData;
-  data = safeData;
+  const outcome = useAppStore(s => s.cloudOutcomes.get(nodeKey(s.activeProjectId, s.activeCanvasId, id)));
+  const locale = useAppStore((s) => s.locale);
+  data = outcome?.status === 'error'
+    ? { ...safeData, status: 'error', errorCode: undefined, errorMessage: failureMessage(outcome, locale) }
+    : safeData;
   const displayLabel = displayNodeLabel(data);
   const errorNumber = useAppStore(s => s.workflowErrors?.numbers.get(id));
-  const locale = useAppStore((s) => s.locale);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const activeCanvas = useAppStore((s) =>
     s.activeProjectId && s.activeCanvasId

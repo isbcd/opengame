@@ -1,4 +1,7 @@
 export const cloudEn = {
+  generationFailed: 'Generation failed. Please try again.',
+  failureReason: (reason: string) => 'Generation failed. ' + reason,
+  batchFailure: 'Generation failed for multiple nodes. Check the affected nodes for details.',
   film: {
     progress: (n: number, total: number) => 'Production · ' + n + ' / ' + total + ' shots complete',
     saveFailed: 'Script not saved. Keep your changes here and check whether another tab edited this version.',
@@ -63,6 +66,9 @@ export const cloudEn = {
   mcpExpires: 'Expires: ',
 };
 export const cloudZh = {
+  generationFailed: '生成失败，请重试',
+  failureReason: (reason: string) => '生成失败。' + reason,
+  batchFailure: '多个节点生成失败，请查看对应节点的失败原因。',
   film: {
     progress: (n: number, total: number) => '开拍成片 · 已生成 ' + n + ' / ' + total + ' 镜',
     saveFailed: '剧本未保存，请先保留修改内容，检查其他页面是否也在编辑这一版。',

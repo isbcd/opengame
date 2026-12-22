@@ -22,6 +22,7 @@ export interface WorkflowActionContext {
   refreshRemoteCanvas: (projectId: string, canvasId: string, discard?: boolean) => void;
   hasUnsavedChanges: (key?: string) => boolean;
   flushBeforeMutation: (projectId: string, canvasId: string, saveCurrent?: boolean) => Promise<boolean>;
+  applyJobList: (jobs: WorkflowJob[]) => void;
   updateJob: (job: WorkflowJob, expired?: boolean) => void;
   workspaceFailure: (code: string | undefined, message: string) => string | undefined;
 }
@@ -66,7 +67,7 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
       return true;
     });
     if (run && !ctx.signal.aborted) {
-      for (const job of await api.listJobs(projectId)) ctx.updateJob(job);
+      ctx.applyJobList(await api.listJobs(projectId));
     }
   } catch (error) {
     if (!ctx.signal.aborted) state.pushToast(error instanceof ApiError && error.status === 409 ? copy.changed : copy.failed, 'error');

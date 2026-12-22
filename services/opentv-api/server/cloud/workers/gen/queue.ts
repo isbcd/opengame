@@ -73,6 +73,7 @@ export type Transport = Omit<ReturnType<typeof transport>, 'enqueueMedia'> & {
 };
 
 export interface JobView {
+  runCreatedAt?: Date;
   id: string;
   runId: string;
   projectId: string;
@@ -84,7 +85,7 @@ export interface JobView {
 }
 
 export const jobView = `SELECT j.job_id AS id, j.run_id AS "runId", r.project_id AS "projectId",
-  r.canvas_id AS "canvasId", j.node_id AS "nodeId", j.status,
+  r.created_at AS "runCreatedAt", r.canvas_id AS "canvasId", j.node_id AS "nodeId", j.status,
   j.error_code AS "errorCode", j.error_message AS "errorMessage"
   FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id) WHERE j.workspace_id = $1`;
 

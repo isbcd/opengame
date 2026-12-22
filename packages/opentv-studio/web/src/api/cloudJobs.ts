@@ -5,6 +5,8 @@ import { ApiError, JobCancelledError } from './job-poll.ts';
 import type { CloudRequest } from './cloudCanvas.ts';
 
 export type JobRow = Pick<WorkflowJob, 'id' | 'projectId' | 'canvasId' | 'nodeId'> & {
+  runId?: string;
+  runCreatedAt?: string;
   status: JobStatus;
   errorCode?: string | null;
   errorMessage?: string | null;
@@ -16,7 +18,7 @@ export function workflowJob(row: JobRow): WorkflowJob {
   const now = new Date().toISOString();
   const detail = [row.errorCode, row.errorMessage].filter((v): v is string => typeof v === 'string' && v.trim().length > 0).join(': ');
   return {
-    ...row, kind: 'node', startedAt: now, finishedAt: finished ? now : undefined,
+    ...row, kind: 'node', startedAt: row.runCreatedAt ?? now, finishedAt: finished ? now : undefined,
     cancellable: !finished && status !== 'cancelling' && status !== 'submitting',
     message: detail || status,
     ...(detail ? { error: detail } : {}),

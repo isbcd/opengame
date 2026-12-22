@@ -122,6 +122,8 @@ import { clearUploadPreviewUrl } from '../utils/uploadPreviewCache';
 import { sanitizeUserErrorMessage } from '@shared/media-limit';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
 import type { WorkflowErrors } from './runPreflight';
+import { cloudFailures, failureMessage, nodeKey } from './cloudFailures';
+import { cloudEn, cloudZh } from '../i18n/cloud';
 import type { WorkflowActionContext } from './workflowActions';
 
 export type { ThemeMode };
@@ -791,6 +793,7 @@ export interface AppState extends ConfirmationState {
   pendingAgentMention: MentionItem | null;
   filePreview: { projectId: string; path: string; line?: number } | null;
   jobs: WorkflowJob[];
+  cloudOutcomes: Map<string, WorkflowJob>;
   mcpConfig: McpConfigResponse | null;
   templates: WorkflowTemplate[];
   usageAnalytics: UsageAnalyticsSummary | null;
@@ -1653,6 +1656,35 @@ function createAppStore(
     });
   }
 
+  const receive = isCloud() && cloudFailures(cloudScope()!.id, signal, jobs => {
+    const state = store.getState();
+    if (state.activeProjectId !== jobs[0].projectId) return;
+    const copy = state.locale === 'zh-CN' ? cloudZh : cloudEn;
+    state.pushToast(jobs.length > 1 ? copy.batchFailure : failureMessage(jobs[0], state.locale), 'error');
+  });
+
+  function applyCloudJobs(jobs: WorkflowJob[], live = false) {
+    if (!receive || signal.aborted) return;
+    const state = store.getState();
+    const outcomes = new Map(state.cloudOutcomes);
+    let changed = false;
+    // The list is newest first. A superseded failure must not cover a successful retry.
+    for (const job of jobs) {
+      if (!job.nodeId || job.projectId !== state.activeProjectId) continue;
+      const key = nodeKey(job.projectId, job.canvasId, job.nodeId);
+      if (receive(outcomes.get(key), job, live)) {
+        outcomes.set(key, job);
+        changed = true;
+      }
+    }
+    if (changed) store.setState({ cloudOutcomes: outcomes });
+  }
+
+  function applyJobList(jobs: WorkflowJob[]) {
+    applyCloudJobs(jobs);
+    for (const job of jobs.slice().reverse()) updateJob(job);
+  }
+
   observeJobs(updateJob);
 
   const toastTimers = new Map<string, number>();
@@ -1756,6 +1788,7 @@ function createAppStore(
   pendingAgentMention: null,
   filePreview: null,
   jobs: [],
+  cloudOutcomes: new Map(),
   mcpConfig: null,
   templates: [],
   usageAnalytics: null,
@@ -4898,7 +4931,7 @@ function createAppStore(
         if (get().activeProjectId !== projectId) return;
         const ids = new Set(jobs.map(job => job.id));
         set(current => ({ jobs: current.jobs.filter(job => !previous.has(job) || ids.has(job.id)) }));
-        for (const job of jobs.reverse()) updateJob(job);
+        applyJobList(jobs);
       }).catch(() => {});
       return;
     }
@@ -4952,6 +4985,7 @@ function createAppStore(
 
     if (event.type === 'job:progress' && event.payload?.job) {
       const job = event.payload.job as WorkflowJob;
+      applyCloudJobs([job], true);
       updateJob(job);
       if (job.status === 'completed' || job.status === 'error' || job.status === 'waiting') {
         if (!isCloud() && job.status === 'completed' && get().accountStatus?.signedIn) {
@@ -5183,6 +5217,7 @@ function createAppStore(
     hasUnsavedChanges,
     flushBeforeMutation,
     updateJob,
+    applyJobList,
     workspaceFailure,
   };
   const agentContext: AgentContext = {
