@@ -26,6 +26,7 @@ import { htmlFileVersions } from '../../src/services/event-file-versions.ts';
 import { WorkRoundsService } from '../../src/services/work-rounds-service.ts';
 import { WorkspaceService } from '../../src/services/workspace-service.ts';
 import type { StudioEventBusPort, StudioQueuesPort } from '../../src/studio/context.ts';
+import { InMemoryVirtualProject } from '../../src/studio/virtual-project-store.ts';
 import { fileContentVersion, formatFileVersion, sha256Hex } from '../../src/studio/etag.ts';
 import { computeProjectRevision } from '../../shared/project-validation.ts';
 
@@ -1444,6 +1445,75 @@ describe('Cloud Optimistic Locking, Idempotency & CAS Refcounts', () => {
       (err: unknown) => isCloudError(err) && err.code === 'PROJECT_NOT_FOUND',
     );
     assert.equal(await h.workRounds.get(h.authB, projA.projectId, roundA.id), null);
+  });
+
+  it('keeps import independent of render diagnostics and preserves composition parse failures', async () => {
+    const h = createHarness();
+    const upload = (html: string, sub = '') => h.archives.importProjects(h.authA, {
+      requestId: randomUUID(),
+      zipBytes: buildProjectZip(new Map([
+        ['index.html', Buffer.from(html)],
+        ['compositions/scene.html', Buffer.from(sub)],
+      ])),
+    });
+    const host = '<div data-composition-src="compositions/scene.html"></div>';
+    await assert.rejects(upload(host, '<!doctype html>'), { name: 'TypeError', message: /documentElement/ });
+    await assert.rejects(upload('<div>'.repeat(10_000)), { name: 'RangeError', message: /call stack/i });
+    assert.equal(h.storage.objects.size, 0);
+    for (const html of [
+      '', '\0binary', '<main><div><', '<style>{</style><script>let =</script>',
+      '<div data-composition-id="root"></div>', '<img src="%EF%FF">', host,
+    ]) {
+      assert.equal((await upload(html)).imported.length, 1);
+    }
+    assert.equal((await upload('<html></html>', '<!doctype html>')).imported.length, 1);
+  });
+
+  it('checks every archive entry and project before claiming a receipt or uploading blobs', async () => {
+    const h = createHarness();
+    const html = Buffer.from('<html></html>');
+    const manifest = Buffer.from(JSON.stringify({ projects: [{ folder: 'a', title: 'A' }, { folder: 'b', title: 'B' }] }));
+    const multi = new Map([['openmotion-projects.json', manifest], ['a/index.html', html]]);
+    const index = new Map([['index.html', html]]);
+    const corrupt = buildProjectZip(index);
+    corrupt[40] ^= 1;
+    const oversized = buildProjectZip(index);
+    oversized.writeUInt32LE(500_000_001, 22);
+    oversized.writeUInt32LE(500_000_001, oversized.readUInt32LE(oversized.length - 6) + 24);
+    const invalid = /INVALID_PROJECT_ARCHIVE: Invalid or unsupported ZIP/;
+    for (const [zipBytes, message] of [
+      [Buffer.from('bad zip'), invalid], [corrupt, invalid],
+      [buildProjectZip(new Map([['a.txt', html]])), /Archive does not contain any valid project with index.html/],
+      [buildProjectZip(new Map(index).set('INDEX.html', html)), invalid],
+      [buildProjectZip(new Map(index).set('../escape', html)), invalid],
+      [oversized, /PROJECT_ARCHIVE_TOO_LARGE: Expanded content exceeds/],
+      [buildProjectZip(multi), /Project "B" is missing required index.html/],
+    ] as const) {
+      await assert.rejects(h.archives.importProjects(h.authA, { requestId: randomUUID(), zipBytes }),
+        (e: unknown) => isCloudError(e) && e.status === 400 && e.code === 'INVALID_ARGUMENT' && message.test(e.message));
+    }
+    assert.equal(h.storage.objects.size, 0);
+    assert.equal(h.pgClient.rows('projects').length, 0);
+    assert.equal(h.pgClient.rows('idempotency_receipts').length, 0);
+    const result = await h.archives.importProjects(h.authA, {
+      requestId: randomUUID(), zipBytes: buildProjectZip(multi.set('b/index.html', html)),
+    });
+    assert.deepEqual(result.imported.map(p => p.title), ['A', 'B']);
+  });
+
+  it('imports external scripts without building a virtual lint snapshot and replays the receipt', async (t) => {
+    const h = createHarness();
+    const listFiles = t.mock.method(InMemoryVirtualProject.prototype, 'listFiles');
+    const script = Buffer.from('console.log(42)');
+    const zipBytes = buildProjectZip(new Map([
+      ['index.html', Buffer.from('<script src="lib.js"></script>')], ['lib.js', script],
+    ]));
+    const input = { requestId: randomUUID(), zipBytes };
+    const result = await h.archives.importProjects(h.authA, input);
+    assert.equal(listFiles.mock.callCount(), 0);
+    assert.equal(result.totalFiles, 2);
+    assert.ok([...h.storage.objects.keys()].some(key => key.endsWith(sha256Hex(script))));
+    assert.equal((await h.archives.importProjects(h.authA, input)).replayed, true);
   });
 
   it('supports PG asset-names allocations, work-rounds lifecycle, and pure in-memory ZIP archive export/import round-trip', async () => {

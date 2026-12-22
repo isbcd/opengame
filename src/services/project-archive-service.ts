@@ -21,8 +21,6 @@ import {
 } from '../../shared/project-validation.ts';
 import { readProjectZip } from '../../shared/project-zip.ts';
 import { buildContentDisposition, getMimeType, sha256Hex } from '../studio/etag.ts';
-import { lintProjectInMemory } from '../studio/engine/lint-project.ts';
-import { InMemoryVirtualProject, type VirtualFileRecord } from '../studio/virtual-project-store.ts';
 import {
   assertAgentProjectAccess,
   assertValidUuid,
@@ -31,6 +29,7 @@ import {
   loadProjectOrThrow,
   type ProjectFilesService,
 } from './project-files-service.ts';
+import { validateExportProject, validateImportStructure } from './project-archive-validation.ts';
 import type { InitialProjectFile, WorkspaceService } from './workspace-service.ts';
 
 const ARCHIVE_MANIFEST_NAME = 'openmotion-projects.json';
@@ -196,43 +195,6 @@ function sanitizeFolderSegment(raw: string, used: Set<string>): string {
   }
   used.add(candidate.toLowerCase());
   return candidate;
-}
-
-async function validateZipProjectInMemory(projectTitle: string, files: ReadonlyMap<string, Buffer>): Promise<void> {
-  if (!files.has('index.html')) {
-    throw new CloudError('INVALID_ARGUMENT', `Project "${projectTitle}" is missing required index.html.`, {
-      status: 400,
-      applied: false,
-    });
-  }
-  const now = new Date();
-  const records: VirtualFileRecord[] = [];
-  const textContents = new Map<string, string>();
-
-  for (const [filePath, buf] of files) {
-    const isText = isTextProjectPath(filePath) && !isBinaryBuffer(buf);
-    if (isText) textContents.set(filePath, buf.toString('utf8'));
-    records.push({
-      path: filePath,
-      blobScope: 'workspace',
-      sha256: sha256Hex(buf),
-      sizeBytes: buf.byteLength,
-      mimeType: getMimeType(filePath),
-      isText,
-      updatedAt: now,
-    });
-  }
-
-  const virtual = new InMemoryVirtualProject({
-    projectId: 'archive-validation',
-    projectName: projectTitle,
-    revision: '0'.repeat(64),
-    files: records,
-    textContents,
-  });
-
-  // Verify HTML/composition parsing works cleanly without local disk.
-  await lintProjectInMemory(virtual);
 }
 
 export class ProjectArchiveService {
@@ -549,7 +511,7 @@ export class ProjectArchiveService {
         zipEntries.set(`${folder}/${row.path}`, buf);
       }
 
-      await validateZipProjectInMemory(target.title, projectBuffers);
+      await validateExportProject(target.title, projectBuffers);
 
       manifestProjects.push({
         folder,
@@ -764,7 +726,7 @@ export class ProjectArchiveService {
         totalFiles++;
         totalBytes += buf.byteLength;
       }
-      await validateZipProjectInMemory(proj.title, proj.files);
+      validateImportStructure(proj.title, proj.files);
     }
 
     // Claim the idempotency receipt atomically with a unique lease token before creating any
