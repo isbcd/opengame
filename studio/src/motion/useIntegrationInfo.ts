@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { isIntegrationInfo } from '../../../shared/integration-info';
 import type { IntegrationInfo } from '../../../shared/integration';
+import { readPublicBase, toPublic } from '../../../shared/public-base';
 import { isKnownCloudGuest, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
@@ -45,7 +46,8 @@ async function fetchIntegration(signal: AbortSignal): Promise<IntegrationInfo> {
       if (!response.ok) continue;
       const value = await response.json() as IntegrationInfo;
       assertCurrent();
-      if (isIntegrationInfo(value)) return value;
+      if (!isIntegrationInfo(value)) continue;
+      return value;
     } catch {
       assertCurrent();
       requestSignal.throwIfAborted();
@@ -125,5 +127,7 @@ export function useIntegrationInfo() {
     };
     return subscribePrivateCacheInvalidation(onAccountChanged);
   }, []);
-  return { info, failed, retry: () => retry(value => value + 1) };
+  const base = info?.deployment?.type === 'cloud' ? readPublicBase() : null;
+  const setupHelpUrl = base ? base.origin + toPublic('/mcp-setup', base) : undefined;
+  return { info, setupHelpUrl, failed, retry: () => retry(value => value + 1) };
 }

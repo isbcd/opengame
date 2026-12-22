@@ -341,8 +341,8 @@ export function cloudMcpPostAuthorizationInstructions(
   publicOrigin: string,
   host?: IntegrationHost,
   locale: 'zh-CN' | 'en' = 'en',
+  helpUrl = new URL('/mcp-setup', publicOrigin).href,
 ) {
-  const helpUrl = new URL('/mcp-setup', publicOrigin).href;
   const hostName = host ? hostNames[host] : null;
   if (locale === 'zh-CN') {
     const newChatTarget = hostName ? `新的 ${hostName} 聊天` : '当前客户端的新聊天';
@@ -360,7 +360,7 @@ export function setupPrompt(
   locale: 'zh-CN' | 'en' = 'zh-CN',
   translate: (message: string, values: Record<string, string>) => string =
     (message, values) => message.replace(/\{(\w+)\}/g, (placeholder, key: string) => values[key] ?? placeholder),
-  options?: { waitForBrief?: boolean },
+  options?: { waitForBrief?: boolean; setupHelpUrl?: string },
 ) {
   const waitForBrief = options?.waitForBrief ?? true;
   if (info?.transport.type === 'unavailable') return externalAgentUnavailable;
@@ -383,7 +383,7 @@ export function setupPrompt(
         '如果此前安装过本地 stdio 版 OpenMotion MCP 或本地 Codex 插件，请先按接入指引移除旧本地配置（保留本地工程文件），再接入此云端端点。',
         '不要安装 npm 包、克隆仓库、启动本地运行时或使用 docker exec。',
         '导入素材时使用 openmotion_import_assets 的 upload_ticket / url / library_asset 模式。',
-        cloudMcpPostAuthorizationInstructions(mcpUrl, host, 'zh-CN'),
+        cloudMcpPostAuthorizationInstructions(mcpUrl, host, 'zh-CN', options?.setupHelpUrl),
       ];
       if (waitForBrief) lines.push('等我给出创作要求后再创建或修改工程。');
       return lines.join('\n');
@@ -393,7 +393,7 @@ export function setupPrompt(
       'If a legacy local stdio OpenMotion MCP server or local Codex plugin is installed, remove that legacy registration first per the guide (keeping local project files intact) before connecting this cloud endpoint.',
       'Do not install an npm package, clone the repository, start a local runtime, or wrap commands with docker exec.',
       'Import media using openmotion_import_assets cloud modes (upload_ticket, public HTTPS url, or workspace library_asset).',
-      cloudMcpPostAuthorizationInstructions(mcpUrl, host, 'en'),
+      cloudMcpPostAuthorizationInstructions(mcpUrl, host, 'en', options?.setupHelpUrl),
     ];
     if (waitForBrief) lines.push('Wait for my creative brief before creating or modifying a project.');
     return lines.join('\n');

@@ -10,6 +10,7 @@ import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
 import type { MonetizationModality } from '../../../shared/product-identity';
+import { publicUrl } from '../utils/publicBase';
 
 /**
  * Where an upgrade click lands, reported as `destination` on the click. `sign_in` is a guest whose click started a
@@ -53,13 +54,13 @@ async function openCloudPlansHandoff(
   }
   const canNavigateSameTab = !pricingLinkTargetProps().target;
   if (options.navigateSameTab && canNavigateSameTab) {
-    window.location.assign(url);
+    window.location.assign(publicUrl(url));
     return 'sign_in';
   }
   const page = window.open(url, '_blank');
   if (!page) {
     if (canNavigateSameTab) {
-      window.location.assign(url);
+      window.location.assign(publicUrl(url));
       return options.navigateSameTab ? 'sign_in' : 'amr_plans';
     }
     throw new Error('Popup blocked');
@@ -95,7 +96,7 @@ export async function openPlansDialogWith(attribution: PlansAttribution) {
  */
 async function openPricingFallback(pricingHref: string) {
   if (pricingLinkTargetProps().target) return openExternalUrl(pricingHref);
-  window.location.assign(pricingHref);
+  window.location.assign(publicUrl(pricingHref));
 }
 
 export function notifyUpgradePlansOpened(detail: UpgradePlansOpenedDetail) {
