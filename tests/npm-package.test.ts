@@ -1,3 +1,4 @@
+import { verifyStudioClips } from './studio-package-media.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
@@ -397,12 +398,7 @@ test('test npm artifacts contain their application, locked manifest and no bundl
     assert.doesNotMatch(entries, /studio\/build\/editor-assets\/three-js-.*\.webp/);
     assert.doesNotMatch(entries, /studio\/(?:public|build)\/editor-assets\/epm-/);
     const studioClips = entries.match(/studio\/build\/[^\r\n]*\.(?:mp4|webm|gif)$/gm) ?? [];
-    assert.equal(studioClips.length, 2, 'Only the offline MCP handbook demonstrations may ship');
-    for (const name of ['studio-editing', 'template-brief']) {
-      const clip = studioClips.find(file => new RegExp(`^studio/build/editor-assets/${name}-[\\w-]+\\.mp4$`).test(file));
-      assert(clip, `Missing offline MCP handbook clip: ${name}`);
-      assert.deepEqual(await readFile(path.join(application, clip)), await readFile(`studio/src/motion/mcp-gallery/${name}.mp4`));
-    }
+    await verifyStudioClips(studioClips, application);
     assert(entries.includes('studio/skill-cover-attribution.md'));
     assert(entries.includes('scripts/inline-onboarding.mjs'));
     assert(entries.includes('mcp-ui/template-recommendations/inline.fragment.html'));

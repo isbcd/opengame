@@ -2,17 +2,18 @@ import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalo
 import { discoveryPurposes } from '../motion/templateDiscoveryTaxonomy';
 import { motionCards, type MotionScene } from './motionStarterCards';
 
+import type { Translate } from '../i18n/messages';
 import searchTerms from './motionSearchTerms.json';
 
 function motionPurposes(item: GalleryTemplate) {
   return new Set([...discoveryPurposes(item), ...(item.uses ?? [])].map(value => value.toLowerCase()));
 }
 
-export function motionDiscoveryGroups(items: GalleryTemplate[], zh: boolean) {
+export function motionDiscoveryGroups(items: GalleryTemplate[], t: Translate) {
   const indexed = items.map(item => ({ item, purposes: motionPurposes(item) }));
-  return searchTerms.groups.map(({ id, cn, en, aliases }) => ({
+  return searchTerms.groups.map(({ id, en, aliases }) => ({
     id: 'motion-' + id,
-    label: zh ? cn : en,
+    label: t(en, undefined, 'Motion discovery'),
     items: indexed.filter(({ purposes }) => aliases.some(alias => purposes.has(alias.toLowerCase()))).map(({ item }) => item),
   })).filter(group => group.items.length > 0);
 }
@@ -38,7 +39,7 @@ function sceneMatch(item: GalleryTemplate, labels: string, scene: MotionScene) {
   }
 }
 
-export function motionSceneGroups(catalog: GalleryTemplate[], tabs: readonly { scene: MotionScene; label: string }[]) {
+export function motionSceneGroups(catalog: GalleryTemplate[], tabs: readonly { scene: MotionScene; label: string }[], t: Translate) {
   // Match titles and metadata, not incidental mentions in a video's script.
   const indexed = catalog.map(item => ({
     item,
@@ -61,7 +62,7 @@ export function motionSceneGroups(catalog: GalleryTemplate[], tabs: readonly { s
     return { id: 'motion-' + scene, label, items: [...direct.sort(prioritize), ...related.sort(prioritize)] };
   });
   // Membership is independent across scenes. Only "Other" excludes every earlier match.
-  return [...scenes, { id: 'motion-other', label: 'Other', items: catalog.filter(item => !matched.has(item.id)) }];
+  return [...scenes, { id: 'motion-other', label: t('Other'), items: catalog.filter(item => !matched.has(item.id)) }];
 }
 
 export function motionSearchItem(item: GalleryTemplate) {

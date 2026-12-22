@@ -19,6 +19,21 @@ import { applyOAuthConsentSecurityHeaders, applyOAuthRedirectSecurityHeaders, st
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import { createEmbeddedAuthRoutes, embeddedAuthConfigured, EMBEDDED_AUTH_COOKIE, revokeEmbeddedAttempt } from './embedded-auth.ts';
 import { isAmrOneTapError, type AmrOneTapAttribution } from './amr-identity.ts';
+import { createAmrSessionFallbackRoutes, grantAmrSessionSyncQuota, revokeAmrSessionSyncQuota } from './amr-session-sync.ts';
+import { mountOneTapSessionRoutes } from './amr-session-sync-routes.ts';
+import {
+  oneTapExplicitChallengeKey,
+  createOneTapRateLimiter,
+  invalidIssuedOneTapBindingResponse,
+  missingOneTapBindingResponse,
+  rememberExplicitOneTapChallenge,
+  rememberIssuedOneTapBinding,
+  parseJsonCookieRecord,
+  sanitizeOneTapAttribution,
+  sanitizeOptionalShortString,
+  sanitizeTouchAttributionRecord,
+  verifyIssuedOneTapBinding,
+} from './one-tap-rate-limit.ts';
 import {
   DESKTOP_OIDC_CTX_TTL_SEC,
   DesktopOidcProvenanceStore,
@@ -46,7 +61,12 @@ import {
   type OAuth21Config,
 } from './oauth21.ts';
 import { createPat, listPats, revokePat } from './pat.ts';
-import { authenticatePilotOAuthClient, isPilotOAuthClient, refreshPilotTurnTokens } from './pilot-turn-grants.ts';
+import {
+  authenticatePilotOAuthClient,
+  isPilotOAuthClient,
+  parseBasicClientAuth,
+  refreshPilotTurnTokens,
+} from './pilot-turn-grants.ts';
 import { resolvePreviewTokenSecret } from './preview-token.ts';
 import {
   DEFAULT_SESSION_TTL_SEC,
@@ -116,131 +136,6 @@ const UPGRADE_ATTRIBUTION_QUERY_KEYS = [
   ...LANDING_ATTRIBUTION_KEYS,
 ] as const;
 
-function sanitizeOptionalShortString(raw: unknown, maxLength = 256): string | undefined {
-  if (typeof raw !== 'string') return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > maxLength || ONETAP_CONTROL_CHAR_RE.test(trimmed)) {
-    return undefined;
-  }
-  return trimmed;
-}
-
-
-function sanitizeTouchAttributionRecord(raw: unknown): Record<string, unknown> | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const obj = raw as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const key of [
-    'utm_source',
-    'utm_medium',
-    'utm_campaign',
-    'utm_content',
-    'utm_term',
-    'landing_path',
-    'referrer_host',
-    'referrer_kind',
-    'utmSource',
-    'utmMedium',
-    'utmCampaign',
-    'utmContent',
-    'utmTerm',
-    'landingPath',
-    'referrerHost',
-    'referrerKind',
-  ] as const) {
-    const val = sanitizeV2ShortText(typeof obj[key] === 'string' ? obj[key] : undefined, 256);
-    if (val) out[key] = val;
-  }
-  for (const key of ['ref_share_id', 'ref_work_id', 'referral_code', 'refShareId', 'refWorkId', 'referralCode'] as const) {
-    const val = sanitizeV2EntityId(typeof obj[key] === 'string' ? obj[key] : undefined);
-    if (val) out[key] = val;
-  }
-  for (const key of ['captured_at', 'capturedAt', 'at'] as const) {
-    const rawTs = sanitizeOptionalShortString(obj[key], 64);
-    if (rawTs && !Number.isNaN(Date.parse(rawTs))) {
-      out[key] = rawTs;
-    }
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
-}
-
-function parseJsonCookieRecord(rawCookieValue: string | undefined): Record<string, unknown> | undefined {
-  if (!rawCookieValue) return undefined;
-  try {
-    const decoded = decodeURIComponent(rawCookieValue);
-    const parsed = JSON.parse(decoded) as unknown;
-    return sanitizeTouchAttributionRecord(parsed);
-  } catch {
-    // Ignore malformed cookies.
-  }
-  return undefined;
-}
-
-/**
- * Allowlists the landing attribution a browser may forward with a One Tap exchange.
- * Legacy unvalidated `odEntry.odDeviceId` / `odEntry.odDeviceIdConsent` fields are stripped;
- * validated v2 UUID `deviceId`, explicit boolean `odDeviceIdConsent`, `hookId`, `entryId`,
- * `refShareId`, `refWorkId`, `firstTouch`, and `lastTouch` are forwarded under the v2 handoff contract.
- */
-function sanitizeOneTapAttribution(raw: unknown): AmrOneTapAttribution | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const obj = raw as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const key of ['utmSource', 'utmMedium', 'utmCampaign', 'utmContent', 'utmTerm', 'landingPath'] as const) {
-    const val = sanitizeV2ShortText(typeof obj[key] === 'string' ? obj[key] : undefined, 256);
-    if (val) out[key] = val;
-  }
-  const v2DeviceId = sanitizeV2Uuid(typeof obj.deviceId === 'string' ? obj.deviceId : undefined);
-  if (v2DeviceId) out.deviceId = v2DeviceId;
-  if (typeof obj.odDeviceIdConsent === 'boolean') {
-    out.odDeviceIdConsent = obj.odDeviceIdConsent;
-  }
-  const v2HookId = sanitizeHookId(typeof obj.hookId === 'string' ? obj.hookId : undefined);
-  if (v2HookId) out.hookId = v2HookId;
-  const v2EntryId = sanitizeEntryId(typeof obj.entryId === 'string' ? obj.entryId : undefined);
-  if (v2EntryId) out.entryId = v2EntryId;
-  const v2RefShareId = sanitizeV2EntityId(typeof obj.refShareId === 'string' ? obj.refShareId : undefined);
-  if (v2RefShareId) out.refShareId = v2RefShareId;
-  const v2RefWorkId = sanitizeV2EntityId(typeof obj.refWorkId === 'string' ? obj.refWorkId : undefined);
-  if (v2RefWorkId) out.refWorkId = v2RefWorkId;
-  const sanitizedFirstTouch = sanitizeTouchAttributionRecord(obj.firstTouch);
-  if (sanitizedFirstTouch) {
-    out.firstTouch = sanitizedFirstTouch;
-  }
-  const sanitizedLastTouch = sanitizeTouchAttributionRecord(obj.lastTouch);
-  if (sanitizedLastTouch) {
-    out.lastTouch = sanitizedLastTouch;
-  }
-  if (obj.odEntry && typeof obj.odEntry === 'object' && !Array.isArray(obj.odEntry)) {
-    const rawEntry = obj.odEntry as Record<string, unknown>;
-    if (rawEntry.odDeviceIdConsent === false) {
-      out.odDeviceIdConsent = false;
-    }
-    const sanitizedEntry: Record<string, string> = {};
-    const sourceProduct = sanitizeOptionalShortString(rawEntry.sourceProduct, 64);
-    const entryId = sanitizeOptionalShortString(rawEntry.entryId, 128);
-    const sourceDetail = sanitizeOptionalShortString(rawEntry.sourceDetail, 128);
-    const rawEntryOccurredAt = sanitizeOptionalShortString(rawEntry.entryOccurredAt, 64);
-    const entryOccurredAt =
-      rawEntryOccurredAt && !Number.isNaN(Date.parse(rawEntryOccurredAt))
-        ? rawEntryOccurredAt
-        : undefined;
-    const campaignId = sanitizeOptionalShortString(rawEntry.campaignId, 128);
-    const placementId = sanitizeOptionalShortString(rawEntry.placementId, 128);
-    const conversionSource = sanitizeOptionalShortString(rawEntry.conversionSource, 128);
-    if (sourceProduct) sanitizedEntry.sourceProduct = sourceProduct;
-    if (entryId) sanitizedEntry.entryId = entryId;
-    if (sourceDetail) sanitizedEntry.sourceDetail = sourceDetail;
-    if (entryOccurredAt) sanitizedEntry.entryOccurredAt = entryOccurredAt;
-    if (campaignId) sanitizedEntry.campaignId = campaignId;
-    if (placementId) sanitizedEntry.placementId = placementId;
-    if (conversionSource) sanitizedEntry.conversionSource = conversionSource;
-    if (Object.keys(sanitizedEntry).length > 0) {
-      out.odEntry = sanitizedEntry;
-    }
-  }
-  return Object.keys(out).length > 0 ? (out as AmrOneTapAttribution) : undefined;
-}
 
 function isRechargeTargetPath(targetPath: string): boolean {
   try {
@@ -502,21 +397,6 @@ function renderUpgradeHandoffUnavailableHtml(retryPath: string): string {
   });
 }
 
-function parseBasicClientAuth(header: string | undefined): { clientId: string; clientSecret: string } | null {
-  if (!header || !header.startsWith('Basic ')) return null;
-  try {
-    const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
-    const sep = decoded.indexOf(':');
-    if (sep <= 0) return null;
-    return {
-      clientId: decodeURIComponent(decoded.slice(0, sep)),
-      clientSecret: decodeURIComponent(decoded.slice(sep + 1)),
-    };
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The fields of a `POST /oauth/token` request and the client it names (HTTP Basic or body credentials).
  * Hono caches the body, so the request can be read again by a later handler.
@@ -697,6 +577,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   async function discardSilentSession(token: string) {
     await revokeBrowserSession(deps.store, { rawToken: token }, deps.cache);
     await deleteSessionProof(sha256Hex(token));
+    await revokeAmrSessionSyncQuota(deps.cache, sha256Hex(token));
     await deps.cache?.del(oidcIdTokenCacheKey(token));
   }
 
@@ -1294,6 +1175,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         cache: deps.cache,
       }).catch(() => null);
       await deleteSessionProof(tokenHash);
+      await revokeAmrSessionSyncQuota(deps.cache, tokenHash);
       await revokeBrowserSession(deps.store, { rawToken: rawSession }, deps.cache);
       if (deps.onBrowserLogout) {
         await deps.onBrowserLogout(tokenHash).catch(() => {
@@ -1397,46 +1279,22 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   if (deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity?.isOneTapConfigured()) {
     const amrIdentity = deps.amrIdentity;
     const expectedOrigin = new URL(deps.config.APP_PUBLIC_ORIGIN).origin;
-    const explicitChallengeKey = (bindingHash: string) => `om:onetap:explicit:${bindingHash}`;
-
-    app.post('/auth/one-tap/cancel', async (c) => {
-      c.header('Cache-Control', 'no-store');
-      if (c.req.header('origin') !== expectedOrigin) return c.json({ code: 'ORIGIN_NOT_ALLOWED' }, 403);
-      const challengeId = sanitizeOptionalShortString(c.req.header('x-one-tap-challenge'), 256);
-      if (!challengeId || !deps.cache) return c.body(null, 204);
-      const cookieName = oneTapChallengeCookieName(challengeId);
-      const value = parseCookies(c.req.header('cookie'))[cookieName];
-      if (value && await deps.cache.get(explicitChallengeKey(sha256Hex(value)))) {
-        await revokeOneTapBinding(sha256Hex(value));
-        await deps.cache.del(explicitChallengeKey(sha256Hex(value)));
-        c.header('Set-Cookie', clearCookie(cookieName, secureCookie, '/auth'));
-      }
-      return c.body(null, 204);
+    mountOneTapSessionRoutes({
+      app, deps, amrIdentity, expectedOrigin, secureCookie, readSessionProof, deleteSessionProof,
+      revokeOneTapBinding, isOneTapBindingRevoked, hasUserLoggedOutSince,
+      sanitizeChallengeId: (raw) => sanitizeOptionalShortString(raw, 256),
     });
-
-    app.post('/auth/one-tap/finish', async (c) => {
-      c.header('Cache-Control', 'no-store');
-      if (c.req.header('origin') !== expectedOrigin) return c.json({ code: 'ORIGIN_NOT_ALLOWED' }, 403);
-      const challengeId = sanitizeOptionalShortString(c.req.header('x-one-tap-challenge'), 256);
-      const cookies = parseCookies(c.req.header('cookie'));
-      const token = readBrowserSessionToken(cookies);
-      if (!challengeId || !token || !deps.cache) return c.body(null, 204);
-      const cookieName = oneTapChallengeCookieName(challengeId);
-      const value = cookies[cookieName];
-      if (value) {
-        const hash = sha256Hex(value);
-        const binding = await deps.cache.get(oneTapSessionBindingCacheKey(sha256Hex(token)));
-        if (binding && JSON.parse(binding).bindingHash === hash && !await isOneTapBindingRevoked(hash)) {
-          await deps.cache.del(explicitChallengeKey(hash));
-          c.header('Set-Cookie', clearCookie(cookieName, secureCookie, '/auth'));
-        }
-      }
-      return c.body(null, 204);
-    });
+    const explicitChallengeKey = oneTapExplicitChallengeKey;
+    const oneTapRateLimit = createOneTapRateLimiter(
+      deps.authRateLimiter,
+      deps.config.TRUST_PROXY_HOPS,
+    );
 
     app.post('/auth/one-tap/challenge', async (c) => {
       c.header('Cache-Control', 'no-store');
       c.header('Pragma', 'no-cache');
+      const challengeRateLimit = await oneTapRateLimit(c, 'challenge');
+      if (challengeRateLimit) return challengeRateLimit;
 
       if (!verifyCsrfOrigin(c.req.raw, deps.config.APP_PUBLIC_ORIGIN)) {
         return c.json(
@@ -1506,7 +1364,19 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           browserBindingHash,
         });
 
-        if (explicit) await deps.cache!.set(explicitChallengeKey(browserBindingHash), '1', ONETAP_CTX_TTL_SEC);
+        if (explicit) {
+          await rememberExplicitOneTapChallenge(
+            deps.cache,
+            browserBindingHash,
+            ONETAP_CTX_TTL_SEC,
+          );
+        }
+        await rememberIssuedOneTapBinding(
+          deps.cache,
+          challenge.challengeId,
+          browserBindingHash,
+          ONETAP_CTX_TTL_SEC,
+        );
         const cookieName = oneTapChallengeCookieName(challenge.challengeId);
         const headers = new Headers({
           'content-type': 'application/json; charset=utf-8',
@@ -1545,6 +1415,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
     app.post('/auth/one-tap', async (c) => {
       c.header('Cache-Control', 'no-store');
+      const exchangeRateLimit = await oneTapRateLimit(c, 'exchange');
+      if (exchangeRateLimit) return exchangeRateLimit;
       c.header('Pragma', 'no-cache');
 
       if (!verifyCsrfOrigin(c.req.raw, deps.config.APP_PUBLIC_ORIGIN)) {
@@ -1596,19 +1468,24 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const matchedCookieName = perChallengeToken ? challengeCookieName : ONETAP_CTX_COOKIE_NAME;
       const matchedCookiePath = perChallengeToken ? '/auth' : '/auth/one-tap';
       if (!ctxToken || !ctxToken.trim()) {
-        c.header('Set-Cookie', clearCookie(challengeCookieName, secureCookie, '/auth'));
-        return c.json(
-          {
-            code: 'CHALLENGE_INVALID',
-            error: 'Missing One Tap browser challenge binding cookie',
-            message: 'Missing One Tap browser challenge binding cookie',
-          },
-          400,
-        );
+        return missingOneTapBindingResponse(c, challengeCookieName, secureCookie);
       }
 
       const exchangeStartedEpoch = nextBarrierEpoch();
       const browserBindingHash = sha256Hex(ctxToken);
+      const issuedBinding = await verifyIssuedOneTapBinding(
+        deps.cache,
+        challengeId,
+        browserBindingHash,
+      );
+      if (!issuedBinding) {
+        return invalidIssuedOneTapBindingResponse(
+          c,
+          matchedCookieName,
+          secureCookie,
+          matchedCookiePath,
+        );
+      }
       const explicit = Boolean(await deps.cache?.get(explicitChallengeKey(browserBindingHash)));
       if (embeddedAuthConfigured(deps.config) && cookies[EMBEDDED_AUTH_COOKIE] && !explicit) {
         c.header('Set-Cookie', clearCookie(matchedCookieName, secureCookie, matchedCookiePath));
@@ -1843,6 +1720,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
               409,
             );
           }
+          if (!explicit) await grantAmrSessionSyncQuota(deps.config, deps.cache, session.tokenHash);
         }
 
         const headers = new Headers({
@@ -1962,8 +1840,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const isUnavailableView = c.req.query('unavailable') === '1';
       const reproofStage = readReproofStage(parsedReqUrl);
       const requestsFreshSignIn = c.req.query('prompt') === 'login';
-      const cancelledFreshSignIn =
-        (requestsFreshSignIn || reproofStage === 'login') && c.req.query('auth_cancelled') === '1';
+      const cancelledSignIn = (requestsFreshSignIn || reproofStage === 'login' || requireAuth) && c.req.query('auth_cancelled') === '1';
       const signUpgradeSessionBinding = (sessionToken: string): string =>
         createHmac('sha256', trackingAttestationSecret)
           .update(`upgrade-retry:${sha256Hex(sessionToken)}`)
@@ -1998,12 +1875,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const buildReauthReturnToPath = (): string => {
         const reauthUrl = new URL(parsedReqUrl.toString());
         reauthUrl.searchParams.set('requireAuth', '1');
-        reauthUrl.searchParams.delete('expectedSession');
-        reauthUrl.searchParams.delete('expectedAppUserId');
-        reauthUrl.searchParams.delete('unavailable');
-        reauthUrl.searchParams.delete('expectedExternalWorkspaceId');
-        if (requestsFreshSignIn) reauthUrl.searchParams.delete('auth_cancelled');
-        for (const key of REPROOF_QUERY_KEYS) reauthUrl.searchParams.delete(key);
+        for (const key of ['expectedSession', 'expectedAppUserId', 'unavailable', 'expectedExternalWorkspaceId', 'expectedWorkspaceId', 'auth_cancelled', ...REPROOF_QUERY_KEYS]) reauthUrl.searchParams.delete(key);
         return `${reauthUrl.pathname}${reauthUrl.search}`;
       };
       const buildLoginHref = (options?: { promptLogin?: boolean; switchAccount?: boolean; returnTo?: string }): string => {
@@ -2027,7 +1899,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         });
         if (prefersHtml) {
           const mustReopenSubscription = !options?.loginHref && consoleTarget && Boolean(expectedWorkspaceParam || externalWorkspaceId);
-          if (deps.oidc && !mustReopenSubscription && !cancelledFreshSignIn && !options?.terminal) {
+          if (deps.oidc && !mustReopenSubscription && !cancelledSignIn && !options?.terminal) {
             return c.redirect(loginHref, 302);
           }
           return htmlNoticeResponse(
@@ -2109,7 +1981,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         return htmlNoticeResponse(503, renderUpgradeHandoffUnavailableHtml(boundRetryPath));
       };
 
-      if (cancelledFreshSignIn) {
+      if (cancelledSignIn) {
         const retryUrl = new URL(parsedReqUrl.toString());
         retryUrl.searchParams.delete('auth_cancelled');
         return authRequiredResponse(
@@ -2859,5 +2731,6 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     return c.json({ ok: true, clientId, revokedTokens }, 200);
   });
 
+  app.route('/', createAmrSessionFallbackRoutes());
   return app;
 }

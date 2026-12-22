@@ -19,7 +19,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { GameAssetsGrid, GameAssetsRow, openGameStudio, useMyGames } from './game/GameAssetsSection';
 import { AssetTaskMenu } from './AssetTaskHistory';
-import { assetTasks, hasSavedGeneration, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
+import { assetTasks, externalBalanceCards, newExternalBalanceFailures, rememberActiveJobs, isExternalBalanceFailure, hasSavedGeneration, type ListedGenerationJob, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationCard } from './AssetCreationVisuals';
@@ -46,6 +46,7 @@ import { useCreationModels } from './useCreationModels';
 import { attachableReferenceLimit, creationModels } from './creationModels';
 import { isFeatureScene, supportsScene, usesCreateVideoLayout } from './creativeStudios';
 import { resolveStudioModelForHub, type MediaShowcaseHubId } from './mediaHubTargets';
+import { resolveCommunityRemixModelSelection, useUnavailableHubModelFallback } from './hubModelFallback';
 import type { ShowcaseCaseEntry, ShowcaseRemixMeta } from './ModelShowcaseGallery';
 import type { StudioRouteTab } from './workspacePageRouting';
 import { isSupportedReferenceMime, OPEN_DESIGN_MAX_REFERENCE_BYTES, prepareReferenceImage, ReferenceImageError } from './compressReferenceImage';
@@ -264,6 +265,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     return resolveStudioModelForHub(hubId, compatible, gateway.status.providers, fallbackPool)?.id;
   }, [studio, draft.references.length]);
   const lastObservedModelRef = useRef<string | null | undefined>(studio?.destination.model);
+  const bannerArrivalHandledRef = useRef(false);
   useEffect(() => {
     const pendingHub = pendingBannerHubRef.current;
     const observedModel = studio?.destination.model;
@@ -277,6 +279,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (!hasCommunity || !communityView || !pendingHub || !studio) return;
     if (cloudWeb && pendingHub === 'nano-banana-3') {
       pendingBannerHubRef.current = null;
+      bannerArrivalHandledRef.current = true;
       const hubPreferred = `hub:${pendingHub}`;
       if (studio.destination.model || draft.model || draft.preferredModel !== hubPreferred) {
         setDraft(current => ({ ...current, preferredModel: hubPreferred, model: undefined, parameters: undefined }));
@@ -289,12 +292,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     const matchedModelId = matchHubModelId(pendingHub);
     if (!matchedModelId) return;
     pendingBannerHubRef.current = null;
+    bannerArrivalHandledRef.current = true;
     const currentModelId = studio.destination.model ?? draft.model;
     if (currentModelId !== matchedModelId) {
       setDraft(current => ({ ...current, model: matchedModelId, parameters: undefined }));
       studio.chooseModel(matchedModelId, true);
     }
   }, [hasCommunity, communityView, communityHub, studio, cloudWeb, draft.model, draft.preferredModel, matchHubModelId]);
+  useUnavailableHubModelFallback({ active, studio, draft, setDraft, pendingBannerHubRef, bannerArrivalHandledRef });
   useLayoutEffect(() => {
     if (selected || !gallery.current || !browser.data || !galleryScroll.current) return;
     if (galleryScroll.current.key === browser.data.key) gallery.current.scrollTop = galleryScroll.current.top;
@@ -362,6 +367,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     jobsHydrated.current = false;
     firstJobsPollFailed.current = false;
     setJobs([]);
+    setSessionJobIds([]);
+    setDismissedJobIds(new Set());
     setConversations([]);
     setHistoryError(undefined);
     setHistoryLoading(true);
@@ -373,7 +380,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       const epoch = getPrivateCacheEpoch();
       const isCurrent = () => !signal.aborted && epoch === getPrivateCacheEpoch();
       try {
-        const [jobResult, chatResult] = await Promise.allSettled([assetRequest<{ jobs: GenerationJob[] }>({ action: 'jobs' }), cloudWeb ? Promise.resolve({ conversations: [] as AssetChatSummary[] }) : gatewayRequest<{ conversations: AssetChatSummary[] }>('assets/conversations')]);
+        const [jobResult, chatResult] = await Promise.allSettled([assetRequest<{ jobs: ListedGenerationJob[] }>({ action: 'jobs' }), cloudWeb ? Promise.resolve({ conversations: [] as AssetChatSummary[] }) : gatewayRequest<{ conversations: AssetChatSummary[] }>('assets/conversations')]);
         if (!isCurrent()) return;
         let latestConversations = knownConversations.current;
         if (!cloudWeb && chatResult.status === 'fulfilled' && Array.isArray(chatResult.value?.conversations)) {
@@ -397,6 +404,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         const next = mergeAssetJobs(knownJobs.current, jobResult.value.jobs);
         if (JSON.stringify(next) !== JSON.stringify(knownJobs.current)) {
           const outputsChanged = JSON.stringify(next.flatMap(job => job.libraryAssets ?? [])) !== JSON.stringify(knownJobs.current.flatMap(job => job.libraryAssets ?? []));
+          if (wasHydrated) {
+            const failures = newExternalBalanceFailures(knownJobs.current, jobResult.value.jobs);
+            if (failures.length) setSessionJobIds(prev => [...new Set([...prev, ...failures])]);
+          }
           knownJobs.current = next; setJobs(next);
           // Skip refreshing on the first clean cold jobs hydration because useAssetBrowser already fetches the list on mount;
           // still refresh when the list came from client cache, an earlier jobs poll failed, or a completion is strictly newer than the loaded list.
@@ -621,16 +632,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   };
   const studioModality = studio?.destination.scene.modality;
   useEffect(() => {
-    const activeIds = jobs
-      .filter(job => (!studioModality || job.modality === studioModality) && (job.state === 'queued' || job.state === 'running'))
-      .map(job => job.id);
-    if (!activeIds.length) return;
-    setSessionJobIds(prev => {
-      const next = new Set(prev);
-      let changed = false;
-      for (const id of activeIds) if (!next.has(id)) { next.add(id); changed = true; }
-      return changed ? Array.from(next) : prev;
-    });
+    setSessionJobIds(prev => rememberActiveJobs(prev, jobs, studioModality));
   }, [jobs, studioModality]);
   const savedVersions = useMemo(() => {
     const keys = new Set<string>();
@@ -642,6 +644,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const placeholderJobs = useMemo(() => {
     if (studioModality === 'audio' || (!studio && kind === 'trash')) return [];
     const sessionSet = new Set(sessionJobIds);
+    const balanceCards = externalBalanceCards(jobs, sessionSet);
     const keepCompletedInPlace = Boolean(studio && (studioModality === 'image' || studioModality === 'video'));
     return jobs.filter(job => {
       if (dismissedJobIds.has(job.id)) return false;
@@ -651,6 +654,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       }
       if (browser.source === 'upload' || !matchesGenerationQuery(job, browser.query)) return false;
       if (job.state === 'queued' || job.state === 'running') return true;
+      if (isExternalBalanceFailure(job)) return balanceCards.has(job.id);
       if (job.savePending || resumableJob(job)) return true;
       return sessionSet.has(job.id);
     }).sort((a, b) => {
@@ -1116,22 +1120,15 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       });
     }
     const sameScene = targetScene.id === studio.destination.scene.id;
-    const currentPinned = studio.destination.model
-      ? studio.catalog.catalog?.models.find(model => model.id === studio.destination.model)
-      : undefined;
-    const concreteDraftModel = draft.model && !draft.model.startsWith('hub:') ? draft.model : undefined;
-    const nextModelId = isCloudNb3Hub
-      ? undefined
-      : matchedModelId ?? (
-        sameScene
-          ? concreteDraftModel
-          : currentPinned && supportsScene(currentPinned, targetScene)
-            ? currentPinned.id
-            : undefined
-      );
-    const nextPreferredModel = isCloudNb3Hub
-      ? `hub:${sourceHubId}`
-      : nextModelId ?? (sameScene ? draft.preferredModel : undefined);
+    const { nextModelId, nextPreferredModel, clearUnavailablePinnedModel } = resolveCommunityRemixModelSelection({
+      isCloudNb3Hub,
+      sourceHubId,
+      matchedModelId,
+      sameScene,
+      targetScene,
+      studio,
+      draft,
+    });
     const duration = nextModality === 'video' ? Math.round(item.durationSec ?? 5) : undefined;
     const nextDraft: AssetDraft = {
       modality: nextModality,
@@ -1147,7 +1144,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       setMobileView('create');
     } else {
       startDraft(nextDraft);
-      if (isCloudNb3Hub) {
+      if (isCloudNb3Hub || (!matchedModelId && clearUnavailablePinnedModel)) {
         if (studio.destination.model) studio.chooseModel(null, true);
       } else if (matchedModelId && (studio.destination.model ?? draft.model) !== matchedModelId) {
         studio.chooseModel(matchedModelId, true);
@@ -1240,6 +1237,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         setDraft={setDraft}
         browser={browser}
         jobs={jobs}
+        observedJobIds={sessionJobIds}
         uploading={uploading}
         updatingAssets={updatingAssets}
         mobileView={mobileView}

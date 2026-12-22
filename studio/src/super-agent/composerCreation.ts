@@ -2,7 +2,7 @@ import { isDesignScenario } from '../../../shared/design-project';
 import type { LocalAgent } from '../../../shared/local-agents';
 import { type SuperAgentArtifact, type SuperAgentDesignModuleId, type SuperAgentEngine, type SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { type StudioPromptStarter } from './studioPromptStarters';
-import { bundledGames } from '../motion/game/gameCatalog';
+import { findStarterBundledGame } from '../motion/game/starterBundledGames';
 import { type SuperAgentCreationModeId } from './ModeResourceShowcase';
 import { DEFAULT_MODE_COMPOSER_OPTIONS, designScenarioOptionsPatch, type ModeComposerOptions } from './ModeComposerControls';
 
@@ -86,7 +86,7 @@ export function keepLatestDesignTemplate(items: SuperAgentResourceAttachment[]) 
 
 export function gameStarterOptions(card: StudioPromptStarter) {
   if (!card.gameTemplateId) return null;
-  const game = bundledGames.find(item => item.id === card.gameTemplateId && !item.multiplayer);
+  const game = findStarterBundledGame(card.gameTemplateId);
   if (!game) return null;
   return {
     gameTemplate: { ...game, cover: card.coverUrl || game.cover },

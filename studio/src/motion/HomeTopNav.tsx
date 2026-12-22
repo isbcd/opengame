@@ -14,9 +14,7 @@ import { ApplicationAccountMenu } from './ApplicationChrome';
 import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
 import { FeedbackPopover } from './FeedbackPopover';
-import { isSignupGrantLanding, startSignupGrantLogin } from './accountLogin';
 import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
-import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import { mediaNavDestination, primaryStudioBadge } from './studioDestinations';
 import { reportCreativeClick } from './exploreTracking';
@@ -51,7 +49,7 @@ function communityTarget() {
 }
 
 /** Studios shown on the global top bar, in this order. */
-const PRIMARY_STUDIOS = ['game', 'motion', 'design'] as const;
+const PRIMARY_STUDIOS = ['game', 'ads', 'motion', 'design'] as const;
 
 /** Remember the last active pill geometry across route remounts so tab switches still glide smoothly. */
 let lastNavIndicator: { left: number; width: number } | null = null;
@@ -108,9 +106,10 @@ export function HomeTopNav({
   const onSkills = pathname.startsWith('/skills');
   const studioById = new Map<string, CreativeStudio>(creativeStudios.map(studio => [studio.id, studio]));
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
+  const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designEnabled = useCloudFeatureEnabled('designStudio');
   const primary = PRIMARY_STUDIOS
-    .filter(id => (gamesEnabled || id !== 'game') && (designEnabled || id !== 'design'))
+    .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design'))
     .map(id => studioById.get(id))
     .filter((studio): studio is CreativeStudio => Boolean(studio));
   const audioStudio = creativeStudios.find((studio): studio is MediaStudio => studio.surface === 'media' && studio.primaryModality === 'audio');
@@ -132,6 +131,7 @@ export function HomeTopNav({
 
   const rawStudioActive = (studio: CreativeStudio) => {
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
+    if (studio.id === 'ads') return activeStudioContext === 'ads';
     if (studio.id === 'motion') return activeStudioContext === 'motion';
     if (studio.id === 'design') return activeStudioContext === 'design';
     if (studio.id === 'cinema') return Boolean(cinemaActive);
@@ -161,7 +161,6 @@ export function HomeTopNav({
   const onImage = activeNavKey === 'image';
   const onVideo = activeNavKey === 'video';
   const onExplore = activeNavKey === 'explore';
-  const guest = useIsKnownCloudGuest();
   const cloudWeb = useCloudWebMode();
   const hostedAccount = usesHostedStudioAccount(cloudWeb);
   const [imageMenuOpen, setImageMenuOpen] = useState(false);
@@ -434,11 +433,6 @@ export function HomeTopNav({
         <CommunityLink />
         <PricingEntry trackingPage={trackingPage} layout="header" />
         <GitHubLink />
-        {guest && isSignupGrantLanding(location) && defaultSignupGrantImageModel(signupOffer) && <Button variant="plain" type="button"
-          className="om-home-topnav-link" data-testid="header-signup-grant"
-          onClick={() => void startSignupGrantLogin('header_signin', trackingPage)}>
-          {t('Sign in for free images')}
-        </Button>}
         <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={trackingPage} />
         <DesktopWindowControls />
       </div>

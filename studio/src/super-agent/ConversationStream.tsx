@@ -88,7 +88,7 @@ import {
   type StudioPromptStarter,
 } from './studioPromptStarters';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
-import { communityRemixPrompt, composeBrief, gameApi, gameRemixIntent, firstSendRequestId, isPlayableRemixDraft, genreLabels, genrePlaceholders, rememberInstruction, settingLabels, styleLabels } from '../motion/game/gameCatalog';
+import { communityRemixPrompt, composeBrief, gameApi, gameRemixIntent, firstSendRequestId, isPlayableRemixDraft, genreLabels, genrePlaceholders, rememberInstruction, settingLabels, styleLabels } from '../motion/game/gameCatalogRuntime';
 import {
   buildGameContextTags,
   buildGameHiddenInstructions,
@@ -108,6 +108,7 @@ import { inspectBridgeAgent, notifyRuntimesChanged } from '../motion/useAgentRun
 import { notifyAgentsChanged } from '../motion/useLocalAgents';
 import { AgentLaunchDialog } from '../motion/AgentSettings';
 import { WorkspaceBack } from '../motion/WorkspaceBack';
+import { resolvePickerStudioId } from './chatStudioId';
 import { AgentModelPicker } from './AgentModelPicker';
 import { isMotionMedia, MotionMediaPicker } from './MotionMediaPicker';
 import { PromptStarterCard } from './PromptStarterCard';
@@ -416,7 +417,7 @@ export function ConversationStream({
   latestRemixedGame?: GameCard | null;
   onSurpriseMe?: () => void;
   onGameLibraryCount?: (count: number | undefined) => void;
-  onPreloadGameFeed?: () => void;
+  onPreloadGameFeed?: (target?: 'surprise') => void;
   onRetryLoad: () => void;
   onOpenSidebar: () => void;
   onToggleViewer: () => void;
@@ -1172,11 +1173,9 @@ export function ConversationStream({
     mode: SuperAgentCreationModeId;
     designModule?: SuperAgentDesignModuleId | null;
     options?: Partial<ModeComposerOptions>;
-    prompt?: string;
   };
   const pendingStarter = useRef<HomeStarter | null>(null);
-  const applyHomeStarter = ({ mode, designModule, options, prompt }: HomeStarter) => {
-    if (prompt) applyHomeExample(prompt);
+  const applyHomeStarter = ({ mode, designModule, options }: HomeStarter) => {
     enterMode(mode, designModule, options, [
       'mode',
       ...Object.keys(options ?? {}),
@@ -1361,35 +1360,28 @@ export function ConversationStream({
   const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, starterTemplate?.id, cloneUrl]);
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
-  async function startSignInToSend() {
-    const hookId = 'studio_generate';
-    const entryId = newTrackingId();
-    const studioId = activeMode?.id === 'game' ? 'game' : undefined;
+  const pickerStudioId = resolvePickerStudioId(requestedMode, chat);
+  async function startSignInToSend(pickerEntryId?: string) {
+    const hookId = pickerEntryId ? 'model_picker_upgrade' : 'studio_generate';
+    const entryId = pickerEntryId ?? newTrackingId();
+    const studioId = pickerEntryId ? pickerStudioId : activeMode?.id === 'game' ? 'game' : undefined;
     const mediaDraft = activeMode?.id === 'image' || activeMode?.id === 'audio'
       || activeMode?.id === 'motion' || activeMode?.id === 'media'
       || (activeMode?.id === 'design' && modeOptions.designFormat === 'image');
-    sendMotionReport('ui_click', {
-      page_name: 'creative_studio',
-      area: studioId ? 'game_composer' : 'asset_create',
-      element: 'sign_in',
-      hook_id: hookId,
-      entry_id: entryId,
-      ...(studioId ? { studio_id: studioId } : {}),
-    });
-    trackV2ElementClicked(
-      {
-        page: routeCtx.page,
-        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-        area: 'composer',
+    if (!pickerEntryId) {
+      sendMotionReport('ui_click', {
+        page_name: 'creative_studio',
+        area: studioId ? 'game_composer' : 'asset_create',
         element: 'sign_in',
-        hook_id: 'onboarding_signin',
+        hook_id: hookId,
         entry_id: entryId,
-      },
-      {
-        studio: studioId ?? 'super_agent',
-        workType: studioId === 'game' ? 'game' : 'none',
-      },
-    );
+        ...(studioId ? { studio_id: studioId } : {}),
+      });
+      trackV2ElementClicked({
+        page: routeCtx.page, ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
+      }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
+    }
     const draft: GuestSendDraft = {
       text,
       example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
@@ -1409,7 +1401,7 @@ export function ConversationStream({
         if (hasSavedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, serializedDraft);
       } catch { /* storage unavailable: sign in without keeping the draft */ }
     };
-    if (mediaDraft || hasEntitlementModalListeners()) {
+    if (pickerEntryId || mediaDraft || hasEntitlementModalListeners()) {
       guestSignInIntentRef.current = entryId;
       const isCurrentDraft = () => mountedRef.current && activeRef.current
         && guestSignInIntentRef.current === entryId && guestDraftIdentityRef.current === guestDraftIdentity;
@@ -1417,7 +1409,7 @@ export function ConversationStream({
         mode: 'guest',
         hookId,
         entryId,
-        ...(mediaDraft ? { preferPopup: true } : {}),
+        ...(pickerEntryId || mediaDraft ? { preferPopup: true } : {}),
         returnTo: currentReturnToPath(),
         ...(studioId ? { attribution: { studioId } } : {}),
         onBeforeAuthRedirect: () => {
@@ -3116,6 +3108,8 @@ export function ConversationStream({
   );
   const agentModelPicker = (
     <AgentModelPicker
+      studioId={pickerStudioId}
+      onGuestPick={cloudGuest ? startSignInToSend : undefined}
       open={modelMenuOpen}
       onOpenChange={setModelMenuOpen}
       disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}
@@ -3506,6 +3500,7 @@ export function ConversationStream({
             <CreationHome
               active={active}
               templates={homeTemplates}
+              onHomePrompt={applyHomeExample}
               composer={landingComposer}
               examples={isHomeComposer && showPromptStarters && (
                 <div className="om-sa-prompt-starters" role="group" aria-label={t('Quick start prompts')} data-composer-source>
@@ -3523,13 +3518,13 @@ export function ConversationStream({
                 </div>
               )}
               onOpenModelHub={onOpenModelHub}
-              onEnterMode={(mode, designModule, options, prompt) => {
+              onEnterMode={(mode, designModule, options) => {
                 if (mode === 'game' && onOpenGameStudio && onChangeRequestedMode) {
                   onOpenGameStudio();
                   return;
                 }
                 if (onChangeRequestedMode && (mode === 'design' || (mode === 'motion' && options?.motionEngine !== 'video-model'))) {
-                  if (prompt || options || designModule) pendingStarter.current = { mode, designModule, options, prompt };
+                  if (options || designModule) pendingStarter.current = { mode, designModule, options };
                   else focusComposerAfterModeChange();
                   if (mode === 'design') onChangeRequestedMode(mode, designModule ?? null);
                   else onChangeRequestedMode(mode);
@@ -3537,7 +3532,7 @@ export function ConversationStream({
                 }
                 // Standalone workspaces switch locally without a mode route.
                 resetModeOptions();
-                applyHomeStarter({ mode, designModule, options, prompt });
+                applyHomeStarter({ mode, designModule, options });
                 if (mode === 'game') onOpenGameStudio?.();
               }}
             />
@@ -3840,6 +3835,7 @@ export function ConversationStream({
           motion={showMotionMedia}
           ref={composerShellRef}
           className="om-sa-composer"
+          data-has-draft={hasDraft || attachments.length > 0 || uploading || Boolean(templateChip) || undefined}
           data-design-integrated={designIntegratedComposer || undefined}
           data-motion-integrated={motionIntegratedComposer || undefined}
           data-approval-pending={hasPendingApproval || undefined}

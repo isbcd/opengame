@@ -28,6 +28,7 @@ function classifyImportFailure(error: unknown, downloading: boolean): ImportFail
       case 'SSRF_BLOCKED':
       case 'ASSET_TOO_LARGE':
       case 'LIBRARY_STORAGE_LIMIT':
+      case 'LIBRARY_QUOTA_EXCEEDED':
       case 'NOT_FOUND':
       case 'PROJECT_NOT_FOUND':
       case 'PROJECT_TRASHED':

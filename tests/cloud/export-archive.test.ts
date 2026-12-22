@@ -10,17 +10,16 @@ import {
 } from '../../src/infra/queues.ts';
 import { createExportRoutes } from '../../src/routes/exports.ts';
 import type { ExportService } from '../../src/services/export-service.ts';
+import { CloudError } from '../../src/contracts/errors.ts';
 import {
   exportArchiveJobId,
   loadExportArchives,
   requestExportArchive,
 } from '../../src/services/export-archive.ts';
-
 const WID = '11111111-1111-4111-8111-111111111111';
 const UID = '33333333-3333-4333-8333-333333333333';
 const EXPORT_V1 = '44444444-4444-4444-8444-444444444444';
 const EXPORT_V2 = '55555555-5555-4555-8555-555555555555';
-
 /** A queue-driven stand-in for the Drizzle calls the archive service makes. */
 function fakeDb(selectQueue: unknown[][], updateReturning: unknown[] = [], created = false) {
   const queue = [...selectQueue];
@@ -71,7 +70,6 @@ function fakeDb(selectQueue: unknown[][], updateReturning: unknown[] = [], creat
   };
   return { db: db as unknown as Database, inserts, updates, selectConditions };
 }
-
 function archiveRow(state: string, extra: Record<string, unknown> = {}) {
   return {
     id: exportArchiveJobId(EXPORT_V1),
@@ -83,7 +81,6 @@ function archiveRow(state: string, extra: Record<string, unknown> = {}) {
     ...extra,
   };
 }
-
 function recordingQueue() {
   const enqueued: Array<{ name: string; payload: Record<string, unknown> }> = [];
   return {
@@ -96,7 +93,6 @@ function recordingQueue() {
     },
   };
 }
-
 describe('export archive: requestExportArchive', () => {
   it('derives one archive job per export, distinct from the export job and from other exports', () => {
     assert.equal(exportArchiveJobId(EXPORT_V1), exportArchiveJobId(EXPORT_V1));
@@ -105,12 +101,10 @@ describe('export archive: requestExportArchive', () => {
     assert.equal(buildExportArchiveJobId('abc'), 'exportarchive__abc');
     assert.deepEqual(EXPORT_ARCHIVE_JOB_OPTIONS, { attempts: 8, backoff: { type: 'exponential', delay: 30_000 } });
   });
-
   it('records a queued archive job and queues the media worker under the derived job ID', async () => {
     const { db, inserts, updates } = fakeDb([[archiveRow('queued')]], [], true);
     const { queues, enqueued } = recordingQueue();
     const status = await requestExportArchive({ db, queues }, { workspaceId: WID, exportJobId: EXPORT_V1 });
-
     assert.equal(status.state, 'queued');
     assert.equal(updates.length, 0);
     assert.equal(inserts.length, 1);
@@ -303,5 +297,11 @@ describe('export archive: POST /exports/:jobId/archive', () => {
       assert.equal(res.status, 403);
       assert.equal(calls.length, 0);
     }
+  });
+
+  it('returns 413 when the archive service rejects a full library quota', async () => {
+    const exportService = { archiveExport: async () => { throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'full', { status: 413 }); } } as unknown as ExportService;
+    const app = createExportRoutes({ exportService, getAuth: () => auth() });
+    assert.equal((await app.request(`http://localhost/exports/${EXPORT_V1}/archive`, { method: 'POST' })).status, 413);
   });
 });

@@ -1,12 +1,9 @@
-import hoverClips from '../shared/motion-hover-clips.json' with { type: 'json' };
-
 // Motion renders these local starter loops and first frames while waiting for
 // the full template video. Include only the named clips from the built Studio.
 const motionLoops = new Set([
   'editor-assets/motion-social-reel.mp4',
   ...['decision-tree', 'nyt-graph', 'starter-arrow', 'starter-audio', 'starter-bold', 'starter-cube', 'starter-halo', 'starter-highlight', 'starter-pieces', 'starter-salsa', 'starter-serum', 'starter-slides', 'starter-tracks', 'starter-type', 'starter-wallet']
     .map(id => 'motion-starters/' + id + '.mp4'),
-  ...hoverClips.map(id => 'motion-hover/' + id + '.mp4'),
 ]);
 
 export function isOfflineStudioMedia(file: string): boolean {
@@ -21,7 +18,7 @@ export function isOfflineStudioMedia(file: string): boolean {
   // Video Studio hero banner and three-step guide loop these three bundled VFX showcase clips offline.
   if (/^studio\/build\/editor-assets\/video-vfx-(?:bullet|liquid|fpv)-[\w-]+\.mp4$/.test(file)) return true;
   // Featured model cards can play their short previews in offline Studio workspaces.
-  if (/^studio\/build\/editor-assets\/explore-featured-(?:nano-banana-3|happywan|seedance-2-[56])-[\w-]+\.mp4$/.test(file)) return true;
+  if (/^studio\/build\/editor-assets\/(?:explore-featured-(?:nano-banana-3|happywan|seedance-2-[56])|home-seedance-2-6)-[\w-]+\.mp4$/.test(file)) return true;
   return false;
 }
 

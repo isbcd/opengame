@@ -874,7 +874,10 @@ export function getStudioPromptStarters(
   const isZh = resolved.startsWith('zh');
   const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
   if (studio === 'motion') {
-    return motionCards.map(card => ({ ...card, ...motionBrief(card.projectTemplate.id, resolved) }));
+    const localize = (key: string) => translateFn
+      ? translateFn(key, undefined, 'Motion starter')
+      : translate(resolved, key, {}, 'Motion starter');
+    return motionCards.map(card => ({ ...card, ...motionBrief(card.projectTemplate.id, localize) }));
   }
   return FEATURED_CARDS[studio].map(({ en, zh, literalHint, ...card }) => {
     if (studio === 'default') {

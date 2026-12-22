@@ -15,11 +15,9 @@ type Example = {
   catalog?: { duration: number; fps: 24 | 25 | 30 | 60; aspect?: '4:5'; video: string; poster: string };
 };
 
-// Each project carries its original authored examples alongside the media metadata.
-export function motionBrief(id: keyof typeof briefs, locale: string) {
-  const entry = briefs[id];
-  const samples: Partial<Record<string, typeof entry.en>> = { en: entry.en, zh: entry.zh };
-  return samples[locale.split('-')[0]] ?? entry.en;
+export function motionBrief(id: keyof typeof briefs, t: (message: string) => string) {
+  const { label, hint, prompt } = briefs[id];
+  return { label: t(label), hint: t(hint), prompt: t(prompt) };
 }
 
 const projects = [

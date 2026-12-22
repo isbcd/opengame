@@ -2,27 +2,26 @@ import type { BrowserScreenshotResult } from '../../../shared/browser';
 import type { PreviewKind } from '../../../shared/game-asset-preview';
 import { assetMediaUrl, assetVersion } from '../../../shared/asset-library';
 import type { Modality } from '../../../shared/gateway';
-import {
-  DEFAULT_SUPER_AGENT_PREFERENCES,
-  SUPER_AGENT_API,
-  type SuperAgentArtifact,
-  type SuperAgentChat,
-  type SuperAgentChatSummary,
-  type SuperAgentEngine,
-  type SuperAgentExternalHandoff,
-  type SuperAgentExternalTaskSummary,
-  type SuperAgentFeedbackReason,
-  type SuperAgentFeedbackScene,
-  type SuperAgentIntent,
-  type SuperAgentInteractionTrack,
-  type SuperAgentModeId,
-  type SuperAgentPermissionMode,
-  type SuperAgentPreferences,
-  type SuperAgentResourceAttachment,
-  type SuperAgentResourceCatalog,
-  type SuperAgentTurnFeedback,
-  type SuperAgentTurnFeedbackAction,
-  type SuperAgentTurnInput,
+import { DEFAULT_SUPER_AGENT_PREFERENCES, SUPER_AGENT_API } from '../../../shared/super-agent-shell';
+import type {
+  SuperAgentArtifact,
+  SuperAgentChat,
+  SuperAgentChatSummary,
+  SuperAgentEngine,
+  SuperAgentExternalHandoff,
+  SuperAgentExternalTaskSummary,
+  SuperAgentFeedbackReason,
+  SuperAgentFeedbackScene,
+  SuperAgentIntent,
+  SuperAgentInteractionTrack,
+  SuperAgentModeId,
+  SuperAgentPermissionMode,
+  SuperAgentPreferences,
+  SuperAgentResourceAttachment,
+  SuperAgentResourceCatalog,
+  SuperAgentTurnFeedback,
+  SuperAgentTurnFeedbackAction,
+  SuperAgentTurnInput,
 } from '../../../shared/super-agent';
 import { applyChatPatch, type SuperAgentChatPatch } from '../../../shared/super-agent-stream';
 import { uploadLibraryAsset } from '../motion/assetClient';

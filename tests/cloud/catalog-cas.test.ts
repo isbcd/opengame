@@ -8,7 +8,7 @@ import { describe, it, type TestContext } from 'node:test';
 import { Hono } from 'hono';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
-import { motionStarterProjects } from '../../shared/motion-starter-projects.ts';
+import { projectDefinitions } from '../../src/services/builtin-template-source.ts';
 import { DEFAULT_PAT_SCOPES, type AuthContext } from '../../src/contracts/auth.ts';
 import type {
   HeadObjectResult,
@@ -804,7 +804,7 @@ describe('Idempotent Catalog CAS Sync (syncCatalogCas)', () => {
     assert.equal(pg.tables.catalog_template_files.length, 0);
 
     // Sync includes the editable Motion starters as well as the visible built-ins.
-    const expectedIds = [...BUILTIN_TEMPLATES, ...motionStarterProjects].map(template => template.id);
+    const expectedIds = projectDefinitions.map(template => template.id);
     const allBuiltins = await syncCatalogCas({ db: pg.db, storage }, { builtinOnly: true });
     assert.deepEqual(allBuiltins.templateIds, expectedIds);
     assert.equal(allBuiltins.builtinTemplatesProcessed, expectedIds.length);
@@ -1254,7 +1254,7 @@ describe('Runtime template clones', () => {
       const builtins = await app.request(endpoint + '?kind=builtin');
       const page = await builtins.json() as CatalogListResult;
       assert.equal(page.catalogReady, undefined);
-      assert.equal(page.total, BUILTIN_TEMPLATES.length);
+      assert.equal(page.total, projectDefinitions.length);
       assert.match(builtins.headers.get('cache-control') ?? '', /public/);
     }
     assert.equal(requests, 0, 'built-in lists are complete without fetching Prism');
@@ -1266,14 +1266,14 @@ describe('Runtime template clones', () => {
       catalog.headTemplateAsset('published', 'index.html'),
     ].map(lookup => assert.rejects(lookup, unavailable)));
     for (const endpoint of endpoints) {
-      const cold = await app.request(endpoint, { headers: { 'If-None-Match': '*' } });
+      const cold = await app.request(endpoint + '?limit=' + projectDefinitions.length, { headers: { 'If-None-Match': '*' } });
       assert.equal(cold.status, 200);
       assert.equal(cold.headers.get('cache-control'), 'no-store');
       assert.equal(cold.headers.get('etag'), null);
       const page = await cold.json() as CatalogListResult;
       assert.equal(page.catalogReady, false);
-      assert.equal(page.catalogTotal, BUILTIN_TEMPLATES.length);
-      assert.deepEqual(page.items.map(item => item.id), BUILTIN_TEMPLATES.map(item => item.id));
+      assert.equal(page.catalogTotal, projectDefinitions.length);
+      assert.deepEqual(page.items.map(item => item.id), projectDefinitions.map(item => item.id));
     }
     const coldPrism = await catalog.listTemplates({ kind: 'prism' });
     assert.equal(coldPrism.total, 0);
@@ -1316,7 +1316,7 @@ describe('Runtime template clones', () => {
   it('treats an available empty snapshot as complete', async () => {
     const { catalog } = fixture(() => []);
     const page = await catalog.listTemplates();
-    assert.equal(page.total, BUILTIN_TEMPLATES.length);
+    assert.equal(page.total, projectDefinitions.length);
     assert.equal(page.catalogReady, true);
   });
 

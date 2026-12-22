@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { useNearViewport } from '../hooks/useNearViewport';
 import { useTemplatePlaybackActive, type TemplatePlaybackStore } from '../motion/useTemplatePlayback';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import clips from '../../../shared/motion-hover-clips.json';
 
 const clipKeys = new Set(clips);
 const videoClass = 'pointer-events-none absolute inset-0 size-full object-cover';
 
 // The CDN filename is the source digest. Never show a stale excerpt after a template update.
-export function motionHoverClip(src: string) {
+export function motionHoverClip(src: string, hosted = import.meta.env.DEV || getCachedCloudDisklessMode()) {
+  if (!hosted) return undefined;
   const key = /^https:\/\/r\.open-design\.ai\/files\/([a-f0-9]{16})[a-f0-9]{48}$/.exec(src)?.[1];
   return key && clipKeys.has(key) ? `/motion-hover/${key}.mp4` : undefined;
 }

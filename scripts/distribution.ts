@@ -858,7 +858,7 @@ export async function distributionFiles(profile: string, include: (file: string)
   await walk('library/design', /\.(?:html|css|js|mjs|ts|json|md|txt|ya?ml|py|png|svg)$|^(?:LICENSE|LICENSE-open-design)$/);
   await walk('web', /\.(?:ts|js|json|html|css|svg|jpg|png|webp|ttf|woff2?|txt)$/);
   for (const directory of ['templates', 'template-library']) await walk(directory, /\.(?:html|js|json|css|svg|jpg|png|webp|md|txt|ttf|woff2?)$/);
-  files.push('template-library/openmotion-welcome/assets/soundtrack.m4a');
+  files.push('template-library/openmotion-welcome/assets/soundtrack.m4a', 'template-library/starter-cash-app/assets/original-audio.m4a');
   files.push('skills/openmotion-game/LICENSE-HIGGSFIELD');
   files.push('skills/openmotion-game/cinematic-scene-rendering/assets/canister.glb',
     'skills/openmotion-game/cinematic-scene-rendering/web/index.html');

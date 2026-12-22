@@ -8,6 +8,7 @@ import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { trackFontCacheWrites, tryBeginFamilyEviction } from '../../src/infra/font-cache-activity.ts';
 import { metricsRegistry, renderPrometheusMetrics } from '../../src/observability/metrics.ts';
 import {
+  allocatedBytes,
   createScratchDiskMonitor,
   FONT_CACHE_DATA_DIR_MAX_BYTES,
   FONT_CACHE_TMP_MAX_BYTES,
@@ -58,9 +59,8 @@ async function preview(families: readonly string[], fetchImpl: typeof fetch): Pr
   }
 }
 
-/** Waits for the trim that the end of a preview triggers (the timer is set to one hour). */
+/** Waits for any in-flight idle trim and a complete post-preview pass (with no trailing pass left behind). */
 async function settled(monitor: ScratchDiskMonitor): Promise<void> {
-  await monitor.tick();
   await monitor.tick();
 }
 
@@ -386,5 +386,60 @@ describe('scratch disk guard', () => {
     const usage = await measureDirUsage(dir, { maxEntries: 3 });
     assert.equal(usage.truncated, true);
     assert.equal(usage.files, 3);
+  });
+
+  it('never undercounts freshly written regular files under delayed block allocation', () => {
+    assert.equal(allocatedBytes({ blocks: 0, size: 4096, isDirectory: () => false }), 4096);
+    assert.equal(allocatedBytes({ blocks: 8, size: 65536, isDirectory: () => false }), 65536);
+    assert.equal(allocatedBytes({ blocks: 8, size: 100, isDirectory: () => false }), 4096);
+    assert.equal(allocatedBytes({ blocks: 0, size: 0, isDirectory: () => false }), 0);
+    assert.equal(allocatedBytes({ blocks: 0, size: 60, isDirectory: () => true }), 0);
+    assert.equal(allocatedBytes({ blocks: 8, size: 4096, isDirectory: () => true }), 4096);
+    assert.equal(allocatedBytes({ size: 2048 }), 2048);
+  });
+
+  it('awaits the queued follow-up pass when tick() is called during an active pass', async () => {
+    const dir = path.join(root, 'fonts');
+    await mkdir(path.join(dir, 'late-family'), { recursive: true });
+    // Budget 64 KiB -> hard cap 96 KiB; 80 KiB sits between them so an active preview blocks eviction.
+    const guard = createScratchDiskMonitor({ tmpDir: root, fontCacheDir: dir, fontCacheMaxBytes: 64 * 1024 });
+    await writeFile(path.join(dir, 'late-family', '0.woff2'), Buffer.alloc(80 * 1024, 1));
+    let releasePreview!: () => void;
+    const reader = trackFontCacheWrites(() => new Promise<void>(resolve => { releasePreview = resolve; }));
+    let firstPruneDone!: () => void;
+    const onFirstPruneDone = new Promise<void>(resolve => { firstPruneDone = resolve; });
+    let releaseFirstPass!: () => void;
+    const holdFirstPass = new Promise<void>(resolve => { releaseFirstPass = resolve; });
+    const originalPrune = guard.fontCache.prune.bind(guard.fontCache);
+    let pruneCalls = 0;
+    guard.fontCache.prune = async (options) => {
+      pruneCalls += 1;
+      const result = await originalPrune(options);
+      if (pruneCalls === 1) {
+        firstPruneDone();
+        await holdFirstPass;
+      }
+      return result;
+    };
+
+    try {
+      const firstPass = guard.tick();
+      await onFirstPruneDone;
+      assert.equal(await exists(path.join(dir, 'late-family')), true);
+      // Preview ends while firstPass is still active, queuing a follow-up pass that must evict late-family.
+      releasePreview();
+      await reader;
+      const followUp = guard.tick();
+      assert.notEqual(followUp, firstPass);
+      releaseFirstPass();
+      await firstPass;
+      await followUp;
+      assert.equal(pruneCalls, 2);
+      assert.equal(await exists(path.join(dir, 'late-family')), false);
+    } finally {
+      releasePreview();
+      releaseFirstPass();
+      await reader;
+    }
   });
 });

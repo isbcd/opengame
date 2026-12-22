@@ -2,7 +2,6 @@
   "groups": [
     {
       "id": "launch",
-      "cn": "产品发布",
       "en": "Product launches",
       "aliases": [
         "Product launch films",
@@ -11,7 +10,6 @@
     },
     {
       "id": "brand",
-      "cn": "商业介绍",
       "en": "Company films",
       "aliases": [
         "Brand promotion",
@@ -23,7 +21,6 @@
     },
     {
       "id": "demo",
-      "cn": "功能介绍",
       "en": "Features",
       "aliases": [
         "Product demos & explainers",
@@ -34,7 +31,6 @@
     },
     {
       "id": "ad",
-      "cn": "推广广告",
       "en": "Ads",
       "aliases": [
         "Event & campaign films",
@@ -46,7 +42,6 @@
     },
     {
       "id": "intro",
-      "cn": "片头与背景",
       "en": "Intros & backgrounds",
       "aliases": [
         "片头与背景",
@@ -57,7 +52,6 @@
     },
     {
       "id": "concept",
-      "cn": "概念讲解",
       "en": "Explainers",
       "aliases": [
         "概念讲解",
