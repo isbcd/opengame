@@ -218,7 +218,7 @@ describe('merged host page fallback', () => {
     beforeEach(() => {
       useMergedSite();
       vi.useFakeTimers();
-      reload.mockClear();
+      reload.mockReset();
       dispose = bindVitePreloadErrorReload(window, { reload });
     });
 
@@ -227,13 +227,38 @@ describe('merged host page fallback', () => {
       restore();
     });
 
+    it('lets a seven-second handoff finish despite four preload errors', async () => {
+      const finish = vi.fn();
+      odSilentSignInPage.navigate = () => {
+        const navigation = window.setTimeout(finish, 7000);
+        reload.mockImplementationOnce(() => window.clearTimeout(navigation));
+      };
+      await signedOutVisit();
+      await vi.advanceTimersByTimeAsync(250);
+      for (let i = 0; i < 4; i++) raise();
+      await vi.advanceTimersByTimeAsync(6750);
+      expect(reload).not.toHaveBeenCalled();
+      expect(finish).toHaveBeenCalledOnce();
+    });
+
+    it('replays only one reload at thirty seconds if the document never leaves', async () => {
+      await signedOutVisit();
+      for (let i = 0; i < 4; i++) raise();
+      await vi.advanceTimersByTimeAsync(29999);
+      expect(reload).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reload).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(reload).toHaveBeenCalledOnce();
+    });
+
     it.each(['restore', 'timeout'])('defers repeated preload failures until %s and recovers once', async reason => {
       await signedOutVisit();
       expect(navigations).toHaveLength(1);
       for (let i = 0; i < 4; i++) raise();
       expect(reload).not.toHaveBeenCalled();
       if (reason === 'restore') restore();
-      await vi.advanceTimersByTimeAsync(reason === 'restore' ? 0 : 6000);
+      await vi.advanceTimersByTimeAsync(reason === 'restore' ? 0 : 30000);
       expect(reload).toHaveBeenCalledOnce();
       raise();
       expect(reload).toHaveBeenCalledOnce();
@@ -245,7 +270,7 @@ describe('merged host page fallback', () => {
       void component.preload();
       await vi.advanceTimersByTimeAsync(250);
       expect(reload).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(6000);
+      await vi.advanceTimersByTimeAsync(30000);
       expect(reload).toHaveBeenCalledOnce();
     });
 
@@ -254,7 +279,7 @@ describe('merged host page fallback', () => {
       if (reason === 'throw') await expect(signedOutVisit()).rejects.toThrow('blocked');
       else await signedOutVisit();
       if (reason === 'restore') restore();
-      if (reason === 'timeout') await vi.advanceTimersByTimeAsync(6000);
+      if (reason === 'timeout') await vi.advanceTimersByTimeAsync(30000);
       raise();
       raise();
       expect(reload).toHaveBeenCalledOnce();

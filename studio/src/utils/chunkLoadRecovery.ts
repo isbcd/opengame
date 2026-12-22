@@ -21,7 +21,7 @@ export function beginLegacyHandoff(): () => void {
     pending.retry?.();
     pending.startup?.();
   };
-  const timer = window.setTimeout(release, 5000);
+  const timer = window.setTimeout(release, 30000);
   window.addEventListener('pageshow', onShow);
   handoff = { release };
   return release;
