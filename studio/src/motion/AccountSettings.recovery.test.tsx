@@ -16,7 +16,7 @@ vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | undefined;
 
-it.each(['denial', 'return'])('recovers a removed team on %s before notifying consumers and preserves pending input', async trigger => {
+it.each(['denial', 'return', 'AMR return'])('recovers a removed team on %s before notifying consumers and preserves pending input', async trigger => {
   hooks.request.mockReset();
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
@@ -53,6 +53,14 @@ it.each(['denial', 'return'])('recovers a removed team on %s before notifying co
       await act(async () => {
         notifyWorkspaceRevoked();
         notifyWorkspaceRevoked();
+      });
+      await act(async () => { resolveOld(account); await oldRead; });
+    } else if (trigger === 'AMR return') {
+      // The first return event supersedes the old read. The next focus event joins it.
+      await act(async () => {
+        const forced = models[0].refresh(true, false);
+        expireTeamSummaryOnReturn();
+        await Promise.all([forced, models[1].refresh(true, true)]);
       });
       await act(async () => { resolveOld(account); await oldRead; });
     } else {

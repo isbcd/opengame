@@ -1148,3 +1148,26 @@ it('announces recovery only when the old team disappears from the same user dire
   render(personal, [personal]);
   expect(document.body.textContent).toContain('You no longer have access to this team. We switched you to your personal workspace.');
 });
+
+it('bypasses stale billing cache on window focus return after leaving the tab to refresh workspace directory (ODC-48)', async () => {
+  accountHook.account = {
+    state: 'signed-in',
+    userId: 'u-1',
+    authMode: 'oidc',
+    plan: 'ultra_400',
+    billingUnavailable: false,
+    user: { name: 'Elian', email: 'elian@example.test' },
+    activeWorkspace: { id: 'ws-1', slug: 'personal', name: 'Personal workspace', role: 'owner', externalWorkspaceId: 'ext-ws-1' },
+    workspaces: [{ id: 'ws-1', slug: 'personal', name: 'Personal workspace', role: 'owner', externalWorkspaceId: 'ext-ws-1' }],
+  };
+  mountHost(<I18nProvider initialLocale="zh-CN"><ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" /></I18nProvider>);
+  await settle();
+  accountHook.refresh.mockClear();
+
+  // Simulate user switching away to AMR Console tab and returning within the 10s cache window.
+  await act(async () => {
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(accountHook.refresh).toHaveBeenCalledWith(true, false);
+});

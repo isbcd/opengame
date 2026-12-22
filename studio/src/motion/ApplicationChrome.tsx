@@ -152,17 +152,43 @@ function AccountMenuContent({
   }, [accountState, account?.errorCode, trackingPage, openSettings]);
   // Plan and balance load once per sign-in, not again on every SPA route.
   const showAccountBilling = Boolean(trackingPage);
+  const pendingReturnRefreshRef = useRef(false);
+  const lastForcedReturnAtRef = useRef(0);
   useEffect(() => { if (showAccountBilling && accountState === 'signed-in') void refresh(true, true); }, [showAccountBilling, accountState, refresh]);
-  // Top-ups happen in the browser: read the balance again when the visitor comes back to Studio.
+  // Top-ups and AMR team/member changes happen in another browser tab: read a fresh account &
+  // workspace directory when returning from blur/hidden or an AMR console handoff (ODC-48).
   useEffect(() => {
     if (!showAccountBilling || accountState !== 'signed-in') return;
+    const onLeave = () => { pendingReturnRefreshRef.current = true; };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        pendingReturnRefreshRef.current = true;
+        return;
+      }
+      onReturn();
+    };
     const onReturn = () => {
       if (document.visibilityState !== 'visible') return;
+      if (pendingReturnRefreshRef.current) {
+        pendingReturnRefreshRef.current = false;
+        const now = Date.now();
+        if (now - lastForcedReturnAtRef.current >= 1_000) {
+          lastForcedReturnAtRef.current = now;
+          void refresh(true, false);
+          return;
+        }
+      }
       expireTeamSummaryOnReturn();
       void refresh(true, true);
     };
-    window.addEventListener('focus', onReturn); document.addEventListener('visibilitychange', onReturn);
-    return () => { window.removeEventListener('focus', onReturn); document.removeEventListener('visibilitychange', onReturn); };
+    window.addEventListener('blur', onLeave);
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', onLeave);
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [showAccountBilling, accountState, refresh]);
   const userName = account?.user?.name?.trim() || account?.user?.email?.trim() || t('Account');
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
@@ -252,6 +278,7 @@ function AccountMenuContent({
     });
     const href = buildTeamConsoleUrl(account, intent);
     if (href) {
+      pendingReturnRefreshRef.current = true;
       window.open(href, '_blank', 'noopener,noreferrer');
       return;
     }

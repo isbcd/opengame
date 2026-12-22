@@ -3523,7 +3523,7 @@ export function ConversationStream({
             {(loadFailureStatus === 403 || loadFailureStatus === 404) && (
               <p className="om-muted">{t('This conversation is unavailable or belongs to another workspace.')}</p>
             )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+            <div className="om-sa-empty-state-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
               {onBackHome && (loadFailureStatus === 403 || loadFailureStatus === 404) && (
                 <Button variant="primary" className="om-button h-auto" onClick={onBackHome}>
                   <RemixIcon name="arrow-left-line" size={15} />
