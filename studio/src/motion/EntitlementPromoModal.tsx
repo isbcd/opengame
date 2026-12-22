@@ -6,9 +6,10 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { isDesktopApp } from '../utils/platformHost';
-import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn } from './AccountSettings';
+import { buildCloudSubscriptionUrl } from './accountOffer';
 import {
   clearAuthPendingDraft,
   clearAuthReturnExpectation,
@@ -16,7 +17,7 @@ import {
   saveAuthPendingDraft,
   type AuthPendingDraft,
 } from './authRecoveryStore';
-import { campaignPricingUrl, newCampaignEntryId, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
+import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import {
   entitlementAttributionFields,
   markExternalCheckoutPending,
@@ -32,6 +33,7 @@ import { trackV2ElementClicked } from './trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import './EntitlementPromoModal.css';
+import { publicUrl } from '../utils/publicBase';
 
 const MEDIA_BASE = '/editor-assets/epm-';
 const mediaUrl = (name: string) => `${MEDIA_BASE}${name}`;
@@ -101,7 +103,7 @@ function EntitlementMarketingModal({
     flushSync(() => setRedirecting(true));
     recordAuthReturnExpectation({ returnTo, hookId, action: pendingRedirectDraft?.action });
     try {
-      window.location.assign(url);
+      window.location.assign(publicUrl(url));
     } catch {
       clearAuthReturnExpectation();
       setRedirecting(false);
@@ -323,15 +325,38 @@ function EntitlementMarketingModal({
       return;
     }
     markExternalCheckoutPending(hookId, entryId, attribution);
-    const pricingUrl = campaignPricingUrl(locale, productCampaignSource('header_pricing'), entryId, {
-      ...resolveTemplateAttribution(attribution),
-      studioId: attribution?.studioId,
-      modality: attribution?.modality,
-      hookId,
-      persistAuthContext: true,
-    });
-    const page = window.open(pricingUrl, '_blank');
-    if (page) page.opener = null;
+    const { gameId, templateId } = resolveTemplateAttribution(attribution) ?? {};
+    const targetUrl = getCachedCloudDisklessMode()
+      ? buildCloudSubscriptionUrl(
+          {
+            hookId,
+            entryId,
+            studioId: attribution?.studioId,
+            modality: attribution?.modality,
+            gameId,
+            templateId,
+          },
+          undefined,
+          { requireAuth: true },
+        )
+      : campaignPricingUrl(locale, productCampaignSource('header_pricing'), entryId, {
+          gameId,
+          templateId,
+          studioId: attribution?.studioId,
+          modality: attribution?.modality,
+          hookId,
+          persistAuthContext: true,
+        });
+    const page = window.open(targetUrl, '_blank');
+    if (page) {
+      try {
+        page.opener = null;
+      } catch {
+        // fail-open: COOP or cross-origin windows can disallow mutating opener; the tab is already open.
+      }
+    } else if (!pricingLinkTargetProps().target) {
+      window.location.assign(publicUrl(targetUrl));
+    }
     setBusy(false);
     onClose();
   };

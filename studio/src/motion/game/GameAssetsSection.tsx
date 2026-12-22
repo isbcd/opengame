@@ -52,15 +52,46 @@ function writeCachedHasMyGames(hasGames: boolean): void {
   } catch { /* ignore unavailable storage */ }
 }
 
-export function useMyGames(active: boolean): MyGames {
-  const [games, setGames] = useState<GameCard[] | null>(() => (cacheLocalGames() ? cachedMyGames : null));
-  const [error, setError] = useState(false);
+function useGameWorkspaceScopeVersion(workspaceKey: string): number {
+  const [scope, setScope] = useState(() => ({
+    key: workspaceKey,
+    hydrated: workspaceKey !== '',
+    version: 0,
+  }));
+  let activeVersion = scope.version;
+  if (scope.key !== workspaceKey) {
+    const isInitialHydration = !scope.hydrated && scope.key === '' && workspaceKey !== '';
+    const nextVersion = isInitialHydration ? scope.version : scope.version + 1;
+    activeVersion = nextVersion;
+    setScope({
+      key: workspaceKey,
+      hydrated: scope.hydrated || workspaceKey !== '',
+      version: nextVersion,
+    });
+  }
+  return activeVersion;
+}
+
+export function useMyGames(active: boolean, workspaceKey = ''): MyGames {
+  const scopeVersion = useGameWorkspaceScopeVersion(workspaceKey);
+  const [state, setState] = useState<{ scopeVersion: number; games: GameCard[] | null; error: boolean }>(() => ({
+    scopeVersion,
+    games: cacheLocalGames() ? cachedMyGames : null,
+    error: false,
+  }));
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (scopeVersion > 0) cachedMyGames = null;
+    setState(current => (
+      current.scopeVersion === scopeVersion
+        ? current
+        : { scopeVersion, games: null, error: false }
+    ));
+  }, [scopeVersion]);
   useEffect(() => {
     if (!active) return;
     if (isKnownCloudGuest()) {
-      setGames([]);
-      setError(false);
+      setState({ scopeVersion, games: [], error: false });
       return;
     }
     let cancelled = false, pending = false, deferred = false;
@@ -75,26 +106,40 @@ export function useMyGames(active: boolean): MyGames {
           cachedMyGames = mine;
           writeCachedHasMyGames(mine.length > 0);
         }
-        setGames(current => JSON.stringify(current) === JSON.stringify(mine) ? current : mine);
-        setError(false);
+        setState(current => (
+          current.scopeVersion === scopeVersion && JSON.stringify(current.games) === JSON.stringify(mine) && !current.error
+            ? current
+            : { scopeVersion, games: mine, error: false }
+        ));
       } catch (err) {
         if (cancelled) return;
         const status = err && typeof err === 'object' && 'status' in err ? (err as { status?: number }).status : undefined;
         if (isDeferredP2Error(err) || status === 401) {
           deferred = true;
           if (timer) { clearInterval(timer); timer = null; }
-          setGames([]);
-          setError(false);
+          setState({ scopeVersion, games: [], error: false });
           return;
         }
-        setError(true);
+        setState(current => ({
+          scopeVersion,
+          games: current.scopeVersion === scopeVersion ? current.games : null,
+          error: true,
+        }));
       } finally { pending = false; }
     };
     void load();
     timer = setInterval(() => void load(), refreshMs);
     return () => { cancelled = true; if (timer) clearInterval(timer); };
-  }, [active, attempt]);
-  return { games, error, retry: useCallback(() => { setError(false); setAttempt(value => value + 1); }, []) };
+  }, [active, attempt, scopeVersion]);
+  const currentScopeMatch = state.scopeVersion === scopeVersion;
+  return {
+    games: currentScopeMatch ? state.games : null,
+    error: currentScopeMatch ? state.error : false,
+    retry: useCallback(() => {
+      setState(current => ({ ...current, error: false }));
+      setAttempt(value => value + 1);
+    }, []),
+  };
 }
 
 // Titles follow Game Studio: the game's own translation, 做同款 drafts and option-only drafts are shown readably.

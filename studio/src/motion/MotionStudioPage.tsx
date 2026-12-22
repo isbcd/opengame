@@ -14,6 +14,7 @@ import { StudioPromptBox } from './HomePromptBox';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
 import './homeLanding.css';
+import { publicUrl } from '../utils/publicBase';
 
 /** Common motion jobs; each prefills a ready brief into a new Motion chat. */
 const MOTION_SCENES = [
@@ -48,7 +49,7 @@ function MotionHeroVideo({ src, poster, active }: { src: string; poster: string;
     const video = ref.current;
     if (!video || !playableSrc || failed) return;
     // Restore src when an <Activity> or StrictMode cycle re-attaches after releaseMediaElement().
-    if (video.getAttribute('src') !== playableSrc) {
+    if (video.getAttribute('src') !== publicUrl(playableSrc)) {
       setReadySrc(undefined);
       video.setAttribute('src', playableSrc);
     }

@@ -11,6 +11,10 @@ import {
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { animateSpinner } from '@/utils/animateSpinner';
+import {
+  formatTextNodeTakeButtonLabel,
+  resolveNodeDockControlVisibility,
+} from '@/utils/nodeParamVisibility';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiAiGenerate3dLine from 'open-design-ui/icons/ai-generate-3d-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
@@ -39,6 +43,7 @@ import RiMusic2Line from 'open-design-ui/icons/music-2-line';
 import RiPulseLine from 'open-design-ui/icons/pulse-line';
 import RiPushpinLine from 'open-design-ui/icons/pushpin-line';
 import RiResetLeftLine from 'open-design-ui/icons/reset-left-line';
+import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiSunLine from 'open-design-ui/icons/sun-line';
 import RiTextSnippet from 'open-design-ui/icons/text-snippet';
 import RiTimelineView from 'open-design-ui/icons/timeline-view';
@@ -1197,7 +1202,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     [canvas, node, locale, activeProjectEntities, canvasMediaHealth],
   );
   const isAudioNode = node.type === 'audio';
-  const isTextOnlyNode = node.type === 'text' || node.type === 'script' || node.type === 'director';
+  const dockControlVisibility = resolveNodeDockControlVisibility(
+    node.type,
+    (node.data.takeHistory ?? []).length,
+  );
+  const isTextOnlyNode = dockControlVisibility.isTextOnly;
   const textEmptyBlocked = node.type === 'text' && validationIssue?.code === 'text_missing_input';
   const audioMode =
     node.data.mode === 'text-to-sfx' || node.data.mode === 'text-to-music'
@@ -3364,7 +3373,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
           </div>
         </div>
 
-        {!isTextOnlyNode && showNegative && (
+        {dockControlVisibility.showNegativeAndSeed && showNegative && (
           <input
             type="text"
             className="otv-input"
@@ -3708,11 +3717,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               )}
             </div>
 
-            {!isTextOnlyNode && (
+            {dockControlVisibility.showParamsButton && (
               <>
             <span className="otv-dock-sep" aria-hidden="true" />
 
-            {/* Aspect / Resolution / Duration / Audio / Batch Popover */}
+            {/* Aspect / Resolution / Duration / Audio / Batch / Multi-take Popover */}
             <div className="otv-popover-anchor">
               <Button
                 ref={triggerRefHandlers.params}
@@ -3727,11 +3736,16 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               >
                 {node.type === 'image' || node.type === 'video' ? (
                   <RatioGlyph ratio={String(aspectLabel)} size={12} />
+                ) : isTextOnlyNode ? (
+                  <RiStackLine size={12} aria-hidden="true" />
                 ) : (
                   <RiEqualizerLine size={12} aria-hidden="true" />
                 )}
                 <span>
                   {(() => {
+                    if (isTextOnlyNode) {
+                      return formatTextNodeTakeButtonLabel(currentTake, takes.length, isZh);
+                    }
                     const countVal = Math.max(1, Math.min(4, Math.round(node.data.batchCount ?? 1)));
                     if (upscaler) {
                       return node.data.resolution?.toUpperCase() ?? (scaleOptions ? `${node.data.outscale ?? 2}×` : '1080P');
@@ -4066,7 +4080,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               )}
             </Button>
 
-            {!isTextOnlyNode && (
+            {dockControlVisibility.showNegativeAndSeed && (
             <div className="otv-popover-anchor">
               <Button
                 ref={triggerRefHandlers.more}

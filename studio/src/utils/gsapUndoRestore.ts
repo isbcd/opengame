@@ -11,7 +11,8 @@ import {
   repaintDroppedTweenStyle,
   timelineKeys,
 } from "./gsapSoftReload";
-import { ensureHfIds, isCompositionTemplate } from "@hyperframes/parsers/hf-ids";
+import { isCompositionTemplate } from "@hyperframes/parsers/hf-ids";
+import { ensureHfIds } from "../../../packages/edit-core/hf-ids.ts";
 import { findAuthoredElement, parseSavedSource } from "./authoredSource";
 import { STUDIO_EDIT_ATTRS } from "../components/editor/manualEditsSeekReapply";
 import { markScenesStale } from "../player/sceneSwap";

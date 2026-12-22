@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -20,7 +21,7 @@ let root: Root;
 let container: HTMLDivElement;
 
 beforeEach(async () => {
-  localStorage.clear();
+  safeLocalStorage()!.clear();
   resetAccountSummaryCacheForTest();
   await preloadAllLocales();
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -36,7 +37,7 @@ afterEach(() => {
   resetAccountSummaryCacheForTest();
   setCachedCloudDisklessMode(false);
   window.history.replaceState(null, '', '/');
-  sessionStorage.clear();
+  safeSessionStorage()!.clear();
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
@@ -172,7 +173,7 @@ it('collapses into a single-row bar and expands back while persisting preference
   expect(collapsedCard?.querySelectorAll('li').length).toBe(0);
   expect(collapsedCard?.textContent).toContain('升级会员');
   expect(collapsedCard?.textContent?.match(/低至 4 折/g)).toHaveLength(1);
-  expect(localStorage.getItem('openmotion.sidebar-upgrade.collapsed')).toBe('1');
+  expect(safeLocalStorage()!.getItem('openmotion.sidebar-upgrade.collapsed')).toBe('1');
 
   const compactLink = collapsedCard?.querySelector('a') as HTMLAnchorElement | null;
   expect(compactLink).toBeTruthy();
@@ -190,7 +191,7 @@ it('collapses into a single-row bar and expands back while persisting preference
 
   expect(container.querySelector('section[data-collapsed="false"]')).toBeTruthy();
   expect(container.querySelectorAll('li').length).toBe(3);
-  expect(localStorage.getItem('openmotion.sidebar-upgrade.collapsed')).toBe('0');
+  expect(safeLocalStorage()!.getItem('openmotion.sidebar-upgrade.collapsed')).toBe('0');
   // Collapsing / expanding is a layout preference: no click of its own.
   expect(clicks().map(props => props.element)).toEqual(['open_pricing']);
 });
@@ -212,7 +213,7 @@ it('auto-collapses only on Create after 60 seconds and respects a manual expansi
   expect(card()).toBe('false');
   await advance(1);
   expect(card()).toBe('true');
-  expect(localStorage.getItem('openmotion.sidebar-upgrade.collapsed')).toBeNull();
+  expect(safeLocalStorage()!.getItem('openmotion.sidebar-upgrade.collapsed')).toBeNull();
 
   await render(<SidebarUpgradeCard trackingPage="studio" />);
   expect(card()).toBe('false');

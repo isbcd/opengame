@@ -15,6 +15,7 @@ import {
   type PlatformModelGateway,
 } from '../services/model-gateway.ts';
 import { buildOpenDesignPreviewModels } from '../../shared/opendesign-preview-catalog.ts';
+import { clearMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
 
 const VALID_DEFAULT_MODEL_REGEX = /^(?:opendesign:)?[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
 
@@ -40,11 +41,12 @@ export interface ModelRoutesDeps {
   authStore: AuthStore;
   mediaJobs?: MediaJobPort;
   consoleUrl?: string;
+  balanceCircuitRedis?: MediaBalanceCircuitRedis;
 }
 
 function handleRouteError(c: { json: (body: unknown, status?: 400 | 401 | 402 | 403 | 404 | 409 | 429 | 500 | 501 | 502 | 503) => Response }, error: unknown): Response {
   if (isCloudError(error)) {
-    return c.json(error.toJSON(), error.status as 400 | 401 | 403 | 404 | 409 | 429 | 500 | 501 | 502 | 503);
+    return c.json(error.toJSON(), error.status as 400 | 401 | 402 | 403 | 404 | 409 | 429 | 500 | 501 | 502 | 503);
   }
   if (error instanceof GatewayError) {
     const status = (error.status && error.status >= 400 && error.status <= 503 ? error.status : 502) as 400 | 401 | 402 | 403 | 404 | 409 | 429 | 500 | 501 | 502 | 503;
@@ -221,6 +223,9 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
         loadWorkspaceDefaults(auth.workspaceId),
         deps.gateway.getBillingSummary ? deps.gateway.getBillingSummary(ctx, { refresh: c.req.query('refresh') === 'true' }) : Promise.resolve(null),
       ]);
+      if (billing && !billing.unavailable && billing.hasBalance === true) {
+        await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
+      }
       // Strip raw balanceUsd from status overview; Studio Billing uses /motion-api/account/summary.
       const redactedBilling = billing
         ? {

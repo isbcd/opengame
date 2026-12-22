@@ -50,6 +50,20 @@ export function selectModelForHub(
   )[0];
 }
 
+/** Whether a signed-out or locked local catalog will synthesize an OpenDesign preview model for `hubId`. */
+export function hasOpenDesignPreviewForHub(
+  hubId: string,
+  catalog: Awaited<ReturnType<typeof loadGateway>> | undefined,
+  scene?: StudioScene,
+): boolean {
+  if (!catalog || catalog.mode) return false;
+  const providers = catalog.status.providers;
+  const accountPrompt = generationAccountPrompt(providers);
+  if (!accountPrompt && (providerReady(providers, 'opendesign') || providerReady(providers, 'account'))) return false;
+  const previewModels = withOpenDesignModels(catalog.models, providers, accountPrompt === 'upgrade');
+  return Boolean(selectModelForHub(hubId, previewModels, scene, providers));
+}
+
 export function findPreferredTemplateModel(
   models: readonly Model[],
   templateModelSpec?: string,
@@ -141,8 +155,13 @@ export function creationModels(
   const recommended = (models: typeof listed) => recommendedId ? models.find(model => model.modelId === recommendedId) : undefined;
   const accountPreviews = accountPrompt ? compatible.filter(model => model.provider === 'account') : [];
   const liveIds = new Set(gateway?.models.map(model => model.id));
-  const templateMatch = (models: Model[]) => templateModelId
-    ? findPreferredTemplateModel(models.filter(model => liveIds.has(model.id)), templateModelId, scene, providers)
+  const templateMatch = (models: Model[], allowPreviewPlaceholders = false) => templateModelId
+    ? findPreferredTemplateModel(
+      allowPreviewPlaceholders ? models : models.filter(model => liveIds.has(model.id)),
+      templateModelId,
+      scene,
+      providers,
+    )
     : undefined;
   const nb3Hub = templateModelId === 'hub:nano-banana-3';
   const nb3Provider = providers.find(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment');
@@ -150,11 +169,12 @@ export function creationModels(
   const grantDefault = defaultSignupGrantImageModel(grant ?? guestGrant);
   const grantPreferred = grantDefault && (guestGrant ? compatible : liveGrantModels).find(model =>
     model.provider === 'opendesign' && (model.modelId === grantDefault.modelId || model.modelId === grantDefault.publicModelId));
+  const allowScenePlaceholders = Boolean(previewLocalSetup && !providerReady(providers, 'opendesign') && !providerReady(providers, 'account'));
   const automatic = nb3Strict ? templateMatch(available) ?? templateMatch(compatible)
     : templateMatch(available) ?? grantPreferred ?? recommended(available)
       ?? available.find(model => model.id === gateway?.status.routes[modality]) ?? available[0]
-      ?? templateMatch(accountPreviews) ?? recommended(accountPreviews) ?? accountPreviews[0]
-      ?? (scene ? templateMatch(compatible) ?? recommended(compatible) ?? compatible[0] : undefined);
+      ?? templateMatch(accountPreviews, true) ?? recommended(accountPreviews) ?? accountPreviews[0]
+      ?? (scene ? templateMatch(compatible) ?? templateMatch(compatible, allowScenePlaceholders) ?? recommended(compatible) ?? compatible[0] : undefined);
   const staleCloudPreviewPin = Boolean(
     modelId
     && !pinned

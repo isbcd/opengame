@@ -91,6 +91,28 @@ async function getMetricValue(
   return match?.value;
 }
 
+function priorityFixture(jobs: { priority: number; timestamp: number }[]) {
+  const scores = jobs.map(({ priority }, index) => priority * 2 ** 32 + index + 1);
+  const bounds: number[] = [];
+  const reads: string[] = [];
+  const client = Promise.resolve({
+    defineCommand() {},
+    async runCommand(_name: string, [, min, stride, limit]: [string, number, number, number]) {
+      bounds.push(min);
+      const index = scores.findIndex((score) => score >= min);
+      if (index < 0) return [];
+      const next = (jobs[index].priority + 1) * stride;
+      const ids = scores.flatMap((score, i) => score >= min && score < next ? [String(i)] : []);
+      return [next, [...ids.slice(0, limit), ...ids.slice(-limit)]];
+    },
+    async hget(key: string) {
+      reads.push(key);
+      return String(jobs[Number(key)].timestamp);
+    },
+  });
+  return { client, toKey: (key: string) => key, bounds, reads };
+}
+
 describe('OPEND-6492 Prometheus observability metrics', () => {
   const tempDirs: string[] = [];
 
@@ -523,11 +545,12 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     const fakeQueue: BullMqQueueCollectorTarget = {
       name: QUEUE_NAMES.mediaIngest,
       async getJobCounts() {
-        return { waiting: 3, active: 2, delayed: 1, failed: 4 };
+        return { waiting: 3, active: 2, delayed: 1, failed: 4, prioritized: 2 };
       },
       async getWaiting() {
         return [{ timestamp: nowMs - 15_000 }];
       },
+      ...priorityFixture([{ priority: 1, timestamp: nowMs - 20_000 }]),
     };
     const stallingQueue: BullMqQueueCollectorTarget = {
       name: QUEUE_NAMES.blobGc,
@@ -599,6 +622,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="active"} 2'));
       assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="delayed"} 1'));
       assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="failed"} 4'));
+      assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="prioritized"} 2'));
       assert.ok(metricsText.includes('opengame_bullmq_oldest_waiting_seconds{queue="media-ingest"}'));
       assert.ok(metricsText.includes('opengame_bullmq_jobs_completed_total{queue="media-ingest"} 1'));
       assert.ok(metricsText.includes('opengame_bullmq_jobs_failed_total{queue="media-ingest"} 1'));
@@ -613,6 +637,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
           name: QUEUE_NAMES.mediaGenerate,
           getJobCounts: async () => ({ waiting: 1, active: 0, delayed: 0, failed: 0 }),
           getWaiting: async () => [{ timestamp: 1_000_000 }],
+          ...priorityFixture([{ priority: 1, timestamp: 999_000 }]),
         },
         {
           name: QUEUE_NAMES.blobGc,
@@ -622,10 +647,50 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       ], { nowMs: 1_042_000, timeoutMs: 20 });
       assert.equal(
         await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'media-generate' }),
-        42,
+        43,
       );
     } finally {
       await handle.close();
+    }
+  });
+
+  it('finds an older priority 10 job behind 17 priority 1 jobs', async () => {
+    const jobs = [
+      ...Array.from({ length: 17 }, () => ({ priority: 1, timestamp: 990_000 })),
+      { priority: 10, timestamp: 900_000 },
+    ];
+    const fixture = priorityFixture(jobs);
+    await collectBullMqQueueMetrics([{
+      name: QUEUE_NAMES.renderExport,
+      getJobCounts: async () => ({ prioritized: jobs.length }),
+      getWaiting: async () => [],
+      ...fixture,
+    }], { nowMs: 1_000_000 });
+    assert.deepEqual(fixture.bounds, [0, 2 * 2 ** 32, 11 * 2 ** 32]);
+    assert.equal(
+      await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'render-export' }),
+      100,
+    );
+  });
+
+  it('includes older retries behind newer jobs within a priority and bounds timestamp reads', async () => {
+    for (const size of [2, 32, 1000]) {
+      const jobs = Array.from({ length: size }, (_, i) => ({
+        priority: 5,
+        timestamp: i === size - 1 ? 900_000 : 990_000,
+      }));
+      const fixture = priorityFixture(jobs);
+      await collectBullMqQueueMetrics([{
+        name: QUEUE_NAMES.renderExport,
+        getJobCounts: async () => ({ prioritized: jobs.length }),
+        getWaiting: async () => [],
+        ...fixture,
+      }], { nowMs: 1_000_000 });
+      assert.equal(fixture.reads.length, Math.min(size, 32));
+      assert.equal(
+        await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'render-export' }),
+        100,
+      );
     }
   });
 

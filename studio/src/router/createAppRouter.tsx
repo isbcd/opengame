@@ -1,20 +1,27 @@
+import { mergedStudioPath, specialtyStudios } from '../../../shared/merged-studio-path';
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Outlet,
   useLocation,
   useNavigationType,
   RouterProvider,
+  replace,
   createBrowserRouter,
   createMemoryRouter,
   type RouteObject,
 } from 'react-router';
 import { gameShellEnabled, gameShellTarget } from '../utils/gameShell';
 import { motionLaneEnabled, motionLaneTarget } from '../utils/motionLane';
+import { publicUrl, registerStudioRoutes, studioHref, studioPathname, studioRouterBasename } from '../utils/publicBase';
 import { registerWorkspaceHistoryBridge, type WorkspaceLocationState } from '../utils/workspaceHistory';
 import { LOCALIZED_MODEL_HUB_SLUGS, MODEL_HUB_LOCALES, localizedModelHubPath } from '../../../shared/localized-model-hub';
 import { LocalizedModelHubRoute } from './LocalizedModelHubRoute';
 import { LegacyQueryRedirect } from './LegacyQueryRedirect';
 import { getRouteDefinition, type WorkspaceRouteId } from './routeRegistry';
+import { isSpaRoutePath, openTemplateTarget } from '../../../shared/spa-routes';
+
+// Only the SPA routes move under the merged-site page prefix; public-site pages such as /pricing stay at the root.
+registerStudioRoutes(isSpaRoutePath);
 
 export type AppRouteHandle = {
   id: WorkspaceRouteId;
@@ -51,12 +58,31 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
       element: gameShellEnabled() ? <GameShellBoundary>{shellElement}</GameShellBoundary> : shellElement,
       children: [
         { index: true, handle: handleFor('agent'), element: <LegacyQueryRedirect /> },
+        {
+          ...leaf('open', 'not-found'),
+          caseSensitive: true,
+          async loader({ request }) {
+            const target = openTemplateTarget(new URL(request.url).search);
+            if (!target) return replace('/404');
+            try {
+              const { motionApi } = await import('../motion/useWorkspace');
+              const detail = await motionApi<{ id: string }>(target.detail, {
+                signal: request.signal,
+                suppressAuthRecovery: true,
+              });
+              if (detail.id === target.slug) return replace(studioRouterBasename() ? mergedStudioPath(target.href) : target.href);
+            } catch (error) {
+              if (request.signal.aborted) throw error;
+            }
+            return replace('/404');
+          },
+        },
         leaf('explore', 'explore'),
         leaf('explore/:community', 'explore'),
         leaf('agent', 'agent'),
         leaf('agent/:chatId', 'agent'),
         leaf('create/:scene', 'studio'),
-        ...(motionLaneEnabled() ? [] : [leaf('motion', 'motion')]),
+        ...(motionLaneEnabled() && !studioRouterBasename() ? [] : [leaf('motion', 'motion')]),
         leaf('cinema', 'cinema'),
         leaf('cinema/:scene', 'studio'),
         leaf('design', 'design'),
@@ -110,6 +136,14 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('brand-kit/:id', 'brand-kit'),
         leaf('settings', 'settings'),
         leaf('settings/:section', 'settings'),
+        ...(studioRouterBasename() ? [
+          leaf('mcp/', 'mcp'),
+          leaf('game/:scene', 'studio'),
+          ...specialtyStudios.filter(id => id !== 'game').flatMap(id => [
+            leaf(id, 'skills'),
+            leaf(id + '/:scene', 'studio'),
+          ]),
+        ] : []),
         leaf('mcp-setup', 'mcp'),
         leaf('mcp-setup/:client', 'mcp'),
         leaf('templates', 'templates'),
@@ -128,10 +162,20 @@ export type AppRouterOptions = {
 };
 
 export function createAppRouter(shellElement: ReactNode, options?: AppRouterOptions) {
+  const basename = studioRouterBasename();
+  if (!options?.memory && basename) {
+    const { pathname, search, hash } = location;
+    const relative = pathname.startsWith(basename + '/') ? pathname.slice(basename.length) : pathname;
+    const canonical = basename + mergedStudioPath(relative);
+    if (canonical !== pathname && (pathname.startsWith(basename + '/') || pathname.startsWith('/studios/'))) {
+      history.replaceState(history.state, '', canonical + search + hash);
+    }
+  }
   const routes = createAppRouteObjects(shellElement);
   return options?.memory
     ? createMemoryRouter(routes, { initialEntries: options.initialEntries ?? ['/'] })
-    : createBrowserRouter(routes);
+    // Under the merged-site page prefix the router matches and links below its basename; without it the basename is unset.
+    : createBrowserRouter(routes, { basename: studioRouterBasename() });
 }
 
 function GameShellBoundary({ children }: { children: ReactNode }) {
@@ -145,8 +189,8 @@ function GameShellBoundary({ children }: { children: ReactNode }) {
     // must not reload itself. Later navigations have committed a history
     // entry, so replace that entry to preserve Back and Forward.
     if (action === 'POP' && route.key === initialKey.current &&
-        target === location.pathname + location.search + location.hash) return;
-    location.replace(target);
+        target === studioPathname() + location.search + location.hash) return;
+    location.replace(publicUrl(target));
   }, [target, action, route.key]);
   return target ? null : children;
 }
@@ -157,11 +201,11 @@ function ShellSlot() {
   const children = useContext(ShellSlotContext);
   const route = useLocation();
   const target = motionLaneEnabled()
-    ? motionLaneTarget(new URL(route.pathname + route.search + route.hash, location.origin), new URL(location.href))
+    ? motionLaneTarget(new URL(route.pathname + route.search + route.hash, location.origin), new URL(studioHref()))
     : null;
   useLayoutEffect(() => {
     // Replace direct bookmarks so Back cannot bounce between the alias and the shell.
-    if (target && target !== location.pathname + location.search + location.hash) location.replace(target);
+    if (target && target !== studioPathname() + location.search + location.hash) location.replace(publicUrl(target));
   }, [target]);
   if (target) return null;
   return (
@@ -219,7 +263,7 @@ export function StudioRouterProvider({
           return Promise.resolve(router.navigate(to)).then(() => undefined);
         }
         return Promise.resolve(
-          router.navigate(to, {
+          router.navigate(studioRouterBasename() ? mergedStudioPath(to) : to, {
             replace: options?.replace,
             state: options?.state as WorkspaceLocationState | undefined,
           }),
