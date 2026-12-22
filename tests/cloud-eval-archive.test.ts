@@ -18,10 +18,13 @@ import {
   isEvalSkillOverrideAllowed,
   isGameArchiveImportEnabled,
 } from '../gateway/cloud/pilot/sessions.ts';
-import { superAgentConversations } from '../gateway/super-agent.ts';
+import type { PilotAccess } from '../gateway/cloud/pilot/authorization.ts';
+import { pilotInputRequestId } from '../gateway/cloud/pilot/run.ts';
+import { SuperAgentConversations, superAgentConversations } from '../gateway/super-agent.ts';
+import type { AmrPilotGrant } from '../src/auth/amr-pilot-auth.ts';
 import { zip } from '../scripts/zip.mjs';
 import { readProjectZip } from '../shared/project-zip.ts';
-import { RuntimeEnv } from '../shared/runtime-env.ts';
+import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
 import type { SuperAgentChat } from '../shared/super-agent.ts';
 import { WorkspaceStore } from '../workspace.ts';
 
@@ -89,15 +92,25 @@ test('SuperAgent capabilities, pilotSkillsVersion override, and gameArchiveImpor
         'GAME_ARCHIVE_IMPORT_DISABLED',
       );
 
-      // POST /cloud-api/super-agent/chats rejects pilotSkillsVersion with 403 when override is disabled.
-      const rejectedResp = await fetch(`${base}/cloud-api/super-agent/chats`, {
-        method: 'POST',
-        headers: { origin: PUBLIC_ORIGIN, 'content-type': 'application/json' },
-        body: JSON.stringify({ title: 'Unauthorized override', pilotSkillsVersion: '2026.12.07-cand' }),
-      });
+      // POST /cloud-api/super-agent/chats rejects pilotSkillsVersion and evalMode with 403 when override is disabled.
+      const postChat = (payload: Record<string, unknown>) =>
+        fetch(`${base}/cloud-api/super-agent/chats`, {
+          method: 'POST',
+          headers: { origin: PUBLIC_ORIGIN, 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+
+      const rejectedResp = await postChat({ title: 'Unauthorized override', pilotSkillsVersion: '2026.12.07-cand' });
       assert.equal(rejectedResp.status, 403);
       const rejectedBody = (await rejectedResp.json()) as { code?: string };
       assert.equal(rejectedBody.code, 'EVAL_SKILL_OVERRIDE_DISABLED');
+
+      const rejectedEvalModeResp = await postChat({ title: 'Unauthorized evalMode', evalMode: true });
+      assert.equal(rejectedEvalModeResp.status, 403);
+      assert.equal(
+        ((await rejectedEvalModeResp.json()) as { code?: string }).code,
+        'EVAL_SKILL_OVERRIDE_DISABLED',
+      );
 
       // Enable both flags and verify capabilities + validation + creation succeed.
       process.env.APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE = 'true';
@@ -109,25 +122,30 @@ test('SuperAgent capabilities, pilotSkillsVersion override, and gameArchiveImpor
       assert.equal(capsEnabled.features.candidateSkillsOverride, true);
       assert.equal(capsEnabled.features.gameArchiveImport, true);
 
-      const badVerResp = await fetch(`${base}/cloud-api/super-agent/chats`, {
-        method: 'POST',
-        headers: { origin: PUBLIC_ORIGIN, 'content-type': 'application/json' },
-        body: JSON.stringify({ title: 'Bad override', pilotSkillsVersion: '../bad ver' }),
-      });
+      const badEvalModeResp = await postChat({ title: 'Invalid evalMode', evalMode: 'yes' });
+      assert.equal(badEvalModeResp.status, 400);
+      assert.equal(
+        ((await badEvalModeResp.json()) as { code?: string }).code,
+        'INVALID_EVAL_MODE',
+      );
+
+      const okEvalModeResp = await postChat({ title: 'Lane bundled eval', evalMode: true });
+      assert.equal(okEvalModeResp.status, 200);
+      const okEvalModeBody = (await okEvalModeResp.json()) as { conversation: SuperAgentChat };
+      assert.equal(okEvalModeBody.conversation.remote?.evalMode, true);
+      assert.equal(okEvalModeBody.conversation.remote?.evalSkillsVersion, undefined);
+
+      const badVerResp = await postChat({ title: 'Bad override', pilotSkillsVersion: '../bad ver' });
       assert.equal(badVerResp.status, 400);
       assert.equal(
         ((await badVerResp.json()) as { code?: string }).code,
         'INVALID_PILOT_SKILLS_VERSION',
       );
 
-      const okResp = await fetch(`${base}/cloud-api/super-agent/chats`, {
-        method: 'POST',
-        headers: { origin: PUBLIC_ORIGIN, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          title: 'Allowed override',
-          model: 'vela/gpt-sol-6.2',
-          pilotSkillsVersion: '2026.12.07-cand1',
-        }),
+      const okResp = await postChat({
+        title: 'Allowed override',
+        model: 'vela/gpt-sol-6.2',
+        pilotSkillsVersion: '2026.12.07-cand1',
       });
       assert.equal(okResp.status, 200);
       const okBody = (await okResp.json()) as { conversation: SuperAgentChat };
@@ -387,6 +405,174 @@ test('GameProjects.importArchive and POST /cloud-api/games/import import frozen 
     if (prevImportFlag === undefined) delete process.env.APP_GAME_ARCHIVE_IMPORT_ENABLED;
     else process.env.APP_GAME_ARCHIVE_IMPORT_ENABLED = prevImportFlag;
     forgetGameProjects(dir);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('chat-level evalMode propagates failFastOnApproval and disables approval UI without per-turn flag', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'og-eval-ff-'));
+  const prevMode = runtimeEnv.raw('deploymentMode');
+  const prevOverride = runtimeEnv.raw('pilotAllowEvalSkillOverride');
+  runtimeEnv.set('deploymentMode', 'cloud');
+  runtimeEnv.set('pilotAllowEvalSkillOverride', 'true');
+
+  const inputs = new Map<string, { state: 'processing' | 'completed'; reason: null; finalCursor: string | null }>();
+  const waiters = new Set<() => void>();
+  const wakeAll = () => { for (const w of waiters) w(); };
+  const awaitChange = (signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+    const wake = () => { waiters.delete(wake); resolve(); };
+    waiters.add(wake);
+    signal?.addEventListener('abort', () => {
+      waiters.delete(wake);
+      reject(Object.assign(new Error('aborted'), { code: 'aborted' }));
+    }, { once: true });
+  });
+
+  const sentPlain: Array<{ requestId: string; text: string }> = [];
+  const sentControlled: Array<{ requestId: string; failFast: boolean }> = [];
+  let approvalPolls = 0;
+
+  const pilotClient = {
+    listModels: async () => ({ models: [{ provider: 'vela', id: 'model-a', label: 'Model A', default: true }] }),
+    getSession: async (sessionId: string) => ({ sessionId, mounts: [] }),
+    createSession: (_config: unknown, requestId = 'session') => ({
+      requestId,
+      execute: async () => ({ sessionId: 's-eval-ff-1' }),
+    }),
+    sendInput: (_sessionId: string, text: string, requestId = 'input') => ({
+      requestId,
+      execute: async () => {
+        sentPlain.push({ requestId, text });
+        inputs.set(requestId, { state: 'processing', reason: null, finalCursor: null });
+        wakeAll();
+        return { commandId: `cmd-${requestId}` };
+      },
+    }),
+    sendControlledInput: (_sessionId: string, _text: string, requestId: string, options: { mediaPolicy?: { failFastOnApproval?: boolean } }) => ({
+      requestId,
+      execute: async () => {
+        sentControlled.push({ requestId, failFast: Boolean(options?.mediaPolicy?.failFastOnApproval) });
+        inputs.set(requestId, { state: 'processing', reason: null, finalCursor: null });
+        wakeAll();
+        return {
+          commandId: `cmd-${requestId}`,
+          requestId,
+          runId: `run-${requestId}`,
+          effectiveMediaPolicy: options.mediaPolicy,
+          scopeRevisions: { workspace: 0, actor: 0, session: 0 },
+          approvalsRevision: 0,
+          consentRevision: 0,
+        };
+      },
+    }),
+    cancel: (_sessionId: string, requestId = 'cancel') => ({
+      requestId,
+      execute: async () => ({ commandId: `cmd-${requestId}` }),
+    }),
+    getInput: async (_sessionId: string, requestId: string) => {
+      const held = inputs.get(requestId);
+      if (!held) throw Object.assign(new Error('not_found'), { code: 'not_found' });
+      return { requestId, ...held };
+    },
+    waitForInput: async (_sessionId: string, requestId: string, signal?: AbortSignal) => {
+      for (;;) {
+        const held = inputs.get(requestId);
+        if (!held) throw Object.assign(new Error('not_found'), { code: 'not_found' });
+        if (held.state !== 'processing') return { requestId, ...held };
+        await awaitChange(signal);
+      }
+    },
+    events(_sessionId: string, { signal }: { signal?: AbortSignal } = {}) {
+      return {
+        [Symbol.asyncIterator]: () => ({
+          next: async () => {
+            try {
+              await awaitChange(signal);
+            } catch {
+              // fail-open: stream closes cleanly when the turn abort signal cancels polling.
+            }
+            return { done: true as const, value: undefined };
+          },
+        }),
+      };
+    },
+    readHistory: async () => ({ items: [], next: null }),
+  };
+
+  const grant: AmrPilotGrant = {
+    id: 'grant-eval-ff-1',
+    sessionId: 'amr-session-eval-ff',
+    bearerToken: 'amr-token-eval-ff',
+    issuedAt: '2026-12-01T00:00:00.000Z',
+    expiresAt: '2099-01-01T00:00:00.000Z',
+  };
+  const lease = { client: pilotClient as any, grant, revoke: async () => {}, release: () => {} };
+  const pilotAccess: PilotAccess = {
+    sessionKey: 'session-eval-ff',
+    open: async () => lease,
+    adopt: async () => lease,
+    discard: async () => {},
+  };
+
+  const waitUntil = async (check: () => boolean) => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      if (check()) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw new Error('Timed out waiting for Pilot turn submission');
+  };
+
+  const store = new WorkspaceStore(path.join(dir, 'ws'));
+  const service = new SuperAgentConversations(store, {
+    pilotApprovalPollMs: 10,
+    pilotApprovals: () => ({
+      getTurnApprovals: async () => {
+        approvalPolls += 1;
+        return { approvalsRevision: 1, approvals: [] };
+      },
+      decideApproval: async () => ({ decided: true }),
+    }) as any,
+  });
+  const runtime = { origin: PUBLIC_ORIGIN, phase1: () => { throw new Error('unused'); }, pilotAccess };
+
+  try {
+    await service.updatePreferences({ paidGenerationPolicy: 'ask', failFastOnApproval: false });
+
+    // 1. Control chat (no evalMode) uses sendControlledInput with approvalUiEnabled=true and failFastOnApproval=false.
+    const normalChat = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+    const normalReqId = pilotInputRequestId(normalChat.id, 'req-normal-1');
+    await service.start(normalChat.id, { requestId: 'req-normal-1', text: 'Create a banner.' }, runtime);
+    await waitUntil(() => inputs.has(normalReqId));
+    assert.equal(sentControlled.length, 1);
+    assert.equal(sentControlled[0].failFast, false);
+    assert.equal((await service.get(normalChat.id)).remote?.activeInput?.approvalUiEnabled, true);
+    inputs.set(normalReqId, { state: 'completed', reason: null, finalCursor: null });
+    wakeAll();
+    await service.waitForChat(normalChat.id);
+
+    // 2. Eval chat (evalMode=true, NO per-turn failFastOnApproval) disables approval UI and passes failFastOnApproval=true.
+    approvalPolls = 0;
+    const evalChat = await service.create({ engine: 'codex', permissionMode: 'on-request', evalMode: true });
+    assert.equal(evalChat.remote?.evalMode, true);
+    const evalReqId = pilotInputRequestId(evalChat.id, 'req-eval-1');
+    await service.start(evalChat.id, { requestId: 'req-eval-1', text: 'Build a cozy puzzle game.', supportsChoiceCard: true }, runtime);
+    await waitUntil(() => inputs.has(evalReqId));
+    await new Promise(resolve => setTimeout(resolve, 40));
+    const liveEval = await service.get(evalChat.id);
+    assert.equal(liveEval.remote?.activeInput?.approvalUiEnabled, undefined);
+    assert.equal(liveEval.remote?.activeInput?.failFastOnApproval, true);
+    assert.equal(sentControlled.length, 1);
+    assert.equal(sentPlain.length, 1);
+    assert.match(sentPlain[0].text, /<clarification>forbid<\/clarification>/);
+    assert.equal(approvalPolls, 0);
+    inputs.set(evalReqId, { state: 'completed', reason: null, finalCursor: null });
+    wakeAll();
+    assert.equal((await service.waitForChat(evalChat.id)).state, 'idle');
+  } finally {
+    await service.close();
+    runtimeEnv.set('deploymentMode', prevMode);
+    runtimeEnv.set('pilotAllowEvalSkillOverride', prevOverride);
     await rm(dir, { recursive: true, force: true });
   }
 });

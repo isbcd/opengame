@@ -21,6 +21,7 @@ import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
 import { send } from './reporting';
 import { repositorySupportLinks } from './githubRepository';
+import { openDesignLocalizedUrl, siteOrigin } from './navigationUrls';
 import type { SettingsSection } from './workspacePageRouting';
 import { useEffect, useRef } from 'react';
 import { StartEntry } from './StartEntry';
@@ -194,7 +195,7 @@ function AccountMenuContent({
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
   async function signOut() {
     try {
-      await signOutHostedAccount();
+      await signOutHostedAccount({ account });
     } catch {
       openSettings('account');
     }
@@ -307,10 +308,10 @@ function AccountMenuContent({
   const menuBody = (
     <>
       <MenuItem onClick={() => {
-        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'open_account', nav_target: 'account' });
-        if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_account' });
-        openSettings('account');
-      }}><span className="om-menu-label"><RemixIcon name="user-3-line" size={16} /><span className={balanceStyles.identity}><strong>{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span></span></MenuItem>
+        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'manage_subscription', nav_target: 'account' });
+        if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });
+        openSettings('subscription');
+      }}><span className="om-menu-label"><RemixIcon name="user-3-line" size={16} /><span className={balanceStyles.identity}><strong>{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span><RemixIcon className="om-menu-external" name="arrow-right-s-line" size={14} /></span></MenuItem>
       {canUpgrade && <MenuItem className="om-account-upgrade" onClick={() => {
         trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'upgrade', hook_id: 'plan_tier_gate', nav_target: 'account' });
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_upgrade' });
@@ -318,12 +319,19 @@ function AccountMenuContent({
       }}><span className="om-menu-label"><RemixIcon name="sparkling-line" size={16} />{t('Upgrade')}</span></MenuItem>}
       {(balance !== null || share !== null) && <BalanceMenuItem balance={balance} quota={quota} trackingPage={trackingPage} openUsage={() => openSettings('subscription')} />}
       {showYearEndMenuItem && <YearEndAccountMenuItem plan={account.plan} billingInterval={account.billingInterval} share={share} trackingPage={trackingPage} onCheckout={markYearEndCheckoutReturn} />}
-      {!showYearEndMenuItem && <MenuSeparator />}
-      <MenuItem onClick={() => {
-        trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'manage_subscription', hook_id: 'workspace_upgrade', nav_target: 'account' });
-        if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });
-        openSettings('subscription');
-      }}><span className="om-menu-label"><RemixIcon name="bank-card-line" size={16} />{t('Subscription & usage')}</span></MenuItem>
+      <MenuSeparator />
+      <MenuItem
+        render={<a href={`${siteOrigin()}/cloud/api-keys`} target="_blank" rel="noopener noreferrer" />}
+        onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'api_keys' })}
+      ><span className="om-menu-label"><RemixIcon name="code-s-slash-line" size={16} />{t('Get API')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
+      <MenuItem
+        render={<a href={`${siteOrigin()}/cloud/dashboard`} target="_blank" rel="noopener noreferrer" />}
+        onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'console' })}
+      ><span className="om-menu-label"><RemixIcon name="computer-line" size={16} />{t('Console')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
+      <MenuItem
+        render={<a href={openDesignLocalizedUrl(locale, '/affiliates/')} target="_blank" rel="noopener noreferrer" />}
+        onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'affiliates' })}
+      ><span className="om-menu-label"><RemixIcon name="group-line" size={16} />{t('Affiliate Program')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
       {brandKitEnabled && <MenuItem onClick={() => openSettings('brand-kit')}><span className="om-menu-label"><RemixIcon name="palette-line" size={16} />{t('Brand Kit')}</span></MenuItem>}
       {signedIn && (workspaces.length > 0 || canInviteMembers) && (
         <>
@@ -403,7 +411,14 @@ function AccountMenuContent({
         <MenuRadioGroup value={locale} onValueChange={value => setLocale(value as Locale)}>{languages.map(language => <MenuRadioItem key={language.locale} value={language.locale} closeOnClick>{language.label}</MenuRadioItem>)}</MenuRadioGroup>
       </MenuSubmenu>
       <MenuSeparator />
+      <MenuItem
+        render={<a href={openDesignLocalizedUrl(locale, '/updates/')} target="_blank" rel="noopener noreferrer" />}
+      ><span className="om-menu-label"><RemixIcon name="history-line" size={16} />{t("What's new")}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
       {repositorySupportLinks.map(link => <MenuItem key={link.href} render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>)}
+      <MenuItem
+        render={<a href={openDesignLocalizedUrl(locale, '/help/')} target="_blank" rel="noopener noreferrer" />}
+        onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'help' })}
+      ><span className="om-menu-label"><RemixIcon name="question-line" size={16} />{t('Help')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
       {desktopApp && (
         <>
           <MenuItem onClick={() => { void getDesktopBridge()?.checkForUpdates(); openSettings('about'); }}>
@@ -414,8 +429,12 @@ function AccountMenuContent({
           </MenuItem>
         </>
       )}
-      {account?.authMode === 'oidc' && signedIn && <MenuItem onClick={() => void signOut()}><span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{t('Sign out')}</span></MenuItem>}
-      <MenuItem onClick={() => openSettings('help')}><span className="om-menu-label"><RemixIcon name="question-line" size={16} />{t('Help')}</span></MenuItem>
+      {account?.authMode === 'oidc' && signedIn && (
+        <>
+          <MenuSeparator />
+          <MenuItem onClick={() => void signOut()}><span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{t('Sign out')}</span></MenuItem>
+        </>
+      )}
     </>
   );
 

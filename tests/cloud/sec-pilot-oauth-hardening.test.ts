@@ -495,7 +495,7 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
     assert.equal(getRes.status, 200);
     assert.equal(getRes.headers.get('x-frame-options'), 'DENY');
     assert.match(getRes.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
-    assert.equal(getRes.headers.get('cache-control'), 'no-store');
+    assert.equal(getRes.headers.get('cache-control'), 'no-store, no-transform');
     assert.equal(getRes.headers.get('referrer-policy'), 'same-origin');
 
     const html = await getRes.text();
@@ -580,7 +580,7 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
       }).toString(),
     });
     assert.equal(okRes.status, 302);
-    assert.equal(okRes.headers.get('cache-control'), 'no-store');
+    assert.equal(okRes.headers.get('cache-control'), 'no-store, no-transform');
     assert.equal(okRes.headers.get('referrer-policy'), 'no-referrer');
     assert.match(okRes.headers.get('location') ?? '', /^http:\/\/127\.0\.0\.1:51234\/cb1\?code=/);
   });

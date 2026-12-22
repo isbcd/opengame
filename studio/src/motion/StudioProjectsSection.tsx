@@ -11,6 +11,7 @@ import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { workspacePageHref } from './workspacePageRouting';
 import { projectHref } from './workspaceRouting';
+import { getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from './swrCache';
 import { motionApi, type ProjectCatalog, type SavedProject } from './useWorkspace';
 import './assets.css';
 import './studioProjects.css';
@@ -105,44 +106,95 @@ function navigateToMotionStudioHome() {
   writeWorkspaceHistory(target, false, { page: index === null ? null : { href: location.href, index }, settings: null });
 }
 
-function useCloudProjectList<T>(active: boolean, load: () => Promise<T[]>): { projects: T[] | null; error: boolean; retry: () => void } {
-  const [projects, setProjects] = useState<T[] | null>(null);
-  const [error, setError] = useState(false);
+function useWorkspaceScopeVersion(workspaceKey: string): number {
+  const [scope, setScope] = useState(() => ({
+    key: workspaceKey,
+    hydrated: workspaceKey !== '',
+    version: 0,
+  }));
+  let activeVersion = scope.version;
+  if (scope.key !== workspaceKey) {
+    const isInitialHydration = !scope.hydrated && scope.key === '' && workspaceKey !== '';
+    const nextVersion = isInitialHydration ? scope.version : scope.version + 1;
+    activeVersion = nextVersion;
+    setScope({
+      key: workspaceKey,
+      hydrated: scope.hydrated || workspaceKey !== '',
+      version: nextVersion,
+    });
+  }
+  return activeVersion;
+}
+
+function useCloudProjectList<T>(
+  active: boolean,
+  load: () => Promise<T[]>,
+  workspaceKey = '',
+): { projects: T[] | null; error: boolean; retry: () => void } {
+  const scopeVersion = useWorkspaceScopeVersion(workspaceKey);
+  const [state, setState] = useState<{ scopeVersion: number; projects: T[] | null; error: boolean }>({
+    scopeVersion,
+    projects: null,
+    error: false,
+  });
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => subscribePrivateCacheInvalidation(() => {
+    setState(current => ({ scopeVersion: current.scopeVersion, projects: null, error: false }));
+    // Mirror useWorkspace.ts: a scope clear can be triggered by a 401 on this very read.
+    // Only re-arm the fetch when an authenticated private scope still exists; otherwise a
+    // denied non-diskless read would loop forever on 401.
+    if (getPrivateSwrIdentity()) setAttempt(v => v + 1);
+  }), []);
+  useEffect(() => {
+    setState(current => (
+      current.scopeVersion === scopeVersion
+        ? current
+        : { scopeVersion, projects: null, error: false }
+    ));
+  }, [scopeVersion]);
   useEffect(() => {
     if (!active) return;
     if (isKnownCloudGuest()) {
-      setProjects([]);
-      setError(false);
+      setState({ scopeVersion, projects: [], error: false });
       return;
     }
     let cancelled = false;
     void load()
       .then(list => {
         if (cancelled) return;
-        setProjects(list);
-        setError(false);
+        setState({ scopeVersion, projects: list, error: false });
       })
       .catch(err => {
         if (cancelled) return;
         const status = err && typeof err === 'object' && 'status' in err ? (err as { status?: number }).status : undefined;
         if (status === 401) {
-          setProjects([]);
-          setError(false);
+          setState({ scopeVersion, projects: [], error: false });
           return;
         }
-        setError(true);
+        setState(current => ({
+          scopeVersion,
+          projects: current.scopeVersion === scopeVersion ? current.projects : null,
+          error: true,
+        }));
       });
     return () => { cancelled = true; };
-  }, [active, attempt, load]);
-  return { projects, error, retry: useCallback(() => { setError(false); setAttempt(v => v + 1); }, []) };
+  }, [active, attempt, load, scopeVersion]);
+  const currentScopeMatch = state.scopeVersion === scopeVersion;
+  return {
+    projects: currentScopeMatch ? state.projects : null,
+    error: currentScopeMatch ? state.error : false,
+    retry: useCallback(() => {
+      setState(current => ({ ...current, error: false }));
+      setAttempt(v => v + 1);
+    }, []),
+  };
 }
 
 const loadMyDesignProjects = () =>
   designClient.listProjects().then(res => (Array.isArray(res.projects) ? res.projects : []));
 
-export function useMyDesignProjects(active: boolean): MyDesignProjects {
-  return useCloudProjectList(active, loadMyDesignProjects);
+export function useMyDesignProjects(active: boolean, workspaceKey = ''): MyDesignProjects {
+  return useCloudProjectList(active, loadMyDesignProjects, workspaceKey);
 }
 
 export type MyMotionProjects = { projects: SavedProject[] | null; error: boolean; retry: () => void };
@@ -151,8 +203,8 @@ const loadMyMotionProjects = () =>
   motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true })
     .then(data => (Array.isArray(data?.projects) ? data.projects : []).filter(item => !item.trashedAt));
 
-export function useMyMotionProjects(active: boolean): MyMotionProjects {
-  return useCloudProjectList(active, loadMyMotionProjects);
+export function useMyMotionProjects(active: boolean, workspaceKey = ''): MyMotionProjects {
+  return useCloudProjectList(active, loadMyMotionProjects, workspaceKey);
 }
 
 function ProjectSkeletonGrid() {
@@ -202,9 +254,8 @@ export function DesignProjectsGrid({
         || (scenarioFilter === 'design-system' && Boolean(project.designSystemId));
       if (!scenarioOk) return false;
       if (visibilityFilter === 'all') return true;
-      const vis = (project as DesignProject & { visibility?: string }).visibility;
-      if (visibilityFilter === 'team') return vis === 'team';
-      return vis !== 'team';
+      if (visibilityFilter === 'team') return project.visibility === 'team';
+      return project.visibility !== 'team';
     });
     const filtered: DesignProject[] = query.trim()
       ? rankSearchResults(base, query, project => ({
@@ -250,7 +301,7 @@ export function DesignProjectsGrid({
         {shown.map(project => {
           const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
           const typeLabel = designScenarioLabel(project.scenario, t);
-          const isTeamItem = (project as DesignProject & { visibility?: string }).visibility === 'team';
+          const isTeamItem = project.visibility === 'team';
           return (
             <div key={project.id} className="om-asset-list-row om-card" role="listitem">
               <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => openDesignProject(project.id)}>
@@ -433,7 +484,7 @@ function DesignProjectTile({
 }) {
   const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
   const typeLabel = designScenarioLabel(project.scenario, t);
-  const isTeamItem = (project as DesignProject & { visibility?: string }).visibility === 'team';
+  const isTeamItem = project.visibility === 'team';
   const previewSrc = designPreviewHref(project, project.entry);
   return (
     <div className="om-asset-tile om-card">
@@ -497,26 +548,39 @@ function MotionProjectTile({
   );
 }
 
-export function useTrashedDesignProjects(active: boolean) {
-  const [projects, setProjects] = useState<DesignProject[]>([]);
+export function useTrashedDesignProjects(active: boolean, workspaceKey = '') {
+  const scopeVersion = useWorkspaceScopeVersion(workspaceKey);
+  const [state, setState] = useState<{ scopeVersion: number; projects: DesignProject[] }>({
+    scopeVersion,
+    projects: [],
+  });
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => subscribePrivateCacheInvalidation(() => {
+    setState(current => ({ scopeVersion: current.scopeVersion, projects: [] }));
+    if (getPrivateSwrIdentity()) setAttempt(v => v + 1);
+  }), []);
+  useEffect(() => {
+    setState(current => (
+      current.scopeVersion === scopeVersion ? current : { scopeVersion, projects: [] }
+    ));
+  }, [scopeVersion]);
   useEffect(() => {
     if (!active || isKnownCloudGuest()) {
-      setProjects([]);
+      setState({ scopeVersion, projects: [] });
       return;
     }
     let cancelled = false;
     void designClient.listProjects({ trashed: true })
       .then(res => {
-        if (!cancelled) setProjects(Array.isArray(res.projects) ? res.projects : []);
+        if (!cancelled) setState({ scopeVersion, projects: Array.isArray(res.projects) ? res.projects : [] });
       })
       .catch(() => {
-        if (!cancelled) setProjects([]);
+        if (!cancelled) setState({ scopeVersion, projects: [] });
       });
     return () => { cancelled = true; };
-  }, [active, attempt]);
+  }, [active, attempt, scopeVersion]);
   return {
-    projects,
+    projects: state.scopeVersion === scopeVersion ? state.projects : [],
     refresh: useCallback(() => setAttempt(v => v + 1), []),
   };
 }

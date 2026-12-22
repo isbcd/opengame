@@ -4,8 +4,6 @@ import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { currentProductId } from '../../../shared/product-identity';
-import { safeLocalStorage } from '../utils/safeStorage';
 import { I18nProvider } from '../i18n/I18n';
 import { ImageMegaMenu } from './ImageMegaMenu';
 import { startSignupGrantLogin } from './accountLogin';
@@ -62,7 +60,7 @@ it('waits for higher-priority prompts and only names configured image families',
   }
 });
 
-it('keeps the dismiss button out of the card layout and hides the offer on click', () => {
+it('renders the floating login bonus card without a close icon', () => {
   vi.useFakeTimers();
   const host = document.createElement('div');
   const root = createRoot(host);
@@ -75,17 +73,10 @@ it('keeps the dismiss button out of the card layout and hides the offer on click
       <SidebarLoginBonusCard guest oneTapSettled page="explore" />
     </I18nProvider>));
     act(() => { vi.advanceTimersByTime(3000); });
-    const dismiss = host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!;
-    const css = readFileSync(resolve(import.meta.dirname, './SidebarLoginBonusCard.module.css'), 'utf8');
-    const rule = css.match(/\.dismiss\s*\{([^}]+)\}/)?.[1] ?? '';
-    expect(rule).toContain('position: absolute');
-    expect(rule).toContain('inset-block-start:');
-    expect(rule).toContain('inset-inline-end:');
-    act(() => dismiss.click());
-    expect(host.querySelector('[data-testid="sidebar-login-bonus-card"]')).toBeNull();
+    expect(host.querySelector('[data-testid="sidebar-login-bonus-card"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Dismiss"]')).toBeNull();
   } finally {
     act(() => root.unmount());
-    safeLocalStorage()?.removeItem(`${currentProductId()}:signup-grant-card-dismissed-until`);
   }
 });
 

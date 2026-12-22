@@ -527,22 +527,19 @@
   background: var(--design-shell);
 }
 
+/* Sidebar account and utility rows */
 .om-app-sidebar-foot {
   flex-shrink: 0;
-  height: 44px;
-  min-height: 44px;
-  box-sizing: border-box;
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--motion-space-4);
-  padding: 0 var(--motion-space-8);
+  padding: var(--motion-space-8);
   background: var(--design-shell);
 }
 
 .om-app-sidebar-foot-account {
-  flex: 1 1 auto;
+  align-self: stretch;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -558,6 +555,10 @@
   height: 24px;
 }
 
+.om-app-sidebar-links {
+  padding-inline-start: var(--motion-space-2);
+}
+
 .om-app-sidebar-links,
 .om-app-header-links {
   display: inline-flex;
@@ -568,11 +569,10 @@
 }
 
 :is(.om-app-sidebar-links, .om-app-header-links) .motion-github-link {
-  width: var(--motion-control-sm);
   height: var(--motion-control-sm);
-  min-width: var(--motion-control-sm);
   min-height: var(--motion-control-sm);
-  padding: 0;
+  padding: 0 6px;
+  gap: 4px;
   border: 0;
   border-radius: var(--motion-radius-md);
   background: transparent;
@@ -600,7 +600,6 @@
 :is(.om-app-sidebar-links, .om-app-header-links) .motion-github-link span {
   display: none;
 }
-
 .om-app-sidebar-auth-row {
   display: flex;
   align-items: center;

@@ -691,10 +691,10 @@
 .om-placeholder-progress-bar[data-active] { animation: om-segment-pulse 1.8s ease-in-out infinite; }
 @keyframes om-segment-pulse { 0%, 100% { opacity: .65; } 50% { opacity: 1; } }
 .om-placeholder-tile[data-aspect="wide"] .om-asset-preview { aspect-ratio: 16 / 9; }
+/* A short video tile must still fit the balance message and its action. */
+.om-placeholder-tile .om-asset-preview:has([data-monetization-gate="balance"]) { aspect-ratio: auto; }
 @container (max-width: 150px) {
-  .om-placeholder-download,
-  .om-placeholder-error,
-  .om-placeholder-meta-sub { display: none; }
+  .om-placeholder-download, .om-placeholder-error, .om-placeholder-meta-sub { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .om-placeholder-aura,
@@ -3610,14 +3610,14 @@ video.om-step-output-art {
   font-size: var(--motion-text-xs);
   color: var(--motion-muted);
 }
-[data-motion-studio] .om-image-setting button[aria-pressed]:hover:enabled {
-  background: var(--motion-hover);
+[data-motion-studio] .om-image-setting button[aria-pressed]:not([aria-pressed="true"]):is(:hover:enabled, :focus-visible:enabled) {
+  background: light-dark(var(--motion-chrome-active), var(--motion-raised));
   color: var(--motion-strong);
 }
 [data-motion-studio] .om-image-setting button[aria-pressed="true"] {
-  background: light-dark(var(--motion-raised), var(--motion-chrome-active));
-  border-color: var(--motion-border);
-  color: var(--motion-strong);
+  background: var(--motion-accent-soft);
+  border-color: color-mix(in srgb, var(--motion-accent) 42%, transparent);
+  color: var(--motion-accent);
   font-weight: var(--motion-weight-semibold);
 }
 .om-image-settings-more {

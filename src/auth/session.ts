@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import type { AuthContext, AuthMode } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { isUuid } from '../../shared/project-validation.ts';
+import { sessionLineageRoot } from './session-lineage-store.ts';
 import {
   randomBase64Url,
   roleAllowedScopes,
@@ -92,7 +93,12 @@ export function oneTapSessionProofCacheKey(tokenHash: string): string {
 }
 
 export function oidcIdTokenCacheKey(rawSessionToken: string): string {
-  return `oidc:id_token:${sha256Hex(rawSessionToken)}`;
+  return oidcIdTokenCacheKeyForHash(sha256Hex(rawSessionToken));
+}
+
+/** {@link oidcIdTokenCacheKey} by the session's token hash, for server-side copies that never hold the raw token. */
+export function oidcIdTokenCacheKeyForHash(tokenHash: string): string {
+  return `oidc:id_token:${tokenHash}`;
 }
 
 /**
@@ -101,7 +107,11 @@ export function oidcIdTokenCacheKey(rawSessionToken: string): string {
  * signed in (OPEND-6189 REQ-03).
  */
 export function oidcEndSessionOnLogoutCacheKey(rawSessionToken: string): string {
-  return `oidc:end_session_on_logout:${sha256Hex(rawSessionToken)}`;
+  return oidcEndSessionOnLogoutCacheKeyForHash(sha256Hex(rawSessionToken));
+}
+
+export function oidcEndSessionOnLogoutCacheKeyForHash(tokenHash: string): string {
+  return `oidc:end_session_on_logout:${tokenHash}`;
 }
 
 export function isHttpsOrigin(origin: string): boolean {
@@ -246,7 +256,20 @@ export async function resolveBrowserSession(
   },
 ): Promise<ResolvedBrowserSession | null> {
   if (!rawToken || rawToken.length < 24 || rawToken.length > 256) return null;
-  const tokenHash = sha256Hex(rawToken);
+  return await resolveBrowserSessionByTokenHash(store, sha256Hex(rawToken), options);
+}
+
+/** {@link resolveBrowserSession} by the token hash, for server-side checks of a session whose token they never hold. */
+export async function resolveBrowserSessionByTokenHash(
+  store: AuthStore,
+  tokenHash: string,
+  options: {
+    authMode: AuthMode;
+    requestedWorkspaceId?: string | null;
+    cache?: AuthKeyValueCache;
+    onMissingSelection?: (userId: string, workspaceId: string) => Promise<string | undefined>;
+  },
+): Promise<ResolvedBrowserSession | null> {
   const cacheKey = sessionCacheKey(tokenHash);
 
   // Enforce One Tap logout revocation even if /auth/logout completed after
@@ -270,7 +293,7 @@ export async function resolveBrowserSession(
           // Revoke DB session and evict session cache without swallowing errors.
           // Retain oneTapSessionBindingCacheKey until its full 7-day session TTL
           // expires so a cached or retried session can NEVER resurrect after logout.
-          await store.revokeSessionByTokenHash(tokenHash);
+          await revokeSessionLineage(store, options.cache, { tokenHash });
           await options.cache.del(cacheKey);
           await options.cache.del(oneTapSessionProofCacheKey(tokenHash)).catch(() => {});
           return null;
@@ -299,6 +322,13 @@ export async function resolveBrowserSession(
   if (!sessionMeta) {
     const row = await store.findActiveSessionByTokenHash(tokenHash);
     if (!row) return null;
+    // A hand-off lineage is one sign-in: a member revoked outside the sign-out paths (for example directly in the
+    // database) ends the others at their next authoritative lookup, within the session cache lifetime.
+    const lineageRoot = sessionLineageRoot(row);
+    if (lineageRoot && await store.sessionLineage?.isRevoked(lineageRoot)) {
+      await revokeSessionLineage(store, options.cache, { tokenHash });
+      return null;
+    }
     sessionMeta = {
       id: row.id,
       userId: row.userId,
@@ -381,28 +411,27 @@ export async function personalSelectionForMissingTeam(
   )?.id;
 }
 
-/** Document hints never authorize project access or persist a workspace choice. */
-export async function browserDocumentAuth(
-  request: Request,
-  authStore: AuthStore,
-  authMode: AuthMode,
-  authCache?: AuthKeyValueCache,
+/** A document hint may use a temporary personal selection, but must never persist it. */
+export function resolveDocumentSession(
+  store: AuthStore,
+  rawToken: string,
+  options: { authMode: AuthMode; cache?: AuthKeyValueCache; onMissingSelection?: () => void },
 ) {
-  const hasAuthHeader = request.headers.get('authorization') !== null;
-  const browserCookies = parseCookies(request.headers.get('cookie') ?? undefined);
-  const rawSessionCookie = readBrowserSessionToken(browserCookies);
-  let missingSelection = false;
-  const hasValidBrowserSession = rawSessionCookie
-    ? await hasActiveBrowserSessionToken(authStore, rawSessionCookie, {
-        authMode,
-        cache: authCache,
-        onMissingSelection: () => { missingSelection = true; },
-      })
-    : false;
-  const cloudAuthState = authMode === 'dev'
-    ? 'dev'
-    : (hasAuthHeader || hasValidBrowserSession ? 'session' : 'guest');
-  return { browserCookies, hasValidBrowserSession, cloudAuthState, missingSelection };
+  return resolveBrowserSession(store, rawToken, {
+    ...options,
+    // A pruned team can still bootstrap via a verified personal membership.
+    onMissingSelection: options.authMode === 'oidc'
+      ? async (userId, workspaceId) => {
+          options.onMissingSelection?.();
+          if (options.cache) {
+            const current = await store.findActiveSessionByTokenHash(sha256Hex(rawToken));
+            if (!current || current.userId !== userId) return;
+            if (current.workspaceId !== workspaceId) return current.workspaceId;
+          }
+          return personalSelectionForMissingTeam(store, userId, workspaceId);
+        }
+      : undefined,
+  });
 }
 
 /**
@@ -423,21 +452,7 @@ export async function hasActiveBrowserSessionToken(
   },
 ): Promise<boolean> {
   try {
-    return Boolean(await resolveBrowserSession(store, rawToken, {
-      ...options,
-      // A pruned team can still bootstrap via a verified personal membership.
-      onMissingSelection: options.authMode === 'oidc'
-        ? async (userId, workspaceId) => {
-            options.onMissingSelection?.();
-            if (options.cache) {
-              const current = await store.findActiveSessionByTokenHash(sha256Hex(rawToken));
-              if (!current || current.userId !== userId) return;
-              if (current.workspaceId !== workspaceId) return current.workspaceId;
-            }
-            return personalSelectionForMissingTeam(store, userId, workspaceId);
-          }
-        : undefined,
-    }));
+    return Boolean(await resolveDocumentSession(store, rawToken, options));
   } catch {
     return false;
   }
@@ -451,7 +466,7 @@ export async function revokeBrowserSession(
   const tokenHash = input.tokenHash ?? (input.rawToken ? sha256Hex(input.rawToken) : undefined);
   let revoked = false;
   if (tokenHash) {
-    revoked = await store.revokeSessionByTokenHash(tokenHash);
+    revoked = (await revokeSessionAndLineage(store, cache, tokenHash)).revoked;
     if (cache) {
       await cache.del(sessionCacheKey(tokenHash));
       await cache.del(amrPilotSessionCacheKey(tokenHash));
@@ -461,6 +476,51 @@ export async function revokeBrowserSession(
     revoked = await store.revokeSessionById(input.sessionId);
   }
   return revoked;
+}
+
+async function revokeSessionAndLineage(
+  store: AuthStore,
+  cache: AuthKeyValueCache | undefined,
+  tokenHash: string,
+): Promise<{ revoked: boolean; partners: string[] }> {
+  const lineage = store.sessionLineage;
+  if (!lineage) return { revoked: await store.revokeSessionByTokenHash(tokenHash), partners: [] };
+  const own = await lineage.revokeByTokenHash(tokenHash);
+  if (!own.lineageRoot) return { revoked: own.revoked, partners: [] };
+  const partners = (await lineage.revoke(own.lineageRoot)).filter(hash => hash !== tokenHash);
+  if (cache) {
+    for (const hash of partners) await discardSessionState(cache, hash);
+  }
+  return { revoked: own.revoked, partners };
+}
+
+/** Server-side state kept per browser session; cleared for every member a lineage revocation ends. */
+async function discardSessionState(cache: AuthKeyValueCache, tokenHash: string): Promise<void> {
+  for (const key of [
+    sessionCacheKey(tokenHash),
+    amrPilotSessionCacheKey(tokenHash),
+    oneTapSessionBindingCacheKey(tokenHash),
+    oneTapSessionProofCacheKey(tokenHash),
+    oidcIdTokenCacheKeyForHash(tokenHash),
+    oidcEndSessionOnLogoutCacheKeyForHash(tokenHash),
+  ]) {
+    // fail-open: best-effort cleanup; the PG revocation above already ended the session.
+    await cache.del(key).catch(() => {});
+  }
+}
+
+/**
+ * Revokes the session and every other session of its sign-in lineage (a merged-site hand-off links the
+ * application-host session and the merged-host sessions handed off from it), with their cached state. Returns the
+ * other sessions' token hashes it revoked; outside a lineage it revokes only this session and returns none.
+ * {@link revokeBrowserSession} calls it, so sign-out and account switches end the whole lineage. PG is authoritative.
+ */
+export async function revokeSessionLineage(
+  store: AuthStore,
+  cache: AuthKeyValueCache | undefined,
+  input: { tokenHash: string },
+): Promise<string[]> {
+  return (await revokeSessionAndLineage(store, cache, input.tokenHash)).partners;
 }
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);

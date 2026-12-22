@@ -540,6 +540,45 @@ export interface WorkflowTemplate {
   updatedAt?: string;
 }
 
+export interface TemplatePreviewCanvas {
+  id: string;
+  name: string;
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+  viewport?: CanvasViewport;
+  consistencyLock?: ConsistencyLock;
+}
+
+export interface TemplatePreviewMetadata {
+  id: string;
+  name: string;
+  description: string;
+  category: WorkflowTemplateCategory;
+  kind?: ProjectMetadata['kind'];
+  aspectRatio: AspectRatio;
+  workflowMode?: 'canvas' | 'agent-remix';
+  source?: WorkflowTemplate['source'];
+  author?: string;
+  badge?: string;
+  estCost?: string;
+  durationLabel?: string;
+  episodesLabel?: string;
+  coverImageUrl?: string;
+  previewVideoUrl?: string;
+  sourceUrl?: string;
+  creationPrompt?: string;
+  models?: string[];
+  tags: string[];
+  nodeCount: number;
+  canvasCount: number;
+}
+
+export interface TemplatePreviewResponse {
+  template: TemplatePreviewMetadata;
+  canvases: TemplatePreviewCanvas[];
+  readOnly: true;
+}
+
 export interface UsageCostSources {
   /** Portion of the local total backed by receipts. Absent when none are available. */
   settledCostUsd?: number;
@@ -572,6 +611,20 @@ export interface UsageAnalyticsSummary extends UsageCostSources {
 export type AssetRecoveryStatus =
   | 'missing' | 'unverified-missing' | 'ready' | 'unverified' | 'mismatch' | 'changed' | 'manual-restore';
 
+export type CrossStudioSource = 'all' | 'design' | 'game' | 'motion' | 'upload';
+
+export interface CrossStudioAssetOrigin {
+  studio: Exclude<CrossStudioSource, 'all'>;
+  workspaceAssetId: string;
+  versionId: string;
+  /** Authenticated same-origin file stream path (`/motion-api/assets/.../file`). */
+  fileUrl: string;
+  /** Authenticated same-origin thumbnail preview path. */
+  thumbnailUrl?: string;
+  /** Origin game/project title when available. */
+  originTitle?: string;
+}
+
 export interface AssetItem extends AssetRef {
   /** Recorded at ingestion. Older project files may not have a digest. */
   sha256?: string;
@@ -582,6 +635,8 @@ export interface AssetItem extends AssetRef {
   model?: string;
   prompt?: string;
   source: 'generated' | 'uploaded' | 'local';
+  /** Present on read-only items browsed from the cross-studio workspace library before import into a TV project. */
+  crossStudio?: CrossStudioAssetOrigin;
 }
 
 export type ProviderKind =

@@ -15,7 +15,7 @@ import {
   seedExternalPlayableCatalogForTest,
 } from './externalPlayableGames';
 import { bundledGames, communityGames, isMarketGame } from './gameCatalog';
-import { GameLeaderboards, type OpportunitySelection } from './GameLeaderboards';
+import { formatMetric, GameLeaderboards, type OpportunitySelection } from './GameLeaderboards';
 import { bundledMarketTrendsSnapshot } from './gameMarketTrends';
 import {
   seedLiveMarketTrendsSnapshotForTest,
@@ -163,6 +163,15 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('omits the date label for undated games and never echoes a malformed metric', () => {
+  const t = (key: string, values?: Record<string, string | number>) => key.replace('{date}', String(values?.date));
+  const label = (value: string) => formatMetric({ unit: 'date', value }, 'en', t);
+  expect(label('')).toBe('');
+  expect(label('not-a-date')).toBe('');
+  expect(label('2026-02-30')).toBe('');
+  expect(label('1970-01-01T00:00:00Z')).toBe('Added Jan 1');
 });
 
 it('lays every board out on one level, blue-ocean second and the market pulse last, without view tabs', async () => {
@@ -433,7 +442,7 @@ it('preloads the viewer chunk and debounces studio template prewarm on leaderboa
   await act(async () => {
     templateRow.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
   });
-  expect(onPreloadGameFeed).toHaveBeenCalledTimes(1);
+  expect(onPreloadGameFeed).not.toHaveBeenCalled();
   await act(async () => {
     templateRow.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
     vi.advanceTimersByTime(150);
@@ -441,12 +450,17 @@ it('preloads the viewer chunk and debounces studio template prewarm on leaderboa
   });
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes(`/games/${encodeURIComponent(gameId)}/preview-url?warm=1`))).toBe(false);
 
-  // Sustained hover (>100ms) dispatches a warm preview-url prefetch for that template.
+  // Sustained hover (120ms) dispatches a warm preview-url prefetch for that template.
   await act(async () => {
     templateRow.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
     vi.advanceTimersByTime(120);
     await Promise.resolve();
   });
+  expect(onPreloadGameFeed).toHaveBeenCalledTimes(1);
+  const hint = document.head.querySelector<HTMLLinkElement>('link[rel="prefetch"]')!;
+  expect(hint.href).toContain(`/games/${encodeURIComponent(gameId)}/play/index.html`);
+  hint.dispatchEvent(new Event('load'));
+  expect(openedGames).toHaveLength(0);
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes(`/games/${encodeURIComponent(gameId)}/preview-url?warm=1`))).toBe(true);
 });
 
