@@ -5,7 +5,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { gameFetch } from '../gameHostBoundary/api';
 import { modelCatalogAvailable } from '../gameHostBoundary/availability';
 import { downloadGameFile } from './gameDownload';
-import { currentGameUrl, gameArtifactPath, replaceGameUrl } from '../gameHostBoundary/chrome';
+import { gameArtifactPath } from '../gameHostBoundary/chrome';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { flushSync } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -22,7 +22,6 @@ import { motionApi } from '../motion/useWorkspace';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { selectedGameRevision } from '../../../shared/taptap-publish';
 import { assetKindForModality, isMediaArtifact, mediaArtifactAttachment, presentChatArtifacts, presentedAssetIds } from './assetPresentation';
-import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { designRoutes } from '../../../shared/design-project';
 import type { GameCard } from '../../../shared/game-contract';
 import type { ProviderSetupEntry } from '../../../shared/workspace-url';
@@ -66,7 +65,8 @@ import {
   type QueuedAutoSendHandoff,
   type SuperAgentDraftSeed,
 } from './optimisticHandoff';
-import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
+import { resolvePromptModel } from './promptDraft';
+import { usePromptClaim } from './usePromptClaim';
 import { communityGames, gameApi, gameRemixIntent, gameTrialPath, loadBundledGames, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalogRuntime';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
 import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
@@ -851,11 +851,31 @@ export function SuperAgentWorkspace({
     });
   }, [composerScopeKey]);
 
-  const [selection, setSelection] = useState<AgentSelection>(() =>
+  const [baseSelection, setSelection] = useState<AgentSelection>(() =>
     isCloudOnly
       ? { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'default', reasoning: 'default' }
       : { engine: 'antigravity', model: 'default', reasoning: 'default' },
   );
+  const { claimed, cancel: cancelPrompt, restore: restorePrompt, edit: editPrompt, pick: pickPromptModel } =
+    usePromptClaim(active, homeVisit, chatId, requestedMode);
+  const [appliedLink, setAppliedLink] = useState<{ visit: number; scope: number; studio: DraftStudio | null } | null>(null);
+  const promptDraft = claimed && active && !chatId && !reset && appliedLink?.visit === claimed.number
+    && (appliedLink.scope === composerScopeKey || (studio && appliedLink.studio === studio)) ? claimed.draft : null;
+  const pilotDirectory = availableRuntimes.find(runtime => runtime.id === PILOT_RUNTIME_ID && runtime.status === 'online');
+  const linkedModel = useMemo(() => resolvePromptModel(promptDraft?.model, pilotDirectory, cloudGuest),
+    [promptDraft?.model, pilotDirectory, cloudGuest]);
+  // Overlay the selection only for this draft. The ordinary default and last pick
+  // can finish loading underneath it without affecting the picker or the turn.
+  const selection = useMemo(() => linkedModel
+    ? { ...baseSelection, runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: linkedModel.id }
+    : baseSelection, [baseSelection, linkedModel]);
+  const warnedDraft = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!promptDraft || !linkedModel?.fallback || warnedDraft.current === claimed?.number) return;
+    warnedDraft.current = claimed?.number;
+    showToast(t('The selected model isn’t available. Using the default model instead.'), 'info', 'feedback');
+    pickPromptModel(linkedModel.id);
+  }, [promptDraft, linkedModel, showToast, t, pickPromptModel, claimed]);
   const userPickedEngineRef = useRef(false);
   const [switchingModelChatId, setSwitchingModelChatId] = useState<string | null>(null);
   const switchingModelRef = useRef(false);
@@ -1304,7 +1324,7 @@ export function SuperAgentWorkspace({
   }, [pilotOnline, cloudGuest, cloudAccountEpoch]);
 
   useEffect(() => {
-    if (!runtimesDir) return;
+    if (!runtimesDir || linkedModel) return;
     // Use the merged view so the local machine's runnable Agents match the Agent directory.
     const online = availableRuntimes.filter(item => item.status === 'online');
     if (!online.length) return;
@@ -1353,7 +1373,7 @@ export function SuperAgentWorkspace({
       model: cloudDefault ?? 'default',
       reasoning: 'default',
     });
-  }, [runtimesDir, availableRuntimes, activeChat, selection.runtimeId, selection.engine, selection.model, launchHostAgent, agentDir, agents, lastCloudModel]);
+  }, [runtimesDir, linkedModel, availableRuntimes, activeChat, selection.runtimeId, selection.engine, selection.model, launchHostAgent, agentDir, agents, lastCloudModel]);
 
   useEffect(() => {
     const now = Date.now();
@@ -1845,6 +1865,7 @@ export function SuperAgentWorkspace({
     const entry = consumeSuperAgentHandoffEntry();
     if (!entry) return;
     const { payload } = entry;
+    cancelPrompt();
     const seq = ++handoffSeqRef.current;
     if (payload.existingChatId) {
       // A publish panel opened outside its conversation (a standalone preview): go there first.
@@ -1911,22 +1932,30 @@ export function SuperAgentWorkspace({
     if (!payload.gameBriefRequestId && (payload.prompt.trim() || payload.mode || mergedAttachments.length > 0 || payload.initialArtifact)) {
       showToast(t('Loaded into Super Agent'), 'info', 'feedback');
     }
-  }, [active, chatId, composerScopeKey, attachments, createChat, onChatIdChange, showToast, t]);
+  }, [active, chatId, composerScopeKey, cancelPrompt, attachments, createChat, onChatIdChange, showToast, t]);
 
-  // `/agent?prompt=…` (from an external Agent or a share page): queue it as a
-  // new-chat handoff, prefilled but not sent, and drop it from the address bar.
-  useEffect(() => {
-    if (!active || typeof window === 'undefined') return;
-    const url = currentGameUrl();
-    const link = readSuperAgentPromptLink(url.search);
-    if (!link) return;
-    replaceGameUrl(withoutSuperAgentPromptLink(url.href));
-    // A prompt link always starts a new chat: leave any routed conversation first
-    // so its in-flight load is cancelled and cannot reclaim the composer.
-    holdSuperAgentHandoff(link);
-    if (chatId) onChatIdChange(null, true, link.mode ?? null);
-    else applyPendingHandoff();
-  }, [active, chatId, onChatIdChange, applyPendingHandoff]);
+
+  // Keep the URL payload local to this visit, including the transition out of
+  // a routed conversation. Internal handoffs alone use the shared send queue.
+  useLayoutEffect(() => {
+    if (!claimed) return;
+    if (appliedLink?.visit === claimed.number) {
+      if (chatId || reset) cancelPrompt();
+      return;
+    }
+    if (!active) return;
+    if (chatId) {
+      onChatIdChange(null, true, claimed.link?.mode ?? null);
+      return;
+    }
+    setAppliedLink({ visit: claimed.number, scope: composerScopeKey, studio });
+    if (claimed.link) {
+      setAttachments([]);
+      setDraftSeed(buildHandoffDraftSeed(++handoffSeqRef.current, claimed.link));
+      showToast(t('Loaded into Super Agent'), 'info', 'feedback');
+    }
+  }, [claimed, appliedLink, chatId, reset, cancelPrompt, active, onChatIdChange, composerScopeKey, studio, showToast, t]);
+
   useEffect(() => {
     applyPendingHandoff();
     return subscribeSuperAgentHandoff(applyPendingHandoff);
@@ -1952,6 +1981,7 @@ export function SuperAgentWorkspace({
   }, [activeChat, createChat]);
 
   const handleCreateConversation = () => {
+    cancelPrompt();
     pendingMaterializedRef.current = null;
     pendingCreatedChatIdRef.current = null;
     setBlankResetSeq(seq => seq + 1);
@@ -2044,6 +2074,7 @@ export function SuperAgentWorkspace({
 
   const handleChangeSelection = (next: AgentSelection) => {
     const cloudPick = (next.runtimeId ?? selection.runtimeId) === PILOT_RUNTIME_ID && next.model !== 'default';
+    pickPromptModel(cloudPick ? next.model : undefined);
     if (!cloudPick || !activeChat) {
       userPickedEngineRef.current = true;
       if (cloudPick && next.model !== lastCloudModel) {
@@ -2126,7 +2157,7 @@ export function SuperAgentWorkspace({
 
   // Pilot resolves automatic selections when the request arrives and keeps established sessions pinned.
   // The user's remembered pick is not automatic, so it is sent as chosen (OPEND-6233).
-  const turnModel = selection.runtimeId === PILOT_RUNTIME_ID && !userPickedEngineRef.current && selection.model !== lastCloudModel
+  const turnModel = !linkedModel && selection.runtimeId === PILOT_RUNTIME_ID && !userPickedEngineRef.current && selection.model !== lastCloudModel
     ? 'default'
     : selection.model;
   const resumeRequestIds = useRef(new Map<string, string>());
@@ -4157,6 +4188,11 @@ export function SuperAgentWorkspace({
             counts={resourcesCatalog?.counts ?? null}
             attachments={attachments}
             draftSeed={draftSeed}
+            promptDraft={promptDraft}
+            onComposerEdit={editPrompt}
+            waitingForPromptModel={Boolean(promptDraft?.model && !linkedModel)}
+            onRestorePromptDraft={chatId ? undefined : restorePrompt}
+            onClearPromptDraft={cancelPrompt}
             gameTemplateSeed={gameTemplateSeed}
             agents={agents}
             agentsLoaded={agentsLoaded}

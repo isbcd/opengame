@@ -462,6 +462,7 @@
   "Brand Kit": "Brand Kit",
   "Could not load game files": "Oyun dosyaları yüklenemedi",
   "Open in Game Studio": "Game Studio'da aç",
+  "The selected model isn’t available. Using the default model instead.": "Seçilen model şu anda kullanılamıyor. Varsayılan model kullanılacak.",
   "Loaded into Super Agent": "Super Agent'a yüklendi",
   "Annotation overlay": "Açıklama katmanı",
   "Select": "Seç",

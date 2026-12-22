@@ -9,11 +9,13 @@ import { watchGameHeroCovers } from './fixtures/gameHeroCovers';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
 import { ensureLocaleLoaded, translate } from '../i18n/messages';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { AppSidebar } from '../motion/AppSidebar';
 import { communityGames } from '../motion/game/gameCatalog';
 import { WorkspaceChromeContext } from '../motion/WorkspaceChromeContext';
 import { SUPER_AGENT_API, summarizeSuperAgentChat } from '../../../shared/super-agent';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
+import * as trackingV2 from '../motion/trackingV2';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { clampSuperAgentViewerWidth, stackedArtifactViewerHeight, SuperAgentWorkspace } from './SuperAgentWorkspace';
 import { ExecutionTimeline, formatElapsedDuration, SuperAgentLiveProgressDock } from './ExecutionTimeline';
@@ -3092,6 +3094,10 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
   chat?: SuperAgentChat;
   onTurn?: (body: unknown) => void;
   gameMode?: boolean;
+  directoryGate?: Promise<void>;
+  homeVisit?: number;
+  createFailure?: () => Promise<Response> | undefined;
+  onCreate?: (body: unknown) => void;
   runtimesAfterChat?: boolean;
   preview?: () => boolean;
   extraModel?: { id: string; label: string };
@@ -3114,6 +3120,14 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
     const url = String(input);
     if (url.split('?')[0] === '/cloud-api/games') return Response.json({ games: [], counts: {}, total: 0, nextOffset: null });
     if (url.startsWith('/cloud-api/settings/agents')) return Response.json({ agents: [agent()] });
+    if (options.onCreate && url === SUPER_AGENT_API + '/chats' && init?.method === 'POST') {
+      options.onCreate(JSON.parse(String(init.body)));
+      const failure = options.createFailure?.();
+      if (failure) return failure;
+      return Response.json({ conversation: { ...sampleChat, runtimeId: 'service:pilot', engine: 'pilot', model: 'provider/c',
+        state: 'idle', approvals: [], artifacts: [], messages: [], threadId: 'started' }, turnStarted: true });
+    }
+    if (url.startsWith('/cloud-api/agent-runtimes')) await options.directoryGate;
     // Optionally answer the runtime directory only after the routed chat has been applied.
     if (url.startsWith('/cloud-api/agent-runtimes') && options.runtimesAfterChat) {
       await chatLoaded;
@@ -3146,13 +3160,305 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
     return fallback(input, init);
   };
   await act(async () => root.render(<I18nProvider initialLocale="en">
-    <SuperAgentWorkspace active chatId={options.chat?.id ?? null} {...(options.gameMode === false ? {} : { requestedMode: 'game' as const })}
+    <SuperAgentWorkspace active homeVisit={options.homeVisit} chatId={options.chat?.id ?? null} {...(options.gameMode === false ? {} : { requestedMode: 'game' as const })}
       onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
       onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
   </I18nProvider>));
   const triggerName = () => container.querySelector('.om-sa-model-trigger-name')?.textContent;
   return { saved, triggerName, preferenceReads: () => preferenceReads };
 }
+
+const linkBackupKey = 'om:sa-guest-send-draft';
+
+function openPromptLink(model: string) {
+  const before = location.href;
+  history.replaceState(null, '', '/agent?prompt=Linked%20draft&mode=website&model=' + model + '&auto_send=1&new_session=1&source=landing_home#keep');
+  onTestFinished(() => {
+    history.replaceState(null, '', before);
+    writeStorage('session', linkBackupKey, null);
+    setPrivateSwrIdentity(null);
+    clearSuperAgentCache();
+  });
+}
+
+it.each([
+  ['provider/c', false, 'Model C'],
+  ['provider/c', true, 'Model A'],
+  ['gpt-6-3-astra', false, 'Model A'],
+] as const)('checks linked model %s (preview %s) against a delayed directory without saving or submitting', async (model, preview, expected) => {
+  openPromptLink(model);
+  const gate = Promise.withResolvers<void>();
+  const { saved, triggerName } = await renderCloudModelPicker('provider/b', {
+    gameMode: false, preview: () => preview, directoryGate: gate.promise,
+  });
+  await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Linked draft'));
+  expect(location.search).toBe('');
+  expect(location.hash).toBe('#keep');
+  await act(async () => gate.resolve());
+  await vi.waitFor(() => expect(triggerName()).toBe(expected));
+  expect(saved).not.toHaveBeenCalled();
+  expect(getComposerEditor().textContent).toBe('Linked draft');
+  expect(JSON.parse(readStorage('session', linkBackupKey)!)).toMatchObject({
+    text: 'Linked draft', modeOptions: { designScenario: 'prototype' },
+    promptLink: { model: expected === 'Model C' ? 'provider/c' : 'provider/a' },
+  });
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
+  const pick = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row [role="option"]')]
+    .find(el => el.textContent?.includes('Model B'));
+  await act(async () => pick!.click());
+  await act(async () => notifyRuntimesChanged());
+  await flush();
+  expect(triggerName()).toBe('Model B');
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-new-chat-btn')!.click());
+  expect(readStorage('session', linkBackupKey)).toBeNull();
+  expect(getComposerEditor().textContent).toBe('');
+});
+
+it('blocks linked submission while the directory is pending', async () => {
+  openPromptLink('provider/c');
+  const directory = Promise.withResolvers<void>();
+  const create = vi.fn();
+  const { triggerName } = await renderCloudModelPicker('provider/b', {
+    gameMode: false, directoryGate: directory.promise, onCreate: create,
+  });
+  await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Linked draft'));
+  const send = container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!;
+  await act(async () => send.click());
+  expect(create).not.toHaveBeenCalled();
+  expect(send.disabled).toBe(true);
+  expect(getComposerEditor().textContent).toBe('Linked draft');
+  await act(async () => directory.resolve());
+  await vi.waitFor(() => expect(triggerName()).toBe('Model C'));
+  expect(send.disabled).toBe(false);
+});
+
+it.each([
+  ['/agent', 'logout'], ['/agent', 'switch'],
+  ['/studio/agent', 'logout'], ['/studio/agent', 'switch'],
+])('cancels a pending %s link immediately on %s', async (path, action) => {
+  openPromptLink('provider/c');
+  history.replaceState(null, '', path + '?prompt=Linked%20draft&mode=website&model=provider/c');
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('authenticated');
+  onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
+  setPrivateSwrIdentity({ userId: 'first', workspaceId: 'one' });
+  const gate = Promise.withResolvers<void>();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  const pending = vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (...args) => {
+    await gate.promise;
+    return digest(...args);
+  });
+  const create = vi.fn();
+  const { triggerName } = await renderCloudModelPicker(undefined, { gameMode: false, onCreate: create });
+  await vi.waitFor(() => expect(pending).toHaveBeenCalled());
+  expect(location.search).toContain('Linked');
+  await act(async () => {
+    setPrivateSwrIdentity(action === 'logout' ? null : { userId: 'second', workspaceId: 'two' });
+    if (action === 'logout') setCloudAuthHint('guest');
+  });
+  expect.soft(location.pathname + location.search).toBe(path);
+  await act(async () => {
+    gate.resolve();
+    await Promise.all(pending.mock.results.map(result => result.value));
+  });
+  await flush();
+  expect.soft(pending).toHaveBeenCalledTimes(1);
+  expect.soft(getComposerEditor().textContent).toBe('');
+  expect.soft(readStorage('session', linkBackupKey)).toBeNull();
+  expect(triggerName()).not.toBe('Model C');
+  expect(create).not.toHaveBeenCalled();
+});
+
+it.each(['text', 'model'])('preserves a manual %s edit during a delayed linked claim', async edit => {
+  openPromptLink('provider/c');
+  const gate = Promise.withResolvers<void>();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (...args) => {
+    await gate.promise;
+    return digest(...args);
+  });
+  const { triggerName } = await renderCloudModelPicker(undefined, { gameMode: false });
+  await vi.waitFor(() => expect(triggerName()).toBe('Model A'));
+  if (edit === 'text') await typeInComposer(getComposerEditor(), 'My own idea');
+  else {
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
+    const pick = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row [role="option"]')]
+      .find(el => el.textContent?.includes('Model B'));
+    await act(async () => pick!.click());
+    expect(triggerName()).toBe('Model B');
+  }
+  await act(async () => gate.resolve());
+  await flush();
+  if (edit === 'text') expect(getComposerEditor().textContent).toBe('My own idea');
+  else {
+    expect(getComposerEditor().textContent).toBe('Linked draft');
+    expect(triggerName()).toBe('Model B');
+  }
+});
+
+it('keeps a linked URL recoverable through a reload before acquisition', async () => {
+  openPromptLink('provider/c');
+  const gate = Promise.withResolvers<void>();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+    await gate.promise;
+    return digest(...args);
+  });
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  await act(async () => root.render(null));
+  gate.resolve();
+  const { triggerName } = await renderCloudModelPicker(undefined, { gameMode: false });
+  await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Linked draft'));
+  expect(triggerName()).toBe('Model C');
+  expect(location.search).toBe('');
+});
+
+it('retires a pending linked URL when New task cancels acquisition', async () => {
+  openPromptLink('provider/c');
+  const gate = Promise.withResolvers<void>();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (...args) => {
+    await gate.promise;
+    return digest(...args);
+  });
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-new-chat-btn')!.click());
+  await act(async () => gate.resolve());
+  await flush();
+  expect(location.search).toBe('');
+  expect(getComposerEditor().textContent).toBe('');
+});
+
+it('keeps linked edits through another reload during restoration', async () => {
+  setPrivateSwrIdentity({ userId: 'first', workspaceId: 'one' });
+  const { claimGuestSendDraft } = await import('../utils/guestSendDraftSession');
+  const prompts = await import('./promptDraft');
+  openPromptLink('provider/c');
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Linked draft'));
+  await typeInComposer(getComposerEditor(), 'Edited again');
+  await act(async () => root.render(null));
+  claimGuestSendDraft();
+  expect(readStorage('session', linkBackupKey)).toContain('Edited again');
+  const gate = Promise.withResolvers<string | null>();
+  const pending = vi.spyOn(prompts, 'claimPromptLink').mockReturnValueOnce(gate.promise);
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  expect(pending).toHaveBeenCalled();
+  await act(async () => root.render(null));
+  gate.resolve(null);
+  expect(readStorage('session', linkBackupKey)).toContain('Edited again');
+  claimGuestSendDraft();
+  const { triggerName } = await renderCloudModelPicker(undefined, { gameMode: false });
+  await vi.waitFor(() => expect(triggerName()).toBe('Model C'));
+  expect(getComposerEditor().textContent).toContain('Edited again');
+});
+
+it('retains a linked snapshot during creation and retries a 503 with its model and attachments', async () => {
+  setPrivateSwrIdentity({ userId: 'first', workspaceId: 'one' });
+  openPromptLink('provider/c');
+  history.replaceState(null, '', '/agent');
+  const { saveGuestSendDraft } = await import('../utils/guestSendDraftSession');
+  const attachment = { kind: 'design-skill', id: 'grid', title: 'Grid' };
+  saveGuestSendDraft({ text: 'Edited draft', attachments: [attachment], promptLink: {
+    id: 'retry', owner: null, model: 'provider/c',
+  } });
+  const gate = Promise.withResolvers<Response>();
+  const create = vi.fn();
+  const { triggerName } = await renderCloudModelPicker('provider/b', {
+    gameMode: false, onCreate: create, createFailure: () => create.mock.calls.length === 1 ? gate.promise : undefined,
+  });
+  await vi.waitFor(() => expect(triggerName()).toBe('Model C'));
+  const send = () => act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+  await send();
+  await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+  expect.soft(readStorage('session', linkBackupKey)).toContain('Edited draft');
+  await act(async () => gate.resolve(Response.json({ error: 'Unavailable' }, { status: 503 })));
+  await vi.waitFor(() => expect(getComposerEditor().textContent).toContain('Edited draft'));
+  expect.soft(triggerName()).toBe('Model C');
+  expect.soft(JSON.parse(readStorage('session', linkBackupKey)!)).toMatchObject({
+    text: 'Edited draft', attachments: [attachment], promptLink: { model: 'provider/c' },
+  });
+  await send();
+  await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  expect(create.mock.calls[1][0]).toMatchObject({
+    model: 'provider/c', turn: { model: 'provider/c', attachments: [attachment], text: 'Edited draft' },
+  });
+  expect(readStorage('session', linkBackupKey)).toBeNull();
+});
+
+it('warns again on a second identical linked visit in the same workspace', async () => {
+  const notice = () => [...document.querySelectorAll('*')].find(el =>
+    el.textContent === 'The selected model isn’t available. Using the default model instead.');
+  openPromptLink('missing');
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  await vi.waitFor(() => expect(notice()).toBeDefined());
+  const first = notice();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-new-chat-btn')!.click());
+  openPromptLink('missing');
+  await renderCloudModelPicker(undefined, { gameMode: false, homeVisit: 2 });
+  await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Linked draft'));
+  expect(notice()).toBeDefined();
+  expect(notice()).not.toBe(first);
+});
+
+it('replaces a pending auto-send before applying a linked prompt', async () => {
+  openPromptLink('provider/c');
+  const create = vi.fn();
+  queueSuperAgentHandoff({ prompt: 'Earlier request', newChat: true, autoSend: true }, { announce: false });
+  await renderCloudModelPicker('provider/b', { gameMode: false, onCreate: create });
+  await vi.waitFor(() => expect(getComposerEditor()?.textContent).toBe('Linked draft'));
+  expect(create).not.toHaveBeenCalled();
+});
+
+it('accepts a fresh linked visit immediately after New task', async () => {
+  openPromptLink('provider/c');
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Linked draft'));
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-new-chat-btn')!.click());
+  expect(getComposerEditor().textContent).toBe('');
+  await act(async () => root.render(null));
+  openPromptLink('provider/c');
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Linked draft'));
+});
+
+it('sends the displayed linked model on explicit confirmation only and consumes the backup', async () => {
+  openPromptLink('provider/c');
+  const create = vi.fn();
+  const clicks = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+  const { triggerName, saved } = await renderCloudModelPicker('provider/b', { gameMode: false, onCreate: create });
+  await vi.waitFor(() => expect(triggerName()).toBe('Model C'));
+  expect(create).not.toHaveBeenCalled();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+  await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    model: 'provider/c', turn: expect.objectContaining({ model: 'provider/c' }),
+  })));
+  expect(saved).not.toHaveBeenCalled();
+  expect(clicks).toHaveBeenCalledWith(expect.objectContaining({ option_value: 'landing_home' }), expect.anything());
+  expect(readStorage('session', linkBackupKey)).toBeNull();
+});
+
+it('restores a linked guest draft on login, adopts edits and retires it on an account switch', async () => {
+  openPromptLink('provider/c');
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  await vi.waitFor(() => expect(readStorage('session', linkBackupKey)).toContain('Linked draft'));
+  expect(JSON.parse(readStorage('session', linkBackupKey)!)).toMatchObject({
+    logoutRevision: expect.toBeOneOf([null, expect.any(String)]), promptLink: { source: 'landing_home' },
+  });
+  await typeInComposer(getComposerEditor(), 'Edited draft');
+  await act(async () => root.render(null));
+  setCloudAuthHint('authenticated');
+  setPrivateSwrIdentity({ userId: 'first', workspaceId: 'one' });
+  const { triggerName } = await renderCloudModelPicker('provider/b', { gameMode: false });
+  await vi.waitFor(() => expect(triggerName()).toBe('Model C'));
+  expect(getComposerEditor().textContent).toContain('Edited draft');
+  expect(JSON.parse(readStorage('session', linkBackupKey)!)).toMatchObject({ promptLink: { source: 'landing_home' } });
+  await act(async () => { setPrivateSwrIdentity({ userId: 'second', workspaceId: 'two' }); });
+  expect(readStorage('session', linkBackupKey)).toBeNull();
+});
 
 it('keeps the last cloud pick through an upgrade and saves the newly unlocked pick', async () => {
   let preview = true;
@@ -13431,4 +13737,42 @@ it('resolves a followed building placeholder through the collapse map when retur
   expect(container.querySelector('iframe[title="Trailing Other Game"]')).toBeNull();
   expect(document.querySelector('.om-sa-build-wait-banner')).toBeNull();
   expect(readBuildWait()).toBeNull();
+});
+
+it('does not restore a copied linked backup while another tab owns it', async () => {
+  const { claimPromptLink } = await import('./promptDraft');
+  const { saveGuestSendDraft } = await import('../utils/guestSendDraftSession');
+  const owner = new AbortController();
+  onTestFinished(() => {
+    owner.abort();
+    setCloudAuthHint(null);
+    setCachedCloudDisklessMode(null);
+    writeStorage('session', linkBackupKey, null);
+  });
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  const id = await claimPromptLink({ prompt: 'Already open' }, owner.signal);
+  saveGuestSendDraft({ text: 'Already open', promptLink: { id, owner: null, model: 'provider/c' } });
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  await flush();
+  expect(getComposerEditor().textContent).toBe('');
+  expect(readStorage('session', linkBackupKey)).toBeNull();
+});
+
+it('holds one linked claim only while the original tab is alive', async () => {
+  const { claimPromptLink } = await import('./promptDraft');
+  const link = { prompt: 'A long prompt'.repeat(250), mode: 'motion' as const, model: 'cloud/chat' };
+  const first = new AbortController();
+  const second = new AbortController();
+  try {
+    const claims = await Promise.all([claimPromptLink(link, first.signal), claimPromptLink(link, second.signal)]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const [owner, other] = claims[0] ? [first, second] : [second, first];
+    expect(await claimPromptLink(link, other.signal)).toBeNull();
+    owner.abort();
+    expect(await claimPromptLink(link, other.signal)).toBeTruthy();
+  } finally {
+    first.abort();
+    second.abort();
+  }
 });

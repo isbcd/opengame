@@ -462,6 +462,7 @@
   "Brand Kit": "ブランドキット",
   "Could not load game files": "ゲームファイルを読み込めません",
   "Open in Game Studio": "Game Studio で開く",
+  "The selected model isn’t available. Using the default model instead.": "選択したモデルは現在利用できないため、デフォルトのモデルに切り替えました。",
   "Loaded into Super Agent": "Super Agent に読み込みました",
   "Annotation overlay": "注釈オーバーレイ",
   "Select": "要素を選択",

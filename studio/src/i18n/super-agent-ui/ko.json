@@ -462,6 +462,7 @@
   "Brand Kit": "Brand Kit",
   "Could not load game files": "게임 파일을 불러올 수 없습니다",
   "Open in Game Studio": "Game Studio에서 열기",
+  "The selected model isn’t available. Using the default model instead.": "선택한 모델을 사용할 수 없어 기본 모델로 전환했습니다.",
   "Loaded into Super Agent": "Super Agent에 불러왔습니다",
   "Annotation overlay": "주석 오버레이",
   "Select": "요소 선택",

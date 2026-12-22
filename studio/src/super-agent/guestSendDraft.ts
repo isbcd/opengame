@@ -3,7 +3,10 @@ import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { ModeComposerOptions } from './ModeComposerControls';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 
+import type { PromptDraft } from './promptDraft';
+
 export type GuestSendDraft = {
+  promptLink?: PromptDraft & { owner: string | null };
   text: string;
   example: boolean;
   gameTemplate: GameCard | null;

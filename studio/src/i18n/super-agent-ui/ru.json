@@ -462,6 +462,7 @@
   "Brand Kit": "Brand Kit",
   "Could not load game files": "Не удалось загрузить файлы игры",
   "Open in Game Studio": "Открыть в Game Studio",
+  "The selected model isn’t available. Using the default model instead.": "Выбранная модель недоступна. Используется модель по умолчанию.",
   "Loaded into Super Agent": "Загружено в Super Agent",
   "Annotation overlay": "Слой аннотаций",
   "Select": "Выбрать",

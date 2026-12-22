@@ -462,6 +462,7 @@
   "Brand Kit": "品牌套件",
   "Could not load game files": "无法加载游戏文件",
   "Open in Game Studio": "在 Game Studio 中打开",
+  "The selected model isn’t available. Using the default model instead.": "所选模型暂不可用，已换成默认模型",
   "Loaded into Super Agent": "已载入 Super Agent",
   "Annotation overlay": "标注覆盖层",
   "Select": "选择",

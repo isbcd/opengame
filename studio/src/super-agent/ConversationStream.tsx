@@ -168,6 +168,7 @@ import {
 import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
 import { saveGuestSendDraft, takeGuestSendDraft } from '../utils/guestSendDraftSession';
+import type { PromptDraft } from './promptDraft';
 import { guestAttachments, type GuestSendDraft } from './guestSendDraft';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
@@ -410,6 +411,11 @@ export function ConversationStream({
   counts,
   attachments,
   draftSeed = null,
+  promptDraft,
+  waitingForPromptModel,
+  onRestorePromptDraft,
+  onClearPromptDraft,
+  onComposerEdit,
   gameTemplateSeed = null,
   agents,
   agentsLoaded = true,
@@ -508,6 +514,11 @@ export function ConversationStream({
   activeViewerArtifactId?: string | null;
   counts: SuperAgentResourceCounts | null;
   attachments: SuperAgentResourceAttachment[];
+  promptDraft?: PromptDraft | null;
+  waitingForPromptModel?: boolean;
+  onRestorePromptDraft?: (draft: PromptDraft, restore: () => void, cancel?: () => void) => void;
+  onClearPromptDraft?: (draft: null) => void;
+  onComposerEdit?: () => void;
   draftSeed?: {
     id: number;
     text: string;
@@ -734,6 +745,7 @@ export function ConversationStream({
   const sampleAttachSeqRef = useRef(0);
   const pendingSampleUploadRef = useRef<Promise<void> | null>(null);
   const submittingRef = useRef(false);
+  const [linkedSubmitPending, setLinkedSubmitPending] = useState(false);
   /**
    * Token of the currently active game scaffold request. Bumped whenever the composer scope changes or a newer
    * scaffold starts, so a late settlement of an older scaffold cannot clear the newer scope's sending state.
@@ -959,6 +971,7 @@ export function ConversationStream({
     scaffoldTokenRef.current += 1;
     setScaffoldingGame(false);
     submittingRef.current = false;
+    setLinkedSubmitPending(false);
     if (!seededThisCommitRef.current && !restoredStudioRef.current) {
       pendingDraftRequestIdRef.current = null;
       exampleDraftRef.current = null;
@@ -1443,7 +1456,7 @@ export function ConversationStream({
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;
-  const canSubmit = !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !effectivePendingSubmission && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
+  const canSubmit = !waitingForPromptModel && !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !effectivePendingSubmission && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const guestSignInIntentRef = useRef<string | null>(null);
   const guestResources = guestAttachments(attachments);
@@ -1451,6 +1464,17 @@ export function ConversationStream({
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
   const pickerStudioId = resolvePickerStudioId(requestedMode, chat);
+  const snapshotGuestDraft = useCallback((): GuestSendDraft => ({
+    ...(promptDraft ? { promptLink: { id: promptDraft.id, model: promptDraft.model, source: promptDraft.source, owner: getPrivateSwrIdentity() } } : {}),
+    text,
+    example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
+    gameTemplate,
+    attachments: guestAttachments(attachments),
+    projectStarterId: homeProjectStarter?.id,
+    modeId: activeMode?.id ?? null,
+    ...(activeMode || gameTemplate ? { modeOptions } : {}),
+    ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
+  }), [promptDraft, text, gameTemplate, attachments, homeProjectStarter?.id, activeMode, modeOptions]);
   async function startSignInToSend(pickerEntryId?: string) {
     const hookId = pickerEntryId ? 'model_picker_upgrade' : 'studio_generate';
     const entryId = pickerEntryId ?? newTrackingId();
@@ -1472,16 +1496,7 @@ export function ConversationStream({
         area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
       }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
     }
-    const draft: GuestSendDraft = {
-      text,
-      example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
-      gameTemplate,
-      attachments: guestResources,
-      projectStarterId: homeProjectStarter?.id,
-      modeId: activeMode?.id ?? null,
-      ...(activeMode || gameTemplate ? { modeOptions } : {}),
-      ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
-    };
+    const draft = snapshotGuestDraft();
     const hasSavedDraft = Boolean(draft.text.trim() || draft.attachments?.length || draft.gameTemplate || draft.projectStarterId || cloneUrl);
     let cancelBackup: (() => void) | undefined;
     const saveRedirectDraft = () => {
@@ -1503,7 +1518,7 @@ export function ConversationStream({
         },
         onAuthCancel: () => {
           if (guestSignInIntentRef.current === entryId) guestSignInIntentRef.current = null;
-          cancelBackup?.();
+          if (!promptDraft) cancelBackup?.();
         },
       });
       return;
@@ -1513,7 +1528,7 @@ export function ConversationStream({
     try {
       await startAccountLogin({ hookId, entryId, ...(studioId ? { studioId } : {}) });
     } catch {
-      cancelBackup?.();
+      if (!promptDraft) cancelBackup?.();
       const message = t('Could not update account');
       if (onNotify) onNotify(message, 'error'); else onError(message);
     } finally {
@@ -1716,34 +1731,21 @@ export function ConversationStream({
       if (!dockRef.current) composerShellRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     });
   }, [gameTemplateSeed, chat?.messages.length, focusModeComposer, prepareGameRemix, triggerRemixAttention, updateModeOptions]);
+  // Use the redirect snapshot for refresh as well. Skip the outgoing editor
+  // on a seed or a studio swap until its new text has committed.
+  useEffect(() => {
+    // Optimistic clearing is reversible until the request settles.
+    if (linkedSubmitPending || !promptDraft || !active || seededThisCommitRef.current || restoredStudioRef.current) return;
+    if (!chat && text.trim()) saveGuestSendDraft(snapshotGuestDraft());
+    else onClearPromptDraft?.(null);
+  }, [linkedSubmitPending, promptDraft, active, chat, text, snapshotGuestDraft, cloudGuest, draftOwner, onClearPromptDraft]);
+
   useEffect(() => {
     seededThisCommitRef.current = false;
     restoredStudioRef.current = false;
   });
 
-  // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
-  // with its picked template and, for a prefilled "make a game based on …", the same replaceable example.
-  // Authentication only restores the draft. The next Send must be an explicit user action.
-  // A hosted redirect can mount before the account summary arrives. Wait for the owner
-  // reset before consuming the draft. A confirmed guest can also return after cancellation.
-  const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
-  useEffect(() => {
-    if (!active || awaitingCloudIdentity) return;
-    const saved = takeGuestSendDraft() as GuestSendDraft | null;
-    if (!saved) return;
-    // A prompt or template handed to this composer now is newer than the one saved before signing in.
-    // On in-place sign-in, preserve the live editor (including inline mentions and undo history) rather than
-    // overwriting it with the plain-text redirect backup.
-    const liveSnap = composerRef.current?.getSnapshot();
-    const hasLiveDraft = Boolean(
-      liveSnap?.text.trim()
-      || liveSnap?.mentions.length
-      || attachmentsRef.current.length
-      || modeOptionsRef.current.gameTemplate
-      || selectedStarterId
-      || (activeMode?.id === 'design' && designReferenceUrl(modeOptionsRef.current)),
-    );
-    if (chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft || (gameDraftReady && hasDraft)) return;
+  const restoreGuestDraft = (saved: GuestSendDraft) => {
     if (saved.modeOptions) {
       replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
       appliedMoneyDefaultPortraitRef.current = saved.appliedMoneyDefaultPortrait === true;
@@ -1782,6 +1784,41 @@ export function ConversationStream({
         ...(restoredWorkId ? { work_id: restoredWorkId } : {}),
       }, { viewKey: `guest_draft_resumed:${restoredWorkId ?? saved.modeId ?? 'default'}`, studio: picked ? 'game' : routeCtx.studio });
     }
+  };
+
+  // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
+  // with its picked template and, for a prefilled "make a game based on …", the same replaceable example.
+  // Authentication only restores the draft. The next Send must be an explicit user action.
+  // A hosted redirect can mount before the account summary arrives. Wait for the owner
+  // reset before consuming the draft. A confirmed guest can also return after cancellation.
+  const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
+  useEffect(() => {
+    if (!active || awaitingCloudIdentity || promptDraft) return;
+    const saved = takeGuestSendDraft() as GuestSendDraft | null;
+    if (!saved) return;
+    // A prompt or template handed to this composer now is newer than the one saved before signing in.
+    // On in-place sign-in, preserve the live editor (including inline mentions and undo history) rather than
+    // overwriting it with the plain-text redirect backup.
+    const liveSnap = composerRef.current?.getSnapshot();
+    const hasLiveDraft = Boolean(
+      liveSnap?.text.trim()
+      || liveSnap?.mentions.length
+      || attachmentsRef.current.length
+      || modeOptionsRef.current.gameTemplate
+      || selectedStarterId
+      || (activeMode?.id === 'design' && designReferenceUrl(modeOptionsRef.current)),
+    );
+    if (chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft || (gameDraftReady && hasDraft)) return;
+    const link = saved.promptLink;
+    if (link) {
+      if (!onRestorePromptDraft || typeof link.id !== 'string' || (link.owner !== null && link.owner !== getPrivateSwrIdentity())) return;
+      onRestorePromptDraft({
+        id: link.id, model: typeof link.model === 'string' ? link.model : undefined,
+        source: link.source === 'landing_home' ? link.source : undefined,
+      }, () => restoreGuestDraft(saved), saveGuestSendDraft(saved));
+    } else {
+      restoreGuestDraft(saved);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- embedded sign-in changes guest state without remounting
   }, [active, cloudGuest, awaitingCloudIdentity, gameDraftReady]);
 
@@ -1819,6 +1856,8 @@ export function ConversationStream({
         exampleDraftRef.current = null;
       }
       if (handoff && !handoff.consumed && handoff.submit !== snap.text) handoff.submit = null;
+      // Lexical publishes an empty snapshot on mount, before a link claim can settle.
+      if (snap.text || snap.mentions.length) onComposerEdit?.();
       setText(snap.text);
       setSegments(snap.segments);
       setInlineMentions(snap.mentions);
@@ -1839,7 +1878,7 @@ export function ConversationStream({
         updatePickedResources([...filtered, ...added]);
       }
     },
-    [clearHomeStarterForTemplate, handoff, updatePickedResources],
+    [clearHomeStarterForTemplate, handoff, updatePickedResources, onComposerEdit],
   );
 
   const handleComposerTriggerChange = useCallback((trig: ComposerMentionTrigger) => {
@@ -2159,7 +2198,14 @@ export function ConversationStream({
 
   const handleSubmit = async (overrideBehavior?: SuperAgentFollowUpMode) => {
     if (!canSubmit || submittingRef.current) return;
+    if (promptDraft?.source === 'landing_home' && !routeCtx.suppressed) {
+      trackV2ElementClicked({
+        page: routeCtx.page, ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'composer', element: 'send', option_value: promptDraft.source,
+      }, { studio: routeCtx.studio });
+    }
     submittingRef.current = true;
+    if (promptDraft) setLinkedSubmitPending(true);
     const scopeAtStart = effectiveScopeKeyRef.current;
     const submittedDraftRequest = pendingDraftRequestIdRef.current;
     pendingDraftRequestIdRef.current = null;
@@ -2886,7 +2932,10 @@ export function ConversationStream({
     } finally {
       // The scope-change effect already released this flag for the new scope; a late settlement of the previous
       // scope's submit must not unlock a submit that the new scope has started since.
-      if (effectiveScopeKeyRef.current === scopeAtStart) submittingRef.current = false;
+      if (effectiveScopeKeyRef.current === scopeAtStart) {
+        submittingRef.current = false;
+        if (promptDraft) setLinkedSubmitPending(false);
+      }
     }
   };
 

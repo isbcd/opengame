@@ -497,3 +497,19 @@ it('rejects a guest draft if the destination logged out after the carry was writ
   local().setItem('om:studio-logout-revision', 'changed');
   expect(takeGuestSendDraft()).toBeNull();
 });
+
+it('carries a long linked prompt, its model and its public chips on one clean return', () => {
+  addMeta();
+  const host = oldHost();
+  const draft = guestDraft({
+    text: '陶'.repeat(2500), returnTo: '/agent', savedAt: Date.now(),
+    attachments: [{ kind: 'design-skill', id: 'grid', title: 'Grid' }],
+    promptLink: { id: 'one', model: 'cloud/agent', source: 'landing_home', owner: null },
+  });
+  host.sessionStorage.setItem(GUEST, JSON.stringify(draft));
+  land('/studio/agent' + draftCarryFragment(collectDraftCarry(host)));
+  expect(applyDraftCarry({ now: NOW }).written).toContain(GUEST);
+  expect(takeGuestSendDraft()).toMatchObject(draft);
+  expect(takeGuestSendDraft()).toBeNull();
+  expect(host.sessionStorage.getItem(GUEST)).toBeNull();
+});
