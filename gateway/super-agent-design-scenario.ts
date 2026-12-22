@@ -1,5 +1,7 @@
 import { isDesignScenario } from '../shared/design-project.ts';
+import { designScenarioToV2WorkSubCategory } from '../shared/cloud-tracking-bridge.ts';
 import type { DesignScenarioTelemetry } from '../tracking/tool-field-enums.ts';
+import type { V2WorkSubCategory } from '../tracking/v2/enums.ts';
 
 interface MinimalChatArtifact {
   readonly kind: string;
@@ -43,7 +45,7 @@ function hasDesignStudioImageContextTags(tags: MinimalChatMessage['contextTags']
   return tags.some(tag => tag.optionKey === 'designFormat') && tags.some(tag => tag.optionKey === 'imageScene');
 }
 
-export function isDesignStudioImagePrompt(
+function isDesignStudioImagePrompt(
   userMsg: MinimalChatMessage | undefined,
   intentOrScene: string | undefined,
 ): boolean {
@@ -131,6 +133,26 @@ export async function resolveSuperAgentTurnDesignScenario(input: {
   }
 
   return {};
+}
+
+/**
+ * Resolves turn-scoped `work_sub_category` for cloud cold-archive persistence,
+ * matching `resolveSuperAgentTurnDesignScenario` while guarding against active Game/Motion turns.
+ */
+export async function resolveSuperAgentTurnV2WorkSubCategory(input: {
+  readonly latestGameId?: string;
+  readonly latestMotionId?: string;
+  readonly touchedDesignIds?: Iterable<string>;
+  readonly artifacts: readonly MinimalChatArtifact[];
+  readonly messages: readonly MinimalChatMessage[];
+  readonly turnUserMessageId?: string;
+  readonly safeIntent?: string;
+  readonly lookupStoredScenario?: (projectId: string) => Promise<string | undefined>;
+  readonly lookupStoredProject?: (projectId: string) => Promise<{ readonly scenario?: string } | undefined>;
+}): Promise<V2WorkSubCategory | undefined> {
+  if (input.latestGameId || input.latestMotionId) return undefined;
+  const { design_scenario } = await resolveSuperAgentTurnDesignScenario(input);
+  return design_scenario ? designScenarioToV2WorkSubCategory(design_scenario) : undefined;
 }
 
 /**

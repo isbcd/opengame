@@ -998,7 +998,7 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
       workId: string | null;
       workType: 'ppt' | 'website' | 'prototype' | 'design' | 'none';
       studio: 'design';
-      workSubCategory?: 'mobile_app' | 'webgl';
+      workSubCategory?: 'mobile_app' | 'webgl' | 'image_design';
       userText: string;
       expected: string;
     }> = [
@@ -1013,6 +1013,8 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
       // Authoritative work_sub_category from cold archive or tracking_works overrides generic prompts without keywords
       { turnId: randomUUID(), workId: 'work-label-8', workType: 'prototype', studio: 'design', workSubCategory: 'webgl', userText: 'Make the hero section feel snappier', expected: 'webgl' },
       { turnId: randomUUID(), workId: 'work-label-db', workType: 'prototype', studio: 'design', userText: 'Add a login form to the start screen', expected: 'mobile_app' },
+      // Explicit turn-level work_sub_category (e.g. Image Artwork turn in a chat with an earlier deck work) must not be overwritten by tracking_works
+      { turnId: randomUUID(), workId: 'work-label-deck', workType: 'ppt', studio: 'design', workSubCategory: 'image_design', userText: 'Generate a minimalist geometric icon', expected: 'image_design' },
     ];
     const nowIso = new Date().toISOString();
     const expiresIso = new Date(Date.now() + 30 * 86_400_000).toISOString();
@@ -1046,7 +1048,10 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
           from(table: unknown) {
             const rows =
               table === trackingWorks
-                ? [{ workId: 'work-label-db', workSubCategory: 'mobile_app' }]
+                ? [
+                    { workId: 'work-label-db', workSubCategory: 'mobile_app' },
+                    { workId: 'work-label-deck', workSubCategory: 'deck' },
+                  ]
                 : table === workFeedback || table === trackingTurnRuns || table === workUsableMilestones
                   ? []
                   : [];

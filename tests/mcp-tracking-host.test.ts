@@ -20,6 +20,7 @@ import {
 import {
   resolveSuperAgentFeedbackDesignScenario,
   resolveSuperAgentTurnDesignScenario,
+  resolveSuperAgentTurnV2WorkSubCategory,
 } from '../gateway/super-agent-design-scenario.ts';
 import type {
   CloudBridgeWorkCreatedEvent,
@@ -524,6 +525,84 @@ test('Design Studio tool & SuperAgent scenario extraction covers all 9 tasks and
   const deckOnlyArtifacts = [
     { kind: 'design-project', projectId: 'd1', scenario: 'deck', createdAt: 1000 },
   ];
+  // Existing design-project (deck) followed by a Design Studio Image Artwork turn must resolve to image / image_design
+  // instead of leaking the stale deck artifact, while a turn touching d1 still resolves to deck and non-design turns return undefined.
+  const deckThenImageMessages = [
+    mixedMessages[0]!,
+    mixedMessages[1]!,
+    mixedMessages[4]!,
+    mixedMessages[5]!,
+  ];
+  assert.deepEqual(
+    await resolveSuperAgentTurnDesignScenario({
+      touchedDesignIds: [],
+      artifacts: deckOnlyArtifacts,
+      messages: deckThenImageMessages,
+      turnUserMessageId: 'u3',
+      safeIntent: 'slides',
+    }),
+    { design_scenario: 'image' },
+  );
+  assert.equal(
+    await resolveSuperAgentTurnV2WorkSubCategory({
+      touchedDesignIds: [],
+      artifacts: deckOnlyArtifacts,
+      messages: deckThenImageMessages,
+      turnUserMessageId: 'u3',
+      safeIntent: 'slides',
+    }),
+    'image_design',
+  );
+  assert.equal(
+    await resolveSuperAgentTurnV2WorkSubCategory({
+      touchedDesignIds: ['d1'],
+      artifacts: deckOnlyArtifacts,
+      messages: deckThenImageMessages,
+      turnUserMessageId: 'u3',
+      safeIntent: 'image',
+    }),
+    'deck',
+  );
+  assert.equal(
+    await resolveSuperAgentTurnV2WorkSubCategory({
+      touchedDesignIds: [],
+      artifacts: deckOnlyArtifacts,
+      messages: [
+        mixedMessages[0]!,
+        mixedMessages[1]!,
+        { id: 'u-followup', role: 'user', text: 'Tighten the copy on slide 2', mode: 'design', createdAt: 1500 },
+        { id: 'a-followup', role: 'assistant', text: 'Updated slide 2', createdAt: 1600 },
+      ],
+      turnUserMessageId: 'u-followup',
+      safeIntent: 'slides',
+    }),
+    'deck',
+  );
+  assert.equal(
+    await resolveSuperAgentTurnV2WorkSubCategory({
+      touchedDesignIds: [],
+      artifacts: deckOnlyArtifacts,
+      messages: [
+        mixedMessages[0]!,
+        mixedMessages[1]!,
+        { id: 'u-code-v2', role: 'user', text: 'Fix the CLI script', mode: 'coding', createdAt: 1900 },
+      ],
+      turnUserMessageId: 'u-code-v2',
+      safeIntent: 'coding',
+    }),
+    undefined,
+  );
+  assert.equal(
+    await resolveSuperAgentTurnV2WorkSubCategory({
+      latestGameId: 'g1',
+      touchedDesignIds: [],
+      artifacts: deckOnlyArtifacts,
+      messages: deckThenImageMessages,
+      turnUserMessageId: 'u3',
+      safeIntent: 'design',
+    }),
+    undefined,
+  );
   const deckThenCodingMessages = [
     mixedMessages[0]!,
     mixedMessages[1]!,

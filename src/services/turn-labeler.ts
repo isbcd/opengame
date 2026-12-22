@@ -250,9 +250,11 @@ export async function enrichTurnArchiveRecordsForLabeling(
   }
 
   return input.records.map((record) => {
+    // Preserve an explicit turn-level work_sub_category persisted at turn finish (e.g. an Image Artwork turn
+    // in a chat that also holds an earlier deck project); otherwise backfill from tracking_works.
     const workSubCategory =
-      (record.work_id ? workSubCategoryByWorkId.get(record.work_id) : undefined) ??
-      normalizeWorkSubCategory(record.work_sub_category);
+      normalizeWorkSubCategory(record.work_sub_category) ??
+      (record.work_id ? workSubCategoryByWorkId.get(record.work_id) : undefined);
     return {
       ...record,
       ...(workSubCategory ? { work_sub_category: workSubCategory } : {}),

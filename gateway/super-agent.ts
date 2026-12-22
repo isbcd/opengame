@@ -26,7 +26,7 @@ import {
   buildVisualVerifyToolResult, DEGRADED_VISUAL_VERIFICATION_INSTRUCTION,
   extractDegradedVisualErrorFields, isVisualVerifyTool,
 } from '../shared/visual-verification.ts';
-import { isDesignStudioImagePrompt, resolveSuperAgentFeedbackDesignScenario, resolveSuperAgentTurnDesignScenario }
+import { resolveSuperAgentFeedbackDesignScenario, resolveSuperAgentTurnDesignScenario, resolveSuperAgentTurnV2WorkSubCategory }
   from './super-agent-design-scenario.ts';
 import { classifyAudioKind, isAudioKind } from '../shared/audio-kind.ts';
 import { webAddress } from '../shared/browser.ts';
@@ -13352,7 +13352,7 @@ export class SuperAgentConversations {
       );
 
       const userTurnMsg = active.chat.messages.find(m => m.id === active.turnUserMessageId);
-      const v2WorkSubCategory = finishDesignScenario ? designScenarioToV2WorkSubCategory(finishDesignScenario) : (isDesignStudioImagePrompt(userTurnMsg, rawIntent ?? safeIntent) ? 'image_design' : undefined);
+      const v2WorkSubCategory = await resolveSuperAgentTurnV2WorkSubCategory({ latestGameId, latestMotionId, touchedDesignIds: active.touchedDesignIds, artifacts: active.chat.artifacts, messages: active.chat.messages, turnUserMessageId: active.turnUserMessageId, safeIntent: rawIntent ?? safeIntent, lookupStoredProject: id => designProjectsFor(this.store.directory).get(id) });
       const assistantReplyText = capturedTurnMessages
         .filter(m => m.role === 'assistant' && m.text?.trim())
         .map(m => m.text!.trim())
