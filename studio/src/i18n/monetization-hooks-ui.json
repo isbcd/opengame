@@ -119,7 +119,8 @@
     "Go to top up": "去充值",
     "Go to upgrade": "去升级",
     "Could not open billing page. Try again.": "无法打开账单页面，请重试。",
-    "Free (signup grant)": "免费"
+    "Free (signup grant)": "免费",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "配置已复制。升级 Plus 即可为外部 Agent 解锁云端生图、视频与音频生成额度。"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -241,7 +242,8 @@
     "Go to top up": "チャージへ",
     "Go to upgrade": "アップグレード",
     "Could not open billing page. Try again.": "請求ページを開けませんでした。もう一度お試しください。",
-    "Free (signup grant)": "無料"
+    "Free (signup grant)": "無料",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "設定をコピーしました。Plus にアップグレードすると、外部 Agent でクラウド画像・動画・音声生成が使えます。"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -363,7 +365,8 @@
     "Go to top up": "충전하기",
     "Go to upgrade": "업그레이드",
     "Could not open billing page. Try again.": "결제 페이지를 열 수 없습니다. 다시 시도해 주세요.",
-    "Free (signup grant)": "무료"
+    "Free (signup grant)": "무료",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "설정이 복사되었습니다. Plus로 업그레이드하면 외부 Agent에서 클라우드 이미지·비디오·오디오 생성을 바로 쓸 수 있습니다."
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -485,7 +488,8 @@
     "Go to top up": "Aufladen",
     "Go to upgrade": "Upgraden",
     "Could not open billing page. Try again.": "Abrechnungsseite konnte nicht geöffnet werden. Bitte erneut versuchen.",
-    "Free (signup grant)": "Kostenlos"
+    "Free (signup grant)": "Kostenlos",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Konfiguration kopiert. Upgraden Sie auf Plus, um Cloud-Bilder, Videos und Audio für Ihren externen Agent freizuschalten."
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -607,7 +611,8 @@
     "Go to top up": "Recharger",
     "Go to upgrade": "Mettre à niveau",
     "Could not open billing page. Try again.": "Impossible d'ouvrir la page de facturation. Réessayez.",
-    "Free (signup grant)": "Gratuit"
+    "Free (signup grant)": "Gratuit",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuration copiée. Passez à Plus pour débloquer la génération cloud d’images, de vidéos et d’audio pour votre agent externe."
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -729,7 +734,8 @@
     "Go to top up": "Пополнить",
     "Go to upgrade": "Обновить тариф",
     "Could not open billing page. Try again.": "Не удалось открыть страницу оплаты. Попробуйте ещё раз.",
-    "Free (signup grant)": "Бесплатно"
+    "Free (signup grant)": "Бесплатно",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Конфигурация скопирована. Перейдите на Plus, чтобы открыть облачную генерацию изображений, видео и аудио для внешнего агента."
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -851,7 +857,8 @@
     "Go to top up": "Recargar",
     "Go to upgrade": "Mejorar plan",
     "Could not open billing page. Try again.": "No se pudo abrir la página de facturación. Inténtalo de nuevo.",
-    "Free (signup grant)": "Gratis"
+    "Free (signup grant)": "Gratis",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuración copiada. Mejora a Plus para desbloquear generación en la nube de imágenes, video y audio para tu agente externo."
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -973,7 +980,8 @@
     "Go to top up": "Recarregar",
     "Go to upgrade": "Fazer upgrade",
     "Could not open billing page. Try again.": "Não foi possível abrir a página de cobrança. Tente novamente.",
-    "Free (signup grant)": "Grátis"
+    "Free (signup grant)": "Grátis",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuração copiada. Faça upgrade para o Plus para liberar geração na nuvem de imagens, vídeo e áudio para seu agente externo."
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -1095,7 +1103,8 @@
     "Go to top up": "Ricarica",
     "Go to upgrade": "Effettua upgrade",
     "Could not open billing page. Try again.": "Impossibile aprire la pagina di fatturazione. Riprova.",
-    "Free (signup grant)": "Gratis"
+    "Free (signup grant)": "Gratis",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configurazione copiata. Passa a Plus per sbloccare la generazione cloud di immagini, video e audio per il tuo agente esterno."
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1217,6 +1226,7 @@
     "Go to top up": "Yükleme yap",
     "Go to upgrade": "Yükselt",
     "Could not open billing page. Try again.": "Faturalandırma sayfası açılamadı. Tekrar deneyin.",
-    "Free (signup grant)": "Ücretsiz"
+    "Free (signup grant)": "Ücretsiz",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Yapılandırma kopyalandı. Harici Agent’ınız için bulut görsel, video ve ses üretimini açmak üzere Plus’a yükseltin."
   }
 }
