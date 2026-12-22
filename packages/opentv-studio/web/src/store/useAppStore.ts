@@ -165,6 +165,28 @@ export interface RefreshTemplatesResult {
   aborted?: boolean;
 }
 
+export function wouldCreateCanvasCycle(
+  edges: ReadonlyArray<{ source: string; target: string }>,
+  source: string,
+  target: string,
+): boolean {
+  if (!source || !target) return false;
+  if (source === target) return true;
+  const visited = new Set<string>();
+  const queue: string[] = [target];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    for (const edge of edges) {
+      if (edge.source !== current) continue;
+      if (edge.target === source) return true;
+      if (!visited.has(edge.target)) queue.push(edge.target);
+    }
+  }
+  return false;
+}
+
 export interface ToastItem {
   id: string;
   kind: 'info' | 'success' | 'warning' | 'error';
@@ -893,7 +915,7 @@ export interface AppState extends ConfirmationState {
     measured: Record<string, { width?: number; height?: number }>,
   ) => void;
   branchNode: (nodeId: string) => CanvasNode | undefined;
-  connectNodes: (source: string, target: string, sourceHandle?: string | null, targetHandle?: string | null) => void;
+  connectNodes: (source: string, target: string, sourceHandle?: string | null, targetHandle?: string | null) => boolean;
   selectNode: (nodeId: string | null) => void;
   setSelectedNodeIds: (ids: string[]) => void;
   setSelectedEdgeIds: (ids: string[]) => void;
@@ -1069,6 +1091,7 @@ export interface AppState extends ConfirmationState {
 
   pushToast: (message: string, kind?: ToastItem['kind'], billing?: LinkBilling) => void;
   dismissToast: (id: string) => void;
+  clearToasts: () => void;
   markCheckoutOutbound: (plan?: typeof planCheckout) => void;
   clearSessionExpired: () => void;
   syncAccountOnReturn: (fromOtherTab?: boolean) => Promise<void>;
@@ -2311,7 +2334,12 @@ function createAppStore(
     if (hasUnsavedChanges() && !await confirmCanvasLeave()) return undefined;
     workspaceNavSeq += 1;
     try {
-      const canvas = await api.createCanvas(projectId, name);
+      const existing = get().projects.find((p) => p.id === projectId)?.canvases ?? [];
+      const taken = new Set(existing.map((c) => c.name.trim().toLowerCase()));
+      let nextIdx = existing.length + 1;
+      while (taken.has(`canvas ${nextIdx}`)) nextIdx += 1;
+      const resolvedName = name?.trim() || `Canvas ${nextIdx}`;
+      const canvas = await api.createCanvas(projectId, resolvedName);
       const { project } = await api.getProject(projectId);
       set((state) => ({
         projects: state.projects.map((p) => (p.id === projectId ? project : p)),
@@ -3053,16 +3081,26 @@ function createAppStore(
 
   connectNodes: (source, target, sourceHandle, targetHandle) => {
     const { activeProjectId, activeCanvasId, canvases, locale } = get();
-    if (!activeProjectId || !activeCanvasId || source === target) return;
+    if (!activeProjectId || !activeCanvasId || source === target) return false;
     const key = canvasKey(activeProjectId, activeCanvasId);
     const current = canvases[key];
-    if (!current) return;
+    if (!current) return false;
 
     let srcNode = current.nodes.find((n) => n.id === source);
     let tgtNode = current.nodes.find((n) => n.id === target);
-    if (!srcNode || !tgtNode) return;
+    if (!srcNode || !tgtNode) return false;
 
     const isZh = locale === 'zh-CN';
+    if (wouldCreateCanvasCycle(current.edges, source, target)) {
+      get().pushToast(
+        isZh
+          ? '不能形成循环连线，请保持工作流为单向依赖'
+          : 'Cannot create a circular connection (DAG cycle)',
+        'warning',
+      );
+      return false;
+    }
+
     if (srcNode.data.uploadState === 'uploading' || tgtNode.data.uploadState === 'uploading') {
       const involvesEditor = tgtNode.type === 'editor' || srcNode.type === 'editor';
       get().pushToast(
@@ -3075,7 +3113,7 @@ function createAppStore(
             : 'Please wait for asset upload to finish before connecting',
         'warning',
       );
-      return;
+      return false;
     }
 
     const normalizedSourceHandle =
@@ -3092,7 +3130,7 @@ function createAppStore(
         isZh ? '暂不支持将此类节点直接相连' : 'These nodes cannot be connected directly',
         'warning',
       );
-      return;
+      return false;
     }
 
     let nodesWorking = current.nodes;
@@ -3171,7 +3209,7 @@ function createAppStore(
       const alreadyLinked = edgesWorking.some(
         (e) => e.source === srcNode!.id && e.target === tgtNode!.id,
       );
-      if (alreadyLinked) return;
+      if (alreadyLinked) return true;
       const srcPort = getNodeOutputPorts(srcNode.type)[0];
       const fallbackChannel = srcPort?.channel ?? 'text';
       plan = {
@@ -3187,9 +3225,9 @@ function createAppStore(
         isZh ? '暂不支持将此类节点直接相连' : 'These nodes cannot be connected directly',
         'warning',
       );
-      return;
+      return false;
     }
-    if (plan.status === 'duplicate') return;
+    if (plan.status === 'duplicate') return true;
 
     get().pushHistorySnapshot();
     trackUiClick('canvas_create', 'connect_nodes', {
@@ -3232,6 +3270,7 @@ function createAppStore(
       selectedEdgeIds: state.selectedEdgeIds.filter((id) => validEdgeIds.has(id)),
     }));
     void get().saveActiveCanvas();
+    return true;
   },
 
   selectNode: (nodeId) => {
@@ -3757,6 +3796,18 @@ function createAppStore(
 
   refreshModels: async (opts) => {
     if (isCloud() && !host) {
+      const normalizeCloudModel = (m: ModelDescriptor, providerId: string): ModelDescriptor => {
+        const isSeedance25 = m.modality === 'video' && /seedance-2\.5/i.test(m.id);
+        const supportedModes = isSeedance25 && m.supportedModes && !m.supportedModes.includes('text-to-video')
+          ? ['text-to-video' as const, ...m.supportedModes]
+          : m.supportedModes;
+        return {
+          ...m,
+          supportedModes,
+          providerKind: 'opendesign-account' as const,
+          providerId,
+        };
+      };
       const request = ++modelRequest;
       try {
         const { models: liveModels, warnings } = await api.listModelsWithWarnings({
@@ -3767,11 +3818,7 @@ function createAppStore(
         });
         if (request !== modelRequest) return false;
         if (liveModels.length > 0) {
-          const normalized = liveModels.map(m => ({
-            ...m,
-            providerKind: 'opendesign-account' as const,
-            providerId: m.providerId || 'opendesign-account',
-          }));
+          const normalized = liveModels.map(m => normalizeCloudModel(m, m.providerId || 'opendesign-account'));
           set({
             models: normalized,
             modelsLoaded: true,
@@ -3784,8 +3831,9 @@ function createAppStore(
       } catch {
         if (request !== modelRequest) return false;
       }
-      const models = initialModels.filter(m => m.providerKind !== 'local-video' && m.providerKind !== 'local-agent')
-        .map(m => ({ ...m, providerKind: 'opendesign-account' as const, providerId: 'opendesign' }));
+      const models = initialModels
+        .filter(m => m.providerKind !== 'local-video' && m.providerKind !== 'local-agent')
+        .map(m => normalizeCloudModel(m, 'opendesign'));
       set({ models, modelsLoaded: true, modelsStatus: 'ready', modelDefaults: modelDefaults(models, {}) });
       return true;
     }
@@ -4808,8 +4856,8 @@ function createAppStore(
     const previous = get().toasts.find(t => !billing && !t.billing && t.kind === kind && t.message === displayMessage);
     if (previous) get().dismissToast(previous.id);
     set((state) => ({ toasts: [...state.toasts, { id, kind, message: displayMessage, billing }] }));
-    if (billing || kind === 'error') return;
-    const duration = kind === 'success' ? 2600 : 4200;
+    if (billing) return;
+    const duration = kind === 'error' ? 6000 : kind === 'success' ? 2600 : 4200;
     toastTimers.set(id, window.setTimeout(() => get().dismissToast(id), duration));
   },
 
@@ -4817,6 +4865,12 @@ function createAppStore(
     window.clearTimeout(toastTimers.get(id));
     toastTimers.delete(id);
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
+  },
+
+  clearToasts: () => {
+    for (const timer of toastTimers.values()) window.clearTimeout(timer);
+    toastTimers.clear();
+    set((state) => (state.toasts.length ? { toasts: [] } : state));
   },
 
   handleAppEvent: (event) => {

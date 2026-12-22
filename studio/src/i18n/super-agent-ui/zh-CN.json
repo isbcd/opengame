@@ -1543,5 +1543,16 @@
   "Add sound effects and a victory summary modal…": "加上背景音效和通关结算弹窗…",
   "Describe your next refinement or iteration…": "继续优化当前作品细节，或提出下一轮修改想法…",
   "Try a different visual style or palette…": "尝试换一种视觉风格或配色方案…",
-  "Polish copy, layout details, or export format…": "补充导出格式、交互细节或文案微调…"
+  "Polish copy, layout details, or export format…": "补充导出格式、交互细节或文案微调…",
+  "Archived project — read-only. You can ask Super Agent to inspect or explain it.": "已归档只读项目 — 可让 Super Agent 分析或讲解内容，无法直接修改。",
+  "Read-only workspace — you can ask Super Agent questions, but edits are disabled.": "当前工作空间为只读状态 — 可向 Super Agent 咨询，暂不支持修改。",
+  "Read-only project — Super Agent can inspect or explain it. Fork to make edits.": "只读项目 — 可向 Super Agent 咨询或分析；如需修改，请先 Fork 为可写副本。",
+  "Read-only project — Super Agent can inspect or explain it, but cannot modify it directly.": "只读项目 — 可向 Super Agent 咨询或分析，暂不支持直接修改。",
+  "Fork to edit": "Fork 并编辑",
+  "Forking…": "正在 Fork…",
+  "Could not fork this project. Try again.": "Fork 项目失败，请重试。",
+  "Ask Super Agent about \"{title}\", or Fork first to request edits…": "向 Super Agent 咨询《{title}》的细节，或先 Fork 后再让 AI 修改…",
+  "Ask Super Agent to inspect or explain \"{title}\"…": "向 Super Agent 咨询或分析《{title}》…",
+  "Ask Super Agent about this project, or Fork first to request edits…": "向 Super Agent 咨询此项目的细节，或先 Fork 后再让 AI 修改…",
+  "Ask Super Agent to inspect or explain this read-only project…": "向 Super Agent 咨询或分析此只读项目…"
 }

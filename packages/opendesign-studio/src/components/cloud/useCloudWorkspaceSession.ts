@@ -104,6 +104,7 @@ function toCollabContext(
     workspaceType: ws.workspaceType,
     workspaceMemberId: ws.workspaceMemberId,
     appUserId: payload.user?.appUserId ?? null,
+    selfAvatarUrl: payload.user?.avatarUrl ?? null,
     role: ws.role,
     memberStatus: 'active',
     lifecycleState: ws.lifecycleState,
