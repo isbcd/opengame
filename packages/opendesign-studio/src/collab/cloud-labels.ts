@@ -3,7 +3,7 @@ import type { Locale } from '../i18n/types';
 // Project-specific copy shared by both header hosts.
 export const cloudLabels: Record<Locale, [fork: string, privateLabel: string, resolve: string, resolved: string]> = {
   en: ['Fork to my projects', 'Only me', 'Resolve', 'Resolved'],
-  'zh-CN': ['Fork 到我的项目', '仅自己可见', '解决', '已解决'],
+  'zh-CN': ['创建副本', '仅自己可见', '解决', '已解决'],
   'zh-TW': ['Fork 到我的專案', '僅自己可見', '解決', '已解決'],
   id: ['Fork ke proyek saya', 'Hanya saya', 'Selesaikan', 'Selesai'],
   de: ['In meine Projekte forken', 'Nur für mich', 'Erledigen', 'Erledigt'],
