@@ -1353,6 +1353,13 @@ describe('ScenarioWorkspace', () => {
     expect(container.querySelector('[data-hero-channel-select]')?.textContent).toContain('All-channel kit');
     expect(container.querySelector('[data-hero-style-select]')).toBeTruthy();
     expect(container.querySelector('#om-ads-templates-heading')?.textContent).toContain('Marketing templates');
+
+    // Hero stage default video must always have a poster, and below-the-fold template cards must stay lazy.
+    const heroVideo = container.querySelector('.om-kit-stage video');
+    expect(heroVideo?.getAttribute('poster')).toMatch(/^https:\/\/r\.open-design\.ai\/files\/[a-f0-9]+$/);
+    const templateImages = [...container.querySelectorAll('.om-ads-justified-rows img')];
+    expect(templateImages.length).toBeGreaterThan(0);
+    expect(templateImages.every(img => img.getAttribute('loading') === 'lazy')).toBe(true);
   });
 
   it('localizes Ads Studio hub copy in zh-CN', async () => {
