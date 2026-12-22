@@ -5318,6 +5318,7 @@ function createAppStore(
     hasUnsavedChanges,
     flushBeforeMutation,
     updateJob,
+    confirmCloudRun: runId => { if (receive) receive.confirmed(runId); },
     applyJobList,
     workspaceFailure,
   };

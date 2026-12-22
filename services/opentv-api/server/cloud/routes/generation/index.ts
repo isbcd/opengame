@@ -77,7 +77,7 @@ export function generation(db: Pool, connection?: Transport, options: Generation
       });
       if (!result.jobs) return c.json(result, result.code);
       const { id: jobId, runId } = result.jobs[0];
-      return c.json({ jobId, runId, jobs: result.jobs }, 202);
+      return c.json({ jobId, runId, jobs: result.jobs.map(jobResponse) }, 202);
     } catch (error) {
       if (error instanceof SyntaxError || error instanceof InvalidGraph) {
         const message = 'Invalid generation input. / 生成参数无效。';
@@ -196,7 +196,7 @@ export function generation(db: Pool, connection?: Transport, options: Generation
       if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
     }
     const job = await cancel(db, bus(), actor.workspaceId, jobId);
-    return job ? c.json(job) : c.notFound();
+    return job ? c.json(jobResponse(job)) : c.notFound();
   });
   app.get('/jobs/:id', async c => {
     const actor = c.get('actor');

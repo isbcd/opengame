@@ -1527,6 +1527,7 @@ it('publishes committed media outcomes with the original run time on retry, fail
     const job = {
       id: 'stitch', runId: 'run', runCreatedAt: new Date(0), projectId: 'p', canvasId: 'c', nodeId: 'n',
       status, errorCode: status === 'failed' ? 'MEDIA_STITCH_FAILED' : null,
+      errorMessage: status === 'succeeded' ? null : 'private media diagnostic #123',
     };
     const db = { async query(sql: string, params: unknown[]) {
       assert.match(sql, /r.created_at AS "runCreatedAt"/);
@@ -1540,6 +1541,6 @@ it('publishes committed media outcomes with the original run time on retry, fail
     } } as unknown as Transport['client'];
     await publishJobSnapshots(db, bus, 'workspace', ['stitch']);
     assert.equal(events.length, 1);
-    assert.deepEqual(JSON.parse(events[0]).payload.job, { ...job, runCreatedAt: new Date(0).toISOString() });
+    assert.deepEqual(JSON.parse(events[0]).payload.job, { ...job, errorMessage: null, runCreatedAt: new Date(0).toISOString() });
   }
 });

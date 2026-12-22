@@ -1,4 +1,3 @@
-import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
 import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-limit.ts';
 import type { CloudJob } from '../api/cloudJobs.ts';
 import { cloudEn, cloudZh } from '../i18n/cloud.ts';
@@ -8,13 +7,24 @@ import type { Locale } from '../i18n/locale.ts';
 export const nodeKey = (project: string | null, canvas: string | null, node: string) =>
   JSON.stringify([project, canvas, node]);
 
+// Select a representative only for the node marker. The jobs list and successful
+// assets retain every take. IDs break ties only between equivalent outcomes.
+function preferTake(current: CloudJob, incoming: CloudJob) {
+  const rank = (job: CloudJob) => job.status === 'error' ? 3 : job.status === 'completed' ? 2 : job.finishedAt ? 0 : 1;
+  const diff = rank(incoming) - rank(current);
+  return diff > 0 || (diff === 0 && incoming.id < current.id);
+}
+
 // The list is newest first, including on servers that omit runCreatedAt.
-export function latestNodeJobs(jobs: WorkflowJob[]) {
-  const latest = new Map<string, WorkflowJob>();
+export function latestNodeJobs(jobs: CloudJob[]) {
+  const latest = new Map<string, CloudJob>();
   for (const job of jobs) {
     if (!job.nodeId) continue;
     const key = nodeKey(job.projectId, job.canvasId, job.nodeId);
-    if (!latest.has(key)) latest.set(key, job);
+    const current = latest.get(key);
+    if (!current || (current.runId && current.runId === job.runId && preferTake(current, job))) {
+      latest.set(key, job);
+    }
   }
   return latest;
 }
@@ -107,8 +117,9 @@ export function cloudFailures(workspace: string, signal: AbortSignal,
   }
 
   function receive(previous: CloudJob | undefined, job: CloudJob, live: boolean) {
-    if (signal.aborted || !job.runId || !job.nodeId) return false;
+    if (signal.aborted || !job.runId || !job.nodeId || job.nodeId === '__stitch__') return false;
     if (previous?.id === job.id && previous.finishedAt) return false;
+    if (previous?.runId === job.runId && previous.id !== job.id && !preferTake(previous, job)) return false;
     if (previous?.runCreatedAt && job.runCreatedAt && previous.runCreatedAt > job.runCreatedAt) return false;
     const run = job.runId;
     const recorded = seen.get(run);
@@ -134,6 +145,9 @@ export function cloudFailures(workspace: string, signal: AbortSignal,
     return true;
   }
   return Object.assign(receive, {
+    confirmed(run: string) {
+      if (!signal.aborted && run && !seen.has(run)) remember(run, false);
+    },
     revisit() {
       if (!signal.aborted) for (const [run, jobs] of deferred) deliver(run, jobs);
     },

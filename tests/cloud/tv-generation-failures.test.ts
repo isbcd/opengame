@@ -97,7 +97,7 @@ test('a second page load restores the strip but only a different workspace can a
 });
 
 test('newest-first snapshots from older servers keep a successful retry and isolate canvases', () => {
-  const retry = job({ id: 'retry', status: 'succeeded', runCreatedAt: undefined });
+  const retry = job({ id: 'retry', runId: 'new-run', status: 'succeeded', runCreatedAt: undefined });
   const other = job({ canvasId: 'other', runCreatedAt: undefined });
   const snapshot = latestNodeJobs([retry, other, job({ runCreatedAt: undefined })]);
   assert.deepEqual([...snapshot.values()], [retry, other]);
@@ -115,4 +115,39 @@ test('only recognized cloud codes can select a reason in either language', () =>
   for (const locale of ['en-US', 'zh-CN'] as const) {
     assert.equal(failureMessage(job({ errorCode: 'UNRECOGNIZED', errorMessage }), locale), failureMessage(job(), locale));
   }
+});
+
+test('the newest node run keeps any failed take regardless of list order or later sibling events', () => {
+  const fail = job({ id: 'z' });
+  const success = job({ id: 'a', status: 'succeeded', runCreatedAt: fail.runCreatedAt });
+  const retry = job({ id: 'retry', runId: 'retry', status: 'succeeded', runCreatedAt: '2099-01-01T00:00:00Z' });
+  for (const siblings of [[success, fail], [fail, success]]) {
+    assert.deepEqual([...latestNodeJobs(siblings).values()], [fail]);
+    assert.deepEqual([...latestNodeJobs([retry, ...siblings]).values()], [retry]);
+  }
+  const receive = cloudFailures('batch', new AbortController().signal, () => true);
+  assert.equal(receive(fail, success, true), false);
+  assert.equal(receive(fail, retry, true), true);
+});
+
+test('synthetic export failures stay with the export UI across reconnect and refresh', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const receive = cloudFailures('export', new AbortController().signal, () => assert.fail('duplicate export toast'));
+  const stitch = job({ nodeId: '__stitch__' });
+  for (const live of [false, true]) assert.equal(receive(undefined, stitch, live), false);
+  t.mock.timers.tick(300);
+});
+
+test('a confirmed run survives clock skew without announcing other old runs', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const runs: string[] = [];
+  const receive = cloudFailures('clock', new AbortController().signal, jobs => {
+    runs.push(jobs[0].runId!);
+    return true;
+  });
+  receive.confirmed('run');
+  receive(undefined, job({ runCreatedAt: old }), false);
+  receive(undefined, job({ runId: 'old', runCreatedAt: old }), false);
+  t.mock.timers.tick(300);
+  assert.deepEqual(runs, ['run']);
 });

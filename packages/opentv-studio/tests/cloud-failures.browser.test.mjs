@@ -37,7 +37,7 @@ before(async () => {
         });
         api.getCanvas = async () => { throw Error('offline'); };
         api.listJobs = async projectId => [workflowJob({ ...row, projectId })];
-        Object.assign(window, { store, send, mount, getTranslations, remakeErrorMessage, pollCloudResult });
+        Object.assign(window, { store, api, row, workflowJob, send, mount, getTranslations, remakeErrorMessage, pollCloudResult });
         createRoot(document.querySelector('#root')).render(
           <ReactFlowProvider><NodeFrame id="n" nodeType="image" selected={false}
             data={{status:'completed',label:'Previous image'}}>
@@ -169,5 +169,38 @@ test('all Adapt jobs localize terminal codes and hide missing or unrecognized re
     }, locale);
     const generic = locale === 'en-US' ? 'Generation failed. Please try again.' : '生成失败，请重试';
     assert.deepEqual(messages.results, Array(6).fill([generic, generic, messages.timeout]).flat());
+  }
+});
+
+test('a successful sibling keeps the failed take visible and retains the image until a new run', async t => {
+  const page = await fixture(t);
+  await page.evaluate(() => {
+    window.send({ id: 'failed' });
+    window.send({ id: 'successful', status: 'succeeded' });
+  });
+  const generic = 'Generation failed. Please try again.';
+  assert.deepEqual(await feedback(page), { messages: [generic], strip: generic });
+  assert.equal(await page.locator('img[alt="Previous result"]').count(), 1);
+  await page.evaluate(() => window.send({ id: 'retry', runId: 'retry', status: 'succeeded' }));
+  assert.equal((await feedback(page)).strip, '');
+});
+
+test('reconnecting preserves partial failures in either list order and leaves export feedback to the exporter', async t => {
+  const page = await fixture(t);
+  for (const reverse of [false, true]) {
+    await page.evaluate(reverse => {
+      const { api, row, workflowJob, store } = window;
+      const rows = [
+        { ...row, id: 'success', status: 'succeeded' },
+        { ...row, id: 'failed' },
+        { ...row, id: 'export', runId: 'export', nodeId: '__stitch__' },
+      ];
+      api.listJobs = async () => (reverse ? rows.reverse() : rows).map(workflowJob);
+      store.getState().handleAppEvent({ type: 'connected' });
+    }, reverse);
+    const generic = 'Generation failed. Please try again.';
+    assert.deepEqual(await feedback(page), { messages: [generic], strip: generic });
+    assert.deepEqual(await page.evaluate(() => window.store.getState().jobs.map(j => j.id).sort()),
+      ['export', 'failed', 'success']);
   }
 });

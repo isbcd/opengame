@@ -110,11 +110,12 @@ export const jobView = `SELECT j.job_id AS id, j.run_id AS "runId", r.project_id
 
 // Legacy failures can have neither field. Use the same fallback on every read and event.
 export function jobResponse(job: JobView): JobView {
-  if (job.status !== 'failed') return job;
+  // Diagnostics can include provider text even while an order is being reconciled.
+  if (job.status !== 'failed') return job.errorMessage == null ? job : { ...job, errorMessage: null };
   if (job.projectId === 'adapt-studio' && job.nodeId.startsWith('adapt_')) {
     return { ...job, errorCode: adaptErrorCode(job.errorCode) ?? 'GENERATION_FAILED', errorMessage: null };
   }
-  return job.errorCode?.trim() ? job : { ...job, errorCode: 'GENERATION_FAILED' };
+  return { ...job, errorCode: job.errorCode?.trim() || 'GENERATION_FAILED', errorMessage: null };
 }
 
 function publishProgress(events: Pick<Redis, 'publish'>, ws: string, job: JobView) {

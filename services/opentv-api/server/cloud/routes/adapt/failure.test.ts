@@ -152,7 +152,7 @@ it('returns a safe failure code on detail, list and progress for all generation 
     const adapt = nodeId.startsWith('adapt_');
     const projectId = adapt ? 'adapt-studio' : 'project';
     for (const code of [null, adapt ? 'MODEL_TIMEOUT' : 'UPSTREAM_HTTP_429']) {
-      const row = { id: 'job', projectId, nodeId, status: 'failed', errorCode: code, errorMessage: null };
+      const row = { id: 'job', projectId, nodeId, status: 'failed', errorCode: code, errorMessage: 'private upstream record #123' };
       const db = { query: async () => ({ rows: [row] }) } as unknown as Pool;
       const messages: string[] = [];
       const client = {
@@ -165,7 +165,7 @@ it('returns a safe failure code on detail, list and progress for all generation 
       const list = await (await app.request('/generation/jobs')).json() as unknown[];
       const detail = await (await app.request('/generation/jobs/job')).json();
       await publishJobSnapshots(db, client, 'ws', ['job']);
-      const expected = { ...row, errorCode: code ?? 'GENERATION_FAILED' };
+      const expected = { ...row, errorCode: code ?? 'GENERATION_FAILED', errorMessage: null };
       assert.deepEqual(detail, expected);
       assert.deepEqual(list, [expected]);
       assert.deepEqual(JSON.parse(messages[0]).payload.job, expected);
@@ -183,3 +183,32 @@ it('signals a committed Adapt failure even without a safe hint and survives a no
   await assert.rejects(execute(db, ticket, api), { message: 'private diagnostic' });
   assert.deepEqual(history, ['failed', 'publish:job']);
 });
+
+it('handles a hint store rejection after the deadline without an unhandled rejection', async () => {
+  const { tryHint } = await import('../../adapt-errors.ts');
+  const delayed = Promise.withResolvers<string>();
+  assert.equal(await tryHint(() => delayed.promise), undefined);
+  delayed.reject(new Error('late publish failure'));
+  await new Promise(resolve => setImmediate(resolve));
+});
+
+for (const path of ['jobs/job/cancel', 'projects/p/canvases/c/run']) {
+  it('redacts stored diagnostics on terminal replay via ' + path, async () => {
+    const job = { id: 'job', runId: 'r', projectId: 'p', canvasId: 'c', nodeId: 'image',
+      status: 'failed', errorCode: 'MODEL_TIMEOUT', errorMessage: 'provider record #123' };
+    const query = async (sql: string) => ({
+      rows: [sql.includes('j.job_id AS id') ? job : { project_id: 'p', owner_member_id: actor.memberId }], rowCount: 1,
+    });
+    const db = { query, connect: async () => ({ query, release() {} }) } as unknown as Pool;
+    const bus = { load: async () => ({ steps: [] }), client: { publish: async () => 1 } } as unknown as Transport;
+    const app = router();
+    app.use('*', async (c, next) => { c.set('actor', actor); c.set('sessionSecret', 'test'); await next(); });
+    app.route('/generation', generation(db, bus));
+    const res = await app.request('/generation/' + path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ quoteId: 'q' }),
+    });
+    assert.equal(res.status, path.endsWith('/run') ? 202 : 200);
+    const result = await res.json() as { jobs?: unknown[] };
+    assert.deepEqual(result.jobs?.[0] ?? result, { ...job, errorMessage: null });
+  });
+}
