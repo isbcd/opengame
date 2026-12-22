@@ -22,7 +22,7 @@ import { CloudError } from '../contracts/errors.ts';
 import { BuiltinTemplateGameSource, createGameTemplateRootResolver } from '../services/game-play-service.ts';
 import type { TvInternalTemplateItem } from '../../packages/opentv-contracts/index.ts';
 import { tvActorFromAuth } from './pilot-tv-kernel.ts';
-import type { McpDomainPorts } from './tool-dispatcher.ts';
+import type { McpDomainPorts, McpToolCallMeta } from './tool-dispatcher.ts';
 
 type Args = Record<string, unknown>;
 
@@ -978,7 +978,7 @@ function resolveSubAction(
 export interface PreparedPilotMotionCall {
   readonly write: boolean;
   readonly scopes: readonly PatScope[];
-  execute(auth: AuthContext, ports: McpDomainPorts, boundSessionId?: string): Promise<Args>;
+  execute(auth: AuthContext, ports: McpDomainPorts, boundSessionId?: string, meta?: McpToolCallMeta): Promise<Args>;
 }
 
 /**
@@ -1447,11 +1447,11 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
           return {
             write: true,
             scopes: ['exports:write'],
-            async execute(auth, ports) {
+            async execute(auth, ports, _boundSessionId, meta) {
               if (!ports.exports) {
                 throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });
               }
-              const res = await ports.exports.exportCancel(auth, { projectId, requestId, jobId: rest.jobId });
+              const res = await ports.exports.exportCancel(auth, { projectId, requestId, jobId: rest.jobId, ...(rest.cancel_reason !== undefined ? { cancel_reason: rest.cancel_reason } : {}), ...(rest.cancelReason !== undefined ? { cancelReason: rest.cancelReason } : {}) }, meta);
               return { studio: 'motion', ...res };
             },
           };
@@ -1462,7 +1462,7 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
         return {
           write: true,
           scopes: subAction === 'record_review' ? ['projects:write'] : ['exports:write'],
-          async execute(auth, ports) {
+          async execute(auth, ports, _boundSessionId, meta) {
             if (!ports.exports) {
               throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });
             }
@@ -1471,7 +1471,7 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
               action: subAction,
               projectId,
               ...(requestId ? { requestId } : {}),
-            });
+            }, meta);
             return { studio: 'motion', ...res };
           },
         };
