@@ -3,6 +3,7 @@ import type { Locale } from '../../i18n/types';
 export interface CloudVisualEditStrings {
   title: string;
   movePanel: string;
+  saved: string;
   unsaved: string;
   undo: string;
   redo: string;
@@ -49,6 +50,7 @@ export interface CloudVisualEditStrings {
 const en: CloudVisualEditStrings = {
   title: 'Visual Edit',
   movePanel: 'Move properties panel with the arrow keys or drag',
+  saved: 'Saved',
   unsaved: 'Unsaved',
   undo: 'Undo',
   redo: 'Redo',
@@ -95,6 +97,7 @@ const en: CloudVisualEditStrings = {
 const zhCN: CloudVisualEditStrings = {
   title: '可视化手改',
   movePanel: '拖动或用方向键移动属性面板',
+  saved: '已保存',
   unsaved: '未保存',
   undo: '撤销',
   redo: '重做',
@@ -141,6 +144,7 @@ const zhCN: CloudVisualEditStrings = {
 const zhTW: CloudVisualEditStrings = {
   title: '視覺化手改',
   movePanel: '拖曳或用方向鍵移動屬性面板',
+  saved: '已儲存',
   unsaved: '未儲存',
   undo: '復原',
   redo: '重做',

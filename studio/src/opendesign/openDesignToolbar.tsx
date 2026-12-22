@@ -3,7 +3,7 @@ import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { CloudToolbarProvider, type CloudToolbarPopoverProps } from '../../../packages/opendesign-studio/src/components/cloud/CloudToolbarButton';
 import { ColorField } from '../components/editor/propertyPanelColor';
-import { FieldTextarea } from '../components/ui/FormField';
+import { FieldInput, FieldTextarea } from '../components/ui/FormField';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { MenuPanel } from '../components/ui/MenuPanel';
 import { Popover } from '../components/ui/Popover';
@@ -20,7 +20,7 @@ function PanelPopover({ label, ...props }: CloudToolbarPopoverProps) {
 export function OpenDesignToolbarProvider({ children }: { children: ReactNode }) {
   const { showToast, toasts, dismissToast } = useToast();
   const controls = useMemo(() => ({
-    ColorField, FieldTextarea, Menu, MenuItem, PanelPopover, Select, Toggle, Tooltip, showToast,
+    ColorField, FieldInput, FieldTextarea, Menu, MenuItem, PanelPopover, Select, Toggle, Tooltip, showToast,
   }), [showToast]);
   return (
     <CloudToolbarProvider value={controls}>

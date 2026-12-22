@@ -18,7 +18,7 @@ const exportMediaExtensions = new Map(Object.entries({
   'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/flac': 'flac',
 }));
 
-export function fail(status: 400 | 404 | 409 | 413 | 422, code: string): never {
+export function fail(status: 400 | 403 | 404 | 409 | 413 | 422, code: string): never {
   throw Object.assign(new Error(code), { status, code });
 }
 

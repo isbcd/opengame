@@ -63,6 +63,9 @@ test('OPEND-8385: POST node takes switches activeTakeIndex, propagates stale, an
     async query(sql: string, params?: unknown[]) {
       const text = sql.replace(/\s+/g, ' ').trim();
       if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      if (text.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects p')) {
+        return { rows: [{ owner_member_id: 'mem_test', visibility: 'team' }], rowCount: 1 };
+      }
       if (text.includes('SELECT canvas_id AS id, graph') && text.includes('FOR UPDATE')) {
         return {
           rows: [{ id: 'c1', graph: storedGraph, nodePositions: {}, revision: String(revision) }],
@@ -317,6 +320,9 @@ test('OPEND-8372: POST /projects/:id/canvases/:cid/stitch enqueues media stitch 
     async query(sql: string, params?: unknown[]) {
       const text = sql.replace(/\s+/g, ' ').trim();
       if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      if (text.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects p')) {
+        return { rows: [{ owner_member_id: 'mem_test', visibility: 'team' }], rowCount: 1 };
+      }
       if (text.includes('SELECT graph, node_positions AS "nodePositions", revision::text FROM tv_canvases')) {
         return {
           rows: [{ graph: { nodes: [], edges: [] }, nodePositions: {}, revision: '5' }],
@@ -403,7 +409,9 @@ test('OPEND-8388: DELETE /projects/:id cleans up non-cascading FK children befor
     async query(sql: string) {
       const text = sql.replace(/\s+/g, ' ').trim();
       executedSql.push(text);
-      if (text.includes('SELECT 1 FROM tv_projects')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
+      if (text.includes('SELECT 1 FROM tv_projects') || text.includes('SELECT owner_member_id FROM tv_projects')) {
+        return { rows: [{ '?column?': 1, owner_member_id: 'mem_test' }], rowCount: 1 };
+      }
       return { rows: [], rowCount: 1 };
     },
     release() {},

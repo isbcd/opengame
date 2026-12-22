@@ -26,6 +26,9 @@ import { execute, pluginRoot } from '../../hyperframes.ts';
 import { verificationBinaries } from '../../scripts/verify-export.ts';
 import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
 import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '../../shared/project-validation.ts';
+import { defaultVisibilityForWorkspace } from '../auth/resource-visibility.ts';
+import { workspaces } from '../db/schema/auth.ts';
+import { workspaceGames } from '../db/schema/games.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { exportArchiveGeneration } from '../services/export-archive.ts';
 import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
@@ -276,7 +279,7 @@ async function enqueueDerivedMediaJobs(
     probed: ProbedMediaInfo;
     projectId?: string;
     /** A project upload whose media is also copied into the workspace library (OPEND-6773). */
-    libraryCopy?: { sourceId: string; name: string };
+    libraryCopy?: { sourceId: string; name: string; ownerUserId?: string; ownerMemberId?: string };
   },
 ): Promise<void> {
   if (!deps.queues) return;
@@ -289,6 +292,8 @@ async function enqueueDerivedMediaJobs(
       run: () =>
         queues.enqueueMediaIngest('library_copy', {
           workspaceId: params.workspaceId,
+          ...(libraryCopy.ownerUserId ? { ownerUserId: libraryCopy.ownerUserId } : {}),
+          ...(libraryCopy.ownerMemberId ? { ownerMemberId: libraryCopy.ownerMemberId } : {}),
           sha256: params.sha256,
           sourceId: libraryCopy.sourceId,
           name: libraryCopy.name,
@@ -1055,17 +1060,29 @@ function isLibraryModality(modality: AssetModality): boolean {
   return modality === 'image' || modality === 'video' || modality === 'audio';
 }
 
-/** The library version of this content a user picks in another project: an asset's current one, not in the trash. */
+/** The library version of this content a user picks in another project: an asset's current one, not in the trash,
+ *  and visible to the caller inside a team workspace (never reusing another member's private asset). */
 async function findLibraryCopy(
   executor: Pick<Database, 'select'>,
   workspaceId: string,
   sha256: string,
+  ownerUserId?: string | null,
 ): Promise<{ assetId: string; versionId: string } | undefined> {
   const [row] = await executor
     .select({ assetId: assetVersions.assetId, versionId: assetVersions.id })
     .from(assetVersions)
     .innerJoin(assets, eq(assets.currentVersionId, assetVersions.id))
-    .where(and(eq(assetVersions.workspaceId, workspaceId), eq(assetVersions.sha256, sha256), eq(assets.trashed, false)))
+    .leftJoin(workspaces, eq(workspaces.id, assets.workspaceId))
+    .where(
+      and(
+        eq(assetVersions.workspaceId, workspaceId),
+        eq(assetVersions.sha256, sha256),
+        eq(assets.trashed, false),
+        ownerUserId
+          ? sql`(COALESCE(${workspaces.workspaceType}, 'personal') <> 'team' OR ${assets.visibility} = 'team' OR ${assets.ownerUserId} = ${ownerUserId})`
+          : sql`(COALESCE(${workspaces.workspaceType}, 'personal') <> 'team' OR ${assets.visibility} = 'team')`,
+      ),
+    )
     .limit(1);
   return row;
 }
@@ -1088,15 +1105,28 @@ async function insertLibraryVersion(
     requestId: string | null;
     requestHash: string | null;
     now: Date;
+    ownerUserId?: string | null;
+    ownerMemberId?: string | null;
     /** A rendered export records its source project and frozen project version (OPEND-6767). */
     renderSource?: { projectId: string; projectVersionId: string };
   },
 ): Promise<void> {
   if (input.createAsset) {
+    const [wsMeta] = await tx
+      .select({ workspaceType: workspaces.workspaceType })
+      .from(workspaces)
+      .where(eq(workspaces.id, input.workspaceId))
+      .limit(1);
+    const defaultVisibility = defaultVisibilityForWorkspace(
+      wsMeta?.workspaceType === 'team' ? 'team' : 'personal',
+    );
     await tx.insert(assets).values(
       asInsert(assets, {
         id: input.assetId,
         workspaceId: input.workspaceId,
+        ownerUserId: input.ownerUserId ?? null,
+        ownerMemberId: input.ownerMemberId ?? null,
+        visibility: defaultVisibility,
         name: input.name,
         modality: input.probed.modality,
         trashed: false,
@@ -1154,6 +1184,8 @@ async function promoteFileToLibraryOrProject(
   params: {
     jobId: string;
     workspaceId: string;
+    ownerUserId?: string;
+    ownerMemberId?: string;
     filePath: string;
     name: string;
     purpose: 'library_asset' | 'project_asset' | 'project_archive';
@@ -1696,6 +1728,8 @@ async function promoteFileToLibraryOrProject(
 
         await insertLibraryVersion(tx, {
           workspaceId: params.workspaceId,
+          ownerUserId: params.ownerUserId ?? null,
+          ownerMemberId: params.ownerMemberId ?? null,
           assetId: assetId ?? libraryAssetId,
           versionId: libraryVersionId,
           createAsset: !assetId,
@@ -1842,6 +1876,8 @@ async function promoteFileToLibraryOrProject(
             libraryCopy: {
               sourceId: params.jobId,
               name: libraryCopyName(params.name || path.posix.basename(committed.projectPath)),
+              ...(params.ownerUserId ? { ownerUserId: params.ownerUserId } : {}),
+              ...(params.ownerMemberId ? { ownerMemberId: params.ownerMemberId } : {}),
             },
           }
         : {}),
@@ -1963,6 +1999,8 @@ export async function handleUploadCommitJob(
     const promoted = await promoteFileToLibraryOrProject(deps, {
       jobId: payload.jobId,
       workspaceId: payload.workspaceId,
+      ownerUserId: ticket.userId ?? payload.userId ?? undefined,
+      ownerMemberId: payload.ownerMemberId ?? undefined,
       filePath: stagedFilePath,
       name: payload.name,
       purpose: payload.purpose,
@@ -2082,9 +2120,16 @@ export async function handleExportArchiveJob(
 
     const outputName = typeof result.outputName === 'string' ? result.outputName : 'export';
     const name = (path.parse(outputName).name || outputName).slice(0, 200);
+    const [sourceProject] = await deps.db
+      .select({ ownerUserId: projects.ownerUserId, ownerMemberId: projects.ownerMemberId })
+      .from(projects)
+      .where(and(eq(projects.id, exportJob.projectId), eq(projects.workspaceId, payload.workspaceId)))
+      .limit(1);
     return await promoteFileToLibraryOrProject(deps, {
       jobId: payload.jobId,
       workspaceId: payload.workspaceId,
+      ownerUserId: sourceProject?.ownerUserId ?? undefined,
+      ownerMemberId: sourceProject?.ownerMemberId ?? undefined,
       filePath,
       name,
       purpose: 'library_asset',
@@ -2228,6 +2273,8 @@ export async function handleUrlFetchJob(
     return await promoteFileToLibraryOrProject(deps, {
       jobId: payload.jobId,
       workspaceId: payload.workspaceId,
+      ownerUserId: payload.userId ?? undefined,
+      ownerMemberId: payload.ownerMemberId ?? undefined,
       filePath: fetchedPath,
       name: payload.name,
       purpose: isProjectAsset ? 'project_asset' : 'library_asset',
@@ -3681,10 +3728,12 @@ export async function handleGeneratePreviewProxyJob(
 async function indexCancelledOutputs(deps: MediaIngestDeps, payload: MediaIngestPayloadMap['index_chat_outputs']) {
   const { shelf, queues, db, storage } = deps;
   if (!shelf || !queues) throw new Error('Conversation output indexing requires Shelf and the media queue');
-  const { workspaceId, projectId } = payload;
+  const { workspaceId, projectId, ownerUserId } = payload;
   if ((await shelf.getLockState({ projectId })).locked) throw new Error('Conversation outputs are still mounted for writing');
   const assets = new AssetLibraryService({ db, storage, queues });
-  await indexChatOutputs(shelf, projectId, input => assets.indexShelfFiles({ workspaceId, ...input }));
+  await indexChatOutputs(shelf, projectId, input =>
+    assets.indexShelfFiles({ workspaceId, ...(ownerUserId ? { ownerUserId } : {}), ...input }),
+  );
 }
 
 export type ShelfIndexResult =
@@ -3821,10 +3870,35 @@ export async function handleShelfIndexJob(
         throw new Error('Conversation output changed while indexing');
       }
       if (!existingAsset) {
+        const [wsMeta] = await tx
+          .select({ workspaceType: workspaces.workspaceType, ownerUserId: workspaces.ownerUserId })
+          .from(workspaces)
+          .where(eq(workspaces.id, payload.workspaceId))
+          .limit(1);
+        const defaultVisibility = defaultVisibilityForWorkspace(
+          wsMeta?.workspaceType === 'team' ? 'team' : 'personal',
+        );
+        let resolvedOwnerUserId = payload.ownerUserId ?? null;
+        if (!resolvedOwnerUserId && payload.gameId) {
+          const gameOwners = await tx
+            .select({ userId: workspaceGames.userId })
+            .from(workspaceGames)
+            .where(and(eq(workspaceGames.workspaceId, payload.workspaceId), eq(workspaceGames.gameId, payload.gameId)))
+            .limit(2);
+          if (gameOwners.length === 1) {
+            resolvedOwnerUserId = gameOwners[0].userId;
+          }
+        }
+        if (!resolvedOwnerUserId && wsMeta?.workspaceType !== 'team') {
+          resolvedOwnerUserId = wsMeta?.ownerUserId ?? null;
+        }
         await tx.insert(assets).values(
           asInsert(assets, {
             id: assetId,
             workspaceId: payload.workspaceId,
+            ownerUserId: resolvedOwnerUserId,
+            ownerMemberId: payload.ownerMemberId ?? null,
+            visibility: defaultVisibility,
             name,
             modality: probed.modality,
             trashed: false,
@@ -3912,7 +3986,7 @@ export async function handleLibraryCopyJob(
     });
     return { status: 'skipped', reason: 'no_library' };
   }
-  const existing = await findLibraryCopy(deps.db, payload.workspaceId, payload.sha256);
+  const existing = await findLibraryCopy(deps.db, payload.workspaceId, payload.sha256, payload.ownerUserId);
   if (existing) return { status: 'reused', ...existing };
 
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-libcopy-${randomUUID()}`);
@@ -3963,10 +4037,12 @@ export async function handleLibraryCopyJob(
     // let Shelf replay the original write for the retry's identical request, recording a file no longer current.
     const outcome = await deps.db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`library-copy:${payload.workspaceId}:${payload.sha256}`}, 0))`);
-      const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256);
+      const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256, payload.ownerUserId);
       if (same) return { status: 'reused' as const, ...same };
       await insertLibraryVersion(tx, {
         workspaceId: payload.workspaceId,
+        ownerUserId: payload.ownerUserId ?? null,
+        ownerMemberId: payload.ownerMemberId ?? null,
         assetId,
         versionId,
         createAsset: true,

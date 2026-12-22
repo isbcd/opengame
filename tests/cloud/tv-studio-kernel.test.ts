@@ -427,12 +427,13 @@ describe('TV Studio 15-Core Kernel Contract, Registry & Coupled Feature Flag', (
     }
   });
 
-  it('registers tvStudioSpec with exact 5 actions, 2 read-only verifiers, honest create/projectWrite surface, and SSOT APP_TV_ADVANCED_ACTIONS flag', () => {
+  it('registers tvStudioSpec with exact 6 actions, 2 read-only verifiers, honest create/projectWrite surface, and SSOT APP_TV_ADVANCED_ACTIONS flag', () => {
     assert.deepEqual(STUDIO_SPECS.map(s => s.id), ['game', 'design', 'motion', 'tv']);
     const tvSpec = getStudioSpec('tv');
     assert.ok(tvSpec);
     assert.deepEqual(Object.keys(tvSpec.actions), [
       'canvas_author',
+      'bind_node_asset',
       'stage_produce',
       'adapt_drama',
       'sculta_3d',
@@ -473,7 +474,7 @@ describe('TV Studio 15-Core Kernel Contract, Registry & Coupled Feature Flag', (
 
     // summarizeStudioSpecs & describeStudio reflect flag state cleanly
     const offSummary = summarizeStudioSpecs({ [TV_ADVANCED_ACTIONS_ENV]: 'false' }).find(s => s.id === 'tv')!;
-    assert.deepEqual(offSummary.actions, ['canvas_author', 'stage_produce']);
+    assert.deepEqual(offSummary.actions, ['canvas_author', 'bind_node_asset', 'stage_produce']);
     assert.deepEqual(offSummary.disabledActions, ['adapt_drama', 'sculta_3d', 'interactive_story']);
 
     const described = describeStudio('tv', { [TV_ADVANCED_ACTIONS_ENV]: 'sculta_3d' })!;
@@ -1787,10 +1788,11 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     }
   });
 
-  it('propagates verified AMR workspace role and memberId in tvActorFromAuth while preserving writable caps', () => {
+  it('propagates verified AMR workspace role, workspaceType, and memberId in tvActorFromAuth while preserving writable caps', () => {
     const ownerPilot = tvActorFromAuth(
       makePilotAuth({
         externalWorkspaceId: 'amr-ws-99',
+        workspaceType: 'team',
         amrWorkspaceMemberId: 'amr-mem-42',
         amrWorkspaceRole: 'owner',
         role: 'editor',
@@ -1799,6 +1801,7 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     );
     assert.deepEqual(ownerPilot, {
       workspaceId: 'amr-ws-99',
+      workspaceType: 'team',
       memberId: 'amr-mem-42',
       role: 'owner',
       writable: true,
@@ -1815,6 +1818,7 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     );
     assert.deepEqual(readOnlyMember, {
       workspaceId: 'amr-ws-99',
+      workspaceType: 'personal',
       memberId: 'amr-mem-77',
       role: 'member',
       writable: false,
