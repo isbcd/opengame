@@ -4004,6 +4004,8 @@ export function ArtifactBrowserPane({
       : resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined;
 
   const isGameStudio = !embeddedEditors || studioMode === 'game';
+  const designFullscreen = expanded && activeArtifact?.kind === 'design-project';
+  const expandLabel = designFullscreen ? t('Exit fullscreen') : t(expanded ? 'Restore viewer' : 'Expand viewer');
   const isOpenDesignCloudArtifact = opendesignCloudEnabled && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
   const mergeDesignTools = !isGameStudio && !isOpenDesignCloudArtifact && !showNewTab && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
@@ -5156,24 +5158,26 @@ export function ArtifactBrowserPane({
             </div>
 
             <div className="om-sa-viewer-win-actions">
-              <Tooltip label={t(expanded ? 'Restore viewer' : 'Expand viewer')}>
+              <Tooltip label={expandLabel}>
                 <IconButton
                   variant="ghost"
                   className="motion-icon-button"
-                  aria-label={t(expanded ? 'Restore viewer' : 'Expand viewer')}
+                  aria-label={expandLabel}
                   onClick={onToggleExpand}
                   icon={<RemixIcon name={expanded ? 'fullscreen-exit-line' : 'fullscreen-line'} size={15} />}
                 />
               </Tooltip>
-              <Tooltip label={t('Close viewer')}>
-                <IconButton
-                  variant="ghost"
-                  className="motion-icon-button om-sa-close-viewer"
-                  aria-label={t('Close viewer')}
-                  onClick={onClosePane}
-                  icon={<RemixIcon name="close-line" size={16} />}
-                />
-              </Tooltip>
+              {!designFullscreen && (
+                <Tooltip label={t('Close viewer')}>
+                  <IconButton
+                    variant="ghost"
+                    className="motion-icon-button om-sa-close-viewer"
+                    aria-label={t('Close viewer')}
+                    onClick={onClosePane}
+                    icon={<RemixIcon name="close-line" size={16} />}
+                  />
+                </Tooltip>
+              )}
             </div>
           </div>
 
