@@ -1543,5 +1543,16 @@
   "Add sound effects and a victory summary modal…": "効果音とクリア結果モーダルを追加…",
   "Describe your next refinement or iteration…": "次の改善点やアレンジしたい内容を入力…",
   "Try a different visual style or palette…": "別のビジュアルスタイルや配色を試す…",
-  "Polish copy, layout details, or export format…": "コピーやレイアウトの細部、書き出し形式を仕上げる…"
+  "Polish copy, layout details, or export format…": "コピーやレイアウトの細部、書き出し形式を仕上げる…",
+  "Archived project — read-only. You can ask Super Agent to inspect or explain it.": "アーカイブ済みの読み取り専用プロジェクト — Super Agent に確認や解説を依頼できます。",
+  "Read-only workspace — you can ask Super Agent questions, but edits are disabled.": "読み取り専用ワークスペース — Super Agent に質問できますが、編集は無効です。",
+  "Read-only project — Super Agent can inspect or explain it. Fork to make edits.": "読み取り専用プロジェクト — Super Agent に確認や解説を依頼できます。編集するには Fork してください。",
+  "Read-only project — Super Agent can inspect or explain it, but cannot modify it directly.": "読み取り専用プロジェクト — Super Agent に確認や解説は依頼できますが、直接編集はできません。",
+  "Fork to edit": "Fork して編集",
+  "Forking…": "Fork 中…",
+  "Could not fork this project. Try again.": "プロジェクトを Fork できませんでした。もう一度お試しください。",
+  "Ask Super Agent about \"{title}\", or Fork first to request edits…": "「{title}」について Super Agent に質問するか、先に Fork してから編集を依頼…",
+  "Ask Super Agent to inspect or explain \"{title}\"…": "「{title}」の確認や解説を Super Agent に依頼…",
+  "Ask Super Agent about this project, or Fork first to request edits…": "このプロジェクトについて Super Agent に質問するか、先に Fork してから編集を依頼…",
+  "Ask Super Agent to inspect or explain this read-only project…": "この読み取り専用プロジェクトの確認や解説を Super Agent に依頼…"
 }

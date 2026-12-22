@@ -10,7 +10,7 @@ import {
   RiShareLine, RiSidebarFoldLine, RiSidebarUnfoldLine,
 } from 'open-design-ui-tabs/icons';
 import { Tabs, TabsList, TabsTrigger } from 'open-design-ui-tabs/tabs';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { PresenceBar } from '../../collab/PresenceBar';
 import { CloudProjectActions } from '../../collab/CloudProjectActions';
 import { cloudProjectAccess } from '../../collab/cloud-project';
@@ -59,7 +59,26 @@ export function CloudStudio({
   const access = cloudProjectAccess(project);
   const archived = project.projectMode === 'archived';
   const fileId = useId();
+  const headerRef = useRef<HTMLElement | null>(null);
+  const [headerWidth, setHeaderWidth] = useState(0);
   const [filesOpen, setFilesOpen] = useState(!embedded);
+  useEffect(() => {
+    if (!embedded) {
+      setHeaderWidth(0);
+      return;
+    }
+    const el = headerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const width = Math.round(el.getBoundingClientRect().width || el.clientWidth || 0);
+      setHeaderWidth(prev => (prev === width ? prev : width));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [embedded]);
   useEffect(() => { onFilesOpenChange(embedded && filesOpen); }, [onFilesOpenChange, embedded, filesOpen]);
   useEffect(() => {
     if (embedded && panel) setFilesOpen(false);
@@ -83,8 +102,17 @@ export function CloudStudio({
   const mark = getCloudCommentStreamCopy(locale).annotate;
   const back = t('project.backToProjects');
   const share = t('common.share');
+  const compactHeader = embedded && headerWidth > 0 && headerWidth < 880;
+  const tightHeader = embedded && headerWidth > 0 && headerWidth < 740;
+  const ultraTightHeader = embedded && headerWidth > 0 && headerWidth < 600;
+  const canShowSpeakerNotes = !archived && Boolean(path && /\.html?$/i.test(path));
   return <section className={styles.editor} data-embedded={embedded} data-theme={theme}>
-    <header className={styles.header}>
+    <header
+      ref={headerRef}
+      className={styles.header}
+      data-compact={compactHeader ? 'true' : undefined}
+      data-tight={tightHeader ? 'true' : undefined}
+    >
       <div className={styles.identity}>
         {!companion && (
           <CloudTooltip label={back}>
@@ -115,8 +143,12 @@ export function CloudStudio({
       <Tabs className={styles.modes} size="small" variant="capsule" value={source ? 'source' : 'preview'}
         onValueChange={value => { closeDrawer(); onSourceChange(value === 'source'); }}>
         <TabsList aria-label={project.title}>
-          <TabsTrigger value="preview" icon={<RiEyeLine />}>{t('common.preview')}</TabsTrigger>
-          <TabsTrigger value="source" icon={<RiCodeLine />}>{t('fileViewer.source')}</TabsTrigger>
+          <TabsTrigger value="preview" icon={<RiEyeLine />} aria-label={t('common.preview')}>
+            {ultraTightHeader ? null : t('common.preview')}
+          </TabsTrigger>
+          <TabsTrigger value="source" icon={<RiCodeLine />} aria-label={t('fileViewer.source')}>
+            {ultraTightHeader ? null : t('fileViewer.source')}
+          </TabsTrigger>
         </TabsList>
       </Tabs>
       <div className={styles.tools} onClick={closeDrawer}>
@@ -137,9 +169,9 @@ export function CloudStudio({
           )}
           <Divider orientation="vertical" />
         </>}
-        {!revoked && <CloudProjectActions {...cloud} header comments={comments}
+        {!revoked && <CloudProjectActions {...cloud} header compactVisibility={compactHeader} comments={comments}
           commentsOpen={panel === 'comments'} onOpenComments={() => toggle('comments')} />}
-        {!archived && path && /\.html?$/i.test(path) && (
+        {canShowSpeakerNotes && !tightHeader && (
           <CloudTooltip label={t('fileViewer.speakerNotes')}>
             <Button size="xs" variant="ghost" icon={<NotebookPen size={15} />}
               aria-label={t('fileViewer.speakerNotes')}
@@ -162,10 +194,12 @@ export function CloudStudio({
             <ChevronDown size={12} aria-hidden="true" />
           </Button>
         </CloudTooltip>
-        <CloudTooltip label={t('pluginsHome.facet.export')}>
-          <Button size="xs" variant="ghost" icon={<RiDownloadLine />} aria-label={t('pluginsHome.facet.export')}
-            disabled={revoked} aria-pressed={panel === 'export'} onClick={() => toggle('export')} />
-        </CloudTooltip>
+        {!tightHeader && (
+          <CloudTooltip label={t('pluginsHome.facet.export')}>
+            <Button size="xs" variant="ghost" icon={<RiDownloadLine />} aria-label={t('pluginsHome.facet.export')}
+              disabled={revoked} aria-pressed={panel === 'export'} onClick={() => toggle('export')} />
+          </CloudTooltip>
+        )}
         {!revoked && project.visibility === 'team' && client.workspaceMemberId && (
           <PresenceBar selfMemberId={client.workspaceMemberId}
             members={(state.activeViewers ?? []).map(({ displayName, ...member }) => ({ ...member, name: displayName }))} />
@@ -181,6 +215,16 @@ export function CloudStudio({
             <DropdownTrigger aria-label={t('designs.menuMore')}><Ellipsis size={16} /></DropdownTrigger>
           </CloudTooltip>
           <DropdownContent>
+            {tightHeader && canShowSpeakerNotes && (
+              <DropdownItem icon={<NotebookPen size={15} />} disabled={revoked} onClick={() => toggle('notes')}>
+                {t('fileViewer.speakerNotes')}
+              </DropdownItem>
+            )}
+            {tightHeader && (
+              <DropdownItem icon={<RiDownloadLine />} disabled={revoked} onClick={() => toggle('export')}>
+                {t('pluginsHome.facet.export')}
+              </DropdownItem>
+            )}
             <DropdownItem icon={<Maximize />} onClick={onToggleFullscreen}>{t('common.fullscreen')}</DropdownItem>
           </DropdownContent>
         </Dropdown>}

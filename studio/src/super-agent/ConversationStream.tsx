@@ -8,6 +8,7 @@ import { getGameRoot } from '../gameHostBoundary/chrome';
 import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { RiGitForkLine, RiLockLine } from 'open-design-ui/icons';
 import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario, isDesignScenario } from '../../../shared/design-project';
@@ -416,6 +417,7 @@ export function ConversationStream({
   sidebarOpen,
   viewerOpen,
   activeViewerArtifactId = null,
+  readOnlyDesignProject = null,
   counts,
   attachments,
   draftSeed = null,
@@ -514,6 +516,14 @@ export function ConversationStream({
   sidebarOpen: boolean;
   viewerOpen: boolean;
   activeViewerArtifactId?: string | null;
+  readOnlyDesignProject?: {
+    projectId: string;
+    title: string;
+    archived?: boolean;
+    workspaceReadOnly?: boolean;
+    canFork: boolean;
+    fork?: () => Promise<void>;
+  } | null;
   counts: SuperAgentResourceCounts | null;
   attachments: SuperAgentResourceAttachment[];
   draftSeed?: {
@@ -665,6 +675,10 @@ export function ConversationStream({
   const gameDraftReady = useGameDraftReady();
   const cloudGuest = useIsKnownCloudGuest();
   const [text, setText] = useState('');
+  const [forkingReadOnlyDesign, setForkingReadOnlyDesign] = useState(false);
+  useEffect(() => {
+    setForkingReadOnlyDesign(false);
+  }, [readOnlyDesignProject?.projectId]);
   const [segments, setSegments] = useState<SuperAgentPromptSegment[]>([]);
   const [inlineMentions, setInlineMentions] = useState<SuperAgentResourceAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -4252,6 +4266,47 @@ export function ConversationStream({
           {remixBorderGlow && !hasPendingApproval && (
             <div className="om-sa-remix-cue" role="status">{t('Describe what to change, or send as is.')}</div>
           )}
+          {readOnlyDesignProject && !hasPendingApproval && (
+            <div className="om-sa-readonly-design-cue" role="status" data-testid="om-sa-readonly-design-cue">
+              <span className="om-sa-readonly-design-cue-text">
+                <RiLockLine size={14} aria-hidden="true" />
+                <span>
+                  {readOnlyDesignProject.archived
+                    ? t('Archived project — read-only. You can ask Super Agent to inspect or explain it.')
+                    : readOnlyDesignProject.workspaceReadOnly
+                      ? t('Read-only workspace — you can ask Super Agent questions, but edits are disabled.')
+                      : readOnlyDesignProject.canFork
+                        ? t('Read-only project — Super Agent can inspect or explain it. Fork to make edits.')
+                        : t('Read-only project — Super Agent can inspect or explain it, but cannot modify it directly.')}
+                </span>
+              </span>
+              {readOnlyDesignProject.canFork && readOnlyDesignProject.fork && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="om-sa-readonly-design-fork-btn"
+                  data-testid="om-sa-readonly-design-fork-cta"
+                  disabled={forkingReadOnlyDesign}
+                  aria-busy={forkingReadOnlyDesign}
+                  onClick={() => {
+                    if (forkingReadOnlyDesign || !readOnlyDesignProject.fork) return;
+                    setForkingReadOnlyDesign(true);
+                    void readOnlyDesignProject.fork()
+                      .catch(() => {
+                        onNotify?.(t('Could not fork this project. Try again.'), 'error');
+                      })
+                      .finally(() => {
+                        setForkingReadOnlyDesign(false);
+                      });
+                  }}
+                >
+                  <RiGitForkLine size={13} aria-hidden="true" />
+                  <span>{forkingReadOnlyDesign ? t('Forking…') : t('Fork to edit')}</span>
+                </Button>
+              )}
+            </div>
+          )}
           <div className="om-sa-prompt-row">
             {homeTemplateLabel && templateChip}
             <ConversationPromptEditor
@@ -4266,6 +4321,18 @@ export function ConversationStream({
                   return followUpBehavior === 'queue'
                     ? t('Queue a follow-up message…')
                     : t('Send a follow-up to steer the current run…');
+                }
+                if (readOnlyDesignProject) {
+                  const rawLabel = (readOnlyDesignProject.title || chat?.title || '').split('·')[0].trim();
+                  const shortTitle = rawLabel.length > 18 ? `${rawLabel.slice(0, 18)}…` : rawLabel;
+                  if (shortTitle) {
+                    return readOnlyDesignProject.canFork
+                      ? t('Ask Super Agent about "{title}", or Fork first to request edits…', { title: shortTitle })
+                      : t('Ask Super Agent to inspect or explain "{title}"…', { title: shortTitle });
+                  }
+                  return readOnlyDesignProject.canFork
+                    ? t('Ask Super Agent about this project, or Fork first to request edits…')
+                    : t('Ask Super Agent to inspect or explain this read-only project…');
                 }
                 if (chat && chat.messages.length > 0) {
                   const followUp = resolveChatFollowUpPlaceholder({ activeMode: Boolean(activeMode), artifacts: chat.artifacts, chatTitle: chat.title, rotatingPlaceholder: rotatingFollowUpPlaceholder, t });
