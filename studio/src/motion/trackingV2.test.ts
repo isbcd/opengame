@@ -4,7 +4,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TRACKING_RUNTIME_CONFIG_ELEMENT_ID, buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
-import { TEMPLATE_ATTRIBUTION_TTL_MS } from '../../../shared/template-attribution.ts';
 import {
   appendV2AuthHandoffParams,
   appendV2CheckoutParams,
@@ -51,8 +50,8 @@ import { resolveV2PageArrival, resolveWorkspaceRouteRedirect } from '../router/r
 import { V2RouteContext, useV2RouteContext, type V2RouteContextValue } from '../router/V2RouteContext';
 import { KeepAliveSlot } from '../router/KeepAliveOutlet';
 import { readWorkspacePage } from './workspacePageRouting';
-import { WorkspaceFrame } from './WorkspaceFrame';
 import { loadExplorePage } from '../router/pageImports';
+import { WorkspaceFrame } from './WorkspaceFrame';
 import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 import { AppCollapsedTopBar, AppSidebar, type AppNavigationProps } from './AppSidebar';
 import { HomeTopNav } from './HomeTopNav';
@@ -469,7 +468,7 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
     }
   });
 
-  it('stamps the Pricing entry with the same click ID and expires template attribution after 24 hours', async () => {
+  it('stamps the Pricing entry with the same click ID and expires template attribution after 30 minutes', async () => {
     const sent: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
       sent.push(...JSON.parse(String(init?.body)).events);
@@ -500,7 +499,7 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
         element: 'pricing_entry', entry_id: checkout.get('entry_id'), template_id: 'saved-motion-template',
       });
 
-      now.mockReturnValue(began + TEMPLATE_ATTRIBUTION_TTL_MS + 1);
+      now.mockReturnValue(began + 30 * 60 * 1000 + 1);
       act(() => link.click());
       expect(new URL(link.href).searchParams.has('template_id')).toBe(false);
       await flushTrackingV2();
