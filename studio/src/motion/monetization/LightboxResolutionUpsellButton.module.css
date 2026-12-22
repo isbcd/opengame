@@ -1,0 +1,31 @@
+.pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--motion-space-4);
+  min-height: var(--motion-control-sm);
+  padding: 0 var(--motion-space-10);
+  border: 1px solid var(--motion-border);
+  border-radius: var(--motion-radius-pill);
+  background: var(--motion-accent-soft);
+  color: var(--motion-accent);
+  font-family: var(--motion-font-sans);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-semibold);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out),
+    border-color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.pill:hover {
+  background: var(--motion-hover);
+  border-color: var(--motion-border-strong);
+  color: var(--motion-strong);
+}
+
+.pill:focus-visible {
+  outline: var(--motion-campaign-focus-ring);
+  outline-offset: 2px;
+}

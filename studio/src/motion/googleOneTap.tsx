@@ -851,8 +851,8 @@ export function useMotionGoogleOneTap({
     window.addEventListener('pagehide', onPageHide);
 
     const isStale = () => disposed || leavingPage || generationAtStart !== oneTapGeneration;
-    const settleWithoutSignIn = () => { if (!isStale()) onPromptSettledRef.current?.(true); };
-    let credentialReceived = false;
+    let credentialReceived = false, settled = false;
+    const settleWithoutSignIn = () => { if (!settled && !isStale()) { settled = true; onPromptSettledRef.current?.(true); } };
     // Business pages prompt no earlier than `delayMs` after the page was entered (an explicit retry prompts at
     // once). The challenge and then the GIS script are fetched right away, so their round trips overlap that wait
     // instead of following it.
@@ -1216,7 +1216,7 @@ export function useMotionGoogleOneTap({
         } else if (notification?.isDismissedMoment?.()) {
           const reason = notification.getDismissedReason?.();
           reportObserved('dismissed', reason);
-          if (!credentialReceived && reason === 'cancel_called') settleWithoutSignIn();
+          if (!credentialReceived && reason !== 'credential_returned') settleWithoutSignIn();
         } else if (notification?.isNotDisplayed?.()) {
           reportObserved('skipped', notification.getNotDisplayedReason?.());
           if (!credentialReceived) settleWithoutSignIn();

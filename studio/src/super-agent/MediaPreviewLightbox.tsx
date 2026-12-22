@@ -16,6 +16,7 @@ import { gameResourceUrl } from '../gameHostBoundary/api';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { LightboxResolutionUpsellButton } from '../motion/monetization/LightboxResolutionUpsellButton';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
 
 export const INLINE_AUDIO_EVENT = 'om-sa-inline-audio-play';
@@ -475,6 +476,8 @@ export function MediaPreviewLightbox({
                   <span>{t('Download')}</span>
                 </Button>
               )}
+
+              {isImage && <LightboxResolutionUpsellButton studioId="super_agent" pageName="creative_studio" />}
 
               {activeItem.assetId && onOpenInAssets && (
                 <Button

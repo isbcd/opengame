@@ -377,7 +377,7 @@ function publicCampaignPricingUrl(
   const url = new URL(publicPricingUrlForLocale(locale));
   const searchParams = new URLSearchParams({
     od_origin: currentProductId(),
-    od_entry_source: entrySourceHookId[source],
+    od_entry_source: context?.hookId ?? entrySourceHookId[source],
     od_entry_id: attributedEntryId(entryId),
     od_entry_at: at.toISOString(),
     od_placement_id: buildPlacementId(

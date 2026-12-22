@@ -7,13 +7,28 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { ImageMegaMenu } from './ImageMegaMenu';
 import { startSignupGrantLogin } from './accountLogin';
-import { SidebarLoginBonusCard } from './SidebarLoginBonusCard';
+import { SidebarLoginBonusCard, resetSignupGrantActiveCardDismissal } from './SidebarLoginBonusCard';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 
-vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: { state: 'signed-out' } }) }));
+const accountMock = vi.hoisted(() => ({
+  account: { state: 'signed-out' } as Record<string, unknown>,
+  reportEntitlementGateView: vi.fn(),
+  reportEntitlementGateClick: vi.fn(),
+  trackV2ElementViewedWithEntryId: vi.fn((props: { entry_id?: string }) => ({ status: 'queued' as const, entryId: props.entry_id })),
+  trackV2ElementClicked: vi.fn(),
+}));
+
+vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: accountMock.account }) }));
 vi.mock('./entitlementModalBus', () => ({ useCloudWebMode: () => true, isCloudWebMode: () => true }));
 vi.mock('./useSignupGrantOffer', () => ({ useSignupGrantOffer: vi.fn() }));
-vi.mock('./pageTracking', () => ({ reportEntitlementGateView: vi.fn() }));
+vi.mock('./pageTracking', () => ({
+  reportEntitlementGateView: accountMock.reportEntitlementGateView,
+  reportEntitlementGateClick: accountMock.reportEntitlementGateClick,
+}));
+vi.mock('./trackingV2', () => ({
+  trackV2ElementViewedWithEntryId: accountMock.trackV2ElementViewedWithEntryId,
+  trackV2ElementClicked: accountMock.trackV2ElementClicked,
+}));
 vi.mock('./accountLogin', () => ({ startSignupGrantLogin: vi.fn() }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -21,6 +36,8 @@ vi.mock('./accountLogin', () => ({ startSignupGrantLogin: vi.fn() }));
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
+  accountMock.account = { state: 'signed-out' };
+  resetSignupGrantActiveCardDismissal();
 });
 
 it('waits for higher-priority prompts and only names configured image families', () => {
@@ -129,5 +146,121 @@ it('uses shared campaign materials for the subscription bonus strip and its inte
     const token = `--motion-campaign-strip-${role}`;
     expect(materials).toContain(`${token}:`);
     expect(strip).toContain(`var(${token})`);
+  }
+});
+
+it('renders post-login signup grant activation card for Free users with active grant, navigates to image studio, and dismisses for 24h', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-22T08:00:00Z'));
+  const onActivate = vi.fn();
+  const host = document.createElement('div');
+  let root = createRoot(host);
+  accountMock.account = {
+    state: 'signed-in',
+    plan: 'free',
+    billingUnavailable: false,
+    signupGrantUsage: {
+      enabled: true,
+      status: 'active',
+      balanceUsd: '0.1',
+      expiresAt: '2026-12-25T08:00:00Z',
+      defaultImageModelId: 'seedream-5.5',
+      models: [{ publicModelId: 'seedream-5.5', modelId: 'seedream-5.5', requestKind: 'image_generations' }],
+    },
+  };
+  try {
+    act(() => root.render(<I18nProvider initialLocale="en">
+      <SidebarLoginBonusCard guest={false} oneTapSettled page="explore" onActivateFreeImage={onActivate} />
+    </I18nProvider>));
+    const card = host.querySelector('[data-testid="sidebar-signup-grant-active-card"]');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain('Free AI image trial ready');
+    expect(card?.textContent).toContain('Supports Seedream · $0.10 left');
+    expect(accountMock.reportEntitlementGateView).toHaveBeenCalledWith(
+      'explore',
+      'sidebar_grant_activate_card',
+      expect.objectContaining({ studio_id: 'design', modality: 'image' }),
+    );
+    expect(accountMock.trackV2ElementViewedWithEntryId).toHaveBeenCalledWith(
+      expect.objectContaining({ area: 'entitlement_gate', element: 'activate_trial', hook_id: 'free_limit_gate' }),
+      expect.objectContaining({ studio: 'design' }),
+    );
+
+    const cta = Array.from(card!.querySelectorAll('button')).find(btn => /Try free image/i.test(btn.textContent ?? ''));
+    expect(cta).toBeTruthy();
+    act(() => cta!.click());
+    expect(onActivate).toHaveBeenCalledWith('seedream-5.5');
+    expect(accountMock.trackV2ElementClicked).toHaveBeenCalledWith(
+      expect.objectContaining({ area: 'entitlement_gate', element: 'activate_trial', option_value: 'sidebar_grant_activate_card' }),
+      { studio: 'design' },
+    );
+
+    const dismiss = card!.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
+    expect(dismiss).not.toBeNull();
+    act(() => dismiss!.click());
+    expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).toBeNull();
+
+    // Remains hidden within 24h after remount
+    act(() => root.unmount());
+    root = createRoot(host);
+    act(() => root.render(<I18nProvider initialLocale="en">
+      <SidebarLoginBonusCard guest={false} oneTapSettled page="explore" onActivateFreeImage={onActivate} />
+    </I18nProvider>));
+    expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).toBeNull();
+
+    // Reappears after 24h TTL expires
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000 + 1000);
+    act(() => root.unmount());
+    root = createRoot(host);
+    act(() => root.render(<I18nProvider initialLocale="en">
+      <SidebarLoginBonusCard guest={false} oneTapSettled page="explore" onActivateFreeImage={onActivate} />
+    </I18nProvider>));
+    expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('hides post-login signup grant activation card for Plus accounts or exhausted grant balance', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    accountMock.account = {
+      state: 'signed-in',
+      plan: 'plus',
+      billingUnavailable: false,
+      signupGrantUsage: {
+        enabled: true,
+        status: 'active',
+        balanceUsd: '0.1',
+        expiresAt: null,
+        defaultImageModelId: 'seedream-5.5',
+        models: [{ publicModelId: 'seedream-5.5', modelId: 'seedream-5.5', requestKind: 'image_generations' }],
+      },
+    };
+    act(() => root.render(<I18nProvider initialLocale="en">
+      <SidebarLoginBonusCard guest={false} oneTapSettled page="explore" />
+    </I18nProvider>));
+    expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).toBeNull();
+
+    accountMock.account = {
+      state: 'signed-in',
+      plan: 'free',
+      billingUnavailable: false,
+      signupGrantUsage: {
+        enabled: true,
+        status: 'active',
+        balanceUsd: '0.00',
+        expiresAt: null,
+        defaultImageModelId: null,
+        models: [],
+      },
+    };
+    act(() => root.render(<I18nProvider initialLocale="en">
+      <SidebarLoginBonusCard guest={false} oneTapSettled page="explore" />
+    </I18nProvider>));
+    expect(host.querySelector('[data-testid="sidebar-signup-grant-active-card"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
   }
 });

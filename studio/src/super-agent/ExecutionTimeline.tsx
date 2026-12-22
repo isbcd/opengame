@@ -42,6 +42,7 @@ import { isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../motion/yearEnd
 import { yearEndFields } from '../motion/yearEndTracking';
 import { readDirectGameBrief } from '../motion/game/gameSuperAgent';
 import { AccountHandoffCard } from './AccountHandoffCard';
+import { SignupGrantRescueHint } from '../motion/monetization/SignupGrantRescueHint';
 import { PilotFailureCard } from './PilotFailureCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -3780,49 +3781,38 @@ export function GateActionCard({
   const accountIsUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
   const showCampaignPromo = campaign && !accountIsUltra && !isUltraPlanTier(card.currentPlan);
   const ctaLabel = (isConcurrency || isTierUpgrade) && showCampaignPromo ? t('Upgrade · 60% OFF') : t(meta.cta);
+  const renderStructuredHead = (tagTone?: 'warn') => (
+    <div className="om-sa-action-card-head">
+      <div className="om-sa-action-card-title">
+        <span className="om-sa-action-card-icon" aria-hidden="true"><RemixIcon name={meta.icon} size={15} /></span>
+        <strong>{t(meta.title)}</strong>
+      </div>
+      {meta.tag && <span className="om-sa-action-card-tag" data-tone={tagTone}>{t(meta.tag)}</span>}
+    </div>
+  );
+  const campaignPromoBanner = showCampaignPromo ? (
+    <div className="om-sa-action-card-promo">
+      <span className="om-sa-action-card-promo-copy">
+        <RemixIcon name="flashlight-fill" size={12} />
+        <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+      </span>
+      <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
+    </div>
+  ) : null;
 
   if (isTopUp) {
     return (
       <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
-        <div className="om-sa-action-card-head">
-          <div className="om-sa-action-card-title">
-            <span className="om-sa-action-card-icon" aria-hidden="true">
-              <RemixIcon name={meta.icon} size={15} />
-            </span>
-            <strong>{t(meta.title)}</strong>
-          </div>
-          {meta.tag && <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>}
-        </div>
-
+        {renderStructuredHead('warn')}
         <div className="om-sa-action-card-body om-sa-action-card-copy">
           <p id={descriptionId}>{t(meta.description)}</p>
           <div className="om-sa-action-card-kv-list">
-            {balanceText && (
-              <div className="om-sa-action-card-kv">
-                <span>{t('Current balance')}</span>
-                <strong data-tone="warn">{balanceText}</strong>
-              </div>
-            )}
-            {quotaPercent !== null && (
-              <div className="om-sa-action-card-kv">
-                <span>{t('Weekly quota')}</span>
-                <strong>{`${Math.round(quotaPercent * 100)}%`}</strong>
-              </div>
-            )}
-            <div className="om-sa-action-card-kv">
-              <span>{t('Current progress')}</span>
-              <strong>{t('Saved — continues automatically after top-up')}</strong>
-            </div>
+            {balanceText && <div className="om-sa-action-card-kv"><span>{t('Current balance')}</span><strong data-tone="warn">{balanceText}</strong></div>}
+            {quotaPercent !== null && <div className="om-sa-action-card-kv"><span>{t('Weekly quota')}</span><strong>{`${Math.round(quotaPercent * 100)}%`}</strong></div>}
+            <div className="om-sa-action-card-kv"><span>{t('Current progress')}</span><strong>{t('Saved — continues automatically after top-up')}</strong></div>
           </div>
-          {showCampaignPromo && (
-            <div className="om-sa-action-card-promo">
-              <span className="om-sa-action-card-promo-copy">
-                <RemixIcon name="flashlight-fill" size={12} />
-                <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
-              </span>
-              <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
-            </div>
-          )}
+          <SignupGrantRescueHint studioId={resolvedStudio} />
+          {campaignPromoBanner}
         </div>
 
         <div className="om-sa-action-card-foot">
@@ -3854,16 +3844,7 @@ export function GateActionCard({
   if (isConcurrency) {
     return (
       <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
-        <div className="om-sa-action-card-head">
-          <div className="om-sa-action-card-title">
-            <span className="om-sa-action-card-icon" aria-hidden="true">
-              <RemixIcon name={meta.icon} size={15} />
-            </span>
-            <strong>{t(meta.title)}</strong>
-          </div>
-          {meta.tag && <span className="om-sa-action-card-tag">{t(meta.tag)}</span>}
-        </div>
-
+        {renderStructuredHead()}
         <div className="om-sa-action-card-body om-sa-action-card-copy">
           <p id={descriptionId}>{t(meta.description, meta.descriptionParams)}</p>
           <div className="om-sa-action-card-kv-list">
@@ -3878,15 +3859,7 @@ export function GateActionCard({
               <strong>{t(isTopConcurrencyPlan ? 'Priority queue active — starts automatically once a slot opens' : 'Queued — continues automatically once a slot opens')}</strong>
             </div>
           </div>
-          {showCampaignPromo && (
-            <div className="om-sa-action-card-promo">
-              <span className="om-sa-action-card-promo-copy">
-                <RemixIcon name="flashlight-fill" size={12} />
-                <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
-              </span>
-              <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
-            </div>
-          )}
+          {campaignPromoBanner}
         </div>
 
         <div className="om-sa-action-card-foot">
@@ -4022,16 +3995,7 @@ export function GateActionCard({
   if (isBillingAttention) {
     return (
       <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
-        <div className="om-sa-action-card-head">
-          <div className="om-sa-action-card-title">
-            <span className="om-sa-action-card-icon" aria-hidden="true">
-              <RemixIcon name={meta.icon} size={15} />
-            </span>
-            <strong>{t(meta.title)}</strong>
-          </div>
-          {meta.tag && <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>}
-        </div>
-
+        {renderStructuredHead('warn')}
         <div className="om-sa-action-card-body om-sa-action-card-copy">
           <p id={descriptionId}>{t(meta.description)}</p>
           <div className="om-sa-action-card-kv-list">

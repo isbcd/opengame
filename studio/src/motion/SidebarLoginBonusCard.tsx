@@ -1,39 +1,224 @@
 import './signupGrant.css';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { IconButton } from 'open-design-ui/icon-button';
+import { planMediaEntitlement } from '../../../shared/account-plan';
+import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
+import { normalizeHookId } from '../../../tracking/v2/contract';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { mapCreativePageToV2Page } from '../router/routeRegistry';
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { safeLocalStorage } from '../utils/safeStorage';
+import { useAccountSummary } from './AccountSettings';
 import { startSignupGrantLogin } from './accountLogin';
-import { reportEntitlementGateView } from './pageTracking';
+import { templateTrackingIds } from './entitlementAttribution';
+import { reportEntitlementGateClick, reportEntitlementGateView } from './pageTracking';
 import { newTrackingId } from './reporting';
 import { signupImageFamilies } from './signupImageFamilies';
+import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import styles from './SidebarLoginBonusCard.module.css';
 
-export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: boolean; oneTapSettled: boolean; page: Parameters<typeof reportEntitlementGateView>[0] }) {
+const ACTIVE_CARD_DISMISSED_UNTIL_KEY = 'signup-grant-active-card-dismissed-until';
+const ACTIVE_CARD_DISMISS_TTL_MS = 24 * 60 * 60 * 1000;
+let activeDismissedUntilMemory = 0;
+
+function readActiveCardDismissed(): boolean {
+  const now = Date.now();
+  if (activeDismissedUntilMemory > now) return true;
+  try {
+    const raw = safeLocalStorage()?.getItem(ACTIVE_CARD_DISMISSED_UNTIL_KEY);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed > now;
+  } catch {
+    // fail-open: show the free trial card when storage is unavailable
+    return false;
+  }
+}
+
+function writeActiveCardDismissed(): void {
+  const until = Date.now() + ACTIVE_CARD_DISMISS_TTL_MS;
+  activeDismissedUntilMemory = until;
+  try {
+    safeLocalStorage()?.setItem(ACTIVE_CARD_DISMISSED_UNTIL_KEY, String(until));
+  } catch {
+    // fail-open: keep in-memory dismissal when localStorage is unavailable
+  }
+}
+
+/** Test hook: clear post-login signup grant activation card dismissal state. */
+export function resetSignupGrantActiveCardDismissal(): void {
+  activeDismissedUntilMemory = 0;
+  try {
+    safeLocalStorage()?.removeItem(ACTIVE_CARD_DISMISSED_UNTIL_KEY);
+  } catch {
+    // fail-open: ignore storage cleanup errors in restricted environments
+  }
+}
+
+function formatGrantUsd(balanceUsd: string): string {
+  const value = Number(balanceUsd);
+  return Number.isFinite(value) ? value.toFixed(2) : balanceUsd;
+}
+
+export function SidebarLoginBonusCard({
+  guest,
+  oneTapSettled,
+  page,
+  onActivateFreeImage,
+}: {
+  guest: boolean;
+  oneTapSettled: boolean;
+  page: Parameters<typeof reportEntitlementGateView>[0];
+  onActivateFreeImage?: (modelId?: string | null) => void;
+}) {
   const { t } = useI18n();
   const offer = useSignupGrantOffer(guest);
+  const { account } = useAccountSummary({ eager: false });
+  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(page) });
   const [entryId] = useState(newTrackingId);
-  const showCard = guest && oneTapSettled && Boolean(defaultSignupGrantImageModel(offer));
+  const [activeEntryId, setActiveEntryId] = useState<string>(newTrackingId);
+  const activeEntryIdRef = useRef(activeEntryId);
+  activeEntryIdRef.current = activeEntryId;
+  const activeViewedRef = useRef(false);
+  const [activeDismissed, setActiveDismissed] = useState(readActiveCardDismissed);
+
+  const showGuestCard = guest && oneTapSettled && Boolean(defaultSignupGrantImageModel(offer));
+  const activeGrant = !guest && account?.state === 'signed-in' && !account.billingUnavailable
+    && planMediaEntitlement(account.plan) === 'not-included'
+    ? activeSignupGrant(account.signupGrantUsage)
+    : undefined;
+  const showActiveCard = Boolean(
+    !showGuestCard && !activeDismissed && activeGrant && Number(activeGrant.balanceUsd) > 0,
+  );
 
   useEffect(() => {
-    if (showCard) reportEntitlementGateView(page, 'explore_grant_float_card', { entry_id: entryId });
-  }, [showCard, entryId, page]);
+    if (showGuestCard) reportEntitlementGateView(page, 'explore_grant_float_card', { entry_id: entryId });
+  }, [showGuestCard, entryId, page]);
 
-  if (!showCard) return null;
+  useEffect(() => {
+    if (!showActiveCard || routeCtx.suppressed || activeViewedRef.current) return;
+    activeViewedRef.current = true;
+    const v2Result = trackV2ElementViewedWithEntryId(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'entitlement_gate',
+        element: 'activate_trial',
+        hook_id: normalizeHookId('sidebar_grant_activate_card') ?? 'free_limit_gate',
+        entry_id: activeEntryIdRef.current,
+        ...templateTrackingIds(),
+      },
+      { studio: 'design', viewKey: `sidebar_grant_activate_card:${activeEntryIdRef.current}` },
+    );
+    const effectiveEntryId =
+      v2Result?.status === 'duplicate' && v2Result.entryId ? v2Result.entryId : activeEntryIdRef.current;
+    if (effectiveEntryId !== activeEntryIdRef.current) {
+      activeEntryIdRef.current = effectiveEntryId;
+      setActiveEntryId(effectiveEntryId);
+    }
+    reportEntitlementGateView(page, 'sidebar_grant_activate_card', {
+      studio_id: 'design',
+      modality: 'image',
+      entry_id: effectiveEntryId,
+    });
+  }, [showActiveCard, routeCtx.suppressed, routeCtx.page, routeCtx.scene, page]);
 
-  const families = signupImageFamilies(offer);
+  if (showGuestCard) {
+    const families = signupImageFamilies(offer);
+    return (
+      <section className={styles.card} aria-label={t('Sign in for ~5 free images')} data-testid="sidebar-login-bonus-card">
+        <div className={styles.body}>
+          <h3 className={styles.title}>{t('Sign in for ~5 free images')}</h3>
+          {families && <p className={styles.subtitle}>{t('Supports {models}', { models: families })}</p>}
+        </div>
+        <Button variant="plain" type="button" className={styles.cta}
+          onClick={() => void startSignupGrantLogin('explore_grant_float_card', page, entryId)}>
+          <span>{t('Go to sign in')}</span><RemixIcon name="arrow-right-line" size={13} className={styles.ctaArrow} />
+        </Button>
+      </section>
+    );
+  }
+
+  if (!showActiveCard || !activeGrant) return null;
+
+  const activeFamilies = signupImageFamilies(activeGrant);
+  const amount = formatGrantUsd(activeGrant.balanceUsd);
+  const defaultModel = defaultSignupGrantImageModel(activeGrant);
+  const defaultModelId = defaultModel?.modelId ?? defaultModel?.publicModelId ?? null;
+
+  function handleActivateTrial() {
+    const clickedId = activeEntryIdRef.current;
+    trackV2ElementClicked(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'entitlement_gate',
+        element: 'activate_trial',
+        option_value: 'sidebar_grant_activate_card',
+        hook_id: normalizeHookId('sidebar_grant_activate_card') ?? 'free_limit_gate',
+        entry_id: clickedId,
+        ...templateTrackingIds(),
+      },
+      { studio: 'design' },
+    );
+    reportEntitlementGateClick(page, 'open_pricing', 'sidebar_grant_activate_card', {
+      studio_id: 'design',
+      modality: 'image',
+      entry_id: clickedId,
+    });
+    if (onActivateFreeImage) {
+      onActivateFreeImage(defaultModelId);
+    } else if (typeof window !== 'undefined') {
+      window.location.assign('/create/text-to-image');
+    }
+  }
+
+  function handleDismissActiveCard() {
+    trackV2ElementClicked(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        option_value: 'sidebar_grant_activate_card',
+        hook_id: normalizeHookId('sidebar_grant_activate_card') ?? 'free_limit_gate',
+        entry_id: activeEntryIdRef.current,
+        ...templateTrackingIds(),
+      },
+      { studio: 'design' },
+    );
+    writeActiveCardDismissed();
+    setActiveDismissed(true);
+  }
 
   return (
-    <section className={styles.card} aria-label={t('Sign in for ~5 free images')} data-testid="sidebar-login-bonus-card">
+    <section
+      className={styles.card}
+      aria-label={t('Free AI image trial ready')}
+      data-testid="sidebar-signup-grant-active-card"
+    >
+      <IconButton
+        size="sm"
+        variant="plain"
+        type="button"
+        className={styles.dismissBtn}
+        aria-label={t('Dismiss')}
+        onClick={handleDismissActiveCard}
+        icon={<RemixIcon name="close-line" size={14} />}
+      />
       <div className={styles.body}>
-        <h3 className={styles.title}>{t('Sign in for ~5 free images')}</h3>
-        {families && <p className={styles.subtitle}>{t('Supports {models}', { models: families })}</p>}
+        <h3 className={styles.title}>{t('Free AI image trial ready')}</h3>
+        <p className={styles.subtitle}>
+          {activeFamilies
+            ? t('Supports {models} · ${amount} left', { models: activeFamilies, amount })
+            : t('${amount} free image credit left', { amount })}
+        </p>
       </div>
-      <Button variant="plain" type="button" className={styles.cta}
-        onClick={() => void startSignupGrantLogin('explore_grant_float_card', page, entryId)}>
-        <span>{t('Go to sign in')}</span><RemixIcon name="arrow-right-line" size={13} className={styles.ctaArrow} />
+      <Button variant="plain" type="button" className={styles.cta} onClick={handleActivateTrial}>
+        <span>{t('Try free image')}</span>
+        <RemixIcon name="arrow-right-line" size={13} className={styles.ctaArrow} />
       </Button>
     </section>
   );

@@ -8,7 +8,9 @@ import { FirstExportUpsellBar, resetFirstExportUpsellDismissal } from './FirstEx
 
 const mocks = vi.hoisted(() => ({
   account: { state: 'signed-in', plan: 'free', billingUnavailable: false } as Record<string, unknown>,
+  cloudWeb: true,
   openBalanceGate: vi.fn(),
+  routeUpgradeClick: vi.fn(),
   reportEntitlementGateView: vi.fn(),
   reportEntitlementGateClick: vi.fn(),
   isTrackingV2Protocol: vi.fn(() => true),
@@ -23,6 +25,14 @@ vi.mock('../AccountSettings', () => ({
   useAccountSummary: () => ({ account: mocks.account, refresh: vi.fn() }),
 }));
 
+vi.mock('../entitlementModalBus', () => ({
+  useCloudWebMode: () => mocks.cloudWeb,
+}));
+
+vi.mock('../upgradeRouting', () => ({
+  routeUpgradeClick: mocks.routeUpgradeClick,
+}));
+
 vi.mock('./monetizationGateBus', () => ({
   openBalanceGate: mocks.openBalanceGate,
 }));
@@ -33,6 +43,7 @@ vi.mock('../pageTracking', () => ({
 }));
 
 vi.mock('../trackingV2', () => ({
+  appendV2CheckoutParams: vi.fn(),
   getV2ActivePageContext: () => null,
   isTrackingV2Protocol: mocks.isTrackingV2Protocol,
   trackV2ElementViewedWithEntryId: mocks.trackV2ElementViewedWithEntryId,
@@ -241,5 +252,114 @@ describe('FirstExportUpsellBar', () => {
       );
     });
     expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+  });
+
+  it('renders annual switch upsell for monthly paid subscribers, tracks yearly billing_cycle, and dismisses for 7 days', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-22T09:00:00Z'));
+    mocks.account = {
+      state: 'signed-in',
+      appUserId: 'monthly-pro',
+      plan: 'pro',
+      billingInterval: 'month',
+      billingUnavailable: false,
+    };
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <FirstExportUpsellBar studioId="motion" pageName="studio" />
+          </I18nProvider>,
+        );
+      });
+
+      const bar = host.querySelector('[data-testid="first-export-annual-upsell-bar"]');
+      expect(bar).not.toBeNull();
+      expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
+      expect(bar?.textContent).toContain('Switch to Annual & save up to 60%');
+      expect(bar?.textContent).toContain('Unused time from your current monthly plan is prorated automatically.');
+      expect(mocks.reportEntitlementGateView).toHaveBeenCalledWith(
+        'studio',
+        'export_done_annual_upsell',
+        expect.objectContaining({ studio_id: 'motion', billing_cycle: 'yearly' }),
+      );
+
+      const cta = bar!.querySelector<HTMLAnchorElement>('a');
+      expect(cta).not.toBeNull();
+      expect(cta!.textContent).toContain('Switch to Annual');
+      expect(cta!.href).toContain('export_done_annual_upsell');
+      await act(async () => {
+        cta!.addEventListener('click', e => e.preventDefault(), { once: true });
+        cta!.click();
+      });
+
+      expect(mocks.trackV2ElementClicked).toHaveBeenCalledWith(
+        expect.objectContaining({
+          area: 'entitlement_gate',
+          element: 'upgrade',
+          nav_target: 'pricing',
+          option_value: 'export_done_annual_upsell',
+          hook_id: 'artifact_upgrade',
+        }),
+        { studio: 'motion' },
+      );
+      expect(mocks.reportEntitlementGateClick).toHaveBeenCalledWith(
+        'studio',
+        'open_pricing',
+        'export_done_annual_upsell',
+        expect.objectContaining({ studio_id: 'motion', billing_cycle: 'yearly', destination: 'landing_pricing' }),
+      );
+
+      const dismissBtn = bar!.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
+      expect(dismissBtn).not.toBeNull();
+      await act(async () => { dismissBtn!.click(); });
+      expect(host.querySelector('[data-testid="first-export-annual-upsell-bar"]')).toBeNull();
+
+      // Still hidden within 7 days after remount
+      await act(async () => { root.unmount(); });
+      root = createRoot(host);
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <FirstExportUpsellBar studioId="motion" pageName="studio" />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="first-export-annual-upsell-bar"]')).toBeNull();
+
+      // Reappears after 7-day TTL expires
+      vi.advanceTimersByTime(7 * 24 * 60 * 60 * 1000 + 1000);
+      await act(async () => { root.unmount(); });
+      root = createRoot(host);
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <FirstExportUpsellBar studioId="motion" pageName="studio" />
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="first-export-annual-upsell-bar"]')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays hidden for annual paid subscribers', async () => {
+    mocks.account = {
+      state: 'signed-in',
+      appUserId: 'annual-pro',
+      plan: 'pro',
+      billingInterval: 'year',
+      billingUnavailable: false,
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <FirstExportUpsellBar studioId="design" pageName="creative_studio" />
+        </I18nProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
+    expect(host.querySelector('[data-testid="first-export-annual-upsell-bar"]')).toBeNull();
   });
 });

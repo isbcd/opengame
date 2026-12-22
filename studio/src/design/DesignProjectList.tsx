@@ -20,6 +20,7 @@ import {
   useVirtualRows,
 } from '../hooks/useVirtualGridRows';
 import { designClient } from './designClient';
+import { CreatorValueUpsellStrip } from '../motion/monetization/CreatorValueUpsellStrip';
 import { ScaledPreviewThumb } from './ScaledPreviewThumb';
 import './design.css';
 
@@ -506,6 +507,10 @@ export function DesignProjectList({
             </Popover.Root>
           </div>
         </div>
+      )}
+
+      {!compact && !trashed && !deferred && projects.length > 0 && (
+        <CreatorValueUpsellStrip variant="my_works_deliverable" studioId="design" pageName="projects" />
       )}
 
       {deferred ? (

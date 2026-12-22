@@ -68,6 +68,7 @@ import { registeredProvider } from '../../../shared/provider-registry';
 import { ProviderSetupNotice } from './ProviderSetupNotice';
 import { setPendingAttribution } from './entitlementAttribution';
 import { detectMonetizationGateFromError, handleMonetizationGateError, openBalanceGate, openResolutionGate } from './monetization/monetizationGateBus';
+import { isHighResLockedForAccountModel } from './monetization/LightboxResolutionUpsellButton';
 import { newCampaignEntryId } from './campaignAttribution';
 import { saveUpgradeIntent } from './upgradeIntent';
 import { useV2RouteContext } from '../router/V2RouteContext';
@@ -262,12 +263,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         && !isModelRunnableOnProvider(activeAccountModel, gateway?.status.providers ?? [])
       : !available.length && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included',
   );
-  const accountPlan = selected?.provider === 'account' ? preferredProvider?.plan?.trim().toLowerCase() : undefined;
-  const highResLockedForPlan = Boolean(
-    selected?.provider === 'account'
-      && (accountNotIncluded || (accountPlan && !['pro', 'max', 'ultra', 'team', 'enterprise'].includes(accountPlan))),
-  );
-  const isLockedHighRes = (value: string) => highResLockedForPlan && /^(2k|4k|2160p|1440p)$/i.test(value.trim());
+  const selectedProvider = selected && gateway?.status.providers.find(provider => provider.id === selected.provider);
+  const isLockedHighRes = (value: string) => isHighResLockedForAccountModel({ selectedProvider: selected?.provider, providerCredentialSource: selectedProvider?.credentialSource, accountPlan: selectedProvider?.plan ?? (account?.state === 'signed-in' ? account.plan : undefined), accountNotIncluded, modality: selected?.modality, modelId: selected?.modelId, resolutionValue: value });
   const capabilityMaxReferences = scene?.id === 'text-to-video' ? undefined : activeCapability?.input.maxReferences;
   const referenceModel = selected ?? lockedPreview;
   const referenceLimit = Math.min(referenceModel ? modelReferenceLimit(referenceModel) : 0, featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity);

@@ -24,6 +24,7 @@ import {
   useWindowViewportHeight,
 } from '../hooks/useVirtualGridRows';
 import { RemixIcon } from '../icons/RemixIcons';
+import { LightboxResolutionUpsellButton } from './monetization/LightboxResolutionUpsellButton';
 import { createMenuHandle, Menu, MenuItem, MenuRadioGroup, MenuRadioItem, SharedMenuRoot, SharedMenuTrigger } from '../components/ui/Menu';
 import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -262,16 +263,9 @@ function GenerationLightbox({
             </span>
           </div>
           <div className="om-asset-actions">
-            {asset.modality === 'image' && (
-              <Button variant="plain" className="om-button" onClick={() => setZoomed(value => !value)}>
-                <RemixIcon name="search-line" size={15} />
-                {t(zoomed ? 'Fit to screen' : 'Zoom 100%')}
-              </Button>
-            )}
-            <a ref={downloadRef} className="om-button" href={`${src}?download=1`} download={version.filename || asset.name} onClick={() => onDownload?.()}>
-              <RemixIcon name="download-2-line" size={15} />
-              {t('Download')}
-            </a>
+            {asset.modality === 'image' && <Button variant="plain" className="om-button" onClick={() => setZoomed(value => !value)}><RemixIcon name="search-line" size={15} />{t(zoomed ? 'Fit to screen' : 'Zoom 100%')}</Button>}
+            <a ref={downloadRef} className="om-button" href={`${src}?download=1`} download={version.filename || asset.name} onClick={() => onDownload?.()}><RemixIcon name="download-2-line" size={15} />{t('Download')}</a>
+            {asset.modality === 'image' && <LightboxResolutionUpsellButton studioId="design" pageName="creative_studio" />}
             <Button variant="plain" className="om-button" onClick={() => { onClose(); onOpenDetail(asset, version.id); }}>
               <RemixIcon name="history-line" size={15} />
               {t('Asset details')}
