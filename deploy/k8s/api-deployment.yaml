@@ -424,6 +424,12 @@ spec:
                   name: openmotion-config
                   key: SENTRY_TRACES_SAMPLE_RATE
                   optional: true
+            - name: SENTRY_ERROR_SAMPLE_RATE
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: SENTRY_ERROR_SAMPLE_RATE
+                  optional: true
             - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
               valueFrom:
                 configMapKeyRef:
