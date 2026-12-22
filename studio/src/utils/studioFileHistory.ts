@@ -1,3 +1,4 @@
+import { draftHeaders } from '../motion/draftSubmission';
 import { buildProjectApiPath } from "./projectRouting";
 import { readCurrentProjectSource } from "./readCurrentProjectSource";
 import { confirmedSource, type ConfirmedSource } from "./confirmedTextSources";
@@ -31,7 +32,7 @@ export interface DomEditCommitBaseParams {
   clearDomSelection: () => void;
 }
 
-export type StudioWriteHistory = { label: string; windowId: string; continuous?: boolean };
+export type StudioWriteHistory = { owner?: ReturnType<typeof draftHeaders>; label: string; windowId: string; continuous?: boolean };
 export interface ProjectFileWriter {
   (path: string, content: string, expectedContent?: string): Promise<void>;
   (path: string, content: string, expectedContent: string | undefined, command: ProjectEditCommand | undefined, history?: StudioWriteHistory): Promise<void | RebasedFileEdit>;
@@ -58,6 +59,7 @@ export function cloudHistoryForWrite(writer: ProjectFileWriter | undefined, gest
 }
 
 interface SaveProjectFilesWithHistoryInput {
+  owner?: ReturnType<typeof draftHeaders>;
   projectId: string;
   label: string;
   continuous?: boolean;
@@ -103,8 +105,9 @@ export async function readProjectFileContent(pid: string, path: string): Promise
 export async function saveProjectFilesWithHistory(
   input: SaveProjectFilesWithHistoryInput,
 ): Promise<string[]> {
+  const owner = input.owner ?? draftHeaders();
   return serializeStudioFileMutations(input.writeFile, Object.keys(input.files), () =>
-    writeProjectFilesWithHistoryInQueue(input),
+    writeProjectFilesWithHistoryInQueue({ ...input, owner }),
   );
 }
 
@@ -139,6 +142,7 @@ export async function saveServerRewriteWithHistory(input: {
 }
 
 export async function writeProjectFilesWithHistoryInQueue({
+  owner,
   projectId,
   label,
   coalesceKey,
@@ -169,6 +173,7 @@ export async function writeProjectFilesWithHistoryInQueue({
   const recordHistory = () => recordEdit({ label, coalesceKey, coalesceMs, files: snapshots });
 
   const history = existingHistory ?? cloudHistoryForWrite(writeFile, { label, coalesceKey, coalesceMs, continuous });
+  if (history && owner) history.owner = owner;
   if (changedPaths.length > 1 && !commandForWrite) {
     const sources = changedPaths.map(path => ({ path, before: diskContent?.[path] ?? snapshots[path].before, after: snapshots[path].after }));
     if (await tryStudioTextEdit(projectId, sources, history)) {

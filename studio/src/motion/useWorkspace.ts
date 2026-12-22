@@ -1,3 +1,4 @@
+import { draftHeaders } from './draftSubmission';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { newMotionTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
@@ -81,6 +82,14 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
   const method = (fetchInit.method ?? 'GET').toUpperCase();
   const isMutating = method !== 'GET' && method !== 'HEAD';
 
+  if (isMutating) {
+    const headers = new Headers(fetchInit.headers);
+    for (const [key, value] of Object.entries(draftHeaders())) {
+      if (!headers.has(key)) headers.set(key, value);
+    }
+    fetchInit.headers = headers;
+  }
+
   // The public catalog can finish while the initial account identity is binding.
   const publicCatalog = method === 'GET' && !projectId && /^\/template-catalog(?:\?|$)/.test(path);
   let response = await diagnosticFetch(url, fetchInit);
@@ -146,7 +155,7 @@ export function navigateWorkspace(url: string, replace = false) {
   if (replace) window.location.replace(publicUrl(target));
   else window.location.assign(publicUrl(target));
 }
-const jsonBody = (body: unknown) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const jsonBody = (body: unknown, owner = draftHeaders()) => ({ headers: { 'Content-Type': 'application/json', ...owner }, body: JSON.stringify(body) });
 
 type Navigate = (url: string, replace?: boolean, opened?: WorkspaceRoute) => void;
 type OpenTarget = { projectId?: string; sessionId?: string };
@@ -472,6 +481,7 @@ export function useWorkspace(
   const transition = useCallback(async (path?: string, options?: { instruction?: string; mode?: string; templateId?: string; projectId?: string; requestId?: string; refShareId?: string }, route: { session?: boolean; revealArtifact?: boolean; existing?: OpenTarget } = {}) => {
     if (acting.current) return false;
     acting.current = true; setBusy(true); setError('');
+    const owner = draftHeaders();
     try {
       await waitForSaves();
       if (!path) { navigate('/'); return true; }
@@ -481,7 +491,7 @@ export function useWorkspace(
       }
       // A supporting cloud server checks the source and activates the target in one request.
       if (route.existing && navigate !== navigateWorkspace && document.head.querySelector('meta[name="openmotion-runtime"][data-editor-open="1"]')) {
-        const opened = await request<OpenedPreview>(path + '?view=editor', { method: 'POST', ...jsonBody(options ?? {}) });
+        const opened = await request<OpenedPreview>(path + '?view=editor', { method: 'POST', ...jsonBody(options ?? {}, owner) });
         const target = route.existing;
         if ((target.projectId && target.projectId !== opened.projectId) || (target.sessionId && target.sessionId !== opened.sessionId)) {
           throw new Error('项目状态与当前页面不匹配，请重新打开对应项目。');
@@ -501,7 +511,7 @@ export function useWorkspace(
       const current = await request<WorkspaceStatus>(workspaceStatusPath);
       if (effectiveProjectId && current.projectId !== effectiveProjectId) throw new Error('当前项目已切换，请刷新后重试。');
       const next = await request<WorkspaceStatus>(path, {
-        method: 'POST', ...jsonBody({ expectedRevision: current.revision, expectedProjectId: current.projectId, ...options }),
+        method: 'POST', ...jsonBody({ expectedRevision: current.revision, expectedProjectId: current.projectId, ...options }, owner),
       });
       if (options?.instruction) { try { localStorage.removeItem('motion.home.draft.v1'); } catch {} }
       clearAuthPendingDraft();
@@ -542,6 +552,11 @@ export function useWorkspace(
   const startSession = useCallback(async (instruction?: string, templateId?: string, mode: CreationMode = 'motion', requestId?: string) => {
     if (acting.current) return false;
     acting.current = true; setBusy(true); setError('');
+    const owner = draftHeaders();
+    const complete = () => {
+      try { localStorage.removeItem('motion.home.draft.v1'); } catch {}
+      clearAuthPendingDraft();
+    };
     let createdId: string | undefined;
     const options = { mode, ...(instruction?.trim() ? { instruction: instruction.trim() } : {}), ...(templateId ? { templateId } : {}) };
     const key = JSON.stringify(options);
@@ -561,12 +576,10 @@ export function useWorkspace(
         if (target) { location.assign(publicUrl(target)); return true; }
       }
       const shareReferral = readV2ShareReferral();
-      const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }) });
+      const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }, owner) });
       createdId = created.sessionId;
-      try { localStorage.removeItem('motion.home.draft.v1'); } catch {}
-      clearAuthPendingDraft();
       const existing = created.session?.artifacts.find(item => item.id === created.session.activeArtifactId) ?? created.session?.artifacts[0];
-      if (existing) { navigate(sessionHref(createdId, existing.projectId, true)); return true; }
+      if (existing) { complete(); navigate(sessionHref(createdId, existing.projectId, true)); return true; }
       const current = await request<WorkspaceStatus>(workspaceStatusPath);
       const next = await request<WorkspaceStatus>(`/sessions/${createdId}/artifacts`, {
         method: 'POST',
@@ -576,8 +589,9 @@ export function useWorkspace(
           requestId: pendingSession.current.id,
           ...shareReferral,
           ...(templateId ? { templateId, projectType: 'template' } : {}),
-        }),
+        }, owner),
       });
+      complete();
       navigate(sessionHref(createdId, next.projectId, true)); return true;
     } catch (err) {
       const apiErr = err as Error & { status?: number; errorCode?: string; code?: string };
@@ -590,7 +604,8 @@ export function useWorkspace(
         });
         notifyAuthRecovery({ kind: 'auth_required', status: 401, message: apiErr.message, draft });
       }
-      if (createdId) {
+      if (createdId && apiErr.code !== 'DRAFT_OWNER_MISMATCH' && apiErr.code !== 'DRAFT_WORKSPACE_MISMATCH' && apiErr.name !== 'AbortError') {
+        complete();
         try { sessionStorage.setItem(`opendesign.session-error:${createdId}`, (err as Error).message); } catch {}
         navigate(sessionHref(createdId)); return true;
       }

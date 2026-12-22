@@ -272,6 +272,55 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(tracked().some(item => item.event === 'ui_click' && item.properties.element === 'close_modal' && item.properties.hook_id === 'concurrency_gate_upgrade')).toBe(true);
   });
 
+  it.each(['', '/studio'])('resumes once after a failed and then slow checkout refresh under %s', async base => {
+    const { setCachedCloudDisklessMode } = await import('../../utils/cloudRuntime');
+    const { resetAccountSummaryCacheForTest, syncHostedAccountAfterSignIn } = await import('../AccountSettings');
+    const meta = document.createElement('meta');
+    meta.name = 'od-public-base';
+    meta.content = base;
+    Object.assign(meta.dataset, { origin: location.origin, api: '/studio/_api/site', auth: '/studio/_api/game', assets: '/studio-assets/game/build' });
+    if (base) document.head.append(meta);
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(true);
+    const summary = (balanceUsd: number) => ({
+      authenticated: true, user: { id: 'original' }, activeWorkspace: { id: 'team' },
+      billing: { plan: balanceUsd ? 'pro' : 'free', balanceUsd },
+    });
+    const request = vi.mocked((await import('../gatewayClient')).gatewayRequest);
+    const original = request.getMockImplementation();
+    request.mockImplementation(async () => summary(0));
+    const onRecovered = vi.fn();
+    try {
+      await syncHostedAccountAfterSignIn();
+      await act(async () => root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>));
+      await act(async () => openBalanceGate({ reason: 'insufficient_balance', onRecovered }));
+      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      cta.addEventListener('click', event => event.preventDefault());
+      await act(async () => cta.click());
+      const clock = vi.spyOn(Date, 'now');
+      request.mockRejectedValueOnce(new Error('offline'));
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(getMonetizationGateSnapshot()).not.toBeNull();
+      expect(onRecovered).not.toHaveBeenCalled();
+      const delayed = Promise.withResolvers<ReturnType<typeof summary>>();
+      request.mockImplementation(() => delayed.promise);
+      clock.mockReturnValue(Date.now() + 3000);
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
+      expect(onRecovered).not.toHaveBeenCalled();
+      await act(async () => delayed.resolve(summary(20)));
+      expect(onRecovered).toHaveBeenCalledOnce();
+    } finally {
+      if (original) request.mockImplementation(original);
+      vi.restoreAllMocks();
+      meta.remove();
+      await act(async () => {
+        closeMonetizationGate();
+        setCachedCloudDisklessMode(null);
+        resetAccountSummaryCacheForTest();
+      });
+    }
+  });
+
   it('invokes onRecovered once when balance increases after checkout check', async () => {
     const { gatewayRequest } = await import('../gatewayClient');
     const mockGateway = vi.mocked(gatewayRequest);

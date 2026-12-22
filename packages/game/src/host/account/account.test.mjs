@@ -412,3 +412,25 @@ test('a billing return forces both first reads without starting checkout', async
   }
   assert.deepEqual(state.calls, []);
 });
+
+for (const basePath of ['/', '/studio']) {
+  for (const workspace of ['first', 'other']) {
+    test(basePath + ' resumes checkout only in the original workspace after an offline read returns to ' + workspace, async t => {
+      const { host, account, state } = await mount(t, signedIn(), { basePath });
+      const owner = account.draftHeaders();
+      const retry = t.mock.fn();
+      await account.billing.open({ attribution: { gateReason: 'plan_locked' }, mode: 'upgrade' }, retry);
+      host.session.getAccount.mock.mockImplementationOnce(async () => { throw new Error('offline'); });
+      assert.equal((await account.refresh(true)).state, 'unavailable');
+      assert.deepEqual(account.draftHeaders(), owner);
+      assert.equal(retry.mock.callCount(), 0);
+      state.account = signedIn(workspace);
+      state.summary = { available: true, plan: 'pro', mediaEntitlement: 'included' };
+      await account.refresh(true);
+      await account.refresh(true);
+      await settle();
+      assert.equal(retry.mock.callCount(), workspace === 'first' ? 1 : 0);
+      assert.equal(account.draftHeaders()['x-studio-draft-workspace-id'], workspace);
+    });
+  }
+}

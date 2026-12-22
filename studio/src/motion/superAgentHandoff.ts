@@ -1,3 +1,4 @@
+import { draftHeaders } from './draftSubmission';
 import { useSyncExternalStore } from 'react';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { warmModule } from '../utils/chunkLoadRecovery';
@@ -66,7 +67,8 @@ export function queueSuperAgentHandoff(
   payload: SuperAgentHandoffPayload,
   options?: { announce?: boolean },
 ): void {
-  pendingEntry = createHandoffEntry(payload);
+  const submission = payload.submission ?? draftHeaders();
+  pendingEntry = createHandoffEntry(submission['x-studio-draft-user-id'] ? { ...payload, submission } : payload);
   if (payload.autoSend) {
     preloadSuperAgentHandoffTargets();
   }

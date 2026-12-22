@@ -327,3 +327,34 @@ describe("useEditorSave pending work", () => {
     await mounted.unmount();
   });
 });
+
+it.each(['idle', 'close'])('keeps the original writer and unsaved source on %s', async trigger => {
+  const { bindDraftAccount } = await import('../motion/draftSubmission');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { studioWriteHeaders } = await import('../utils/studioFileVersion');
+  const bind = (userId: string) => bindDraftAccount({
+    state: 'signed-in', userId, activeWorkspace: { id: 'team' },
+  } as Parameters<typeof bindDraftAccount>[0]);
+  const write = vi.fn(async (...args: unknown[]) => {
+    const headers = studioWriteHeaders(args[4] as Parameters<typeof studioWriteHeaders>[0]);
+    expect(headers['x-studio-draft-user-id']).toBe('original');
+    expect(headers['x-studio-draft-workspace-id']).toBe('team');
+    throw new Error('The account changed');
+  });
+  setCachedCloudDisklessMode(true);
+  const mounted = await mountEditorSave(write);
+  try {
+    bind('original');
+    mounted.handle.handleContentChange('edited');
+    bind('other');
+    if (trigger === 'close') await mounted.unmount();
+    await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+    expect(mounted.handle.getPendingCandidate()?.content).toBe('edited');
+    expect(await mounted.handle.flushPendingSave()).toMatchObject({ status: 'failed', error: { message: 'The account changed' } });
+    expect(write).toHaveBeenCalledTimes(2);
+  } finally {
+    if (trigger !== 'close') await mounted.unmount();
+    bindDraftAccount(null);
+    setCachedCloudDisklessMode(null);
+  }
+});

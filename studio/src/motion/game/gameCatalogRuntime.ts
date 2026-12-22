@@ -1,3 +1,4 @@
+import { draftHeaders } from '../draftSubmission';
 import { normalizeGameCatalog } from './gameCatalogValidation';
 import type { GameTrialRequest } from '../../../../shared/game-trial-request';
 import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
@@ -780,7 +781,7 @@ export function mergeCardFields<K extends keyof GameCard>(
   return { ...latest, ...fields };
 }
 
-const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const json = (body: unknown, owner = draftHeaders()): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...owner }, body: JSON.stringify(body) });
 
 /**
  * The request ID for a game conversation's first send. Creating the game, creating the conversation and
@@ -806,7 +807,7 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
   return {
     game,
     get requestId() { return requestId; },
-    copy(options: GameRemixOptions = {}) {
+    copy(options: GameRemixOptions = {}, owner = draftHeaders()) {
       const signature = JSON.stringify(options);
       if (signature !== previousOptions) {
         previousOptions = signature;
@@ -833,6 +834,7 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
           return gameApi.remix(
             id,
             publicationId ? { ...options, templatePublicationId: publicationId, requestId: callRequestId } : options,
+            owner,
           );
         })();
         result = pending;
@@ -890,10 +892,10 @@ export const gameApi = {
       suppressAuthRecovery: true,
     });
   },
-  create: (brief: GameBrief) => motionApi<GameCreated>('/games', json({ ...brief, ...readV2ShareReferral() })),
+  create: (brief: GameBrief, owner = draftHeaders()) => motionApi<GameCreated>('/games', json({ ...brief, ...readV2ShareReferral() }, owner)),
   delete: (id: string) => motionApi<{ deleted: boolean; id: string; cancelledTrailer?: CancelledGameTrailer }>(`/games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  remix: (id: string, overrides?: GameRemixOptions) =>
-    motionApi<GameCreated>(`/games/${encodeURIComponent(id)}/remix`, json({ ...overrides, ...readV2ShareReferral() })),
+  remix: (id: string, overrides?: GameRemixOptions, owner = draftHeaders()) =>
+    motionApi<GameCreated>(`/games/${encodeURIComponent(id)}/remix`, json({ ...overrides, ...readV2ShareReferral() }, owner)),
   remixState: (id: string) => motionApi<GameCard>(`/games/${encodeURIComponent(id)}/remix-state`),
   saveRemixState: (id: string, customization: GameCustomization, expectedRevision?: string) =>
     motionApi<GameCard>(`/games/${encodeURIComponent(id)}/remix-state`, json({ customization, expectedRevision })),
@@ -934,7 +936,7 @@ export const gameApi = {
       },
     ),
   /** Start (or restart) the record-gameplay → compose → render trailer job; read its progress. */
-  startTrailer: (id: string) => motionApi<GameTrailer>(`/games/${encodeURIComponent(id)}/trailer`, json({})),
+  startTrailer: (id: string, owner = draftHeaders()) => motionApi<GameTrailer>(`/games/${encodeURIComponent(id)}/trailer`, json({}, owner)),
   trailer: (id: string) => motionApi<GameTrailer>(`/games/${encodeURIComponent(id)}/trailer`),
   /** The full instruction for the user's Agent (game id, brief and steps), for any workspace draft. */
   handoff: (id: string) => motionApi<GameHandoff>(`/games/${encodeURIComponent(id)}/handoff`),

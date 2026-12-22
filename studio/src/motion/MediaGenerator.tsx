@@ -1,3 +1,4 @@
+import { draftHeaders } from './draftSubmission';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
@@ -131,8 +132,8 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       : !choices.some(available) && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included',
   );
   const supportsShape = model && (model.provider !== 'fal' || model.modelId.startsWith('fal-ai/flux/') || model.modelId === 'fal-ai/wan/v2.2-a14b/text-to-video');
-  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  async function submit(autoRetry = false) {
+  const submitRef = useRef<(autoRetry?: boolean, owner?: ReturnType<typeof draftHeaders>) => Promise<void>>(async () => {});
+  async function submit(autoRetry = false, owner = draftHeaders()) {
     if (cloudGuest) {
       openEntitlementModal({
         mode: 'guest', hookId: 'studio_generate', preferPopup: true,
@@ -150,7 +151,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       const hash = JSON.stringify({ ...input, count });
       if (submission.current?.hash !== hash || autoRetry) submission.current = { hash, id: `${request.id}-${crypto.randomUUID()}` };
       for (let index = 0; index < count; index++) {
-        const { job } = await generateAsset({ ...input, idempotencyKey: `${submission.current.id}-${index}` });
+        const { job } = await generateAsset({ ...input, idempotencyKey: `${submission.current.id}-${index}` }, owner);
         if (mountedRef.current) setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
       }
       submission.current = null;
@@ -167,7 +168,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
           provider: model.provider,
           onRecovered: () => {
             if (!mountedRef.current) return;
-            return submitRef.current(true);
+            return submitRef.current(true, owner);
           },
         },
         { openModal: mountedRef.current },

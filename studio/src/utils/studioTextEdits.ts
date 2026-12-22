@@ -372,7 +372,7 @@ export async function placeCatalogComponent(project: string, path: string, name:
 
 /** A single-file change shares the working copy with timeline and inspector operations. */
 async function saveProjectedFile(project: string, path: string, read: () => Promise<DraftSource>,
-  transform: (base: DraftSource) => string, metadata: {label: string; undoGroup?: string; installComponent?: string}) {
+  transform: (base: DraftSource) => string, metadata: {label: string; undoGroup?: string; installComponent?: string}, owner?: StudioWriteHistory['owner']) {
   const base = projectedFileSource(project, path) ?? read();
   const apply = (source: DraftSource) => ({path, version:source.version, before:source.content, after:transform(source)});
   const local = base.then(apply);
@@ -386,7 +386,7 @@ async function saveProjectedFile(project: string, path: string, read: () => Prom
       const current = drafts.get(path) ?? confirmedSource(project, path) ?? await base;
       accepted = current.version === edit.version && current.content === edit.before ? edit : apply(current);
       return { ...metadata, edits: [accepted] };
-    });
+    }, false, undefined, owner);
     if (accepted) await presentAcceptedFiles(project, [projection], [accepted], result.versions);
     return result;
   } catch (error) {
@@ -416,7 +416,7 @@ export function saveOrderedStudioFile(project: string, path: string, content: st
       throw staleSource(path, base, content);
     }
     return content;
-  }, {label:history?.label ?? 'Edit file', undoGroup:history?.continuous ? history.windowId : undefined});
+  }, {label:history?.label ?? 'Edit file', undoGroup:history?.continuous ? history.windowId : undefined}, history?.owner);
 }
 
 interface TextEditOptions {

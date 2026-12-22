@@ -1,3 +1,4 @@
+import { draftHeaders } from './draftSubmission';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
@@ -442,8 +443,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   }, [grantJob, refreshAccount]);
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
-  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  const submit = async (autoRetry = false) => {
+  const submitRef = useRef<(autoRetry?: boolean, owner?: ReturnType<typeof draftHeaders>) => Promise<void>>(async () => {});
+  const submit = async (autoRetry = false, owner = draftHeaders()) => {
     if (exhaustedGrant) { openGrantPricing('quota_exhausted'); return; }
     if (!selected || accountNotIncluded || !promptReady || busy || uploadingReferences || invalidReferences || capabilityBlocked) return;
     // Recheck the absolute expiry at click time even when an idle tab hasn't rerendered.
@@ -520,7 +521,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       };
       const requestIds = Array.from({ length: runCount }, () => crypto.randomUUID());
       if (!autoRetry && draft.modality === 'video') reportSeedanceRequests(requestIds, selected.modelId, sourceContext, v2Page, v2Scene, v2StudioCtx);
-      const createJob = (requestId: string) => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId });
+      const createJob = (requestId: string) => {
+        const input = { ...baseRequest, requestId };
+        return autoRetry ? assetRequest<{ job: GenerationJob }>(input, owner) : assetRequest<{ job: GenerationJob }>(input);
+      };
       if (runCount <= 1) {
         const result = await createJob(requestIds[0]);
         trackNb3GiftJob(result.job.id, jobScope);
@@ -569,7 +573,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           provider: selected.provider,
           onRecovered: () => {
             if (!mounted.current) return;
-            return submitRef.current(true);
+            return submitRef.current(true, owner);
           },
         },
         { openModal: mounted.current },

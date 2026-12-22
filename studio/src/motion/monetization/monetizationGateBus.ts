@@ -1,3 +1,4 @@
+import { draftHeaders } from '../draftSubmission';
 /**
  * Frontend monetization gate coordinator for OpenGame Studio.
  *
@@ -94,7 +95,21 @@ export function useMonetizationGate(): MonetizationGateRequest | null {
 }
 
 export function openMonetizationGate(request: MonetizationGateRequest) {
-  currentGate = request;
+  const owner = draftHeaders();
+  const retry = request.onRecovered;
+  currentGate = !retry || !owner['x-studio-draft-user-id'] ? request : {
+    ...request,
+    onRecovered() {
+      const now = draftHeaders();
+      if (owner['x-studio-draft-user-id'] !== now['x-studio-draft-user-id']) {
+        throw new Error('The account changed. Switch back before trying again.');
+      }
+      if (owner['x-studio-draft-workspace-id'] !== now['x-studio-draft-workspace-id']) {
+        throw new Error('The workspace changed. Refresh and try again.');
+      }
+      return retry();
+    },
+  };
   emit();
 }
 

@@ -1,3 +1,4 @@
+import { draftHeaders } from './draftSubmission';
 import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -276,8 +277,8 @@ export function SoundComposer({
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
 
-  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  const submit = async (autoRetry = false) => {
+  const submitRef = useRef<(autoRetry?: boolean, owner?: ReturnType<typeof draftHeaders>) => Promise<void>>(async () => {});
+  const submit = async (autoRetry = false, owner = draftHeaders()) => {
     if (!selected || accountNotIncluded || !promptReady || promptTooLong || !referencesReady || busy) return;
     setBusy(true);
     const studioContext = { studio: studio.destination.studio.id, scene: effectiveTab, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) };
@@ -300,7 +301,7 @@ export function SoundComposer({
       const submittedPrompt = activeCapability
         ? buildCapabilityPrompt(activeCapability.id, draft.prompt, effectiveCapabilityOptions, runtimeCapabilities) || activeCapability.title
         : draft.prompt;
-      const result = await assetRequest<{ job: GenerationJob }>({
+      const input = {
         action: 'generate',
         requestId: crypto.randomUUID(),
         modality: 'audio',
@@ -311,7 +312,8 @@ export function SoundComposer({
         ...(activeCapability ? { capabilityId: activeCapability.id } : {}),
         ...(Object.keys(effectiveCapabilityOptions).length ? { capabilityOptions: effectiveCapabilityOptions } : {}),
         references: draft.references.map(item => item.reference),
-      });
+      };
+      const result = autoRetry ? await assetRequest<{ job: GenerationJob }>(input, owner) : await assetRequest<{ job: GenerationJob }>(input);
       if (mounted.current) {
         setDraft(current => current === draft ? { ...current, model: selected.id, parameters: submitParams } : current);
         onCreated(result.job);
@@ -329,7 +331,7 @@ export function SoundComposer({
           provider: selected.provider,
           onRecovered: () => {
             if (!mounted.current) return;
-            return submitRef.current(true);
+            return submitRef.current(true, owner);
           },
         },
         { openModal: mounted.current },

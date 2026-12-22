@@ -1,3 +1,4 @@
+import { draftHeaders } from '../motion/draftSubmission';
 import {
   designRoutes, isDesignScenario, normalizeDesignScenario,
   type DesignComment, type DesignCommentAnchor, type DesignEditorApp, type DesignExportFormat,
@@ -34,6 +35,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.method === 'POST' ? draftHeaders() : {}),
       ...(init?.headers ?? {}),
     },
   });

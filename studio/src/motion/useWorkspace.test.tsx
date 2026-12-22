@@ -875,3 +875,33 @@ it('preserves existing projects when a rename PATCH response omits the catalog p
   expect(Array.isArray(workspace.projects)).toBe(true);
   expect(workspace.projects.map(project => project.id)).toEqual([first]);
 });
+
+it.each(['DRAFT_OWNER_MISMATCH', 'DRAFT_WORKSPACE_MISMATCH'])('keeps the brief on %s during artifact creation', async code => {
+  const { bindDraftAccount } = await import('./draftSubmission');
+  const { saveAuthPendingDraft, readAuthPendingDraft, clearAuthPendingDraft } = await import('./authRecoveryStore');
+  const bind = (userId: string, id: string) => bindDraftAccount({
+    state: 'signed-in', userId, activeWorkspace: { id },
+  } as Parameters<typeof bindDraftAccount>[0]);
+  onTestFinished(() => { bindDraftAccount(null); clearAuthPendingDraft(); });
+  bind('first', 'team');
+  const saved = saveAuthPendingDraft({ action: 'start_session', instruction: 'Keep this brief' });
+  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json(url.endsWith('/projects') ? { projects: [], sessions: [] } : status);
+    if (url.endsWith('/sessions')) {
+      if (code === 'DRAFT_OWNER_MISMATCH') bind('second', 'team');
+      else bind('first', 'other');
+      return Response.json({ sessionId: second, session: { artifacts: [] } });
+    }
+    return Response.json({ code, error: 'Session changed' }, { status: 409 });
+  });
+  await mount(async () => {});
+  await act(async () => { expect(await workspace.startSession(saved.instruction)).toBe(false); });
+  expect(writes()).toHaveLength(2);
+  for (const [, init] of writes()) {
+    const headers = new Headers(init.headers);
+    expect(headers.get('x-studio-draft-user-id')).toBe('first');
+    expect(headers.get('x-studio-draft-workspace-id')).toBe('team');
+  }
+  expect(readAuthPendingDraft()).toEqual(saved);
+  expect(navigate).not.toHaveBeenCalled();
+});

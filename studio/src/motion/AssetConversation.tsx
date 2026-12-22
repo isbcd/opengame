@@ -1,3 +1,4 @@
+import { draftHeaders } from './draftSubmission';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -55,10 +56,11 @@ export function AssetConversation({ conversationId, onChanged, onStarted, onSend
   const send = async () => {
     if (loadState !== 'ready' || !text.trim() || sending || busy || !codex?.installed || codex.auth === 'signed-out') return; setSending(true);
     try {
-      const current = chat ?? (await gatewayRequest<{ conversation: AssetChat }>('assets/conversations', 'POST', {})).conversation;
+      const draft = draftHeaders();
+      const current = chat ?? (await gatewayRequest<{ conversation: AssetChat }>('assets/conversations', 'POST', {}, { draft })).conversation;
       if (!mounted.current) return;
       acceptChat(current); if (!chat) onStarted(current.id);
-      const result = await gatewayRequest<{ conversation: AssetChat }>(`assets/conversations/${current.id}/turn`, 'POST', { requestId: crypto.randomUUID(), text, references, ...(model !== 'default' ? { model } : {}), ...(efforts.includes(reasoning) ? { reasoning } : {}) });
+      const result = await gatewayRequest<{ conversation: AssetChat }>(`assets/conversations/${current.id}/turn`, 'POST', { requestId: crypto.randomUUID(), text, references, ...(model !== 'default' ? { model } : {}), ...(efforts.includes(reasoning) ? { reasoning } : {}) }, { draft });
       if (mounted.current) { acceptChat(result.conversation); setText(''); follow.current = true; }
     } catch (error) { if (mounted.current) onError((error as Error).message); } finally { if (mounted.current) setSending(false); }
   };

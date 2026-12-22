@@ -1,3 +1,4 @@
+import { draftHeaders } from './draftSubmission';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { motionApi, type ProjectCatalog, type WorkspaceStatus } from './useWorkspace';
 import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalog';
@@ -57,7 +58,6 @@ function remember(result: PreparedTemplateProject) {
   } catch { /* The current view still retains the exact result. */ }
   return result;
 }
-const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 /** Reconcile only the explicitly requested session, never the newest project. */
 function preparedFromCatalog(catalog: ProjectCatalog, template: GalleryTemplate, originalProjectId: string | undefined, requestId: string) {
@@ -76,6 +76,8 @@ export async function findPreparedTemplate(template: GalleryTemplate, originalPr
 /** Compose existing guarded session/artifact operations into an independent editable project. */
 export async function prepareTemplateProject(template: GalleryTemplate, originalProjectId: string | undefined, requestId: string) {
   if (!isEditableTemplate(template)) throw new Error('此资源只有参考说明，没有可直接打开的工程。');
+  const owner = draftHeaders();
+  const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...owner }, body: JSON.stringify(body) });
   const catalog = await motionApi<ProjectCatalog>('/projects');
   const existing = preparedFromCatalog(catalog, template, originalProjectId, requestId);
   if (existing) return existing;

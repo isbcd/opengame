@@ -1,3 +1,4 @@
+import { draftHeaders } from '../motion/draftSubmission';
 import { useCallback, useEffect, useRef } from "react";
 import { createTypingSave } from "../utils/typingSave";
 import { addStudioPendingEditFlushListener } from "../utils/studioPendingEdits";
@@ -34,6 +35,7 @@ export interface EditorSaveCandidate {
 
 // Keystrokes buffered behind an in-flight save share the last accepted source.
 type SourceSession = {
+  owner: ReturnType<typeof draftHeaders>;
   queue: ReturnType<typeof createTypingSave>;
   baseline: string;
   writing?: { submitted: string; accepted: string };
@@ -116,7 +118,7 @@ export function useEditorSave({
     if (!pid || open?.content == null) return;
     const key = JSON.stringify([pid, open.path]);
     const session: SourceSession = sessions.current.get(key) ?? {
-      queue: createTypingSave(), baseline: open.content, draft: null,
+      owner: draftHeaders(), queue: createTypingSave(), baseline: open.content, draft: null,
     };
     sessions.current.set(key, session);
     const candidate = { projectId: pid, path: open.path, content };
@@ -128,7 +130,7 @@ export function useEditorSave({
       try {
         await saveProjectFilesWithHistory({
           projectId: pid, label: "Edit source", coalesceKey: `source:${open.path}`,
-          continuous: true,
+          continuous: true, owner: session.owner,
           files: { [open.path]: () => content },
           readFile: async () => session.baseline,
           writeFile: writeProjectFile,

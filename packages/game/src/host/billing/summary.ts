@@ -11,13 +11,13 @@ export function createBilling(host: BillingHost, changed: () => void) {
   let generation = 0;
   let version = 0;
   let dialog = 0;
+  let billingOwner: string | null = null;
   let unsubscribe: Off | undefined;
   let recover: ((next: BillingSummary) => void) | undefined;
 
   function watchRecovery(before: BillingSummary, reason: UpgradeAttribution['gateReason'], resume: () => unknown) {
     // A summary cannot establish concurrency, export or model-specific limits.
     if (reason !== 'insufficient_credits' && reason !== 'plan_locked') return;
-    const current = generation;
     const opened = dialog;
     const deadline = Date.now() + 20 * 60_000;
     recover = next => {
@@ -28,6 +28,7 @@ export function createBilling(host: BillingHost, changed: () => void) {
         && (before.mediaEntitlement ?? planMediaEntitlement(before.plan)) === 'not-included';
       if (reason === 'insufficient_credits' ? !balanceIncreased : !unlocked) return;
       recover = undefined;
+      const current = generation;
       void Promise.resolve().then(() => {
         if (!signal.aborted && generation === current && dialog === opened) return resume();
       }).catch(() => {
@@ -58,13 +59,18 @@ export function createBilling(host: BillingHost, changed: () => void) {
 
   // summaryChanged has no account id. Rebind the listener and invalidate every outstanding
   // read before exposing the next owner to consumers.
-  function reset(signedIn: boolean, force = false) {
+  function reset(signedIn: boolean, force = false, owner: string | null = null, unavailable = false) {
     const current = ++generation;
     version++;
     firstRead = undefined;
     unsubscribe?.();
     unsubscribe = undefined;
-    recover = undefined;
+    // Suspend a paid retry while the host is offline. No billing listener is live
+    // until the session returns, and only the original owner can resume it.
+    if (!unavailable) {
+      if (!owner || owner !== billingOwner) recover = undefined;
+      billingOwner = owner;
+    }
     summary = { available: false };
     if (signedIn && host.billingEnabled !== false) {
       unsubscribe = billing.on('summaryChanged', next => {

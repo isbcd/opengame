@@ -246,6 +246,9 @@ export type SuperAgentMotionHandoffOptions = {
 };
 
 export type SuperAgentHandoffPayload = {
+  /** In-memory only. Keep queued work bound to the initiating session. */
+  submission?: Readonly<Record<string, string>>;
+  onAccepted?: () => void;
   prompt: string;
   /** Optional Skill/workflow execution context passed to the Agent behind the scenes without cluttering the user's visible message. */
   hiddenInstructions?: string;

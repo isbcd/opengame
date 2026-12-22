@@ -1,3 +1,4 @@
+import { draftHeaders } from '../motion/draftSubmission';
 import { MAX_ORDERED_TEXT_EDITS, type OrderedTextEditOperation, type OrderedTextEditReceipt, type OrderedTextEditResult } from '../../../shared/ordered-text-edits';
 import { confirmedSource, forgetSource, rememberSource, supportsOrderedTextEdits, supportsProjectTextEdits } from './confirmedTextSources';
 import { acknowledgeFileEdit, isolatedEditVersion } from './isolatedEditVersions';
@@ -16,7 +17,7 @@ type Plan = Omit<OrderedTextEditOperation, 'id' | 'files' | 'dependencies'> & {
   edits: PreparedFile[]; label: string; dependencies?: Record<string, string>;
 };
 type Prepare = (drafts: ReadonlyMap<string, DraftSource>) => Promise<Plan>;
-type Intent = { at: number; prepare: Prepare; allowReplay: boolean; history: ReturnType<typeof beginOrderedHistory>; resolve(value: Output): void; reject(reason: unknown, uncertain?: boolean): void };
+type Intent = { owner: ReturnType<typeof draftHeaders>; at: number; prepare: Prepare; allowReplay: boolean; history: ReturnType<typeof beginOrderedHistory>; resolve(value: Output): void; reject(reason: unknown, uncertain?: boolean): void };
 type Step = { intent: Intent; edits: PreparedFile[]; payload: OrderedTextEditOperation };
 type Barrier = { at: number; run(): Promise<void>; reject(reason: unknown): void };
 type Queue = { project: string; waiting: (Intent | Barrier)[]; running: boolean; timer?: ReturnType<typeof setTimeout> };
@@ -27,11 +28,11 @@ export function hasOrderedProjectEdits(project: string) {
 }
 
 export function enqueueProjectEdit(project: string, path: string, prepare: Prepare, allowReplay = false,
-  projection?: Parameters<typeof beginOrderedHistory>[1]) {
+  projection?: Parameters<typeof beginOrderedHistory>[1], owner = draftHeaders()) {
   const current = projectQueue(project);
   const history = beginOrderedHistory(project, projection);
   return trackStudioProjectSave(project, path, () => new Promise<Output>((resolve, reject) => {
-    current.waiting.push({ at: Date.now(), prepare, allowReplay, history,
+    current.waiting.push({ owner, at: Date.now(), prepare, allowReplay, history,
       resolve: value => { history?.finish(); resolve(value); },
       reject: (reason, uncertain) => { history?.finish(uncertain); reject(reason); } });
     schedule(current);
@@ -82,13 +83,13 @@ function schedule(queue: Queue) {
   }
 }
 
-async function send(project: string, operations: OrderedTextEditOperation[]) {
+async function send(project: string, operations: OrderedTextEditOperation[], owner: Intent['owner']) {
   const body = JSON.stringify({ operations });
   return retryStudioSave(async () => {
     let response: Response;
     try {
       response = await studioApiFetch('/api/projects/' + encodeURIComponent(project) + '/text-edits/batch',
-        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+        { method: 'POST', headers: { 'Content-Type': 'application/json', ...owner }, body });
     } catch (cause) { throw new StudioSaveNetworkError('Could not send project edits', { cause }); }
     if (!response.ok) throw await createStudioSaveHttpError(response, 'Could not save project edits');
     try { return await response.json() as OrderedTextEditResult; }
@@ -107,7 +108,7 @@ async function prepareSteps(queue: Queue, steps: Step[]) {
   // Bound transient source copies. A single large edit always makes progress.
   for (let i = 0; i < count && retainedChars < 4 * 1024 * 1024; i++) {
     const intent = queue.waiting[0]!;
-    if ('run' in intent) break;
+    if ('run' in intent || (steps.length && steps[0].intent.owner !== intent.owner)) break;
     let plan;
     try { plan = await intent.prepare(drafts); }
     catch (error) {
@@ -193,7 +194,7 @@ async function flush(queue: Queue) {
       markStudioWriteToken(step.payload.id);
       step.intent.history?.mark(step.payload.id);
     }
-    const result = await send(queue.project, steps.map(step => step.payload));
+    const result = await send(queue.project, steps.map(step => step.payload), steps[0].intent.owner);
     const count = result.committed.length;
     const failed = result.failed;
     if (count > steps.length || (count < steps.length) !== Boolean(failed) ||

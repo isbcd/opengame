@@ -39,6 +39,7 @@ export async function createGameAccount(host: AccountHost) {
   signal.throwIfAborted();
   let account: SessionAccount = { state: 'unavailable' };
   let snapshot: AccountSummary = { state: 'unavailable', consoleUrl: basePath };
+  let draft: Readonly<Record<string, string>> = {};
   let epoch = 0;
   let revision = 0;
   let workspaceVersion = 0;
@@ -103,6 +104,11 @@ export async function createGameAccount(host: AccountHost) {
     const confirmsLogin = nextOwner && (!previousOwner || (source === 'event' && nextOwner === previousOwner));
     if (confirmsLogin && signIn.deferConfirmation(next, ownerOf)) return;
     account = normalize(next);
+    if (account.state !== 'unavailable') {
+      draft = account.user?.id && account.workspace?.id
+        ? { 'x-studio-draft-user-id': account.user.id, 'x-studio-draft-workspace-id': account.workspace.id }
+        : {};
+    }
     const switched = previousOwner !== nextOwner || previous.state !== account.state;
     if (switched) {
       // A guest signing in continues the same handoff. Leaving an authenticated scope
@@ -117,7 +123,7 @@ export async function createGameAccount(host: AccountHost) {
         lifetime = new AbortController();
       }
       epoch++;
-      billing.reset(account.state === 'signed-in', forceBilling);
+      billing.reset(account.state === 'signed-in', forceBilling, nextOwner, account.state === 'unavailable');
     }
     const completed = source === 'event' || (switched && nextOwner) ? signIn.takeAttempt() : undefined;
     if (switched || (completed && account.state === 'signed-in')) {
@@ -213,6 +219,7 @@ export async function createGameAccount(host: AccountHost) {
   }
 
   return {
+    draftHeaders: () => draft,
     owner: () => ownerOf(account),
     diskless: () => true,
     subscribe: (listener: () => void) => subscribeTo(listeners, listener),

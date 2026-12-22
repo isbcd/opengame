@@ -1,3 +1,4 @@
+import { draftHeaders } from '../motion/draftSubmission';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
@@ -565,6 +566,7 @@ export function ConversationStream({
   onSend: (
     text: string,
     meta?: {
+      submission?: ReturnType<typeof draftHeaders>;
       segments?: SuperAgentPromptSegment[];
       hiddenInstructions?: string;
       contextTags?: SuperAgentContextTag[];
@@ -2181,6 +2183,8 @@ export function ConversationStream({
     if (!canSubmit || submittingRef.current) return;
     submittingRef.current = true;
     const scopeAtStart = effectiveScopeKeyRef.current;
+    const owner = draftHeaders();
+    const submission = owner['x-studio-draft-user-id'] ? { submission: owner } : {};
     const submittedDraftRequest = pendingDraftRequestIdRef.current;
     pendingDraftRequestIdRef.current = null;
     const submittedBrief = pendingGameBrief.current;
@@ -2314,6 +2318,7 @@ export function ConversationStream({
         clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
         followRef.current = true;
         const ok = await onSend(trimmedInput || buildGameUserPrompt(remixCopy, locale), {
+          ...submission,
           ...(outgoingSegments ? { segments: outgoingSegments } : {}),
           ...(hiddenInstructions ? { hiddenInstructions } : {}),
           contextTags: buildGameContextTags(copyForInstructions, t, gameContextKeys, gameFormatLabel),
@@ -2514,6 +2519,7 @@ export function ConversationStream({
           followRef.current = true;
           gameScaffoldSent = true;
           const ok = await onSend(userVisiblePrompt, {
+            ...submission,
             ...(outgoingSegments ? { segments: outgoingSegments } : {}),
             hiddenInstructions,
             contextTags,
@@ -2705,7 +2711,7 @@ export function ConversationStream({
             if (typeof status?.revision === 'string' && /^[a-f0-9]{64}$/.test(status.revision)) {
               const createRes = await gameFetch('/motion-api/projects', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...owner },
                 body: JSON.stringify({
                   expectedRevision: status.revision,
                   ...(status.projectId ? { expectedProjectId: status.projectId } : {}),
@@ -2872,6 +2878,7 @@ export function ConversationStream({
       clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
       try {
         const ok = await onSend(outgoingBody, {
+          ...submission,
           ...(bodySegments ? { segments: bodySegments } : {}),
           overrideAttachments: outgoingAttachments,
           ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),

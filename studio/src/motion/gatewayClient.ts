@@ -1,3 +1,4 @@
+import { draftHeaders } from './draftSubmission';
 import { trackingContextForRequest } from '../utils/trackingContextFetch';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -63,7 +64,7 @@ export async function gatewayRequest<T>(
   path: string,
   method = 'GET',
   body?: unknown,
-  options?: { suppressAuthRecovery?: boolean; timeoutMs?: number; signal?: AbortSignal },
+  options?: { suppressAuthRecovery?: boolean; timeoutMs?: number; signal?: AbortSignal; draft?: ReturnType<typeof draftHeaders> },
 ): Promise<T> {
   const upperMethod = method.toUpperCase();
   const isRead = upperMethod === 'GET' || upperMethod === 'HEAD';
@@ -72,6 +73,9 @@ export async function gatewayRequest<T>(
   const trackingContext = trackingContextForRequest(endpoint);
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (upperMethod === 'POST' && (path === 'phase1/call' || path === 'models/generate' || path.startsWith('assets/conversations'))) {
+    Object.assign(headers, options?.draft ?? draftHeaders());
+  }
   if (trackingContext) headers['X-Tracking-Context'] = trackingContext;
   const timeoutMs = options?.timeoutMs ?? (isRead ? DEFAULT_READ_TIMEOUT_MS : 0);
   const executeFetch = async (signal?: AbortSignal) => {
@@ -218,6 +222,6 @@ export async function loadGateway(options?: { refresh?: boolean }): Promise<Load
   });
 }
 /** Shared entry point for future property panels and other editor consumers. */
-export function generateAsset(input: GenerateInput) {
-  return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', input);
+export function generateAsset(input: GenerateInput, draft = draftHeaders()) {
+  return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', input, { draft });
 }
