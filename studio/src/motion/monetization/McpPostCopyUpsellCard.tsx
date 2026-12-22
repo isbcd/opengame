@@ -12,7 +12,7 @@ import {
   productCampaignSource,
 } from '../campaignAttribution';
 import { useCheckoutReturnRefresh } from '../entitlementAttribution';
-import { useCloudWebMode } from '../entitlementModalBus';
+import { markExternalCheckoutPending, useCloudWebMode } from '../entitlementModalBus';
 import { trackMotion } from '../tracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
 import { routeUpgradeClick, type UpgradeDestination } from '../upgradeRouting';
@@ -93,7 +93,12 @@ export function McpPostCopyUpsellCard({
   const [dismissedForKey, setDismissedForKey] = useState<string | null>(null);
   const [entryId] = useState(newCampaignEntryId);
   const viewedKeyRef = useRef<string | null>(null);
-  const markCheckoutReturn = useCheckoutReturnRefresh('mcp', 'studio_free_gate');
+  const markCheckoutReturn = useCheckoutReturnRefresh(
+    'mcp',
+    'studio_free_gate',
+    { studioId: 'mcp_setup' },
+    { enabled: !cloudWeb },
+  );
 
   const activeCooldownKey = cooldownKey(account);
   const dismissed = dismissedForKey === activeCooldownKey;
@@ -144,8 +149,8 @@ export function McpPostCopyUpsellCard({
   const ctaLabel = t('Upgrade to Plus');
 
   const handleCtaClick = (event: MouseEvent<HTMLAnchorElement>) => {
-    markCheckoutReturn(entryId);
     markMcpPostCopyUpsellCooldown(account);
+    setDismissedForKey(activeCooldownKey);
     event.currentTarget.href = buildHref(true);
     trackV2ElementClicked(
       {
@@ -170,8 +175,13 @@ export function McpPostCopyUpsellCard({
         mcp_client: toTrackedMcpClient(clientKey),
       });
     if (cloudWeb) {
+      markExternalCheckoutPending('studio_free_gate', entryId, {
+        studioId: 'mcp_setup',
+        userPlan: normalizePlanTier(account?.plan),
+      });
       report('landing_pricing');
     } else {
+      markCheckoutReturn(entryId);
       routeUpgradeClick(event, source, entryId, {
         context: {
           hookId: 'studio_free_gate',

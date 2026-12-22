@@ -7,17 +7,33 @@ import { I18nProvider } from '../../i18n/I18n';
 import { preloadAllLocales } from '../../i18n/messages';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { safeLocalStorage, safeSessionStorage } from '../../utils/safeStorage';
+import { consumeExternalCheckoutPending } from '../entitlementModalBus';
 import {
   E34_MCP_POST_COPY_PLACEMENT_ID,
   McpPostCopyUpsellCard,
   isMcpPostCopyUpsellInCooldown,
 } from './McpPostCopyUpsellCard';
 
-const mockState = vi.hoisted(() => ({ cloudWeb: true }));
+const mockState = vi.hoisted(() => ({
+  cloudWeb: true,
+  checkoutHook: vi.fn(),
+  markCheckoutReturn: vi.fn(),
+}));
 
 vi.mock('../entitlementModalBus', async importOriginal => {
   const actual = await importOriginal<typeof import('../entitlementModalBus')>();
   return { ...actual, useCloudWebMode: () => mockState.cloudWeb };
+});
+
+vi.mock('../entitlementAttribution', async importOriginal => {
+  const actual = await importOriginal<typeof import('../entitlementAttribution')>();
+  return {
+    ...actual,
+    useCheckoutReturnRefresh: (...args: Parameters<typeof actual.useCheckoutReturnRefresh>) => {
+      mockState.checkoutHook(...args);
+      return mockState.markCheckoutReturn;
+    },
+  };
 });
 
 vi.mock('../tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
@@ -61,6 +77,9 @@ let root: Root;
 beforeEach(async () => {
   safeLocalStorage()?.clear();
   safeSessionStorage()?.clear();
+  consumeExternalCheckoutPending();
+  mockState.checkoutHook.mockClear();
+  mockState.markCheckoutReturn.mockClear();
   await preloadAllLocales();
   mockState.cloudWeb = true;
   setCachedCloudDisklessMode(true);
@@ -99,6 +118,12 @@ describe('E34 McpPostCopyUpsellCard', () => {
     expect(url.searchParams.get('od_placement_id')).toBe(E34_MCP_POST_COPY_PLACEMENT_ID);
     expect(url.searchParams.get('plan')).toBe('plus');
     expect(url.searchParams.get('billing_cycle')).toBe('monthly');
+    expect(mockState.checkoutHook).toHaveBeenLastCalledWith(
+      'mcp',
+      'studio_free_gate',
+      { studioId: 'mcp_setup' },
+      { enabled: false },
+    );
 
     const dismissBtn = container.querySelector('[data-testid="mcp-post-copy-upsell-dismiss"]') as HTMLButtonElement;
     await act(async () => {
@@ -111,5 +136,24 @@ describe('E34 McpPostCopyUpsellCard', () => {
     // Switching to another account is not blocked by previous account's dismiss state.
     await render(<McpPostCopyUpsellCard triggerCount={1} account={FREE_ACCOUNT} clientKey="claude" />);
     expect(container.querySelector('[data-testid="mcp-post-copy-upsell"]')).toBeTruthy();
+  });
+
+  it('arms the hosted checkout return and hides immediately after a Cloud Web CTA click', async () => {
+    await render(<McpPostCopyUpsellCard triggerCount={1} account={FREE_ACCOUNT} clientKey="codex" />);
+    const cta = container.querySelector('[data-testid="mcp-post-copy-upsell-cta"]') as HTMLAnchorElement;
+    expect(cta.target).toBe('_blank');
+    cta.addEventListener('click', event => event.preventDefault());
+    await act(async () => {
+      cta.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    });
+
+    expect(mockState.markCheckoutReturn).not.toHaveBeenCalled();
+    expect(consumeExternalCheckoutPending()).toEqual({
+      hookId: 'studio_free_gate',
+      entryId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
+      attribution: { studioId: 'mcp_setup', userPlan: 'free' },
+    });
+    expect(container.querySelector('[data-testid="mcp-post-copy-upsell"]')).toBeNull();
+    expect(isMcpPostCopyUpsellInCooldown(FREE_ACCOUNT)).toBe(true);
   });
 });
