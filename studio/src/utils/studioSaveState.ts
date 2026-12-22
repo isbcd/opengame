@@ -1,21 +1,35 @@
 import {
-  RejectedCanvasGesture,
-  StudioSaveHttpError,
-  StudioSaveNetworkError,
+  isPersistedStudioSaveFailure,
   wasDiscardedStudioEdit,
 } from './studioSaveDiagnostics';
 import {
-  extractEditorSaveStatusCode,
   markEditorSaveFailureReported,
   reportEditorSaveFailed,
   wasEditorSaveFailureReported,
+  type EditorSaveMode,
 } from '../motion/editorStability';
 
-function isPersistedSaveFailure(error: unknown): boolean {
-  if (error instanceof Error && error.name === 'AbortError') return false;
-  if (error instanceof RejectedCanvasGesture) return false;
-  if (error instanceof StudioSaveHttpError || error instanceof StudioSaveNetworkError) return true;
-  return extractEditorSaveStatusCode(error) !== undefined;
+// Scoped per serialized (projectId, path) mutation so callers such as the code editor
+// preserve their save_mode ('autosave') through shared file writers without racing peers.
+const fileSaveModes = new Map<string, EditorSaveMode[]>();
+
+export async function runWithStudioFileSaveMode<T>(
+  projectId: string,
+  path: string,
+  saveMode: EditorSaveMode,
+  run: () => Promise<T>,
+): Promise<T> {
+  const key = JSON.stringify([projectId, path]);
+  const stack = fileSaveModes.get(key) ?? [];
+  stack.push(saveMode);
+  fileSaveModes.set(key, stack);
+  try {
+    return await run();
+  } finally {
+    const idx = stack.lastIndexOf(saveMode);
+    if (idx >= 0) stack.splice(idx, 1);
+    if (stack.length === 0) fileSaveModes.delete(key);
+  }
 }
 
 /** Confirmed file writes and native history, scoped to each open project. No polling or source copies. */
@@ -79,8 +93,14 @@ export function clearStudioSaveFailures(projectId: string) {
     if (state.snapshot.failed) state.snapshot = { ...state.snapshot, failed: false };
   });
 }
-export async function trackStudioProjectSave<T>(projectId: string, path: string, save: () => Promise<T>): Promise<T> {
+export async function trackStudioProjectSave<T>(
+  projectId: string,
+  path: string,
+  save: () => Promise<T>,
+  saveMode?: EditorSaveMode,
+): Promise<T> {
   const key = JSON.stringify([projectId, path]);
+  const resolvedSaveMode = saveMode ?? fileSaveModes.get(key)?.at(-1) ?? 'commit';
   writingFiles.set(key, (writingFiles.get(key) ?? 0) + 1);
   update(projectId, state => { state.snapshot = { ...state.snapshot, pending: state.snapshot.pending + 1 }; });
   try {
@@ -96,11 +116,11 @@ export async function trackStudioProjectSave<T>(projectId: string, path: string,
       if (!wasDiscardedStudioEdit(error)) state.failures.add(path);
       state.snapshot = { ...state.snapshot, pending: state.snapshot.pending - 1, failed: state.failures.size > 0 };
     });
-    if (isPersistedSaveFailure(error) && !wasEditorSaveFailureReported(error)) {
+    if (isPersistedStudioSaveFailure(error) && !wasEditorSaveFailureReported(error)) {
       markEditorSaveFailureReported(error);
       reportEditorSaveFailed({
         studio: 'motion',
-        saveMode: 'commit',
+        saveMode: resolvedSaveMode,
         error,
         unsavedChangesLost: false,
       });

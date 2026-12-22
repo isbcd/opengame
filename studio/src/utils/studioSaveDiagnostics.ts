@@ -1,6 +1,7 @@
 import { trackStudioEvent } from "./studioTelemetry";
 import { reportSaveFailure } from "../motion/editorTracking";
 import {
+  extractEditorSaveStatusCode,
   markEditorSaveFailureReported,
   reportEditorSaveFailed,
   wasEditorSaveFailureReported,
@@ -230,12 +231,30 @@ function gsapBlockDetail(error: unknown): string | undefined {
   return typeof detail === "string" ? detail : undefined;
 }
 
+export function isPersistedStudioSaveFailure(
+  error: unknown,
+  explicitStatusCode?: number | null,
+): boolean {
+  if (error instanceof Error && error.name === "AbortError") return false;
+  if (error instanceof RejectedCanvasGesture) return false;
+  if (error instanceof StudioSaveHttpError || error instanceof StudioSaveNetworkError) return true;
+  if (
+    typeof explicitStatusCode === "number" &&
+    Number.isInteger(explicitStatusCode) &&
+    explicitStatusCode >= 100 &&
+    explicitStatusCode <= 599
+  ) {
+    return true;
+  }
+  return extractEditorSaveStatusCode(error) !== undefined;
+}
+
 export function trackStudioSaveFailure(input: StudioSaveFailureInput): void {
   const statusCode = input.statusCode ?? getStudioSaveStatusCode(input.error);
   trackStudioEvent("save_failure", buildStudioSaveFailureProperties(input));
   // Category and status class only: never the message, path, selector or target.
   reportSaveFailure(input.label ?? undefined, statusCode);
-  if (!wasEditorSaveFailureReported(input.error)) {
+  if (isPersistedStudioSaveFailure(input.error, statusCode) && !wasEditorSaveFailureReported(input.error)) {
     markEditorSaveFailureReported(input.error);
     reportEditorSaveFailed({
       studio: "motion",

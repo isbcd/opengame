@@ -11,8 +11,11 @@ vi.mock("../utils/studioSaveDiagnostics", async (importOriginal) => ({
 
 import { StudioFileConflictError, StudioSaveHttpError } from "../utils/studioSaveDiagnostics";
 import { useEditorSave, type EditorSaveHandle } from "./useEditorSave";
+import { useProjectFileWriter } from "./useProjectFileWriter";
 import { flushStudioPendingEdits } from '../utils/studioPendingEdits';
+import { orderedEditFixture } from "../../tests/orderedEditFixture";
 import * as editorStability from "../motion/editorStability";
+import * as tracertClient from "../motion/tracertClient";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -410,6 +413,61 @@ describe("useEditorSave pending work", () => {
       }));
     } finally {
       await mounted.unmount();
+    }
+  });
+
+  it("preserves save_mode='autosave' for code-editor 503 failures flowing through the real file writer", async () => {
+    const captureSpy = vi.spyOn(tracertClient, "captureTracertEvent").mockImplementation(() => {});
+    const server = orderedEditFixture("project-real-503", { "index.html": "before" }, () =>
+      Response.json({
+        committed: [],
+        failed: {
+          id: server.packets.at(-1)![0]!.id,
+          path: "index.html",
+          status: 503,
+          code: "UPSTREAM_UNAVAILABLE",
+          message: "Storage unavailable",
+        },
+      }),
+    );
+    const captured: { handle: EditorSaveHandle | null; readProjectFile: ((path: string) => Promise<string>) | null } = {
+      handle: null,
+      readProjectFile: null,
+    };
+    const editingFileRef = { current: { path: "index.html", content: "before" } };
+    const projectIdRef = { current: "project-real-503" };
+    function RealWriterProbe() {
+      const { readProjectFile, writeProjectFile } = useProjectFileWriter({ projectId: "project-real-503" });
+      captured.readProjectFile = readProjectFile;
+      captured.handle = useEditorSave({
+        editingFileRef,
+        projectIdRef,
+        writeProjectFile,
+        recordEdit: vi.fn(async () => {}),
+        setRefreshKey: vi.fn(),
+        showToast: vi.fn(),
+      });
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(<RealWriterProbe />));
+    try {
+      await captured.readProjectFile!("index.html");
+      act(() => captured.handle!.handleContentChange("edited in code editor"));
+      const drained = await captured.handle!.flushPendingSave();
+      expect(drained.status).toBe("failed");
+      const saveEvents = captureSpy.mock.calls.filter(([name]) => name === "editor_save_failed");
+      expect(saveEvents).toHaveLength(1);
+      expect(saveEvents[0]?.[1]).toEqual({
+        studio: "motion",
+        save_mode: "autosave",
+        error_code: "SERVER_ERROR",
+        status_code: 503,
+        unsaved_changes_lost: false,
+        stability_module: "work_load",
+      });
+    } finally {
+      await act(async () => root.unmount());
     }
   });
 });

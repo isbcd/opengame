@@ -134,6 +134,7 @@ export function useEditorSave({
         await saveProjectFilesWithHistory({
           projectId: pid, label: "Edit source", coalesceKey: `source:${open.path}`,
           continuous: true,
+          saveMode: "autosave",
           files: { [open.path]: () => content },
           readFile: async () => session.baseline,
           writeFile: writeProjectFile,
