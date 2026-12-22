@@ -143,8 +143,8 @@ const DEFAULT_CLOUD_TEXT_MODELS = [
   },
 ];
 
-export function media(env: NodeJS.ProcessEnv, request = fetch) {
-  async function call(actor: WorkspaceActor, path: string, body?: object) {
+export function mediaRequest(env: NodeJS.ProcessEnv, request = fetch) {
+  return async function call(actor: WorkspaceActor, path: string, body?: object) {
     const origin = new URL(env.AMR_API_INTERNAL_URL!);
     if (
       origin.href !== origin.origin + '/' ||
@@ -166,6 +166,12 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
       },
     });
     if (response.status !== 200) {
+      if (response.status === 402 && path === 'pricing/estimate') {
+        const details = await response.json().catch(() => null);
+        const code = details?.error?.code ?? details?.error;
+        if (code === 'insufficient_balance') throw new Denied(402, 'INSUFFICIENT_BALANCE');
+        throw new Denied(503, 'MEDIA_UNAVAILABLE');
+      }
       let detail: string | undefined;
       try {
         const rawText = await response.text();
@@ -196,7 +202,11 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
       throw new Denied(503, 'MEDIA_UNAVAILABLE', detail);
     }
     return response.json();
-  }
+  };
+}
+
+export function media(env: NodeJS.ProcessEnv, request = fetch) {
+  const call = mediaRequest(env, request);
   return {
     async models(actor: WorkspaceActor) {
       const result = await call(actor, 'models?include_audio=true');

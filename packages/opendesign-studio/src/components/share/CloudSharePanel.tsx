@@ -193,6 +193,13 @@ function ShareSettings({ cloud, onClose }: { cloud: CloudProjectContext; onClose
               <span>{labels.revision} <bdi>{publication.sourceRevision}</bdi></span>
             </div>
           )}
+          {active && (
+            <p>
+              {locale.startsWith('zh')
+                ? '访客打开链接可直接交互，并支持登录打点评论（自动同步回你的项目）。'
+                : 'Visitors can interact with the shared link and sign in to leave pinned comments that sync back to your project.'}
+            </p>
+          )}
           <Button size="sm" variant="primary" className={styles.copy} aria-busy={busy}
             disabled={busy || (!publication && !prepareLink)} icon={publication ? <RiFileCopyLine /> : <RiUpload2Line />}
             onClick={() => publication ? void copy(publication.url) : void run('publishProject')}>

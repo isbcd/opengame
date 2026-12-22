@@ -14,6 +14,7 @@ export function mediaConfig(env: NodeJS.ProcessEnv) {
   const partBytes = limit('UPLOAD_PART_BYTES', 10485760, 512 * 1024 ** 2);
   if (partBytes < 5 * 1024 ** 2) throw new Error('S3 parts must be at least 5 MiB');
   return {
+    adaptPlatformImport: env.OPENTV_ADAPT_PLATFORM_IMPORT === '1',
     maxBytes: limit('UPLOAD_MAX_BYTES', 524288000),
     partBytes,
     maxClips: limit('STITCH_MAX_CLIPS', 60),
@@ -38,6 +39,7 @@ export type Sandbox = {
   config: MediaConfig;
   signal: AbortSignal;
   save: (name: string, source: AsyncIterable<Uint8Array>, length?: number) => Promise<string>;
+  trackFiles: (work: () => Promise<string>, maxFileBytes?: number) => Promise<string>;
   run: (binary: string, args: string[]) => Promise<string>;
 };
 
@@ -52,11 +54,13 @@ export async function withSandbox<T>(config: MediaConfig, work: (sandbox: Sandbo
     used = total;
     if (config.disk.available < 0) throw new Error('Media scratch space exhausted');
   }
-  async function measure() {
+  async function measure(maxFileBytes = Infinity) {
     let total = 0;
     for (const name of await readdir(dir)) {
       try {
-        total += (await stat(join(dir, name))).size;
+        const { size } = await stat(join(dir, name));
+        if (size > maxFileBytes) throw new Error('Media too large');
+        total += size;
       } catch (error) {
         // A child can unlink a scratch file after readdir returns.
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -80,26 +84,31 @@ export async function withSandbox<T>(config: MediaConfig, work: (sandbox: Sandbo
     if (!size || (length !== undefined && size !== length)) throw new Error('Invalid media length');
     return path;
   }
-  async function run(binary: string, args: string[]) {
+  // Subprocesses write directly to scratch. Meter partial files as well as the final result.
+  async function trackFiles(work: () => Promise<string>, maxFileBytes?: number) {
     signal.throwIfAborted();
-    await measure();
+    await measure(maxFileBytes);
+    signal.throwIfAborted();
     let check: Promise<void> | undefined;
     const timer = setInterval(() => {
-      check ??= measure().catch(error => abort.abort(error)).finally(() => { check = undefined; });
+      check ??= measure(maxFileBytes).catch(error => abort.abort(error)).finally(() => { check = undefined; });
     }, 250);
     try {
-      return await runCommand(binary, args, dir, {
-        PATH: config.path, HOME: dir, TMPDIR: dir, XDG_CACHE_HOME: dir, npm_config_offline: 'true',
-      }, signal);
+      return await work();
     } finally {
       clearInterval(timer);
       await check;
-      await measure();
+      await measure(maxFileBytes);
       signal.throwIfAborted();
     }
   }
+  function run(binary: string, args: string[]) {
+    return trackFiles(() => runCommand(binary, args, dir, {
+      PATH: config.path, HOME: dir, TMPDIR: dir, XDG_CACHE_HOME: dir, npm_config_offline: 'true',
+    }, signal));
+  }
   try {
-    return await work({ dir, config, signal, save, run });
+    return await work({ dir, config, signal, save, run, trackFiles });
   } finally {
     try {
       await rm(dir, { recursive: true, force: true, maxRetries: 3 });

@@ -79,12 +79,13 @@ export async function stitch(s: Sandbox, clips: { file: string; info: Probe }[],
   return { file, cover, info };
 }
 
-export async function extractFrames(s: Sandbox, file: string, info: Probe) {
+export async function extractFrames(s: Sandbox, file: string, info: Probe, start = 0, end = info.duration) {
   if (!info.width || !/^(mov|matroska)(,|$)/.test(info.format) || info.duration > s.config.maxDuration) {
     throw new Error('Unsupported source video');
   }
   const sheet = join(s.dir, 'contact.jpg');
-  const rate = 'fps=12/' + info.duration + ':start_time=0:round=up';
+  const range = start || end < info.duration ? 'trim=start=' + start + ':end=' + end + ',setpts=PTS-STARTPTS,' : '';
+  const rate = range + 'fps=12/' + (end - start) + ':start_time=0:round=up';
   await ffmpeg(s, [file], ['-filter_complex', '[0:v:0]' + rate +
     ',scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,split[frames][tiles];' +
     '[tiles]tile=4x3[sheet]', '-map', '[frames]', '-frames:v', '12', '-threads', s.config.threads,
@@ -92,4 +93,31 @@ export async function extractFrames(s: Sandbox, file: string, info: Probe) {
   const frames = (await readdir(s.dir)).filter(name => /^frame-\d+\.jpg$/.test(name)).sort();
   if (!frames.length) throw new Error('Missing video frames');
   return { sheet, frames };
+}
+
+// Keep one source clock. Overlap at boundaries so that a reply or moving
+// hand at the cut is available to both readers. Never truncate the ending.
+export function readerWindows(seconds: number) {
+  const count = Math.ceil(seconds / 300);
+  if (!Number.isFinite(seconds) || seconds <= 0 || count > 6) return [];
+  return Array.from({ length: count }, (_, i) => ({
+    start: Math.max(0, seconds * i / count - 2), end: seconds * (i + 1) / count,
+  }));
+}
+
+export async function encodeWindow(s: Sandbox, file: string, start: number, end: number) {
+  const duration = end - start;
+  const rate = Math.max(40, Math.min(460, Math.floor(6 * 1024 ** 2 * 8 * 0.85 / duration / 1000) - 35));
+  const side = rate > 140 ? 640 : 480;
+  // Bound the MP4 time base. An arbitrary decimal rate can turn into a
+  // fraction with a huge numerator and overflow packet offsets when muxing.
+  const fps = Math.round(Math.min(3, Math.max(1, 440 / duration)) * 100) + '/100';
+  const path = join(s.dir, 'reader-' + start + '.mp4');
+  await ffmpeg(s, [file], ['-ss', String(start), '-t', String(duration), '-map', '0:v:0', '-map', '0:a:0?',
+    '-map_metadata', '-1', '-vf', 'fps=' + fps + ':eof_action=pass,scale=' + side + ':' + side +
+      ':force_original_aspect_ratio=decrease:force_divisible_by=2',
+    '-c:v', 'libx264', '-threads', s.config.threads, '-preset', 'veryfast', '-crf', '26',
+    '-maxrate', rate + 'k', '-bufsize', rate * 2 + 'k', '-pix_fmt', 'yuv420p',
+    '-ac', '1', '-ar', '16000', '-c:a', 'aac', '-b:a', '32k', '-movflags', '+faststart', path]);
+  return path;
 }
