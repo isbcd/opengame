@@ -1530,5 +1530,18 @@
   "Generate scenario media": "Senaryo medyası oluştur",
   "Submit transcription": "Transkripsiyonu gönder",
   "Run content batch (may generate paid media)": "İçerik grubunu çalıştır (ücretli medya oluşturabilir)",
-  "Run or enable automation (may generate paid media)": "Otomasyonu çalıştır veya etkinleştir (ücretli medya oluşturabilir)"
+  "Run or enable automation (may generate paid media)": "Otomasyonu çalıştır veya etkinleştir (ücretli medya oluşturabilir)",
+  "Find reference visuals or color palettes for this design…": "Bu tasarım için referans görseller veya renk paletleri bul…",
+  "Switch this page to dark mode…": "Bu sayfayı koyu moda geçir…",
+  "Add mobile responsiveness and micro-interactions…": "Mobil uyumluluk ve mikro etkileşimler ekle…",
+  "Refine typography hierarchy and button contrast…": "Tipografi hiyerarşisini ve düğme kontrastını iyileştir…",
+  "Speed up the intro transition with snappier easing…": "Açılış geçişini daha keskin bir easing ile hızlandır…",
+  "Swap the soundtrack and adjust caption timing…": "Arka plan müziğini değiştir ve altyazı zamanlamasını ayarla…",
+  "Adapt the ending scene to vertical 9:16…": "Bitiş sahnesini dikey 9:16 formatına uyarla…",
+  "Add level difficulty progression and combo effects…": "Seviye zorluk artışı ve kombo efektleri ekle…",
+  "Tighten player controls and collision feedback…": "Oyuncu kontrollerini ve çarpışma geri bildirimini iyileştir…",
+  "Add sound effects and a victory summary modal…": "Ses efektleri ve zafer özeti penceresi ekle…",
+  "Describe your next refinement or iteration…": "Bir sonraki iyileştirme veya değişiklik fikrini yaz…",
+  "Try a different visual style or palette…": "Farklı bir görsel stil veya renk paleti dene…",
+  "Polish copy, layout details, or export format…": "Metinleri, düzen ayrıntılarını veya dışa aktarma biçimini iyileştir…"
 }

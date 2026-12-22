@@ -58,7 +58,7 @@ export function Tooltip({
   description,
   preview,
   children,
-  delay = 200,
+  delay = 150,
   side,
   disabled = false,
   lines,
