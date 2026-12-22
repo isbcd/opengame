@@ -27,7 +27,7 @@ import type {
 import { createDbHandle } from '../../src/db/client.ts';
 import { asInsert } from '../../src/db/helpers.ts';
 import { runMigrations } from '../../src/db/migrate.ts';
-import { assetVersions, assets, workspaceBlobs } from '../../src/db/schema/blobs-assets.ts';
+import { assetVersions, assets, catalogTemplateFiles, catalogTemplates, workspaceBlobs } from '../../src/db/schema/blobs-assets.ts';
 import { workspaceMembers } from '../../src/db/schema/auth.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { workspaceBlobKey } from '../../src/infra/storage.ts';
@@ -38,6 +38,7 @@ import { createProjectsRouter } from '../../src/routes/projects.ts';
 import { createPgConversationStores } from '../../src/services/agent-conversations.ts';
 import { AssetLibraryService } from '../../src/services/asset-library-service.ts';
 import { AssetNamesService } from '../../src/services/asset-names-service.ts';
+import { CatalogService } from '../../src/services/catalog-service.ts';
 import { createCloudLibraryBridge } from '../../src/services/cloud-scenario-bridge.ts';
 import { ProjectArchiveService } from '../../src/services/project-archive-service.ts';
 import { createPgGameStores } from '../../src/services/game-stores.ts';
@@ -760,7 +761,34 @@ test(
 
       // G. Review P1 (session visibility & project-to-session attach guard): single-project session
       //    flipped to private must 404 on getSession / openSession / renameSession / appendMessage
-      //    AND reject createProject(..., { sessionId }) (403 on teammate's team session, 404 on private session).
+      //    AND reject both createProject(..., { sessionId }) and cloneTemplateToProject(..., { sessionId })
+      //    (403 on teammate's team session, 404 on private session).
+      const catalogService = new CatalogService({ db: handle.db, storage });
+      const tplId = `tpl-iso-${randomUUID().slice(0, 8)}`;
+      const tplHtml = '<html><body>template</body></html>';
+      const tplSha = createHash('sha256').update(tplHtml).digest('hex');
+      await handle.db.insert(catalogTemplates).values(
+        asInsert(catalogTemplates, {
+          id: tplId,
+          kind: 'builtin',
+          catalogVersion: '1',
+          sortOrder: 1,
+          hasHtmlProject: true,
+          metadata: { id: tplId, title: 'Isolation Template', editable: true },
+        }),
+      );
+      await handle.db.insert(catalogTemplateFiles).values(
+        asInsert(catalogTemplateFiles, {
+          templateId: tplId,
+          path: 'index.html',
+          sha256: tplSha,
+          sizeBytes: Buffer.byteLength(tplHtml),
+          mimeType: 'text/html; charset=utf-8',
+          isProjectFile: true,
+          isAvailable: true,
+        }),
+      );
+
       const soloProj = await workspace.createProject(
         { ...teamOwnerA, amrWorkspaceMemberId: 'mbr-owner-a' },
         { title: 'Solo Session Film' },
@@ -775,6 +803,13 @@ test(
       assert.equal(bReadsTeamSession.messages.length, 1);
       await assert.rejects(
         workspace.createProject(teamEditorB, { title: 'Hijack Attach', sessionId: soloProj.sessionId }),
+        (err: { status?: number }) => err?.status === 403,
+      );
+      await assert.rejects(
+        catalogService.cloneTemplateToProject(teamEditorB, {
+          templateId: tplId,
+          sessionId: soloProj.sessionId,
+        }),
         (err: { status?: number }) => err?.status === 403,
       );
       await assert.rejects(
@@ -804,9 +839,16 @@ test(
           (err: { status?: number }) => err?.status === 404,
         );
       }
-      // Teammate B cannot attach a new project to A's now-private session to leak A's messages (404)!
+      // Teammate B cannot attach a new project or template clone to A's now-private session to leak A's messages (404)!
       await assert.rejects(
         workspace.createProject(teamEditorB, { title: 'Bypass Private Session', sessionId: soloProj.sessionId }),
+        (err: { status?: number }) => err?.status === 404,
+      );
+      await assert.rejects(
+        catalogService.cloneTemplateToProject(teamEditorB, {
+          templateId: tplId,
+          sessionId: soloProj.sessionId,
+        }),
         (err: { status?: number }) => err?.status === 404,
       );
       // Owner A keeps full read/write access to their own private session (and can still attach a sibling project).

@@ -217,12 +217,14 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
         return game;
       };
 
-      const buildInsertValues = (game: StoredGameRecord, team: boolean) => {
+      const resolveGameVisibility = (game: StoredGameRecord, team: boolean): ResourceVisibility => {
         const requestedVis =
           game.visibility === 'private' || game.visibility === 'team' ? game.visibility : undefined;
-        const visibility: ResourceVisibility = team
-          ? (requestedVis ?? defaultVisibilityForWorkspace('team'))
-          : 'private';
+        return team ? (requestedVis ?? defaultVisibilityForWorkspace('team')) : 'private';
+      };
+
+      const buildInsertValues = (game: StoredGameRecord, team: boolean) => {
+        const visibility = resolveGameVisibility(game, team);
         return asInsert(workspaceGames, {
           workspaceId: owner.workspaceId,
           userId: owner.userId,
@@ -372,8 +374,9 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
             // Serialize concurrent team completions on (workspace_id, game_id) with an advisory xact
             // lock + partial unique index `uq_games_workspace_game_team` so two teammates can never
             // both insert a 'team'-visible game with the same gameId.
+            const insertVisibility = resolveGameVisibility(game, team);
             const insertValues = buildInsertValues(game, team);
-            if (team && insertValues.visibility === 'team') {
+            if (team && insertVisibility === 'team') {
               await tx.execute(
                 sql`SELECT pg_advisory_xact_lock(hashtextextended(${`og-game-team:${owner.workspaceId}:${game.id}`}, 0))`,
               );
