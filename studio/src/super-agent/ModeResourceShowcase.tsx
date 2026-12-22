@@ -18,7 +18,6 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { gameSharePlayCounts } from '../components/webPublishStats';
-import { createDesignCloudClient } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { MotionEditorLink } from '../motion/MotionEditorLink';
@@ -1281,102 +1280,6 @@ const ShowcaseGameTile = memo(function ShowcaseGameTile({
 const LazyOpenDesignCatalogSurface = lazyWithChunkReload(
   () => import('../opendesign/OpenDesignStudioSurface'),
 );
-
-function DesignEditorLink({
-  opendesignCloudEnabled,
-  onOpenDesignProject,
-}: {
-  opendesignCloudEnabled: boolean;
-  onOpenDesignProject?: (projectId: string) => void;
-}) {
-  const { locale } = useI18n();
-  const chrome = useOptionalWorkspaceChrome();
-  const knownCloudGuest = useIsKnownCloudGuest();
-  const [opening, setOpening] = useState(false);
-  const isZh = locale.toLowerCase().startsWith('zh');
-  const label = isZh ? '打开设计工作室编辑器' : 'Open Design Editor';
-  const isGuest = Boolean(chrome?.guestMode || knownCloudGuest);
-
-  const handleOpen = async () => {
-    if (opening) return;
-    if (isGuest) {
-      trackV2ElementClicked(
-        {
-          page: 'studio',
-          scene: 'design',
-          area: 'studio_bar',
-          element: 'open_in_editor',
-          hook_id: 'header_signin',
-          nav_target: 'account',
-        },
-        { studio: 'design' },
-      );
-      void startDirectAccountSignIn('header_signin', chrome?.openAccountSettings);
-      return;
-    }
-
-    trackV2ElementClicked(
-      {
-        page: 'studio',
-        scene: 'design',
-        area: 'studio_bar',
-        element: 'open_in_editor',
-        nav_target: 'work_detail',
-      },
-      { studio: 'design' },
-    );
-
-    setOpening(true);
-    try {
-      if (opendesignCloudEnabled) {
-        const res = await fetch('/api/design/session', { credentials: 'include', cache: 'no-store' });
-        const payload = res.ok
-          ? (await res.json()) as {
-              authenticated?: boolean;
-              activeWorkspaceId?: string | null;
-              workspaces?: Array<{ workspaceId: string; workspaceMemberId: string }>;
-            }
-          : null;
-        if (!payload?.authenticated) {
-          void startDirectAccountSignIn('header_signin', chrome?.openAccountSettings);
-          return;
-        }
-        const ws =
-          payload.workspaces?.find(item => item.workspaceId === payload.activeWorkspaceId)
-          ?? payload.workspaces?.[0];
-        if (!ws) return;
-        const client = createDesignCloudClient(ws.workspaceId, undefined, ws.workspaceMemberId);
-        const created = await client.createTemplateProject({
-          templateId: 'blank',
-          requestId: crypto.randomUUID(),
-        });
-        onOpenDesignProject?.(created.projectId);
-      } else {
-        const created = await designClient.createProject({ scenario: 'prototype' });
-        onOpenDesignProject?.(created.project.id);
-      }
-    } catch {
-      // Keep studio responsive if blank creation fails transiently.
-    } finally {
-      setOpening(false);
-    }
-  };
-
-  return (
-    <div className="om-sa-motion-landing-actions">
-      <Button
-        variant="plain"
-        type="button"
-        className="om-sa-motion-landing-link max-w-full"
-        disabled={opening}
-        onClick={() => void handleOpen()}
-      >
-        <span className="truncate">{label}</span>
-        <RemixIcon name="arrow-right-line" size={14} />
-      </Button>
-    </div>
-  );
-}
 
 export function ModeResourceShowcase({
   active = true,
@@ -2707,12 +2610,6 @@ export function ModeResourceShowcase({
         {composer}
         {mode.id === 'motion' && onOpenMotionEditor && (
           <MotionEditorLink onOpen={onOpenMotionEditor} disabled={motionEditorDisabled} />
-        )}
-        {mode.id === 'design' && onOpenInDesignStudio && (
-          <DesignEditorLink
-            opendesignCloudEnabled={opendesignCloudEnabled}
-            onOpenDesignProject={onOpenInDesignStudio}
-          />
         )}
         {mode.id === 'design' && (
           <div className="om-sa-prompt-starters" data-composer-source role="group" aria-label={t('Quick start prompts')}>

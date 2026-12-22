@@ -381,7 +381,7 @@ export function CloudDesignLanding({
 
   function handleCreateOrSignIn(
     inputData: Omit<DesignTemplateProjectInput, 'requestId'>,
-    sourceArea: 'template_library' | 'template_detail' | 'design_studio' | 'studio_bar',
+    sourceArea: 'template_library' | 'template_detail' | 'design_studio',
     element: string,
     workId?: string,
   ) {
@@ -511,14 +511,6 @@ export function CloudDesignLanding({
       </div>
       {scene === 'image' && <p role="status">{zh ? '云端目前支持 HTML 视觉页面和模板，暂不支持直接生成图片。' : 'Cloud creates visual HTML pages and templates. Image generation is unavailable.'}</p>}
       <div className={styles.ideas}>
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => handleCreateOrSignIn({ templateId: 'blank' }, 'studio_bar', 'open_in_editor', 'blank')}
-        >
-          {zh ? '打开设计工作室编辑器' : 'Open Design Editor'}
-          <ChevronRight size={14} />
-        </button>
         {ideas.map((idea, i) => <button key={idea} disabled={disabled} onClick={() => useIdea(idea)}>
           <span aria-hidden="true" data-art={i} />{idea}
         </button>)}
