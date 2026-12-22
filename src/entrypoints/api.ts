@@ -361,7 +361,7 @@ import {
 import { registerGameRequestContextBridge } from '../../gateway/cloud/shelf/request-context.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp, type RateLimitConsumer } from '../infra/request-rate-limit.ts';
 import { cspReportRoutes, STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
-import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
+import { embeddedAuthConfigured, embeddedAuthOrigin } from '../auth/embedded-auth.ts';
 import { amrSessionSyncFrameOrigin } from '../auth/amr-session-sync.ts';
 import { gameTrailerRecordJobId, QueueService } from '../infra/queues.ts';
 import { readAssetPreviews, type AssetReadPreviewDeps } from '../services/asset-read-previews.ts';
@@ -5947,7 +5947,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       // fetches for guests without delaying sign-in transitions.
       // Validate the selected browser session before including authenticated editor preloads.
       const { cookies: browserCookies, hasSession: hasValidBrowserSession, cloudAuthState } = page;
-      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity ? '1' : '0'}"${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
+      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuthConfigured(config) && embeddedAuthOrigin(config, c.req.raw) && authDeps.cache?.getdel && authDeps.amrIdentity ? '1' : '0'}"${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.
       const projectId = editorProjectIdFromPath(pathname) ?? requestUrl.searchParams.get('project');

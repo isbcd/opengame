@@ -169,7 +169,8 @@ export function mergedSiteMiddleware(config: MergedSiteConfig): MiddlewareHandle
     }
     if (base) {
       c.set('mergedSiteBase', base);
-      presentAsApplicationOrigin(c, base, appOrigin);
+      // Embedded sign-in checks the browser's original Origin against the enrolled public site.
+      if (!c.req.path.startsWith('/auth/embedded/')) presentAsApplicationOrigin(c, base, appOrigin);
     }
     await next();
     // Streamed responses were written to the socket already; the shared sentinel must never be changed.

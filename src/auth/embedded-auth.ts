@@ -7,6 +7,7 @@ import { normalizeStrictHttpsCspOrigin } from '../infra/studio-csp.ts';
 import { resolveTrustedClientIp, WindowedRateLimiter } from '../infra/request-rate-limit.ts';
 import type { AmrIdentityClient } from './amr-identity.ts';
 import type { AmrPilotAuthClient } from './amr-pilot-auth.ts';
+import { resolveMergedSiteBase } from '../infra/merged-site.ts';
 import type { AuthEnv } from './middleware.ts';
 import { randomBase64Url, sha256Hex, type AuthKeyValueCache, type AuthStore } from './store.ts';
 import {
@@ -20,7 +21,9 @@ const COOKIE = EMBEDDED_AUTH_COOKIE;
 const TTL_SEC = 600;
 const cacheKey = (bindingHash: string) => `auth:embedded-attempt:${bindingHash}`;
 const ownershipKey = (bindingHash: string) => `auth:embedded-owner:${bindingHash}`;
-const cookieOptions = { httpOnly: true, secure: true, sameSite: 'Strict', path: '/auth', maxAgeSec: TTL_SEC } as const;
+// Emit internal paths. The merged-site middleware maps both issuance and deletion to the public auth prefix.
+export const EMBEDDED_COOKIE_PATH = '/auth';
+const cookieOptions = { httpOnly: true, secure: true, sameSite: 'Strict', path: EMBEDDED_COOKIE_PATH, maxAgeSec: TTL_SEC } as const;
 
 export function embeddedAuthConfigured(config: AppConfig): boolean {
   return config.AUTH_MODE === 'oidc' && config.AMR_EMBEDDED_AUTH_ENABLED === true &&
@@ -30,6 +33,14 @@ export function embeddedAuthConfigured(config: AppConfig): boolean {
       config.OPENGAME_INTERNAL_API_TOKEN &&
       (config.OPENDESIGN_INTERNAL_API_TOKEN || config.OPENDESIGN_S2S_API_KEY)) &&
     config.TRUST_PROXY_HOPS > 0;
+}
+
+// When a merged site is configured, keep the legacy host on hosted sign-in.
+export function embeddedAuthOrigin(config: AppConfig, request: Request): string | null {
+  if (!config.APP_MERGED_SITE_ORIGIN) return new URL(config.APP_PUBLIC_ORIGIN).origin;
+  const base = resolveMergedSiteBase(config, request);
+  if (!base || new URL(base.origin).hostname === new URL(config.APP_PUBLIC_ORIGIN).hostname) return null;
+  return hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: base.origin }) ? base.origin : null;
 }
 
 export async function revokeEmbeddedAttempt(cache: AuthKeyValueCache | undefined, cookies: Record<string, string>): Promise<void> {
@@ -173,11 +184,10 @@ export function createEmbeddedAuthRoutes(options: {
   /** Stores an AMR session proof for the new session with the same expiry rules as One Tap. */
   saveSessionProof?: (tokenHash: string, proof: string, expiresAt: string | undefined) => Promise<void>;
 }) {
-  const app = new Hono<AuthEnv>();
+  const app = new Hono<AuthEnv & { Variables: { embeddedOrigin: string } }>();
   const { config, cache, store, identity, pilot } = options;
   const client = options.client ?? new AmrEmbeddedAuthClient(config);
   const limiter = options.limiter ?? new WindowedRateLimiter();
-  const expectedOrigin = new URL(config.APP_PUBLIC_ORIGIN).origin;
   // Guests have no account summary. Use the configured public console base, never the internal API origin.
   const consoleBase = new URL(config.OPENDESIGN_CONSOLE_URL);
   const forgotPasswordUrl = consoleBase.protocol === 'https:'
@@ -192,9 +202,11 @@ export function createEmbeddedAuthRoutes(options: {
   };
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
-    if (c.req.header('origin') !== expectedOrigin ||
+    const expectedOrigin = embeddedAuthOrigin(config, c.req.raw);
+    if (!expectedOrigin || c.req.header('origin') !== expectedOrigin ||
         (c.req.header('sec-fetch-site') && c.req.header('sec-fetch-site') !== 'same-origin') ||
         c.req.header('authorization')) return c.json({ code: 'ORIGIN_NOT_ALLOWED' }, 403);
+    c.set('embeddedOrigin', expectedOrigin);
     await next();
   });
   app.use('*', bodyLimit({ maxSize: 16 * 1024 }));
@@ -224,7 +236,7 @@ export function createEmbeddedAuthRoutes(options: {
       attemptId: randomBase64Url(24), expiresAt: Date.now() + TTL_SEC * 1000, epoch: options.nextEpoch(), stage: 'email',
     };
     const providers = await client.request('providers', {
-      expectedOrigin, attemptId: state.attemptId, browserBindingHash: hash, remoteIp,
+      expectedOrigin: c.get('embeddedOrigin'), attemptId: state.attemptId, browserBindingHash: hash, remoteIp,
     }, {}, providersSchema);
     // The registered AMR service remains the only challenge verifier. Do not
     // create a native attempt if a required widget cannot be rendered.
@@ -242,7 +254,7 @@ export function createEmbeddedAuthRoutes(options: {
     const binding = cookies[COOKIE];
     if (binding && c.req.header('x-embedded-attempt') && await cache.get(ownershipKey(sha256Hex(binding))) === c.req.header('x-embedded-attempt')) {
       await revokeEmbeddedAttempt(cache, cookies);
-      c.header('Set-Cookie', clearCookie(COOKIE, true, '/auth'));
+      c.header('Set-Cookie', clearCookie(COOKIE, true, EMBEDDED_COOKIE_PATH));
     }
     return c.body(null, 204);
   });
@@ -257,7 +269,7 @@ export function createEmbeddedAuthRoutes(options: {
       if (owner && owner === c.req.header('x-embedded-attempt') && sessionBinding &&
           JSON.parse(sessionBinding).bindingHash === hash && !await isRevoked(hash)) {
         await cache.del(ownershipKey(hash));
-        c.header('Set-Cookie', clearCookie(COOKIE, true, '/auth'));
+        c.header('Set-Cookie', clearCookie(COOKIE, true, EMBEDDED_COOKIE_PATH));
       }
     }
     return c.body(null, 204);
@@ -282,7 +294,7 @@ export function createEmbeddedAuthRoutes(options: {
     if (!serialized) throw expired();
     const state = JSON.parse(serialized) as Attempt;
     if (state.expiresAt <= Date.now()) throw expired();
-    const common = { expectedOrigin, attemptId: state.attemptId, browserBindingHash: hash, remoteIp };
+    const common = { expectedOrigin: c.get('embeddedOrigin'), attemptId: state.attemptId, browserBindingHash: hash, remoteIp };
     try {
       if (action === 'start' || action === 'resend') {
         await options.cancelSilent(cookies);

@@ -21,7 +21,7 @@ import { isUuid } from '../../shared/project-validation.ts';
 import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
 import { applyOAuthConsentSecurityHeaders, applyOAuthRedirectSecurityHeaders, storeOAuthConsentToken, verifyAndConsumeOAuthConsentToken } from './oauth-consent-security.ts';
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
-import { createEmbeddedAuthRoutes, embeddedAuthConfigured, EMBEDDED_AUTH_COOKIE, revokeEmbeddedAttempt } from './embedded-auth.ts';
+import { createEmbeddedAuthRoutes, embeddedAuthConfigured, EMBEDDED_AUTH_COOKIE, EMBEDDED_COOKIE_PATH, revokeEmbeddedAttempt } from './embedded-auth.ts';
 import { isAmrOneTapError, type AmrOneTapAttribution } from './amr-identity.ts';
 import { createAmrSessionFallbackRoutes, grantAmrSessionSyncQuota, revokeAmrSessionSyncQuota } from './amr-session-sync.ts';
 import { mountOneTapSessionRoutes } from './amr-session-sync-routes.ts';
@@ -1195,6 +1195,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       'cache-control': 'no-store',
     });
     headers.append('Set-Cookie', clearCookie(SESSION_COOKIE_NAME, secureCookie, '/'));
+    if (cookies[EMBEDDED_AUTH_COOKIE]) {
+      headers.append('Set-Cookie', clearCookie(EMBEDDED_AUTH_COOKIE, secureCookie, EMBEDDED_COOKIE_PATH));
+    }
     if (deps.config.AUTH_MODE === 'oidc') {
       rotateSignInIntent(headers, cookies);
       if (cookies[OIDC_RESTART_COOKIE]) headers.append('Set-Cookie', clearCookie(OIDC_RESTART_COOKIE, secureCookie, '/auth'));
@@ -1747,7 +1750,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
             headers.append('Set-Cookie', serializeCookie(matchedCookieName, ctxToken, {
               httpOnly: true, secure: secureCookie, sameSite: 'Lax', path: matchedCookiePath, maxAgeSec: ONETAP_CTX_TTL_SEC,
             }));
-            headers.append('Set-Cookie', clearCookie(EMBEDDED_AUTH_COOKIE, secureCookie, '/auth'));
+            headers.append('Set-Cookie', clearCookie(EMBEDDED_AUTH_COOKIE, secureCookie, EMBEDDED_COOKIE_PATH));
           } catch {
             await revokeBrowserSession(deps.store, { sessionId: session.sessionId });
             throw new CloudError('AUTH_UNAVAILABLE', 'Unable to save your AMR session.', { status: 503 });
