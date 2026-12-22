@@ -37,6 +37,8 @@ import type {
   ImportedBlockedNode,
   LocalAgentInfo,
   LocalH3DoctorReport,
+  MaterialCategory,
+  MaterialPreset,
   MentionItem,
   MissingArchiveAsset,
   ModelCatalogWarning,
@@ -276,20 +278,27 @@ export const api = {
     if (isCloud()) {
       const canvases = await api.listCanvases(projectId);
       const project = projectDocument('project' in data ? data.project : data, canvases);
-      return { project, canvases, activeCanvas: canvases[0], draftScope: undefined };
+      const activeCanvas = canvases.find((item) => item.id === project.activeCanvasId) ?? canvases[0];
+      return { project, canvases, activeCanvas, draftScope: undefined };
     }
     return 'project' in data ? data : { project: data };
   },
 
   async updateProject(
     projectId: string,
-    patch: Partial<Pick<ProjectMetadata, 'name' | 'description' | 'aspectRatio' | 'activeCanvasId' | 'tags'>>,
+    patch: Partial<Pick<ProjectMetadata, 'name' | 'description' | 'aspectRatio' | 'kind' | 'activeCanvasId' | 'tags'>>,
   ): Promise<ProjectMetadata> {
     const data = await request<unknown>(`/projects/${encodeURIComponent(projectId)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     });
-    if (isCloud()) return (await api.getProject(projectId)).project;
+    if (isCloud()) {
+      const keys = Object.keys(patch);
+      if (keys.length === 1 && keys[0] === 'activeCanvasId' && data && typeof data === 'object' && 'project' in data) {
+        return projectDocument((data as { project: Parameters<typeof projectDocument>[0] }).project);
+      }
+      return (await api.getProject(projectId)).project;
+    }
     return unwrap<ProjectMetadata>(data, 'project');
   },
 
@@ -658,7 +667,7 @@ export const api = {
     fps?: number;
   }> {
     return request(
-      `/api/projects/${encodeURIComponent(projectId)}/media/probe?path=${encodeURIComponent(relativePath)}`,
+      `/projects/${encodeURIComponent(projectId)}/media/probe?path=${encodeURIComponent(relativePath)}`,
     );
   },
 
@@ -1048,6 +1057,26 @@ export const api = {
 
   async deleteCustomAgent(agentId: string): Promise<void> {
     await request(`/agents/custom/${encodeURIComponent(agentId)}`, { method: 'DELETE' });
+  },
+
+  async listMaterialPresets(category?: MaterialCategory): Promise<MaterialPreset[]> {
+    const qs = category ? `?category=${encodeURIComponent(category)}` : '';
+    const data = await request<unknown>(`/materials/presets${qs}`);
+    return unwrap<MaterialPreset[]>(data, 'presets');
+  },
+
+  async createMaterialPreset(
+    preset: Omit<MaterialPreset, 'id' | 'source'>,
+  ): Promise<MaterialPreset> {
+    const data = await request<unknown>('/materials/presets', {
+      method: 'POST',
+      body: JSON.stringify(preset),
+    });
+    return unwrap<MaterialPreset>(data, 'preset');
+  },
+
+  async deleteMaterialPreset(presetId: string): Promise<void> {
+    await request(`/materials/presets/${encodeURIComponent(presetId)}`, { method: 'DELETE' });
   },
 
   async inspectAgent(agentId: string, signal?: AbortSignal): Promise<LocalAgentInfo> {

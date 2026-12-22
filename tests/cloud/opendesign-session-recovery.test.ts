@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { AmrIdentityClient, type AmrWorkspaceDirectoryEntry, type AmrWorkspaceSnapshot } from '../../src/auth/amr-identity.ts';
-import { SESSION_COOKIE_NAME, sessionCacheKey } from '../../src/auth/session.ts';
+import { hasActiveBrowserSessionToken, SESSION_COOKIE_NAME, sessionCacheKey } from '../../src/auth/session.ts';
 import { InMemoryAuthStore, sha256Hex, type AuthKeyValueCache } from '../../src/auth/store.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createInternalSessionRoutes } from '../../src/routes/internal-session.ts';
@@ -619,4 +619,121 @@ test('OPEND-7962: removing a team member prunes stale local team on re-login and
     afterRelogin.map(w => w.externalWorkspaceId),
     ['ws_personal_7962'],
   );
+});
+
+test('OPEND-8359: removing a member while their active browser session is on the team auto-recovers to personal workspace without forcing logout', async () => {
+  const store = new InMemoryAuthStore();
+  const cache = createMemoryCache();
+  const amrState: MockAmrUserState = {
+    active: true,
+    status: 'active',
+    authUserId: 'auth_u_8359',
+    appUserId: 'app_u_8359',
+    email: 'amy.8359@example.test',
+    name: 'Amy Shang',
+    defaultWorkspaceId: 'ws_personal_8359',
+    workspaces: new Map([
+      [
+        'ws_personal_8359',
+        {
+          workspaceId: 'ws_personal_8359',
+          workspaceName: "Amy Shang's workspace",
+          workspaceType: 'personal',
+          role: 'owner',
+          workspaceMemberId: 'mem_personal_8359',
+          lifecycleState: 'active',
+          effectiveWriteAccess: 'writable',
+        },
+      ],
+      [
+        'ws_team_max_8359',
+        {
+          workspaceId: 'ws_team_max_8359',
+          workspaceName: 'max',
+          workspaceType: 'team',
+          role: 'member',
+          workspaceMemberId: 'mem_team_max_8359',
+          lifecycleState: 'active',
+          effectiveWriteAccess: 'writable',
+        },
+      ],
+    ]),
+  };
+  const { client: amrIdentity } = createMockAmrClient(amrState, cache);
+  const config = oidcConfig();
+
+  const initialLogin = await amrIdentity.resolveAndProjectLogin(store, {
+    authUserId: amrState.authUserId,
+    email: amrState.email,
+    displayName: amrState.name,
+  });
+  const allWorkspaces = await store.listUserWorkspaces(initialLogin.membership.user.id);
+  const teamRow = allWorkspaces.find(w => w.externalWorkspaceId === 'ws_team_max_8359')!;
+  const personalRow = allWorkspaces.find(w => w.externalWorkspaceId === 'ws_personal_8359')!;
+  assert.ok(teamRow && personalRow);
+
+  // Active browser cookie session is currently on team `max`.
+  const rawToken = `tok_${randomUUID().replaceAll('-', '')}`;
+  await store.createSession({
+    userId: initialLogin.membership.user.id,
+    workspaceId: teamRow.id,
+    tokenHash: sha256Hex(rawToken),
+    csrfTokenHash: sha256Hex('csrf_8359'),
+    expiresAt: new Date(Date.now() + 3_600_000),
+  });
+
+  // Owner removes Amy from team `max` in AMR.
+  amrState.workspaces.delete('ws_team_max_8359');
+
+  const app = new Hono();
+  app.use('/motion-api/account/*', createAuthMiddleware({ config, store, cache, amrIdentity }));
+  app.route(
+    '/motion-api/account',
+    createAccountRoutes({
+      config,
+      authStore: store,
+      amrIdentity,
+      cache,
+      gateway: {
+        providerId: 'mock',
+        mode: 'mock',
+        listMediaModels: async () => [],
+        getBillingSummary: async () => ({ plan: 'free', mediaEntitlement: 'free', unavailable: false }),
+      } as never,
+    }),
+  );
+
+  // 1. Account summary MUST recover cleanly to personal workspace (200) instead of 404 or logging out.
+  const summaryRes = await app.request('http://127.0.0.1:4173/motion-api/account/summary', {
+    headers: { cookie: `${SESSION_COOKIE_NAME}=${rawToken}` },
+  });
+  assert.equal(summaryRes.status, 200);
+  const summary = (await summaryRes.json()) as {
+    authenticated: boolean;
+    activeWorkspace: { id: string; externalWorkspaceId: string | null };
+    workspaces: Array<{ id: string; externalWorkspaceId: string | null }>;
+  };
+  assert.equal(summary.authenticated, true);
+  assert.equal(summary.activeWorkspace.id, personalRow.id);
+  assert.equal(summary.activeWorkspace.externalWorkspaceId, 'ws_personal_8359');
+  assert.deepEqual(
+    summary.workspaces.map(w => w.externalWorkspaceId),
+    ['ws_personal_8359'],
+  );
+
+  // 2. Hard-refresh session probe MUST stay signed in (never reverts to guest).
+  const activeAfterPrune = await hasActiveBrowserSessionToken(store, rawToken, {
+    authMode: 'oidc',
+    cache,
+  });
+  assert.equal(activeAfterPrune, true);
+
+  // 3. Explicit header targeting the removed team workspace MUST still fail closed (403).
+  const explicitTeamRes = await app.request('http://127.0.0.1:4173/motion-api/account/summary', {
+    headers: {
+      cookie: `${SESSION_COOKIE_NAME}=${rawToken}`,
+      'x-openmotion-workspace-id': teamRow.id,
+    },
+  });
+  assert.equal(explicitTeamRes.status, 403);
 });

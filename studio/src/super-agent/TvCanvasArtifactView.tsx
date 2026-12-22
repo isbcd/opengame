@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { SuperAgentArtifact, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import {
   bindTvHostSync,
   formatTvCanvasNodesContext,
+  parseTvCanvasArtifactUrl,
   parseTvCanvasAttachMessage,
   parseTvSuperAgentLaunchMessage,
+  postTvCanvasFocusNodes,
   readTvHostTheme,
   readValidTvWorkspaceId,
   toTvLocale,
@@ -12,6 +14,13 @@ import {
 } from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from '../motion/AccountSettings';
+
+export type PendingTvCanvasFocus = {
+  projectId: string;
+  canvasId: string;
+  nodeIds: string[];
+  nonce: number;
+};
 
 type TvCanvasArtifactViewProps = {
   url: string;
@@ -21,6 +30,8 @@ type TvCanvasArtifactViewProps = {
   artifact?: SuperAgentArtifact;
   onAttachTvContext?: (attachment: SuperAgentResourceAttachment) => void;
   onFocusComposer?: (prompt?: string) => void;
+  pendingFocus?: PendingTvCanvasFocus | null;
+  onConsumePendingFocus?: (nonce: number) => void;
 };
 
 export function TvCanvasArtifactView({
@@ -31,6 +42,8 @@ export function TvCanvasArtifactView({
   artifact,
   onAttachTvContext,
   onFocusComposer,
+  pendingFocus,
+  onConsumePendingFocus,
 }: TvCanvasArtifactViewProps) {
   const { locale, t } = useI18n();
   const { account } = useAccountSummary();
@@ -38,6 +51,8 @@ export function TvCanvasArtifactView({
     workspaceId ?? account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
   );
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const loadedRef = useRef(false);
+  const parsedTarget = useMemo(() => parseTvCanvasArtifactUrl(url), [url]);
   const tRef = useRef(t);
   tRef.current = t;
   const urlRef = useRef(url);
@@ -68,6 +83,10 @@ export function TvCanvasArtifactView({
     // Keep initial theme/locale locked in src; runtime updates flow via postMessage.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, [url, reloadKey]);
+
+  useEffect(() => {
+    loadedRef.current = false;
+  }, [iframeSrc]);
 
   useEffect(
     () => bindTvHostSync(() => frameRef.current, locale, effectiveWorkspaceId),
@@ -142,6 +161,30 @@ export function TvCanvasArtifactView({
     return () => window.removeEventListener('message', handleMessage);
   }, []);
 
+  const flushPendingFocus = useCallback(() => {
+    if (!pendingFocus || !loadedRef.current || !parsedTarget) return;
+    if (
+      pendingFocus.projectId !== parsedTarget.projectId
+      || pendingFocus.canvasId !== parsedTarget.canvasId
+    ) {
+      return;
+    }
+    if (
+      postTvCanvasFocusNodes(frameRef.current, {
+        projectId: pendingFocus.projectId,
+        canvasId: pendingFocus.canvasId,
+        nodeIds: pendingFocus.nodeIds,
+        force: true,
+      })
+    ) {
+      onConsumePendingFocus?.(pendingFocus.nonce);
+    }
+  }, [onConsumePendingFocus, parsedTarget, pendingFocus]);
+
+  useEffect(() => {
+    flushPendingFocus();
+  }, [flushPendingFocus]);
+
   if (!iframeSrc) return null;
 
   return (
@@ -153,6 +196,10 @@ export function TvCanvasArtifactView({
           src={iframeSrc}
           title={title || t('TV Studio')}
           allow="clipboard-read; clipboard-write"
+          onLoad={() => {
+            loadedRef.current = true;
+            flushPendingFocus();
+          }}
         />
       </div>
     </div>

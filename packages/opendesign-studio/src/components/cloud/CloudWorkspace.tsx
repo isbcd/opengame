@@ -74,6 +74,8 @@ export function CloudWorkspace({
   externalReloadKey,
   onAttachTemplate,
   onAttachSystem,
+  onSelectImageCategory,
+  onSelectScenarioCategory,
   onUnsavedDraftChange,
   onActiveProjectAccessChange,
   ...actions
@@ -90,6 +92,8 @@ export function CloudWorkspace({
   externalReloadKey?: number;
   onAttachTemplate?: (item: DesignTemplate) => void;
   onAttachSystem?: (item: DesignSystemSummary) => void;
+  onSelectImageCategory?: () => void;
+  onSelectScenarioCategory?: (scenario: string) => void;
   onUnsavedDraftChange?: (dirty: boolean) => void;
   onActiveProjectAccessChange?: (access: CloudActiveProjectAccess | null) => void;
 }) {
@@ -115,6 +119,8 @@ export function CloudWorkspace({
         activeScenario={activeScenario}
         onAttachTemplate={onAttachTemplate}
         onAttachSystem={onAttachSystem}
+        onSelectImageCategory={onSelectImageCategory}
+        onSelectScenarioCategory={onSelectScenarioCategory}
         {...actions}
         client={client}
       />
@@ -144,6 +150,8 @@ function Projects({
   activeScenario,
   onAttachTemplate,
   onAttachSystem,
+  onSelectImageCategory,
+  onSelectScenarioCategory,
 }: WorkspaceActions & {
   client: DesignCloudClient;
   authenticated?: boolean;
@@ -154,6 +162,8 @@ function Projects({
   activeScenario?: string;
   onAttachTemplate?: (item: DesignTemplate) => void;
   onAttachSystem?: (item: DesignSystemSummary) => void;
+  onSelectImageCategory?: () => void;
+  onSelectScenarioCategory?: (scenario: string) => void;
 }) {
   const hosted = workbenchHost() !== undefined;
   const oidc = !!client.workspaceMemberId && isBrowserWorkspace(context);
@@ -241,7 +251,7 @@ function Projects({
   }, [client, revision, refreshSession, verifiedContext]);
 
   useEffect(() => {
-    if (isGuest || !client.workspaceMemberId || typeof client.listTrashedProjects !== 'function') {
+    if (catalogOnly || isGuest || !client.workspaceMemberId || typeof client.listTrashedProjects !== 'function') {
       setTrashedProjects([]);
       return;
     }
@@ -256,7 +266,7 @@ function Projects({
       }
     });
     return () => abort.abort();
-  }, [client, isGuest, revision, verifiedContext]);
+  }, [catalogOnly, client, isGuest, revision, verifiedContext]);
 
   async function restoreTrashed(item: DesignTrashedProjectSummary) {
     if (workspaceReadOnly || !item.canManageProject || trashBusyId) return;
@@ -304,7 +314,13 @@ function Projects({
   }
 
   function formatDeletedAt(raw: string): string {
-    const parsed = new Date(raw.includes('T') ? raw : raw.replace(' ', 'T'));
+    // Normalize PostgreSQL timestamps like "2026-12-22 09:36:27.465306+00"
+    // (space separator + 2-digit offset) into standard ISO-8601 so Date parses reliably.
+    const normalized = raw
+      .trim()
+      .replace(' ', 'T')
+      .replace(/([+-]\d{2})$/, '$1:00');
+    const parsed = new Date(normalized);
     if (Number.isNaN(parsed.getTime())) return raw;
     return parsed.toLocaleString(locale, {
       year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -403,6 +419,7 @@ function Projects({
         projects={projects} trashedProjects={trashedProjects} workspaceReadOnly={workspaceReadOnly} isGuest={isGuest} creating={creating}
         catalogOnly={catalogOnly} activeScenario={activeScenario} headerTools={catalogToolsHost === undefined ? catalogHeaderTools : undefined}
         onAttachTemplate={onAttachTemplate} onAttachSystem={onAttachSystem}
+        onSelectImageCategory={onSelectImageCategory} onSelectScenarioCategory={onSelectScenarioCategory}
         create={create}
         renderTrashedProject={item => {
           const busy = trashBusyId === item.projectId;

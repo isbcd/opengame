@@ -30,6 +30,7 @@ import { api } from '@/api/client';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { OPENTV_ASSET_MIME } from '@/utils/canvasDrop';
+import { setDraggedInternalAssetKind } from '@/utils/inPlaceNodeAssetFill';
 import { FloatingDrawerShell } from './FloatingDrawerShell';
 
 type AssetDrawerTab = 'local' | 'history' | 'team' | 'upload';
@@ -440,6 +441,10 @@ export const AssetLibraryDrawer: React.FC = () => {
             const startDrag = (e: React.DragEvent) => {
               e.dataTransfer.setData(OPENTV_ASSET_MIME, JSON.stringify(asset));
               e.dataTransfer.effectAllowed = 'copy';
+              setDraggedInternalAssetKind(asset.kind);
+            };
+            const endDrag = () => {
+              setDraggedInternalAssetKind(null);
             };
             const category = asset.kind === 'model3d' ? asset.kind : (asset.category ?? asset.kind);
             return (
@@ -448,12 +453,14 @@ export const AssetLibraryDrawer: React.FC = () => {
                 className="otv-asset-tile"
                 draggable={!previewable}
                 onDragStart={previewable ? undefined : startDrag}
+                onDragEnd={previewable ? undefined : endDrag}
                 title={previewable ? undefined : t.app.mediaPreview.insertHint}
               >
                 {previewable && (
                   <Button
                     draggable
                     onDragStart={startDrag}
+                    onDragEnd={endDrag}
                     type="button"
                     variant="plain"
                     className="otv-asset-tile-preview"
