@@ -63,13 +63,14 @@ class CompositionParser extends Parser {
   }
 }
 
-function rejectDepth(): never {
+export function rejectCompositionDepth(read?: { projectId: string; entry: ReadEntry; file: string }): never {
+  if (read) void logDepthRejection(read.projectId, read.entry, read.file === 'index.html');
   throw new CloudError('INVALID_ARGUMENT', 'The project HTML is nested too deeply. Reduce the nesting and try again.');
 }
 
 // Stamping parses only the edited document. Raw upload and repair paths skip it.
 export function stampCompositionHtml(html: string): string {
-  new CompositionParser({ depth: 0, mounts: new Map() }, MAX_COMPOSITION_DEPTH, rejectDepth).end(html);
+  new CompositionParser({ depth: 0, mounts: new Map() }, MAX_COMPOSITION_DEPTH, rejectCompositionDepth).end(html);
   return stampHfIdsInPlace(html);
 }
 
@@ -90,10 +91,7 @@ export function* compositionDepthWalk(
       continue;
     }
     if (active.has(file)) continue;
-    const reject = (): never => {
-      if (read) void logDepthRejection(read.projectId, read.entry, file === 'index.html');
-      return rejectDepth();
-    };
+    const reject = (): never => rejectCompositionDepth(read && { ...read, file });
     // Lint and ZIP export follow the entire mount path to compute audio timing.
     // A direct mount adds a hop even when its enclosing container count is zero.
     // Count edges from the entry, after skipping back edges to active ancestors.

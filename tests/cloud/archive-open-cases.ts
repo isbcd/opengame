@@ -19,6 +19,36 @@ export function registerArchiveOpenCases(fixture: typeof createApiFixture) {
     '<div data-start="0" data-duration="1">'.repeat(depth) + content + '</div>'.repeat(depth) + '</main>';
   const mount = (path: string) => '<div data-composition-src="' + path + '"></div>';
 
+  for (const order of [['b', 'a'], ['a', 'b']]) {
+    for (const hops of [MAX_COMPOSITION_DEPTH, MAX_COMPOSITION_DEPTH + 1, 3_500]) {
+      it('checks a shared cyclic mount path of ' + hops + ' hops in order ' + order.join(', '), async () => {
+        const { app } = fixture();
+        const files = new Map<string, Buffer>();
+        const add = (name: string, children: string[]) => {
+          const body = children.map(child => mount(child + '.html')).join('');
+          files.set(name + '.html', Buffer.from('<main data-composition-id="' + name + '">' + body + '</main>'));
+        };
+        // The longest simple path is index -> b -> a -> 1 -> ... -> tail.
+        add('index', order);
+        add('a', ['b', '1']);
+        add('b', ['a']);
+        const tail = hops - 2;
+        for (let i = 1; i <= tail; i++) add(String(i), i === tail ? [] : [String(i + 1)]);
+        const uploaded = await app.request(apiUrl('project-archives/import'), {
+          method: 'POST', body: new Uint8Array(buildProjectZip(files)),
+        });
+        assert.equal(uploaded.status, 201);
+        const id = (await uploaded.json()).imported[0].projectId;
+        const lint = await app.request(buildProjectApiPath(id, '/lint'));
+        const archive = await app.request(apiUrl('project-archives/export'), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectIds: [id] }),
+        });
+        const status = hops > MAX_COMPOSITION_DEPTH ? 400 : 200;
+        assert.deepEqual([lint.status, archive.status], [status, status]);
+      });
+    }
+  }
+
   for (const cycle of [false, true]) {
     it('rejects 3500 directly mounted documents in a ' + (cycle ? 'cycle' : 'chain'), async t => {
       const { app } = fixture();

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { CloudError } from '../../contracts/errors.ts';
-import { checkCompositionDepth } from './composition-error.ts';
+import { checkCompositionDepth, MAX_COMPOSITION_DEPTH, rejectCompositionDepth } from './composition-error.ts';
 import {
   CSS_URL_RE,
   checkSubCompositionUsability,
@@ -407,6 +407,7 @@ function lintDuplicateAudioTracksVirtual(
   project: VirtualProjectReader,
   rootHtml: string,
   entryFile: string,
+  entry: 'lint' | 'export',
 ): HyperframeLintFinding[] {
   interface AudioSpan {
     trackIndex: number;
@@ -493,6 +494,11 @@ function lintDuplicateAudioTracksVirtual(
             }
             const subRoot = subDoc.querySelector('[data-composition-id]') ?? subDoc.body;
             if (subRoot) {
+              // Preflight can skip a back edge that is reachable on a different path.
+              // With the entry active, the set size equals the next mount's hop count.
+              if (active.size > MAX_COMPOSITION_DEPTH) {
+                rejectCompositionDepth({ projectId: project.projectId, entry, file: normalized });
+              }
               active.add(normalized);
               pending.push(frame(subRoot, subDoc, new Map(), nextOrigin, nextSlots, normalized, true));
             }
@@ -649,8 +655,9 @@ export async function lintProjectInMemory(
     }
   }
 
-  checkCompositionDepth(project, [entryFile, ...subCompEntries.map((sub) => sub.path)], options.entry ?? 'lint');
-  const duplicateAudio = lintDuplicateAudioTracksVirtual(project, rootHtml, entryFile);
+  const entry = options.entry ?? 'lint';
+  checkCompositionDepth(project, [entryFile, ...subCompEntries.map((sub) => sub.path)], entry);
+  const duplicateAudio = lintDuplicateAudioTracksVirtual(project, rootHtml, entryFile, entry);
   const projectFontFamilies = extractDeclaredFontFamilies(project, allHtmlSources);
   const results: ProjectLintResult['results'] = [];
 
