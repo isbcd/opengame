@@ -292,7 +292,8 @@ it('serves merged studio homes and redirects both legacy spellings without chang
     const query = '?src=a%20b&src=c';
     for (const prefix of ['/studios/', '/studio/studios/']) {
       const redirect = await app.request(prefix + id + query, { headers });
-      assert.equal(redirect.status, 301);
+      assert.equal(redirect.status, 302);
+      assert.equal(redirect.headers.get('cache-control'), 'no-store');
       assert.equal(redirect.headers.get('location'), path + query);
     }
   }

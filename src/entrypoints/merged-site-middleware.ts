@@ -247,7 +247,7 @@ export function installMergedSite<E extends Env>(app: Hono<E>, config: MergedSit
     if (documentRequest && relative.startsWith('/studios/')) {
       const canonical = mergedStudioPath(relative);
       if (canonical !== relative) {
-        return new Response(null, { status: 301, headers: { Location: prefix + canonical + url.search } });
+        return new Response(null, { status: 302, headers: { Location: prefix + canonical + url.search, 'Cache-Control': 'no-store' } });
       }
     }
     if (url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) return new Response(null, { status: 404 });
