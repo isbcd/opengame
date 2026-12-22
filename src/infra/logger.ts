@@ -83,7 +83,7 @@ export function redactValue(value: unknown, depth = 0): unknown {
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (key === 'path' && typeof entry === 'string' && projectIoTemplates.has(entry)) {
       output[key] = entry;
-    } else if (isSensitiveKey(key)) {
+    } else if (key === 'path' || /(?:^|[._-])path$|[a-z0-9]Path$/.test(key) || isSensitiveKey(key)) {
       output[key] = '[REDACTED]';
     } else {
       output[key] = redactValue(entry, depth + 1);

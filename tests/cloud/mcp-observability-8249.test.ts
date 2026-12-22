@@ -13,6 +13,7 @@ import { parseConfig } from '../../src/infra/config.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { DEFAULT_PAT_SCOPES, type AuthContext } from '../../src/contracts/auth.ts';
 
+const apiRoute = (...segments: string[]) => ['', 'api', ...segments].join('/');
 const testConfig = (overrides: Record<string, string | undefined> = {}) => parseConfig({
   NODE_ENV: 'test', AUTH_MODE: 'dev', APP_PRODUCT: 'opengame', MODEL_GATEWAY_MODE: 'mock', PAT_AUTH_ENABLED: 'true',
   APP_PUBLIC_ORIGIN: 'http://127.0.0.1:4173', DATABASE_URL: 'postgres://127.0.0.1:5432/openmotion',
@@ -44,12 +45,14 @@ describe('OPEND-8249 MCP caller_source metrics and structured invalid_input logs
   });
 
   it('extracts safe rejected_field, redacts native credentials, and honors skipMcpToolTracking', async () => {
-    const err = new ToolInputError(`Bad field ${['Bearer ', 'tok12345678'].join('')} ${['og_ptt_', 'a1'].join('')} ${['om_gpt_', 'b2'].join('')} ${['sk-amr-', 'c3'].join('')}\nline2`, 'aspectRatio', 'invalid_value');
+    const err = new ToolInputError(`Bad field ${['Bearer ', 'tok12345678'].join('')} ${['og_ptt_', 'a1'].join('')} ${['om_gpt_', 'b2'].join('')} ${['sk-amr-', 'c3'].join('')}\nline2`, 'aspectRatio', 'invalid_enum');
     assert.equal(extractRejectedField(err), 'aspectRatio');
     for (const field of ['path', 'file.path', 'compositionPath']) assert.equal(extractRejectedField({ invalid_field: field }), field);
     for (const field of ['pat', 'client_secret', 'accessToken', 'api_key', 'password']) assert.equal(isSensitiveKey(field), true);
     for (const field of ['path', 'file.path', 'compositionPath']) assert.equal(isSensitiveKey(field), false);
-    assert.deepEqual(redactValue({ path: 'file.path', compositionPath: '/tmp/x', pat: 'x' }), { path: 'file.path', compositionPath: '/tmp/x', pat: '[REDACTED]' });
+    const allowlistedPath = apiRoute('projects', ':id', 'files', '*');
+    assert.deepEqual(redactValue({ path: '/preview/secret-token', compositionPath: '/tmp/x', pat: 'x', rejected_field: 'file.path' }), { path: '[REDACTED]', compositionPath: '[REDACTED]', pat: '[REDACTED]', rejected_field: 'file.path' });
+    assert.deepEqual(redactValue({ path: allowlistedPath }), { path: allowlistedPath });
     assert.equal(extractRejectedField({ invalid_field: 'client_secret' }), undefined);
     assert.equal(extractRejectedField({ invalid_field: ['og_ptt_', 'leaked'].join('') }), undefined);
     assert.doesNotMatch(sanitizeLogErrorMessage(err), /tok12345678|og_ptt_a1|om_gpt_b2|sk-amr-c3|\n/);
@@ -81,10 +84,11 @@ describe('OPEND-8249 MCP caller_source metrics and structured invalid_input logs
     assert.equal((await app.request('https://motion.example.test/mcp', { method: 'DELETE', headers: { 'mcp-session-id': '00000000-0000-4000-8000-000000000824' } })).status, 500);
     const tenant = authStore.seedWorkspace({ displayName: 'Owner', role: 'owner' });
     const pat = await createPat(authStore, { workspaceId: tenant.workspace.id, userId: tenant.user.id, role: 'owner', scopes: [...DEFAULT_PAT_SCOPES], authMode: 'dev', authMethod: 'dev_bypass' }, { name: 'test', scopes: [...DEFAULT_PAT_SCOPES] });
-    assert.equal((await app.request('https://motion.example.test/api/integration', { headers: { authorization: `Bearer ${pat.token}` } })).status, 200);
+    const integrationRoute = apiRoute('integration');
+    assert.equal((await app.request(`https://motion.example.test${integrationRoute}`, { headers: { authorization: `Bearer ${pat.token}` } })).status, 200);
     const find = (msg: string, route: string) => lines.find(entry => entry.msg === msg && entry.route === route);
     assert.equal(find('Unhandled API error', '/mcp')?.caller_source, 'external_mcp');
     assert.equal(find('HTTP request completed', '/mcp')?.caller_source, 'external_mcp');
-    assert.equal(find('HTTP request completed', '/api/integration')?.caller_source, undefined);
+    assert.equal(find('HTTP request completed', integrationRoute)?.caller_source, undefined);
   });
 });
