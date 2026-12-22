@@ -12,6 +12,8 @@ function extractRuleBlock(css: string, selectorStart: string): string {
   const normalized = `\n${css}`;
   const idx = normalized.indexOf(`\n${selectorStart}`);
   expect(idx, `Expected top-level selector "${selectorStart}" to exist`).toBeGreaterThanOrEqual(0);
+  const duplicateIdx = normalized.indexOf(`\n${selectorStart}`, idx + 1);
+  expect(duplicateIdx, `Expected top-level selector "${selectorStart}" to be defined only once`).toBe(-1);
   const open = normalized.indexOf('{', idx);
   const close = normalized.indexOf('}', open);
   return normalized.slice(open + 1, close);
@@ -66,6 +68,18 @@ describe('Marketing Studio light-mode CSS regressions', () => {
     const thumbPlay = extractRuleBlock(css, '.om-ads-cinema-thumb-play {');
     expect(thumbPlay).not.toContain('--motion-scrim-solid');
     expect(thumbPlay).toContain('--motion-yearend-arcade-shadow');
+  });
+
+  it('preserves dark-mode thumb button override specificity in scenarioSumeHub.css', () => {
+    const css = readCss('scenarioSumeHub.css');
+    const darkThumb = extractRuleBlock(
+      css,
+      ':root[data-motion-ui][data-theme="dark"] .om-kit-thumb-btn,\n:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"]) .om-kit-thumb-btn {',
+    );
+    expect(darkThumb).toContain('color-mix(in srgb, var(--motion-strong) 5%, var(--motion-bg))');
+    expect(css).not.toContain(
+      ':where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-thumb-btn {',
+    );
   });
 
   it('keeps dark backdrop behind white overlay chips in scenario.css', () => {

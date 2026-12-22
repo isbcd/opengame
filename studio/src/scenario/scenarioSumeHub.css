@@ -992,7 +992,8 @@
   transition: opacity 220ms ease, filter 220ms ease;
 }
 
-:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-thumb-btn {
+:root[data-motion-ui][data-theme="dark"] .om-kit-thumb-btn,
+:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"]) .om-kit-thumb-btn {
   border-color: color-mix(in srgb, var(--motion-strong) 7%, transparent);
   background: color-mix(in srgb, var(--motion-strong) 5%, var(--motion-bg));
 }

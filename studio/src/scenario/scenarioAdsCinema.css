@@ -389,7 +389,7 @@
   color: color-mix(in srgb, var(--motion-strong) 68%, transparent);
 }
 
-.om-ads-sume-ghost-cta:hover {
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-ads-sume-ghost-cta:hover {
   background: var(--motion-hover) !important;
   border-color: color-mix(in srgb, var(--motion-neutral-n0) 24%, transparent) !important;
 }
