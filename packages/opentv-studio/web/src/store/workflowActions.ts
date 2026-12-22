@@ -28,6 +28,19 @@ export interface WorkflowActionContext {
 
 const requestingQuote = new WeakSet<WorkflowActionContext>();
 
+function cloudRunError(error: unknown, copy: ReturnType<typeof getTranslations>['cloud']) {
+  if (!(error instanceof ApiError)) return copy.failed;
+  switch (error.code) {
+    case 'MODEL_UNPRICED': return copy.film.unpriced;
+    case 'INVALID_RESOLUTION': return copy.invalidResolution;
+    case 'MISSING_UPSTREAM_ASSET': return copy.missingUpstreamAsset;
+    case 'INVALID_GRAPH': return copy.invalidGraph;
+    case 'QUOTE_CHANGED':
+    case 'REVISION_CONFLICT': return copy.changed;
+    default: return copy.failed;
+  }
+}
+
 async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overrides?: Record<string, unknown>) {
   const get = ctx.store.getState;
   const state = get();
@@ -91,15 +104,7 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
       for (const job of await api.listJobs(projectId)) ctx.updateJob(job);
     }
   } catch (error) {
-    if (!ctx.signal.aborted) {
-      const message =
-        error instanceof ApiError && error.status === 409
-          ? copy.changed
-          : error instanceof ApiError && error.message.trim()
-            ? error.message.trim()
-            : copy.failed;
-      state.pushToast(message, 'error');
-    }
+    if (!ctx.signal.aborted) state.pushToast(cloudRunError(error, copy), 'error');
   } finally {
     requestingQuote.delete(ctx);
   }

@@ -1,4 +1,3 @@
-import { durationReader } from '../workers/gen/video-duration.ts';
 import { estimateInputs } from '../pilot/estimate-inputs.ts';
 import { production } from './adapt/production.ts';
 import { directorAvailable } from './adapt/worker.ts';
@@ -214,7 +213,7 @@ export function cloudApp(
         quoteSecret: env.SESSION_SECRET,
         ...(pricing
           ? {
-              estimateNodeCredits: async (node, actor, graph, context, project) =>
+              estimateNodeCredits: async (node, actor, graph, context) =>
                 pricing.estimate(
                   {
                     workspaceId: actor.workspaceId,
@@ -223,7 +222,7 @@ export function cloudApp(
                     appUserId: actor.memberId,
                     writable: true,
                   },
-                  await estimateInputs(node, graph, context.planned, asset => readDuration(actor.workspaceId, project, asset)),
+                  await estimateInputs(node, graph, context.planned),
                   context,
                   node.id,
                 ),

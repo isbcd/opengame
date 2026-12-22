@@ -1622,7 +1622,7 @@ describe('Catalog pricing and generation parity', () => {
     assert.equal(requests[0].has_video_input, true);
     assert.equal(requests[0].input_video_seconds, 3);
     clip.data.outputAssets[0].durationSec = 0;
-    await media.estimate(actor, await estimateInputs(video, graph, new Set(['frame']), async () => { throw new Error('Unavailable'); }));
+    await media.estimate(actor, await estimateInputs(video, graph, new Set(['frame'])));
     assert.equal(requests[1].has_video_input, true);
     assert.equal('input_video_seconds' in requests[1], false);
     await media.estimate(actor, { model: kling });
@@ -1638,18 +1638,6 @@ describe('Reference video duration sources', () => {
     edges: [{ source: 'prior', target: target.id }],
   });
 
-  async function clipBytes() {
-    const { Output, BufferTarget, WebMOutputFormat, EncodedVideoPacketSource, EncodedPacket } = await import('mediabunny');
-    const output = new Output({ target: new BufferTarget(), format: new WebMOutputFormat() });
-    const source = new EncodedVideoPacketSource('vp8');
-    output.addVideoTrack(source);
-    await output.start();
-    await source.add(new EncodedPacket(new Uint8Array([1, 2, 3]), 'key', 0, 2.5),
-      { decoderConfig: { codec: 'vp8', codedWidth: 16, codedHeight: 16 } });
-    await output.finalize();
-    return new Uint8Array(output.target.buffer!);
-  }
-
   it('uses the scheduled upstream duration for a whole-canvas run instead of a stale take', async () => {
     const graph = chain({ model: 'happywan', durationSec: 6, outputAssets: [{ id: 'old', durationSec: 10 }] });
     const spec = await estimateInputs(target, graph, new Set(['prior', 'next']));
@@ -1663,45 +1651,36 @@ describe('Reference video duration sources', () => {
     assert.equal(spec.hasVideoInput, true);
   });
 
-  it('persists measured duration on generated outputs and reads it on a subsequent quote', async () => {
-    const { media, writeTake } = await import('./media.ts');
-    const store = { client: { send: async () => ({}) } } as unknown as Storage;
-    const worker = media({ AMR_API_INTERNAL_URL: 'https://fixture.invalid' }, store,
-      async () => new Response(await clipBytes()));
-    const blob = await worker.save({ workspaceId: 'ws', memberId: 'm', role: 'editor' }, 'task');
+  it('persists the requested video duration on the take and reuses it for subsequent quotes', async () => {
+    const [step] = planSteps(chain({ model: 'happywan', durationSec: 7 }) as never, 'prior');
+    const order = { workspaceId: 'ws', job_id: 'prior-job', node_id: 'prior', task_id: 'task', status: 'running', order_seq: '1' };
     let take: { durationSec: number; outputAssets: { durationSec: number }[] } | undefined;
-    const client = { query: async (sql: string, params: unknown[]) => {
+    const query = async (sql: string, params: unknown[]) => {
+      if (sql.includes('WITH due')) return { rows: [order] };
       if (sql.includes('WITH target')) take = params[4] as typeof take;
-      return { rows: [{ project_id: 'project', canvas_id: 'canvas', node_id: 'prior' }] };
-    } };
-    await writeTake(client as never, 'ws', 'prior-job', '1', blob);
-    assert.equal(take?.durationSec, 2.5);
-    assert.equal(take?.outputAssets[0].durationSec, 2.5);
+      return { rowCount: 1, rows: [{
+        project_id: 'project', canvas_id: 'canvas', node_id: 'prior', nodeId: 'prior', status: 'succeeded',
+      }] };
+    };
+    const db = { query, connect: async () => ({ query, release() {} }) } as unknown as Pool;
+    const api = { inspect: async () => Response.json({ status: 'succeeded' }) } as unknown as ReturnType<typeof createAmr>;
+    const services = {
+      bus: {
+        load: async () => ({ steps: [step] }), reserve: async () => true, release: async () => {},
+        client: { publish: async () => {} },
+      },
+      media: { save: async () => ({ sha: 'a'.repeat(64), size: 1 }) },
+    } as unknown as Services;
+    await inspectDue(db, api, services);
+    assert.equal(take?.durationSec, 7);
+    assert.equal(take?.outputAssets[0].durationSec, 7);
     const spec = await estimateInputs(target, chain({ outputAssets: take?.outputAssets }));
-    assert.equal(spec.inputVideoSeconds, 3);
-  });
-
-  it('reads duration from an uploaded library clip through scoped storage range requests', async () => {
-    const { durationReader } = await import('./video-duration.ts');
-    const bytes = await clipBytes();
-    const db = { query: async (_sql: string, args: string[]) => {
-      assert.deepEqual(args.slice(0, 3), ['ws', 'p', 'uploaded']);
-      return { rows: [{ s3_key: 'clip', size_bytes: String(bytes.length) }] };
-    } } as unknown as Pool;
-    const storage = { client: { send: async ({ input }: { input: { Range: string } }) => {
-      const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(input.Range)!;
-      return { Body: { transformToByteArray: async () => bytes.slice(Number(start), Number(end) + 1) } };
-    } } } as unknown as Storage;
-    const lookup = durationReader(db, storage, {});
-    const node = { ...target, data: { ...target.data, inputAssets: [{ kind: 'video', id: 'uploaded' }] } };
-    const spec = await estimateInputs(node, { nodes: [node], edges: [] }, new Set(), id => lookup('ws', 'p', id));
-    assert.equal(spec.inputVideoSeconds, 3);
+    assert.equal(spec.inputVideoSeconds, 7);
   });
 
   it('logs one fallback and omits unknown seconds without rejecting or inventing an input duration', async t => {
     const warning = t.mock.method(console, 'warn', () => {});
-    const spec = await estimateInputs(target, chain({ durationSec: 15, outputAssets: [{ id: 'old-clip' }] }),
-      new Set(), async () => undefined);
+    const spec = await estimateInputs(target, chain({ durationSec: 15, outputAssets: [{ id: 'old-clip' }] }));
     assert.equal(spec.hasVideoInput, true);
     assert.equal(spec.inputVideoSeconds, 0);
     assert.equal(warning.mock.callCount(), 1);

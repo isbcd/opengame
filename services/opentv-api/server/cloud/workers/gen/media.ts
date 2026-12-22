@@ -1,5 +1,3 @@
-import { FilePathSource, BufferSource } from 'mediabunny';
-import { videoDuration } from './video-duration.ts';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -15,7 +13,6 @@ import { blobKey, type Storage } from '../../storage/index.ts';
 import { checkSize, resolvePublicUrl } from '../../../remake/url-ingest.ts';
 
 export interface BlobInfo {
-  durationSec?: number;
   sha: string;
   size: number;
 }
@@ -129,9 +126,7 @@ export function media(env: NodeJS.ProcessEnv, store: Storage, request = fetch, e
         Bucket: env.S3_BUCKET, Key: blobKey(actor.workspaceId, sha), Body: createReadStream(file),
         ContentLength: size, ContentType: contentType,
       }), { abortSignal: signal });
-      const durationSec = contentType.startsWith('video/')
-        ? await videoDuration(new FilePathSource(file)).catch(() => undefined) : undefined;
-      return { sha, size, ...(durationSec ? { durationSec } : {}) };
+      return { sha, size };
     } finally {
       await rm(dir, { force: true, recursive: true });
     }
@@ -167,9 +162,7 @@ export function media(env: NodeJS.ProcessEnv, store: Storage, request = fetch, e
         Bucket: env.S3_BUCKET, Key: blobKey(actor.workspaceId, sha), Body: bytes,
         ContentLength: bytes.byteLength, ContentType: contentType,
       }), { abortSignal: signal });
-      const durationSec = contentType.startsWith('video/')
-        ? await videoDuration(new BufferSource(bytes)).catch(() => undefined) : undefined;
-      return { sha, size: bytes.byteLength, ...(durationSec ? { durationSec } : {}) };
+      return { sha, size: bytes.byteLength };
     },
     async readAsset(db, workspaceId, projectId, assetId) {
       const normalized = assetId.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
@@ -224,6 +217,7 @@ export async function writeTake(
   seq: string,
   blob?: BlobInfo,
   kind: 'video' | 'image' | 'audio' = 'video',
+  requestedDurationSec?: number,
 ): Promise<{ projectId: string; canvasId: string }> {
   const { rows: [row] } = await cx.query(`SELECT r.project_id, r.canvas_id, j.node_id
     FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
@@ -237,7 +231,8 @@ export async function writeTake(
   }
   const createdAt = new Date().toISOString();
   const ext = kind === 'image' ? '.png' : kind === 'audio' ? '.mp3' : '.mp4';
-  const duration = kind === 'video' && blob?.durationSec ? { durationSec: blob.durationSec } : {};
+  const duration = kind === 'video' && requestedDurationSec && requestedDurationSec > 0
+    ? { durationSec: requestedDurationSec } : {};
   const take = { id: job, createdAt, orderSeq: seq, ...duration, outputAssets: [
     { id: job, kind, name: job + ext, relativePath: job + ext, createdAt, ...duration },
   ] };

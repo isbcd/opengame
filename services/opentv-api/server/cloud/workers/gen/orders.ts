@@ -9,6 +9,7 @@ import { followsFirstFrameRatio, orderKey, transaction, type Step, type StepModa
 import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
+  requestedDurationSec?: number;
   job_id: string;
   run_id: string;
   project_id?: string;
@@ -121,6 +122,12 @@ function extractPayloadFailure(payload: Record<string, unknown>, state: string):
     code: sanitizeSafeText(rawCode).slice(0, 80) || 'UPSTREAM_TASK_FAILED',
     message: sanitizeSafeText(rawMsg).slice(0, 500) || `Upstream generation ${state}`,
   };
+}
+
+function requestedDuration(step: Step) {
+  if (step.modality !== 'video') return undefined;
+  const { duration } = JSON.parse(step.body);
+  return typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : undefined;
 }
 
 async function loadOrderPlanSoft(order: Order, services?: Services): Promise<StoredPlan | null> {
@@ -400,7 +407,7 @@ async function finish(
         updatedCanvas = await writeTextTake(cx, ws, job, seq, artifact.outputText);
       } else {
         const takeKind = modality === 'image' ? 'image' : modality === 'audio' ? 'audio' : 'video';
-        updatedCanvas = await writeTake(cx, ws, job, seq, blob, takeKind);
+        updatedCanvas = await writeTake(cx, ws, job, seq, blob, takeKind, order.requestedDurationSec);
       }
     }
     return true;
@@ -1020,6 +1027,7 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
     return;
   }
 
+  order.requestedDurationSec = requestedDuration(step);
   const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality);
   return typeof delay === 'number' ? delay : undefined;
 }
@@ -1042,6 +1050,8 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
       (extract(epoch from (now()-o.uncertain_since))*1000)::float8 AS uncertain_ms`);
   const results = await Promise.allSettled(rows.map(async order => {
     const { modality, plan } = await resolveOrderContext(order, services);
+    const step = plan?.steps.find(s => s.nodeId === order.node_id);
+    if (step) order.requestedDurationSec = requestedDuration(step);
     if (modality === 'editor') return;
     const inspectOrder = async () => {
       if (services) await services.bus.reserve(order.workspaceId, order.job_id);

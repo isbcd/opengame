@@ -3,14 +3,11 @@ import { planSteps } from '../workers/gen/plan.ts';
 import { mediaReferences } from '../workers/gen/references.ts';
 import { Denied } from './access.ts';
 
-type ReadDuration = (asset: string) => Promise<number | undefined>;
-
 // Never trust quote hints on a saved node. Include outputs that the batch has yet to generate.
 export async function estimateInputs(
   node: TvCanvasGraphNode,
   graph: TvCanvasGraphDocument,
   planned = new Set<string>(),
-  readDuration?: ReadDuration,
 ) {
   const nodeType = String(node.type ?? node.data.nodeType ?? '').trim().toLowerCase();
   const data = { ...node.data, nodeType, inputImages: 0, inputVideoSeconds: 0, hasVideoInput: false };
@@ -28,10 +25,7 @@ export async function estimateInputs(
 
   let total = 0;
   for (const video of videos) {
-    let seconds = video.durationSec;
-    if ((!seconds || seconds <= 0 || !Number.isFinite(seconds)) && !video.assetId.startsWith('planned:')) {
-      seconds = await readDuration?.(video.assetId).catch(() => undefined);
-    }
+    const seconds = video.durationSec;
     // A partial duration would misprice a multi-clip input.
     if (!seconds || seconds <= 0 || !Number.isFinite(seconds)) {
       total = 0;

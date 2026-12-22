@@ -1,4 +1,3 @@
-import type { DurationReader } from '../workers/gen/video-duration.ts';
 import { estimateInputs } from './estimate-inputs.ts';
 import { createHmac } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
@@ -563,7 +562,7 @@ export function quotes(
     .post(quotePath, async (c) => {
       cookieHash(c);
       const input = batch.parse(await c.req.json());
-      const { card } = await price(db, media, secret, c.get('actor'), id.parse(c.req.param('project')), input, readDuration);
+      const { card } = await price(db, media, secret, c.get('actor'), id.parse(c.req.param('project')), input);
       return c.json(card);
     })
     .post(`${quotePath}/:quote/:action`, async (c) => {
@@ -574,7 +573,7 @@ export function quotes(
       const body = await c.req.json();
       const order = action === 'retakes' ? retake.parse(body) : undefined;
       const input = order ?? batch.parse(body);
-      const { card, costs, resolutions, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input, readDuration);
+      const { card, costs, resolutions, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
       if (!sameSecret(quote, card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
       const { workspaceId, memberId } = actor;
       const session = await db.query(

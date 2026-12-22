@@ -1,4 +1,3 @@
-import type { DurationReader } from '../workers/gen/video-duration.ts';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { Amr } from '../auth/amr.ts';
