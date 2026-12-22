@@ -800,6 +800,7 @@ describe('OPEND-8148 Stage 3A (Part 1): Pure-Cloud API, KEK, Router, SSRF & Tri-
             () =>
               downloadInboundAttachment(`https://public-cdn.test/redirect/${redirectPath}`, {
                 dnsLookup: redirectDns.lookupAll,
+                allowUnpinnedFetch: true,
                 fetchImpl: routedRedirectFetch,
               }),
             isRedirectOrSsrfRejection,
@@ -813,6 +814,7 @@ describe('OPEND-8148 Stage 3A (Part 1): Pure-Cloud API, KEK, Router, SSRF & Tri-
           () =>
             downloadInboundAttachment('https://rebind.evil.test/internal/secret', {
               dnsLookup: rebindDns.lookupAll,
+              allowUnpinnedFetch: true,
               fetchImpl: rewriteToFixture('https://rebind.evil.test'),
             }),
           /SSRF|private|loopback|blocked/i,
@@ -825,6 +827,7 @@ describe('OPEND-8148 Stage 3A (Part 1): Pure-Cloud API, KEK, Router, SSRF & Tri-
           () =>
             downloadInboundAttachment('https://files.cdn.test/stream/oom-20mb', {
               dnsLookup: publicDns.lookupAll,
+              allowUnpinnedFetch: true,
               fetchImpl: publicFetch,
               maxBytes: 15 * 1024 * 1024,
             }),
@@ -840,6 +843,7 @@ describe('OPEND-8148 Stage 3A (Part 1): Pure-Cloud API, KEK, Router, SSRF & Tri-
           () =>
             downloadInboundAttachment('https://files.cdn.test/stream/slow-drip', {
               dnsLookup: publicDns.lookupAll,
+              allowUnpinnedFetch: true,
               fetchImpl: publicFetch,
               timeoutMs: 600,
             }),

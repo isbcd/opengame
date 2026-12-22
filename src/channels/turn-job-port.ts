@@ -1,6 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
 
+import {
+  decodeCallbackMediaPayload,
+  encodeCallbackMediaPayload,
+} from './codecs/turn-job-media.ts';
+
+export const DEFAULT_CALLBACK_MAX_ATTEMPTS = 5;
+export const DEFAULT_CALLBACK_RETRY_BASE_MS = 1_000;
+export const DEFAULT_CALLBACK_RETRY_MAX_MS = 30_000;
+
+export function computeCallbackBackoffMs(
+  attempts: number,
+  baseMs = DEFAULT_CALLBACK_RETRY_BASE_MS,
+  maxMs = DEFAULT_CALLBACK_RETRY_MAX_MS,
+): number {
+  const safeBase = Math.max(1, baseMs);
+  const safeMax = Math.max(safeBase, maxMs);
+  const exp = Math.max(0, attempts - 1);
+  return Math.min(safeMax, safeBase * (2 ** exp));
+}
+
+export type CallbackRetryOptions = {
+  maxAttempts?: number;
+  retryBaseMs?: number;
+  retryMaxMs?: number;
+  nextAttemptAt?: string;
+};
+
 export type CloudTurnJob = {
   id: string;
   idempotencyKey: string;
@@ -19,6 +46,8 @@ export type CallbackDelivery = {
   channelId: string;
   status: 'pending' | 'delivering' | 'delivered' | 'failed';
   attempts: number;
+  maxAttempts?: number;
+  nextAttemptAt?: string;
   payload: unknown;
   updatedAt: string;
   error?: string;
@@ -50,6 +79,11 @@ export interface CloudTurnJobPort {
   claimPendingCallbacks?(limit?: number): Promise<CallbackDelivery[]>;
   markCallbackDelivered?(deliveryId: string): Promise<CallbackDelivery | null>;
   markCallbackFailed?(deliveryId: string, error: string): Promise<CallbackDelivery | null>;
+  scheduleCallbackRetry?(
+    deliveryId: string,
+    error: string,
+    options?: CallbackRetryOptions,
+  ): Promise<CallbackDelivery | null>;
   getCallback?(deliveryId: string): Promise<CallbackDelivery | null>;
 }
 
@@ -187,28 +221,43 @@ export function createInMemoryCloudTurnJobPort(): CloudTurnJobPort & {
     async enqueueCallback(input) {
       const deliveryId = input.deliveryId ?? randomUUID();
       const existing = callbacks.get(deliveryId);
-      if (existing) return existing;
+      if (existing) {
+        return { ...existing, payload: decodeCallbackMediaPayload(existing.payload) };
+      }
+      const encodedPayload = JSON.parse(JSON.stringify(encodeCallbackMediaPayload(input.payload)));
       const rec: CallbackDelivery = {
         deliveryId,
         jobId: input.jobId,
         channelId: input.channelId,
         status: 'pending',
         attempts: 0,
-        payload: input.payload,
+        maxAttempts: DEFAULT_CALLBACK_MAX_ATTEMPTS,
+        payload: encodedPayload,
         updatedAt: new Date().toISOString(),
       };
       callbacks.set(deliveryId, rec);
-      return rec;
+      return { ...rec, payload: decodeCallbackMediaPayload(rec.payload) };
     },
     async claimPendingCallbacks(limit = 20) {
       const claimed: CallbackDelivery[] = [];
+      const now = Date.now();
       for (const rec of callbacks.values()) {
         if (claimed.length >= limit) break;
-        if (rec.status === 'pending' || (rec.status === 'delivering' && Date.parse(rec.updatedAt) < Date.now() - 30_000)) {
+        const due = !rec.nextAttemptAt || Date.parse(rec.nextAttemptAt) <= now;
+        const isPendingDue = rec.status === 'pending' && due;
+        const isStaleDelivering = rec.status === 'delivering' && Date.parse(rec.updatedAt) < now - 30_000;
+        if (isPendingDue || isStaleDelivering) {
           rec.status = 'delivering';
           rec.attempts += 1;
-          rec.updatedAt = new Date().toISOString();
-          claimed.push({ ...rec });
+          delete rec.nextAttemptAt;
+          rec.updatedAt = new Date(now).toISOString();
+          try {
+            claimed.push({ ...rec, payload: decodeCallbackMediaPayload(rec.payload) });
+          } catch (error) {
+            rec.status = 'failed';
+            rec.error = error instanceof Error ? error.message : String(error);
+            rec.updatedAt = new Date().toISOString();
+          }
         }
       }
       return claimed;
@@ -217,20 +266,44 @@ export function createInMemoryCloudTurnJobPort(): CloudTurnJobPort & {
       const rec = callbacks.get(deliveryId);
       if (!rec) return null;
       rec.status = 'delivered';
+      delete rec.nextAttemptAt;
+      delete rec.error;
       rec.updatedAt = new Date().toISOString();
-      return { ...rec };
+      return { ...rec, payload: decodeCallbackMediaPayload(rec.payload) };
     },
     async markCallbackFailed(deliveryId, error) {
       const rec = callbacks.get(deliveryId);
       if (!rec) return null;
       rec.status = 'failed';
       rec.error = error;
+      delete rec.nextAttemptAt;
       rec.updatedAt = new Date().toISOString();
-      return { ...rec };
+      return { ...rec, payload: decodeCallbackMediaPayload(rec.payload) };
+    },
+    async scheduleCallbackRetry(deliveryId, error, retryOptions) {
+      const rec = callbacks.get(deliveryId);
+      if (!rec) return null;
+      const maxAttempts = Math.max(1, retryOptions?.maxAttempts ?? rec.maxAttempts ?? DEFAULT_CALLBACK_MAX_ATTEMPTS);
+      rec.maxAttempts = maxAttempts;
+      rec.error = error;
+      rec.updatedAt = new Date().toISOString();
+      if (rec.attempts >= maxAttempts) {
+        rec.status = 'failed';
+        delete rec.nextAttemptAt;
+      } else {
+        rec.status = 'pending';
+        const delayMs = computeCallbackBackoffMs(
+          rec.attempts,
+          retryOptions?.retryBaseMs ?? DEFAULT_CALLBACK_RETRY_BASE_MS,
+          retryOptions?.retryMaxMs ?? DEFAULT_CALLBACK_RETRY_MAX_MS,
+        );
+        rec.nextAttemptAt = retryOptions?.nextAttemptAt ?? new Date(Date.now() + delayMs).toISOString();
+      }
+      return { ...rec, payload: decodeCallbackMediaPayload(rec.payload) };
     },
     async getCallback(deliveryId) {
       const rec = callbacks.get(deliveryId);
-      return rec ? { ...rec } : null;
+      return rec ? { ...rec, payload: decodeCallbackMediaPayload(rec.payload) } : null;
     },
   };
 }
@@ -346,36 +419,57 @@ export function createRedisCloudTurnJobPort(
     async enqueueCallback(input) {
       const deliveryId = input.deliveryId ?? randomUUID();
       const existing = await redis.hget(CB_HASH_KEY, deliveryId);
-      if (existing) return JSON.parse(existing) as CallbackDelivery;
+      if (existing) {
+        const parsed = JSON.parse(existing) as CallbackDelivery;
+        return { ...parsed, payload: decodeCallbackMediaPayload(parsed.payload) };
+      }
+      const encodedPayload = encodeCallbackMediaPayload(input.payload);
       const rec: CallbackDelivery = {
         deliveryId,
         jobId: input.jobId,
         channelId: input.channelId,
         status: 'pending',
         attempts: 0,
-        payload: input.payload,
+        maxAttempts: DEFAULT_CALLBACK_MAX_ATTEMPTS,
+        payload: encodedPayload,
         updatedAt: new Date().toISOString(),
       };
       await redis.hset(CB_HASH_KEY, deliveryId, JSON.stringify(rec));
       await redis.rpush(`${CB_CHANNEL_PREFIX}${input.channelId}`, deliveryId).catch(() => {
         // fail-open: per-channel callback index is supplementary to canonical hash.
       });
-      return rec;
+      return { ...rec, payload: decodeCallbackMediaPayload(rec.payload) };
     },
     async claimPendingCallbacks(limit = 20) {
       const all = await redis.hgetall(CB_HASH_KEY);
       const claimed: CallbackDelivery[] = [];
+      const now = Date.now();
       for (const [deliveryId, raw] of Object.entries(all)) {
         if (claimed.length >= limit) break;
         const rec = JSON.parse(raw) as CallbackDelivery;
-        if (rec.status === 'pending' || (rec.status === 'delivering' && Date.parse(rec.updatedAt) < Date.now() - claimLockTtlMs)) {
+        const due = !rec.nextAttemptAt || Date.parse(rec.nextAttemptAt) <= now;
+        const isPendingDue = rec.status === 'pending' && due;
+        const isStaleDelivering = rec.status === 'delivering' && Date.parse(rec.updatedAt) < now - claimLockTtlMs;
+        if (isPendingDue || isStaleDelivering) {
           const lock = await redis.set(`og:turnjob:cb:lock:${deliveryId}`, '1', 'PX', claimLockTtlMs, 'NX');
           if (lock !== 'OK') continue;
           rec.status = 'delivering';
           rec.attempts += 1;
-          rec.updatedAt = new Date().toISOString();
+          delete rec.nextAttemptAt;
+          rec.updatedAt = new Date(now).toISOString();
           await redis.hset(CB_HASH_KEY, deliveryId, JSON.stringify(rec));
-          claimed.push(rec);
+          try {
+            claimed.push({ ...rec, payload: decodeCallbackMediaPayload(rec.payload) });
+          } catch (error) {
+            rec.status = 'failed';
+            rec.error = error instanceof Error ? error.message : String(error);
+            rec.updatedAt = new Date().toISOString();
+            await redis.hset(CB_HASH_KEY, deliveryId, JSON.stringify(rec));
+            await redis.del(`og:turnjob:cb:lock:${deliveryId}`);
+            await redis.lrem(`${CB_CHANNEL_PREFIX}${rec.channelId}`, 0, deliveryId).catch(() => {
+              // fail-open: per-channel callback index cleanup is best-effort.
+            });
+          }
         }
       }
       return claimed;
@@ -385,13 +479,15 @@ export function createRedisCloudTurnJobPort(
       if (!raw) return null;
       const rec = JSON.parse(raw) as CallbackDelivery;
       rec.status = 'delivered';
+      delete rec.nextAttemptAt;
+      delete rec.error;
       rec.updatedAt = new Date().toISOString();
       await redis.hset(CB_HASH_KEY, deliveryId, JSON.stringify(rec));
       await redis.del(`og:turnjob:cb:lock:${deliveryId}`);
       await redis.lrem(`${CB_CHANNEL_PREFIX}${rec.channelId}`, 0, deliveryId).catch(() => {
         // fail-open: per-channel callback index cleanup is best-effort.
       });
-      return rec;
+      return { ...rec, payload: decodeCallbackMediaPayload(rec.payload) };
     },
     async markCallbackFailed(deliveryId, error) {
       const raw = await redis.hget(CB_HASH_KEY, deliveryId);
@@ -399,17 +495,49 @@ export function createRedisCloudTurnJobPort(
       const rec = JSON.parse(raw) as CallbackDelivery;
       rec.status = 'failed';
       rec.error = error;
+      delete rec.nextAttemptAt;
       rec.updatedAt = new Date().toISOString();
       await redis.hset(CB_HASH_KEY, deliveryId, JSON.stringify(rec));
       await redis.del(`og:turnjob:cb:lock:${deliveryId}`);
       await redis.lrem(`${CB_CHANNEL_PREFIX}${rec.channelId}`, 0, deliveryId).catch(() => {
         // fail-open: per-channel callback index cleanup is best-effort.
       });
-      return rec;
+      return { ...rec, payload: decodeCallbackMediaPayload(rec.payload) };
+    },
+    async scheduleCallbackRetry(deliveryId, error, retryOptions) {
+      const raw = await redis.hget(CB_HASH_KEY, deliveryId);
+      if (!raw) return null;
+      const rec = JSON.parse(raw) as CallbackDelivery;
+      const maxAttempts = Math.max(1, retryOptions?.maxAttempts ?? rec.maxAttempts ?? DEFAULT_CALLBACK_MAX_ATTEMPTS);
+      rec.maxAttempts = maxAttempts;
+      rec.error = error;
+      rec.updatedAt = new Date().toISOString();
+      if (rec.attempts >= maxAttempts) {
+        rec.status = 'failed';
+        delete rec.nextAttemptAt;
+        await redis.hset(CB_HASH_KEY, deliveryId, JSON.stringify(rec));
+        await redis.del(`og:turnjob:cb:lock:${deliveryId}`);
+        await redis.lrem(`${CB_CHANNEL_PREFIX}${rec.channelId}`, 0, deliveryId).catch(() => {
+          // fail-open: per-channel callback index cleanup is best-effort.
+        });
+      } else {
+        rec.status = 'pending';
+        const delayMs = computeCallbackBackoffMs(
+          rec.attempts,
+          retryOptions?.retryBaseMs ?? DEFAULT_CALLBACK_RETRY_BASE_MS,
+          retryOptions?.retryMaxMs ?? DEFAULT_CALLBACK_RETRY_MAX_MS,
+        );
+        rec.nextAttemptAt = retryOptions?.nextAttemptAt ?? new Date(Date.now() + delayMs).toISOString();
+        await redis.hset(CB_HASH_KEY, deliveryId, JSON.stringify(rec));
+        await redis.del(`og:turnjob:cb:lock:${deliveryId}`);
+      }
+      return { ...rec, payload: decodeCallbackMediaPayload(rec.payload) };
     },
     async getCallback(deliveryId) {
       const raw = await redis.hget(CB_HASH_KEY, deliveryId);
-      return raw ? (JSON.parse(raw) as CallbackDelivery) : null;
+      if (!raw) return null;
+      const rec = JSON.parse(raw) as CallbackDelivery;
+      return { ...rec, payload: decodeCallbackMediaPayload(rec.payload) };
     },
   };
 }

@@ -6,6 +6,12 @@ import { Agent, fetch as undiciFetch } from 'undici';
 export type DnsLookupAddress = { address: string; family?: number };
 export type SafeDownloadOptions = {
   fetchImpl?: typeof fetch;
+  /**
+   * Test-only opt-in allowing a mock `fetchImpl` to run without undici's pinned
+   * DNS lookup dispatcher. Production downloads ignore `fetchImpl` unless this
+   * flag is explicitly set to `true`.
+   */
+  allowUnpinnedFetch?: boolean;
   dnsLookup?: (hostname: string) => Promise<DnsLookupAddress | readonly DnsLookupAddress[]>;
   maxBytes?: number;
   timeoutMs?: number;
@@ -195,6 +201,7 @@ export async function downloadInboundAttachment(rawUrl: string, options: SafeDow
   const host = url.hostname.replace(/^\[|\]$/g, '');
   let pinnedAddresses: PinnedAddress[];
 
+  const useUnpinnedFetch = Boolean(options.fetchImpl && options.allowUnpinnedFetch === true);
   if (isIP(host)) {
     if (isPrivateAddress(host)) throw new Error('Attachment host is a private address');
     pinnedAddresses = [{ address: host, family: isIP(host) as 4 | 6 }];
@@ -206,8 +213,8 @@ export async function downloadInboundAttachment(rawUrl: string, options: SafeDow
       return normalizeValidatedAddresses(addresses);
     };
     pinnedAddresses = await verifyDns();
-    if (options.fetchImpl) {
-      // Custom fetchImpl cannot receive an undici pinned-lookup dispatcher; re-verify before connecting.
+    if (useUnpinnedFetch) {
+      // Explicit test-only unpinned fetchImpl cannot receive an undici pinned-lookup dispatcher; re-verify before connecting.
       pinnedAddresses = await verifyDns();
     }
   }
@@ -217,7 +224,7 @@ export async function downloadInboundAttachment(rawUrl: string, options: SafeDow
     () => controller.abort(new Error('Attachment download timed out')),
     options.timeoutMs ?? DEFAULT_CHANNEL_ATTACHMENT_TIMEOUT_MS,
   );
-  const pinnedAgent = options.fetchImpl
+  const pinnedAgent = useUnpinnedFetch
     ? undefined
     : new Agent({
         connect: {
@@ -226,8 +233,8 @@ export async function downloadInboundAttachment(rawUrl: string, options: SafeDow
       });
 
   try {
-    const response = options.fetchImpl
-      ? await options.fetchImpl(url, { redirect: 'error', signal: controller.signal })
+    const response = useUnpinnedFetch
+      ? await options.fetchImpl!(url, { redirect: 'error', signal: controller.signal })
       : await undiciFetch(url, {
           dispatcher: pinnedAgent,
           redirect: 'error',

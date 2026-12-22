@@ -4,6 +4,7 @@ import { DEFAULT_PERSONAL_AGENT_NAME } from '../../shared/personal-agent.ts';
 import { getChannelAdapter } from './adapters/index.ts';
 import { downloadInboundAttachment } from './attachment-downloader.ts';
 import { OPENDESIGN_BRAND } from './brand.ts';
+import { runWithChannelInboundContext } from './cloud-turn-job-bridge.ts';
 import { CHANNEL_STATIC_COPY, channelMessages, formatChannelTemplate } from './i18n.ts';
 import { createChannelInteraction, isChinesePrompt } from './interaction.ts';
 import {
@@ -137,7 +138,8 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       try {
         let bytes = att.bytes;
         if (!bytes && att.url && /^https:\/\//i.test(att.url)) {
-          bytes = await downloadInboundAttachment(att.url, { fetchImpl, dnsLookup: deps.dnsLookup });
+          // Never pass platform API fetchImpl here so downloads always use undici's pinned DNS dispatcher.
+          bytes = await downloadInboundAttachment(att.url, { dnsLookup: deps.dnsLookup });
         }
         if (bytes) {
           const saved = await runner.uploadAttachment(owner, {
@@ -148,8 +150,12 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           });
           uploaded.push(saved);
         }
-      } catch {
+      } catch (error) {
         // fail-open: continue turn even if an attachment fails to download or upload
+        logger?.warn('Inbound attachment download or upload failed', {
+          filename: att.filename,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
     return uploaded;
@@ -384,34 +390,51 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
 
       try {
         const uploadedAttachments = await uploadInboundAttachments(owner, event);
-        const paRes = await deps.personalAgent.handleChannelTurn(owner, {
-          ...baseTurnInput,
-          ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
-          waitForResult: false,
-          signal: turnAbort.signal,
-          onProgress: (ev) => interaction.reportProgress(ev.step, ev.note),
-          onAsyncResult: async (asyncRes) => {
-            trackedChatId = asyncRes.activeWorkerChatId ?? trackedChatId;
-            await upsertPersonalAgentSession(trackedChatId);
-            const outbound = await buildPersonalAgentOutboundMessage({
-              deps,
-              owner,
-              channel,
-              event,
-              cmd,
-              dryRun: false,
-              paRes: asyncRes,
-              assistantName,
-            });
-            const superseded = (chatTurnSeq.get(seqKey) ?? mySeq) > mySeq;
-            const tone = asyncRes.workerResult?.state === 'failed'
-              ? 'error'
-              : asyncRes.workerResult?.state === 'waiting'
-                ? 'approval'
-                : 'done';
-            await interaction.finish(outbound, { tone, superseded });
-          },
-        });
+        const inboundCtx = {
+          platform: channel.platform,
+          chatId: event.chatId,
+          threadKey: event.threadKey,
+          threadId: event.threadId,
+          messageId: event.messageId,
+          senderId: event.senderId,
+          senderName: event.senderName,
+          chatType: event.chatType,
+          contextMeta: event.contextMeta,
+          durableCallbackHandled: false,
+        };
+        const paRes = await runWithChannelInboundContext(inboundCtx, () =>
+          deps.personalAgent!.handleChannelTurn(owner, {
+            ...baseTurnInput,
+            ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
+            waitForResult: false,
+            signal: turnAbort.signal,
+            onProgress: (ev) => interaction.reportProgress(ev.step, ev.note),
+            onAsyncResult: async (asyncRes) => {
+              trackedChatId = asyncRes.activeWorkerChatId ?? trackedChatId;
+              await upsertPersonalAgentSession(trackedChatId);
+              if (inboundCtx.durableCallbackHandled) {
+                return;
+              }
+              const outbound = await buildPersonalAgentOutboundMessage({
+                deps,
+                owner,
+                channel,
+                event,
+                cmd,
+                dryRun: false,
+                paRes: asyncRes,
+                assistantName,
+              });
+              const superseded = (chatTurnSeq.get(seqKey) ?? mySeq) > mySeq;
+              const tone = asyncRes.workerResult?.state === 'failed'
+                ? 'error'
+                : asyncRes.workerResult?.state === 'waiting'
+                  ? 'approval'
+                  : 'done';
+              await interaction.finish(outbound, { tone, superseded });
+            },
+          }),
+        );
         trackedChatId = paRes.activeWorkerChatId ?? trackedChatId;
         await upsertPersonalAgentSession(trackedChatId);
         const outbound = await buildPersonalAgentOutboundMessage({
@@ -425,7 +448,10 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           assistantName,
         });
         if (paRes.dispatchedBackground) {
-          await interaction.handOffBackground(outbound);
+          await interaction.handOffBackground(
+            outbound,
+            inboundCtx.durableCallbackHandled ? { releaseTimers: true } : undefined,
+          );
         } else {
           await interaction.finish(outbound, { tone: 'done' });
         }

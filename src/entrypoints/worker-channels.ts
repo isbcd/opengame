@@ -20,8 +20,15 @@ import {
   createRedisChannelRateLimiter,
   createRedisChannelSessionConcurrency,
 } from '../channels/stores/redis-coord.ts';
-import { createRedisCloudTurnJobPort, type CallbackDelivery } from '../channels/turn-job-port.ts';
-import type { OutboundChannelMessage } from '../channels/types.ts';
+import {
+  createRedisCloudTurnJobPort,
+  DEFAULT_CALLBACK_MAX_ATTEMPTS,
+  DEFAULT_CALLBACK_RETRY_BASE_MS,
+  DEFAULT_CALLBACK_RETRY_MAX_MS,
+  type CallbackDelivery,
+  type CloudTurnJobPort,
+} from '../channels/turn-job-port.ts';
+import type { ChannelStorePort, OutboundChannelMessage } from '../channels/types.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import { createDbHandle } from '../db/client.ts';
 import { createRedisClient, RedisEventBus } from '../infra/redis.ts';
@@ -164,6 +171,71 @@ function createWorkerFetch(env: EnvSource, baseFetch: typeof fetch = fetch): typ
   }) as typeof fetch;
 }
 
+export type DeliverChannelCallbackDeps = {
+  turnJobs: Pick<CloudTurnJobPort, 'markCallbackDelivered' | 'markCallbackFailed' | 'scheduleCallbackRetry'>;
+  store: Pick<ChannelStorePort, 'getByIdPublic'>;
+  workerId: string;
+  callbackWebhookUrl?: string;
+  fetchImpl?: typeof fetch;
+  maxAttempts?: number;
+  retryBaseMs?: number;
+  retryMaxMs?: number;
+};
+
+/**
+ * Delivers one claimed turn-job callback to a webhook URL or platform adapter.
+ * Transient failures are scheduled for bounded exponential backoff retry until
+ * `maxAttempts` (default 5), after which the callback is marked terminal `failed`.
+ */
+export async function deliverChannelCallback(
+  cb: CallbackDelivery,
+  deps: DeliverChannelCallbackDeps,
+): Promise<'delivered' | 'retrying' | 'failed'> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  try {
+    const payload = (cb.payload && typeof cb.payload === 'object' ? cb.payload : {}) as Record<string, unknown>;
+    const targetUrl = typeof payload.deliveryUrl === 'string' && /^https?:\/\//i.test(payload.deliveryUrl)
+      ? payload.deliveryUrl
+      : deps.callbackWebhookUrl;
+    if (targetUrl) {
+      const res = await fetchImpl(targetUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deliveryId: cb.deliveryId,
+          jobId: cb.jobId,
+          channelId: cb.channelId,
+          workerId: deps.workerId,
+          payload: cb.payload,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`Callback delivery HTTP ${res.status}`);
+      }
+    } else {
+      const channel = await deps.store.getByIdPublic(cb.channelId);
+      if (!channel) {
+        throw new Error(`Channel ${cb.channelId} not found for callback delivery`);
+      }
+      await getChannelAdapter(channel.platform).sendMessage(channel, cb.payload as OutboundChannelMessage, fetchImpl);
+    }
+    await deps.turnJobs.markCallbackDelivered?.(cb.deliveryId);
+    return 'delivered';
+  } catch (error) {
+    const errMsg = error instanceof Error ? error.message : String(error);
+    if (deps.turnJobs.scheduleCallbackRetry) {
+      const updated = await deps.turnJobs.scheduleCallbackRetry(cb.deliveryId, errMsg, {
+        maxAttempts: deps.maxAttempts ?? DEFAULT_CALLBACK_MAX_ATTEMPTS,
+        retryBaseMs: deps.retryBaseMs ?? DEFAULT_CALLBACK_RETRY_BASE_MS,
+        retryMaxMs: deps.retryMaxMs ?? DEFAULT_CALLBACK_RETRY_MAX_MS,
+      });
+      return updated?.status === 'pending' ? 'retrying' : 'failed';
+    }
+    await deps.turnJobs.markCallbackFailed?.(cb.deliveryId, errMsg);
+    return 'failed';
+  }
+}
+
 /**
  * Full standalone cloud-native `worker-channels` runtime.
  * Connects PostgreSQL + Redis, acquires per-channel single-active leases, runs
@@ -243,6 +315,7 @@ export async function bootstrapChannelsWorkerFromEnv(
     });
 
   const publicOrigin = vars.get('publicOrigin') || 'https://cloud.opendesign.local';
+  const previewOrigin = env.PREVIEW_PUBLIC_ORIGIN?.trim() || undefined;
   const personalAgentStore = createPgPersonalAgentStore(dbHandle.db);
   const personalAgentBrain = createCloudAmrBrainPort({
     amrApiInternalUrl: env.AMR_API_INTERNAL_URL,
@@ -277,6 +350,7 @@ export async function bootstrapChannelsWorkerFromEnv(
     personalAgent: personalAgentRuntime.channelPort,
     authorizeActor,
     publicOrigin,
+    previewOrigin,
     fetchImpl: workerFetch,
   });
 
@@ -297,42 +371,22 @@ export async function bootstrapChannelsWorkerFromEnv(
 
   const callbackWebhookUrl = env.CHANNELS_CALLBACK_WEBHOOK_URL?.trim();
   const callbackPollMs = parsePositiveIntEnv(env.CHANNELS_CALLBACK_POLL_MS, 1_000);
+  const callbackMaxAttempts = parsePositiveIntEnv(env.CHANNELS_CALLBACK_MAX_ATTEMPTS, DEFAULT_CALLBACK_MAX_ATTEMPTS);
+  const callbackRetryBaseMs = parsePositiveIntEnv(env.CHANNELS_CALLBACK_RETRY_BASE_MS, DEFAULT_CALLBACK_RETRY_BASE_MS);
+  const callbackRetryMaxMs = parsePositiveIntEnv(env.CHANNELS_CALLBACK_RETRY_MAX_MS, DEFAULT_CALLBACK_RETRY_MAX_MS);
   let drainingCallbacks = false;
 
-  const deliverCallback = async (cb: CallbackDelivery) => {
-    try {
-      const payload = (cb.payload && typeof cb.payload === 'object' ? cb.payload : {}) as Record<string, unknown>;
-      const targetUrl = typeof payload.deliveryUrl === 'string' && /^https?:\/\//i.test(payload.deliveryUrl)
-        ? payload.deliveryUrl
-        : callbackWebhookUrl;
-      if (targetUrl) {
-        const res = await workerFetch(targetUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            deliveryId: cb.deliveryId,
-            jobId: cb.jobId,
-            channelId: cb.channelId,
-            workerId: coordinator.instanceId,
-            payload: cb.payload,
-          }),
-        });
-        if (!res.ok) {
-          throw new Error(`Callback delivery HTTP ${res.status}`);
-        }
-      } else {
-        const channel = await store.getByIdPublic(cb.channelId);
-        if (!channel) {
-          throw new Error(`Channel ${cb.channelId} not found for callback delivery`);
-        }
-        await getChannelAdapter(channel.platform).sendMessage(channel, cb.payload as OutboundChannelMessage, workerFetch);
-      }
-      await turnJobs.markCallbackDelivered?.(cb.deliveryId);
-    } catch (error) {
-      const errMsg = error instanceof Error ? error.message : String(error);
-      await turnJobs.markCallbackFailed?.(cb.deliveryId, errMsg);
-    }
-  };
+  const deliverCallback = (cb: CallbackDelivery) =>
+    deliverChannelCallback(cb, {
+      turnJobs,
+      store,
+      workerId: coordinator.instanceId,
+      callbackWebhookUrl,
+      fetchImpl: workerFetch,
+      maxAttempts: callbackMaxAttempts,
+      retryBaseMs: callbackRetryBaseMs,
+      retryMaxMs: callbackRetryMaxMs,
+    });
 
   const pollCallbacks = async () => {
     if (drainingCallbacks) return;
