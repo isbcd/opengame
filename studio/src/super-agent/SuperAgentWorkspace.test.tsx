@@ -3169,6 +3169,7 @@ async function renderCloudModelPicker(storedModel: string | undefined, options: 
 }
 
 const linkBackupKey = 'om:sa-guest-send-draft';
+const pendingLinkKey = 'om:sa-pending-prompt-link';
 
 function openPromptLink(model: string) {
   const before = location.href;
@@ -3176,6 +3177,7 @@ function openPromptLink(model: string) {
   onTestFinished(() => {
     history.replaceState(null, '', before);
     writeStorage('session', linkBackupKey, null);
+    writeStorage('session', pendingLinkKey, null);
     setPrivateSwrIdentity(null);
     clearSuperAgentCache();
   });
@@ -3252,7 +3254,10 @@ it.each([
   const create = vi.fn();
   const { triggerName } = await renderCloudModelPicker(undefined, { gameMode: false, onCreate: create });
   await vi.waitFor(() => expect(pending).toHaveBeenCalled());
-  expect(location.search).toContain('Linked');
+  expect(location.search).toBe('');
+  expect(JSON.parse(readStorage('session', pendingLinkKey)!)).toMatchObject({
+    owner: 'first:one', visit: expect.any(String), path,
+  });
   await act(async () => {
     setPrivateSwrIdentity(action === 'logout' ? null : { userId: 'second', workspaceId: 'two' });
     if (action === 'logout') setCloudAuthHint('guest');
@@ -3268,6 +3273,69 @@ it.each([
   expect.soft(readStorage('session', linkBackupKey)).toBeNull();
   expect(writes.mock.calls.some(([key, value]) => key === linkBackupKey && value.includes('Linked draft'))).toBe(false);
   expect(triggerName()).not.toBe('Model C');
+  expect(create).not.toHaveBeenCalled();
+});
+
+it.each(['/agent', '/studio/agent'].flatMap(path =>
+  ['logout', 'switch'].flatMap(action => ['hash and reload', 'leave and Back'].map(navigation =>
+    ({ path, action, navigation }))),
+))('does not replay a pending $path link after $action during $navigation', async ({ path, action, navigation }) => {
+  openPromptLink('provider/c');
+  const original = path + '?prompt=Linked%20draft&mode=website&model=provider/c&lang=en';
+  history.replaceState(null, '', original);
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('authenticated');
+  onTestFinished(() => {
+    setCloudAuthHint(null);
+    setCachedCloudDisklessMode(null);
+  });
+  setPrivateSwrIdentity({ userId: 'first', workspaceId: 'one' });
+  const gate = Promise.withResolvers<void>();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  const pending = vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+    await gate.promise;
+    return digest(...args);
+  });
+  const create = vi.fn();
+  const render = () => renderCloudModelPicker('provider/b', { gameMode: false, onCreate: create });
+  await render();
+  expect(pending).toHaveBeenCalledOnce();
+  const back = navigation === 'leave and Back';
+  if (back) {
+    history.pushState(null, '', path.replace(/agent$/, 'explore'));
+    await act(async () => root.render(null));
+  } else {
+    history.replaceState(history.state, '', location.pathname + location.search + '#updated');
+  }
+  await act(async () => {
+    setPrivateSwrIdentity(action === 'switch' ? { userId: 'second', workspaceId: 'two' } : null);
+    if (action === 'logout') setCloudAuthHint('guest');
+  });
+  expect.soft(readStorage('session', pendingLinkKey)).toBeNull();
+  if (back) {
+    history.back();
+    await vi.waitFor(() => expect(location.pathname).toBe(path));
+  } else {
+    await act(async () => root.render(null));
+  }
+  expect.soft(location.search).toBe('?lang=en');
+  expect(location.hash).toBe(back ? '' : '#updated');
+  await render();
+  await act(async () => {
+    gate.resolve();
+    await Promise.all(pending.mock.results.map(result => result.value));
+  });
+  await flush();
+  expect.soft(getComposerEditor().textContent).toBe('');
+  expect.soft(readStorage('session', linkBackupKey)).toBeNull();
+  expect.soft(pending).toHaveBeenCalledOnce();
+  expect(create).not.toHaveBeenCalled();
+
+  // A deliberate new visit, even by the next user, is a fresh claim.
+  await act(async () => root.render(null));
+  history.replaceState(null, '', original);
+  await render();
+  await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Linked draft'));
   expect(create).not.toHaveBeenCalled();
 });
 
@@ -3344,7 +3412,47 @@ it.each(['text', 'model'])('preserves a manual %s edit during a delayed linked c
   }
 });
 
-it('keeps a linked URL recoverable through a reload before acquisition', async () => {
+it('keeps the linked URL until settlement when pending storage is blocked', async () => {
+  openPromptLink('provider/c');
+  const storage = await import('../gameHostBoundary/storage');
+  const write = storage.writeStorage;
+  vi.spyOn(storage, 'writeStorage').mockImplementation((area, key, value) => {
+    if (key === pendingLinkKey && value !== null) throw new DOMException('Storage unavailable', 'QuotaExceededError');
+    write(area, key, value);
+  });
+  const gate = Promise.withResolvers<void>();
+  const digest = crypto.subtle.digest.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+    await gate.promise;
+    return digest(...args);
+  });
+  const { triggerName } = await renderCloudModelPicker(undefined, { gameMode: false });
+  expect(location.search).toContain('prompt=Linked');
+  expect(readStorage('session', pendingLinkKey)).toBeNull();
+  history.replaceState(history.state, '', location.pathname + location.search + '#updated');
+  await act(async () => gate.resolve());
+  await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Linked draft'));
+  expect(triggerName()).toBe('Model C');
+  expect(location.search).toBe('');
+  expect(location.hash).toBe('#updated');
+});
+
+it('discards a pending linked record owned by another document’s previous account', async () => {
+  openPromptLink('provider/c');
+  setPrivateSwrIdentity({ userId: 'second', workspaceId: 'two' });
+  history.replaceState(null, '', '/agent');
+  writeStorage('session', pendingLinkKey, JSON.stringify({
+    visit: 'earlier', owner: 'first:one', logout: null, path: '/agent', params: 'prompt=Linked%20draft',
+  }));
+  const digest = vi.spyOn(crypto.subtle, 'digest');
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  expect(digest).not.toHaveBeenCalled();
+  expect(readStorage('session', pendingLinkKey)).toBeNull();
+  expect(readStorage('session', linkBackupKey)).toBeNull();
+  expect(getComposerEditor().textContent).toBe('');
+});
+
+it('recovers a linked visit through a reload before acquisition', async () => {
   openPromptLink('provider/c');
   const gate = Promise.withResolvers<void>();
   const digest = crypto.subtle.digest.bind(crypto.subtle);
@@ -3353,11 +3461,16 @@ it('keeps a linked URL recoverable through a reload before acquisition', async (
     return digest(...args);
   });
   await renderCloudModelPicker(undefined, { gameMode: false });
+  expect(location.search).toBe('');
+  expect(JSON.parse(readStorage('session', pendingLinkKey)!)).toMatchObject({
+    visit: expect.any(String), params: expect.stringContaining('prompt=Linked+draft'),
+  });
   await act(async () => root.render(null));
   gate.resolve();
   const { triggerName } = await renderCloudModelPicker(undefined, { gameMode: false });
   await vi.waitFor(() => expect(getComposerEditor().textContent).toBe('Linked draft'));
   expect(triggerName()).toBe('Model C');
+  expect(readStorage('session', pendingLinkKey)).toBeNull();
   expect(location.search).toBe('');
 });
 

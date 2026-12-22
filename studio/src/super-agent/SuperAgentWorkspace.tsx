@@ -858,8 +858,8 @@ export function SuperAgentWorkspace({
   );
   const { claimed, cancel: cancelPrompt, restore: restorePrompt, edit: editPrompt, pick: pickPromptModel } =
     usePromptClaim(active, homeVisit, chatId, requestedMode);
-  const [appliedLink, setAppliedLink] = useState<{ visit: number; scope: number; studio: DraftStudio | null } | null>(null);
-  const promptDraft = claimed && active && !chatId && !reset && appliedLink?.visit === claimed.number
+  const [appliedLink, setAppliedLink] = useState<{ visit: string; scope: number; studio: DraftStudio | null } | null>(null);
+  const promptDraft = claimed && active && !chatId && !reset && appliedLink?.visit === claimed.visitId
     && (appliedLink.scope === composerScopeKey || (studio && appliedLink.studio === studio)) ? claimed.draft : null;
   const pilotDirectory = availableRuntimes.find(runtime => runtime.id === PILOT_RUNTIME_ID && runtime.status === 'online');
   const linkedModel = useMemo(() => resolvePromptModel(promptDraft?.model, pilotDirectory, cloudGuest),
@@ -869,10 +869,10 @@ export function SuperAgentWorkspace({
   const selection = useMemo(() => linkedModel
     ? { ...baseSelection, runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: linkedModel.id }
     : baseSelection, [baseSelection, linkedModel]);
-  const warnedDraft = useRef<number | undefined>(undefined);
+  const warnedDraft = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!promptDraft || !linkedModel?.fallback || warnedDraft.current === claimed?.number) return;
-    warnedDraft.current = claimed?.number;
+    if (!promptDraft || !linkedModel?.fallback || warnedDraft.current === claimed?.visitId) return;
+    warnedDraft.current = claimed?.visitId;
     showToast(t('The selected model isn’t available. Using the default model instead.'), 'info', 'feedback');
     pickPromptModel(linkedModel.id);
   }, [promptDraft, linkedModel, showToast, t, pickPromptModel, claimed]);
@@ -1938,7 +1938,7 @@ export function SuperAgentWorkspace({
   // a routed conversation. Internal handoffs alone use the shared send queue.
   useLayoutEffect(() => {
     if (!claimed) return;
-    if (appliedLink?.visit === claimed.number) {
+    if (appliedLink?.visit === claimed.visitId) {
       if (chatId || reset) cancelPrompt();
       return;
     }
@@ -1947,7 +1947,7 @@ export function SuperAgentWorkspace({
       onChatIdChange(null, true, claimed.link?.mode ?? null);
       return;
     }
-    setAppliedLink({ visit: claimed.number, scope: composerScopeKey, studio });
+    setAppliedLink({ visit: claimed.visitId, scope: composerScopeKey, studio });
     if (claimed.link) {
       setAttachments([]);
       setDraftSeed(buildHandoffDraftSeed(++handoffSeqRef.current, claimed.link));

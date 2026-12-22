@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { currentGameUrl, replaceGameUrl } from '../gameHostBoundary/chrome';
+import { generateId } from '../utils/generateId';
 import {
   getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, getPrivateSwrIdentity,
   isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation,
@@ -7,10 +7,11 @@ import {
 import { consumeSuperAgentHandoffEntry } from '../motion/superAgentHandoff';
 import { discardGuestSendDraft } from '../utils/guestSendDraftSession';
 import { claimPromptLink, type PromptDraft } from './promptDraft';
-import { readSuperAgentPromptLink, SUPER_AGENT_PROMPT_PARAMS, withoutSuperAgentPromptLink, type PromptLink } from './superAgentPromptLink';
+import type { PromptLink } from './superAgentPromptLink';
+import { openPendingPromptLink } from './pendingPromptLink';
 
 type Visit = {
-  number: number;
+  visitId: string;
   epoch: number;
   storageEpoch: number;
   owner: string | null;
@@ -31,7 +32,6 @@ function ownsVisit(visit: Visit) {
 // Keep the live transition synchronous. A storage notification can arrive between
 // a render and its effects, or before a queued digest or lock callback resumes.
 export function usePromptClaim(active: boolean, homeVisit: number | undefined, route: string | null, mode: string | null) {
-  const serial = useRef(0);
   const live = useRef<Claim>({ phase: 'cancelled' });
   const [claimed, setClaimed] = useState<Extract<Claim, { phase: 'claimed' }> | null>(null);
 
@@ -58,19 +58,19 @@ export function usePromptClaim(active: boolean, homeVisit: number | undefined, r
     };
   }, [cancel]);
 
-  const begin = useCallback((input: PromptLink | PromptDraft, restore?: () => void, retire?: () => void) => {
+  const begin = useCallback((input: PromptLink | PromptDraft, restore?: () => void, retire?: () => void, visitId = generateId()) => {
     cancel();
     const visit: Visit = {
-      number: ++serial.current, epoch: getPrivateAccountLeaveEpoch(),
+      visitId, epoch: getPrivateAccountLeaveEpoch(),
       storageEpoch: getPrivateStorageEpoch(), owner: getPrivateSwrIdentity(),
       controller: new AbortController(), retire, model: input.model,
     };
     live.current = { ...visit, phase: 'pending' };
-    const pending = () => live.current.phase === 'pending' && live.current.number === visit.number && ownsVisit(visit);
+    const pending = () => live.current.phase === 'pending' && live.current.visitId === visitId && !visit.controller.signal.aborted && ownsVisit(visit);
     const key = 'id' in input ? input.id : input;
     void claimPromptLink(key, visit.controller.signal, pending).then(id => {
       const current = live.current;
-      if (current.phase !== 'pending' || current.number !== visit.number) return;
+      if (current.phase !== 'pending' || current.visitId !== visitId || visit.controller.signal.aborted) return;
       if (!id || !ownsVisit(current)) return cancel();
       const link = 'prompt' in input ? input : undefined;
       if (link) retire?.();
@@ -85,17 +85,12 @@ export function usePromptClaim(active: boolean, homeVisit: number | undefined, r
     // Leaving the composer while the lock is in flight invalidates its continuation.
     if (live.current.phase === 'pending') cancel();
     if (!active) return;
-    const url = currentGameUrl();
-    if (!SUPER_AGENT_PROMPT_PARAMS.some(key => key !== 'mode' && url.searchParams.has(key))) return;
-    const retire = () => {
-      if (currentGameUrl().href === url.href) replaceGameUrl(withoutSuperAgentPromptLink(url.href));
-    };
-    const link = readSuperAgentPromptLink(url.search);
-    if (!link) return retire();
+    const pending = openPendingPromptLink();
+    if (!pending) return;
     // The explicit URL supersedes staged internal actions and older return drafts.
     consumeSuperAgentHandoffEntry();
     discardGuestSendDraft();
-    begin(link, undefined, retire);
+    begin(pending.link, undefined, pending.retire, pending.visit);
   }, [active, homeVisit, route, mode, begin, cancel]);
 
   const edit = useCallback(() => {
