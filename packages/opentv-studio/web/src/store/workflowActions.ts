@@ -26,11 +26,7 @@ export interface WorkflowActionContext {
   workspaceFailure: (code: string | undefined, message: string) => string | undefined;
 }
 
-import {
-  formatCloudQuoteError,
-  formatCloudQuoteSummary,
-  resolveCloudQuoteScope,
-} from './cloudQuotePlan';
+import { executeCloudQuoteRun } from './cloudQuotePlan';
 
 const requestingQuote = new WeakSet<WorkflowActionContext>();
 
@@ -41,75 +37,37 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
   const canvas = state.getActiveCanvas();
   if (!canvas || ctx.signal.aborted || requestingQuote.has(ctx)) return;
 
-  let plan = resolveCloudQuoteScope(canvas, scope);
-  if (plan.kind === 'all_completed') {
-    const confirmed = await state.requestConfirmation(copy.allCompletedConfirm(plan.allPricedIds.length));
-    if (!confirmed || ctx.signal.aborted || !ctx.stillOnCanvas(canvas)) return;
-    plan = resolveCloudQuoteScope(canvas, scope, { rerunCompleted: true });
-  }
-  if (plan.kind === 'too_many') {
-    state.pushToast(copy.tooManyNodes(plan.count, plan.max), 'warning');
-    return;
-  }
-  if (plan.kind === 'empty') {
-    state.pushToast(copy.noRunnableNodes, 'warning');
-    return;
-  }
-  if (plan.kind !== 'ready') return;
-
-  const { projectId, id: canvasId } = canvas;
-  const targetSet = new Set(plan.targetIds);
-  const active = () => get().jobs.some(j => j.projectId === projectId && j.canvasId === canvasId &&
-    (!targetSet.size || (j.nodeId ? targetSet.has(j.nodeId) : true)) && !j.finishedAt);
-  if (active()) return;
   requestingQuote.add(ctx);
   try {
-    if (plan.nodeId && overrides && Object.keys(overrides).length) {
-      const { applyNodeOverrides } = await import('./runPreflight');
-      if (!ctx.stillOnCanvas(canvas)) return;
-      const node = canvas.nodes.find(n => n.id === plan.nodeId);
-      if (node) state.updateNode(plan.nodeId, applyNodeOverrides(node, overrides).data);
-    }
-    const expectedRevision = await ctx.prepareCanvas(projectId, canvasId, 'run');
-    if (!expectedRevision || ctx.signal.aborted) return;
-    const current = get().getActiveCanvas();
-    if (!current || !ctx.stillOnCanvas(current)) return;
-    const batch = {
-      canvasId,
-      expectedRevision,
-      batchId: crypto.randomUUID(),
-      ...(plan.nodeId ? { nodeId: plan.nodeId } : {}),
-      ...(plan.nodeIds ? { nodeIds: plan.nodeIds } : {}),
-    };
-    const run = await api.quoteBatch(projectId, batch, ctx.signal, async card => {
-      if (!ctx.stillOnCanvas(current) || active()) return false;
-      const summary = formatCloudQuoteSummary(
-        current,
-        card,
-        {
-          targetIds: plan.targetIds,
-          skippedCompletedCount: plan.skippedCompletedCount,
-          skippedUnpricedCount: plan.skippedUnpricedCount,
-        },
-        state.locale,
-      );
-      if (!await state.requestConfirmation(summary)) return false;
-      if (!ctx.stillOnCanvas(current) || active() || ctx.hasUnsavedChanges()) {
-        state.pushToast(copy.changed, 'warning');
-        return false;
-      }
-      return true;
-    });
-    if (run && !ctx.signal.aborted) {
-      for (const job of await api.listJobs(projectId)) ctx.updateJob(job);
-    }
-  } catch (error) {
-    if (!ctx.signal.aborted) {
-      state.pushToast(
-        formatCloudQuoteError(error, state.locale, { changed: copy.changed, failed: copy.failed }),
-        'error',
-      );
-    }
+    await executeCloudQuoteRun(
+      {
+        locale: state.locale,
+        copy,
+        signal: ctx.signal,
+        getCanvas: () => get().getActiveCanvas(),
+        getJobs: () => get().jobs,
+        stillOnCanvas: ctx.stillOnCanvas,
+        hasUnsavedChanges: () => ctx.hasUnsavedChanges(),
+        requestConfirmation: state.requestConfirmation,
+        pushToast: state.pushToast,
+        applyOverrides:
+          overrides && Object.keys(overrides).length > 0
+            ? async (doc, targetNodeId) => {
+                const { applyNodeOverrides } = await import('./runPreflight');
+                if (!ctx.stillOnCanvas(doc)) return false;
+                const node = doc.nodes.find((n) => n.id === targetNodeId);
+                if (node) state.updateNode(targetNodeId, applyNodeOverrides(node, overrides).data);
+                return true;
+              }
+            : undefined,
+        prepareCanvas: (projectId, canvasId) => ctx.prepareCanvas(projectId, canvasId, 'run'),
+        quoteBatch: (projectId, batch, signal, approve) =>
+          api.quoteBatch(projectId, batch, signal, approve),
+        listJobs: (projectId) => api.listJobs(projectId),
+        updateJob: (job) => ctx.updateJob(job),
+      },
+      scope,
+    );
   } finally {
     requestingQuote.delete(ctx);
   }

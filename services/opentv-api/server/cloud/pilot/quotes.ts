@@ -200,6 +200,7 @@ export function fingerprint(
 export function selectQuotedNodes<T extends { id: string; data: Record<string, unknown> }>(
   nodes: readonly T[],
   nodeScope?: string,
+  renderableEditorIds?: ReadonlySet<string>,
 ): T[] {
   const scopedIds = parseQuoteNodeScope(nodeScope);
   if (scopedIds) {
@@ -224,7 +225,7 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
       const found = byId.get(requestedId);
       if (!found) {
         missingNodeIds.push(requestedId);
-      } else if (!hasPricedModel(found)) {
+      } else if (!hasPricedModel(found) && !renderableEditorIds?.has(requestedId)) {
         unpricedNodeIds.push(requestedId);
       }
     }
@@ -311,50 +312,57 @@ async function price(
     fullGraph.nodes.filter((n) => isRenderableEditorNode(fullGraph, n)).map((n) => n.id),
   );
   const allPricedIds = new Set(nodes.filter(hasPricedModel).map((n) => n.id));
-  const isSingleEditorTarget =
-    typeof input.nodeId === 'string' && !input.nodeIds && renderableEditorIds.has(input.nodeId);
-  const nodeScope = isSingleEditorTarget
-    ? input.nodeId
-    : canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
-  const selected = isSingleEditorTarget
-    ? nodes.filter((n) => n.id === input.nodeId)
-    : selectQuotedNodes(nodes, nodeScope);
-  const pricing = isSingleEditorTarget
-    ? {
-        costs: new Map<string, bigint>(selected.map((item) => [item.id, 0n])),
-        baseline: 0n,
-      }
-    : await priceNodesWithDedup(selected, {
-        getCacheKey: (item) => {
-          const payload = {
-            ...item.data,
-            ...(item.type ? { nodeType: item.type } : {}),
-          };
-          const prepared =
-            typeof media.prepareEstimate === 'function'
-              ? media.prepareEstimate(payload)
-              : prepareMediaEstimateSpec(payload);
-          return {
-            key: prepared.cacheKey,
-            batchCount: prepared.batchCount,
-            zeroCost: prepared.modality === 'text',
-          };
-        },
-        estimateUnit: (item) => {
-          const unitPayload = {
-            ...item.data,
-            ...(item.type ? { nodeType: item.type } : {}),
-            batchCount: 1,
-          };
-          return typeof media.estimateUnit === 'function'
-            ? media.estimateUnit(actor, unitPayload)
-            : media.estimate(actor, unitPayload);
-        },
-      });
+  const allRunnableScopeIds =
+    renderableEditorIds.size > 0
+      ? new Set([...allPricedIds, ...renderableEditorIds])
+      : allPricedIds;
+  const nodeScope = canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allRunnableScopeIds);
+  const selected = nodeScope
+    ? selectQuotedNodes(nodes, nodeScope, renderableEditorIds)
+    : allPricedIds.size === 0 && renderableEditorIds.size > 0 && renderableEditorIds.size <= TV_QUOTE_MAX_NODES
+      ? nodes.filter((n) => renderableEditorIds.has(n.id))
+      : selectQuotedNodes(nodes);
+  const pricedSelected = selected.filter(hasPricedModel);
+  const scopedEditorIds = selected
+    .filter((n) => !hasPricedModel(n) && renderableEditorIds.has(n.id))
+    .map((n) => n.id);
+  const pricing =
+    pricedSelected.length === 0
+      ? {
+          costs: new Map<string, bigint>(scopedEditorIds.map((editorId) => [editorId, 0n])),
+          baseline: 0n,
+        }
+      : await priceNodesWithDedup(pricedSelected, {
+          getCacheKey: (item) => {
+            const payload = {
+              ...item.data,
+              ...(item.type ? { nodeType: item.type } : {}),
+            };
+            const prepared =
+              typeof media.prepareEstimate === 'function'
+                ? media.prepareEstimate(payload)
+                : prepareMediaEstimateSpec(payload);
+            return {
+              key: prepared.cacheKey,
+              batchCount: prepared.batchCount,
+              zeroCost: prepared.modality === 'text',
+            };
+          },
+          estimateUnit: (item) => {
+            const unitPayload = {
+              ...item.data,
+              ...(item.type ? { nodeType: item.type } : {}),
+              batchCount: 1,
+            };
+            return typeof media.estimateUnit === 'function'
+              ? media.estimateUnit(actor, unitPayload)
+              : media.estimate(actor, unitPayload);
+          },
+        });
   const { costs, baseline } = pricing;
   const extraEditorNodeIds = !nodeScope
     ? [...renderableEditorIds].filter((editorId) => !costs.has(editorId))
-    : [];
+    : scopedEditorIds.filter((editorId) => !costs.has(editorId));
   const inputFingerprint = fingerprint(
     project,
     {

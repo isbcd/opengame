@@ -4913,7 +4913,9 @@ function createAppStore(
           const ids = new Set(jobs.map(job => job.id));
           set(current => ({ jobs: current.jobs.filter(job => !previous.has(job) || ids.has(job.id)) }));
           for (const job of jobs.reverse()) updateJob(job);
-        }).catch(() => {});
+        }).catch(() => {
+          // fail-open: SSE continues streaming live job progress updates
+        });
         return;
       }
       void state.loadAgentTasks();

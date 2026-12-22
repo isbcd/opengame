@@ -1105,12 +1105,19 @@ export function SuperAgentWorkspace({
     () => openTabIds.some(id => viewerArtifacts.find(item => item.id === id)?.kind === 'game-project'),
     [openTabIds, viewerArtifacts],
   );
-  // Follow the active artifact kind so non-game artifacts (e.g. generated images, videos, designs)
-  // never inherit Game Studio feed/topbar chrome from stale requestedMode or background game tabs (OPEND-8471).
+  // Follow the active artifact kind so non-game deliverable/studio artifacts (images, videos, designs, TV canvas)
+  // never inherit Game Studio feed/topbar chrome from stale requestedMode or background game tabs (OPEND-8471),
+  // while preserving GameStudioTopbar for web/catalog tabs opened via Game Studio's built-in browser switcher.
+  const isGameContext = requestedMode === 'game' || activeChat?.intent === 'game' || hasOpenGameTab;
+  const keepsGameChrome =
+    !currentViewerArtifact
+    || currentViewerArtifact.kind === 'game-project'
+    || (currentViewerArtifact.kind === 'web' && !isTvCanvasArtifact(currentViewerArtifact) && isGameContext)
+    || (currentViewerArtifact.kind === 'model-catalog' && isGameContext);
   const viewerStudioMode: 'default' | 'game' =
-    currentViewerArtifact
-      ? (currentViewerArtifact.kind === 'game-project' ? 'game' : 'default')
-      : (requestedMode === 'game' || activeChat?.intent === 'game' || hasOpenGameTab ? 'game' : 'default');
+    currentViewerArtifact?.kind === 'game-project'
+      ? 'game'
+      : (keepsGameChrome && isGameContext ? 'game' : 'default');
   // The opening tab sets the split and sidebar breakpoint for this viewer session.
   // Keep the layout responsive without letting subsequent tabs move the divider.
   const prefersStage = viewerStudioMode === 'game'

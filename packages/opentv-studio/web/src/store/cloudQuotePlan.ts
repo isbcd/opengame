@@ -1,9 +1,13 @@
 import { TV_MAX_BATCH_COUNT, TV_QUOTE_MAX_NODES } from '../../../../../packages/opentv-contracts/quote-scope.ts';
-import { getStaleNodeIds } from '../../../../../packages/opentv-shared/canvas-graph.ts';
-import type { CanvasDocument, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
+import {
+  findDownstreamNodeIds,
+  getStaleNodeIds,
+  isRenderableEditorNode,
+} from '../../../../../packages/opentv-shared/canvas-graph.ts';
+import type { CanvasDocument, CanvasNode, WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
 import type { WorkflowScope } from '../../../../../packages/opentv-shared/workflow-scope.ts';
 import { ApiError } from '../api/job-poll.ts';
-import type { CloudQuoteCard } from '../api/cloudJobs.ts';
+import type { CloudQuoteBatch, CloudQuoteCard } from '../api/cloudJobs.ts';
 
 /** Re-exported from packages/opentv-contracts/quote-scope.ts as the single source of truth. */
 export const TV_CLOUD_QUOTE_MAX_NODES = TV_QUOTE_MAX_NODES;
@@ -74,61 +78,61 @@ export function resolveCloudQuoteScope(
     if (uniqueNodes.length === 0) {
       return { kind: 'empty', reason: 'no_runnable_nodes' };
     }
-    // Single-node run preserves single renderable editor stitch as well as priced nodes.
-    if (uniqueNodes.length === 1) {
-      const single = uniqueNodes[0];
-      if (!hasCloudPricedModel(single) && single.type !== 'editor') {
-        return { kind: 'empty', reason: 'no_priced_nodes' };
-      }
-      return {
-        kind: 'ready',
-        nodeId: single.id,
-        targetIds: [single.id],
-        skippedCompletedCount: 0,
-        skippedUnpricedCount: 0,
-      };
-    }
 
-    const priced = uniqueNodes.filter(hasCloudPricedModel);
-    const skippedUnpricedCount = uniqueNodes.length - priced.length;
-    if (priced.length === 0) {
-      return { kind: 'empty', reason: 'no_priced_nodes' };
+    const runnable = uniqueNodes.filter(
+      (node) => hasCloudPricedModel(node) || isRenderableEditorNode(canvas, node),
+    );
+    const skippedUnpricedCount = uniqueNodes.length - runnable.length;
+    if (runnable.length === 0) {
+      return { kind: 'empty', reason: 'no_runnable_nodes' };
     }
-    if (priced.length > TV_CLOUD_QUOTE_MAX_NODES) {
-      return { kind: 'too_many', count: priced.length, max: TV_CLOUD_QUOTE_MAX_NODES };
+    if (runnable.length > TV_CLOUD_QUOTE_MAX_NODES) {
+      return { kind: 'too_many', count: runnable.length, max: TV_CLOUD_QUOTE_MAX_NODES };
     }
-    if (priced.length === 1) {
+    if (runnable.length === 1) {
       return {
         kind: 'ready',
-        nodeId: priced[0].id,
-        targetIds: [priced[0].id],
+        nodeId: runnable[0].id,
+        targetIds: [runnable[0].id],
         skippedCompletedCount: 0,
         skippedUnpricedCount,
       };
     }
     return {
       kind: 'ready',
-      nodeIds: priced.map((n) => n.id),
-      targetIds: priced.map((n) => n.id),
+      nodeIds: runnable.map((n) => n.id),
+      targetIds: runnable.map((n) => n.id),
       skippedCompletedCount: 0,
       skippedUnpricedCount,
     };
   }
 
-  // Whole-canvas run: default to incremental unrun/stale priced nodes.
+  // Whole-canvas run: default to incremental unrun/stale priced nodes plus renderable editor nodes.
   const allPriced = canvas.nodes.filter(hasCloudPricedModel);
+  const renderableEditors = canvas.nodes.filter((n) => isRenderableEditorNode(canvas, n));
   if (allPriced.length === 0) {
-    const editors = canvas.nodes.filter((n) => n.type === 'editor');
-    if (editors.length === 1) {
+    if (renderableEditors.length === 0) {
+      return { kind: 'empty', reason: 'no_runnable_nodes' };
+    }
+    if (renderableEditors.length > TV_CLOUD_QUOTE_MAX_NODES) {
+      return { kind: 'too_many', count: renderableEditors.length, max: TV_CLOUD_QUOTE_MAX_NODES };
+    }
+    if (renderableEditors.length === 1) {
       return {
         kind: 'ready',
-        nodeId: editors[0].id,
-        targetIds: [editors[0].id],
+        nodeId: renderableEditors[0].id,
+        targetIds: [renderableEditors[0].id],
         skippedCompletedCount: 0,
         skippedUnpricedCount: 0,
       };
     }
-    return { kind: 'empty', reason: 'no_priced_nodes' };
+    return {
+      kind: 'ready',
+      nodeIds: renderableEditors.map((n) => n.id),
+      targetIds: renderableEditors.map((n) => n.id),
+      skippedCompletedCount: 0,
+      skippedUnpricedCount: 0,
+    };
   }
 
   if (options?.rerunCompleted) {
@@ -137,44 +141,55 @@ export function resolveCloudQuoteScope(
     }
     return {
       kind: 'ready',
-      targetIds: allPriced.map((n) => n.id),
+      targetIds: [...allPriced, ...renderableEditors].map((n) => n.id),
       skippedCompletedCount: 0,
       skippedUnpricedCount: 0,
     };
   }
 
   const staleIds = new Set(getStaleNodeIds(canvas.nodes));
-  const pending = allPriced.filter((node) => !isCompletedAndFresh(node, staleIds));
-  const skippedCompletedCount = allPriced.length - pending.length;
+  const pendingPriced = allPriced.filter((node) => !isCompletedAndFresh(node, staleIds));
+  const skippedCompletedCount = allPriced.length - pendingPriced.length;
+  const downstreamOfPending = new Set(
+    findDownstreamNodeIds(
+      canvas.edges,
+      pendingPriced.map((n) => n.id),
+    ),
+  );
+  const pendingEditors = renderableEditors.filter(
+    (editor) => !isCompletedAndFresh(editor, staleIds) || downstreamOfPending.has(editor.id),
+  );
 
-  if (pending.length === 0) {
+  if (pendingPriced.length === 0 && pendingEditors.length === 0) {
     return { kind: 'all_completed', allPricedIds: allPriced.map((n) => n.id) };
   }
-  if (pending.length > TV_CLOUD_QUOTE_MAX_NODES) {
-    return { kind: 'too_many', count: pending.length, max: TV_CLOUD_QUOTE_MAX_NODES };
+
+  const combinedPending = [...pendingPriced, ...pendingEditors];
+  if (combinedPending.length > TV_CLOUD_QUOTE_MAX_NODES) {
+    return { kind: 'too_many', count: combinedPending.length, max: TV_CLOUD_QUOTE_MAX_NODES };
   }
-  if (skippedCompletedCount === 0) {
-    // Full-canvas quote lets the backend also queue renderable editor nodes automatically.
+  if (skippedCompletedCount === 0 && pendingEditors.length === renderableEditors.length) {
+    // Full-canvas quote lets the backend queue all priced nodes and all renderable editor nodes automatically.
     return {
       kind: 'ready',
-      targetIds: pending.map((n) => n.id),
+      targetIds: combinedPending.map((n) => n.id),
       skippedCompletedCount: 0,
       skippedUnpricedCount: 0,
     };
   }
-  if (pending.length === 1) {
+  if (combinedPending.length === 1) {
     return {
       kind: 'ready',
-      nodeId: pending[0].id,
-      targetIds: [pending[0].id],
+      nodeId: combinedPending[0].id,
+      targetIds: [combinedPending[0].id],
       skippedCompletedCount,
       skippedUnpricedCount: 0,
     };
   }
   return {
     kind: 'ready',
-    nodeIds: pending.map((n) => n.id),
-    targetIds: pending.map((n) => n.id),
+    nodeIds: combinedPending.map((n) => n.id),
+    targetIds: combinedPending.map((n) => n.id),
     skippedCompletedCount,
     skippedUnpricedCount: 0,
   };
@@ -201,7 +216,7 @@ export function formatCloudQuoteSummary(
 ): string {
   const isZh = locale === 'zh-CN';
   const nodeById = new Map(canvas.nodes.map((n) => [n.id, n]));
-  const ids =
+  const baseIds =
     card.pricedNodeIds && card.pricedNodeIds.length > 0
       ? card.pricedNodeIds
       : card.nodeIds && card.nodeIds.length > 0
@@ -209,6 +224,11 @@ export function formatCloudQuoteSummary(
         : card.nodeId
           ? [card.nodeId]
           : meta.targetIds;
+  const baseSet = new Set(baseIds);
+  const extraEditors = meta.targetIds.filter(
+    (id) => !baseSet.has(id) && nodeById.get(id)?.type === 'editor',
+  );
+  const ids = extraEditors.length > 0 ? [...baseIds, ...extraEditors] : baseIds;
 
   const lines: string[] = [];
   if (isZh) {
@@ -338,4 +358,165 @@ export function formatCloudQuoteError(
       : 'Cloud quote request timed out. Try selecting fewer nodes.';
   }
   return fallback.failed;
+}
+
+const DEFINITE_PRE_CHARGE_CONFIRM_STATUSES = new Set([400, 401, 402, 403, 404, 409, 422]);
+
+/**
+ * Returns true only when an HTTP error from `/quote-confirmations/:quoteId/confirm`
+ * deterministically rejected the request before committing a new paid run (or reported
+ * `409 BATCH_ALREADY_CONFIRMED`). Network drops, timeouts, 429s, and 5xx responses may
+ * occur after the server committed the batch, so callers must never prompt a fresh retry.
+ */
+export function isDefinitePreChargeConfirmRejection(error: unknown): boolean {
+  return error instanceof ApiError && DEFINITE_PRE_CHARGE_CONFIRM_STATUSES.has(error.status);
+}
+
+export interface CloudQuoteCopy {
+  changed: string;
+  failed: string;
+  confirmUncertain: string;
+  jobsRefreshFailed: string;
+  noRunnableNodes: string;
+  tooManyNodes: (count: number, max: number) => string;
+  allCompletedConfirm: (count: number) => string;
+}
+
+export interface ExecuteCloudQuoteRunDeps {
+  locale: string;
+  copy: CloudQuoteCopy;
+  signal: AbortSignal;
+  getCanvas: () => CanvasDocument | undefined;
+  getJobs: () => readonly WorkflowJob[];
+  stillOnCanvas: (doc?: CanvasDocument) => boolean;
+  hasUnsavedChanges: () => boolean;
+  requestConfirmation: (message: string) => Promise<boolean>;
+  pushToast: (message: string, tone: 'info' | 'success' | 'warning' | 'error') => void;
+  applyOverrides?: (canvas: CanvasDocument, nodeId: string) => Promise<boolean>;
+  prepareCanvas: (projectId: string, canvasId: string) => Promise<string | undefined>;
+  quoteBatch: (
+    projectId: string,
+    batch: CloudQuoteBatch,
+    signal: AbortSignal,
+    approve: (card: CloudQuoteCard) => Promise<boolean>,
+  ) => Promise<{ executedRunId: string } | undefined>;
+  listJobs: (projectId: string) => Promise<WorkflowJob[]>;
+  updateJob: (job: WorkflowJob) => void;
+  createBatchId?: () => string;
+}
+
+export async function executeCloudQuoteRun(
+  deps: ExecuteCloudQuoteRunDeps,
+  scope: WorkflowScope,
+): Promise<void> {
+  const canvas = deps.getCanvas();
+  if (!canvas || deps.signal.aborted) return;
+
+  let plan = resolveCloudQuoteScope(canvas, scope);
+  if (plan.kind === 'all_completed') {
+    const confirmed = await deps.requestConfirmation(
+      deps.copy.allCompletedConfirm(plan.allPricedIds.length),
+    );
+    if (!confirmed || deps.signal.aborted || !deps.stillOnCanvas(canvas)) return;
+    const latestCanvas = deps.getCanvas();
+    if (!latestCanvas || !deps.stillOnCanvas(latestCanvas)) return;
+    plan = resolveCloudQuoteScope(latestCanvas, scope, { rerunCompleted: true });
+  }
+  if (plan.kind === 'too_many') {
+    deps.pushToast(deps.copy.tooManyNodes(plan.count, plan.max), 'warning');
+    return;
+  }
+  if (plan.kind === 'empty') {
+    deps.pushToast(deps.copy.noRunnableNodes, 'warning');
+    return;
+  }
+  if (plan.kind !== 'ready') return;
+
+  const { projectId, id: canvasId } = canvas;
+  const targetSet = new Set(plan.targetIds);
+  const active = () =>
+    deps.getJobs().some(
+      (j) =>
+        j.projectId === projectId &&
+        j.canvasId === canvasId &&
+        (!targetSet.size || (j.nodeId ? targetSet.has(j.nodeId) : true)) &&
+        !j.finishedAt,
+    );
+  if (active()) return;
+
+  let confirmDispatched = false;
+  let run: { executedRunId: string } | undefined;
+  try {
+    if (plan.nodeId && deps.applyOverrides) {
+      if (!(await deps.applyOverrides(canvas, plan.nodeId))) return;
+    }
+    const expectedRevision = await deps.prepareCanvas(projectId, canvasId);
+    if (!expectedRevision || deps.signal.aborted) return;
+    const current = deps.getCanvas();
+    if (!current || !deps.stillOnCanvas(current)) return;
+    const batch: CloudQuoteBatch = {
+      canvasId,
+      expectedRevision,
+      batchId: deps.createBatchId ? deps.createBatchId() : crypto.randomUUID(),
+      ...(plan.nodeId ? { nodeId: plan.nodeId } : {}),
+      ...(plan.nodeIds ? { nodeIds: plan.nodeIds } : {}),
+    };
+    const readyPlan = plan;
+    run = await deps.quoteBatch(projectId, batch, deps.signal, async (card) => {
+      if (!deps.stillOnCanvas(current) || active()) return false;
+      const summary = formatCloudQuoteSummary(
+        current,
+        card,
+        {
+          targetIds: readyPlan.targetIds,
+          skippedCompletedCount: readyPlan.skippedCompletedCount,
+          skippedUnpricedCount: readyPlan.skippedUnpricedCount,
+        },
+        deps.locale,
+      );
+      if (!(await deps.requestConfirmation(summary))) return false;
+      if (!deps.stillOnCanvas(current) || active() || deps.hasUnsavedChanges()) {
+        deps.pushToast(deps.copy.changed, 'warning');
+        return false;
+      }
+      if (!deps.signal.aborted) {
+        confirmDispatched = true;
+      }
+      return true;
+    });
+  } catch (error) {
+    if (deps.signal.aborted) return;
+    if (confirmDispatched && !isDefinitePreChargeConfirmRejection(error)) {
+      try {
+        for (const job of await deps.listJobs(projectId)) {
+          deps.updateJob(job);
+        }
+      } catch {
+        // fail-open: SSE or manual refresh can still reconcile job state
+      }
+      deps.pushToast(deps.copy.confirmUncertain, 'warning');
+      return;
+    }
+    deps.pushToast(
+      formatCloudQuoteError(error, deps.locale, {
+        changed: deps.copy.changed,
+        failed: confirmDispatched ? deps.copy.confirmUncertain : deps.copy.failed,
+      }),
+      'error',
+    );
+    return;
+  }
+
+  if (run && !deps.signal.aborted) {
+    try {
+      for (const job of await deps.listJobs(projectId)) {
+        deps.updateJob(job);
+      }
+    } catch {
+      // fail-open: run was already confirmed; surface check-Jobs guidance instead of a retryable quote failure
+      if (!deps.signal.aborted) {
+        deps.pushToast(deps.copy.jobsRefreshFailed, 'warning');
+      }
+    }
+  }
 }

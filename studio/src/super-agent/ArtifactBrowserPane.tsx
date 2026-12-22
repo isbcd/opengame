@@ -4008,7 +4008,12 @@ export function ArtifactBrowserPane({
 
   // Keep the horizontal session tab bar visible when entering a game trial feed inside a chat
   // that already holds non-game artifacts so the user can always return to image/video/design tabs (OPEND-8471).
-  const hasNonGameSessionTab = openTabs.some(tab => tab.kind !== 'game-project');
+  const hasNonGameSessionTab = openTabs.some(
+    tab =>
+      tab.kind !== 'game-project'
+      && tab.kind !== 'model-catalog'
+      && !(tab.kind === 'web' && !isTvCanvasArtifact(tab) && localPreviewArtifactIds?.has(tab.id)),
+  );
   const isGameStudio = (!embeddedEditors || studioMode === 'game')
     && !(embeddedEditors && chatId && hasTrialActionRail && hasNonGameSessionTab);
   const designFullscreen = expanded && activeArtifact?.kind === 'design-project';

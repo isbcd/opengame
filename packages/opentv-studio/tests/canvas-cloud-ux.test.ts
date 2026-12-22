@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import type { CanvasDocument, CanvasNode } from '../../opentv-shared/types.ts';
+import type { CanvasDocument, CanvasEdge, CanvasNode, WorkflowJob } from '../../opentv-shared/types.ts';
 import { quoteBatch, type CloudQuoteBatch, type CloudQuoteCard } from '../web/src/api/cloudJobs.ts';
 import { ApiError } from '../web/src/api/job-poll.ts';
 import { buildTvCanvasAttachNodesMessage } from '../web/src/components/home/superAgentHandoff.ts';
+import { cloudEn } from '../web/src/i18n/cloud.ts';
 import {
+  executeCloudQuoteRun,
   formatCloudQuoteError,
   formatCloudQuoteSummary,
   resolveCloudQuoteScope,
@@ -26,13 +28,13 @@ function makeNode(
   };
 }
 
-function makeCanvas(nodes: CanvasNode[]): CanvasDocument {
+function makeCanvas(nodes: CanvasNode[], edges: CanvasEdge[] = []): CanvasDocument {
   return {
     id: 'canvas-1',
     projectId: 'proj-1',
     name: 'Canvas 1',
     nodes,
-    edges: [],
+    edges,
     createdAt: '2026-12-01T00:00:00Z',
     updatedAt: '2026-12-01T00:00:00Z',
   };
@@ -54,13 +56,132 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
       assert.equal(plan.skippedUnpricedCount, 1);
     }
 
-    // Preserves single editor node stitch target via nodeId
-    const editorCanvas = makeCanvas([makeNode('ed-1', 'editor', { label: 'Stitch' })]);
+    // Preserves single renderable editor node stitch target (wired to a video source) via nodeId
+    const editorCanvas = makeCanvas(
+      [
+        makeNode('vid-src', 'video', { label: 'Uploaded Clip', status: 'completed' }),
+        makeNode('ed-1', 'editor', { label: 'Stitch' }),
+      ],
+      [{ id: 'e-vid-ed', source: 'vid-src', target: 'ed-1' }],
+    );
     const edPlan = resolveCloudQuoteScope(editorCanvas, { nodeIds: ['ed-1'] });
     assert.equal(edPlan.kind, 'ready');
     if (edPlan.kind === 'ready') {
       assert.equal(edPlan.nodeId, 'ed-1');
       assert.equal(edPlan.nodeIds, undefined);
+    }
+
+    // Rejects unconnected editors and editors wired only to image/audio sources with no_runnable_nodes
+    const unconnectedEditorCanvas = makeCanvas([makeNode('ed-orphan', 'editor', { label: 'Orphan Editor' })]);
+    const orphanSinglePlan = resolveCloudQuoteScope(unconnectedEditorCanvas, { nodeIds: ['ed-orphan'] });
+    assert.deepEqual(orphanSinglePlan, { kind: 'empty', reason: 'no_runnable_nodes' });
+    const orphanAllPlan = resolveCloudQuoteScope(unconnectedEditorCanvas, { all: true });
+    assert.deepEqual(orphanAllPlan, { kind: 'empty', reason: 'no_runnable_nodes' });
+
+    const imageAudioOnlyEditorCanvas = makeCanvas(
+      [
+        makeNode('img-ref', 'image', { label: 'Uploaded Image' }),
+        makeNode('aud-ref', 'audio', { label: 'Uploaded Voiceover' }),
+        makeNode('ed-no-video', 'editor', { label: 'No Video Editor' }),
+      ],
+      [
+        { id: 'e-img', source: 'img-ref', target: 'ed-no-video' },
+        { id: 'e-aud', source: 'aud-ref', target: 'ed-no-video' },
+      ],
+    );
+    assert.deepEqual(
+      resolveCloudQuoteScope(imageAudioOnlyEditorCanvas, { nodeIds: ['ed-no-video'] }),
+      { kind: 'empty', reason: 'no_runnable_nodes' },
+    );
+    assert.deepEqual(
+      resolveCloudQuoteScope(imageAudioOnlyEditorCanvas, { all: true }),
+      { kind: 'empty', reason: 'no_runnable_nodes' },
+    );
+  });
+
+  it('preserves renderable editor nodes across incremental Run All, Run From Here, and multi-node selections', () => {
+    const videoAsset = {
+      id: 'v-done',
+      projectId: 'proj-1',
+      name: 'clip1.mp4',
+      kind: 'video' as const,
+      source: 'generated' as const,
+      relativePath: 'outputs/clip1.mp4',
+      url: 'https://cdn.example/clip1.mp4',
+      createdAt: '2026-12-01T00:00:00Z',
+    };
+    const finalAsset = {
+      id: 'v-final',
+      projectId: 'proj-1',
+      name: 'final.mp4',
+      kind: 'video' as const,
+      source: 'generated' as const,
+      relativePath: 'outputs/final.mp4',
+      url: 'https://cdn.example/final.mp4',
+      createdAt: '2026-12-01T00:00:00Z',
+    };
+    const canvas = makeCanvas(
+      [
+        makeNode('vid-done', 'video', {
+          label: 'Completed Clip',
+          model: 'opendesign:happywan',
+          status: 'completed',
+          outputAssets: [videoAsset],
+        }),
+        makeNode('vid-new', 'video', {
+          label: 'New Clip',
+          model: 'opendesign:happywan',
+          status: 'idle',
+        }),
+        makeNode('ed-1', 'editor', {
+          label: 'Final Stitch',
+          status: 'completed',
+          outputAssets: [finalAsset],
+        }),
+      ],
+      [
+        { id: 'e1', source: 'vid-done', target: 'ed-1' },
+        { id: 'e2', source: 'vid-new', target: 'ed-1' },
+      ],
+    );
+
+    // Incremental Run All skips vid-done, queues vid-new, AND re-queues ed-1 because ed-1 is downstream of vid-new
+    const incrementalAll = resolveCloudQuoteScope(canvas, { all: true });
+    assert.equal(incrementalAll.kind, 'ready');
+    if (incrementalAll.kind === 'ready') {
+      assert.deepEqual(incrementalAll.nodeIds, ['vid-new', 'ed-1']);
+      assert.deepEqual(incrementalAll.targetIds, ['vid-new', 'ed-1']);
+      assert.equal(incrementalAll.skippedCompletedCount, 1);
+    }
+
+    // Run From Here / multi-node branch selection [vid-new, ed-1] preserves renderable editor ed-1
+    const runFromHere = resolveCloudQuoteScope(canvas, { nodeIds: ['vid-new', 'ed-1'] });
+    assert.equal(runFromHere.kind, 'ready');
+    if (runFromHere.kind === 'ready') {
+      assert.deepEqual(runFromHere.nodeIds, ['vid-new', 'ed-1']);
+      assert.deepEqual(runFromHere.targetIds, ['vid-new', 'ed-1']);
+      assert.equal(runFromHere.skippedUnpricedCount, 0);
+    }
+
+    // When all clips are already completed & fresh, an unrun editor still queues as a 0-credit single-node stitch
+    const unrunEditorCanvas = makeCanvas(
+      [
+        makeNode('vid-done', 'video', {
+          label: 'Completed Clip',
+          model: 'opendesign:happywan',
+          status: 'completed',
+          outputAssets: [videoAsset],
+        }),
+        makeNode('ed-idle', 'editor', { label: 'Final Stitch', status: 'idle' }),
+      ],
+      [{ id: 'e1', source: 'vid-done', target: 'ed-idle' }],
+    );
+    const stitchOnly = resolveCloudQuoteScope(unrunEditorCanvas, { all: true });
+    assert.equal(stitchOnly.kind, 'ready');
+    if (stitchOnly.kind === 'ready') {
+      assert.equal(stitchOnly.nodeId, 'ed-idle');
+      assert.equal(stitchOnly.nodeIds, undefined);
+      assert.equal(stitchOnly.skippedCompletedCount, 1);
     }
   });
 
@@ -230,6 +351,227 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.equal(calls.length, 1);
     assert.equal(calls[0].path, '/projects/proj-1/quote-confirmations');
     assert.deepEqual(calls[0].body.nodeIds, ['n1', 'n2']);
+  });
+
+  it('handles post-confirm listJobs failures and uncertain confirm responses without prompting duplicate paid runs', async () => {
+    const canvas = makeCanvas([
+      makeNode('vid-1', 'video', { label: 'Clip 1', model: 'opendesign:happywan', status: 'idle' }),
+    ]);
+
+    // 1. Confirm succeeds, then listJobs rejects -> never shows retryable failed-quote error; warns to check Jobs
+    const toasts1: Array<{ message: string; tone: string }> = [];
+    const requests1: string[] = [];
+    let listJobsCalls1 = 0;
+    const controller1 = new AbortController();
+    await executeCloudQuoteRun(
+      {
+        locale: 'en-US',
+        copy: cloudEn,
+        signal: controller1.signal,
+        getCanvas: () => canvas,
+        getJobs: () => [],
+        stillOnCanvas: () => true,
+        hasUnsavedChanges: () => false,
+        requestConfirmation: async () => true,
+        pushToast: (message, tone) => {
+          toasts1.push({ message, tone });
+        },
+        prepareCanvas: async () => '7',
+        quoteBatch: (projectId, batch, signal, approve) =>
+          quoteBatch(
+            async <T>(path: string): Promise<T> => {
+              requests1.push(path);
+              if (path.endsWith('/confirm')) {
+                return { executedRunId: 'run-confirmed-1' } as unknown as T;
+              }
+              return {
+                quoteId: 'q-ok',
+                baselineCost: '25',
+                retakeCap: '5',
+                nodeId: batch.nodeId,
+                pricedNodeIds: ['vid-1'],
+              } as unknown as T;
+            },
+            projectId,
+            batch,
+            signal,
+            approve,
+          ),
+        listJobs: async () => {
+          listJobsCalls1 += 1;
+          throw new ApiError('HTTP 503', 503);
+        },
+        updateJob: () => {},
+        createBatchId: () => 'batch-1',
+      },
+      { nodeIds: ['vid-1'] },
+    );
+
+    assert.deepEqual(requests1, [
+      '/projects/proj-1/quote-confirmations',
+      '/projects/proj-1/quote-confirmations/q-ok/confirm',
+    ]);
+    assert.equal(listJobsCalls1, 1);
+    assert.equal(toasts1.length, 1);
+    assert.equal(toasts1[0].tone, 'warning');
+    assert.equal(toasts1[0].message, cloudEn.jobsRefreshFailed);
+    assert.doesNotMatch(toasts1[0].message, /try again/i);
+
+    // 2. Confirm request itself loses its acknowledgement (504 / network drop after user approved) ->
+    // reconciles listJobs best-effort and warns to check Jobs instead of retryable quote error
+    const toasts2: Array<{ message: string; tone: string }> = [];
+    const reconciledJobs: WorkflowJob[] = [];
+    const requests2: string[] = [];
+    await executeCloudQuoteRun(
+      {
+        locale: 'en-US',
+        copy: cloudEn,
+        signal: new AbortController().signal,
+        getCanvas: () => canvas,
+        getJobs: () => [],
+        stillOnCanvas: () => true,
+        hasUnsavedChanges: () => false,
+        requestConfirmation: async () => true,
+        pushToast: (message, tone) => {
+          toasts2.push({ message, tone });
+        },
+        prepareCanvas: async () => '7',
+        quoteBatch: (projectId, batch, signal, approve) =>
+          quoteBatch(
+            async <T>(path: string): Promise<T> => {
+              requests2.push(path);
+              if (path.endsWith('/confirm')) {
+                throw new ApiError('HTTP 504', 504);
+              }
+              return {
+                quoteId: 'q-lost-ack',
+                baselineCost: '25',
+                retakeCap: '5',
+                nodeId: batch.nodeId,
+                pricedNodeIds: ['vid-1'],
+              } as unknown as T;
+            },
+            projectId,
+            batch,
+            signal,
+            approve,
+          ),
+        listJobs: async () => [
+          {
+            id: 'job-reconciled-1',
+            projectId: 'proj-1',
+            canvasId: 'canvas-1',
+            nodeId: 'vid-1',
+            kind: 'node',
+            status: 'queued',
+            progress: 0,
+            startedAt: '2026-12-22T00:00:00Z',
+          },
+        ],
+        updateJob: (job) => {
+          reconciledJobs.push(job);
+        },
+        createBatchId: () => 'batch-2',
+      },
+      { nodeIds: ['vid-1'] },
+    );
+
+    assert.deepEqual(requests2, [
+      '/projects/proj-1/quote-confirmations',
+      '/projects/proj-1/quote-confirmations/q-lost-ack/confirm',
+    ]);
+    assert.equal(reconciledJobs.length, 1);
+    assert.equal(reconciledJobs[0].id, 'job-reconciled-1');
+    assert.equal(toasts2.length, 1);
+    assert.equal(toasts2[0].tone, 'warning');
+    assert.equal(toasts2[0].message, cloudEn.confirmUncertain);
+    assert.doesNotMatch(toasts2[0].message, /try again|fewer nodes/i);
+
+    // 3. Definite pre-charge rejection on confirm (402 insufficient credits) -> 0 jobs created, surfaces 402 error
+    const toasts3: Array<{ message: string; tone: string }> = [];
+    let confirmCalls3 = 0;
+    await executeCloudQuoteRun(
+      {
+        locale: 'en-US',
+        copy: cloudEn,
+        signal: new AbortController().signal,
+        getCanvas: () => canvas,
+        getJobs: () => [],
+        stillOnCanvas: () => true,
+        hasUnsavedChanges: () => false,
+        requestConfirmation: async () => true,
+        pushToast: (message, tone) => {
+          toasts3.push({ message, tone });
+        },
+        prepareCanvas: async () => '7',
+        quoteBatch: (projectId, batch, signal, approve) =>
+          quoteBatch(
+            async <T>(path: string): Promise<T> => {
+              if (path.endsWith('/confirm')) {
+                confirmCalls3 += 1;
+                throw new ApiError('HTTP 402', 402);
+              }
+              return {
+                quoteId: 'q-402',
+                baselineCost: '25',
+                retakeCap: '5',
+                nodeId: batch.nodeId,
+                pricedNodeIds: ['vid-1'],
+              } as unknown as T;
+            },
+            projectId,
+            batch,
+            signal,
+            approve,
+          ),
+        listJobs: async () => {
+          assert.fail('listJobs must not run on definite 402 rejection');
+        },
+        updateJob: () => {},
+        createBatchId: () => 'batch-3',
+      },
+      { nodeIds: ['vid-1'] },
+    );
+    assert.equal(confirmCalls3, 1);
+    assert.equal(toasts3.length, 1);
+    assert.equal(toasts3[0].tone, 'error');
+    assert.match(toasts3[0].message, /Insufficient credits/i);
+
+    // 4. Non-renderable editor stops at scope planning with 0 prepareCanvas / quoteBatch / confirm calls
+    const orphanCanvas = makeCanvas([makeNode('ed-orphan', 'editor')]);
+    let prepareCalls4 = 0;
+    let quoteCalls4 = 0;
+    const toasts4: Array<{ message: string; tone: string }> = [];
+    await executeCloudQuoteRun(
+      {
+        locale: 'en-US',
+        copy: cloudEn,
+        signal: new AbortController().signal,
+        getCanvas: () => orphanCanvas,
+        getJobs: () => [],
+        stillOnCanvas: () => true,
+        hasUnsavedChanges: () => false,
+        requestConfirmation: async () => true,
+        pushToast: (message, tone) => {
+          toasts4.push({ message, tone });
+        },
+        prepareCanvas: async () => {
+          prepareCalls4 += 1;
+          return '1';
+        },
+        quoteBatch: async () => {
+          quoteCalls4 += 1;
+          return undefined;
+        },
+        listJobs: async () => [],
+        updateJob: () => {},
+      },
+      { nodeIds: ['ed-orphan'] },
+    );
+    assert.equal(prepareCalls4, 0);
+    assert.equal(quoteCalls4, 0);
+    assert.equal(toasts4.length, 1);
+    assert.equal(toasts4[0].message, cloudEn.noRunnableNodes);
   });
 });
 
