@@ -52,6 +52,7 @@ import {
 import {
   injectDeterministicFontFaces,
 } from '@hyperframes/core/fonts/embed';
+import { previewFontBudget } from './preview-font-budget.ts';
 import { trackFontCacheWrites } from '../../infra/font-cache-activity.ts';
 import {
   GSAP_BASE_URL_META,
@@ -643,17 +644,21 @@ export function createCachedFontFetch(
   };
 }
 
-async function applyDeterministicFonts(html: string, options: BundlePreviewOptions): Promise<string> {
-  if (options.skipDeterministicFonts) return html;
+async function applyDeterministicFonts(html: string, options: BundlePreviewOptions): Promise<{ html: string; tags?: string }> {
+  if (options.skipDeterministicFonts) return { html };
   const fetchImpl = createCachedFontFetch(options.fontCssCache, options.fetchImpl);
   try {
-    return await trackFontCacheWrites(({ logger, wrapFetch }) => injectDeterministicFontFaces(html, {
+    const budget = await previewFontBudget(html, fetchImpl, Boolean(options.capture));
+    // Keep large capture data URIs out of subsequent HTML scans.
+    if (budget.tags !== null) return { html, tags: budget.tags };
+    const embedded = await trackFontCacheWrites(({ logger, wrapFetch }) => injectDeterministicFontFaces(html, {
       allowSystemFontCapture: false, failClosedFontFetch: false,
-      fetchImpl: wrapFetch(fetchImpl),
+      fetchImpl: wrapFetch(budget.fetchImpl),
       logger,
     }));
+    return { html: embedded };
   } catch {
-    return html;
+    return { html };
   }
 }
 
@@ -1050,8 +1055,8 @@ export async function bundlePreviewInMemory(
 
   let html = document.toString();
   html = withPreviewBase(html, baseHref, options.apiPrefix);
-  html = await applyDeterministicFonts(html, options);
-  html = ensureHfIds(html);
+  const fonts = await applyDeterministicFonts(html, options);
+  html = ensureHfIds(fonts.html);
   html = await applyStudioPreviewAugmentations(html, project, entryFile, {
     capture: Boolean(options.capture),
     gsapBaseUrl,
@@ -1065,7 +1070,7 @@ export async function bundlePreviewInMemory(
     sceneManifest: true,
     htmlSources: htmlSources?.paths(),
   });
-  return html;
+  return fonts.tags ? insertBeforeCloseTag(html, 'head', fonts.tags) ?? html : html;
 }
 
 function rewriteSubCompDomPaths(doc: Document, compPath: string, project: VirtualProjectReader): void {
@@ -1174,8 +1179,8 @@ export async function buildSubCompositionHtmlInMemory(
   let html = `<!DOCTYPE html>\n${htmlOpen}\n<head>\n${headContent}\n</head>\n${bodyOpen}\n<script>window.__timelines=window.__timelines||{};</script>\n${rewrittenContent}\n</body>\n</html>`;
 
   html = withPreviewBase(html, baseHref, options.apiPrefix);
-  html = await applyDeterministicFonts(html, options);
-  html = ensureHfIds(html);
+  const fonts = await applyDeterministicFonts(html, options);
+  html = ensureHfIds(fonts.html);
   html = await applyStudioPreviewAugmentations(html, project, compPath, {
     capture: Boolean(options.capture),
     gsapBaseUrl,
@@ -1184,7 +1189,7 @@ export async function buildSubCompositionHtmlInMemory(
     studioOrigin: options.studioOrigin,
     htmlSources,
   });
-  return html;
+  return fonts.tags ? insertBeforeCloseTag(html, 'head', fonts.tags) ?? html : html;
 }
 
 export function previewEtag(
