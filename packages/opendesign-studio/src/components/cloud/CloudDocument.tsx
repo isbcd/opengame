@@ -6,7 +6,7 @@ import { useCloudToolbar } from './CloudToolbarButton';
 import { Button } from 'open-design-ui-tabs/button';
 import { RiCursorLine, RiMarkupLine, RiRectangleLine } from 'open-design-ui-tabs/icons';
 import { ChevronLeft, ChevronRight } from '../../shims/lucide-icons';
-import { renderMarkdownToSafeHtml } from '../../artifacts/markdown';
+import { wrapMarkdownDocument } from '../../artifacts/markdown';
 import { cloudProjectAccess } from '../../collab/cloud-project';
 import {
   captureCloudPreviewPng,
@@ -1059,7 +1059,7 @@ export function CloudDocument(props: Props) {
               visualEdit={visualEditing}
               inspect={interactiveElementPick && !submittingAnnotation}
               fileComments={fileComments}
-              markup={markdown ? renderMarkdownToSafeHtml(previewContent) : previewContent}
+              markup={markdown ? wrapMarkdownDocument(previewContent, path) : previewContent}
               reloadSeq={previewReloadSeq}
               stagedAssets={stagedAssets}
               getStagedAsset={getStagedAsset}

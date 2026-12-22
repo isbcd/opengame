@@ -4,7 +4,7 @@ import { Button } from 'open-design-ui-tabs/button';
 import { RiMessage3Line } from 'open-design-ui-tabs/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
-import type { CloudCommentController } from './useCloudComments';
+import { canEditComment, type CloudCommentController } from './useCloudComments';
 import { getCloudCommentStreamCopy } from './cloud-comments-copy';
 import { cloudLabels } from '../collab/cloud-labels';
 import { getCloudVisualEditCopy } from '../components/cloud/visual-edit-copy';
@@ -125,11 +125,11 @@ function CommentsDialog({ comments, pending, error, refresh, mutate, canComment,
     dialog.current?.showModal();
   }, []);
   const selected = comments?.find(row => row.commentId === editing);
-  const writable = editing === undefined ? canComment : selected?.canManage === true;
+  const writable = editing === undefined ? canComment : canEditComment(selected);
 
   // Recover cleanly if the comment being edited was deleted or lost permissions during refresh.
   useEffect(() => {
-    if (editing !== undefined && (!selected || selected.canManage !== true)) {
+    if (editing !== undefined && !canEditComment(selected)) {
       setEditing(undefined);
       setDraft('');
     }
@@ -158,15 +158,17 @@ function CommentsDialog({ comments, pending, error, refresh, mutate, canComment,
           <p dir="auto">{row.body}</p>
           {row.canManage === true && !editing && (
             <>
-              <Button type="button" variant="ghost" size="xs"
-                disabled={pending || !!draft}
-                onClick={() => {
-                  setEditing(row.commentId);
-                  setDraft(row.body);
-                }}
-              >
-                {t('common.edit')}
-              </Button>
+              {canEditComment(row) && (
+                <Button type="button" variant="ghost" size="xs"
+                  disabled={pending || !!draft}
+                  onClick={() => {
+                    setEditing(row.commentId);
+                    setDraft(row.body);
+                  }}
+                >
+                  {t('common.edit')}
+                </Button>
+              )}
               {row.status !== 'resolved' && (
                 <Button type="button" variant="ghost" size="xs"
                   disabled={pending}

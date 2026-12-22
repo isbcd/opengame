@@ -16,7 +16,7 @@ import {
 } from './cloud-comment-handoff';
 import { getCloudCommentStreamCopy } from './cloud-comments-copy';
 import { CommentAvatar } from './CommentAvatar';
-import type { CloudCommentController } from './useCloudComments';
+import { canEditComment, type CloudCommentController } from './useCloudComments';
 
 const COMMENT_RAIL_LIMIT = 5;
 
@@ -123,7 +123,7 @@ export function CloudCommentStream({
   // A dismissed canvas draft must not move into the hidden sidebar and lock other pins.
   useEffect(() => {
     const canvasDismissed = editOnCanvas && focusedCommentId !== editingId;
-    if (editingId !== undefined && (!editingRow?.canManage || canvasDismissed)) {
+    if (editingId !== undefined && (!canEditComment(editingRow) || canvasDismissed)) {
       setEditingId(undefined);
       setEditDraft('');
     }
@@ -225,9 +225,9 @@ export function CloudCommentStream({
   }
 
   async function handleSaveEdit() {
-    if (comments.pending || !editingRow?.canManage || !editDraft.trim()) return;
+    if (comments.pending || !canEditComment(editingRow) || !editDraft.trim()) return;
     setActionError('');
-    const saved = await comments.mutate(editingRow.commentId, 'save', editDraft);
+    const saved = await comments.mutate(editingRow!.commentId, 'save', editDraft);
     if (saved) cancelEdit();
   }
 
@@ -315,6 +315,7 @@ export function CloudCommentStream({
   }
 
   function renderActions(row: DesignCommentRecord, canvas: boolean) {
+    const editable = canEditComment(row);
     const editComment = () => {
       setEditOnCanvas(canvas);
       setEditingId(row.commentId);
@@ -323,7 +324,9 @@ export function CloudCommentStream({
     const reopenComment = () => void comments.mutate(row.commentId, 'reopen');
     const primaryAction = row.status === 'resolved'
       ? { icon: <RiArrowGoBackLine />, label: copy.reopen, onClick: reopenComment }
-      : { icon: <RiPencilLine />, label: t('common.edit'), onClick: editComment };
+      : editable
+        ? { icon: <RiPencilLine />, label: t('common.edit'), onClick: editComment }
+        : null;
     const deleteComment = async () => {
       const deleted = await comments.mutate(row.commentId, 'delete');
       if (deleted && focusedCommentId === row.commentId) onFocusComment?.(null);
@@ -351,15 +354,17 @@ export function CloudCommentStream({
               <Button size="xs" variant="ghost" icon={<RiMoreLine />}
                 disabled={comments.pending} aria-label={t('designs.menuMore')} />
             }>
-              <MenuItem icon={primaryAction.icon} disabled={comments.pending} onClick={primaryAction.onClick}>
-                {primaryAction.label}
-              </MenuItem>
+              {primaryAction && (
+                <MenuItem icon={primaryAction.icon} disabled={comments.pending} onClick={primaryAction.onClick}>
+                  {primaryAction.label}
+                </MenuItem>
+              )}
               <MenuItem icon={<RiDeleteBinLine />} disabled={comments.pending} onClick={deleteComment}>
                 {t('common.delete')}
               </MenuItem>
             </CloudToolbarMenu>
           ) : <>
-            <CloudToolbarButton {...primaryAction} disabled={comments.pending} />
+            {primaryAction && <CloudToolbarButton {...primaryAction} disabled={comments.pending} />}
             <CloudToolbarButton icon={<RiDeleteBinLine />} label={t('common.delete')}
               disabled={comments.pending} onClick={deleteComment} />
           </>}
@@ -371,7 +376,7 @@ export function CloudCommentStream({
   // Keep one draft and one AI handoff path for the list and the anchored popover.
   const canvasRow = canvasCommentHost && rows?.find(row => row.commentId === focusedCommentId);
   const editingOnCanvas = editOnCanvas && canvasRow && canvasRow.commentId === editingId;
-  const editForm = editingRow?.canManage && (
+  const editForm = canEditComment(editingRow) && (
     <form
       className={editorStyles.commentComposer}
       onClick={event => event.stopPropagation()}
@@ -466,7 +471,7 @@ export function CloudCommentStream({
       <div className={editorStyles.commentList} data-selecting={canWrite && selectedIds.size > 0}>
         {visibleRows.map(row => {
           const brokenOnCanvas = Boolean(brokenAnchorIds?.has(row.commentId));
-          const isEditing = editingRow?.commentId === row.commentId && row.canManage === true;
+          const isEditing = editingRow?.commentId === row.commentId && canEditComment(row);
           const isFocused = focusedCommentId === row.commentId;
           const isChecked = selectedIds.has(row.commentId);
           const atCap = !isChecked && selectedIds.size >= MAX_CLOUD_COMMENT_BATCH_IDS;

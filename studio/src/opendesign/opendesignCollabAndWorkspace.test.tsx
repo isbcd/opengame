@@ -2019,6 +2019,85 @@ describe('OPEND-8427 / OPEND-8423 Comment sidebar tabs and inline editing', () =
 
     expect(container.querySelector('[data-testid="cloud-comment-thumb-cmt_open_1"]')).toBeNull();
   });
+
+  it('hides Edit for non-author project owners (canManage=true, canEdit=false) while keeping Resolve, Delete, and Send to AI (ODC-80)', async () => {
+    const teammateComment: DesignCommentRecord = {
+      commentId: 'cmt_teammate_1',
+      projectId: 'proj_cmt_2',
+      authorMemberId: 'mem_bob',
+      authorAppUserId: 'user_bob',
+      authorDisplayName: 'Bob',
+      filePath: 'index.html',
+      anchor: { selector: 'h1', label: 'Hero Title', position: { x: 10, y: 10, width: 100, height: 30 } },
+      body: 'Teammate feedback',
+      status: 'open',
+      shelfRevision: '1',
+      hasPreview: false,
+      createdAt: '2026-12-22T06:00:00.000Z',
+      updatedAt: '2026-12-22T06:00:00.000Z',
+      canManage: true,
+      canEdit: false,
+    };
+    const updateComment = vi.fn(async (_pid: string, _cid: string, patch: { body?: string; status?: 'open' | 'pending_review' | 'resolved' }) => ({
+      ...teammateComment,
+      status: patch.status ?? teammateComment.status,
+      body: patch.body ?? teammateComment.body,
+    }));
+    const deleteComment = vi.fn(async () => ({ commentId: 'cmt_teammate_1' }));
+    const mockClient = {
+      workspaceId: 'ws_1',
+      listComments: vi.fn(async () => [teammateComment]),
+      createComment: vi.fn(),
+      updateComment,
+      deleteComment,
+      batchUpdateCommentsStatus: vi.fn(),
+      buildCommentPreviewUrl: () => '/api/design/projects/proj_cmt_2/comments/cmt_teammate_1/preview',
+    } as unknown as DesignCloudClient;
+
+    let controllerRef: ReturnType<typeof useCloudComments> | undefined;
+    function OwnerHarness() {
+      const comments = useCloudComments({
+        client: mockClient,
+        projectId: 'proj_cmt_2',
+        canComment: true,
+        authorityKey: 'owner-k1',
+      });
+      controllerRef = comments;
+      return (
+        <OpenDesignLocaleProvider locale="en">
+          <CloudCommentStream
+            comments={comments}
+            workspaceId="ws_1"
+            projectId="proj_cmt_2"
+            headRevision="1"
+            canWrite
+          />
+        </OpenDesignLocaleProvider>
+      );
+    }
+
+    const { container } = mount(<OwnerHarness />);
+    await flushUi();
+
+    // Edit must NOT be rendered for a teammate's comment even though owner has canManage=true.
+    expect(container.querySelector('button[aria-label="Edit"]')).toBeNull();
+    // Resolve, Delete, and Send to AI remain available for project owner.
+    expect(container.querySelector('button[aria-label="Resolve"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Delete"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Send to AI"]')).not.toBeNull();
+
+    // Programmatic body save attempt is also blocked on the controller.
+    const blocked = await act(async () => controllerRef!.mutate('cmt_teammate_1', 'save', 'Tampered'));
+    expect(blocked).toBeNull();
+    expect(updateComment).not.toHaveBeenCalled();
+
+    // Status transition (Resolve) still succeeds.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Resolve"]')!.click();
+    });
+    await flushUi();
+    expect(updateComment).toHaveBeenCalledWith('proj_cmt_2', 'cmt_teammate_1', { status: 'resolved' });
+  });
 });
 
 describe('OPEND-8490 & OPEND-8489 Design catalog SWR cache, Remix seed reuse, and adaptive personal polling', () => {
