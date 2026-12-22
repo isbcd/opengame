@@ -4888,6 +4888,21 @@ function createAppStore(
       return;
     }
     if (event.type === 'connected') {
+      const graceful = event.payload?.graceful === true;
+      if (graceful) {
+        if (!state.activeProjectId) return;
+        const projectId = state.activeProjectId;
+        const hasActiveJobs = state.jobs.some(job => job.projectId === projectId && !job.finishedAt);
+        if (!hasActiveJobs) return;
+        const previous = new Set(state.jobs.filter(job => job.projectId === projectId));
+        void api.listJobs(projectId).then(jobs => {
+          if (get().activeProjectId !== projectId) return;
+          const ids = new Set(jobs.map(job => job.id));
+          set(current => ({ jobs: current.jobs.filter(job => !previous.has(job) || ids.has(job.id)) }));
+          for (const job of jobs.reverse()) updateJob(job);
+        }).catch(() => {});
+        return;
+      }
       void state.loadAgentTasks();
       if (!state.activeProjectId) return;
       void state.loadSessions(state.activeProjectId);

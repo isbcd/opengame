@@ -26,6 +26,12 @@ export interface WorkflowActionContext {
   workspaceFailure: (code: string | undefined, message: string) => string | undefined;
 }
 
+import {
+  formatCloudQuoteError,
+  formatCloudQuoteSummary,
+  resolveCloudQuoteScope,
+} from './cloudQuotePlan';
+
 const requestingQuote = new WeakSet<WorkflowActionContext>();
 
 async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overrides?: Record<string, unknown>) {
@@ -34,31 +40,60 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
   const copy = getTranslations(state.locale).cloud;
   const canvas = state.getActiveCanvas();
   if (!canvas || ctx.signal.aborted || requestingQuote.has(ctx)) return;
-  if ('nodeIds' in scope && scope.nodeIds.length !== 1) {
-    state.pushToast(copy.selection, 'warning');
+
+  let plan = resolveCloudQuoteScope(canvas, scope);
+  if (plan.kind === 'all_completed') {
+    const confirmed = await state.requestConfirmation(copy.allCompletedConfirm(plan.allPricedIds.length));
+    if (!confirmed || ctx.signal.aborted || !ctx.stillOnCanvas(canvas)) return;
+    plan = resolveCloudQuoteScope(canvas, scope, { rerunCompleted: true });
+  }
+  if (plan.kind === 'too_many') {
+    state.pushToast(copy.tooManyNodes(plan.count, plan.max), 'warning');
     return;
   }
-  const nodeId = 'nodeIds' in scope ? scope.nodeIds[0] : undefined;
-  if ('nodeIds' in scope && (!nodeId || !canvas.nodes.some(n => n.id === nodeId))) return;
+  if (plan.kind === 'empty') {
+    state.pushToast(copy.noRunnableNodes, 'warning');
+    return;
+  }
+  if (plan.kind !== 'ready') return;
+
   const { projectId, id: canvasId } = canvas;
+  const targetSet = new Set(plan.targetIds);
   const active = () => get().jobs.some(j => j.projectId === projectId && j.canvasId === canvasId &&
-    (!nodeId || j.nodeId === nodeId) && !j.finishedAt);
+    (!targetSet.size || (j.nodeId ? targetSet.has(j.nodeId) : true)) && !j.finishedAt);
   if (active()) return;
   requestingQuote.add(ctx);
   try {
-    if (nodeId && overrides && Object.keys(overrides).length) {
+    if (plan.nodeId && overrides && Object.keys(overrides).length) {
       const { applyNodeOverrides } = await import('./runPreflight');
       if (!ctx.stillOnCanvas(canvas)) return;
-      const node = canvas.nodes.find(n => n.id === nodeId)!;
-      state.updateNode(nodeId, applyNodeOverrides(node, overrides).data);
+      const node = canvas.nodes.find(n => n.id === plan.nodeId);
+      if (node) state.updateNode(plan.nodeId, applyNodeOverrides(node, overrides).data);
     }
     const expectedRevision = await ctx.prepareCanvas(projectId, canvasId, 'run');
     if (!expectedRevision || ctx.signal.aborted) return;
     const current = get().getActiveCanvas();
-    const batch = { canvasId, expectedRevision, batchId: crypto.randomUUID(), nodeId };
+    if (!current || !ctx.stillOnCanvas(current)) return;
+    const batch = {
+      canvasId,
+      expectedRevision,
+      batchId: crypto.randomUUID(),
+      ...(plan.nodeId ? { nodeId: plan.nodeId } : {}),
+      ...(plan.nodeIds ? { nodeIds: plan.nodeIds } : {}),
+    };
     const run = await api.quoteBatch(projectId, batch, ctx.signal, async card => {
       if (!ctx.stillOnCanvas(current) || active()) return false;
-      if (!await state.requestConfirmation(copy.quote(card.baselineCost, card.retakeCap))) return false;
+      const summary = formatCloudQuoteSummary(
+        current,
+        card,
+        {
+          targetIds: plan.targetIds,
+          skippedCompletedCount: plan.skippedCompletedCount,
+          skippedUnpricedCount: plan.skippedUnpricedCount,
+        },
+        state.locale,
+      );
+      if (!await state.requestConfirmation(summary)) return false;
       if (!ctx.stillOnCanvas(current) || active() || ctx.hasUnsavedChanges()) {
         state.pushToast(copy.changed, 'warning');
         return false;
@@ -69,7 +104,12 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
       for (const job of await api.listJobs(projectId)) ctx.updateJob(job);
     }
   } catch (error) {
-    if (!ctx.signal.aborted) state.pushToast(error instanceof ApiError && error.status === 409 ? copy.changed : copy.failed, 'error');
+    if (!ctx.signal.aborted) {
+      state.pushToast(
+        formatCloudQuoteError(error, state.locale, { changed: copy.changed, failed: copy.failed }),
+        'error',
+      );
+    }
   } finally {
     requestingQuote.delete(ctx);
   }

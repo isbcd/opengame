@@ -4580,6 +4580,10 @@ export function SuperAgentWorkspace({
                 flushSync(() => setViewerExpanded(false));
                 catalogComposerRef.current?.(id, prompt);
               }}
+              onFocusComposer={prompt => {
+                flushSync(() => setViewerExpanded(false));
+                catalogComposerRef.current?.(routedChatIdRef.current ?? '', prompt ?? '');
+              }}
               onOpenResource={item => void handleOpenResource(item)}
               onToggleExpand={() => {
                 const expanded = !viewerExpanded;

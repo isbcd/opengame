@@ -2937,6 +2937,7 @@ export function ArtifactBrowserPane({
   onOpenArtifact,
   onModelCatalogAction,
   onAskAgent,
+  onFocusComposer,
   onOpenResource,
   onToggleExpand,
   onClosePane,
@@ -2984,6 +2985,7 @@ export function ArtifactBrowserPane({
   onOpenArtifact: (artifactId: string) => void;
   onModelCatalogAction?: (action: { query?: string } | { id: string }) => Promise<SuperAgentArtifact | void>;
   onAskAgent?: (conversationId: string, prompt: string) => void;
+  onFocusComposer?: (prompt?: string) => void;
   onOpenResource: (item: SuperAgentResourceAttachment) => void;
   onToggleExpand: () => void;
   onClosePane: () => void;
@@ -5814,7 +5816,18 @@ export function ArtifactBrowserPane({
           />
           </GameRemixHost>
         ) : activeArtifact.kind === 'web' && activeArtifact.url && isTvCanvas ? (
-          <TvCanvasArtifactView url={activeArtifact.url} title={activeArtifact.title} reloadKey={reloadKey} />
+          <TvCanvasArtifactView
+            url={activeArtifact.url}
+            title={activeArtifact.title}
+            reloadKey={reloadKey}
+            artifact={activeArtifact}
+            onAttachTvContext={
+              onAttachBrowserAnnotation
+                ? attachment => onAttachBrowserAnnotation(attachment, false, chatId)
+                : undefined
+            }
+            onFocusComposer={onFocusComposer}
+          />
         ) : activeArtifact.kind === 'web' && activeArtifact.url ? (
           (() => {
             const activeWebChatId = localPreviewArtifactIds?.has(activeArtifact.id) ? null : chatId;

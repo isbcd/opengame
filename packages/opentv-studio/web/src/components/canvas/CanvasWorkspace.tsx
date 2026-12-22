@@ -27,6 +27,8 @@ import {
   type OnConnectStartParams,
 } from '@xyflow/react';
 import reactFlowCss from '@xyflow/react/dist/style.css?inline';
+import RiArrowGoBackLine from 'open-design-ui/icons/arrow-go-back-line';
+import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiVideoLine from 'open-design-ui/icons/video-line';
 import RiCursorLine from 'open-design-ui/icons/cursor-line';
 import RiFolderAddLine from 'open-design-ui/icons/folder-add-line';
@@ -77,7 +79,9 @@ import type {
   NodeType,
 } from '@shared/types';
 import { api } from '@/api/client';
-import { isCloud } from '@/api/cloud';
+import { cloudEnabled, isCloud } from '@/api/cloud';
+import { postSuperAgentHandoff, postTvCanvasAttachNodes } from '@/components/home/superAgentHandoff';
+import { isArtifactPaneEmbed, isStudioEmbed } from '@/utils/studioEmbed';
 import { navigateApp } from '@/router/navigation';
 import { buildWorkspacePath } from '@/router/paths';
 import { confirmCanvasLeave, isCanvasDraftChecking, previewDefaultNodeAspectRatio, useAppStore } from '@/store/useAppStore';
@@ -296,7 +300,18 @@ const CanvasInner: React.FC = () => {
   const runWorkflow = useAppStore((s) => s.runWorkflow);
   const runStaleNodes = useAppStore((s) => s.runStaleNodes);
   const runFromNode = useAppStore((s) => s.runFromNode);
+  const openVideoEditor = useAppStore((s) => s.openVideoEditor);
   const pushToast = useAppStore((s) => s.pushToast);
+
+  const [layoutUndoSnapshot, setLayoutUndoSnapshot] = useState<{
+    key: string;
+    positions: Record<string, { x: number; y: number }>;
+  } | null>(null);
+  const activeCanvasKey = activeProjectId && activeCanvasId ? `${activeProjectId}:${activeCanvasId}` : '';
+
+  useEffect(() => {
+    setLayoutUndoSnapshot((prev) => (prev && prev.key === activeCanvasKey ? prev : null));
+  }, [activeCanvasKey]);
 
   const reactFlow = useReactFlow();
   const nodesInitialized = useNodesInitialized();
@@ -1179,10 +1194,38 @@ const CanvasInner: React.FC = () => {
 
   const handleAutoLayout = useCallback(() => {
     if (canvasNodes.length === 0) return;
+    const beforePositions: Record<string, { x: number; y: number }> = {};
+    for (const node of canvasNodes) {
+      beforePositions[node.id] = finitePosition(node.position);
+    }
     const laidOut = computeCompactAutoLayout(canvasNodes, canvasEdges, measuredRef.current);
+    const moved = laidOut.some((node) => {
+      const prev = beforePositions[node.id];
+      if (!prev) return false;
+      const next = finitePosition(node.position);
+      return Math.hypot(next.x - prev.x, next.y - prev.y) > 1;
+    });
     setNodes(laidOut, true, true);
+    if (moved && activeCanvasKey) {
+      setLayoutUndoSnapshot({ key: activeCanvasKey, positions: beforePositions });
+    }
     schedule(() => void reactFlow.fitView({ padding: 0.2, duration: 250 }), 60);
-  }, [canvasNodes, canvasEdges, setNodes, reactFlow, schedule]);
+  }, [canvasNodes, canvasEdges, setNodes, activeCanvasKey, reactFlow, schedule]);
+
+  const handleRevertAutoLayout = useCallback(() => {
+    if (!layoutUndoSnapshot || layoutUndoSnapshot.key !== activeCanvasKey) {
+      setLayoutUndoSnapshot(null);
+      return;
+    }
+    const { positions } = layoutUndoSnapshot;
+    const restored = canvasNodes.map((node) => {
+      const prev = positions[node.id];
+      return prev ? { ...node, position: prev } : node;
+    });
+    setNodes(restored, true, true);
+    setLayoutUndoSnapshot(null);
+    schedule(() => void reactFlow.fitView({ padding: 0.2, duration: 220 }), 60);
+  }, [layoutUndoSnapshot, activeCanvasKey, canvasNodes, setNodes, reactFlow, schedule]);
 
   const spawnDroppedFiles = useCallback(
     async (files: File[], flowOrigin: { x: number; y: number }, targetNodeId?: string | null) => {
@@ -1227,6 +1270,13 @@ const CanvasInner: React.FC = () => {
       const position = computeDropPositions(flowOrigin, 1)[0];
 
       if (asset.kind === 'model3d') {
+        if (!cloudEnabled('Sculta3D')) {
+          pushToast(
+            isZh ? '云端暂未开放 3D 导演台功能' : '3D Director Stage is not enabled in cloud mode',
+            'info',
+          );
+          return;
+        }
         const isLiveGlb = /\.(glb|gltf)$/i.test(asset.name) || /\.(glb|gltf)$/i.test(asset.relativePath);
         const targetStageNode = targetNodeId
           ? useAppStore.getState().getActiveCanvas()?.nodes.find((n) => n.id === targetNodeId && n.type === 'stage3d')
@@ -1495,6 +1545,17 @@ const CanvasInner: React.FC = () => {
       const isMod = ev.metaKey || ev.ctrlKey;
       if (isMod) {
         const lower = ev.key.toLowerCase();
+        if (lower === 'a' && !ev.shiftKey && !ev.altKey) {
+          const state = useAppStore.getState();
+          if (!state.modal && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+            const ids = (state.getActiveCanvas()?.nodes ?? []).map((n) => n.id);
+            if (ids.length > 0) {
+              ev.preventDefault();
+              state.setSelectedNodeIds(ids);
+              return;
+            }
+          }
+        }
         if (lower === 'c') {
           const state = useAppStore.getState();
           if (state.selectedNodeIds.length > 0 && !window.getSelection()?.toString()) {
@@ -2071,6 +2132,7 @@ const CanvasInner: React.FC = () => {
             el.closest('.otv-param-dock-wrap') ||
             el.closest('.otv-dock-popover') ||
             el.closest('.otv-canvas-bottom-bar') ||
+            el.closest('.otv-layout-revert-bar') ||
             el.closest('.otv-multiselect-bar') ||
             el.closest('.otv-quick-connect-menu') ||
             el.closest('.otv-ctx-menu')
@@ -2361,23 +2423,94 @@ const CanvasInner: React.FC = () => {
         )}
 
         {/* Multi-Selection Top Action Toolbar */}
-        {selectedNodeIds.length > 1 && (
-          <MultiSelectBar
-            selectedCount={selectedNodeIds.length}
-            isZh={isZh}
-            runDisabledReason={selectedRunDisabledReason}
-            onAlign={(mode) => alignSelectedNodes(mode, measuredRef.current)}
-            onRunSelected={() => {
-              trackUiClick('canvas_run', 'run_selected', {
-                ...(activeProjectId ? { work_id: activeProjectId } : {}),
+        {selectedNodeIds.length > 1 && (() => {
+          const selectedNodes = selectedNodeIds
+            .map((id) => nodesById.get(id))
+            .filter((n): n is CanvasNode => Boolean(n));
+          const mediaNodes = selectedNodes
+            .filter((n) => n.type === 'video' || n.type === 'audio' || n.type === 'image')
+            .sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y);
+          const canAddToChat =
+            isCloud() &&
+            isStudioEmbed() &&
+            typeof window !== 'undefined' &&
+            window.self !== window.top &&
+            Boolean(activeProjectId && activeCanvasId);
+
+          const handleAddSelectedToChat = () => {
+            if (!activeProjectId || !activeCanvasId || selectedNodes.length === 0) return;
+            const refs = selectedNodes.map((n) => ({
+              id: n.id,
+              type: n.type,
+              label: displayNodeLabel(n.data),
+              ...(n.data.prompt ? { prompt: n.data.prompt } : {}),
+              ...(n.data.model ? { model: n.data.model } : {}),
+              ...(n.data.status ? { status: n.data.status } : {}),
+            }));
+            if (isArtifactPaneEmbed()) {
+              postTvCanvasAttachNodes({
+                projectId: activeProjectId,
+                canvasId: activeCanvasId,
+                nodes: refs,
               });
-              void runWorkflow({ nodeIds: selectedNodeIds });
-            }}
-            onDuplicateSelected={() => duplicateSelectedNodes(selectedNodeIds)}
-            onDeleteSelected={() => deleteNodes(selectedNodeIds)}
-            onClearSelection={() => selectNode(null)}
-          />
-        )}
+              return;
+            }
+            const names = refs.slice(0, 6).map((r) => r.label).join(', ');
+            const prompt = isZh
+              ? `请基于当前画布选中的 ${refs.length} 个节点（${names}）继续优化或调整：`
+              : `Continue working with the ${refs.length} selected canvas nodes (${names}): `;
+            postSuperAgentHandoff({
+              prompt,
+              projectId: activeProjectId,
+              canvasId: activeCanvasId,
+            });
+          };
+
+          const handleSendSelectedToEditor = () => {
+            if (mediaNodes.length === 0) return;
+            const selectedEditor = selectedNodes.find((n) => n.type === 'editor');
+            let targetEditor = selectedEditor;
+            if (!targetEditor) {
+              const maxX = Math.max(...mediaNodes.map((n) => finitePosition(n.position).x));
+              const avgY =
+                mediaNodes.reduce((sum, n) => sum + finitePosition(n.position).y, 0) /
+                mediaNodes.length;
+              targetEditor = addNode('editor', {
+                position: { x: Math.round(maxX + 340), y: Math.round(avgY) },
+                data: {
+                  label: isZh ? '多轨剪辑工作台' : 'Multi-Track Video Editor',
+                  aspectRatio: mediaNodes[0]?.data.aspectRatio ?? '9:16',
+                },
+              });
+            }
+            if (!targetEditor) return;
+            for (const mediaNode of mediaNodes) {
+              connectNodes(mediaNode.id, targetEditor.id);
+            }
+            openVideoEditor(targetEditor.id);
+          };
+
+          return (
+            <MultiSelectBar
+              selectedCount={selectedNodeIds.length}
+              isZh={isZh}
+              runDisabledReason={selectedRunDisabledReason}
+              canSendToEditor={mediaNodes.length > 0}
+              onAlign={(mode) => alignSelectedNodes(mode, measuredRef.current)}
+              onRunSelected={() => {
+                trackUiClick('canvas_run', 'run_selected', {
+                  ...(activeProjectId ? { work_id: activeProjectId } : {}),
+                });
+                void runWorkflow({ nodeIds: selectedNodeIds });
+              }}
+              onAddToChat={canAddToChat ? handleAddSelectedToChat : undefined}
+              onSendToEditor={handleSendSelectedToEditor}
+              onDuplicateSelected={() => duplicateSelectedNodes(selectedNodeIds)}
+              onDeleteSelected={() => deleteNodes(selectedNodeIds)}
+              onClearSelection={() => selectNode(null)}
+            />
+          );
+        })()}
 
         <input
           ref={spawnUploadInputRef}
@@ -2603,6 +2736,41 @@ const CanvasInner: React.FC = () => {
           mode={canvasScrollbarMode}
           onSetViewport={(next) => void reactFlow.setViewport(next)}
         />
+
+        {/* Auto-Layout Revert Floating Bar */}
+        {layoutUndoSnapshot && layoutUndoSnapshot.key === activeCanvasKey && (
+          <div
+            className="otv-layout-revert-bar nowheel"
+            role="status"
+            data-testid="auto-layout-revert-bar"
+          >
+            <span className="otv-layout-revert-label">
+              {isZh ? '已自动整理画布，是否保留？' : 'Canvas auto-arranged. Keep layout?'}
+            </span>
+            <div className="otv-layout-revert-actions">
+              <Button
+                type="button"
+                variant="secondary"
+                size="xs"
+                data-testid="auto-layout-revert-btn"
+                icon={<RiArrowGoBackLine size={12} aria-hidden="true" />}
+                onClick={handleRevertAutoLayout}
+              >
+                <span>{isZh ? '还原' : 'Revert'}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                data-testid="auto-layout-keep-btn"
+                icon={<RiCheckLine size={12} aria-hidden="true" />}
+                onClick={() => setLayoutUndoSnapshot(null)}
+              >
+                <span>{isZh ? '保留' : 'Keep'}</span>
+              </Button>
+            </div>
+          </div>
+        )}
 
         {/* Bottom-Left Floating Toolbar */}
         <CanvasBottomBar

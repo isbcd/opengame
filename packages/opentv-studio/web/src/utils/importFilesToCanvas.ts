@@ -5,6 +5,7 @@ import {
   inferAspectRatioFromDimensions,
   type DroppedAssetClassification,
 } from '@shared/asset-drop';
+import { cloudEnabled } from '@/api/cloud';
 import { useAppStore } from '@/store/useAppStore';
 import { clearUploadPreviewUrl, setUploadPreviewUrl } from './uploadPreviewCache';
 
@@ -98,6 +99,13 @@ export async function spawnLocalFilesToCanvas(
     }
 
     if (cls.assetKind === 'model3d') {
+      if (!cloudEnabled('Sculta3D')) {
+        useAppStore.getState().pushToast(
+          isZh ? '云端暂未开放 3D 导演台功能' : '3D Director Stage is not enabled in cloud mode',
+          'info',
+        );
+        continue;
+      }
       if (targetStageNode && cls.isLiveGlb) {
         useAppStore.getState().updateNode(targetStageNode.id, { uploadState: 'uploading' }, false);
         uploadTasks.push(async () => {
