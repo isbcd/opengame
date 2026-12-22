@@ -6058,6 +6058,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
 // Production / Dev Runtime Server Bootstrap & Graceful Shutdown
 // ---------------------------------------------------------------------------
 
+// Keep Game API connections alive beyond the load balancer's 3,600-second idle window.
+// Node requires the request receive timeout to cover the entire header timeout.
+export function apiHttpServerOptions(product: AppConfig['APP_PRODUCT']) {
+  if (product !== 'opengame') return {};
+  const keepAliveTimeout = 3_660_000;
+  const headersTimeout = keepAliveTimeout + 10_000;
+  return { keepAliveTimeout, headersTimeout, requestTimeout: headersTimeout };
+}
+
 export interface StartApiServerOptions {
   readonly config?: AppConfig;
   readonly logger?: Logger;
@@ -6230,6 +6239,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
         fetch: app.fetch,
         hostname: config.BIND_HOST,
         port: config.PORT,
+        serverOptions: apiHttpServerOptions(config.APP_PRODUCT),
       },
       () => {
         resolved = true;

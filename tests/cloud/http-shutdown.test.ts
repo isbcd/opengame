@@ -3,7 +3,8 @@ import { once } from 'node:events';
 import http from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { describe, it, type TestContext } from 'node:test';
-import { registerHttpShutdown } from '../../src/entrypoints/api.ts';
+import { setTimeout as delay } from 'node:timers/promises';
+import { apiHttpServerOptions, registerHttpShutdown } from '../../src/entrypoints/api.ts';
 import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../../src/infra/shutdown.ts';
 
 async function openSocket(server: http.Server, t: TestContext) {
@@ -152,5 +153,57 @@ describe('HTTP and Cloud Bridge shutdown order (OPEND-6399)', () => {
     registerHttpShutdown(coordinator, async () => { order.push('http-server'); });
     assert.equal(await coordinator.shutdown('SIGTERM'), true);
     assert.deepEqual(order, ['http-server']);
+  });
+});
+
+describe('Game API connection lifetime', () => {
+  it('keeps a socket reusable past the default idle deadline and drains it alongside a pending request', { timeout: 15_000 }, async t => {
+    assert.deepEqual(apiHttpServerOptions('openmotion'), {});
+    const server = http.createServer(apiHttpServerOptions('opengame'));
+    assert.equal(server.keepAliveTimeout, 3_660_000);
+    assert.equal(server.headersTimeout, 3_670_000);
+    assert.equal(server.requestTimeout, server.headersTimeout);
+    const coordinator = new ShutdownCoordinator();
+    registerHttpShutdown(coordinator, () => closeHttpServerWithDrain(server));
+    retireDrainingSockets(server, coordinator);
+
+    const pending = Promise.withResolvers<http.ServerResponse>();
+    server.on('request', (req, res) => {
+      if (req.url === '/pending') pending.resolve(res);
+      else res.end('ok');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    t.after(() => {
+      agent.destroy();
+      server.closeAllConnections();
+      server.close();
+    });
+    const request = () => new Promise<http.ClientRequest>((resolve, reject) => {
+      const req = http.get({ host: '127.0.0.1', port, agent }, res => {
+        res.resume().on('end', () => resolve(req)).on('error', reject);
+      }).on('error', reject);
+    });
+    await request();
+    await delay(6_200);
+    const reused = await request();
+    assert.equal(reused.reusedSocket, true);
+    const idleClosed = once(reused.socket!, 'close');
+
+    const active = new Promise<string>((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port, path: '/pending' }, res => {
+        let body = '';
+        res.setEncoding('utf8').on('data', chunk => { body += chunk; });
+        res.on('end', () => resolve(body)).on('error', reject);
+      }).on('error', reject);
+    });
+    const res = await pending.promise;
+    const shutdown = coordinator.shutdown('SIGTERM');
+    // The idle socket must close before the active response finishes.
+    await idleClosed;
+    res.end('completed');
+    assert.equal(await active, 'completed');
+    assert.equal(await shutdown, true);
   });
 });
