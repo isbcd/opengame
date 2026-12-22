@@ -96,7 +96,11 @@ export async function gatewayRequest<T>(
     } catch (error) {
       // Reload can interrupt the body after a 200. An empty summary would
       // falsely signal sign-out and discard the account's pending drafts.
-      if (response.ok && path.split('?')[0] === 'account/summary') throw error;
+      if (response.ok && path.split('?')[0] === 'account/summary') {
+        // Keep the existing fallback when an HTML shell was read in full.
+        const html = response.headers?.get?.('Content-Type')?.split(';')[0]?.trim().toLowerCase() === 'text/html';
+        if (!html || !(error instanceof SyntaxError)) throw error;
+      }
     }
     return { response, data };
   };
