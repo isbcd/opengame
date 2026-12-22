@@ -268,6 +268,17 @@ it.each(['html', 'empty', 'state-only', '401', 'guest'] as const)('requires a co
   expect(prompt).toHaveBeenCalledTimes(kind === '401' || kind === 'guest' ? 1 : 0);
 });
 
+it('requires a confirmed guest after a state-only first silent summary', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(true);
+  const retry = Promise.withResolvers<Response>();
+  summary.mockResolvedValueOnce(Response.json({ state: 'signed-out' })).mockReturnValueOnce(retry.promise);
+  await act(async () => root.render(<Hosted />));
+  expect(summary).toHaveBeenCalledTimes(2);
+  expect(prompt).not.toHaveBeenCalled();
+  await act(async () => retry.resolve(Response.json({ authenticated: false })));
+  expect(prompt).toHaveBeenCalledOnce();
+});
+
 it('keeps account A when a stale guest tab receives a Google credential for B', async () => {
   vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
   await act(async () => root.render(<Hosted />));
