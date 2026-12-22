@@ -26,6 +26,7 @@ import { AssetGenerationCard } from './AssetCreationVisuals';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { MediaGenerationHistory } from './MediaGenerationHistory';
+import { useAssetJobRecovery } from './useAssetJobRecovery';
 import { assetRequest, uploadLibraryAsset } from './assetClient';
 import { captureVideoLastFrame } from './videoLastFrame';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
@@ -360,11 +361,12 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     });
     return () => { selectionRequest.current++; };
   }, [active, routeId, routeVersion, onAssetRoute, onError, clearPreview, selectVersion, missingVersion]);
-  const checkedJobs = useRef(new Set<string>());
+  const { cancelJob, resumeJob } = useAssetJobRecovery({
+    jobs, knownJobs, setJobs, onInfo, onError, refreshHistory: () => setHistoryRetry(value => value + 1),
+  });
   const knownConversations = useRef<AssetChatSummary[]>(initialHistory?.conversations ?? []);
   knownConversations.current = conversations;
   useEffect(() => subscribePrivateCacheInvalidation(() => {
-    checkedJobs.current.clear();
     knownJobs.current = [];
     knownConversations.current = [];
     jobsHydrated.current = false;
@@ -520,7 +522,6 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       return true;
     } catch (error) { tracking.reportAssetUpdate(changes, 'failure', modality); onError((error as Error).message); return false; }
   };
-  const cancelJob = (job: GenerationJob) => { checkedJobs.current.delete(job.id); tracking.reportAssetsClick('asset_tasks', 'cancel_task', { modality: job.modality }); void assetRequest({ action: 'cancel', jobId: job.id }).then(() => setHistoryRetry(value => value + 1)).catch(error => onError(error.message)); };
   const retrySave = async (job: GenerationJob) => {
     tracking.reportAssetsClick('asset_tasks', 'retry_save', { modality: job.modality });
     try {
@@ -528,23 +529,6 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       knownJobs.current = mergeAssetJobs(knownJobs.current, [next]); setJobs(knownJobs.current);
     } catch (error) { onError((error as Error).message.startsWith('SAVE_NOT_AVAILABLE:') ? t('The retained files are missing, changed or unreadable. Saving cannot be retried. No new generation was requested.') : (error as Error).message); }
   };
-  const resumeJob = async (job: GenerationJob) => {
-    const epoch = getPrivateCacheEpoch();
-    tracking.reportAssetsClick('asset_tasks', 'resume_task', { modality: job.modality });
-    try {
-      const { job: next } = await assetRequest<{ job: GenerationJob }>({ action: 'resume', jobId: job.id, requestId: `resume-${job.id}` });
-      if (epoch !== getPrivateCacheEpoch()) return;
-      if (job.model.provider === 'opendesign') checkedJobs.current.add(next.id);
-      knownJobs.current = mergeAssetJobs(knownJobs.current, [next]); setJobs(knownJobs.current);
-    } catch (error) { onError((error as Error).message); }
-  };
-  useEffect(() => {
-    for (const job of jobs) {
-      if (!checkedJobs.current.has(job.id) || job.state === 'queued' || job.state === 'running') continue;
-      checkedJobs.current.delete(job.id);
-      onInfo(t(resumedJobOutcome(job)));
-    }
-  }, [jobs, onInfo, t]);
   const registerGeneratedJob = (job: GenerationJob, { announce = true } = {}) => {
     knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
     setSessionJobIds(prev => prev.includes(job.id) ? prev : [...prev, job.id]);
@@ -1454,11 +1438,4 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     })()}
     <StudioToastViewport {...toast} />
   </div>;
-}
-
-function resumedJobOutcome(job: GenerationJob): string {
-  if (job.state === 'completed') return 'Original task checked. The result has been saved to your assets.';
-  if (job.savePending) return 'Original task checked. The result is ready but could not be saved. Retry saving.';
-  if (resumableJob(job)) return 'Original task checked. Its result is still not confirmed. You can check again later.';
-  return 'Original task checked. It ended without a result. Generate again to create a new request.';
 }

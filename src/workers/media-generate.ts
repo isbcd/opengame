@@ -875,10 +875,10 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         await deps.coordination?.clearConcurrencyCooldown(workspaceId, spec.modality);
         break;
       }
+      const outcomeUnknown = Boolean(pollResult.error?.outcomeUnknown);
+      const remoteTerminal = spec.modality === 'audio' || !outcomeUnknown;
       if (pollResult.status === 'cancelled') {
         await deps.coordination?.clearConcurrencyCooldown(workspaceId, spec.modality);
-        const outcomeUnknown = Boolean(pollResult.error?.outcomeUnknown);
-        const remoteTerminal = spec.modality === 'audio' || !outcomeUnknown;
         const errorCode = pollResult.error?.code ?? 'REMOTE_TASK_CANCELLED';
         const errorMessage = pollResult.error?.message ?? `Upstream generation task cancelled (${errorCode})`;
         let userCancelled: boolean = abortController.signal.aborted;
@@ -942,8 +942,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           if (requeued) return releaseCancelledResult(requeued);
         }
         await deps.coordination?.clearConcurrencyCooldown(workspaceId, spec.modality);
-        const outcomeUnknown = Boolean(pollResult.error?.outcomeUnknown);
-        const remoteTerminal = spec.modality === 'audio' || !outcomeUnknown;
         const errorCode = pollResult.error?.code ?? 'REMOTE_TASK_FAILED';
         const errorMessage = pollResult.error?.message ?? `Upstream generation task failed (${errorCode})`;
         await recordBalanceCircuitIfApplicable(

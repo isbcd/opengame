@@ -1,7 +1,7 @@
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { jobs } from '../db/schema/jobs.ts';
-import { SETTLED_AUDIO_MESSAGE, settledAudioOutcome, type Model, type Modality } from '../../shared/gateway.ts';
+import { SETTLED_AUDIO_MESSAGE, settledCloudAudio, type Model, type Modality } from '../../shared/gateway.ts';
 import { buildCloudBalanceLowGuidance, isInsufficientBalanceError } from '../services/media-balance-circuit.ts';
 
 export function resolveGenerationModeAndModel(input: {
@@ -46,7 +46,8 @@ export function resolveGenerationModeAndModel(input: {
 }
 
 export function hasSettledAudioOutcome(row: typeof jobs.$inferSelect): boolean {
-  return settledAudioOutcome({
+  return settledCloudAudio({
+    model: { provider: 'opendesign' },
     state: row.state,
     modality: (row.inputPayload as { modality?: unknown } | null)?.modality,
     errorCode: row.errorCode,

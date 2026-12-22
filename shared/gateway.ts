@@ -201,16 +201,13 @@ export const SETTLED_AUDIO_MESSAGE =
   'The original task has ended without a confirmed audio result. Generate again to create a new request.';
 
 /** A failed audio task can be settled even when the provider cannot confirm its output. */
-export function settledAudioOutcome(job: {
+export function settledCloudAudio(job: {
+  model: Pick<Model, 'provider'>;
   state: string; modality: unknown; errorCode?: string | null; result?: unknown; savePending?: boolean;
 }): boolean {
-  if (job.modality !== 'audio' || job.savePending || (job.state !== 'failed' && job.state !== 'cancelled')) return false;
+  if (job.model.provider !== 'opendesign' || job.modality !== 'audio' || job.savePending || (job.state !== 'failed' && job.state !== 'cancelled')) return false;
   const error = (job.result as { error?: { code?: unknown } } | undefined)?.error;
   return (job.errorCode ?? error?.code) === 'audio_outcome_unknown';
-}
-
-export function settledCloudAudio(job: GenerationJob): boolean {
-  return job.model.provider === 'opendesign' && settledAudioOutcome(job);
 }
 
 /** Local eligibility; the service additionally rechecks project, origin and credentials. */

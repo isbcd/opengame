@@ -298,7 +298,7 @@ export function SoundParameters({
       <div className="om-sound-param-field" key={field.key}>
         <div className="om-sound-param-head">
           <label className="om-sound-field-label" htmlFor={`${idPrefix}-${field.key}`}>
-            {t('Duration')}{tabId === 'music' && max !== undefined && ` (${min}–${max} s)`}
+            {tabId === 'music' && max !== undefined ? t('Duration ({min}–{max} seconds)', { min, max }) : t('Duration')}
           </label>
           {currentNum !== undefined && <span className="om-sound-mono-readout">{currentNum}s</span>}
         </div>

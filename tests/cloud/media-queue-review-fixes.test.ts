@@ -517,6 +517,39 @@ describe('PR #1307 review regression fixes', () => {
     assert.equal(publishedStalled, 1);
   });
 
+  it('publishes the persisted terminal flag for settled audio and recoverable image outcomes', async () => {
+    for (const modality of ['audio', 'image'] as const) {
+      const code = modality === 'audio' ? 'audio_outcome_unknown' : 'media_execution_unknown';
+      const row = makeRow({
+        remoteId: 'original_task',
+        inputPayload: { ...makeRow().inputPayload, modality, mode: 'text-to-' + modality,
+          modelId: modality === 'audio' ? 'elevenlabs-music-v2' : 'nano-banana-3-lite' },
+      });
+      const gateway = new OpenDesignModelGateway({
+        apiUrl: 'https://api.example.test',
+        linkUrl: 'https://link.example.test',
+        fetcher: async () => Response.json({ status: 'failed', error: { code } }),
+      });
+      gateway.submitTask = async () => assert.fail('must poll the original task');
+      const flags: unknown[] = [];
+      await assert.rejects(() => processMediaGenerateJob({
+        db: createJobDb(row), storage: {} as never, library: new FakeLibraryFileStore(),
+        eventBus: {
+          publish: async (_, event) => {
+            if (event && typeof event === 'object' && 'state' in event && event.state === 'failed' && 'remoteTerminal' in event) {
+              flags.push(event.remoteTerminal);
+            }
+            return 1;
+          },
+          subscribe: async () => async () => {},
+        },
+        logger: SILENT_LOGGER, workerId: 'poll-original', gateway,
+      }, 'generate_media', { jobId: JID, workspaceId: WID }), { code });
+      assert.equal(row.remoteTerminal, modality === 'audio');
+      assert.deepEqual(flags, [row.remoteTerminal]);
+    }
+  });
+
   it('keeps historical unknown audio results terminal across reloads and refuses to enqueue another poll', async () => {
     for (const errorCode of ['audio_outcome_unknown', null]) {
       const row = {
