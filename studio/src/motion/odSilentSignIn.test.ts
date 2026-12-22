@@ -212,19 +212,26 @@ describe('merged host page fallback', () => {
   describe('chunk recovery during handoff', () => {
     const reload = vi.fn();
     let dispose: () => void;
-    const raise = () => window.dispatchEvent(new Event('vite:preloadError', { cancelable: true }));
-    const restore = () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    const preloadTarget = new EventTarget();
+    const raise = () => preloadTarget.dispatchEvent(new Event('vite:preloadError', { cancelable: true }));
+    let restore: () => void;
 
     beforeEach(() => {
       useMergedSite();
       vi.useFakeTimers();
       reload.mockReset();
-      dispose = bindVitePreloadErrorReload(window, { reload });
+      const subscribe = vi.spyOn(window, 'addEventListener');
+      restore = () => {
+        const listener = subscribe.mock.calls.find(([type]) => type === 'pageshow')?.[1] as EventListener;
+        listener(new PageTransitionEvent('pageshow', { persisted: true }));
+      };
+      dispose = bindVitePreloadErrorReload(preloadTarget, { reload });
     });
 
     afterEach(() => {
       dispose();
       restore();
+      vi.restoreAllMocks();
     });
 
     it('lets a seven-second handoff finish despite four preload errors', async () => {

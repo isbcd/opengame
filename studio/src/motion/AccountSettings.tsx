@@ -1,3 +1,4 @@
+import { DEFAULT_PAT_SCOPES, formatTokenDate, type PersonalAccessTokenRecord } from './personalAccessTokens';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
@@ -54,33 +55,7 @@ import { formatBalance } from './balanceFormat';
 
 type GuideArea = 'account' | 'provider_detail' | StudioDestination;
 type ShowToast = ReturnType<typeof useToast>['showToast'];
-export interface PersonalAccessTokenRecord {
-  id: string;
-  name: string;
-  tokenPrefix: string;
-  scopes: string[];
-  expiresAt: string | null;
-  lastUsedAt: string | null;
-  revokedAt: string | null;
-  createdAt: string;
-}
-
-const DEFAULT_PAT_SCOPES = [
-  'projects:read',
-  'projects:write',
-  'assets:read',
-  'assets:write',
-  'exports:write',
-  'media:generate',
-  'mcp:tools',
-] as const;
-
-function formatTokenDate(value: string | null): string {
-  if (!value) return '—';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toISOString().slice(0, 10);
-}
+export type { PersonalAccessTokenRecord } from './personalAccessTokens';
 
 export type { CloudAccountSummary, CloudWorkspaceSummary } from './cloudAccountTypes';
 
