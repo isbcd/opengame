@@ -8,7 +8,6 @@ import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
 import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import { finalVideoTool } from '../../shared/phase1-tools.ts';
-import { parseProductId } from '../../shared/product-identity.ts';
 import { publicToolName } from '../../shared/public-names.mjs';
 import { PRODUCT_ID, parseProductId } from '../../shared/product-identity.ts';
 import { QUEUE_NAMES, type QueueName } from '../contracts/jobs.ts';
