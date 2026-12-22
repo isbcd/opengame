@@ -13,6 +13,7 @@ import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { jsonResponse, makeRun, RUN_ID } from './scenarioWorkspaceTestFixtures';
 import { I18nProvider } from '../i18n/I18n';
 import { clearAdsStudioSeed } from './adsStudioSeed';
+import { setFieldValue } from './steps/stepTestHelpers';
 import { ScenarioWorkspace } from './ScenarioWorkspace';
 import { clearScenarioListCache } from './scenarioClient';
 
@@ -53,12 +54,14 @@ describe('manual workspace account changes', () => {
     const summary = vi.spyOn(gateway, 'gatewayRequest').mockResolvedValue(account('first'));
     const run = makeRun();
     const commands: string[] = [];
+    const savedBriefs: unknown[] = [];
     const created = Promise.withResolvers<void>();
     const added = Promise.withResolvers<void>();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
       const args = JSON.parse(String(init?.body ?? '{}')).arguments?.scenario;
       if (!args) return jsonResponse({});
       commands.push(args.command);
+      if (args.command === 'update_brief') savedBriefs.push(args.brief);
       if (args.command === 'create') await created.promise;
       if (args.command === 'add_pool' && args.items.length === 50) await added.promise;
       if (args.command === 'list') return jsonResponse({ runs: [], nextOffset: null });
@@ -77,12 +80,12 @@ describe('manual workspace account changes', () => {
     const render = (mode: 'manual' | 'agent') => act(async () => root.render(<Shell mode={mode} />));
     await render('manual');
     expect(getPrivateSwrIdentity()).toBe(verified ? 'first:default' : null);
-    const confirm = async (id: string | null) => {
-      summary.mockResolvedValue(id ? account(id) : { authenticated: false });
+    const confirm = async (id: string | null, workspace = 'default') => {
+      summary.mockResolvedValue(id ? { ...account(id), activeWorkspace: { id: workspace } } : { authenticated: false });
       await act(async () => { dispatchPrivateAccountChanged(false); });
-      expect(getPrivateSwrIdentity()).toBe(id ? id + ':default' : null);
+      expect(getPrivateSwrIdentity()).toBe(id ? id + ':' + workspace : null);
     };
-    return { commands, confirm, onRoute, render, created, added };
+    return { commands, confirm, onRoute, render, created, added, savedBriefs };
   }
 
   async function uploadPair(index = 1) {
@@ -168,6 +171,44 @@ describe('manual workspace account changes', () => {
     await finish();
     expect(upload).toHaveBeenCalledTimes(1);
     expect(commands).not.toContain('add_pool');
+  });
+
+  it.each([
+    ['upload', 'navigation'],
+    ['brief', 'navigation'],
+    ['upload', 'workspace switch'],
+    ['brief', 'workspace switch'],
+  ])('isolates pool writes when %s starts a shared creation before %s', async (first, change) => {
+    const { commands, confirm, created, savedBriefs } = await mountCampaign(true, null);
+    const fields = Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes('All fields'));
+    if (fields) await act(async () => fields.click());
+    const input = container.querySelector<HTMLInputElement>('#brief-black-friday-productName')!;
+    vi.useFakeTimers();
+    try {
+      await act(async () => setFieldValue(input, 'Updated product'));
+      const save = () => act(async () => { await vi.advanceTimersByTimeAsync(800); });
+      if (first === 'brief') await save();
+      expect(commands.includes('create')).toBe(first === 'brief');
+      const { finish } = await uploadPair();
+      await finish();
+      expect(commands).toEqual(['list', 'create']);
+      if (change === 'navigation') {
+        await act(async () => root.render(null));
+      } else {
+        if (first === 'upload') await save();
+        await confirm('first', 'other');
+      }
+      await act(async () => created.resolve());
+      if (change === 'navigation') {
+        expect(commands).toEqual(['list', 'create', 'update_brief']);
+        expect(savedBriefs).toEqual([{ productName: 'Updated product' }]);
+      } else {
+        // The scenario client rejects a create response from a different workspace for every caller.
+        expect(commands).toEqual(['list', 'create']);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not attach a late run or add assets after switching while creating it', async () => {

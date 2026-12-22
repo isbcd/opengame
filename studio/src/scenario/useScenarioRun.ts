@@ -325,25 +325,24 @@ export function useScenarioRun({
     if (ensurePromiseRef.current) {
       return ensurePromiseRef.current;
     }
-    const promise = (async () => {
-      beginBusy('ensure-run');
-      try {
-        const res = await scenarioClient.create({
-          requestId: createRequestIdRef.current,
-          scenarioId,
-          locale,
-        });
-        checkPoolWrite?.();
-        applyRun(res.run, false);
-        onRunCreatedRef.current(res.run.id, true);
-        return res.run;
-      } finally {
-        ensurePromiseRef.current = null;
-        endBusy('ensure-run');
-      }
-    })();
-    ensurePromiseRef.current = promise;
-    return promise;
+    beginBusy('ensure-run');
+    try {
+      // A brief save can share creation with an upload that gets cancelled on navigation.
+      const creation = scenarioClient.create({
+        requestId: createRequestIdRef.current,
+        scenarioId,
+        locale,
+      }).then(result => result.run);
+      ensurePromiseRef.current = creation;
+      const created = await creation;
+      checkPoolWrite?.();
+      applyRun(created, false);
+      onRunCreatedRef.current(created.id, true);
+      return created;
+    } finally {
+      ensurePromiseRef.current = null;
+      endBusy('ensure-run');
+    }
   }, [applyRun, beginBusy, endBusy, locale, scenarioId]);
 
   const refresh = useCallback((options?: { throwOnError?: boolean }): Promise<void> => {
