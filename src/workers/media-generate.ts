@@ -878,6 +878,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       if (pollResult.status === 'cancelled') {
         await deps.coordination?.clearConcurrencyCooldown(workspaceId, spec.modality);
         const outcomeUnknown = Boolean(pollResult.error?.outcomeUnknown);
+        const remoteTerminal = spec.modality === 'audio' || !outcomeUnknown;
         const errorCode = pollResult.error?.code ?? 'REMOTE_TASK_CANCELLED';
         const errorMessage = pollResult.error?.message ?? `Upstream generation task cancelled (${errorCode})`;
         let userCancelled: boolean = abortController.signal.aborted;
@@ -903,7 +904,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             asUpdate(jobs, {
               state: 'cancelled',
               stage: 'cancelled',
-              remoteTerminal: !outcomeUnknown,
+              remoteTerminal,
               savePending: false,
               failureStage: 'generating',
               errorCode,
@@ -919,7 +920,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         await publishProgress('cancelled', 'cancelled', 0, {
           errorCode,
           errorMessage,
-          remoteTerminal: !outcomeUnknown,
+          remoteTerminal,
         });
         if (userCancelled || abortController.signal.aborted) {
           emitMediaResult('cancelled', 0);
@@ -942,6 +943,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         }
         await deps.coordination?.clearConcurrencyCooldown(workspaceId, spec.modality);
         const outcomeUnknown = Boolean(pollResult.error?.outcomeUnknown);
+        const remoteTerminal = spec.modality === 'audio' || !outcomeUnknown;
         const errorCode = pollResult.error?.code ?? 'REMOTE_TASK_FAILED';
         const errorMessage = pollResult.error?.message ?? `Upstream generation task failed (${errorCode})`;
         await recordBalanceCircuitIfApplicable(
@@ -957,7 +959,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             asUpdate(jobs, {
               state: 'failed',
               stage: 'failed',
-              remoteTerminal: !outcomeUnknown,
+              remoteTerminal,
               savePending: outcomeUnknown && savePending,
               failureStage: outcomeUnknown && savePending ? 'saving' : 'generating',
               errorCode,
@@ -1015,7 +1017,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           await publishProgress('failed', 'failed', 0, {
             errorCode,
             errorMessage,
-            remoteTerminal: !outcomeUnknown,
+            remoteTerminal,
           });
           emitMediaResult('failed', 0, {
             errorCode,

@@ -8,7 +8,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { assetMediaUrl, assetVersion, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
 import { findCapability } from '../../../shared/capability-registry';
-import { modelReferenceLimit, resumableJob, type GenerationJob } from '../../../shared/gateway';
+import { modelReferenceLimit, resumableJob, settledCloudAudio, type GenerationJob } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -518,7 +518,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       return true;
     } catch (error) { tracking.reportAssetUpdate(changes, 'failure', modality); onError((error as Error).message); return false; }
   };
-  const cancelJob = (job: GenerationJob) => { tracking.reportAssetsClick('asset_tasks', 'cancel_task', { modality: job.modality }); void assetRequest({ action: 'cancel', jobId: job.id }).then(() => setHistoryRetry(value => value + 1)).catch(error => onError(error.message)); };
+  const checkedJobs = useRef(new Set<string>());
+  const cancelJob = (job: GenerationJob) => { checkedJobs.current.delete(job.id); tracking.reportAssetsClick('asset_tasks', 'cancel_task', { modality: job.modality }); void assetRequest({ action: 'cancel', jobId: job.id }).then(() => setHistoryRetry(value => value + 1)).catch(error => onError(error.message)); };
   const retrySave = async (job: GenerationJob) => {
     tracking.reportAssetsClick('asset_tasks', 'retry_save', { modality: job.modality });
     try {
@@ -530,9 +531,17 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     tracking.reportAssetsClick('asset_tasks', 'resume_task', { modality: job.modality });
     try {
       const { job: next } = await assetRequest<{ job: GenerationJob }>({ action: 'resume', jobId: job.id, requestId: `resume-${job.id}` });
+      checkedJobs.current.add(next.id);
       knownJobs.current = mergeAssetJobs(knownJobs.current, [next]); setJobs(knownJobs.current);
     } catch (error) { onError((error as Error).message); }
   };
+  useEffect(() => {
+    for (const job of jobs) {
+      if (!checkedJobs.current.has(job.id) || job.state === 'queued' || job.state === 'running') continue;
+      checkedJobs.current.delete(job.id);
+      onInfo(t(resumedJobOutcome(job)));
+    }
+  }, [jobs, onInfo, t]);
   const registerGeneratedJob = (job: GenerationJob, { announce = true } = {}) => {
     knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
     setSessionJobIds(prev => prev.includes(job.id) ? prev : [...prev, job.id]);
@@ -656,7 +665,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       if (browser.source === 'upload' || !matchesGenerationQuery(job, browser.query)) return false;
       if (job.state === 'queued' || job.state === 'running') return true;
       if (isExternalBalanceFailure(job)) return balanceCards.has(job.id);
-      if (job.savePending || resumableJob(job)) return true;
+      if (job.savePending || resumableJob(job) || settledCloudAudio(job)) return true;
       return sessionSet.has(job.id);
     }).sort((a, b) => {
       const aWorking = a.state === 'queued' || a.state === 'running';
@@ -1442,4 +1451,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     })()}
     <StudioToastViewport {...toast} />
   </div>;
+}
+
+function resumedJobOutcome(job: GenerationJob): string {
+  if (job.state === 'completed') return 'Original task checked. The result has been saved to your assets.';
+  if (job.savePending) return 'Original task checked. The result is ready but could not be saved. Retry saving.';
+  if (resumableJob(job)) return 'Original task checked. Its result is still not confirmed. You can check again later.';
+  return 'Original task checked. It ended without a result. Generate again to create a new request.';
 }
