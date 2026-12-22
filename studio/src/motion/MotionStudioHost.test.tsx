@@ -307,6 +307,7 @@ it('shows the workspace without a separate rail on direct editor links', async (
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(container.querySelector('.om-project-navigation')?.hasAttribute('inert')).toBe(true);
   expect(container.querySelector('.om-app-sidebar button[aria-label="账户菜单"]')).not.toBeNull();
+  expect(container.querySelector('.om-app-sidebar .om-app-sidebar-links')).toBeNull();
   expect(container.querySelector('.om-app-sidebar .motion-github-link')).toBeNull();
 });
 
@@ -633,6 +634,10 @@ it.each(['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr']
   localStorage.setItem('motion.studio.locale', locale);
   render();
   const appChrome = container.querySelector('.om-app-sidebar')!;
+  expect(appChrome.querySelector('.om-app-sidebar-upgrade')).not.toBeNull();
+  expect(appChrome.querySelector('[data-testid="sidebar-download-desktop"]')).toBeNull();
+  expect(appChrome.querySelector('.om-app-sidebar-links')).toBeNull();
+  expect(container.querySelector('.motion-studio-header .motion-community-link')).toBeNull();
   expect(appChrome.querySelector('.motion-community-link')).toBeNull();
   expect(appChrome.querySelector(`a[href="${OPENDESIGN_GITHUB_REPOSITORY}"]`)).toBeNull();
   expect(appChrome.querySelector(`button[aria-label="${translate(locale, 'Select model')}"]`)).toBeNull();

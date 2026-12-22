@@ -2651,6 +2651,7 @@ it.each([
   if (drawer) expect(sidebarPricing()).toBeNull();
   const session = url.startsWith('/agent/');
   const headerPricing = container.querySelector<HTMLAnchorElement>(session ? '.om-session-actions a[data-layout="header"]' : '[data-testid="stage-topbar-monetization"] a[data-layout="header"], .om-app-collapsed-bar a[data-layout="header"]');
+  expect(container.querySelectorAll('.om-session-actions a[data-layout="header"], [data-testid="stage-topbar-monetization"] a[data-layout="header"], .om-app-collapsed-bar a[data-layout="header"]')).toHaveLength(1);
   expect(headerPricing).not.toBeNull();
 
   if (drawer) await click('Open sidebar');
@@ -2661,6 +2662,7 @@ it.each([
   expect(sidebar?.querySelector('[data-testid="sidebar-download-desktop"], .motion-community-link, .motion-github-link')).toBeNull();
 
   expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
+  expect(sidebarPricing()?.closest(drawer ? pricingDrawer : '.om-app-sidebar-slot')).toBeTruthy();
   expect(sidebarPricing()?.textContent).toBe('Upgrade Now');
   const link = sidebarPricing()!;
   link.addEventListener('click', event => event.preventDefault());
