@@ -1277,13 +1277,6 @@ export interface Dict {
   'workspaceRemoval.title': string;
   'workspaceRemoval.description': string;
   'workspaceRemoval.retry': string;
-  'workspaceSwitcher.current': string;
-  'workspaceSwitcher.switch': string;
-  'workspaceSwitcher.manage': string;
-  'workspaceSwitcher.inviteMembers': string;
-  'workspaceSwitcher.owner': string;
-  'workspaceSwitcher.admin': string;
-  'workspaceSwitcher.member': string;
   'workspaceSwitcher.title': string;
   'workspaceSwitcher.limitReached': string;
   'workspaceSwitcher.invite': string;

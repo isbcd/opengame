@@ -341,39 +341,6 @@ it('places design systems after my designs and keeps categories available while 
 });
 
 describe('OPEND-7960 workspace switcher & single-project move entry points', () => {
-  it('reveals the selected workspace in a long list with duplicate names without switching', async () => {
-    const session = makeDualSessionResponse('ws_team');
-    const team = session.workspaces[1]!;
-    session.workspaces = [
-      ...Array.from({ length: 27 }, (_, index) => ({
-        ...team, workspaceId: `ws_${index}`, workspaceMemberId: `mem_${index}`,
-      })),
-      team,
-    ];
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json(session)));
-    const select = vi.fn(async () => {});
-    function Switcher() {
-      const { runtime } = useCloudWorkspaceSession();
-      return runtime?.context && <CloudWorkspaceSwitcher context={runtime.context} select={select} disabled={false} />;
-    }
-    const { container } = mount(<OpenDesignLocaleProvider locale="en"><Switcher /></OpenDesignLocaleProvider>);
-    await flushUi();
-    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView');
-    try {
-      await act(async () => container.querySelector('button')!.click());
-      expect(document.querySelector('[role="menuitemradio"]')).toBeNull();
-      await act(async () => document.querySelector<HTMLElement>('[data-slot="dropdown-sub-trigger"]')!.click());
-      const rows = document.querySelectorAll('[role="menuitemradio"]');
-      expect(rows).toHaveLength(28);
-      expect(rows[27]!.getAttribute('aria-checked')).toBe('true');
-      await vi.waitFor(() => expect(scroll.mock.contexts).toContain(rows[27]));
-      expect(document.activeElement).toBe(rows[27]);
-      expect(select).not.toHaveBeenCalled();
-    } finally {
-      scroll.mockRestore();
-    }
-  });
-
   it('marks cloud session contexts as browser_oidc and exposes workspace switcher & move actions', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -913,36 +880,6 @@ describe('OPEND-7910 last visible element delete guard in visual edit mode', () 
 });
 
 describe('OPEND-7722 invite teammates & members console handoff in dual-service mode', () => {
-  it.each([
-    ['ws_team', 'admin', '成员管理', 'members'],
-    ['ws_team', 'admin', '邀请成员', 'invite'],
-    ['ws_personal', 'owner', '邀请成员', 'invite'],
-    ['ws_team', 'member', '', ''],
-  ])('shows permitted console actions for %s as %s', async (workspace, role, label, intent) => {
-    const session = makeDualSessionResponse(workspace);
-    const workspaces = session.workspaces.map(ws => ws.workspaceId === workspace ? { ...ws, role } : ws);
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input).includes('/api/design/session')) return Response.json({ ...session, workspaces });
-      return new Response('{}', { status: 403 });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    function Probe() {
-      const { runtime } = useCloudWorkspaceSession();
-      return runtime?.context && <CloudWorkspaceSwitcher context={runtime.context} select={vi.fn()} disabled={false} />;
-    }
-    const { container } = mount(<OpenDesignLocaleProvider locale="zh-CN"><Probe /></OpenDesignLocaleProvider>);
-    await flushUi();
-    await act(async () => container.querySelector('button')!.click());
-    const actions = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
-    const action = (name: string) => actions.find(item => item.textContent === name);
-    expect(!!action('成员管理')).toBe(role === 'admin');
-    expect(!!action('邀请成员')).toBe(role !== 'member');
-    if (!intent) return;
-    await act(async () => { action(label)!.click(); });
-    expect(container.querySelector('[role="alert"]')).toBeTruthy();
-    expect(new Headers(fetchMock.mock.calls.at(-1)?.[1]?.headers).get('x-od-console-intent')).toBe(intent);
-  });
-
   it('formats workspaceSettingsUrl with /settings?workspaceId=... and calls /api/design/workspace/members/console', async () => {
     const requests: Array<{ url: string; headers: HeadersInit | undefined }> = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

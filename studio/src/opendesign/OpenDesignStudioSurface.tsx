@@ -360,7 +360,7 @@ export default function OpenDesignStudioSurface({
               <CloudWorkspace
                 context={activeContext}
                 authenticated={authenticated}
-                hideWorkspaceControls={!authenticated || !catalogOnly}
+                hideWorkspaceControls
                 workspaceMemberId={authenticated ? (activeContext.workspaceMemberId ?? undefined) : undefined}
                 pilotEnabled={false}
                 catalogOnly={catalogOnly}
