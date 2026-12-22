@@ -49,14 +49,17 @@ export function BalanceGateActionCard({
   const cloud = useCloudWebMode();
   const campaign = useBlackFridayActive();
 
-  const signedInPlan = account?.state === 'signed-in' && !account.billingUnavailable
+  const isSignedInWithBilling = account?.state === 'signed-in' && !account.billingUnavailable;
+  const signedInPlan = isSignedInWithBilling
     ? account.plan?.trim().toLowerCase()
     : undefined;
   const audience = classifyBalanceGateAudience(signedInPlan);
   const isPaid = audience === 'paid';
+  const isUltra = isUltraPlanTier(signedInPlan);
+  const upgradePrimary = isSignedInWithBilling && !isPaid;
   const recommendedPlan: 'plus' | 'pro' | 'max' | undefined = isPaid ? nextHigherPlanForSubscriber(signedInPlan) : 'plus';
   const billingCycle = isPaid ? undefined : 'monthly' as const;
-  const showCampaignPromo = campaign && !isUltraPlanTier(signedInPlan);
+  const showCampaignPromo = campaign && !isUltra;
 
   const balanceText = account?.state === 'signed-in' && account.balance != null
     ? formatBalance(account.balance)
@@ -213,6 +216,78 @@ export function BalanceGateActionCard({
   }
 
   const hasMetrics = Boolean(balanceText || quotaPercent !== null);
+  const plansLabel = upgradePrimary
+    ? (showCampaignPromo ? t('Upgrade · 60% OFF') : t('Upgrade plan'))
+    : (showCampaignPromo ? t('Upgrade · 60% OFF') : t('More plans'));
+
+  function renderActionCta({
+    cta,
+    label,
+    href,
+    isPrimary,
+    onAnchorClick,
+    onButtonClick,
+  }: {
+    cta: 'more_plans' | 'top_up_credits';
+    label: string;
+    href: string;
+    isPrimary: boolean;
+    onAnchorClick: (event: MouseEvent<HTMLAnchorElement>) => void;
+    onButtonClick: () => void;
+  }) {
+    const className = isPrimary
+      ? 'om-sa-deliverable-btn om-sa-action-card-btn'
+      : 'om-sa-action-card-ghost om-sa-action-card-btn';
+    const content = isPrimary ? <span>{label}</span> : label;
+    if (cloud) {
+      return (
+        <a
+          className={className}
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-primary={isPrimary || undefined}
+          data-cta={cta}
+          aria-describedby={isPrimary ? descriptionId : undefined}
+          onClick={onAnchorClick}
+          onAuxClick={event => { if (event.button === 1) onAnchorClick(event); }}
+        >
+          {content}
+        </a>
+      );
+    }
+    return (
+      <Button
+        variant="plain"
+        type="button"
+        className={className}
+        data-primary={isPrimary || undefined}
+        data-cta={cta}
+        aria-describedby={isPrimary ? descriptionId : undefined}
+        onClick={onButtonClick}
+      >
+        {content}
+      </Button>
+    );
+  }
+
+  const plansCta = (isPrimary: boolean) => renderActionCta({
+    cta: 'more_plans',
+    label: plansLabel,
+    href: morePlansHref,
+    isPrimary,
+    onAnchorClick: handleMorePlansAnchor,
+    onButtonClick: handleMorePlansButton,
+  });
+
+  const topUpCta = (isPrimary: boolean) => renderActionCta({
+    cta: 'top_up_credits',
+    label: t('Top up credits'),
+    href: topUpHref,
+    isPrimary,
+    onAnchorClick: handleTopUpAnchor,
+    onButtonClick: handleTopUpButton,
+  });
 
   return (
     <div
@@ -267,55 +342,16 @@ export function BalanceGateActionCard({
 
       <div className="om-sa-action-card-foot">
         <div className="om-sa-action-card-actions">
-          {cloud ? (
-            <a
-              className="om-sa-action-card-ghost om-sa-action-card-btn"
-              href={morePlansHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-cta="more_plans"
-              onClick={handleMorePlansAnchor}
-              onAuxClick={event => { if (event.button === 1) handleMorePlansAnchor(event); }}
-            >
-              {t('More plans')}
-            </a>
+          {upgradePrimary ? (
+            <>
+              {topUpCta(false)}
+              {plansCta(true)}
+            </>
           ) : (
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-action-card-ghost om-sa-action-card-btn"
-              data-cta="more_plans"
-              onClick={handleMorePlansButton}
-            >
-              {t('More plans')}
-            </Button>
-          )}
-          {cloud ? (
-            <a
-              className="om-sa-deliverable-btn om-sa-action-card-btn"
-              data-primary
-              data-cta="top_up_credits"
-              aria-describedby={descriptionId}
-              href={topUpHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handleTopUpAnchor}
-              onAuxClick={event => { if (event.button === 1) handleTopUpAnchor(event); }}
-            >
-              <span>{t('Top up credits')}</span>
-            </a>
-          ) : (
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-btn om-sa-action-card-btn"
-              data-primary
-              data-cta="top_up_credits"
-              aria-describedby={descriptionId}
-              onClick={handleTopUpButton}
-            >
-              <span>{t('Top up credits')}</span>
-            </Button>
+            <>
+              {!isUltra && plansCta(false)}
+              {topUpCta(true)}
+            </>
           )}
         </div>
       </div>

@@ -7,6 +7,7 @@ import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runt
 import { I18nProvider } from '../i18n/I18n';
 import { resetAccountSummaryCacheForTest } from '../motion/AccountSettings';
 import { setHostedSubscriptionAccount } from '../motion/accountOffer';
+import * as campaignAttribution from '../motion/campaignAttribution';
 import * as entitlementModalBus from '../motion/entitlementModalBus';
 import * as gatewayClient from '../motion/gatewayClient';
 import { MonetizationGateModal } from '../motion/monetization/MonetizationGateModal';
@@ -173,7 +174,6 @@ describe('BalanceGateActionCard anchor attribution and paid-tier routing', () =>
     { plan: 'plus', expectedRecommended: 'pro' },
     { plan: 'pro', expectedRecommended: 'max' },
     { plan: 'max', expectedRecommended: undefined },
-    { plan: 'ultra', expectedRecommended: undefined },
     { plan: 'team', expectedRecommended: undefined },
     { plan: 'enterprise', expectedRecommended: undefined },
   ] as const)(
@@ -233,6 +233,78 @@ describe('BalanceGateActionCard anchor attribution and paid-tier routing', () =>
       expect(clickedUrl.searchParams.get('plan_id')).toBe(expectedRecommended ?? null);
     },
   );
+
+  it('hides upgrade CTA and campaign promo for Ultra subscribers, showing only primary Top up credits', async () => {
+    setCachedCloudDisklessMode(true);
+    vi.spyOn(campaignAttribution, 'useBlackFridayActive').mockReturnValue(true);
+    setHostedSubscriptionAccount({
+      state: 'signed-in',
+      plan: 'ultra',
+      balance: '0.00',
+      consoleUrl: 'https://open-design.ai/console',
+    });
+    vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'ultra', balance: '0.00' });
+
+    const saRouteCtx = {
+      arrival: { page: 'chat' as const, studio: 'super_agent' as const, workType: 'none' as const },
+      suppressed: false,
+    };
+
+    await render(
+      <V2RouteContext.Provider value={saRouteCtx}>
+        <GateActionCard
+          card={{ id: 'e07-ultra-topup', kind: 'top_up', entry: 'agent_media_balance_low' }}
+          handoffKey="chat-sa:1:e07-ultra-topup"
+        />
+      </V2RouteContext.Provider>,
+    );
+
+    const card = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="top_up"]')!;
+    expect(card.querySelector('.om-sa-action-card-promo')).toBeNull();
+    expect(card.querySelector('[data-cta="more_plans"]')).toBeNull();
+    const topUp = card.querySelector<HTMLAnchorElement>('[data-cta="top_up_credits"]')!;
+    expect(topUp).not.toBeNull();
+    expect(topUp.hasAttribute('data-primary')).toBe(true);
+    expect(topUp.textContent?.trim()).toBe('Top up credits');
+  });
+
+  it('uses Upgrade plan as primary CTA for Free/Go outside the Year-End campaign and More plans secondary for Plus', async () => {
+    setCachedCloudDisklessMode(true);
+    vi.spyOn(campaignAttribution, 'useBlackFridayActive').mockReturnValue(false);
+    vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'free', balance: '0.00' });
+
+    await render(
+      <GateActionCard
+        card={{ id: 'e07-free-offcampaign', kind: 'top_up', entry: 'agent_media_balance_low' }}
+        handoffKey="chat-sa:1:e07-free-offcampaign"
+      />,
+    );
+
+    const freeActions = Array.from(container!.querySelectorAll<HTMLAnchorElement>('.om-sa-action-card-actions a'));
+    expect(freeActions.map(el => el.textContent?.trim())).toEqual(['Top up credits', 'Upgrade plan']);
+    expect(freeActions[0]!.hasAttribute('data-primary')).toBe(false);
+    expect(freeActions[1]!.hasAttribute('data-primary')).toBe(true);
+    expect(freeActions[1]!.dataset.cta).toBe('more_plans');
+
+    await act(async () => { root!.unmount(); });
+    root = null;
+    container?.remove();
+    container = null;
+    resetAccountSummaryCacheForTest();
+    vi.mocked(gatewayClient.gatewayRequest).mockResolvedValue({ state: 'signed-in', plan: 'plus', balance: '0.00' });
+
+    await render(
+      <GateActionCard
+        card={{ id: 'e07-plus-offcampaign', kind: 'top_up', entry: 'agent_media_balance_low' }}
+        handoffKey="chat-sa:1:e07-plus-offcampaign"
+      />,
+    );
+
+    const plusActions = Array.from(container!.querySelectorAll<HTMLAnchorElement>('.om-sa-action-card-actions a'));
+    expect(plusActions.map(el => el.textContent?.trim())).toEqual(['More plans', 'Top up credits']);
+    expect(plusActions[0]!.hasAttribute('data-primary')).toBe(false);
+    expect(plusActions[1]!.hasAttribute('data-primary')).toBe(true);
+  });
 
   it.each([
     {
