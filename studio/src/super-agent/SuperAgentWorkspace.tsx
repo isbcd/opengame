@@ -1105,12 +1105,19 @@ export function SuperAgentWorkspace({
     () => openTabIds.some(id => viewerArtifacts.find(item => item.id === id)?.kind === 'game-project'),
     [openTabIds, viewerArtifacts],
   );
-  // Follow the active artifact kind so non-game artifacts (e.g. generated images, videos, designs)
-  // never inherit Game Studio feed/topbar chrome from stale requestedMode or background game tabs (OPEND-8471).
-  const viewerStudioMode: 'default' | 'game' =
+  // Follow the active artifact kind so non-game creative artifacts (images, videos, designs,
+  // motion, files) never inherit Game Studio feed/topbar chrome from stale requestedMode or
+  // background game tabs (OPEND-8471), while keeping Game Studio tab-switcher chrome intact
+  // for web preview tabs opened inside Game Studio.
+  const isNonGameCreativeArtifact = Boolean(
     currentViewerArtifact
-      ? (currentViewerArtifact.kind === 'game-project' ? 'game' : 'default')
-      : (requestedMode === 'game' || activeChat?.intent === 'game' || hasOpenGameTab ? 'game' : 'default');
+    && currentViewerArtifact.kind !== 'game-project'
+    && currentViewerArtifact.kind !== 'web',
+  );
+  const viewerStudioMode: 'default' | 'game' =
+    isNonGameCreativeArtifact
+      ? 'default'
+      : (requestedMode === 'game' || activeChat?.intent === 'game' || currentViewerArtifact?.kind === 'game-project' || hasOpenGameTab ? 'game' : 'default');
   // The opening tab sets the split and sidebar breakpoint for this viewer session.
   // Keep the layout responsive without letting subsequent tabs move the divider.
   const prefersStage = viewerStudioMode === 'game'
@@ -3204,8 +3211,43 @@ export function SuperAgentWorkspace({
   };
 
   const handleAttachArtifact = (artifact: SuperAgentArtifact) => {
-    const att = artifactToResourceAttachment(artifact);
-    if (!att) return;
+    let att = artifactToResourceAttachment(artifact);
+    if (!att && isMediaArtifact(artifact.kind)) {
+      const normalizeStem = (value?: string | null) => {
+        if (!value) return '';
+        const cleaned = value.split(/[?#]/)[0] ?? value;
+        const base = cleaned.split('/').pop() ?? cleaned;
+        return base.replace(/\.[a-z0-9]{2,5}$/i, '').trim().toLowerCase();
+      };
+      const targetStems = new Set(
+        [normalizeStem(artifact.filePath), normalizeStem(artifact.title), normalizeStem(artifact.url)].filter(Boolean),
+      );
+      const sibling = (activeChat?.artifacts ?? []).find(candidate => {
+        if (candidate.id === artifact.id || candidate.kind !== artifact.kind || !candidate.assetId) return false;
+        return [normalizeStem(candidate.filePath), normalizeStem(candidate.title), normalizeStem(candidate.url)]
+          .some(stem => Boolean(stem) && targetStems.has(stem));
+      });
+      if (sibling) {
+        att = artifactToResourceAttachment(sibling);
+      } else if (artifact.filePath) {
+        att = {
+          id: artifact.id,
+          kind: 'file',
+          title: artifact.title,
+          subtitle: artifact.subtitle || artifact.filePath,
+          filePath: artifact.filePath,
+          rootKey: artifact.rootKey,
+          artifactId: artifact.id,
+          sizeBytes: artifact.sizeBytes,
+          mimeType: artifact.mimeType,
+          previewUrl: artifact.previewUrl || artifact.url,
+        };
+      }
+    }
+    if (!att) {
+      showToast(t('This artifact is still finalizing and cannot be attached yet'), 'info', 'feedback');
+      return;
+    }
     setAttachments(prev =>
       prev.some(existing => resourceKey(existing) === resourceKey(att))
         ? prev
