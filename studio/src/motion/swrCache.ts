@@ -27,7 +27,6 @@ let privateStorageEpoch = 0;
 let privateAccountLeaveEpoch = 0;
 let scopeVerifiedInTab = false;
 export let verifiedDraftIdentity: string | null | undefined;
-
 export function suspendDraftIdentity() {
   verifiedDraftIdentity = undefined;
   notifyPrivateIdentityChanged();

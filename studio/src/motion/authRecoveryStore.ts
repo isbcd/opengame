@@ -312,7 +312,7 @@ export function saveAuthPendingDraft(
       if (previous && !existing) storage?.setItem(AUTH_PENDING_DRAFT_KEY + ':legacy', previous);
       storage?.setItem(AUTH_PENDING_DRAFT_KEY, JSON.stringify(draft));
     } catch {
-      // Ignore storage quota / private mode failures.
+      // fail-open: a storage quota error must not prevent sign-in.
     }
     notifyAuthPendingDraftChanged();
   }
