@@ -14,6 +14,7 @@ import type { EntitlementPromoModalProps } from './EntitlementPromoModal';
 import { MotionGoogleOneTap } from './googleOneTap';
 import { startAmrSessionSync } from './amrSessionSync';
 import './EmbeddedLoginModal.css';
+import { publicUrl } from '../utils/publicBase';
 
 type Begin = EmbeddedAuthFormProps['providers'] & { attemptId: string; embeddedEmailEnabled: boolean };
 type Start = { kind: 'password' | 'register' | 'set_password' };
@@ -129,7 +130,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
       saveAuthPendingDraft({ ...pending, returnTo, autoResume: true });
     }
     // The hosted login route independently invalidates the embedded and One Tap attempts.
-    window.location.assign(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId }));
+    window.location.assign(publicUrl(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId })));
   };
   const authenticated = async (options: { viaGoogle?: boolean } = {}) => {
     if (closed.current || committed.current) return;

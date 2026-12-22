@@ -1,4 +1,5 @@
 import type { OpeningHead } from '../motion/workspaceRouting';
+import { publicUrl } from './publicBase';
 
 // Only direct navigations have these links. A matching scoped open can verify the
 // preload before subscription; the post-subscribe head still has to close the gap.
@@ -27,7 +28,8 @@ function openingFor(projectId: string) {
   if (active?.projectId === projectId) return active;
   if (completed === projectId || typeof document === "undefined") return;
   const link = document.querySelector<HTMLLinkElement>('link[data-editor-bootstrap][href*="?view=editor"]');
-  if (link && new URL(link.href).pathname === `/api/projects/${encodeURIComponent(projectId)}`) {
+  // A merged-site document serves the preload under the API prefix; compare against the same public path.
+  if (link && new URL(link.href).pathname === publicUrl(`/api/projects/${encodeURIComponent(projectId)}`)) {
     active = createOpening(projectId);
     return active;
   }

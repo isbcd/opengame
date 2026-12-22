@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { authPrefixes, mountAuthPrefix } from './publicBaseTestUtils';
+import { registerStudioRoutes } from '../utils/publicBase';
+import { isSpaRoutePath } from '../../../shared/spa-routes';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { act, StrictMode } from 'react';
@@ -394,5 +397,25 @@ it('routes cloud mode="upgrade" CTA through /auth/upgrade-handoff with attributi
     setHostedSubscriptionAccount(null);
     setCachedCloudDisklessMode(null);
     window.history.replaceState(null, '', originalUrl);
+  }
+});
+
+it.each(authPrefixes)('only prefixes the blocked upgrade handoff and leaves public Pricing intact with auth prefix "%s"', async prefix => {
+  mountAuthPrefix(prefix);
+  registerStudioRoutes(isSpaRoutePath);
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  try {
+    for (const cloud of [true, false]) {
+      setCachedCloudDisklessMode(cloud);
+      render(true, { mode: 'upgrade', hookId: 'studio_free_gate' });
+      await clickSignIn();
+      const target = new URL(String(open.mock.calls.at(-1)![0]));
+      expect(target.pathname).toBe(cloud ? '/auth/upgrade-handoff' : '/pricing/');
+      expect(assign).toHaveBeenCalledExactlyOnceWith(cloud ? target.origin + prefix + target.pathname + target.search : target.href);
+      assign.mockClear();
+    }
+  } finally {
+    setCachedCloudDisklessMode(null);
   }
 });

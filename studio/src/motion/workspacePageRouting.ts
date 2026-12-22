@@ -22,11 +22,13 @@ import { isLocalizedModelHubSlug, localizedModelHubPath, localizedModelHubRedire
 import { readLocale } from '../i18n/localePreference';
 import { resolveModelHubRoute } from './modelHubRoutes';
 import { findMediaShowcaseHubTarget, type MediaShowcaseHubId } from './mediaHubTargets';
+import { studioHref, studioPathname } from '../utils/publicBase';
 
 const scenarioRunUuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 /** Legacy image URLs parsed for compatibility and rewritten to `/create/:scene`. */
 export function isLegacyWorkspaceHref(search: string, page: WorkspacePage, pathname = '') {
+  pathname = studioPathname(pathname);
   const effectiveSearch = pathname && pathname !== '/' ? spaPathnameToSearch(pathname, search) : search;
   const query = new URLSearchParams(effectiveSearch);
   const pageName = query.get('page');
@@ -39,6 +41,7 @@ export function isLegacyWorkspaceHref(search: string, page: WorkspacePage, pathn
  * a category word (`/model-hub/image`), or an id no hub owns. The shell rewrites them in place.
  */
 export function isUnsettledModelHubHref(search: string, hash = '', pathname = '') {
+  pathname = studioPathname(pathname);
   const effectiveSearch = pathname && pathname !== '/' ? spaPathnameToSearch(pathname, search) : search;
   const query = new URLSearchParams(effectiveSearch);
   if (workspacePageName(query, hash) !== 'model-hub') return false;
@@ -82,6 +85,8 @@ export function unresolvedCreateSceneId(search: string, hash = '', pathname = ''
 }
 
 export function readWorkspacePage(search: string, hash = '', pathname = '', capabilities?: readonly CapabilityDefinition[]): WorkspacePage {
+  // Route tables use internal paths; a merged-site page prefix is removed first.
+  pathname = studioPathname(pathname);
   const runtimeCreateRoute = capabilities && unresolvedCreateSceneId(search, hash, pathname)
     && isStandaloneSpaPath(pathname, search, hash, capabilities);
   if (!runtimeCreateRoute && isNotFoundSpaPath(pathname, search, hash)) {
@@ -234,7 +239,9 @@ export function workspacePageHref(
   patch: WorkspacePagePatch,
   capabilities?: readonly CapabilityDefinition[],
 ): string {
-  const url = new URL(href), current = readWorkspacePage(url.search, url.hash, url.pathname, capabilities), page = { ...current, ...patch };
+  // Takes either the address bar href or an internal one and always returns an internal href; the browser exits
+  // (router basename, History, anchors) add the merged-site page prefix.
+  const url = new URL(studioHref(href)), current = readWorkspacePage(url.search, url.hash, url.pathname, capabilities), page = { ...current, ...patch };
   const originalPathname = url.pathname;
   if (Object.keys(patch).length === 0) {
     const gameTarget = gameBookmarkRedirect(originalPathname, url.search, url.hash);

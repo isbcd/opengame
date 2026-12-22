@@ -6,6 +6,7 @@ import { motionLaneEnabled, motionLaneTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
 import { requestedProject } from '../motion/workspaceRouting';
 import { readWorkspacePage } from '../motion/workspacePageRouting';
+import { publicUrl } from '../utils/publicBase';
 
 export type WorkspaceBlockerOptions = {
   enabled: boolean;
@@ -112,15 +113,15 @@ export function useWorkspaceBlocker({
             blocker.proceed();
           } else {
             blocker.reset();
-            if (gameAction.current === 'REPLACE') location.replace(game);
-            else location.assign(game);
+            if (gameAction.current === 'REPLACE') location.replace(publicUrl(game));
+            else location.assign(publicUrl(game));
           }
           return;
         }
         const target = externalTarget(blocker.location);
         if (target) {
           blocker.reset();
-          location.assign(target);
+          location.assign(publicUrl(target));
           return;
         }
         if (!sameProject) pendingProceedKey.current = targetKey;

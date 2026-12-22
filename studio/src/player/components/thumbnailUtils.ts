@@ -1,3 +1,4 @@
+import { fromPublic, readPublicBase } from "../../../../shared/public-base";
 import { decodedUrlPath } from "@hyperframes/parsers";
 import { buildProjectApiPath } from "../../utils/projectRouting";
 import { MAX_VISIBLE_THUMBNAIL_FRAMES } from "../lib/timelineViewportBudgets";
@@ -135,19 +136,23 @@ export function resolveMediaPreviewUrl(
 
   let relativePath = src;
   let suffix = "";
-  if (/^https?:/i.test(src)) {
+  const base = readPublicBase();
+  if (/^https?:/i.test(src) || (base && src.startsWith(`${base.apiPrefix}/api/`))) {
     let parsed: URL;
     try {
-      parsed = new URL(src);
+      parsed = new URL(src, studioOrigin);
     } catch {
       return src;
     }
     if (!studioOrigin || parsed.origin !== studioOrigin) return src;
-    const previewPath = new URL(buildProjectApiPath(projectId, `/preview/`), studioOrigin).pathname;
-    if (parsed.pathname.startsWith(previewPath)) return src;
+    // Browser-resolved media URLs are public. Keep the project API path internal
+    // so waveform and thumbnail builders see only the authored filename.
+    if (base && parsed.pathname.startsWith(`${base.apiPrefix}/api/`)) {
+      return parsed.pathname.slice(base.apiPrefix.length) + parsed.search + parsed.hash;
+    }
     if (parsed.pathname.startsWith("/api/")) return src;
     try {
-      const rawPath = parsed.pathname.replace(/^\/+/, "");
+      const rawPath = fromPublic(parsed.pathname, base).replace(/^\/+/, "");
       const encodedProjectId = encodeURIComponent(projectId);
       const strippedEditorPath = rawPath.startsWith(`editor/${encodedProjectId}/`)
         ? rawPath.slice(`editor/${encodedProjectId}/`.length)
