@@ -96,11 +96,11 @@ it("renders every Motion alias without an external SVG request, including dialog
 
 it("renders multi-path stroked Remix symbols faithfully from precompiled glyphs", () => {
   const sprite = new DOMParser().parseFromString(readFileSync(path.resolve(import.meta.dirname, "../../../packages/design-system/icons.svg"), "utf8"), "image/svg+xml");
-  const expectedSymbol = sprite.getElementById("ri-ads-studio-line")!;
+  const expectedSymbol = sprite.getElementById("ri-remove-background-line")!;
   const host = document.createElement("div");
   const root = createRoot(host);
   try {
-    act(() => root.render(<icons.RemixIcon name="ads-studio-line" size={18} />));
+    act(() => root.render(<icons.RemixIcon name="remove-background-line" size={18} />));
     const svg = host.querySelector("svg")!;
     const expectedPaths = Array.from(expectedSymbol.querySelectorAll("path"), (el) => ({
       d: el.getAttribute("d"),
@@ -118,6 +118,8 @@ it("renders multi-path stroked Remix symbols faithfully from precompiled glyphs"
       strokeLinecap: el.getAttribute("stroke-linecap"),
       strokeLinejoin: el.getAttribute("stroke-linejoin"),
     }));
+    expect(actualPaths.length).toBeGreaterThan(1);
+    expect(actualPaths.some((p) => p.stroke === "currentColor" && p.strokeWidth === "2")).toBe(true);
     expect(actualPaths).toEqual(expectedPaths);
   } finally { act(() => root.unmount()); }
 });
