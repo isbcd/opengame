@@ -1,0 +1,454 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { Hono } from 'hono';
+import { buildBrowserObservabilityConfig, parseSentryDsn } from '../../packages/observability/config.ts';
+import {
+  CLOUD_HTTP_PROPAGATION_EXCLUDE_RE,
+  createCloudSentryMonitorPlugin,
+  createCloudSentryReporter,
+  parseCloudSentryDsn,
+  sanitizeCloudText,
+  sanitizeCloudUrl,
+} from '../../packages/opentv-studio/web/src/observability/cloudSentry.ts';
+import type { CloudExceptionMeta } from '../../packages/opentv-studio/web/src/observability/cloudSentry.ts';
+import {
+  buildOpentvCloudObservabilityConfig,
+  buildOpentvCloudTrackingConfig,
+  DEFAULT_OPENTV_SENTRY_ERROR_SAMPLE_RATE,
+  DEFAULT_OPENTV_SENTRY_MAX_TRACES_SAMPLE_RATE,
+  mountOpentvStaticApp,
+} from '../../src/opentv/static-app.ts';
+
+function createTempDist(t: test.TestContext): string {
+  const root = mkdtempSync(path.join(tmpdir(), 'opentv-static-obs-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const distDir = path.join(root, 'packages', 'opentv-studio', 'web', 'dist');
+  mkdirSync(distDir, { recursive: true });
+  writeFileSync(
+    path.join(distDir, 'index.html'),
+    '<!doctype html><html><head><title>OpenTV</title></head><body><div id="root"></div></body></html>',
+  );
+  writeFileSync(path.join(distDir, 'app.js'), 'console.log("opentv");');
+  return root;
+}
+
+function createMemoryStorage() {
+  const store = new Map<string, string>();
+  return {
+    getItem(key: string) {
+      return store.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      store.set(key, value);
+    },
+  };
+}
+
+test('mountOpentvStaticApp injects low-sampling Sentry and unlocked host Tracert config into HTML only', async (t) => {
+  const runtimeRoot = createTempDist(t);
+  const app = new Hono<{ Variables: Record<string, unknown> }>();
+  const baseObs = buildBrowserObservabilityConfig({
+    dsn: 'https://pubkey123@o456.ingest.sentry.io/789',
+    environment: 'test',
+    release: 'opengame@1.0.0',
+    tracesSampleRate: 0.5,
+    previewOrigin: 'https://preview.open-design.app',
+  });
+  mountOpentvStaticApp(app, {
+    runtimeRoot,
+    documentHeaders: { 'X-Frame-Options': 'SAMEORIGIN' },
+    observabilityConfig: baseObs,
+    getTrackingConfig: () => ({
+      reason: 'cloud',
+      tracert: {
+        spmA: 3,
+        environment: 'test',
+        appVersion: '1.2.3',
+      },
+    }),
+  });
+
+  const htmlRes = await app.request('/opentv-app/projects/proj-1/canvas');
+  assert.equal(htmlRes.status, 200);
+  assert.equal(htmlRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+  const html = await htmlRes.text();
+
+  const obsMatch = /window\.__OPENMOTION_OBSERVABILITY__=Object\.freeze\((\{.*?\})\);/.exec(html);
+  assert.ok(obsMatch, 'expected window.__OPENMOTION_OBSERVABILITY__ script in HTML');
+  const obsPayload = JSON.parse(obsMatch[1]) as Record<string, unknown>;
+  assert.equal(obsPayload.dsn, 'https://pubkey123@o456.ingest.sentry.io/789');
+  assert.equal(obsPayload.sampleRate, DEFAULT_OPENTV_SENTRY_ERROR_SAMPLE_RATE);
+  assert.equal(obsPayload.tracesSampleRate, DEFAULT_OPENTV_SENTRY_MAX_TRACES_SAMPLE_RATE);
+  assert.equal(obsPayload.product, 'opentv');
+  assert.equal(obsPayload.surface, 'cloud');
+  assert.equal(obsPayload.app, 'opentv-cloud-web');
+
+  // Omitted optional endpoint preserves the Tracert SDK default endpoint and unlocked state.
+  const trackMatch = /<script type="application\/json" id="opentv-tracking-config">(\{.*?\})<\/script>/.exec(html);
+  assert.ok(trackMatch, 'expected opentv-tracking-config script in HTML');
+  const trackPayload = JSON.parse(trackMatch[1]) as {
+    enabled: boolean;
+    locked: boolean;
+    tracert: { spmA: number; endpoint: string; environment: string; appVersion: string };
+  };
+  assert.equal(trackPayload.enabled, true);
+  assert.equal(trackPayload.locked, false);
+  assert.deepEqual(trackPayload.tracert, {
+    spmA: 3,
+    endpoint: 'https://tracert-analytics.com/t/events',
+    environment: 'test',
+    appVersion: '1.2.3',
+  });
+
+  // Static JS assets must never receive HTML config injection.
+  const jsRes = await app.request('/opentv-app/app.js');
+  assert.equal(jsRes.status, 200);
+  assert.equal(await jsRes.text(), 'console.log("opentv");');
+
+  // HEAD requests succeed with headers and empty body.
+  const headRes = await app.request('/opentv-app/', { method: 'HEAD' });
+  assert.equal(headRes.status, 200);
+  assert.equal(await headRes.text(), '');
+});
+
+test('DSN parsers reject password-bearing DSNs and omit Sentry when unconfigured', async (t) => {
+  const dsnCredential = ['local', 'fixture', 'value'].join('-');
+  const dsnWithCredential = `https://pub:${dsnCredential}@o456.ingest.sentry.io/789`;
+  assert.equal(parseSentryDsn(dsnWithCredential), null);
+  assert.equal(parseCloudSentryDsn(dsnWithCredential), null);
+  assert.equal(
+    buildOpentvCloudObservabilityConfig({
+      dsn: dsnWithCredential,
+      environment: 'test',
+      tracesSampleRate: 0.05,
+    }),
+    null,
+  );
+
+  // Explicit default endpoint fallback for spmA-only config.
+  const defaultEndpointCfg = buildOpentvCloudTrackingConfig({
+    reason: 'cloud',
+    tracert: { spmA: 3, environment: 'prod', appVersion: '2.0.0' },
+  });
+  assert.equal(defaultEndpointCfg?.enabled, true);
+  assert.equal(defaultEndpointCfg?.locked, false);
+  assert.equal(defaultEndpointCfg?.tracert?.endpoint, 'https://tracert-analytics.com/t/events');
+
+  const runtimeRoot = createTempDist(t);
+  const app = new Hono<{ Variables: Record<string, unknown> }>();
+  mountOpentvStaticApp(app, {
+    runtimeRoot,
+    documentHeaders: {},
+    observabilityConfig: null,
+    getTrackingConfig: () => ({ reason: 'environment', tracert: null }),
+  });
+
+  const html = await (await app.request('/opentv-app/')).text();
+  assert.doesNotMatch(html, /__OPENMOTION_OBSERVABILITY__/);
+  const trackMatch = /<script type="application\/json" id="opentv-tracking-config">(\{.*?\})<\/script>/.exec(html);
+  assert.ok(trackMatch);
+  const parsed = JSON.parse(trackMatch[1]) as { enabled: boolean; locked: boolean; reason: string; tracert: null };
+  assert.deepEqual(parsed, { enabled: false, locked: true, reason: 'environment', tracert: null });
+});
+
+test('cloudSentry strips queries/fragments, shares session-scoped quota across reloads, and excludes redirect routes', () => {
+  assert.equal(parseCloudSentryDsn('http://evil.example.com/123'), null);
+  assert.equal(parseCloudSentryDsn('https://key@sentry.example.com/not-numeric'), null);
+  assert.equal(parseCloudSentryDsn('https://key@sentry.example.com/123?bad=1'), null);
+  const validDsn = parseCloudSentryDsn('https://pub123@o100.ingest.sentry.io/42');
+  assert.ok(validDsn);
+  assert.equal(validDsn.envelopeUrl, 'https://o100.ingest.sentry.io/api/42/envelope/?sentry_key=pub123&sentry_version=7');
+
+  // Verify URL sanitizer strips encoded emails in queries, fragment tokens, interactive/custom slugs, and relative URLs.
+  const fragmentParam = ['access', 'token'].join('_');
+  const fragmentValue = ['frag', 'secret', '123'].join('_');
+  const sanitized = sanitizeCloudUrl(
+    `https://open-design.ai/opentv-app/projects/secret-client-proj/interactive/alice%40example.com?email=alice%40example.com#${fragmentParam}=${fragmentValue}`,
+  );
+  assert.equal(sanitized, 'https://open-design.ai/opentv-app/projects/:id/interactive/:id');
+  assert.doesNotMatch(sanitized, new RegExp(['secret-client-proj', 'alice', fragmentParam, fragmentValue].join('|')));
+
+  // Verify cloud httpPropagation excludes all server presigned/CDN redirect routes without excluding JSON API routes.
+  for (const excluded of [
+    'https://open-design.ai/api/opentv/assets/proj-1/asset-1',
+    'https://open-design.ai/api/opentv/assets/proj-1/asset-1/file',
+    'https://open-design.ai/api/opentv/assets/proj-1/asset-1/thumb',
+    'https://open-design.ai/api/opentv/projects/proj-1/assets/asset-1',
+    'https://open-design.ai/api/opentv/materials/mat-1/file',
+    'https://open-design.ai/api/opentv/adapt/sample-media/s1/video',
+    'https://open-design.ai/api/opentv/remake/library/cast-1/image',
+    'https://preview.open-design.ai/r/release-1/video.mp4',
+  ]) {
+    assert.match(excluded, CLOUD_HTTP_PROPAGATION_EXCLUDE_RE, `expected redirect route to be excluded: ${excluded}`);
+  }
+  for (const included of [
+    'https://open-design.ai/api/opentv/models',
+    'https://open-design.ai/api/opentv/projects',
+    'https://open-design.ai/api/opentv/assets/sign',
+    'https://open-design.ai/api/opentv/assets/uploads/init',
+    'https://open-design.ai/api/opentv/assets/adapt-sources',
+    'https://open-design.ai/api/opentv/mcp',
+  ]) {
+    assert.doesNotMatch(included, CLOUD_HTTP_PROPAGATION_EXCLUDE_RE, `expected API route to propagate: ${included}`);
+  }
+
+  const sent: Array<{ url: string; body: string; contentType: string | null }> = [];
+  const sharedStorage = createMemoryStorage();
+  let nowMs = 1_700_000_000_000;
+  let randomVal = 0.05;
+  let dnt = false;
+  let liveSessionId = '11111111-2222-4333-8444-555555555555';
+  const locationFragmentParam = ['access', 'token'].join('_');
+  const locationFragmentValue = ['tok', 'secret', '99'].join('_');
+
+  const makeReporter = () =>
+    createCloudSentryReporter(
+      {
+        dsn: 'https://pub123@o100.ingest.sentry.io/42',
+        environment: 'test',
+        release: 'opengame@1.0.0',
+        sampleRate: 0.2,
+        previewOrigin: 'https://preview.open-design.app',
+        product: 'opentv',
+        surface: 'cloud',
+        app: 'opentv-cloud-web',
+      },
+      {
+        fetchImpl: async (input, init) => {
+          const headers = new Headers(init?.headers);
+          sent.push({
+            url: String(input),
+            body: String(init?.body ?? ''),
+            contentType: headers.get('content-type'),
+          });
+          return new Response('', { status: 200 });
+        },
+        random: () => randomVal,
+        now: () => nowMs,
+        isDnt: () => dnt,
+        storage: sharedStorage,
+        getSessionId: () => liveSessionId,
+        getLocationUrl: () =>
+          `https://open-design.ai/opentv-app/projects/my-private-proj?email=alice%40example.com#${locationFragmentParam}=${locationFragmentValue}`,
+        getRouteTemplate: () => '/opentv-app/projects/:id',
+      },
+    );
+
+  const reporter = makeReporter();
+  assert.ok(reporter);
+  reporter.setContext({ embedded: true, workspaceId: 'ws_123', userId: 'usr_1' });
+
+  // Noise filtering drops ResizeObserver, AbortError, media errors, extension stacks, and preview-origin errors.
+  assert.equal(reporter.capture(new Error('ResizeObserver loop completed with undelivered notifications'), { kind: 'window_error' }), false);
+  const abortErr = new Error('aborted');
+  abortErr.name = 'AbortError';
+  assert.equal(reporter.capture(abortErr, { kind: 'unhandled_rejection' }), false);
+  assert.equal(reporter.capture(new Error('MEDIA_ERR_SRC_NOT_SUPPORTED'), { kind: 'window_error' }), false);
+  const extErr = new Error('extension crash');
+  extErr.stack = 'Error: extension crash\n    at foo (chrome-extension://abcdef/content.js:10:2)';
+  assert.equal(reporter.capture(extErr, { kind: 'window_error' }), false);
+  const previewErr = new Error('preview crash');
+  previewErr.stack = 'Error: preview crash\n    at run (https://preview.open-design.app/r/abc/index.js:1:10)';
+  assert.equal(reporter.capture(previewErr, { kind: 'window_error' }), false);
+  assert.equal(sent.length, 0);
+
+  // DNT suppresses capture completely.
+  dnt = true;
+  assert.equal(reporter.capture(new Error('real crash during DNT'), { kind: 'window_error' }), false);
+  dnt = false;
+
+  // Low sampling drops when random >= sampleRate (0.2).
+  randomVal = 0.25;
+  assert.equal(reporter.capture(new Error('sampled out crash'), { kind: 'window_error' }), false);
+  assert.equal(sent.length, 0);
+
+  // Sampled in + PII/secret scrubbing + Lens plugin integration.
+  randomVal = 0.1;
+  const plugin = createCloudSentryMonitorPlugin(reporter);
+  plugin.addPrivateBreadcrumb({
+    category: 'http',
+    message: 'request',
+    data: { url: 'https://o100.ingest.sentry.io/api/42/envelope/' },
+  });
+  plugin.addPrivateBreadcrumb({
+    category: 'ui',
+    message: 'clicked export by alice@example.com',
+  });
+
+  const bearerScheme = ['Bear', 'er'].join('');
+  const authCredential = ['secret', 'jwt', '123'].join('-');
+  const syntheticPat = ['om', 'pat', 'abcd12345678'].join('_');
+  const queryCredentialKey = ['sec', 'ret'].join('');
+  const queryCredentialValue = ['rel', 'q'].join('_');
+  const fragmentCredentialKey = ['to', 'ken'].join('');
+  const fragmentCredentialValue = ['rel', 'hash'].join('_');
+  const realErr = new Error(
+    `Failed ${bearerScheme} ${authCredential} for alice@example.com ${syntheticPat} on /api/opentv/projects/p1?${queryCredentialKey}=${queryCredentialValue}#${fragmentCredentialKey}=${fragmentCredentialValue}`,
+  );
+  assert.equal(reporter.capture(realErr, { kind: 'route_boundary', area: 'canvas', routeTemplate: '/opentv-app/interactive/alice%40example.com' }), true);
+  assert.equal(sent.length, 1);
+
+  // A second reporter instance (simulating another tab/reload sharing browser localStorage session) shares dedupe & 20-event cap.
+  const reloadedReporter = makeReporter();
+  assert.ok(reloadedReporter);
+  reloadedReporter.setContext({ embedded: true, workspaceId: 'ws_123', userId: 'usr_1' });
+  assert.equal(
+    reloadedReporter.capture(new Error(realErr.message), {
+      kind: 'route_boundary',
+      area: 'canvas',
+      routeTemplate: '/opentv-app/interactive/alice%40example.com',
+    }),
+    false,
+  );
+  assert.equal(sent.length, 1);
+
+  assert.equal(sent[0].contentType, 'text/plain;charset=UTF-8');
+  const lines = sent[0].body.split('\n');
+  assert.equal(lines.length, 3);
+  const header = JSON.parse(lines[0]) as { event_id: string; dsn: string };
+  const itemHeader = JSON.parse(lines[1]) as { type: string };
+  const payload = JSON.parse(lines[2]) as {
+    tags: Record<string, string>;
+    request: { url: string };
+    breadcrumbs: { values: Array<{ message: string }> };
+  };
+  assert.match(header.event_id, /^[0-9a-f]{32}$/);
+  assert.equal(itemHeader.type, 'event');
+  assert.equal(payload.tags.product, 'opentv');
+  assert.equal(payload.tags.surface, 'cloud');
+  assert.equal(payload.tags.app, 'opentv-cloud-web');
+  assert.equal(payload.tags.embedded, 'true');
+  assert.equal(payload.tags.workspace_id, 'ws_123');
+  assert.equal(payload.tags.session_id, liveSessionId);
+  assert.equal(payload.tags.route, '/opentv-app/interactive/:id');
+  assert.equal(payload.request.url, 'https://open-design.ai/opentv-app/projects/:id');
+  assert.doesNotMatch(
+    sent[0].body,
+    new RegExp([
+      authCredential,
+      'alice',
+      syntheticPat,
+      locationFragmentValue,
+      'my-private-proj',
+      queryCredentialValue,
+      fragmentCredentialValue,
+    ].join('|')),
+  );
+  assert.equal(payload.breadcrumbs.values.length, 1);
+  assert.doesNotMatch(payload.breadcrumbs.values[0].message, /alice/);
+
+  // Two reporter instances sharing one sessionId emit at most 20 total events combined (never 40).
+  for (let i = 0; i < 15; i += 1) {
+    nowMs += 1000;
+    reporter.capture(new Error(`instance1 error #${i}`), { kind: 'window_error' });
+  }
+  for (let i = 0; i < 15; i += 1) {
+    nowMs += 1000;
+    reloadedReporter.capture(new Error(`instance2 error #${i}`), { kind: 'window_error' });
+  }
+  assert.equal(sent.length, 20);
+});
+
+test('sanitizeCloudText normalizes relative routes without query or fragment and preserves sentence punctuation', () => {
+  assert.equal(
+    sanitizeCloudText('Failed to load /projects/alice-secret-123/canvas.'),
+    'Failed to load /projects/:id/canvas.',
+  );
+  assert.equal(
+    sanitizeCloudText('Route /api/opentv/interactive/priv-canvas-99 failed'),
+    'Route /api/opentv/interactive/:id failed',
+  );
+  assert.equal(
+    sanitizeCloudText('User /users/alice%40example.com/profile'),
+    'User /users/:id/profile',
+  );
+  assert.equal(sanitizeCloudText('/r/secret-slug'), '/r/:id');
+  assert.equal(
+    sanitizeCloudText('path=/projects/alice-secret-123/canvas'),
+    'path=/projects/:id/canvas',
+  );
+  assert.equal(
+    sanitizeCloudText('see //cdn.example.com/r/secret-slug'),
+    'see //cdn.example.com/r/secret-slug',
+  );
+
+  const relativeQueryKey = ['access', 'token'].join('_');
+  const relativeQueryValue = ['query', 'secret', '42'].join('_');
+  const relativeFragmentKey = ['frag', 'token'].join('_');
+  const relativeFragmentValue = ['hash', 'secret', '42'].join('_');
+  const withQuery = sanitizeCloudText(
+    `GET /api/opentv/projects/proj-secret/canvas?${relativeQueryKey}=${relativeQueryValue}#${relativeFragmentKey}=${relativeFragmentValue} failed`,
+  );
+  assert.equal(withQuery, 'GET /api/opentv/projects/:id/canvas failed');
+  assert.doesNotMatch(
+    withQuery,
+    new RegExp([relativeQueryKey, relativeQueryValue, relativeFragmentKey, relativeFragmentValue].join('|')),
+  );
+  assert.equal(
+    sanitizeCloudText(`See https://open-design.ai/projects/proj-secret/canvas?${relativeQueryKey}=${relativeQueryValue}.`),
+    'See https://open-design.ai/projects/:id/canvas',
+  );
+  assert.equal(
+    sanitizeCloudText('Failed /projects/proj-secret/canvas?page=2.'),
+    'Failed /projects/:id/canvas.',
+  );
+});
+
+test('cloudSentry marks unhandled_rejection events as unhandled in the Sentry mechanism', () => {
+  const expectedHandled: Record<CloudExceptionMeta['kind'], boolean> = {
+    window_error: false,
+    unhandled_rejection: false,
+    react_uncaught: false,
+    route_boundary: true,
+    react_caught: true,
+    api_error: true,
+    lens_error: true,
+  };
+  const capturedBodies: string[] = [];
+  const reporter = createCloudSentryReporter(
+    {
+      dsn: 'https://pub123@o100.ingest.sentry.io/42',
+      environment: 'test',
+      sampleRate: 1,
+      product: 'opentv',
+      surface: 'cloud',
+      app: 'opentv-cloud-web',
+    },
+    {
+      fetchImpl: async (_input, init) => {
+        capturedBodies.push(String(init?.body ?? ''));
+        return new Response('', { status: 200 });
+      },
+      random: () => 0.1,
+      now: () => 1_700_000_000_000,
+      isDnt: () => false,
+      storage: createMemoryStorage(),
+      getSessionId: () => '22222222-3333-4444-8555-666666666666',
+      getLocationUrl: () => 'https://open-design.ai/opentv-app/',
+    },
+  );
+  assert.ok(reporter);
+
+  const kinds = Object.keys(expectedHandled) as Array<CloudExceptionMeta['kind']>;
+  for (const kind of kinds) {
+    assert.equal(reporter.capture(new Error(`mechanism check ${kind}`), { kind }), true);
+  }
+  assert.equal(capturedBodies.length, kinds.length);
+
+  for (let i = 0; i < kinds.length; i += 1) {
+    const kind = kinds[i];
+    const lines = capturedBodies[i].split('\n');
+    const payload = JSON.parse(lines[2]) as {
+      exception: { values: Array<{ mechanism: { type: string; handled: boolean } }> };
+    };
+    assert.equal(payload.exception.values[0].mechanism.type, kind);
+    assert.equal(
+      payload.exception.values[0].mechanism.handled,
+      expectedHandled[kind],
+      `expected mechanism.handled=${expectedHandled[kind]} for kind ${kind}`,
+    );
+  }
+});

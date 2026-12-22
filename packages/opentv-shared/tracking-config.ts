@@ -172,7 +172,7 @@ export interface BuiltOutboundLink {
 
 export type TracertEnvironment = 'prod' | 'test';
 export type TrackingLockReason = 'environment' | 'unconfigured' | 'dev_mode' | null;
-export type TrackingSurface = 'web' | 'desktop' | 'external_mcp' | 'server';
+export type TrackingSurface = 'cloud' | 'web' | 'desktop' | 'external_mcp' | 'server';
 
 export interface BrowserTracertConfig {
   readonly buildChannel?: 'source' | 'stable' | 'candidate';

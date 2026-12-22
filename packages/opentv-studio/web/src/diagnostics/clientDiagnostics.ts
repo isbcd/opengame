@@ -1,5 +1,7 @@
 import { faultSummary } from '../../../../../packages/opentv-shared/desktop-fault.ts';
+import { isCloud } from '../api/cloud.ts';
 import { diagnostics, getHost } from '../host.ts';
+import { captureCloudException } from '../observability/cloudSentry.ts';
 
 export type ClientDiagnosticErrorKind =
   | 'route_boundary'
@@ -40,7 +42,7 @@ export function normalizeClientRoute(pathname?: string): string | undefined {
   return raw
     .split('?')[0]
     .split('#')[0]
-    .replace(/\/(projects|canvases|canvas|storyboard|remake|jobs|sessions|nodes|assets|templates|skills)\/[^/]+/g, '/$1/:id')
+    .replace(/\/(projects|canvases|canvas|storyboard|interactive|stories|releases|remake|adapt|materials|jobs|sessions|nodes|assets|templates|skills)\/[^/]+/g, '/$1/:id')
     .slice(0, 120);
 }
 
@@ -85,6 +87,15 @@ export function recordClientDiagnosticError(input: {
       }
     } catch { /* The host may still be bootstrapping. */ }
   }
+  if (isCloud() && (input.kind !== 'api_error' || (typeof input.status === 'number' && input.status >= 500))) {
+    captureCloudException(input.error ?? new Error(entry.code ?? entry.errorName ?? input.kind), {
+      kind: input.kind,
+      routeTemplate: entry.routeTemplate,
+      ...(entry.status !== undefined ? { status: entry.status } : {}),
+      ...(entry.code ? { code: entry.code } : {}),
+      ...(entry.chunkFailed ? { tags: { chunk_failed: true } } : {}),
+    });
+  }
   clientErrors.push(entry);
   if (clientErrors.length > MAX_CLIENT_ERRORS) {
     clientErrors.splice(0, clientErrors.length - MAX_CLIENT_ERRORS);
@@ -95,7 +106,11 @@ export function installGlobalClientDiagnostics(): void {
   if (globalInstalled || typeof window === 'undefined') return;
   globalInstalled = true;
   window.addEventListener('error', (event) => {
-    recordClientDiagnosticError({ kind: 'window_error', error: event.error });
+    const fallbackError = new Error(event.message || 'Window error');
+    if (event.filename) {
+      fallbackError.stack = `Error: ${fallbackError.message}\n    at ${event.filename}:${event.lineno || 0}:${event.colno || 0}`;
+    }
+    recordClientDiagnosticError({ kind: 'window_error', error: event.error ?? fallbackError });
   });
   window.addEventListener('unhandledrejection', (event) => {
     recordClientDiagnosticError({ kind: 'unhandled_rejection', error: event.reason });
