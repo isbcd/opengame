@@ -172,7 +172,18 @@ function DeliverableKitBundleCard({
         onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
       } else {
         const result = await downloadDeliverableKitZip(packableArtifacts, { kitTitle, cloud });
-        onNotify?.(t('Downloaded {name}', { name: result.filename }), 'info');
+        if (result.failedCount > 0) {
+          onNotify?.(
+            t('Downloaded {name} ({included} included, {failed} failed)', {
+              name: result.filename,
+              included: result.includedCount,
+              failed: result.failedCount,
+            }),
+            'error',
+          );
+        } else {
+          onNotify?.(t('Downloaded {name}', { name: result.filename }), 'info');
+        }
       }
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');

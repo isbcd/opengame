@@ -369,6 +369,59 @@ describe('DeliverableKitBundleCard', () => {
     ]);
   });
 
+  it('surfaces a partial-download error notification when some deliverables fail to package into the client ZIP', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/a3/')) {
+        return new Response(null, { status: 404 });
+      }
+      return new Response(new Uint8Array([9, 8, 7]), {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      });
+    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:partial-kit');
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const onNotify = vi.fn();
+    const posters = coffeeKitArtifacts.slice(1, 4);
+
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <DeliverablesTurnGroup
+              deliverableArtifacts={posters}
+              heroDeliverables={posters}
+              supportingAssets={[]}
+              heroPreviewGallery={posters}
+              useHeroSingleLayout={false}
+              chatId="chat-partial-zip"
+              chatTitle="Partial Poster Set"
+              onOpenArtifactId={vi.fn()}
+              onNotify={onNotify}
+            />
+          </I18nProvider>,
+        );
+      });
+
+      const zipBtn = host.querySelector<HTMLButtonElement>('.om-sa-kit-bundle-cta')!;
+      await act(async () => zipBtn.click());
+
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(onNotify).toHaveBeenCalledWith(
+        expect.stringMatching(/partial-poster-set\.zip.*2.*1/),
+        'error',
+      );
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
   it('produces valid ZIP headers from buildStoredZip', () => {
     const zip = buildStoredZip([{ name: 'kit/hello.txt', data: 'world' }]);
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
