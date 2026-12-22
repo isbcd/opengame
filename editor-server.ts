@@ -108,6 +108,8 @@ export async function serveEditorFile(url: URL, res: ServerResponse, req?: Incom
   else if (/^\/game-preview-drafts\/[a-z0-9-]+\.mp4$/.test(url.pathname)) relative = 'library/game-previews/' + path.posix.basename(url.pathname);
   else if (url.pathname === '/favicon.svg') relative = 'packages/design-system/brand/favicon.svg';
   else if (/^\/editor-assets\/[a-zA-Z0-9_.-]+$/.test(url.pathname)) relative = 'studio/build' + url.pathname;
+  else if (/^\/motion-starters\/[a-z0-9-]+\.(?:jpg|webp|mp4)$/.test(url.pathname)
+    || /^\/motion-hover\/[a-f0-9]{16}\.mp4$/.test(url.pathname)) relative = 'studio/build' + url.pathname;
   else if (/^\/guide-assets\/viewer\.(js|css)$/.test(url.pathname)) relative = 'studio/build' + url.pathname;
   else if (
     /^\/web\/catalog\/(?:hyperframes|template-frames|provenance|covers)\.json$/.test(url.pathname)
@@ -195,6 +197,7 @@ export async function serveEditorFile(url: URL, res: ServerResponse, req?: Incom
     res.end(data);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if (relative.startsWith('studio/build/motion-starters/') || relative.startsWith('studio/build/motion-hover/')) return false;
     res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end(relative.endsWith('index.html') ? '编辑器尚未构建。请运行 npm run build:studio。' : '编辑器资源不存在，请刷新页面。');
   }

@@ -34,8 +34,12 @@ export const templates = [
     author: 'OpenMotion', poster: templatePoster(welcomeTemplateId), source: 'https://github.com/nexu-io/openmotion/tree/main/template-library/openmotion-welcome' },
 ]);
 
+export function lookupTemplate(id: string) {
+  return templates.find(item => item.id === id) ?? starterTemplates.find(item => item.id === id);
+}
+
 export function findTemplate(id: string) {
-  const template = templates.find(item => item.id === id) ?? starterTemplates.find(item => item.id === id);
+  const template = lookupTemplate(id);
   if (!template) throw new Error('模板不存在');
   return template;
 }
