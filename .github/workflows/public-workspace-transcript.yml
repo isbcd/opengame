@@ -1,0 +1,113 @@
+name: Public workspace and transcript checks
+
+on:
+  push:
+    branches: [test/public-workspace-transcript-checks]
+
+permissions:
+  contents: read
+
+env:
+  APP_TELEMETRY: '0'
+
+jobs:
+  workspace:
+    name: Workspace reliability (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      TARGET: '7e982e750e065a0d4bc0d857f4539fb9792ccaeb'
+    steps:
+      - &checkout
+        uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ env.TARGET }}
+          fetch-depth: 2
+          lfs: false
+          persist-credentials: false
+      - &verify
+        name: Verify exact source commit and print tree
+        shell: bash
+        run: |
+          git log -1 --format='commit=%H tree=%T'
+          test "$(git rev-parse HEAD)" = "$TARGET"
+      - &node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26.11.1'
+          package-manager-cache: false
+      - &install
+        name: Install public dependencies
+        shell: bash
+        run: |
+          npm ci --include=dev --no-audit --no-fund --cache "$RUNNER_TEMP/npm-cache"
+          for name in pilot-sdk shelf-sdk; do
+            if [ -e "node_modules/@powerformer-internal/$name/package.json" ]; then
+              echo "::error::Unexpected private SDK in public installation"
+              exit 1
+            fi
+          done
+      - name: Check ownership recovery, read verification and immutable snapshots
+        run: node --experimental-strip-types --test tests/process-lock.test.ts tests/version-reads.test.ts tests/capture-retry.test.ts tests/hyperframes-startup.test.ts tests/command-lifecycle.test.ts tests/windows-install-recovery.test.ts
+
+  transcript:
+    name: Transcript (${{ matrix.target }}, ${{ matrix.attempt }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - '7e982e750e065a0d4bc0d857f4539fb9792ccaeb'
+          - '08a122c1031c78bc086af21f37a42c68ccd286d8'
+        attempt: [1, 2, 3, 4, 5]
+    env:
+      TARGET: ${{ matrix.target }}
+      HYPERFRAMES_BROWSER_PATH: /usr/bin/google-chrome
+      HYPERFRAMES_FFMPEG_PATH: /usr/bin/ffmpeg
+      HYPERFRAMES_FFPROBE_PATH: /usr/bin/ffprobe
+    steps:
+      - *checkout
+      - *verify
+      - *node
+      - name: Download regression media and install rendering test tools
+        shell: bash
+        run: |
+          (
+            git lfs pull --include="docs/readme/**,library/**,examples/**" --exclude=""
+            npm run media:pull
+          ) &
+          media_pid=$!
+          (
+            "$HYPERFRAMES_BROWSER_PATH" --version
+            missing=()
+            for package in zip unzip ffmpeg fonts-noto-core; do
+              if [ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" != 'install ok installed' ]; then
+                missing+=("$package")
+              fi
+            done
+            if ((${#missing[@]})); then
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends "${missing[@]}"
+            fi
+          ) &
+          tools_pid=$!
+          status=0
+          wait "$media_pid" || status=1
+          wait "$tools_pid" || status=1
+          exit "$status"
+      - *install
+      - name: Build regression inputs
+        shell: bash
+        run: |
+          npm run build:studio &
+          studio_pid=$!
+          npm run build:tracking &
+          tracking_pid=$!
+          status=0
+          wait "$studio_pid" || status=1
+          wait "$tracking_pid" || status=1
+          exit "$status"
+      - name: Transcript workflow browser regression
+        shell: bash
+        run: node tests/transcript-browser.mjs "$RUNNER_TEMP/transcript-workflow"
