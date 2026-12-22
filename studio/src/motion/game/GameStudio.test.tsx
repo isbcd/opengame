@@ -175,7 +175,7 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
         if (override) return override;
       }
       // Only static hosts fall through to the HTML shell for a guest summary.
-      if (url === '/motion-api/account/summary' && method === 'GET' && getCachedCloudDisklessMode()) {
+      if (method === 'GET' && url.split('?')[0] === apiUrl('account/summary') && getCachedCloudDisklessMode()) {
         return jsonResponse({ authenticated: false }, 401);
       }
       if (url === '/motion-api/settings/account' && method === 'GET') {
