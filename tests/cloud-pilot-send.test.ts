@@ -40,7 +40,8 @@ import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
-import { pilotDesignCreation } from '../src/mcp/pilot-game-kernel.ts';
+import { pilotDesignCreation, pilotDesignReadSchema } from '../src/mcp/pilot-game-kernel.ts';
+import { validateInput } from '../shared/phase1-tools.ts';
 import {
   inferSuperAgentIntent,
   resolveSuperAgentTurnTrack,
@@ -1761,6 +1762,9 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.ok(followUp);
   assert.match(followUp, /Fast follow-up edits/);
   assert.match(followUp, /do NOT call `prototype_verify` or launch headless Chromium/);
+  assert.match(followUp, /never call `write`\/`read`\/`edit` on `\/tmp\/\*`/);
+  assert.match(followUp, /strictly mutually exclusive/);
+  assert.match(followUp, /at most ONCE/);
 
   const deckWithTpl = pilotDesignRuntimeGuidance({
     entryMode: 'slides',
@@ -1782,6 +1786,9 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(deckWithTpl, /NEVER run `mkdir` on `\/workspace\/projects\/_outputs`/);
   assert.match(deckWithTpl, /INSIDE `parameters: \{ \.\.\. \}` \(NEVER as top-level fields/);
   assert.match(deckWithTpl, /save it directly inside `\/workspace\/projects\/_outputs\/`/);
+  assert.match(deckWithTpl, /NEVER place the main deliverable in a sibling `poster\.html`/);
+  assert.match(deckWithTpl, /save `assets\/cover\.png` inside the mounted project BEFORE/);
+  assert.match(deckWithTpl, /no `time`/);
 
   const mediaOnly = pilotDesignRuntimeGuidance({
     entryMode: 'image',
@@ -1806,6 +1813,11 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   });
   assert.ok(motionOnly);
   assert.match(motionOnly, /Cloud sandbox path & tools rule/);
+  assert.match(motionOnly, /at most 3–4 hero\/key images/);
+  assert.match(motionOnly, /NO `_outputs\/assets\/` subdirectory/);
+  assert.match(motionOnly, /opendesign_project_write\(action="create"\)` requires `requestId`, `title`, and `requirements` and forbids `projectId`/);
+  assert.match(motionOnly, /`aspect_ratio` MUST be one of/);
+  assert.match(motionOnly, /never run 2–4 sequential 65s cloud MP4 re-exports/);
 
   const readOnlyActive = pilotDesignRuntimeGuidance({
     entryMode: 'design',
@@ -2472,4 +2484,29 @@ test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested de
     tools: [{ callId: 'dc1', name: 'mcp__open_design__opendesign_capability_run', text: 'Generating video' }],
   } as StreamUpdate);
   assert.equal(reconnectDraftTriggered, 1, 'reconnected translator must guard MCP-prefixed opendesign_capability_run in draft progress');
+});
+
+test('pilotDesignReadSchema accepts pagination limit and cursor for list action (OPEND-8313)', () => {
+  assert.doesNotThrow(() => {
+    validateInput(pilotDesignReadSchema, {
+      studio: 'design',
+      action: 'list',
+      limit: 20,
+      cursor: 'cursor-1',
+    });
+  });
+  assert.doesNotThrow(() => {
+    validateInput(pilotDesignReadSchema, {
+      studio: 'design',
+      action: 'get',
+      projectId: 'proj-1',
+    });
+  });
+  assert.throws(() => {
+    validateInput(pilotDesignReadSchema, {
+      studio: 'design',
+      action: 'list',
+      unknownKey: true,
+    });
+  }, /unknown arguments\.unknownKey/);
 });
