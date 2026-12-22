@@ -130,7 +130,7 @@ import {
   tryUploadSuperAgentAnnotationScreenshot,
 } from './superAgentClient';
 import { MotionProjectArtifactView, type MotionProjectArtifactHandle } from './MotionProjectArtifactView';
-import { TvCanvasArtifactView } from './TvCanvasArtifactView';
+import { TvCanvasArtifactView, type PendingTvCanvasFocus } from './TvCanvasArtifactView';
 import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLinkContext } from './PreviewLink';
@@ -2947,6 +2947,8 @@ export function ArtifactBrowserPane({
   onConsumeDeployRequest,
   pendingCodeFile,
   onConsumePendingCodeFile,
+  pendingTvFocus,
+  onConsumePendingTvFocus,
   onOpenAccountSettings,
   onOpenActionCardSettings,
   onAttachBrowserAnnotation,
@@ -2994,6 +2996,8 @@ export function ArtifactBrowserPane({
   onConsumeDeployRequest?: () => void;
   pendingCodeFile?: { artifactId: string; filePath: string; seq: number } | null;
   onConsumePendingCodeFile?: () => void;
+  pendingTvFocus?: PendingTvCanvasFocus | null;
+  onConsumePendingTvFocus?: (nonce: number) => void;
   onOpenAccountSettings?: () => void;
   /** Opens the settings a Super Agent account card points at (account or Model providers). */
   onOpenActionCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
@@ -3963,7 +3967,7 @@ export function ArtifactBrowserPane({
       return trialPin ? onUseGameInAgent(artifact, trialPin) : onUseGameInAgent(artifact);
     }
     : undefined;
-  const trialActionRail = activeArtifact && isGameTrial && gameFeed && trialFeedGame
+  const trialActionRail = activeArtifact && activeArtifact.kind === 'game-project' && isGameTrial && gameFeed && trialFeedGame
     && (activeGameProjectId || activeArtifact.url)
     && (!sourceCredit || sourceCredit.embeddable)
     && !previewBuild.isBuilding && !previewBuild.isDraftOrFailed
@@ -3971,6 +3975,7 @@ export function ArtifactBrowserPane({
     : undefined;
   const hasTrialActionRail = Boolean(trialActionRail);
   const toolbarSurpriseAction = !chatRunning && !previewBuild.isBuilding && !hasTrialActionRail
+    && (!activeArtifact || activeArtifact.kind === 'game-project')
     ? gameFeed?.onSurpriseMe
     : undefined;
   const externalHref = activeArtifact
@@ -4003,9 +4008,47 @@ export function ArtifactBrowserPane({
     : activeArtifact?.downloadUrl != null ? gameResourceUrl(activeArtifact.downloadUrl)
       : resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined;
 
-  const isGameStudio = !embeddedEditors || studioMode === 'game';
+  // Keep the horizontal session tab bar visible when entering a game trial feed inside a chat
+  // that already holds non-game artifacts so the user can always return to image/video/design tabs (OPEND-8471).
+  const hasNonGameSessionTab = openTabs.some(tab => tab.kind !== 'game-project');
+  const isGameStudio = (!embeddedEditors || studioMode === 'game')
+    && !(embeddedEditors && chatId && hasTrialActionRail && hasNonGameSessionTab);
   const designFullscreen = expanded && activeArtifact?.kind === 'design-project';
   const expandLabel = designFullscreen ? t('Exit fullscreen') : t(expanded ? 'Restore viewer' : 'Expand viewer');
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const onToggleExpandRef = useRef(onToggleExpand);
+  onToggleExpandRef.current = onToggleExpand;
+  const onOpenInDesignStudioRef = useRef(onOpenInDesignStudio);
+  onOpenInDesignStudioRef.current = onOpenInDesignStudio;
+  const onClosePaneRef = useRef(onClosePane);
+  onClosePaneRef.current = onClosePane;
+  const onAttachBrowserAnnotationRef = useRef(onAttachBrowserAnnotation);
+  onAttachBrowserAnnotationRef.current = onAttachBrowserAnnotation;
+  const embeddedDesignChatIdRef = useRef(chatId);
+  embeddedDesignChatIdRef.current = chatId;
+  const handleEmbeddedDesignNavigate = useCallback(({ projectId: nextProjectId }: { projectId?: string | null }) => {
+    if (nextProjectId) {
+      onOpenInDesignStudioRef.current(nextProjectId);
+    } else {
+      onClosePaneRef.current();
+    }
+  }, []);
+  const handleEmbeddedDesignAttach = useCallback((items: SuperAgentResourceAttachment[]) => {
+    const attach = onAttachBrowserAnnotationRef.current;
+    if (!attach) return false;
+    for (const item of items) {
+      attach(item, false, embeddedDesignChatIdRef.current);
+    }
+    return true;
+  }, []);
+  // Respect the explicit desired fullscreen boolean instead of blindly toggling `expanded`,
+  // preventing oscillation loops with FileViewer's companion fullscreen effect (OPEND-8435).
+  const handleEmbeddedDesignFullscreen = useCallback((nextFullscreen: boolean) => {
+    if (nextFullscreen !== expandedRef.current) {
+      onToggleExpandRef.current();
+    }
+  }, []);
   const isOpenDesignCloudArtifact = opendesignCloudEnabled && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
   const mergeDesignTools = !isGameStudio && !isOpenDesignCloudArtifact && !showNewTab && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
@@ -5618,25 +5661,10 @@ export function ArtifactBrowserPane({
                 projectId={activeArtifact.projectId}
                 externalRevision={`${activeArtifact.revision ?? ''}:${activeArtifact.presentedAt ?? activeArtifact.updatedAt ?? ''}`}
                 externalReloadKey={reloadKey}
-                onNavigateDesign={({ projectId: nextProjectId }) => {
-                  if (nextProjectId) {
-                    onOpenInDesignStudio(nextProjectId);
-                  } else {
-                    onClosePane();
-                  }
-                }}
-                onAttachAnnotations={
-                  onAttachBrowserAnnotation
-                    ? items => {
-                        for (const item of items) {
-                          onAttachBrowserAnnotation(item, false, chatId);
-                        }
-                        return true;
-                      }
-                    : undefined
-                }
+                onNavigateDesign={handleEmbeddedDesignNavigate}
+                onAttachAnnotations={onAttachBrowserAnnotation ? handleEmbeddedDesignAttach : undefined}
                 onActiveProjectAccessChange={onActiveDesignProjectAccessChange}
-                onToggleFullscreen={() => onToggleExpand()}
+                onToggleFullscreen={handleEmbeddedDesignFullscreen}
               />
             ) : (
               <EmbeddedDesignProjectEditor
@@ -5818,7 +5846,13 @@ export function ArtifactBrowserPane({
           />
           </GameRemixHost>
         ) : activeArtifact.kind === 'web' && activeArtifact.url && isTvCanvas ? (
-          <TvCanvasArtifactView url={activeArtifact.url} title={activeArtifact.title} reloadKey={reloadKey} />
+          <TvCanvasArtifactView
+            url={activeArtifact.url}
+            title={activeArtifact.title}
+            reloadKey={reloadKey}
+            pendingFocus={pendingTvFocus}
+            onConsumePendingFocus={onConsumePendingTvFocus}
+          />
         ) : activeArtifact.kind === 'web' && activeArtifact.url ? (
           (() => {
             const activeWebChatId = localPreviewArtifactIds?.has(activeArtifact.id) ? null : chatId;

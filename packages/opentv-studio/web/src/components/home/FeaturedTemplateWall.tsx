@@ -23,6 +23,9 @@ import {
   TemplateDetailModal,
 } from './TemplateDetailModal';
 import { filterVisibleCategories } from './templateHelpers';
+import { requestSuperAgentHandoff } from './superAgentHandoff';
+import { isStudioEmbed } from '../../utils/studioEmbed';
+import { cloudEnabled } from '../../api/cloud';
 
 interface FeaturedTemplateWallProps {
   variant?: 'home' | 'page';
@@ -78,6 +81,7 @@ export function FeaturedTemplateWall({
   const createProjectFromTemplate = useAppStore((s) => s.createProjectFromTemplate);
   const setNodes = useAppStore((s) => s.setNodes);
   const setEdges = useAppStore((s) => s.setEdges);
+  const requestFocusNode = useAppStore((s) => s.requestFocusNode);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const zh = locale === 'zh-CN';
@@ -331,6 +335,7 @@ export function FeaturedTemplateWall({
         setEdges(graph.edges, true);
       } else {
         const prompt = buildTemplateRemixPrompt(item, zh);
+        const handoffToSuperAgent = isStudioEmbed() && !cloudEnabled('CanvasDirector');
         created = await createProject({
           name: title,
           kind: item.kind,
@@ -339,6 +344,29 @@ export function FeaturedTemplateWall({
           initialPrompt: prompt,
           launchAgent: false,
         });
+        if (handoffToSuperAgent) {
+          const cid = useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
+          const handoff = await requestSuperAgentHandoff({
+            prompt,
+            title,
+            projectId: created.id,
+            ...(cid ? { canvasId: cid } : {}),
+            aspectRatio: item.aspectRatio,
+            autoSend: false,
+          });
+          if (handoff.handedOff && handoff.ok) {
+            pushToast(
+              zh ? `已基于「${title}」创建复刻项目，提示词已带入 SuperAgent` : `Created remix project for "${title}" in Super Agent`,
+              'success',
+            );
+            return;
+          }
+        }
+        const activeCanvas = useAppStore.getState().getActiveCanvas();
+        const briefNode = activeCanvas?.nodes.find((n) => n.id === 'node-initial-prompt') ?? activeCanvas?.nodes[0];
+        if (briefNode) {
+          requestFocusNode(briefNode.id);
+        }
       }
       const cid = useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
       void navigate(buildWorkspacePath(created.id, 'canvas', cid), {
@@ -347,7 +375,9 @@ export function FeaturedTemplateWall({
       pushToast(
         mode === 'canvas'
           ? (zh ? `已打开「${title}」，可直接微调或运行` : `Opened "${title}" in canvas`)
-          : (zh ? `已基于「${title}」创建复刻项目，提示词已写入 AI 导演台` : `Created remix project for "${title}"`),
+          : (!cloudEnabled('CanvasDirector')
+            ? (zh ? `已基于「${title}」创建复刻项目，复刻提示词已写入画布首节点` : `Created remix project for "${title}" with a starter brief node`)
+            : (zh ? `已基于「${title}」创建复刻项目，提示词已写入 AI 导演台` : `Created remix project for "${title}"`)),
         'success',
       );
     } catch (err) {
@@ -387,8 +417,8 @@ export function FeaturedTemplateWall({
                 ` · ${zh ? `共 ${featuredItems.length} 套` : `${featuredItems.length} total`}`}
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
-            <div className="otv-search-wrap" style={{ width: 'min(240px, 100%)', maxWidth: '100%' }}>
+          <div className="otv-featured-page-actions">
+            <div className="otv-search-wrap">
               <RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />
               <input
                 type="text"

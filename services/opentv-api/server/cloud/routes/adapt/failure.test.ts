@@ -103,3 +103,44 @@ it('reports a provider payment refusal separately from a failed download', async
   assert.deepEqual(await poll(), { ...job, errorCode: 'INSUFFICIENT_BALANCE' });
   assert.deepEqual(await poll('other'), job);
 });
+
+it('OPEND-8515: persists safe adapt download errorCode to tv_jobs so polling survives Redis misses and maps unrecognized URL failures to DOWNLOAD_FAILED', async () => {
+  const { db, api, job, poll, client } = fixture();
+  job.nodeId = 'adapt_analyze';
+  const origConnect = db.connect.bind(db);
+  (db as unknown as { connect: () => Promise<{ query: (sql: string, params?: unknown[]) => Promise<unknown>; release(): void }> }).connect = async () => {
+    const cx = await origConnect();
+    const origCxQuery = cx.query.bind(cx);
+    return {
+      query: async (sql: string, params?: unknown[]) => {
+        if (sql.includes('UPDATE tv_jobs SET status=CASE') && typeof params?.[2] === 'string') {
+          (job as Record<string, unknown>).errorCode = params[2];
+        }
+        return origCxQuery(sql as never, params as never);
+      },
+      release: () => cx.release(),
+    };
+  };
+  api.media = async () => {
+    throw new Error('unexpected yt-dlp crash');
+  };
+  await assert.rejects(
+    execute(db, { ...ticket, kind: 'adapt_analyze', ref: { videoUrl: 'https://x.com/OpenAI/status/123', sha: undefined } }, api),
+    { message: 'DOWNLOAD_FAILED' },
+  );
+  // Even when Redis is completely unavailable, durable tv_jobs.error_code still surfaces DOWNLOAD_FAILED.
+  client.get = async () => { throw new Error('Redis unavailable'); };
+  assert.deepEqual(await poll(), { ...job, errorCode: 'DOWNLOAD_FAILED' });
+
+  // Safe internal adapt model rejections & malformed JSON/suggestions map cleanly to ADAPT_ANALYSIS_FAILED while private errors stay hidden.
+  const f2 = fixture(500);
+  f2.job.nodeId = 'adapt_analyze';
+  await assert.rejects(execute(f2.db, { ...ticket, kind: 'adapt_analyze' }, f2.api), { message: 'Adapt generation rejected' });
+  assert.deepEqual(await f2.poll(), { ...f2.job, errorCode: 'ADAPT_ANALYSIS_FAILED' });
+
+  const f3 = fixture(200);
+  f3.job.nodeId = 'adapt_analyze';
+  f3.api.generate = async () => ({ logline: 'no suggestions array' });
+  await assert.rejects(execute(f3.db, { ...ticket, kind: 'adapt_analyze' }, f3.api), { message: 'Invalid suggestions' });
+  assert.deepEqual(await f3.poll(), { ...f3.job, errorCode: 'ADAPT_ANALYSIS_FAILED' });
+});

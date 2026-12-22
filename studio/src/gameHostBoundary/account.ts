@@ -1,4 +1,4 @@
-import { buildLoginUrl } from '../motion/accountLogin';
+import { buildLoginUrl, navigateToHostedLogin } from '../motion/accountLogin';
 import { dispatchPrivateAccountChanged, subscribePrivateAccountChanged } from '../motion/swrCache';
 
 export { notifyUpgradePlansOpened } from '../motion/upgradeRouting';
@@ -50,5 +50,5 @@ export function usePublishSession(_enabled: boolean): AbortSignal | undefined {
 }
 
 export function startPublishSignIn(attribution: { hookId: string; entryId: string; studio: string; workType: string }) {
-  window.location.assign(buildLoginUrl(undefined, attribution));
+  void navigateToHostedLogin(buildLoginUrl(undefined, attribution), { hookId: attribution.hookId });
 }

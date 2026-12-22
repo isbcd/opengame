@@ -366,7 +366,7 @@ import { createDbHandle, type Database, type DbHandle } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { projects } from '../db/schema/projects.ts';
-import { cloudDataRoot, gamePlayOrigins, getConfig, isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
+import { cloudDataRoot, gamePlayOrigins, getConfig, isCloudBridgeEnabled, isProductionCloudConfig, type AppConfig } from '../infra/config.ts';
 import type { NodeLensClient } from '@powerformer/lens/node';
 import { createLogger, type Logger } from '../infra/logger.ts';
 import {
@@ -384,11 +384,17 @@ import {
   METRICS_CONTENT_TYPE,
   beginHttpInFlight,
   elapsedSecondsSince,
+  initBrowserStabilitySignals,
+  isBrowserStabilitySignal,
   isMetricsScrapeAuthorized,
+  isSyntheticTraffic,
   normalizeHttpRouteLabel,
+  normalizeProductLabel,
   observeDependencyOp,
+  recordBrowserStabilitySignal,
   recordHttpRequest,
   renderPrometheusMetrics,
+  resolveMcpCallerSource,
 } from '../observability/metrics.ts';
 import { relocateFontCacheToDataDir, startScratchDiskMonitor } from '../observability/scratch-disk.ts';
 import {
@@ -1649,6 +1655,10 @@ function createCloudMediaJobsPort(deps: {
       );
     }
 
+    if (typeof input.assetId === 'string' && isUuid(input.assetId)) {
+      await deps.assets.assertAssetWritable(auth, input.assetId);
+    }
+
     const jobId = randomUUID();
     const inputPayload: Record<string, unknown> = {
       ...(grantOnly ? { requireSignupGrant: true } : {}),
@@ -1668,6 +1678,7 @@ function createCloudMediaJobsPort(deps: {
       ...(turnId ? { turnId } : {}),
       traceId: requestId,
       accountId: actorUserId,
+      ownerUserId: auth.userId,
       workspaceType: auth.workspaceType ?? 'personal',
       prompt,
       parameters,
@@ -4074,6 +4085,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const scenarioStores = createPgScenarioStores(db, storage);
   cloudScenarioStores = scenarioStores;
   const designStudioEnabled = isCloudBridgeEnabled(config) && cloudDesignStudioEnabled(config, Boolean(db));
+  const pilotTvPort =
+    config.OPENTV_INTERNAL_BASE_URL && config.OPENTV_SUPERAGENT_SERVICE_TOKEN
+      ? createHttpPilotTvPort({
+          baseUrl: config.OPENTV_INTERNAL_BASE_URL,
+          serviceToken: config.OPENTV_SUPERAGENT_SERVICE_TOKEN,
+          fetchImpl: lens.createFetch({ spanNamePrefix: 'opentv-internal' }),
+        })
+      : undefined;
+
   const mcpDispatcher = new McpToolDispatcher(
     config,
     { ...createMcpDomainPorts({
@@ -4100,14 +4120,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         : undefined,
       mediaJobs,
     }), gamePublication: publication, motionPublication, designPublication, wechatPublish, publishApprovals, balanceCircuitRedis, mcpRecovery,
-    ...(config.OPENTV_INTERNAL_BASE_URL && config.OPENTV_SUPERAGENT_SERVICE_TOKEN
-      ? {
-          pilotTv: createHttpPilotTvPort({
-            baseUrl: config.OPENTV_INTERNAL_BASE_URL,
-            serviceToken: config.OPENTV_SUPERAGENT_SERVICE_TOKEN,
-          }),
-        }
-      : {}),
+    ...(pilotTvPort ? { pilotTv: pilotTvPort } : {}),
     // The cloud Pilot Agent's game tools run in the bridge against the Shelf revision Pilot committed (OPEND-6188).
     ...(isCloudBridgeEnabled(config)
       ? {
@@ -4151,7 +4164,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           },
         }
       : {}) },
-    { cloudTracking },
+    { cloudTracking, logger },
   );
 
   const templateGames = new BuiltinTemplateGameSource({
@@ -4212,7 +4225,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         appOrigin: appOriginUrl.origin,
       })
     : undefined;
-  const externalGameTool = deps.externalGameTool ?? ((shelfForGames && gameSearchProjects && publication) || externalDesignHandler ? createExternalGameTool({
+  const externalGameTool = deps.externalGameTool ?? ((shelfForGames && gameSearchProjects && publication) || externalDesignHandler || pilotTvPort ? createExternalGameTool({
     ...(shelfForGames && gameSearchProjects && publication ? {
       projects: gameSearchProjects,
       shelf: shelfForGames,
@@ -4223,6 +4236,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         (await loadCloudBridge(config, authStore)).refreshGameDelivery(owner, gameId, trackingActor),
     } : {}),
     ...(externalDesignHandler ? { design: externalDesignHandler } : {}),
+    ...(pilotTvPort ? { tv: pilotTvPort } : {}),
     appOrigin: appOriginUrl.origin,
   }) : undefined);
 
@@ -4396,10 +4410,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
       area: c.req.path,
       tags: { method: c.req.method },
     });
+    const path = c.req.path;
+    const isMcpTraffic = path === '/mcp' || path.startsWith('/mcp/') || auth?.entry === 'mcp';
+    const route = normalizeHttpRouteLabel(routePath(c), path, 500);
+    const callerSource = isMcpTraffic && auth ? resolveMcpCallerSource(auth) : undefined;
     logger.error('Unhandled API error', {
       error,
+      product: normalizeProductLabel(config.APP_PRODUCT),
       method: c.req.method,
-      path: c.req.path,
+      path,
+      route,
+      ...(callerSource ? { caller_source: callerSource } : {}),
       ...(auth ? { userId: auth.userId, workspaceId: auth.workspaceId, authMethod: auth.authMethod } : {}),
       ...(auth?.clientId ? { clientId: auth.clientId } : {}),
     });
@@ -4414,20 +4435,32 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.res?.status ?? 500;
   };
 
+  const isTrustedSynthetic = (c: Context<AuthEnv>): boolean =>
+    isSyntheticTraffic({
+      url: c.req.url,
+      headers: c.req.raw.headers,
+      remoteAddress: (c.env as Partial<HttpBindings> | undefined)?.incoming?.socket?.remoteAddress,
+      authToken: config.SYNTHETIC_PROBE_TOKEN,
+      allowUntrustedMarkers: !isProductionCloudConfig(config),
+    });
+
   app.use('*', async (c, next) => {
     const endInFlight = beginHttpInFlight();
     const startNs = process.hrtime.bigint();
+    const synthetic = isTrustedSynthetic(c);
     try {
       await next();
     } finally {
       endInFlight();
-      const status = resolveResponseStatus(c);
-      recordHttpRequest({
-        method: c.req.method,
-        route: normalizeHttpRouteLabel(routePath(c), c.req.path, status),
-        status,
-        durationSeconds: elapsedSecondsSince(startNs),
-      });
+      if (!synthetic) {
+        const status = resolveResponseStatus(c);
+        recordHttpRequest({
+          method: c.req.method,
+          route: normalizeHttpRouteLabel(routePath(c), c.req.path, status),
+          status,
+          durationSeconds: elapsedSecondsSince(startNs),
+        });
+      }
     }
   });
 
@@ -4447,17 +4480,25 @@ export function createApiApp(deps: CreateApiAppDeps): {
       return;
     }
     const startedAt = Date.now();
+    const synthetic = isTrustedSynthetic(c);
     await next();
     const auth = c.get('auth') as AuthContext | undefined;
     if (auth) {
       lens.identify(auth.userId);
       lens.setContext({ workspaceId: auth.workspaceId });
     }
+    const status = resolveResponseStatus(c);
+    const durationMs = Date.now() - startedAt;
+    const route = normalizeHttpRouteLabel(routePath(c), c.req.path, status);
+    const isMcpTraffic = path === '/mcp' || path.startsWith('/mcp/') || auth?.entry === 'mcp';
+    const rawMcpSessionId = isMcpTraffic ? c.req.header('mcp-session-id')?.trim() : undefined;
+    const safeSessionId = rawMcpSessionId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawMcpSessionId) ? rawMcpSessionId : undefined;
     logger.info('HTTP request completed', {
-      method: c.req.method,
-      path: routePath(c),
-      status: resolveResponseStatus(c),
-      durationMs: Date.now() - startedAt,
+      product: normalizeProductLabel(config.APP_PRODUCT),
+      method: c.req.method, path: routePath(c), route, status, durationMs, duration_ms: durationMs,
+      ...(synthetic ? { is_synthetic: true } : {}),
+      ...(isMcpTraffic && auth ? { caller_source: resolveMcpCallerSource(auth) } : {}),
+      ...(safeSessionId ? { session_id: safeSessionId } : {}),
       ...(auth
         ? {
             userId: auth.userId,
@@ -4977,6 +5018,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       sessionStore: mcpSessionStore,
       eventBus,
       rateLimiter: deps.rateLimiter,
+      logger,
     }),
   );
 
@@ -5017,7 +5059,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/web/inline-video.css', handleStaticPath);
   app.get('/web/inline-video.js', handleStaticPath);
   app.get('/web/inline-video-notices.txt', handleStaticPath);
-  mountOpentvStaticApp(app, { runtimeRoot, documentHeaders: studioEmbeddedDocumentSecurityHeaders });
+  mountOpentvStaticApp(app, {
+    runtimeRoot,
+    documentHeaders: studioEmbeddedDocumentSecurityHeaders,
+    // Require explicit runtime SENTRY_WEB_DSN opt-in for OpenTV while preserving managed-site isolation.
+    observabilityConfig: config.SENTRY_WEB_DSN?.trim() ? browserObservabilityConfig : null,
+    getTrackingConfig: () => cloudTracking.browserConfig(),
+  });
   app.get('/web/final-video-component.js', handleStaticPath);
   app.get('/mcp-ui/template-recommendations/*', handleStaticPath);
 
@@ -5265,7 +5313,50 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.json({ ok: true, accepted: acceptedCount > 0, acceptedCount }, 202);
   });
 
+  const stabilitySurface = config.APP_DEPLOYMENT_MODE === 'cloud' ? 'cloud' : 'desktop';
+  initBrowserStabilitySignals(config.APP_PRODUCT, stabilitySurface);
+
   for (const prefix of ['/motion-api', '/cloud-api']) {
+    app.post(`${prefix}/tracking/stability-signal`, bodyLimit({
+      maxSize: 256,
+      onError: (c) => c.json({ error: 'Payload too large' }, 413),
+    }), async (c) => {
+      if (!/^application\/json(?:\s*;|$)/i.test(c.req.header('content-type') ?? '')) {
+        return c.json({ error: 'Content-Type must be application/json' }, 415);
+      }
+      const origin = c.req.header('origin');
+      const requestOrigin = new URL(c.req.url).origin;
+      const expectedOrigin = config.APP_PUBLIC_ORIGIN ? new URL(config.APP_PUBLIC_ORIGIN).origin : requestOrigin;
+      if (c.req.header('sec-fetch-site') !== 'same-origin' || (origin && origin !== expectedOrigin)) {
+        return c.json({ error: 'Same-origin browser fetch required' }, 403);
+      }
+      if (
+        !cloudTracking.isEnabled() ||
+        c.req.header('dnt') === '1' ||
+        c.req.header('sec-gpc') === '1' ||
+        !cloudTracking.allowsBrowserOrigin(origin ?? c.req.header('host') ?? requestOrigin)
+      ) {
+        return c.body(null, 204);
+      }
+      const ip = resolveTrustedClientIp(c.req.raw.headers, { trustProxyHops: config.TRUST_PROXY_HOPS, fallback: 'local' });
+      if (!(await checkTrackingRateLimit(ip))) return c.json({ error: 'Too many tracking requests' }, 429);
+      // fail-open: malformed JSON returns null for explicit 400 validation below
+      const raw = await c.req.json().catch(() => null);
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return c.json({ error: 'Invalid stability signal' }, 400);
+      }
+      const keys = Object.keys(raw as Record<string, unknown>);
+      const signal = (raw as { signal?: unknown }).signal;
+      if (keys.length !== 1 || keys[0] !== 'signal' || !isBrowserStabilitySignal(signal)) {
+        return c.json({ error: 'Invalid stability signal' }, 400);
+      }
+      const synthetic = (c.req.header('x-od-synthetic') ?? '').trim().toLowerCase();
+      if (synthetic !== '1' && synthetic !== 'true') {
+        recordBrowserStabilitySignal({ signal, product: config.APP_PRODUCT, surface: stabilitySurface });
+      }
+      return c.body(null, 204);
+    });
+
     app.post(`${prefix}/tracking/webmcp`, bodyLimit({ maxSize: 2048 }), async (c) => {
       if (!/^application\/json(?:\s*;|$)/i.test(c.req.header('content-type') ?? '')) {
         return c.json({ error: 'Content-Type must be application/json' }, 415);
@@ -5825,18 +5916,28 @@ export function createApiApp(deps: CreateApiAppDeps): {
     '/motion-api/models',
     createModelRoutes({ gateway, authStore, mediaJobs, consoleUrl: config.OPENDESIGN_CONSOLE_URL }),
   );
-  app.route(
-    '/motion-api/account',
-    createAccountRoutes({
-      logger,
-      config,
-      authStore,
-      gateway,
-      cache: authCache,
-      upgradeHandoffEnabled: oneTapEnabled,
-      balanceCircuitRedis,
-    }),
-  );
+  const accountRoutes = createAccountRoutes({
+    logger,
+    config,
+    authStore,
+    gateway,
+    amrIdentity,
+    cache: authCache,
+    upgradeHandoffEnabled: oneTapEnabled,
+    balanceCircuitRedis,
+  });
+  app.route('/motion-api/account', accountRoutes);
+  // Dual-mount global account endpoints at `/api/account/*` (keeping `/motion-api/account/*` for
+  // backward compatibility) so global account routing is decoupled from `/motion-api/*` ahead of
+  // future `openmotion-api` service extraction (OPEND-8266 architecture review 2/3).
+  app.use('/api/account/*', async (c, next) => {
+    if (c.req.method === 'GET' && c.req.path === '/api/account/signup-offer') {
+      await next();
+      return;
+    }
+    return authWithWelcome(c, next);
+  });
+  app.route('/api/account', accountRoutes);
 
   const cloudBridgeEnabled = isCloudBridgeEnabled(config);
 
@@ -5866,14 +5967,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
           authPassed = true;
         });
         if (!authPassed) {
-          if (authRes && (!isGuestFallbackRoute || authRes.status !== 401)) {
-            return authRes;
+          const authResponse = authRes instanceof Response ? authRes : undefined;
+          const canDegradeStatus = authResponse?.status === 401 || authResponse?.status === 404;
+          if (authResponse && (!isGuestFallbackRoute || !canDegradeStatus)) {
+            return authResponse;
           }
           await next();
           return;
         }
       } catch (err) {
-        if (!isGuestFallbackRoute || !isCloudError(err) || err.status !== 401) {
+        const canDegradeErr = isCloudError(err) && (err.status === 401 || err.code === 'PROJECT_NOT_FOUND');
+        if (!isGuestFallbackRoute || !canDegradeErr) {
           throw err;
         }
         await next();
@@ -5928,6 +6032,54 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/motion-api/web-publish/design', designShareRouter);
   app.route('/cloud-api/web-publish/design', designShareRouter);
   if (publication) app.route('/motion-api/web-publish/game', webPublicationRoutes(publication, authWithWelcome, { approvals: publishApprovals, origin: appOriginUrl.origin, kind: 'game' }));
+  const handleGameVisibilityUpdate = async (c: Context<AuthEnv>) => {
+    const auth = getAuthContext(c);
+    if (!hasMinRole(auth, 'editor') || !isWorkspaceWritable(auth)) {
+      return c.json({ code: 'FORBIDDEN', error: 'Editor access in a writable workspace is required.' }, 403);
+    }
+    if (!hasScope(auth, 'projects:write')) {
+      return c.json({ code: 'INSUFFICIENT_SCOPE', error: "Missing required scope 'projects:write'" }, 403);
+    }
+    if (!cloudGameRecords?.updateVisibility) {
+      return c.json({ code: 'NOT_IMPLEMENTED', error: 'Game visibility is not supported on this storage backend.' }, 501);
+    }
+    const body = (await c.req.json().catch(() => null)) as { visibility?: unknown } | null;
+    if (body?.visibility !== 'private' && body?.visibility !== 'team') {
+      return c.json({ code: 'INVALID_ARGUMENT', error: "visibility must be 'private' or 'team'" }, 400);
+    }
+    const gameId = c.req.param('id')?.trim();
+    if (!gameId) {
+      return c.json({ code: 'INVALID_ARGUMENT', error: 'gameId is required' }, 400);
+    }
+    try {
+      const updated = await cloudGameRecords.updateVisibility(
+        auth.workspaceId,
+        auth.userId,
+        gameId,
+        body.visibility,
+        {
+          workspaceType: auth.workspaceType,
+          // Aligned with Design (`computeProjectCapabilities`, OPEND-8266 review #04):
+          // changing visibility is owner-only.
+          canManageOthers: false,
+        },
+      );
+      if (!updated) {
+        return c.json({ code: 'GAME_NOT_FOUND', error: 'Game not found or you cannot change its visibility.' }, 404);
+      }
+      return c.json({ ok: true, game: updated }, 200);
+    } catch (error) {
+      if ((error as { status?: number })?.status === 400) {
+        return c.json(
+          { code: 'INVALID_ARGUMENT', error: error instanceof Error ? error.message : 'Invalid visibility' },
+          400,
+        );
+      }
+      throw error;
+    }
+  };
+  app.patch('/motion-api/games/:id/visibility', authWithWelcome, handleGameVisibilityUpdate);
+  app.patch('/cloud-api/games/:id/visibility', authWithWelcome, handleGameVisibilityUpdate);
   app.route('/motion-api/games', gamesRouter);
   app.route('/cloud-api/games', gamesRouter);
 

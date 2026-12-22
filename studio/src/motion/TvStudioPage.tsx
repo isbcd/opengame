@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import {
   bindTvHostSync,
+  parseTvStudioCanvasSubPath,
   parseTvSuperAgentLaunchMessage,
   readTvHostTheme,
   readValidTvWorkspaceId,
@@ -9,6 +10,7 @@ import {
 } from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from './AccountSettings';
+import { recordAuthReturnExpectation } from './authRecoveryStore';
 import './tvStudio.css';
 
 export type TvSuperAgentLaunch = TvSuperAgentLaunchPayload;
@@ -46,6 +48,7 @@ export function TvStudioPage({
   const onOpenSuperAgentRef = useRef(onOpenSuperAgent);
   onOpenSuperAgentRef.current = onOpenSuperAgent;
   const lastReportedPathRef = useRef<string>(normalizeTvSubPath(subPath));
+  const previousWorkspaceIdRef = useRef<string | undefined>(activeWorkspaceId);
 
   // Lock initial src so internal iframe navigation never reloads the OpenTV React tree.
   const initialSrc = useMemo(() => {
@@ -66,9 +69,39 @@ export function TvStudioPage({
     [locale, activeWorkspaceId],
   );
 
-  // Push host route changes (sidebar click, browser Back/Forward) into the embedded OpenTV router.
+  // Exit any open project/canvas from the old workspace when the host switches workspaces.
   useEffect(() => {
-    if (!active || typeof window === 'undefined') return;
+    const previous = previousWorkspaceIdRef.current;
+    previousWorkspaceIdRef.current = activeWorkspaceId;
+    if (!previous || !activeWorkspaceId || previous === activeWorkspaceId) return;
+    if (lastReportedPathRef.current !== '/') {
+      lastReportedPathRef.current = '/';
+      onSubPathChangeRef.current?.(null);
+      if (typeof window !== 'undefined') {
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'opentv:navigate', path: '/' },
+          window.location.origin,
+        );
+      }
+    }
+  }, [activeWorkspaceId]);
+
+  // Push host route changes (sidebar click, browser Back/Forward) into the embedded OpenTV router.
+  // When deactivated while showing a canvas route (e.g. handed off to the SuperAgent companion),
+  // reset the background hub iframe back to '/' so returning to TV Studio lands cleanly on Home
+  // without running a duplicate background canvas.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!active) {
+      if (parseTvStudioCanvasSubPath(lastReportedPathRef.current)) {
+        lastReportedPathRef.current = '/';
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'opentv:navigate', path: '/' },
+          window.location.origin,
+        );
+      }
+      return;
+    }
     const next = normalizeTvSubPath(subPath);
     if (next === lastReportedPathRef.current) return;
     lastReportedPathRef.current = next;
@@ -97,6 +130,7 @@ export function TvStudioPage({
         if (activeRef.current) {
           const sub = typeof payload.returnPath === 'string' ? normalizeTvSubPath(payload.returnPath) : '/';
           const returnTo = sub === '/' ? '/studios/tv' : `/studios/tv${sub}`;
+          recordAuthReturnExpectation({ returnTo, entryType: 'tv' });
           window.location.assign(`/auth/login?${new URLSearchParams({ returnTo }).toString()}`);
         }
         return;
@@ -105,7 +139,12 @@ export function TvStudioPage({
       if (launch) {
         const replyAck = (ok: boolean, error?: string) => {
           if (!launch.handoffId) return;
-          frameRef.current?.contentWindow?.postMessage(
+          const target =
+            frameRef.current?.contentWindow
+            ?? (event.source && typeof (event.source as Window).postMessage === 'function'
+              ? (event.source as Window)
+              : null);
+          target?.postMessage(
             {
               type: 'opentv:super-agent-ack',
               handoffId: launch.handoffId,
@@ -116,7 +155,7 @@ export function TvStudioPage({
           );
         };
         if (!activeRef.current || !onOpenSuperAgentRef.current) {
-          replyAck(false);
+          replyAck(false, 'TV Studio host is not ready. Please retry.');
           return;
         }
         void Promise.resolve(onOpenSuperAgentRef.current(launch))

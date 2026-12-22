@@ -104,6 +104,7 @@ function normalizeResolvedIdentity(payload: unknown): NormalizedIdentityResult |
           : undefined;
     workspaces.push({
       workspaceId,
+      workspaceType: rec.workspaceType === 'team' ? 'team' : 'personal',
       memberId,
       role: typeof rec.role === 'string' ? rec.role : undefined,
       writable: effectiveWritable && !frozen,
@@ -238,6 +239,7 @@ export function createOpengameSessionResolver(options: {
           actor: {
             appUserId: identity.appUserId,
             workspaceId: matched.workspaceId,
+            ...(matched.workspaceType ? { workspaceType: matched.workspaceType } : {}),
             memberId: matched.memberId ?? identity.appUserId,
             role: matched.role ?? 'member',
             writable,

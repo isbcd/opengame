@@ -12,6 +12,7 @@ import { RiGitForkLine, RiLockLine } from 'open-design-ui/icons';
 import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario, isDesignScenario } from '../../../shared/design-project';
+import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
 import { designClient } from '../design/designClient';
 import { isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-contract';
 import type { GatewayStatus, Model } from '../../../shared/gateway';
@@ -45,6 +46,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { GameRemixChatNote } from './GameRemixChatNote';
 import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
+import type { TvStageQuoteFocusPayload } from './TvStageQuoteCard';
 import { readV2ShareReferral, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
@@ -190,6 +192,14 @@ import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
+import {
+  clearRecoveredWorkspaceDraft,
+  readRecoveredWorkspaceDraft,
+  registerWorkspaceSwitchDirtyCheck,
+  stashRecoveredWorkspaceDraft,
+  subscribeRecoveredWorkspaceDraft,
+  type RecoveredWorkspaceDraft,
+} from '../../../shared/workspace-switch-guard';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 import {
   resolveChatFollowUpPlaceholder,
@@ -411,7 +421,10 @@ export function ConversationStream({
   onOpenExternalMirrorPreview,
   loading,
   loadFailed,
+  loadFailureStatus = null,
+  onBackHome,
   sending,
+  externalPendingSubmission = null,
   stopping = false,
   modelSwitching = false,
   sidebarOpen,
@@ -458,6 +471,7 @@ export function ConversationStream({
   onResourcesUploaded,
   onAttachmentsChange,
   onOpenArtifactId,
+  onFocusTvCanvasNodes,
   onOpenChangedFile,
   onPreviewAttachment,
   onOpenFilePath,
@@ -510,7 +524,18 @@ export function ConversationStream({
   onOpenExternalMirrorPreview?: () => void;
   loading: boolean;
   loadFailed: boolean;
+  loadFailureStatus?: number | null;
+  onBackHome?: () => void;
   sending: boolean;
+  externalPendingSubmission?: {
+    id: string;
+    text: string;
+    segments?: SuperAgentPromptSegment[];
+    attachments: SuperAgentResourceAttachment[];
+    contextTags?: SuperAgentContextTag[];
+    preparingGame?: boolean;
+    startedAt: number;
+  } | null;
   stopping?: boolean;
   modelSwitching?: boolean;
   sidebarOpen: boolean;
@@ -607,6 +632,7 @@ export function ConversationStream({
   onResourcesUploaded?: () => void;
   onAttachmentsChange: (next: SuperAgentResourceAttachment[]) => void;
   onOpenArtifactId: (artifactId: string) => void;
+  onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
   onOpenChangedFile?: (file: SuperAgentFileOperation) => void;
   onPreviewAttachment: (attachment: SuperAgentResourceAttachment) => void;
   onOpenFilePath?: (filePath: string, label?: string) => void;
@@ -770,8 +796,9 @@ export function ConversationStream({
   const scaffoldTokenRef = useRef(0);
   /** The ID of the game conversation's first send; an identical resend reuses it (OPEND-6092). */
   const firstSendRef = useRef<{ id: string; key: string } | null>(null);
+  const effectivePendingSubmission = pendingSubmission ?? externalPendingSubmission ?? null;
   const activeMode = findSuperAgentMode(activeModeId);
-  const isExternalMirrorView = Boolean(!chat && !pendingSubmission && externalMirrorGame && !loading && !loadFailed);
+  const isExternalMirrorView = Boolean(!chat && !effectivePendingSubmission && externalMirrorGame && !loading && !loadFailed);
   const headerPresentation = chat ? superAgentChatPresentation(chat) : {
     intent: activeMode?.id === 'design' && modeOptions.designFormat === 'image'
       ? 'image' as const
@@ -1321,16 +1348,61 @@ export function ConversationStream({
     focusComposerAfterModeChange();
   };
 
+  const [recoveredWorkspaceDraft, setRecoveredWorkspaceDraft] = useState<RecoveredWorkspaceDraft | null>(() =>
+    readRecoveredWorkspaceDraft(),
+  );
+  const [copiedRecoveredDraft, setCopiedRecoveredDraft] = useState(false);
+
+  useEffect(() => {
+    setRecoveredWorkspaceDraft(readRecoveredWorkspaceDraft());
+    return subscribeRecoveredWorkspaceDraft(() => {
+      setRecoveredWorkspaceDraft(readRecoveredWorkspaceDraft());
+      setCopiedRecoveredDraft(false);
+    });
+  }, []);
+
+  // Protect unsent text & attachments across workspace switches (OPEND-8266 review #03).
+  useEffect(() => {
+    if (!active) return;
+    return registerWorkspaceSwitchDirtyCheck('super-agent-composer', () => {
+      const snapshot = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
+      const manualText = exampleDraftRef.current && hasUntouchedExample(snapshot, exampleDraftRef.current)
+        ? ''
+        : snapshot.text.trim();
+      const attachmentCount = attachmentsRef.current.length;
+      if (!manualText && attachmentCount === 0) return null;
+      return {
+        label: 'super-agent-composer',
+        text: manualText,
+        attachmentCount,
+      };
+    });
+  }, [active, text, segments, inlineMentions]);
+
   // Swap the single editor before paint. Read the outgoing attachment list from the
   // previous commit, since a new handoff can supply its own resources with the route.
   useLayoutEffect(() => {
     const previous = previousDraft.current;
     previousDraft.current = { draftStudio, draftOwner, effectiveScopeKey, attachments };
-    if (previous.effectiveScopeKey === effectiveScopeKey) return;
+    if (previous.effectiveScopeKey === effectiveScopeKey && previous.draftOwner === draftOwner) return;
     const drafts = studioDrafts.current;
     const starter = pendingStarter.current;
     pendingStarter.current = null;
     if (previous.draftOwner !== draftOwner) {
+      const leavingConcreteOwner = Boolean(previous.draftOwner && !previous.draftOwner.startsWith('cloud:|'));
+      if (leavingConcreteOwner) {
+        const content = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
+        const manualText = exampleDraftRef.current && hasUntouchedExample(content, exampleDraftRef.current)
+          ? ''
+          : content.text.trim();
+        if (manualText || previous.attachments.length > 0) {
+          stashRecoveredWorkspaceDraft({
+            text: manualText,
+            attachmentCount: previous.attachments.length,
+            sourceOwner: previous.draftOwner ?? '',
+          });
+        }
+      }
       drafts.clear();
     } else if (previous.draftStudio === draftStudio) {
       return;
@@ -1976,10 +2048,12 @@ export function ConversationStream({
   }, []);
 
   useEffect(() => {
-    if (chat?.id || loading || pendingSubmission || hasPendingApproval) {
-      void LazyExecutionTimeline.preload().catch(() => {});
+    if (chat?.id || loading || effectivePendingSubmission || hasPendingApproval) {
+      void LazyExecutionTimeline.preload().catch(() => {
+        // fail-open: timeline chunk retries on render
+      });
     }
-  }, [chat?.id, loading, pendingSubmission, hasPendingApproval]);
+  }, [chat?.id, loading, effectivePendingSubmission, hasPendingApproval]);
 
   useEffect(() => {
     const hasTimeline = Boolean(chat?.messages.length || chat?.approvals.length);
@@ -3032,17 +3106,20 @@ export function ConversationStream({
 
   const handleRetryFailedUploads = (targetKey?: string) => runUploads({ retry: uploadBatchItemsRef.current, targetKey });
 
-  const isExternalHandoffReady = Boolean(chat && !chat.messages.length && !pendingSubmission && chat.externalHandoff && !loading && !loadFailed);
+  const isExternalHandoffReady = Boolean(chat && !chat.messages.length && !effectivePendingSubmission && chat.externalHandoff && !loading && !loadFailed);
   const activeMotionArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
     item => item.kind === 'motion-project' && Boolean(item.projectId),
   ) ?? null;
   const activeDesignArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
     item => item.kind === 'design-project' && Boolean(item.projectId),
   ) ?? null;
+  const activeTvArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
+    item => isTvCanvasArtifact(item),
+  ) ?? null;
   const isMotionProjectReady = Boolean(
     chat
     && !chat.messages.length
-    && !pendingSubmission
+    && !effectivePendingSubmission
     && activeMotionArtifact
     && !loading
     && !loadFailed
@@ -3052,7 +3129,7 @@ export function ConversationStream({
   const isDesignProjectReady = Boolean(
     chat
     && !chat.messages.length
-    && !pendingSubmission
+    && !effectivePendingSubmission
     && activeDesignArtifact
     && !loading
     && !loadFailed
@@ -3060,15 +3137,28 @@ export function ConversationStream({
     && !isExternalHandoffReady
     && !isMotionProjectReady,
   );
-  const hasCreationLanding = Boolean(
-    !chat?.messages.length
-    && !pendingSubmission
+  const isTvProjectReady = Boolean(
+    chat
+    && !chat.messages.length
+    && !effectivePendingSubmission
+    && activeTvArtifact
     && !loading
     && !loadFailed
     && !isExternalMirrorView
     && !isExternalHandoffReady
     && !isMotionProjectReady
     && !isDesignProjectReady,
+  );
+  const hasCreationLanding = Boolean(
+    !chat?.messages.length
+    && !effectivePendingSubmission
+    && !loading
+    && !loadFailed
+    && !isExternalMirrorView
+    && !isExternalHandoffReady
+    && !isMotionProjectReady
+    && !isDesignProjectReady
+    && !isTvProjectReady,
   );
   const hasModeLanding = hasCreationLanding && Boolean(activeMode);
   const composerPlacement = <div className="om-sa-composer-placement" ref={mountComposer} />;
@@ -3141,7 +3231,7 @@ export function ConversationStream({
   const artifactCount = chat?.artifacts.length ?? 0;
 
 
-  const gameHeroOnScreen = activeMode?.id === 'game' && !chat?.messages.length && !pendingSubmission && !isExternalHandoffReady;
+  const gameHeroOnScreen = activeMode?.id === 'game' && !chat?.messages.length && !effectivePendingSubmission && !isExternalHandoffReady;
   const designIntegratedComposer = activeMode?.id === 'design' && !isExternalHandoffReady;
   const motionIntegratedComposer = activeMode?.id === 'motion' && !isExternalHandoffReady;
   const integratedComposer = designIntegratedComposer || motionIntegratedComposer || activeMode?.id === 'game';
@@ -3430,44 +3520,61 @@ export function ConversationStream({
           <div className="om-empty om-sa-empty-state" role="alert">
             <RemixIcon name="error-warning-line" size={28} />
             <h2>{t('Could not load conversation')}</h2>
-            <Button variant="ghost" className="om-button h-auto" onClick={onRetryLoad}>
-              <RemixIcon name="refresh-line" size={15} />
-              <span>{t('Retry')}</span>
-            </Button>
+            {(loadFailureStatus === 403 || loadFailureStatus === 404) && (
+              <p className="om-muted">{t('This conversation is unavailable or belongs to another workspace.')}</p>
+            )}
+            <div className="om-sa-empty-state-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+              {onBackHome && (loadFailureStatus === 403 || loadFailureStatus === 404) && (
+                <Button variant="primary" className="om-button h-auto" onClick={onBackHome}>
+                  <RemixIcon name="arrow-left-line" size={15} />
+                  <span>{t('Back to home')}</span>
+                </Button>
+              )}
+              <Button variant="ghost" className="om-button h-auto" onClick={onRetryLoad}>
+                <RemixIcon name="refresh-line" size={15} />
+                <span>{t('Retry')}</span>
+              </Button>
+              {onBackHome && loadFailureStatus !== 403 && loadFailureStatus !== 404 && (
+                <Button variant="ghost" className="om-button h-auto" onClick={onBackHome}>
+                  <RemixIcon name="arrow-left-line" size={15} />
+                  <span>{t('Back to home')}</span>
+                </Button>
+              )}
+            </div>
           </div>
         ) : (() => {
-          const optimisticMessage: SuperAgentMessage | null = pendingSubmission
+          const optimisticMessage: SuperAgentMessage | null = effectivePendingSubmission
             ? {
-                id: pendingSubmission.id,
+                id: effectivePendingSubmission.id,
                 role: 'user',
-                text: pendingSubmission.text,
-                createdAt: pendingSubmission.startedAt,
-                ...(pendingSubmission.segments?.length ? { segments: pendingSubmission.segments } : {}),
-                ...(pendingSubmission.attachments.length ? { attachments: pendingSubmission.attachments } : {}),
-                ...(pendingSubmission.contextTags?.length ? { contextTags: pendingSubmission.contextTags } : {}),
+                text: effectivePendingSubmission.text,
+                createdAt: effectivePendingSubmission.startedAt,
+                ...(effectivePendingSubmission.segments?.length ? { segments: effectivePendingSubmission.segments } : {}),
+                ...(effectivePendingSubmission.attachments.length ? { attachments: effectivePendingSubmission.attachments } : {}),
+                ...(effectivePendingSubmission.contextTags?.length ? { contextTags: effectivePendingSubmission.contextTags } : {}),
               }
             : null;
           const displayChat: SuperAgentChat | null = (() => {
-            if (!optimisticMessage || !pendingSubmission) return chat;
+            if (!optimisticMessage || !effectivePendingSubmission) return chat;
             const turnActivity: SuperAgentChat['turnActivity'] = {
-              ...(pendingSubmission.preparingGame
+              ...(effectivePendingSubmission.preparingGame
                 ? { phase: 'tool', label: 'Creating game project…', activeToolName: 'openmotion_game_create' }
                 : { phase: 'connecting', label: chat
                   ? agentLabelFor(chat.engine, selection.model !== 'default' ? selection.model : chat.model)
                   : activeAgent?.label ?? selection.engine }),
-              startedAt: pendingSubmission.startedAt,
-              updatedAt: pendingSubmission.startedAt,
+              startedAt: effectivePendingSubmission.startedAt,
+              updatedAt: effectivePendingSubmission.startedAt,
             };
             if (!chat) {
               return {
-                id: pendingSubmission.id,
-                title: pendingSubmission.text.slice(0, 60) || t('New conversation'),
+                id: effectivePendingSubmission.id,
+                title: effectivePendingSubmission.text.slice(0, 60) || t('New conversation'),
                 ...(headerPresentation.intent ? { intent: headerPresentation.intent } : {}),
                 engine: selection.engine,
                 model: selection.model,
                 permissionMode,
-                createdAt: pendingSubmission.startedAt,
-                updatedAt: pendingSubmission.startedAt,
+                createdAt: effectivePendingSubmission.startedAt,
+                updatedAt: effectivePendingSubmission.startedAt,
                 state: 'running',
                 turnActivity,
                 messages: [optimisticMessage],
@@ -3535,6 +3642,23 @@ export function ConversationStream({
                     >
                       <RemixIcon name="layout-line" size={14} />
                       <span>{t('Design Studio')}</span>
+                    </Button>
+                  )}
+                </div>
+              ) : isTvProjectReady && activeTvArtifact ? (
+                <div className="om-empty om-sa-viewer-empty">
+                  <RemixIcon name="clapperboard-line" size={24} />
+                  <strong>{activeTvArtifact.title}</strong>
+                  <p>{t('Describe what you want Super Agent to change…')}</p>
+                  {!viewerOpen && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      onClick={() => onOpenArtifactId(activeTvArtifact.id)}
+                    >
+                      <RemixIcon name="clapperboard-line" size={14} />
+                      <span>{t('TV Studio')}</span>
                     </Button>
                   )}
                 </div>
@@ -3640,13 +3764,14 @@ export function ConversationStream({
           <Suspense fallback={<div className="om-sa-loading"><OpenDesignLoadingMark height={26} /></div>}>
             <LazyExecutionTimeline
               chat={displayChat}
-              busy={busy || Boolean(pendingSubmission)}
-              sending={sending || scaffoldingGame || Boolean(pendingSubmission)}
+              busy={busy || Boolean(effectivePendingSubmission)}
+              sending={sending || scaffoldingGame || Boolean(effectivePendingSubmission)}
               hideApprovals
               continueDisabled={sending || scaffoldingGame || busy || hasPendingApproval || runnableEngines.length === 0}
               engineLabel={agentLabelFor(displayChat.engine, displayChat.model)}
               activeViewerArtifactId={activeViewerArtifactId}
               onOpenArtifactId={onOpenArtifactId}
+              onFocusTvCanvasNodes={onFocusTvCanvasNodes}
               onOpenChangedFile={onOpenChangedFile}
               onPreviewAttachment={onPreviewAttachment}
               onOpenFilePath={onOpenFilePath}
@@ -3978,6 +4103,56 @@ export function ConversationStream({
               </Button>
             </div>
           )}
+          {active && recoveredWorkspaceDraft && !hasPendingApproval && !editingQueuedId && (() => {
+            const trimmedDraft = recoveredWorkspaceDraft.text.trim();
+            const preview = trimmedDraft.length > 64 ? `${trimmedDraft.slice(0, 64)}…` : trimmedDraft;
+            const summary = trimmedDraft
+              ? t('Saved unsent draft from previous workspace: {preview}', { preview })
+              : t('{count} unsent attachment(s) cleared after workspace switch', {
+                  count: recoveredWorkspaceDraft.attachmentCount,
+                });
+            return (
+              <div
+                className="om-sa-composer-edit-banner"
+                data-testid="workspace-recovered-draft-banner"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="om-sa-composer-edit-info">
+                  <RemixIcon name="file-copy-line" size={14} />
+                  <span>{summary}</span>
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  {trimmedDraft && (
+                    <Button
+                      variant="plain"
+                      type="button"
+                      className="om-sa-composer-edit-cancel"
+                      data-testid="workspace-recovered-draft-copy"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(recoveredWorkspaceDraft.text).catch(() => {});
+                        setCopiedRecoveredDraft(true);
+                      }}
+                    >
+                      {copiedRecoveredDraft ? t('Copied') : t('Copy draft')}
+                    </Button>
+                  )}
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="om-sa-composer-edit-cancel"
+                    data-testid="workspace-recovered-draft-clear"
+                    onClick={() => {
+                      clearRecoveredWorkspaceDraft();
+                      setCopiedRecoveredDraft(false);
+                    }}
+                  >
+                    {t('Dismiss')}
+                  </Button>
+                </span>
+              </div>
+            );
+          })()}
           {(() => {
             const inlineKeySet = new Set(inlineMentions.map(resourceKey));
             const trayAttachments = attachments.filter(att => !inlineKeySet.has(resourceKey(att)));

@@ -14,10 +14,12 @@ import { CloudCommentStream } from '../../../packages/opendesign-studio/src/comm
 import { useCloudComments, type CloudCommentScope } from '../../../packages/opendesign-studio/src/comments/useCloudComments';
 import { teamConsoleUrl } from '../../../packages/opendesign-studio/src/components/EntryNavRail';
 import { CloudDesignLanding } from '../../../packages/opendesign-studio/src/components/cloud/CloudDesignLanding';
+import { category as classifyDesignLandingCategory } from '../../../packages/opendesign-studio/src/components/cloud/design-landing-catalog';
 import { CloudProjectActions } from '../../../packages/opendesign-studio/src/components/cloud/CloudProjectActions';
 import { CloudStudio } from '../../../packages/opendesign-studio/src/components/cloud/CloudStudio';
 import { projectMoveCopy } from '../../../packages/opendesign-studio/src/components/cloud/project-move-copy';
 import { CloudVisualEditPanel } from '../../../packages/opendesign-studio/src/components/cloud/CloudVisualEditPanel';
+import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
 import { CloudWorkspaceSwitcher } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspaceSwitcher';
 import { useCloudWorkspaceSession } from '../../../packages/opendesign-studio/src/components/cloud/useCloudWorkspaceSession';
 import { workspaceReadOnlyState } from '../../../packages/opendesign-studio/src/components/cloud/workspace-readonly-copy';
@@ -27,8 +29,10 @@ import {
   describeVisualElement,
 } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
+import { OpenDesignRouterProvider } from '../../../packages/opendesign-studio/src/router';
 import { OPEN_DESIGN_MESSAGES } from '../../../packages/opendesign-studio/src/i18n/messages';
 import {
+  DesignCloudApiError,
   createDesignCloudClient,
   type DesignCloudClient,
   type DesignCommentRecord,
@@ -38,6 +42,17 @@ import {
   type DesignVersionRecord,
 } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import { createDesignCloudProjectController } from '../../../packages/opendesign-studio/src/providers/design-cloud-controller';
+import {
+  clearDesignCloudCaches,
+  invalidateDesignSessionCache,
+  peekCachedDesignSystems,
+  peekCachedDesignTemplates,
+} from '../../../packages/opendesign-studio/src/providers/design-cloud-cache';
+import {
+  installWorkbenchHost,
+  workbenchHost,
+  type WorkbenchHost,
+} from '../../../packages/opendesign-studio/src/platform/hosted-runtime';
 import type { WorkspaceCollabContext } from '../../../packages/opendesign-studio/src/shims/contracts';
 import { OpenDesignToolbarProvider } from './openDesignToolbar';
 import { cloudExportMenuItems } from '../../../packages/opendesign-studio/src/components/FileViewer';
@@ -214,7 +229,7 @@ it('uses compact mode tabs and Studio tooltips for editor and collaboration cont
   expect(header.querySelector('button[title]')).toBeNull();
   expect(header.querySelector('[role="tablist"]')?.getAttribute('data-size')).toBe('mini');
   expect(header.querySelector('button[aria-label="演讲者备注"]')).toBeNull();
-  for (const name of ['评论', '版本管理', '导出', '刷新', '创建副本']) {
+  for (const name of ['评论', '版本历史', '导出', '刷新', '创建副本']) {
     const button = header.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
     await act(async () => button.focus());
     const tip = document.querySelector('[role="tooltip"]');
@@ -266,11 +281,13 @@ it('offers eligible downloads in an anchored export menu and closes on selection
 
 it('loads versions on demand and shows one title per revision in the menu', async () => {
   const { header, listVersions, version, onSelect, toggle } = mountEditorToolbar();
-  const versionsButton = header.querySelector<HTMLButtonElement>('button[aria-label="版本管理"]')!;
+  const versionsButton = header.querySelector<HTMLButtonElement>('button[aria-label="版本历史"]')!;
+  expect(versionsButton.textContent).toBe('');
+  expect(versionsButton.querySelector('svg')).not.toBeNull();
   expect(listVersions).not.toHaveBeenCalled();
   await act(async () => versionsButton.click());
   await flushUi();
-  const history = document.querySelector('[data-menu-panel][role="menu"][aria-label="版本管理"]')!;
+  const history = document.querySelector('[data-menu-panel][role="menu"][aria-label="版本历史"]')!;
   const versions = [...history.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   expect(versions).toHaveLength(2);
   expect(versions[0]!.getAttribute('aria-current')).toBe('true');
@@ -289,7 +306,7 @@ it('loads versions on demand and shows one title per revision in the menu', asyn
 it('distinguishes an empty history from a load failure and retries when reopened', async () => {
   const { header, listVersions } = mountEditorToolbar();
   listVersions.mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce([]);
-  const button = header.querySelector<HTMLButtonElement>('button[aria-label="版本管理"]')!;
+  const button = header.querySelector<HTMLButtonElement>('button[aria-label="版本历史"]')!;
   for (const message of ['无法加载版本。', '暂无版本。']) {
     await act(async () => button.click());
     await flushUi();
@@ -625,7 +642,18 @@ describe('OPEND-7963 automatic comment sync without losing local draft', () => {
     };
 
     let remoteCommentCount = 0;
-    const remoteComments: DesignCommentRecord[] = [];
+    const remoteComments: DesignCommentRecord[] = [{
+      commentId: 'cmt_from_b',
+      projectId: 'proj_sync_1',
+      authorMemberId: 'mem_b',
+      authorDisplayName: 'Author B',
+      body: 'Original comment',
+      filePath: 'index.html',
+      status: 'open',
+      createdAt: '2026-12-19T11:00:00.000Z',
+      updatedAt: '2026-12-19T11:00:00.000Z',
+      canManage: true,
+    }];
     const listComments = vi.fn(async () => [...remoteComments]);
 
     const mockClient = {
@@ -645,7 +673,7 @@ describe('OPEND-7963 automatic comment sync without losing local draft', () => {
       createComment: vi.fn(),
       updateComment: vi.fn(),
       deleteComment: vi.fn(),
-      batchUpdateCommentStatus: vi.fn(),
+      batchUpdateCommentsStatus: vi.fn(),
       buildCommentPreviewUrl: () => '',
     } as unknown as DesignCloudClient;
 
@@ -667,18 +695,22 @@ describe('OPEND-7963 automatic comment sync without losing local draft', () => {
     expect(observedCounts).toContain(1);
     controller.dispose();
 
+    const locateComment = vi.fn();
     // 2. useCloudComments + CloudCommentStream auto-refresh on openCommentCount change without clearing unsaved draft.
     function CommentSyncHarness(props: { scope: CloudCommentScope }) {
       const comments = useCloudComments(props.scope);
       return (
         <OpenDesignLocaleProvider locale="zh-CN">
-          <CloudCommentStream
-            comments={comments}
-            workspaceId="ws_team"
-            projectId="proj_sync_1"
-            headRevision="1"
-            canWrite
-          />
+          <OpenDesignToolbarProvider>
+            <CloudCommentStream
+              comments={comments}
+              workspaceId="ws_team"
+              projectId="proj_sync_1"
+              headRevision="1"
+              onLocateComment={locateComment}
+              canWrite
+            />
+          </OpenDesignToolbarProvider>
         </OpenDesignLocaleProvider>
       );
     }
@@ -689,7 +721,7 @@ describe('OPEND-7963 automatic comment sync without losing local draft', () => {
       canComment: true,
       authorityKey: 'k1',
       syncRevision: '1',
-      openCommentCount: 0,
+      openCommentCount: 1,
       liveSync: true,
       liveSyncIntervalMs: 60_000,
     };
@@ -697,15 +729,35 @@ describe('OPEND-7963 automatic comment sync without losing local draft', () => {
     await flushUi();
     expect(listComments).toHaveBeenCalledTimes(1);
 
-    // Member B starts typing a local unsaved comment draft.
-    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
-    expect(textarea).not.toBeNull();
+    expect(container.querySelector('textarea')).toBeNull();
+    const card = container.querySelector('[data-testid="cloud-comment-card-cmt_from_b"]')!;
+    expect(card.textContent).not.toContain('index.html');
+    expect(card.querySelector('time')?.dateTime).toBe(remoteComments[0]!.createdAt);
+    expect(card.querySelector('button[aria-label="交给 AI 修改"]')).not.toBeNull();
+    expect(card.querySelector('button[aria-label="编辑"]')).toBeNull();
+
+    // Member B edits an existing comment while the list refreshes.
+    async function startEdit() {
+      await act(async () => card.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click());
+      await flushUi();
+      const actions = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      expect(actions.map(item => item.textContent)).toEqual(['编辑', '删除']);
+      await act(async () => actions[0]!.click());
+    }
+    await startEdit();
+    const textarea = card.querySelector('textarea')!;
+    expect(textarea.dataset.formControl).toBe('boxed');
+    expect(textarea.value).toBe('Original comment');
+    expect(document.activeElement).toBe(textarea);
+    expect(card.querySelector('p')).toBeNull();
+    expect(card.querySelector('button[type="submit"]')?.textContent).toBe('保存');
     act(() => {
+      textarea.click();
       setTextareaValue(textarea, 'B is still drafting feedback...');
     });
     expect(textarea.value).toBe('B is still drafting feedback...');
 
-    // Member A posts a comment remotely; poll reports openCommentCount=1.
+    // Member A posts a comment remotely; poll reports openCommentCount=2.
     remoteComments.push({
       commentId: 'cmt_from_a',
       projectId: 'proj_sync_1',
@@ -718,14 +770,104 @@ describe('OPEND-7963 automatic comment sync without losing local draft', () => {
       canManage: false,
     });
     act(() => {
-      root.render(<CommentSyncHarness scope={{ ...baseScope, openCommentCount: 1 }} />);
+      root.render(<CommentSyncHarness scope={{ ...baseScope, openCommentCount: 2 }} />);
     });
     await flushUi();
 
     expect(listComments).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain('SYNC-09 feedback from A');
-    // Local composer draft MUST be preserved untouched.
-    expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('B is still drafting feedback...');
+    const selectAll = container.querySelector<HTMLInputElement>('label input[type="checkbox"]')!;
+    const boxes = container.querySelectorAll<HTMLInputElement>('article input[type="checkbox"]');
+    expect(boxes).toHaveLength(2);
+    const resolveSelected = () => container.querySelector<HTMLButtonElement>('[data-testid="cloud-comments-resolve-selected"]');
+    expect(resolveSelected()).toBeNull();
+    act(() => selectAll.click());
+    expect(Array.from(boxes, box => box.checked)).toEqual([true, true]);
+    act(() => boxes[0]!.click());
+    expect(selectAll.checked).toBe(false);
+    expect(selectAll.indeterminate).toBe(true);
+    expect(container.textContent).toContain('已选 1 条');
+    expect(Array.from(boxes, box => box.checked)).toEqual([false, true]);
+
+    // Repeat authors keep separate shortcuts. The overflow count follows the current filter.
+    for (let i = 0; i < 6; i++) {
+      remoteComments.push({
+        ...remoteComments[1]!, commentId: `extra-${i}`, body: `Extra ${i}`,
+        status: i === 5 ? 'resolved' : 'open', canManage: i === 5,
+      });
+    }
+    act(() => root.render(<CommentSyncHarness scope={{ ...baseScope, openCommentCount: 7 }} />));
+    await flushUi();
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="收起评论区"]')!.click());
+    const rail = container.querySelector('[data-testid="cloud-comment-rail"]')!;
+    expect(rail.querySelectorAll('[data-slot="avatar"]')).toHaveLength(5);
+    expect(rail.querySelectorAll('button[aria-label^="Author A ·"]')).toHaveLength(4);
+    const more = rail.querySelector<HTMLButtonElement>('button[aria-label="展开评论区 (+2)"]')!;
+    expect(more.textContent).toBe('+2');
+    await act(async () => more.click());
+    expect(card.closest('aside')?.hidden).toBe(false);
+    expect(boxes[1]!.checked).toBe(true);
+
+    // Local edit draft MUST be preserved untouched.
+    expect(card.querySelector('textarea')?.value).toBe('B is still drafting feedback...');
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('textarea')).toBeNull();
+    expect(card.querySelector('p')?.textContent).toBe('Original comment');
+    expect(locateComment).not.toHaveBeenCalled();
+    expect(mockClient.updateComment).not.toHaveBeenCalled();
+
+    await flushUi();
+    await startEdit();
+    const updated = { ...remoteComments[0]!, body: 'Edited feedback' };
+    vi.mocked(mockClient.updateComment).mockResolvedValueOnce(updated);
+    act(() => setTextareaValue(card.querySelector('textarea')!, updated.body));
+    await act(async () => card.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    await flushUi();
+    expect(mockClient.updateComment).toHaveBeenCalledWith('proj_sync_1', 'cmt_from_b', { body: updated.body });
+    expect(card.querySelector('textarea')).toBeNull();
+    expect(card.querySelector('p')?.textContent).toBe(updated.body);
+    expect(container.textContent).toContain('SYNC-09 feedback from A');
+    const allTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find(tab => tab.textContent?.includes('全部'))!;
+    await act(async () => allTab.click());
+    const resolvedCard = () => container.querySelector('[data-testid="cloud-comment-card-extra-5"]');
+    expect(resolvedCard()?.textContent).toContain('已解决');
+    const resolvedTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find(tab => tab.textContent?.startsWith('已解决'))!;
+    await act(async () => resolvedTab.click());
+    const resolved = resolvedCard()!;
+    expect(resolved.textContent).not.toContain('已解决');
+    expect([...resolved.querySelectorAll('button')].map(button => button.getAttribute('aria-label')))
+      .toEqual(['更多操作']);
+    await act(async () => resolved.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click());
+    await flushUi();
+    const resolvedActions = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(resolvedActions.map(item => item.textContent)).toEqual(['重新打开', '删除']);
+    vi.mocked(mockClient.updateComment).mockResolvedValueOnce({ ...remoteComments[7]!, status: 'open' });
+    await act(async () => resolvedActions[0]!.click());
+    await flushUi();
+    expect(mockClient.updateComment).toHaveBeenLastCalledWith('proj_sync_1', 'extra-5', { status: 'open' });
+    expect(resolvedCard()).toBeNull();
+    await act(async () => allTab.click());
+    expect(resolvedCard()?.querySelector('button[aria-label="更多操作"]')).not.toBeNull();
+    expect(resolveSelected()?.disabled).toBe(true);
+    const currentBoxes = container.querySelectorAll<HTMLInputElement>('article input[type="checkbox"]');
+    act(() => currentBoxes[0]!.click());
+    expect(resolveSelected()?.getAttribute('aria-label')).toBe('标为已解决');
+    vi.mocked(mockClient.batchUpdateCommentsStatus).mockResolvedValueOnce({
+      updatedIds: [updated.commentId],
+      comments: [{ ...updated, status: 'resolved' }],
+    });
+    await act(async () => resolveSelected()!.click());
+    await flushUi();
+    expect(mockClient.batchUpdateCommentsStatus).toHaveBeenCalledWith('proj_sync_1', {
+      commentIds: ['cmt_from_b'], status: 'resolved',
+    });
+    expect(currentBoxes[1]!.checked).toBe(true);
+    expect(resolveSelected()?.disabled).toBe(true);
+    expect(locateComment).not.toHaveBeenCalled();
   });
 });
 
@@ -793,7 +935,8 @@ it('uses Motion color triggers, labeled CSS sides and percentage opacity in visu
   const selected = describeVisualElement(doc.querySelector('h1')!, doc)!;
   Object.assign(selected.styles, {
     color: 'rgb(255, 224, 102)', backgroundColor: 'rgba(12, 34, 56, 0.5)',
-    padding: '0px 64px', margin: '2px auto -4px', opacity: '0.5', fontWeight: '400',
+    lineHeight: '1.5',
+    padding: '0px', margin: '2px auto -4px', opacity: '0.5', fontWeight: '400',
   });
   const onApplyPatch = vi.fn();
   const { container } = mount(
@@ -805,6 +948,12 @@ it('uses Motion color triggers, labeled CSS sides and percentage opacity in visu
       </OpenDesignToolbarProvider>
     </OpenDesignLocaleProvider>,
   );
+  const heading = container.querySelector('[data-testid="cloud-visual-panel-handle"]')!;
+  expect(heading.textContent).toContain('Title');
+  expect(heading.textContent).not.toContain('<h1>');
+  for (const placeholder of ['16', '24', '8']) {
+    expect(container.querySelector(`input[placeholder="${placeholder}"]`)?.getAttribute('data-form-control')).toBe('boxed');
+  }
   expect(container.querySelector('input[type="color"]')).toBeNull();
   expect([...container.querySelectorAll('[data-flat-color-trigger]')].map(el => el.textContent)).toEqual([
     'FFE066100%', '0C223850%',
@@ -818,14 +967,61 @@ it('uses Motion color triggers, labeled CSS sides and percentage opacity in visu
   expect(options.map(option => option.textContent)).toEqual(['默认', '400', '500', '600', '700', '800']);
   await act(async () => options[3]!.click());
   expect(onApplyPatch).toHaveBeenCalledWith({ fontWeight: '600' });
+  const alignment = container.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="对齐方式"] button');
+  expect([...alignment].map(button => button.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
+  await act(async () => alignment[1]!.click());
+  expect(onApplyPatch).toHaveBeenCalledWith({ textAlign: 'center' });
   const input = (label: string) => container.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"]`)!;
   const sides = (label: string) => ['上', '右', '下', '左'].map(side => input(`${label} ${side}`).value);
-  expect(sides('内边距')).toEqual(['0px', '64px', '0px', '64px']);
+  expect(input('内边距 上').dataset.formControl).toBe('embedded');
+  expect(input('外边距 左').dataset.formControl).toBe('embedded');
+  expect(sides('内边距')).toEqual(['0px', '0px', '0px', '0px']);
   expect(sides('外边距')).toEqual(['2px', 'auto', '-4px', 'auto']);
   expect(container.querySelector<HTMLButtonElement>('button[aria-label="减少 内边距 上"]')?.disabled).toBe(true);
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="增加 内边距 左"]')!.click());
-  expect(onApplyPatch).toHaveBeenCalledWith({ padding: '0px 64px 0px 65px' }, expect.anything());
+  expect(onApplyPatch).toHaveBeenCalledWith({ padding: '0px 0px 0px 1px' }, expect.anything());
+  for (const label of ['内边距', '外边距']) {
+    const group = container.querySelector(`[role="group"][aria-label="${label}"]`)!;
+    const toggle = group.previousElementSibling as HTMLButtonElement;
+    await act(async () => toggle.click());
+    expect(input(label).closest('[data-spacing-layout="single"]')).toBe(toggle.parentElement);
+    await act(async () => toggle.click());
+    expect(toggle.parentElement?.dataset.spacingLayout).toBe('sides');
+    expect(sides(label)).toHaveLength(4);
+  }
+  const sizeField = (name: string) => [...container.querySelectorAll('label')]
+    .find(label => label.firstElementChild?.textContent === name)!.querySelector('input')!;
+  const originalHeight = sizeField('行高');
+  onApplyPatch.mockClear();
+  act(() => { originalHeight.focus(); originalHeight.blur(); });
+  expect(originalHeight.value).toBe('1.5');
+  expect(onApplyPatch).not.toHaveBeenCalled();
+  for (const [name, prop, raw] of [
+    ['字号', 'fontSize', '36.5'],
+    ['行高', 'lineHeight', '42'],
+    ['圆角', 'borderRadius', '.5'],
+  ] as const) {
+    const field = sizeField(name);
+    const change = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => field.focus());
+    change(raw);
+    expect(field.value).toBe(raw);
+    expect(field.nextElementSibling?.textContent).toBe('px');
+    expect(onApplyPatch).toHaveBeenLastCalledWith({ [prop]: `${raw}px` }, expect.anything());
+    onApplyPatch.mockClear();
+    for (const invalid of ['2em', '150%', '8px', '36..5', '3.4.5', '-1', '+', '1e3', '中文']) {
+      change(invalid);
+      expect(field.value).toBe(raw);
+    }
+    expect(onApplyPatch).not.toHaveBeenCalled();
+    act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(field.value).toBe(raw === '.5' ? '0.5' : raw);
+  }
   const opacity = input('透明度');
+  expect(opacity.dataset.formControl).toBe('boxed');
   expect(opacity.value).toBe('50');
   expect(opacity.nextElementSibling?.textContent).toBe('%');
   await act(async () => {
@@ -1131,8 +1327,8 @@ it('separates workspace visibility from public links and keeps the canvas panel 
   expect(onVisibilityChange).toHaveBeenCalledWith(expect.objectContaining({ visibility: 'private' }));
   expect(scope.textContent).toContain('仅自己可见');
   expect(publish).not.toHaveBeenCalled();
-  const visitorHint = '访客打开链接可直接交互';
-  expect(panel.textContent).not.toContain(visitorHint);
+  const visitorHint = '任何人都可通过链接查看和交互，登录后可评论。';
+  expect(panel.textContent).toContain(visitorHint);
   const create = [...panel.querySelectorAll('button')].find(el => el.textContent.includes('生成并复制链接'))!;
   const access = panel.querySelector<HTMLElement>('[role="switch"]')!;
   await act(async () => access.click());
@@ -1142,7 +1338,9 @@ it('separates workspace visibility from public links and keeps the canvas panel 
   expect(publish).toHaveBeenCalledOnce();
   expect(writeText).toHaveBeenCalledWith('https://example.test/s/demo');
   expect(panel.querySelector('a')?.href).toBe('https://example.test/s/demo');
-  expect(panel.textContent).toContain(visitorHint);
+  expect(panel.querySelector('a')?.parentElement?.previousElementSibling?.textContent).toBe(visitorHint);
+  expect(panel.textContent).not.toContain('任何拿到链接的人都可在线查看');
+  expect(panel.textContent).not.toContain('自动同步回你的项目');
   await act(async () => panel.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
   expect(toggle).not.toHaveBeenCalled();
 });
@@ -1159,7 +1357,7 @@ it.each([{ workspaceType: 'personal' as const, manage: true }, { workspaceType: 
 );
 
 describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => {
-  it('keeps visibility in Share and exposes export formats under More below 740px', async () => {
+  it('keeps visibility in Share and shows an icon-only export trigger below 740px', async () => {
     let observedWidth = 960;
     const resizeCallbacks: Array<() => void> = [];
     vi.stubGlobal('ResizeObserver', class FakeResizeObserver {
@@ -1184,20 +1382,764 @@ describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => 
       expect(header.getAttribute('data-compact')).toBeNull();
       expect(header.querySelector('button[role="switch"]')).toBeNull();
       expect(header.querySelector('button[aria-label="导出"]')).not.toBeNull();
-      observedWidth = 780;
+      observedWidth = 740;
       await act(async () => { for (const cb of resizeCallbacks) cb(); });
       expect(header.getAttribute('data-compact')).toBe('true');
       expect(header.getAttribute('data-tight')).toBeNull();
-      expect(header.querySelector('button[aria-label="导出"]')).not.toBeNull();
+      const full = header.querySelector<HTMLButtonElement>('button[aria-label="导出"]')!;
+      expect(full.textContent).toBe('导出');
+      const downloadIcon = full.querySelector('svg')!.innerHTML;
       observedWidth = 640;
       await act(async () => { for (const cb of resizeCallbacks) cb(); });
       expect(header.getAttribute('data-tight')).toBe('true');
-      expect(header.querySelector('button[aria-label="导出"]')).toBeNull();
-      await act(async () => header.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click());
+      const compact = header.querySelector<HTMLButtonElement>('button[aria-label="导出"]')!;
+      expect(compact.textContent).toBe('');
+      expect(compact.querySelector('svg')!.innerHTML).toBe(downloadIcon);
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          compact.parentElement!.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+          compact.parentElement!.dispatchEvent(new MouseEvent('mouseenter'));
+          compact.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+          await vi.advanceTimersByTimeAsync(250);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('导出');
+      await act(async () => compact.click());
       await flushUi();
       expect(document.querySelector('[data-testid="cloud-export-html"]')).not.toBeNull();
     } finally {
       rectSpy.mockRestore();
     }
+  });
+});
+
+describe('OPEND-8241 Design controller save failure scoping against stale retries and edits', () => {
+  it('clears lastSaveFailure on continued editing, in-flight retry, and explicit discard while emitting Lens failure telemetry', async () => {
+    const track = vi.fn();
+    const previousHost = workbenchHost();
+    installWorkbenchHost({
+      apiPrefix: '',
+      fetch: globalThis.fetch.bind(globalThis),
+      track,
+    } as unknown as WorkbenchHost);
+    const capabilities = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const detail: DesignProjectDetail = {
+      projectId: 'proj_save_1',
+      workspaceId: 'ws_team',
+      title: 'Save Scoping Project',
+      visibility: 'team',
+      projectMode: 'editable',
+      headRevision: '1',
+      currentVersionId: 'ver_1',
+      entryFile: 'index.html',
+      ownerMemberId: 'mem_a',
+      isOwner: true,
+      isImported: false,
+      capabilities,
+      files: [{ path: 'index.html', sizeBytes: 10, contentType: 'text/html', sha256: 'abc' }],
+    };
+    let rejectRetry!: (error: unknown) => void;
+    const saveSnapshot = vi.fn()
+      .mockRejectedValueOnce(new DesignCloudApiError(503, 'UPSTREAM_DOWN', 'Service unavailable', true, false))
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectRetry = reject; }));
+    const mockClient = {
+      workspaceId: 'ws_team',
+      workspaceMemberId: 'mem_a',
+      getProject: vi.fn(async () => detail),
+      getProjectState: vi.fn(async (): Promise<DesignProjectState> => ({
+        projectId: 'proj_save_1', headRevision: '1', currentVersionId: 'ver_1',
+        projectMode: 'editable', activeViewers: [], capabilities,
+      })),
+      saveSnapshot,
+    } as unknown as DesignCloudClient;
+    const controller = createDesignCloudProjectController({ client: mockClient, projectId: 'proj_save_1' });
+    try {
+      await controller.initialize();
+      controller.setDirty(true);
+      await expect(controller.saveSnapshot({ source: 'visual', summary: 'edit 1', puts: [] })).rejects.toThrow();
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'visual', status_code: 503, error_code: 'SERVER_ERROR', unsaved_changes_lost: false,
+      }));
+      expect(controller.getLastSaveFailure()).toEqual({ saveMode: 'visual', statusCode: 503, errorCode: 'SERVER_ERROR' });
+
+      // Continuing to edit supersedes the prior failed draft version.
+      controller.setDirty(true);
+      expect(controller.getLastSaveFailure()).toBeNull();
+
+      // An in-flight retry must not expose a stale failure until it actually fails.
+      const pendingRetry = controller.saveSnapshot({ source: 'visual', summary: 'edit 2', puts: [] });
+      expect(controller.mutating).toBe(true);
+      expect(controller.getLastSaveFailure()).toBeNull();
+      rejectRetry(new DesignCloudApiError(502, 'BAD_GATEWAY', 'Bad gateway', true, false));
+      await expect(pendingRetry).rejects.toThrow();
+      expect(controller.getLastSaveFailure()).toEqual({ saveMode: 'visual', statusCode: 502, errorCode: 'SERVER_ERROR' });
+
+      // Explicit discard clears the failure cleanly.
+      controller.setDirty(false);
+      expect(controller.getLastSaveFailure()).toBeNull();
+    } finally {
+      controller.dispose();
+      installWorkbenchHost(previousHost as unknown as WorkbenchHost);
+    }
+  });
+
+  it('tracks speaker-notes 503 failure through permanent pagehide as confirmed lost draft and clears it on revert', async () => {
+    const projectId = 'proj_notes_loss_8241';
+    const workspaceId = 'ws_personal_8241';
+    const track = vi.fn();
+    const previousHost = workbenchHost();
+    const deckHtml = [
+      '<!doctype html><html><body><div class="deck">',
+      '<section class="slide">S1</section>',
+      '<section class="slide">S2</section>',
+      '</div></body></html>',
+    ].join('');
+    const caps = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const manifest = [
+      { path: 'index.html', sizeBytes: deckHtml.length, blobSha256: 'a'.repeat(64), contentType: 'text/html; charset=utf-8' },
+    ];
+    const snapshotBodies: Array<Record<string, unknown>> = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, 'http://127.0.0.1:5173');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname.endsWith(`/projects/${projectId}`)) {
+        return new Response(JSON.stringify({
+          projectId, workspaceId, ownerMemberId: 'mem_1', visibility: 'private', projectMode: 'editable',
+          isOwner: true, capabilities: caps, title: 'Deck 8241', description: '', templateId: 'deck-guizang-editorial',
+          entryPath: 'index.html', headRevision: '1', currentVersionId: 'ver_1',
+          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), filesManifest: manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname.endsWith(`/projects/${projectId}/state`)) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '1', currentVersionId: 'ver_1', updatedAt: new Date().toISOString(),
+          versionCount: 1, openCommentCount: 0, capabilities: caps,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname.endsWith(`/projects/${projectId}/comments`)) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname.endsWith(`/projects/${projectId}/file`)) {
+        return new Response(deckHtml, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      }
+      if (method === 'POST' && url.pathname.endsWith(`/projects/${projectId}/snapshot`)) {
+        if (typeof init?.body === 'string') snapshotBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        return new Response(JSON.stringify({ error: { code: 'UPSTREAM_DOWN', message: 'Service unavailable', retryable: true } }), {
+          status: 503, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (method === 'POST' && url.pathname.endsWith(`/projects/${projectId}/preview-token`)) {
+        return new Response(JSON.stringify({ error: { code: 'PREVIEW_UNAVAILABLE' } }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', mockFetch);
+    installWorkbenchHost({
+      apiPrefix: '',
+      fetch: mockFetch,
+      track,
+    } as unknown as WorkbenchHost);
+
+    const context: WorkspaceCollabContext = {
+      workspaceId, workspaceName: 'Personal', workspaceType: 'personal',
+      workspaceMemberId: 'mem_1', role: 'owner', memberStatus: 'active',
+      lifecycleState: 'active', effectiveWriteAccess: 'writable',
+      permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+    };
+
+    const pageHideHandlers = new Set<EventListener>();
+    const origAdd = window.addEventListener.bind(window);
+    const origRemove = window.removeEventListener.bind(window);
+    const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, opts) => {
+      if (type === 'pagehide' && typeof listener === 'function') pageHideHandlers.add(listener);
+      return origAdd(type, listener, opts);
+    });
+    const removeSpy = vi.spyOn(window, 'removeEventListener').mockImplementation((type, listener, opts) => {
+      if (type === 'pagehide' && typeof listener === 'function') pageHideHandlers.delete(listener);
+      return origRemove(type, listener, opts);
+    });
+    const firePageHide = (persisted: boolean) => {
+      const event = new Event('pagehide');
+      Object.defineProperty(event, 'persisted', { value: persisted });
+      for (const listener of Array.from(pageHideHandlers)) listener(event);
+    };
+
+    try {
+      const mountWorkspace = () => mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignToolbarProvider>
+            <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+              <CloudWorkspace
+                context={context}
+                workspaceMemberId="mem_1"
+                pilotEnabled={false}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignToolbarProvider>
+        </OpenDesignLocaleProvider>,
+      );
+
+      // 1. Notes 503 followed by bfcache (ignored) and then permanent pagehide (confirmed lost draft).
+      const first = mountWorkspace();
+      await flushUi();
+      await flushUi();
+      const notesPanel = first.container.querySelector<HTMLElement>('[data-testid="cloud-speaker-notes-panel"]')!;
+      await act(async () => notesPanel.querySelector<HTMLElement>('[role="textbox"]')!.click());
+      const ta = first.container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+      await act(async () => { setTextareaValue(ta, 'Unsaved speaker note draft'); });
+      await act(async () => { ta.blur(); });
+      await flushUi();
+
+      // Wire payload keeps source='visual' (no documentRevision remount) and omits local telemetrySaveMode.
+      expect(snapshotBodies).toHaveLength(1);
+      expect(snapshotBodies[0]?.source).toBe('visual');
+      expect('telemetrySaveMode' in (snapshotBodies[0] ?? {})).toBe(false);
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'manual', status_code: 503, error_code: 'SERVER_ERROR', unsaved_changes_lost: false,
+      }));
+
+      // bfcache pagehide must NOT emit confirmed draft loss.
+      firePageHide(true);
+      expect(track.mock.calls.filter(([, payload]) => (payload as Record<string, unknown>)?.unsaved_changes_lost === true)).toHaveLength(0);
+
+      // Permanent pagehide MUST emit confirmed lost draft with save_mode='manual'.
+      firePageHide(false);
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'manual', status_code: 503, error_code: 'SERVER_ERROR', unsaved_changes_lost: true,
+      }));
+
+      await act(async () => { first.root.unmount(); });
+      first.container.remove();
+      activeRoots.pop();
+
+      // 2. Reverting speaker notes back to saved text clears the manual save failure so permanent pagehide emits nothing.
+      track.mockClear();
+      const second = mountWorkspace();
+      await flushUi();
+      await flushUi();
+      const secondNotes = second.container.querySelector<HTMLElement>('[data-testid="cloud-speaker-notes-panel"]')!;
+      await act(async () => secondNotes.querySelector<HTMLElement>('[role="textbox"]')!.click());
+      const ta2 = second.container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+      await act(async () => { setTextareaValue(ta2, 'Will revert this draft'); });
+      await act(async () => { ta2.blur(); });
+      await flushUi();
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'manual', status_code: 503, unsaved_changes_lost: false,
+      }));
+
+      await act(async () => secondNotes.querySelector<HTMLElement>('[role="textbox"]')!.click());
+      const ta2Revert = second.container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+      await act(async () => { setTextareaValue(ta2Revert, ''); });
+      await flushUi();
+
+      firePageHide(false);
+      expect(track.mock.calls.filter(([, payload]) => (payload as Record<string, unknown>)?.unsaved_changes_lost === true)).toHaveLength(0);
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+      installWorkbenchHost(previousHost as unknown as WorkbenchHost);
+    }
+  });
+});
+
+describe('OPEND-7909 Cloud Design Trash tab and restore/delete lifecycle', () => {
+  it('opens on Trash via ?tab=trash, lists trashed projects, restores with verbatim microsecond deletedAt, and permanently deletes after confirmation', async () => {
+    const originalUrl = window.location.href;
+    window.history.replaceState(null, '', '/design?tab=trash');
+    const deletedStamp = '2026-12-22 07:30:12.123456+00';
+    let trashed = [
+      {
+        projectId: 'proj_trash_1',
+        workspaceId: 'ws_1',
+        title: 'Aster Atelier',
+        deletedAt: deletedStamp,
+        canManageProject: true,
+      },
+      {
+        projectId: 'proj_trash_2',
+        workspaceId: 'ws_1',
+        title: 'Temp Draft',
+        deletedAt: '2026-12-22 07:31:00.654321+00',
+        canManageProject: true,
+      },
+    ];
+    const restoreCalls: Array<{ id: string; body: unknown }> = [];
+    const deleteCalls: Array<{ id: string; body: unknown }> = [];
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'https://studio.test');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === '/api/design/templates') {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === '/api/design/workspaces/ws_1/projects') {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === '/api/design/trash') {
+        return new Response(JSON.stringify({ projects: trashed }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      const restoreMatch = /^\/api\/design\/projects\/([^/]+)\/restore$/.exec(url.pathname);
+      if (method === 'POST' && restoreMatch) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        restoreCalls.push({ id: restoreMatch[1]!, body });
+        trashed = trashed.filter(item => item.projectId !== restoreMatch[1]);
+        return new Response(JSON.stringify({ projectId: restoreMatch[1], workspaceId: 'ws_1', action: 'restore', deletedAt: null }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const deleteMatch = /^\/api\/design\/projects\/([^/]+)\/delete$/.exec(url.pathname);
+      if (method === 'POST' && deleteMatch) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        deleteCalls.push({ id: deleteMatch[1]!, body });
+        trashed = trashed.filter(item => item.projectId !== deleteMatch[1]);
+        return new Response(JSON.stringify({ projectId: deleteMatch[1], workspaceId: 'ws_1', action: 'delete', deletedAt: null }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    }));
+
+    try {
+      const { CloudWorkspace } = await import('../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace');
+      const { OpenDesignRouterProvider } = await import('../../../packages/opendesign-studio/src/router');
+      const { container } = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignRouterProvider route={{ kind: 'home', view: 'projects' }} onNavigate={() => {}}>
+            <CloudWorkspace
+              context={{
+                workspaceId: 'ws_1', workspaceName: 'Personal', workspaceType: 'personal',
+                workspaceMemberId: 'mem_1', role: 'owner', memberStatus: 'active',
+                lifecycleState: 'active', effectiveWriteAccess: 'writable',
+                permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+              }}
+              workspaceMemberId="mem_1"
+              authenticated
+              pilotEnabled={false}
+              select={async () => {}}
+              logout={async () => {}}
+              refreshSession={async () => {}}
+            />
+          </OpenDesignRouterProvider>
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      await flushUi();
+
+      const trashTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'))
+        .find(btn => btn.textContent?.includes('回收站'));
+      expect(trashTab?.getAttribute('aria-pressed')).toBe('true');
+      expect(container.querySelectorAll('[data-testid="cloud-trashed-project-card"]')).toHaveLength(2);
+      expect(container.textContent).toContain('Aster Atelier');
+      // Formatted human-readable timestamp instead of raw PostgreSQL microsecond +00 string (OPEND-8532).
+      const firstTime = container.querySelector('[data-testid="cloud-trashed-project-card"] time');
+      expect(firstTime?.getAttribute('dateTime')).toBe(deletedStamp);
+      expect(firstTime?.textContent).not.toContain('123456+00');
+      expect(firstTime?.textContent).toContain('2026');
+
+      // Restore first trashed project with exact PostgreSQL microsecond deletedAt timestamp.
+      const restoreBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-trash-restore"]')!;
+      await act(async () => { restoreBtn.click(); });
+      await flushUi();
+      await flushUi();
+      expect(restoreCalls).toEqual([{ id: 'proj_trash_1', body: { workspaceId: 'ws_1', deletedAt: deletedStamp } }]);
+      expect(container.querySelectorAll('[data-testid="cloud-trashed-project-card"]')).toHaveLength(1);
+
+      // Permanently delete remaining trashed project via confirmation dialog.
+      const deleteBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-trash-delete"]')!;
+      await act(async () => { deleteBtn.click(); });
+      await flushUi();
+      const confirmBtn = document.querySelector<HTMLButtonElement>('[data-testid="cloud-trash-delete-confirm"]')!;
+      expect(confirmBtn).not.toBeNull();
+      await act(async () => { confirmBtn.click(); });
+      await flushUi();
+      await flushUi();
+      expect(deleteCalls).toEqual([{ id: 'proj_trash_2', body: { workspaceId: 'ws_1', deletedAt: '2026-12-22 07:31:00.654321+00' } }]);
+      expect(container.querySelector('[data-testid="cloud-trash-empty"]')).not.toBeNull();
+    } finally {
+      window.history.replaceState(null, '', originalUrl);
+    }
+  });
+
+  it('hides the Trash tab and skips /api/design/trash when mounted in catalogOnly mode on /design (OPEND-8532)', async () => {
+    let trashFetched = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'https://studio.test');
+      if (url.pathname === '/api/design/trash') {
+        trashFetched = true;
+        return new Response(JSON.stringify({ projects: [{ projectId: 'p1', workspaceId: 'ws_1', title: 'Old', deletedAt: '2026-12-22 07:30:12.123456+00', canManageProject: true }] }), { status: 200 });
+      }
+      if (url.pathname === '/api/design/templates') {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.pathname === '/api/design/workspaces/ws_1/projects') {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }));
+
+    const { CloudWorkspace } = await import('../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace');
+    const { OpenDesignRouterProvider } = await import('../../../packages/opendesign-studio/src/router');
+    const { container } = mount(
+      <OpenDesignLocaleProvider locale="zh-CN">
+        <OpenDesignRouterProvider route={{ kind: 'home', view: 'studio' }} onNavigate={() => {}}>
+          <CloudWorkspace
+            context={{
+              workspaceId: 'ws_1', workspaceName: 'Personal', workspaceType: 'personal',
+              workspaceMemberId: 'mem_1', role: 'owner', memberStatus: 'active',
+              lifecycleState: 'active', effectiveWriteAccess: 'writable',
+              permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+            }}
+            workspaceMemberId="mem_1"
+            authenticated
+            catalogOnly
+            pilotEnabled={false}
+            select={async () => {}}
+            logout={async () => {}}
+            refreshSession={async () => {}}
+          />
+        </OpenDesignRouterProvider>
+      </OpenDesignLocaleProvider>,
+    );
+    await flushUi();
+    await flushUi();
+
+    const trashTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'))
+      .find(btn => btn.textContent?.includes('回收站'));
+    expect(trashTab).toBeUndefined();
+    expect(trashFetched).toBe(false);
+  });
+});
+
+describe('OPEND-8435 Companion fullscreen does not oscillate when host bridge updates', () => {
+  it('calls onToggleFullscreen exactly once on enter and once on exit without bouncing on re-renders', async () => {
+    const { CloudFileViewer } = await import('../../../packages/opendesign-studio/src/components/FileViewer');
+    const { installWorkbenchHost } = await import('../../../packages/opendesign-studio/src/platform/hosted-runtime');
+    const calls: boolean[] = [];
+    let toggleFn: (() => void) | null = null;
+    const makeHost = () => ({
+      embedded: true,
+      theme: 'light' as const,
+      apiPrefix: '',
+      assetPrefix: '/',
+      snapshot: () => ({ href: 'https://studio.test/design', theme: 'light' as const, locale: 'zh-CN' as const, locales: ['zh-CN' as const], account: { signedIn: true, email: 'a@b.c' }, tokens: {} }),
+      subscribe: () => () => {},
+      navigate: async () => true,
+      back: async () => true,
+      setLeaveGuard: () => {},
+      fetch: globalThis.fetch,
+      track: () => {},
+      setLocale: () => {},
+      openSettings: () => {},
+      signIn: () => {},
+      registerFullscreenToggle: (fn: (() => void) | null) => { toggleFn = fn; },
+      onToggleFullscreen: (next: boolean) => { calls.push(next); },
+      storage: { migrationDaemonOrigin: () => null, read: async () => null, write: async () => {} },
+    });
+    installWorkbenchHost(makeHost());
+    try {
+      const client = createDesignCloudClient('ws_1', undefined, 'mem_1');
+      const project = {
+        projectId: 'p_fs', workspaceId: 'ws_1', ownerMemberId: 'mem_1', visibility: 'private' as const,
+        projectMode: 'editable' as const, isOwner: true, title: 'FS Demo', description: '',
+        templateId: null, entryPath: 'index.html', headRevision: '1', currentVersionId: 'v1',
+        createdAt: '2026-12-22T00:00:00Z', updatedAt: '2026-12-22T00:00:00Z',
+        capabilities: {
+          canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+          canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+        },
+        filesManifest: [{ path: 'index.html', sizeBytes: 12, blobSha256: 'a'.repeat(64), contentType: 'text/html' }],
+      };
+      const controller = {
+        mutating: false,
+        setViewingFile: vi.fn(),
+        setDirty: vi.fn(),
+        readFileText: vi.fn(async () => '<html><body>Hi</body></html>'),
+        buildFileUrl: () => '/api/design/projects/p_fs/file',
+        restoreVersion: vi.fn(),
+      } as unknown as Parameters<typeof CloudFileViewer>[0]['controller'];
+      const comments = {
+        comments: [], previews: [], unreadCount: 0, openCount: 0, canComment: true, pending: false,
+        save: vi.fn(), resolve: vi.fn(), reopen: vi.fn(), remove: vi.fn(), refresh: vi.fn(),
+      } as unknown as Parameters<typeof CloudFileViewer>[0]['comments'];
+      const baseProps = {
+        controller,
+        state: {
+          project, headRevision: '1', remoteHeadRevision: '1', hasUnsavedChanges: false,
+          conflict: false, busy: false, accessDenied: false, activeViewers: [],
+        } as unknown as Parameters<typeof CloudFileViewer>[0]['state'],
+        cloud: { project, client },
+        fileName: 'index.html',
+        onSelectFile: vi.fn(),
+        source: false,
+        onSourceChange: vi.fn(),
+        comments,
+        onReload: vi.fn(),
+      };
+      const { root, container } = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <CloudFileViewer {...baseProps} />
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      expect(toggleFn).not.toBeNull();
+      await act(async () => { toggleFn!(); });
+      expect(calls).toEqual([true]);
+      // Reinstall a brand-new host object and re-render FileViewer (simulating parent state update)
+      installWorkbenchHost(makeHost());
+      await act(async () => {
+        root.render(
+          <OpenDesignLocaleProvider locale="zh-CN">
+            <CloudFileViewer {...baseProps} />
+          </OpenDesignLocaleProvider>,
+        );
+      });
+      await flushUi();
+      expect(calls).toEqual([true]);
+      // Exit fullscreen via CloudStudio button
+      const exitBtn = container.querySelector<HTMLButtonElement>('button[aria-label="退出全屏"]');
+      expect(exitBtn).not.toBeNull();
+      await act(async () => { exitBtn!.click(); });
+      expect(calls).toEqual([true, false]);
+    } finally {
+      installWorkbenchHost(undefined);
+    }
+  });
+});
+
+describe('OPEND-8427 / OPEND-8423 Comment sidebar tabs and inline editing', () => {
+  it('hides batch actions on Resolved and closes the inline editor after saving', async () => {
+    const initialComment = {
+      commentId: 'cmt_open_1',
+      projectId: 'proj_cmt_1',
+      authorMemberId: 'mem_1',
+      authorAppUserId: 'user_1',
+      authorDisplayName: 'Owner',
+      filePath: 'index.html',
+      anchor: { selector: 'h1', label: 'Hero Title', position: { x: 10, y: 10, width: 100, height: 30 } },
+      body: 'Original feedback',
+      status: 'open' as const,
+      shelfRevision: '1',
+      hasPreview: true,
+      createdAt: '2026-12-22T06:00:00.000Z',
+      updatedAt: '2026-12-22T06:00:00.000Z',
+      canManage: true,
+    };
+    const updateComment = vi.fn(async (_pid: string, _cid: string, patch: { body?: string }) => ({
+      ...initialComment,
+      body: patch.body ?? initialComment.body,
+    }));
+    const mockClient = {
+      workspaceId: 'ws_1',
+      listComments: vi.fn(async () => [initialComment]),
+      createComment: vi.fn(),
+      updateComment,
+      deleteComment: vi.fn(),
+      batchUpdateCommentsStatus: vi.fn(),
+      buildCommentPreviewUrl: () => '/api/design/projects/proj_cmt_1/comments/cmt_open_1/preview',
+    } as unknown as DesignCloudClient;
+
+    function CommentHarness() {
+      const comments = useCloudComments({
+        client: mockClient,
+        projectId: 'proj_cmt_1',
+        canComment: true,
+        authorityKey: 'k1',
+      });
+      return (
+        <OpenDesignLocaleProvider locale="en">
+          <CloudCommentStream
+            comments={comments}
+            workspaceId="ws_1"
+            projectId="proj_cmt_1"
+            headRevision="1"
+            canWrite
+          />
+        </OpenDesignLocaleProvider>
+      );
+    }
+
+    const { container } = mount(<CommentHarness />);
+    await flushUi();
+
+    // OPEND-8423: The sidebar has no persistent composer.
+    expect(container.querySelector('textarea')).toBeNull();
+
+    // Click Edit -> inline editor appears prefilled with comment body.
+    const editBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Edit"]')!;
+    expect(editBtn).not.toBeNull();
+    await act(async () => { editBtn.click(); });
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    expect(textarea).not.toBeNull();
+    expect(textarea.value).toBe('Original feedback');
+
+    // Modify and click Save -> updates comment and collapses the inline editor automatically.
+    act(() => { setTextareaValue(textarea, 'Updated feedback'); });
+    const saveBtn = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => { saveBtn.click(); });
+    await flushUi();
+    expect(updateComment).toHaveBeenCalledWith('proj_cmt_1', 'cmt_open_1', { body: 'Updated feedback' });
+    expect(container.querySelector('textarea')).toBeNull();
+
+    // OPEND-8427: Check the open comment -> Send to AI (1) appears on Open tab, hides on Resolved (0), reappears on All (1).
+    const cardCheckbox = container.querySelector<HTMLInputElement>('article input[type="checkbox"]')!;
+    await act(async () => { cardCheckbox.click(); });
+    expect(container.querySelector('[data-testid="cloud-comments-send-to-ai"]')).not.toBeNull();
+    expect(container.textContent).toContain('1 selected');
+
+    const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const resolvedTab = tabs.find(t => t.textContent?.includes('Resolved'))!;
+    const allTab = tabs.find(t => t.textContent?.includes('All'))!;
+    const openTab = tabs.find(t => t.textContent?.includes('Open'))!;
+
+    await act(async () => { resolvedTab.click(); });
+    expect(resolvedTab.getAttribute('aria-selected')).toBe('true');
+    expect(openTab.getAttribute('aria-selected')).toBe('false');
+    expect(container.querySelectorAll('article')).toHaveLength(0);
+    expect(container.querySelector('[data-testid="cloud-comments-send-to-ai"]')).toBeNull();
+    expect(container.querySelector('[data-testid="cloud-comments-resolve-selected"]')).toBeNull();
+
+    await act(async () => { allTab.click(); });
+    expect(allTab.getAttribute('aria-selected')).toBe('true');
+    expect(resolvedTab.getAttribute('aria-selected')).toBe('false');
+    expect(container.querySelectorAll('article')).toHaveLength(1);
+    expect(container.querySelector('[data-testid="cloud-comments-send-to-ai"]')).not.toBeNull();
+    expect(container.textContent).toContain('1 selected');
+
+    expect(container.querySelector('[data-testid="cloud-comment-thumb-cmt_open_1"]')).toBeNull();
+  });
+});
+
+describe('OPEND-8490 & OPEND-8489 Design catalog SWR cache, Remix seed reuse, and adaptive personal polling', () => {
+  it('caches templates and design systems across client calls and avoids duplicate GET /projects/{id} after Remix', async () => {
+    clearDesignCloudCaches();
+    let templateCalls = 0;
+    let systemCalls = 0;
+    let getProjectCalls = 0;
+    let getStateCalls = 0;
+    const createdDetail = {
+      projectId: 'proj_remix_fast',
+      workspaceId: 'ws_p1',
+      ownerMemberId: 'mem_p1',
+      visibility: 'private' as const,
+      projectMode: 'editable' as const,
+      isOwner: true,
+      title: 'Kami Landing',
+      description: '',
+      templateId: 'kami-landing',
+      entryPath: 'index.html',
+      headRevision: '1',
+      currentVersionId: 'ver_1',
+      createdAt: '2026-12-22T00:00:00Z',
+      updatedAt: '2026-12-22T00:00:00Z',
+      capabilities: {
+        canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+        canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+      },
+      filesManifest: [{ path: 'index.html', sizeBytes: 24, blobSha256: 'b'.repeat(64), contentType: 'text/html' }],
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/design/templates')) {
+        templateCalls += 1;
+        return new Response(JSON.stringify([{ templateId: 'kami-landing', title: 'Kami Landing', entryPath: 'index.html', builtIn: true }]), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/design/design-systems')) {
+        systemCalls += 1;
+        return new Response(JSON.stringify([{ id: 'ds_1', name: 'Editorial', category: 'Editorial', description: '', swatches: ['#000'], previewPages: [], readOnly: true }]), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/design/workspaces/ws_p1/projects') && init?.method === 'POST') {
+        return new Response(JSON.stringify(createdDetail), { status: 201, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/design/projects/proj_remix_fast/state')) {
+        getStateCalls += 1;
+        return new Response(JSON.stringify({
+          projectId: 'proj_remix_fast',
+          headRevision: '1',
+          currentVersionId: 'ver_1',
+          updatedAt: '2026-12-22T00:00:00Z',
+          capabilities: createdDetail.capabilities,
+          activeViewers: [],
+          versionCount: 1,
+          openCommentCount: 0,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/design/projects/proj_remix_fast')) {
+        getProjectCalls += 1;
+        return new Response(JSON.stringify(createdDetail), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('Not Found', { status: 404 });
+    });
+
+    try {
+      const client = createDesignCloudClient('ws_p1', undefined, 'mem_p1');
+      // OPEND-8490: Templates and design systems populate SWR cache and second call hits cache (0 extra requests).
+      const [t1, ds1] = await Promise.all([client.listTemplates(), client.listDesignSystems()]);
+      expect(t1).toHaveLength(1);
+      expect(ds1).toHaveLength(1);
+      expect(peekCachedDesignTemplates()).toHaveLength(1);
+      expect(peekCachedDesignSystems()).toHaveLength(1);
+      await Promise.all([client.listTemplates(), client.listDesignSystems()]);
+      expect(templateCalls).toBe(1);
+      expect(systemCalls).toBe(1);
+
+      // OPEND-8489: Remix createTemplateProject seeds the project detail so controller.initialize()
+      // hydrates immediately with 0 duplicate GET /projects/{id} and 0 blocking GET /state.
+      const created = await client.createTemplateProject({ templateId: 'kami-landing', requestId: 'req-remix-1' });
+      expect(created.projectId).toBe('proj_remix_fast');
+      const controller = createDesignCloudProjectController({
+        client,
+        projectId: created.projectId,
+        adaptivePolling: true,
+      });
+      const initialized = await controller.initialize();
+      expect(initialized.project?.projectId).toBe('proj_remix_fast');
+      expect(getProjectCalls).toBe(0);
+      expect(getStateCalls).toBe(0);
+      controller.dispose();
+      invalidateDesignSessionCache();
+    } finally {
+      clearDesignCloudCaches();
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('classifies web-clone templates under web-clone instead of prototype when scenario is web-clone (OPEND-8501)', () => {
+    expect(
+      classifyDesignLandingCategory({
+        templateId: 'web-clone',
+        title: 'Web Clone',
+        entryPath: 'index.html',
+        builtIn: true,
+        mode: 'prototype',
+        scenario: 'web-clone',
+      }),
+    ).toBe('web-clone');
+    expect(
+      classifyDesignLandingCategory({
+        templateId: 'saas-landing',
+        title: 'SaaS Landing',
+        entryPath: 'index.html',
+        builtIn: true,
+        mode: 'prototype',
+        scenario: 'marketing',
+      }),
+    ).toBe('prototype');
   });
 });

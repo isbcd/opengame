@@ -4,7 +4,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { consumePendingAttribution, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
 import { gatewayRequest } from './gatewayClient';
-import { buildCloudSubscriptionUrl } from './accountOffer';
+import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount, type HostedSubscriptionAccount } from './accountOffer';
 import { getCachedCloudDisklessMode, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import type { V2Area } from '../../../tracking/v2/enums.ts';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
@@ -14,10 +14,12 @@ import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 // request has used up the click by then, so a blocked popup leaves a link that opens it on the next click.
 export type SubscriptionAction = 'manage_subscription' | 'view_plans';
 export type SubscriptionClickOptions = { v2Area?: V2Area };
-export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attribution: EntryAttribution, cardAttributed: boolean, clickOptions?: SubscriptionClickOptions) => void, onError: (message: string) => void, onReturn: (attribution: EntryAttribution) => void, options?: { trackCardClicks?: boolean }) {
+export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attribution: EntryAttribution, cardAttributed: boolean, clickOptions?: SubscriptionClickOptions) => void, onError: (message: string) => void, onReturn: (attribution: EntryAttribution) => void, options?: { trackCardClicks?: boolean; account?: HostedSubscriptionAccount | null }) {
   const { t } = useI18n(), [subscriptionUrl, setSubscriptionUrl] = useState<string>();
   const pendingCheckout = useRef<EntryAttribution | undefined>(undefined);
   const fallback = useRef<EntryAttribution | undefined>(undefined);
+  const accountRef = useRef<HostedSubscriptionAccount | null | undefined>(options?.account);
+  accountRef.current = options?.account;
   function markCheckoutReturn(checkout: EntryAttribution) {
     pendingCheckout.current = checkout;
     return () => { if (pendingCheckout.current === checkout) pendingCheckout.current = undefined; };
@@ -44,7 +46,12 @@ export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attr
     setSubscriptionUrl(undefined);
     const cancelCheckoutReturn = markCheckoutReturn(attribution);
     const openHostedUrl = async () => {
-      const url = buildCloudSubscriptionUrl(attribution);
+      const resolvedAccount = accountRef.current ?? getHostedSubscriptionAccount();
+      const url = buildCloudSubscriptionUrl(
+        attribution,
+        resolvedAccount,
+        resolvedAccount?.state === 'signed-in' ? { requireAuth: true } : undefined,
+      );
       if (isDesktopApp()) {
         await openExternalUrl(url);
         return;

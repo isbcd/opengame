@@ -26,8 +26,9 @@ const quoteLifetime = 5 * 60_000;
 const active = ['running', 'submitting', 'queued', 'cancelling'];
 
 async function snapshot(db: Pool | PoolClient, c: Context<CloudEnv>, lock = false) {
-  const ws = c.get('actor').workspaceId;
-  const state = await session(db, ws, c.req.param('source')!, c.req.param('run')!, lock);
+  const actor = c.get('actor');
+  const ws = actor.workspaceId;
+  const state = await session(db, ws, c.req.param('source')!, c.req.param('run')!, lock, actor);
   if (!state?.detail.workflow) throw new Denied(404, 'MISSING_WORKFLOW');
   const script = productionScript.parse(state.detail.workflow);
   const { projectId, canvasId } = script;
@@ -48,7 +49,7 @@ async function snapshot(db: Pool | PoolClient, c: Context<CloudEnv>, lock = fals
   const filmId = 'adapt-film/' + digest(JSON.stringify(clips));
   const film = rows.find(j => j.node_id === filmId);
   return { key, ws, projectId, canvasId, shots, clips, busy, filmId, film, rows, doc: state.doc, script,
-    revision: row.revision as string, hash: digest(row.graph) };
+    access: state.access, revision: row.revision as string, hash: digest(row.graph) };
 }
 
 export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Transport) {
@@ -70,8 +71,8 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
   const models = async (c: Context<CloudEnv>) => videoOptions((await call(c.get('actor'), 'models')).models);
   app.get(path + '/models', async c => c.json({ models: await models(c) }));
   app.get(path, async c => {
-    const { shots, rows, film, busy, projectId, script, doc } = await snapshot(db, c);
-    const reviewEnabled = canReview() && c.get('actor').writable;
+    const { shots, rows, film, busy, projectId, script, doc, access } = await snapshot(db, c);
+    const reviewEnabled = canReview() && c.get('actor').writable && access === 'writable';
     const checked = doc.runs[script.runId]?.filmCheck;
     const review = reviewEnabled && checked && film?.status === 'succeeded' && checked.asset === film.job_id
       ? checked.result : undefined;
@@ -89,6 +90,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
     // Claim in the shared source document. Never hold a DB lock during inference.
     const pending = await transaction(db, async tx => {
       const s = await snapshot(tx, c, true);
+      if (s.access !== 'writable') throw new Denied(403, 'FORBIDDEN');
       if (s.busy || s.film?.status !== 'succeeded' || s.film.job_id !== asset ||
           s.clips.length !== s.shots.length) throw new Denied(409, 'FILM_CHANGED');
       const run = s.doc.runs[s.script.runId];
@@ -122,6 +124,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
     const input = request.parse(await c.req.json());
     if (input.quoteId && (!input.expiresAt || input.expiresAt <= Date.now())) throw new Denied(409, 'QUOTE_CHANGED');
     const current = await snapshot(db, c);
+    if (current.access !== 'writable') throw new Denied(403, 'FORBIDDEN');
     const { key, ws, projectId, canvasId, revision, shots } = current;
     if (current.busy) throw new Denied(409, 'ACTIVE_GENERATION');
     const option = (await models(c)).find(m => m.model === input.model);
@@ -172,6 +175,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
     const connection = bus;
     await transaction(db, async tx => {
       const latest = await snapshot(tx, c, true);
+      if (latest.access !== 'writable') throw new Denied(403, 'FORBIDDEN');
       if (latest.busy || expiresAt <= Date.now() || latest.hash !== current.hash || latest.revision !== revision ||
           latest.projectId !== projectId || latest.canvasId !== canvasId ||
           JSON.stringify(latest.shots) !== JSON.stringify(shots)) throw new Denied(409, 'QUOTE_CHANGED');
@@ -210,12 +214,9 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
   app.post(path + '/stitch', async c => {
     const actor = c.get('actor');
     await requireWriter(c);
-    if (!queue) {
-      queue = new Queue<MediaJob>('tv-worker-media', { connection: redis(env) });
-      process.once('SIGTERM', () => queue?.close());
-    }
     const job = await transaction(db, async tx => {
       const s = await snapshot(tx, c, true);
+      if (s.access !== 'writable') throw new Denied(403, 'FORBIDDEN');
       if (s.busy || s.film?.status === 'succeeded') return;
       if (s.clips.length !== s.shots.length) throw new Denied(409, 'INCOMPLETE_FILM');
       const jobId = randomUUID();
@@ -227,10 +228,14 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
       return { kind: 'stitch' as const, workspaceId: s.ws, projectId: s.projectId, jobId, clips: s.clips, adaptFilm: true };
     });
     if (job) {
+      if (!queue) {
+        queue = new Queue<MediaJob>('tv-worker-media', { connection: redis(env) });
+        process.once('SIGTERM', () => queue?.close());
+      }
       try {
         await queue.add('stitch', job, { jobId: job.jobId, removeOnComplete: { age: 86400 }, removeOnFail: 100 });
       } catch (error) {
-        await db.query("UPDATE tv_jobs SET status='failed' WHERE workspace_id=$1 AND job_id=$2 AND status='queued'",
+        await db.query("UPDATE tv_jobs SET status='failed', error_code='MEDIA_STITCH_ENQUEUE_FAILED', error_message='Could not queue media stitching.' WHERE workspace_id=$1 AND job_id=$2 AND status='queued'",
           [job.workspaceId, job.jobId]);
         throw error;
       }

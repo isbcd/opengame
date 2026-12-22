@@ -427,12 +427,13 @@ describe('TV Studio 15-Core Kernel Contract, Registry & Coupled Feature Flag', (
     }
   });
 
-  it('registers tvStudioSpec with exact 5 actions, 2 read-only verifiers, honest create/projectWrite surface, and SSOT APP_TV_ADVANCED_ACTIONS flag', () => {
+  it('registers tvStudioSpec with exact 6 actions, 2 read-only verifiers, honest create/projectWrite surface, and SSOT APP_TV_ADVANCED_ACTIONS flag', () => {
     assert.deepEqual(STUDIO_SPECS.map(s => s.id), ['game', 'design', 'motion', 'tv']);
     const tvSpec = getStudioSpec('tv');
     assert.ok(tvSpec);
     assert.deepEqual(Object.keys(tvSpec.actions), [
       'canvas_author',
+      'bind_node_asset',
       'stage_produce',
       'adapt_drama',
       'sculta_3d',
@@ -473,7 +474,7 @@ describe('TV Studio 15-Core Kernel Contract, Registry & Coupled Feature Flag', (
 
     // summarizeStudioSpecs & describeStudio reflect flag state cleanly
     const offSummary = summarizeStudioSpecs({ [TV_ADVANCED_ACTIONS_ENV]: 'false' }).find(s => s.id === 'tv')!;
-    assert.deepEqual(offSummary.actions, ['canvas_author', 'stage_produce']);
+    assert.deepEqual(offSummary.actions, ['canvas_author', 'bind_node_asset', 'stage_produce']);
     assert.deepEqual(offSummary.disabledActions, ['adapt_drama', 'sculta_3d', 'interactive_story']);
 
     const described = describeStudio('tv', { [TV_ADVANCED_ACTIONS_ENV]: 'sculta_3d' })!;
@@ -1787,10 +1788,11 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     }
   });
 
-  it('propagates verified AMR workspace role and memberId in tvActorFromAuth while preserving writable caps', () => {
+  it('propagates verified AMR workspace role, workspaceType, and memberId in tvActorFromAuth while preserving writable caps', () => {
     const ownerPilot = tvActorFromAuth(
       makePilotAuth({
         externalWorkspaceId: 'amr-ws-99',
+        workspaceType: 'team',
         amrWorkspaceMemberId: 'amr-mem-42',
         amrWorkspaceRole: 'owner',
         role: 'editor',
@@ -1799,6 +1801,7 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     );
     assert.deepEqual(ownerPilot, {
       workspaceId: 'amr-ws-99',
+      workspaceType: 'team',
       memberId: 'amr-mem-42',
       role: 'owner',
       writable: true,
@@ -1815,9 +1818,80 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     );
     assert.deepEqual(readOnlyMember, {
       workspaceId: 'amr-ws-99',
+      workspaceType: 'personal',
       memberId: 'amr-mem-77',
       role: 'member',
       writable: false,
     });
+  });
+
+  it('OPEND-8040: pilotTurnKernelTools exposes typed params properties on opendesign_studio_action and canvas_author resolves omitted revision/requestId & shorthand nodes', async () => {
+    const { pilotTurnKernelTools } = await import('../../src/mcp/pilot-game-kernel.ts');
+    const studioActionTool = pilotTurnKernelTools.find(t => t.name === 'opendesign_studio_action');
+    assert.ok(studioActionTool, 'opendesign_studio_action must be present in pilotTurnKernelTools');
+    const paramsSchema = (studioActionTool.inputSchema.properties as Record<string, Record<string, unknown>>).params;
+    assert.equal(paramsSchema?.type, 'object');
+    assert.equal(paramsSchema?.additionalProperties, true);
+    const paramProps = paramsSchema?.properties as Record<string, unknown> | undefined;
+    assert.ok(paramProps && typeof paramProps === 'object', 'params.properties must be declared so LLMs populate canvas_author fields');
+    assert.ok('expectedRevision' in paramProps);
+    assert.ok('graph' in paramProps);
+    assert.ok('operations' in paramProps);
+
+    const mock = createMockTvPort();
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: mock.port });
+    const auth = makePilotAuth();
+
+    // First-turn authoring with graph only (omitted requestId & expectedRevision) auto-resolves live revision & deterministic requestId
+    const graphOnly = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'canvas_author',
+        params: { graph: sampleCanvasGraph() },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(graphOnly.isError, true, JSON.stringify(graphOnly.structuredContent));
+    assert.equal(mock.calls.authorCanvas, 1);
+
+    // Shorthand params.nodes + params.edges without graph wrapper or requestId/expectedRevision
+    const shorthand = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'canvas_author',
+        params: {
+          aspectRatio: '9:16',
+          nodes: [
+            { id: 's1', type: 'script', data: { label: 'Opening', prompt: 'Neon rain over harbor' } },
+            { id: 'i1', type: 'image', data: { label: 'Hero', prompt: 'Cinematic keyframe', model: 'nano-banana-3' } },
+          ],
+          edges: [{ id: 'e1', source: 's1', target: 'i1' }],
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(shorthand.isError, true, JSON.stringify(shorthand.structuredContent));
+    assert.equal(mock.calls.authorCanvas, 2);
+
+    // HARD GUARD still fires with 0 backend calls on shorthand params.nodes containing outputAssets
+    const forbidden = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'canvas_author',
+        params: {
+          nodes: [{ id: 'i-forged', type: 'image', data: { label: 'Forged', outputAssets: [{ id: 'fake' }] } }],
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(forbidden.isError, true);
+    assert.equal((forbidden.structuredContent?.error as { code?: string })?.code, 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN');
+    assert.equal(mock.calls.authorCanvas, 2);
   });
 });

@@ -5,6 +5,7 @@ import { useI18n } from '../../i18n';
 import { workbenchHost } from '../../platform/hosted-runtime';
 import type {
   DesignCloudClient, DesignProjectSummary, DesignSystemSummary, DesignTemplate, DesignTemplateProjectInput,
+  DesignTrashedProjectSummary,
 } from '../../providers/design-cloud-client';
 import { CloudDesignSystemsModal, CloudTemplateGalleryModal } from './CloudCatalogGallery';
 import { CloudDesignSystemPopover } from './CloudDesignSystemPopover';
@@ -13,7 +14,7 @@ import { categories, category, sceneCopy, scenes, type Scene } from './design-la
 import { DesignDeckArtwork } from './DesignDeckArtwork';
 import styles from './CloudDesignLanding.module.css';
 
-type Tab = typeof categories[number] | 'all' | 'projects' | 'systems';
+type Tab = typeof categories[number] | 'all' | 'projects' | 'trash' | 'systems';
 type Gallery = { kind: 'templates' | 'systems'; id?: string };
 
 interface Props {
@@ -21,6 +22,7 @@ interface Props {
   templates: DesignTemplate[];
   systems: DesignSystemSummary[];
   projects?: DesignProjectSummary[];
+  trashedProjects?: DesignTrashedProjectSummary[];
   creating?: string;
   hosted: boolean;
   pilotEnabled: boolean;
@@ -31,8 +33,11 @@ interface Props {
   headerTools?: ReactNode;
   onAttachTemplate?(item: DesignTemplate): void;
   onAttachSystem?(item: DesignSystemSummary): void;
+  onSelectImageCategory?(): void;
+  onSelectScenarioCategory?(scenario: string): void;
   create(input: Omit<DesignTemplateProjectInput, 'requestId'>, prompt?: string): Promise<void>;
   renderProject(project: DesignProjectSummary): ReactNode;
+  renderTrashedProject?(project: DesignTrashedProjectSummary): ReactNode;
 }
 
 function Preview({
@@ -253,6 +258,7 @@ export function CloudDesignLanding({
   templates,
   systems,
   projects,
+  trashedProjects,
   creating,
   hosted,
   pilotEnabled,
@@ -263,15 +269,35 @@ export function CloudDesignLanding({
   headerTools,
   onAttachTemplate,
   onAttachSystem,
+  onSelectImageCategory,
+  onSelectScenarioCategory,
   create,
   renderProject,
+  renderTrashedProject,
 }: Props) {
   const { locale, t } = useI18n();
   const zh = locale.startsWith('zh');
   const copy = catalogCopy(locale);
   const labels = sceneCopy(zh);
-  const [scene, setScene] = useState<Scene>('prototype');
-  const [tab, setTab] = useState<Tab>(activeScenario === 'all' ? 'all' : 'prototype');
+  const hasTrashTab = !catalogOnly && !isGuest && Boolean(renderTrashedProject);
+  const [scene, setScene] = useState<Scene>(() => (
+    activeScenario && (categories as readonly string[]).includes(activeScenario)
+      ? (activeScenario as Scene)
+      : 'prototype'
+  ));
+  const [tab, setTab] = useState<Tab>(() => {
+    if (typeof window !== 'undefined') {
+      const requestedTab = new URLSearchParams(window.location.search).get('tab');
+      if (requestedTab === 'trash' && hasTrashTab) return 'trash';
+      if (requestedTab === 'projects' && !catalogOnly) return 'projects';
+    }
+    if (activeScenario === 'all') return 'all';
+    if (activeScenario && (categories as readonly string[]).includes(activeScenario)) {
+      return activeScenario as typeof categories[number];
+    }
+    return 'prototype';
+  });
+  const lastActiveScenarioRef = useRef(activeScenario);
   const [query, setQuery] = useState('');
   const [gallery, setGallery] = useState<Gallery>();
   const [template, attachTemplate] = useState<DesignTemplate>();
@@ -305,6 +331,8 @@ export function CloudDesignLanding({
   }
 
   useEffect(() => {
+    if (activeScenario === lastActiveScenarioRef.current) return;
+    lastActiveScenarioRef.current = activeScenario;
     if (!activeScenario) return;
     if (activeScenario === 'all') {
       setTab('all');
@@ -319,6 +347,12 @@ export function CloudDesignLanding({
     }
   }, [activeScenario]);
 
+  useEffect(() => {
+    if (tab === 'trash' && !hasTrashTab) {
+      setTab('all');
+    }
+  }, [tab, hasTrashTab]);
+
   function handleAttachTemplate(item: DesignTemplate, sourceArea: 'template_library' | 'template_detail' = 'template_library') {
     trackClick(sourceArea, 'use_template', {
       page: sourceArea === 'template_detail' ? 'template_detail' : 'studio',
@@ -331,6 +365,14 @@ export function CloudDesignLanding({
       return;
     }
     attachTemplate(item);
+    if (!prompt.trim()) {
+      const desc = item.description?.trim();
+      setPrompt(
+        zh
+          ? (desc ? `基于「${item.title}」模板进行创作：${desc}` : `基于「${item.title}」模板进行创作。`)
+          : (desc ? `Adapt the "${item.title}" template: ${desc}` : `Adapt the "${item.title}" template for my project.`),
+      );
+    }
     focusPrompt();
   }
 
@@ -380,6 +422,7 @@ export function CloudDesignLanding({
   const useLabel = t('pluginCard.use');
   const remixLabel = t('pluginCard.duplicate');
   const filter = tab === 'projects' ? t('chat.referenceProject.search')
+    : tab === 'trash' ? (zh ? '搜索回收站项目…' : 'Search trash…')
     : tab === 'systems' ? copy.searchSystems : copy.searchTemplates;
   const needle = query.toLowerCase().trim();
   const matches = (...values: (string | undefined)[]) => !needle || values.join(' ').toLowerCase().includes(needle);
@@ -390,13 +433,19 @@ export function CloudDesignLanding({
     return { all: sorted, ...groups };
   }, [templates]);
   const visibleProjects = projects?.filter(item => matches(item.title));
+  const visibleTrashed = trashedProjects?.filter(item => matches(item.title));
   const visibleSystems = systems.filter(item => matches(item.name, item.category, item.description));
-  const visibleTemplates = tab === 'projects' || tab === 'systems' ? [] : (catalog[tab] ?? []).filter(item =>
+  const visibleTemplates = tab === 'projects' || tab === 'trash' || tab === 'systems' ? [] : (catalog[tab] ?? []).filter(item =>
     matches(item.title, item.category, item.scenario, item.templateId, item.description, ...(item.tags ?? [])));
   function select(next: Tab) {
     setTab(next);
     setQuery('');
-    if (next !== 'all' && next !== 'projects' && next !== 'systems') setScene(next);
+    if (next !== 'all' && next !== 'projects' && next !== 'trash' && next !== 'systems') {
+      setScene(next);
+      onSelectScenarioCategory?.(next);
+    } else if (next === 'all') {
+      onSelectScenarioCategory?.('all');
+    }
   }
   function tabButton(id: Tab, name: string, count: number) {
     return <button key={id} aria-pressed={tab === id} onClick={() => select(id)}>{name} <small>{count}</small></button>;
@@ -502,15 +551,24 @@ export function CloudDesignLanding({
       <div className={styles.bar}>
         <CategoryRail active={tab}>
           {tabButton('all', t('pluginsHome.allCategory', { label: t('entry.tabTemplates') }), templates.length)}
-          {categories
-            .filter(id => (catalog[id]?.length ?? 0) > 0 || tab === id)
-            .map(id => tabButton(id, labels[id][0]!, catalog[id]?.length ?? 0))}
+          {scenes.map(id => {
+            if (id === 'image') {
+              return onSelectImageCategory ? (
+                <button key="image" aria-pressed={false} onClick={onSelectImageCategory}>
+                  {labels.image[0]}
+                </button>
+              ) : null;
+            }
+            if ((catalog[id]?.length ?? 0) === 0 && tab !== id) return null;
+            return tabButton(id, labels[id][0]!, catalog[id]?.length ?? 0);
+          })}
         </CategoryRail>
         {!catalogOnly && tabButton('projects', t('entry.tabDesigns'), projects?.length ?? 0)}
+        {hasTrashTab && tabButton('trash', zh ? '回收站' : 'Trash', trashedProjects?.length ?? 0)}
         {tabButton('systems', t('entry.tabDesignSystems'), systems.length)}
       </div>
       <div className={styles.grid}>
-        {tab === 'projects' ? visibleProjects?.map(renderProject) : tab === 'systems' ? visibleSystems.map(item =>
+        {tab === 'projects' ? visibleProjects?.map(renderProject) : tab === 'trash' ? visibleTrashed?.map(item => renderTrashedProject?.(item)) : tab === 'systems' ? visibleSystems.map(item =>
           <button key={item.id} className={styles.tile} onClick={() => setGallery({ kind: 'systems', id: item.id })}>
             <span className={styles.thumb}>{item.swatches.map((color, i) => <i key={i} style={{ backgroundColor: color }} />)}</span>
             <strong>{item.name}</strong><small>{[localizeMetaTag(item.category, zh), copy.readOnlyBadge].filter(Boolean).join(' · ')}</small>
@@ -535,10 +593,13 @@ export function CloudDesignLanding({
           />)}
       </div>
       {tab === 'projects' && !projects && <p role="status">{t('common.loading')}</p>}
+      {tab === 'trash' && !trashedProjects && <p role="status">{t('common.loading')}</p>}
       {tab === 'projects' && !projects?.length && projects ? <div className={styles.empty}>
         <span>{t('designs.emptyNoProjects')}</span>
         <button disabled={disabled} onClick={() => handleCreateOrSignIn({ templateId: 'blank' }, 'design_studio', 'create', 'blank')}><Plus size={16} />{blank}</button>
-      </div> : (tab === 'projects' ? visibleProjects : tab === 'systems' ? visibleSystems : visibleTemplates)?.length === 0 &&
+      </div> : tab === 'trash' && !trashedProjects?.length && trashedProjects ? (
+        <p className={styles.empty} data-testid="cloud-trash-empty">{zh ? '回收站为空' : 'Trash is empty'}</p>
+      ) : (tab === 'projects' ? visibleProjects : tab === 'trash' ? visibleTrashed : tab === 'systems' ? visibleSystems : visibleTemplates)?.length === 0 &&
         <p className={styles.empty}>{copy.noMatches}</p>}
     </section>
     {gallery?.kind === 'templates' && <CloudTemplateGalleryModal {...modal} templates={templates} initialTemplateId={gallery.id}

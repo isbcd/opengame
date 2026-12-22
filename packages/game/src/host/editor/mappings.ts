@@ -21,4 +21,5 @@ export default [
   { from: "shared/composition-canvas.ts", to: "./ratios.ts", exports: ["canvasPresets"] },
   { from: "studio/src/utils/studioSaveDiagnostics.ts", to: "./diagnostics.ts", exports: ["getStudioSaveStatusCode"] },
   { from: "studio/src/motion/diagnostics.ts", to: "./diagnostics.ts", exports: ["diagnosticsActive", "recordBrowserDiagnostic"] },
+  { from: "studio/src/motion/editorStability.ts", to: "./diagnostics.ts", exports: ["reportEditorSaveFailed"] },
 ] as const satisfies readonly HostMapping[];

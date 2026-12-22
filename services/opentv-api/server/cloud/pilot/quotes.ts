@@ -11,10 +11,13 @@ import {
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CanvasEdge, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
-import { InvalidGraph, isRenderableEditorNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
+import { InvalidGraph, isRenderableEditorNode, isSpeechNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
 import { advance, type Transport } from '../workers/gen/queue.ts';
+import { checkTvProjectAccess, tvProjectWritableSql } from '../routes/projects/common.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
-import { graphSchema, type Media } from './media.ts';
+import { graphSchema, prepareMediaEstimateSpec, type CloudCatalogModelEntry, type Media } from './media.ts';
+import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
+import { normalizeBatchCount, priceNodesWithDedup } from './quote-pricing.ts';
 
 export { SUBSET_SCOPE_PREFIX };
 
@@ -30,6 +33,12 @@ const retake = batch.extend({ requestId: id, targetNodeId: id });
 const quotePath = '/projects/:project/quote-confirmations';
 
 const GENERATABLE_QUOTED_NODE_TYPES = new Set(['video', 'image', 'audio', 'text', 'script']);
+const NON_BILLABLE_QUOTED_NODE_TYPES = new Set(['editor', 'director', 'note', 'comment', 'group']);
+
+export function isNonBillableQuotedNode(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
+  const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
+  return rawKind.length > 0 && NON_BILLABLE_QUOTED_NODE_TYPES.has(rawKind);
+}
 
 export function hasPricedModel(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
   if (typeof node.data?.model !== 'string' || node.data.model.trim().length === 0) return false;
@@ -112,6 +121,7 @@ export function computeTransitiveParents(
 export function planQuotedSteps(
   graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
   quotedNodeIds: ReadonlySet<string>,
+  catalog: readonly CloudCatalogModelEntry[] = [],
 ): Step[] {
   if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) {
     throw new InvalidGraph();
@@ -148,7 +158,7 @@ export function planQuotedSteps(
   const stepById = new Map<string, Step>();
   for (const node of graph.nodes) {
     if (!quotedNodeIds.has(node.id)) continue;
-    const [step] = planSteps(graph, node.id);
+    const [step] = planSteps(graph, node.id, catalog);
     if (!step) throw new InvalidGraph();
     stepById.set(node.id, step);
   }
@@ -201,9 +211,9 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
 ): T[] {
   const scopedIds = parseQuoteNodeScope(nodeScope);
   if (scopedIds) {
-    if (!scopedIds.length || scopedIds.length > 100) {
+    if (!scopedIds.length || scopedIds.length > TV_QUOTE_MAX_NODES) {
       throw new Denied(400, 'INVALID_BATCH', {
-        detail: 'INVALID_BATCH: Requested node subset is empty or exceeds the 100-node batch limit.',
+        detail: `INVALID_BATCH: Requested node subset is empty or exceeds the ${TV_QUOTE_MAX_NODES}-node batch limit. Select fewer nodes via nodeIds or run in batches.`,
       });
     }
     const byId = new Map<string, T>();
@@ -246,15 +256,15 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
   }
 
   const selected = nodes.filter((n) => hasPricedModel(n));
-  if (!selected.length || selected.length > 100 || new Set(selected.map((n) => n.id)).size !== selected.length) {
+  if (!selected.length || selected.length > TV_QUOTE_MAX_NODES || new Set(selected.map((n) => n.id)).size !== selected.length) {
     const unpricedNodeIds = nodes.filter((n) => !hasPricedModel(n)).map((n) => n.id);
     const detail =
       nodes.length === 0
         ? 'INVALID_BATCH: Canvas has no nodes. Author priced image/video/audio nodes with data.model first.'
         : selected.length === 0
           ? `INVALID_BATCH: No priced nodes have data.model configured (unpriced nodes: ${unpricedNodeIds.slice(0, 12).join(', ')}). Configure data.model on each image/video/audio node first.`
-          : selected.length > 100
-            ? `INVALID_BATCH: Canvas has ${selected.length} priced nodes, exceeding the maximum batch size of 100.`
+          : selected.length > TV_QUOTE_MAX_NODES
+            ? `INVALID_BATCH: Canvas has ${selected.length} priced nodes, exceeding the maximum batch size of ${TV_QUOTE_MAX_NODES}. Quote a subset via nodeIds.`
             : 'INVALID_BATCH: Duplicate node IDs found in canvas batch.';
     throw new Denied(400, 'INVALID_BATCH', {
       detail,
@@ -262,6 +272,64 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
     });
   }
   return selected;
+}
+
+/**
+ * Resolves explicit `nodeId` / `nodeIds` against canvas nodes, filtering out
+ * non-billable structural/local nodes (e.g. `editor`, `director`, `note`) when
+ * mixed with priced media nodes so subset quotes match full-canvas quoting
+ * semantics while still rejecting missing IDs and unconfigured media nodes.
+ */
+export function resolveQuoteBatchSelection<T extends { id: string; type?: unknown; data: Record<string, unknown> }>(
+  nodes: readonly T[],
+  input: { nodeId?: string; nodeIds?: readonly string[] },
+): {
+  nodeScope: string | undefined;
+  selected: T[];
+  skippedNonBillableIds: string[];
+} {
+  const allPricedIds = new Set(nodes.filter(hasPricedModel).map((n) => n.id));
+  if (input.nodeId !== undefined && input.nodeIds !== undefined) {
+    // Delegate conflict error to the canonical scope validator.
+    canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
+  }
+  const hasExplicit = input.nodeId !== undefined || input.nodeIds !== undefined;
+  if (!hasExplicit) {
+    const nodeScope = canonicalQuoteNodeScope(undefined, undefined, allPricedIds);
+    return { nodeScope, selected: selectQuotedNodes(nodes, nodeScope), skippedNonBillableIds: [] };
+  }
+
+  const byId = new Map<string, T>();
+  for (const item of nodes) {
+    if (!byId.has(item.id)) byId.set(item.id, item);
+  }
+
+  const rawIds = input.nodeIds !== undefined ? [...input.nodeIds] : [input.nodeId!];
+  const remainingIds: string[] = [];
+  const skippedNonBillableIds: string[] = [];
+  for (const requestedId of rawIds) {
+    const found = byId.get(requestedId);
+    if (found && isNonBillableQuotedNode(found)) {
+      if (!skippedNonBillableIds.includes(requestedId)) {
+        skippedNonBillableIds.push(requestedId);
+      }
+    } else {
+      remainingIds.push(requestedId);
+    }
+  }
+
+  if (remainingIds.length === 0 && skippedNonBillableIds.length > 0) {
+    throw new Denied(400, 'INVALID_BATCH', {
+      detail: `INVALID_BATCH: node(s) ${skippedNonBillableIds.join(', ')} are non-billable structural/editor nodes and do not require a media quote (omit them from nodeIds or run stitch directly).`,
+      unpricedNodeIds: skippedNonBillableIds,
+    });
+  }
+
+  const effectiveNodeId = input.nodeIds === undefined ? remainingIds[0] : undefined;
+  const effectiveNodeIds = input.nodeIds !== undefined ? remainingIds : undefined;
+  const nodeScope = canonicalQuoteNodeScope(effectiveNodeId, effectiveNodeIds, allPricedIds);
+  const selected = selectQuotedNodes(nodes, nodeScope);
+  return { nodeScope, selected, skippedNonBillableIds };
 }
 
 export function signQuoteCard(
@@ -283,7 +351,20 @@ export function signQuoteCard(
     .digest('hex');
 }
 
-async function price(db: Pool, media: Media, secret: string, actor: WorkspaceActor, project: string, input: Batch) {
+export type QuoteMediaEstimator = Pick<Media, 'estimate'> &
+  Partial<Pick<Media, 'prepareEstimate' | 'estimateUnit' | 'catalog'>>;
+
+async function price(
+  db: Pool,
+  media: QuoteMediaEstimator,
+  secret: string,
+  actor: WorkspaceActor,
+  project: string,
+  input: Batch,
+) {
+  const access = await checkTvProjectAccess(db, actor, project);
+  if (access === 'hidden') throw new Denied(404, 'PROJECT_NOT_FOUND');
+  if (!actor.writable || access !== 'writable') throw new Denied(403, 'FORBIDDEN');
   const {
     rows: [canvas],
   } = await db.query(
@@ -298,32 +379,70 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
   const renderableEditorIds = new Set(
     fullGraph.nodes.filter((n) => isRenderableEditorNode(fullGraph, n)).map((n) => n.id),
   );
-  const allPricedIds = new Set(nodes.filter(hasPricedModel).map((n) => n.id));
   const isSingleEditorTarget =
     typeof input.nodeId === 'string' && !input.nodeIds && renderableEditorIds.has(input.nodeId);
-  const nodeScope = isSingleEditorTarget
-    ? input.nodeId
-    : canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
-  const selected = isSingleEditorTarget
-    ? nodes.filter((n) => n.id === input.nodeId)
-    : selectQuotedNodes(nodes, nodeScope);
-  const costs = new Map<string, bigint>();
-  let baseline = 0n;
-  for (const item of selected) {
-    if (isSingleEditorTarget) {
-      costs.set(item.id, 0n);
-      continue;
-    }
-    const cost = await media.estimate(actor, {
-      ...item.data,
-      ...(item.type ? { nodeType: item.type } : {}),
-    });
-    costs.set(item.id, cost);
-    baseline += cost;
+  const batchSelection = isSingleEditorTarget
+    ? {
+        nodeScope: input.nodeId,
+        selected: nodes.filter((n) => n.id === input.nodeId),
+        skippedNonBillableIds: [] as string[],
+      }
+    : resolveQuoteBatchSelection(nodes, { nodeId: input.nodeId, nodeIds: input.nodeIds });
+  const nodeScope = batchSelection.nodeScope;
+  const rawSelected = batchSelection.selected;
+  const skippedNonBillableIds = batchSelection.skippedNonBillableIds;
+  const needsLegacyResolution =
+    !isSingleEditorTarget &&
+    rawSelected.some(
+      (item) => typeof item.data?.model === 'string' && resolveKnownLegacyTemplateModelSlug(item.data.model) !== undefined,
+    );
+  let liveCatalogForLegacy: CloudCatalogModelEntry[] | undefined;
+  if (needsLegacyResolution && typeof media.catalog === 'function') {
+    liveCatalogForLegacy = await media.catalog(actor).catch(() => undefined);
   }
+  const selected = needsLegacyResolution
+    ? rawSelected.map((item) => {
+        if (typeof item.data?.model !== 'string') return item;
+        const mapped = resolveKnownLegacyTemplateModelSlug(item.data.model, liveCatalogForLegacy);
+        return mapped ? { ...item, data: { ...item.data, model: `opendesign:${mapped}` } } : item;
+      })
+    : rawSelected;
+  const pricing = isSingleEditorTarget
+    ? {
+        costs: new Map<string, bigint>(selected.map((item) => [item.id, 0n])),
+        baseline: 0n,
+      }
+    : await priceNodesWithDedup(selected, {
+        getCacheKey: (item) => {
+          const payload = {
+            ...item.data,
+            ...(item.type ? { nodeType: item.type } : {}),
+          };
+          const prepared =
+            typeof media.prepareEstimate === 'function'
+              ? media.prepareEstimate(payload)
+              : prepareMediaEstimateSpec(payload);
+          return {
+            key: prepared.cacheKey,
+            batchCount: prepared.batchCount,
+            zeroCost: prepared.modality === 'text',
+          };
+        },
+        estimateUnit: (item) => {
+          const unitPayload = {
+            ...item.data,
+            ...(item.type ? { nodeType: item.type } : {}),
+            batchCount: 1,
+          };
+          return typeof media.estimateUnit === 'function'
+            ? media.estimateUnit(actor, unitPayload)
+            : media.estimate(actor, unitPayload);
+        },
+      });
+  const { costs, baseline } = pricing;
   const extraEditorNodeIds = !nodeScope
     ? [...renderableEditorIds].filter((editorId) => !costs.has(editorId))
-    : [];
+    : skippedNonBillableIds.filter((editorId) => renderableEditorIds.has(editorId) && !costs.has(editorId));
   const inputFingerprint = fingerprint(
     project,
     {
@@ -358,6 +477,7 @@ async function queue(
   input: Batch,
   runId: string,
   nodeIds: string[],
+  nodeBatchCounts?: ReadonlyMap<string, number>,
 ) {
   const created = await client.query(
     `INSERT INTO tv_dag_runs (workspace_id,project_id,canvas_id,run_id,revision)
@@ -365,10 +485,17 @@ async function queue(
     [actor.workspaceId, project, input.canvasId, runId, input.expectedRevision],
   );
   if (created.rowCount) {
+    const expandedNodeIds: string[] = [];
+    for (const nodeId of nodeIds) {
+      const count = nodeBatchCounts?.get(nodeId) ?? 1;
+      for (let i = 0; i < count; i++) {
+        expandedNodeIds.push(nodeId);
+      }
+    }
     await client.query(
       `INSERT INTO tv_jobs (workspace_id,job_id,run_id,node_id,amr_workspace_member_id,amr_workspace_role)
       SELECT $1,gen_random_uuid()::text,$2,node_id,$3,$4 FROM unnest($5::text[]) AS node_id`,
-      [actor.workspaceId, runId, actor.memberId, actor.role, nodeIds],
+      [actor.workspaceId, runId, actor.memberId, actor.role, expandedNodeIds],
     );
   }
   return Boolean(created.rowCount);
@@ -388,7 +515,12 @@ async function stageOrders(
     [actor.workspaceId, runId],
   );
   if (!jobRows.length) return false;
-  const byNode = new Map(jobRows.map(r => [r.node_id, r.job_id]));
+  const byNode = new Map<string, string[]>();
+  for (const row of jobRows) {
+    const list = byNode.get(row.node_id);
+    if (list) list.push(row.job_id);
+    else byNode.set(row.node_id, [row.job_id]);
+  }
   const latest = await client.query<{ seq: string }>(
     `SELECT COALESCE(max(order_seq), 0)::text AS seq FROM tv_video_orders
      WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3`,
@@ -397,25 +529,33 @@ async function stageOrders(
   let seq = BigInt(latest.rows[0]?.seq ?? '0');
   let inserted = false;
   for (const step of steps) {
-    const jobId = byNode.get(step.nodeId);
-    if (!jobId) continue;
-    const orderSeq = String(++seq);
-    const res = await client.query(
-      `INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
-         idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,status,inspect_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'queued',now())
-       ON CONFLICT DO NOTHING`,
-      [
-        actor.workspaceId, project, input.canvasId, step.nodeId, jobId, orderSeq,
-        orderKey(actor.workspaceId, jobId, orderSeq), digest(step.body), quote, runId, input.batchId,
-      ],
-    );
-    if (res.rowCount) inserted = true;
+    const jobIds = byNode.get(step.nodeId);
+    if (!jobIds?.length) continue;
+    for (const jobId of jobIds) {
+      const orderSeq = String(++seq);
+      const res = await client.query(
+        `INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
+           idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,modality,status,inspect_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',now())
+         ON CONFLICT DO NOTHING`,
+        [
+          actor.workspaceId, project, input.canvasId, step.nodeId, jobId, orderSeq,
+          orderKey(actor.workspaceId, jobId, orderSeq), digest(step.body), quote, runId, input.batchId, step.modality ?? 'video',
+        ],
+      );
+      if (res.rowCount) inserted = true;
+    }
   }
   return inserted;
 }
 
-export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?: () => Transport | null) {
+export function quotes(
+  db: Pool,
+  amr: Amr,
+  media: QuoteMediaEstimator,
+  secret: string,
+  getBus?: () => Transport | null,
+) {
   return router()
     .post(quotePath, async (c) => {
       cookieHash(c);
@@ -442,15 +582,23 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?
       if (!session.rowCount) throw new Denied(403, 'SESSION_REVOKED');
       await verifyWriter(amr, session.rows[0].auth_user_id, actor);
       const parsedGraph = JSON.parse(graphText) as { nodes: CanvasNode[]; edges?: CanvasEdge[] };
+      // Resolve dynamic voices once per confirmation or retake, before taking any database locks.
+      const needsVoices = parsedGraph.nodes.some(node =>
+        (order ? node.id === order.targetNodeId : costs.has(node.id)) && isSpeechNode(node));
+      const catalog = needsVoices && media.catalog ? await media.catalog(actor) : [];
       const dispatchRef: { current: { runId: string; steps: Step[] } | null } = { current: null };
       const result = await transaction(db, async (client) => {
-        // No network calls under row locks. Recheck the snapshot after pricing.
+        // No network calls under row locks. Recheck the snapshot and project write access after pricing.
+        const wsType = actor.workspaceType ?? 'personal';
         const current = await client.query(
-          `SELECT 1 FROM tv_canvases c JOIN tv_auth_sessions s USING (workspace_id)
-          WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 AND revision=$4 AND graph::text=$5
+          `SELECT 1 FROM tv_canvases c
+          JOIN tv_projects p ON p.workspace_id = c.workspace_id AND p.project_id = c.project_id
+          JOIN tv_auth_sessions s ON s.workspace_id = c.workspace_id
+          WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.canvas_id=$3 AND c.revision=$4 AND c.graph::text=$5
+          AND ${tvProjectWritableSql('p.', '$8', '$9')}
           AND s.session_sha256=$6 AND s.app_user_id=$7 AND s.revoked_at IS NULL
-          AND s.expires_at>clock_timestamp() FOR SHARE`,
-          [workspaceId, project, input.canvasId, input.expectedRevision, graphText, sessionHash, actor.appUserId],
+          AND s.expires_at>clock_timestamp() FOR SHARE OF c`,
+          [workspaceId, project, input.canvasId, input.expectedRevision, graphText, sessionHash, actor.appUserId, wsType, memberId],
         );
         if (!current.rowCount) throw new Denied(409, 'REVISION_CONFLICT');
         const scope = [workspaceId, quote, project, memberId];
@@ -468,7 +616,7 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?
               [...scope, cost],
             );
             if (!reserved.rowCount) throw new Denied(409, 'RETAKE_BUDGET_EXCEEDED');
-            const retakeSteps = planSteps(parsedGraph, order.targetNodeId);
+            const retakeSteps = planSteps(parsedGraph, order.targetNodeId, catalog);
             if (await stageOrders(client, actor, project, input, quote, runId, retakeSteps)) {
               dispatchRef.current = { runId, steps: retakeSteps };
             }
@@ -494,14 +642,22 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?
         );
         if (!confirmed.rowCount) throw new Denied(409, 'QUOTE_EXPIRED');
         const executionNodeIds = [...costs.keys(), ...extraEditorNodeIds];
+        const nodeBatchCounts = new Map<string, number>();
+        for (const node of parsedGraph.nodes) {
+          if (!costs.has(node.id)) continue;
+          const rawKind = String(node.type ?? (node.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
+          if (rawKind === 'image' || rawKind === 'video' || rawKind === 'audio') {
+            nodeBatchCounts.set(node.id, normalizeBatchCount((node.data as Record<string, unknown>)?.batchCount));
+          }
+        }
         if (
           inserted.rowCount &&
-          !(await queue(client, actor, project, input, card.inputFingerprint, executionNodeIds))
+          !(await queue(client, actor, project, input, card.inputFingerprint, executionNodeIds, nodeBatchCounts))
         ) {
           throw new Denied(409, 'BATCH_ALREADY_CONFIRMED');
         }
         if (inserted.rowCount && getBus) {
-          const quotedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds));
+          const quotedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog);
           if (quotedSteps.length > 0 && await stageOrders(client, actor, project, input, quote, card.inputFingerprint, quotedSteps)) {
             dispatchRef.current = { runId: card.inputFingerprint, steps: quotedSteps };
           }

@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { validUpload } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { blobKey, temporaryKey, type Storage } from '../../storage/index.ts';
-import { body, digest, name, router, transaction } from '../projects/common.ts';
+import { body, digest, name, router, transaction, tvProjectReadableSql, tvProjectWritableSql } from '../projects/common.ts';
 import { bucketOf, metadata, removeObject } from './objects.ts';
 
 const partSizeBytes = 10 * 1024 * 1024;
@@ -31,15 +31,38 @@ async function bind(client: PoolClient, workspace: string, project: string | nul
 export function uploads(db: Pool, store: Storage) {
   const app = router();
   app.post('/init', async c => {
-    const { workspaceId, memberId } = c.get('actor');
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
+    const { workspaceId, memberId } = actor;
+    const wsType = actor.workspaceType ?? 'personal';
     const { projectId, sizeBytes, sha256 } = await body(c, initSchema);
     if (projectId) {
-      const project = await db.query('SELECT 1 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2',
-        [workspaceId, projectId]);
+      const project = await db.query(
+        `SELECT owner_member_id FROM tv_projects p
+        WHERE p.workspace_id = $1 AND p.project_id = $2
+          AND ${tvProjectReadableSql('p.', '$3', '$4')}`,
+        [workspaceId, projectId, wsType, memberId],
+      );
       if (!project.rowCount) return c.notFound();
+      if (wsType === 'team' && project.rows[0].owner_member_id !== memberId) {
+        return c.json({ error: 'forbidden' }, 403);
+      }
     }
     if (sha256) {
       const hit = await transaction(db, async client => {
+        // In a team workspace, only allow CAS dedup when the caller can read at least one
+        // visible project asset referencing this digest (OPEND-8266 review #06/#07).
+        if (wsType === 'team') {
+          const visibleRef = await client.query(
+            `SELECT 1 FROM tv_project_assets a
+            JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
+            WHERE a.workspace_id = $1 AND a.blob_sha256 = $2
+              AND ${tvProjectReadableSql('p.', '$3', '$4')}
+            LIMIT 1`,
+            [workspaceId, sha256, wsType, memberId],
+          );
+          if (!visibleRef.rowCount) return;
+        }
         const { rowCount } = await client.query(`UPDATE tv_workspace_blobs
           SET unreferenced_at = CASE WHEN ref_count = 0 THEN now() END
           WHERE workspace_id = $1 AND sha256 = $2 AND size_bytes = $3`, [workspaceId, sha256, sizeBytes]);
@@ -71,7 +94,10 @@ export function uploads(db: Pool, store: Storage) {
   });
 
   app.post('/:upload/commit', async c => {
-    const { workspaceId, memberId } = c.get('actor');
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
+    const { workspaceId, memberId } = actor;
+    const wsType = actor.workspaceType ?? 'personal';
     const uploadId = c.req.param('upload');
     const { parts } = await body(c, commitSchema);
     const response = await transaction(db, async client => {
@@ -79,11 +105,20 @@ export function uploads(db: Pool, store: Storage) {
         WHERE workspace_id = $1 AND upload_id = $2 AND member_id = $3 AND expires_at > clock_timestamp() FOR UPDATE`,
         [workspaceId, uploadId, memberId]);
       if (!session) return c.notFound();
-      // A concurrent project deletion locks the project before its sessions.
-      // Never wait in the opposite order or publish into a disappearing project.
+      // A concurrent project deletion or visibility flip locks the project before its sessions.
+      // Re-verify parent project visibility & ownership before publishing (OPEND-8266 review #07).
       if (session.project_id) {
-        await client.query(`SELECT 1 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2
-          FOR KEY SHARE NOWAIT`, [workspaceId, session.project_id]);
+        const { rows: projRows } = await client.query<{ owner_member_id: string }>(
+          `SELECT p.owner_member_id FROM tv_projects p
+          WHERE p.workspace_id = $1 AND p.project_id = $2
+            AND ${tvProjectReadableSql('p.', '$3', '$4')}
+          FOR KEY SHARE NOWAIT`,
+          [workspaceId, session.project_id, wsType, memberId],
+        );
+        if (!projRows.length) return c.notFound();
+        if (wsType === 'team' && projRows[0].owner_member_id !== memberId) {
+          return c.json({ error: 'forbidden' }, 403);
+        }
       }
       const size = Number(session.size_bytes);
       if (parts.length !== Math.ceil(size / partSizeBytes)) return c.json({ error: 'invalid_parts' }, 400);

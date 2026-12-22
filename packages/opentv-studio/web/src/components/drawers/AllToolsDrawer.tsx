@@ -277,7 +277,7 @@ export const AllToolsDrawer: React.FC = () => {
       position: { x: 470, y: 180 },
       data: {
         label: isZh ? 'AI 分镜导演台' : 'AI Storyboard Director',
-        model: 'deepseek-ai/deepseek-v4.1-flash',
+        model: 'deepseek-v4.1-flash',
         autoCreateWorkflow: true,
       },
     });
@@ -462,14 +462,18 @@ export const AllToolsDrawer: React.FC = () => {
       id: 'ai-director',
       title: isZh ? 'AI 导演与一键成片' : 'AI Director & One-Click Pipelines',
       items: [
-        {
-          id: 'batch-sb',
-          title: isZh ? '分镜批量生成' : 'Batch Storyboard',
-          desc: isZh ? '故事输入 -> AI 导演台自动生成多镜工作流' : 'Premise -> AI Director auto-DAG',
-          icon: <RiFilmAiLine size={16} aria-hidden="true" />,
-          keywords: 'storyboard director batch 分镜 批量 导演',
-          onClick: spawnBatchStoryboard,
-        },
+        ...(cloudEnabled('CanvasDirector')
+          ? [
+              {
+                id: 'batch-sb',
+                title: isZh ? '分镜批量生成' : 'Batch Storyboard',
+                desc: isZh ? '故事输入 -> AI 导演台自动生成多镜工作流' : 'Premise -> AI Director auto-DAG',
+                icon: <RiFilmAiLine size={16} aria-hidden="true" />,
+                keywords: 'storyboard director batch 分镜 批量 导演',
+                onClick: spawnBatchStoryboard,
+              },
+            ]
+          : []),
         {
           id: 'short-drama',
           title: isZh ? '短剧一键成片' : 'One-Click Short Drama',

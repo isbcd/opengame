@@ -19,6 +19,7 @@ export function validUpload(input: InitUploadRequest) {
 export interface WorkspaceActor {
   appUserId: string;
   workspaceId: string;
+  workspaceType?: 'personal' | 'team';
   memberId: string;
   role: string;
   writable: boolean;

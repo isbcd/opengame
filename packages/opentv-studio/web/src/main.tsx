@@ -15,14 +15,26 @@ import { matchLanguage } from './i18n/locale';
 import { localPreferences, tabStorage } from './store/preferences';
 import { installVitePreloadErrorHandler } from './utils/lazyWithRetry';
 import { installGlobalClientDiagnostics } from './diagnostics/clientDiagnostics';
+import {
+  createCloudReactErrorHandlers,
+  initCloudBrowserObservability,
+  setCloudObservabilityContext,
+} from './observability/cloudSentry';
 import { isStudioEmbed } from './utils/studioEmbed';
+import { queueHostFocusRequest } from './utils/remoteCanvasFocus';
 
 installVitePreloadErrorHandler();
 const initialUrl = new URL(window.location.href);
 const initialWorkspace = standaloneWorkspace(initialUrl, tabStorage());
 const studioEmbed = isStudioEmbed();
 switchWorkspace(initialWorkspace);
-if (!isCloud()) installGlobalClientDiagnostics();
+const cloudReporter = isCloud()
+  ? initCloudBrowserObservability({
+      embedded: studioEmbed,
+      workspaceId: initialWorkspace || undefined,
+    })
+  : null;
+installGlobalClientDiagnostics();
 const prefs = localPreferences();
 if (studioEmbed) {
   const hostTheme = initialUrl.searchParams.get('theme');
@@ -36,8 +48,28 @@ if (studioEmbed) {
   }
   window.addEventListener('message', (event) => {
     if (event.origin !== window.location.origin) return;
-    const data = event.data as { type?: unknown; theme?: unknown; locale?: unknown; workspaceId?: unknown } | null;
-    if (!data || data.type !== 'opentv:host-sync') return;
+    const data = event.data as {
+      type?: unknown;
+      theme?: unknown;
+      locale?: unknown;
+      workspaceId?: unknown;
+      projectId?: unknown;
+      canvasId?: unknown;
+      nodeIds?: unknown;
+      force?: unknown;
+    } | null;
+    if (!data) return;
+    if (data.type === 'opentv:focus-nodes') {
+      if (!Array.isArray(data.nodeIds)) return;
+      queueHostFocusRequest({
+        ...(typeof data.projectId === 'string' && data.projectId.trim() ? { projectId: data.projectId.trim() } : {}),
+        ...(typeof data.canvasId === 'string' && data.canvasId.trim() ? { canvasId: data.canvasId.trim() } : {}),
+        nodeIds: data.nodeIds.filter((id): id is string => typeof id === 'string'),
+        force: data.force !== false,
+      });
+      return;
+    }
+    if (data.type !== 'opentv:host-sync') return;
     if (data.theme === 'light' || data.theme === 'dark') {
       useAppStore.getState().setTheme(data.theme);
     }
@@ -47,6 +79,7 @@ if (studioEmbed) {
     }
     if (typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)) {
       tabStorage().setItem('opentv.cloud.workspace', data.workspaceId);
+      setCloudObservabilityContext({ workspaceId: data.workspaceId });
       if (cloudScope()?.id !== data.workspaceId) {
         switchWorkspace(data.workspaceId);
       }
@@ -65,7 +98,10 @@ window.addEventListener('opentv:service-recovered', () => {
   pushToast(locale === 'zh-CN' ? '本地服务已恢复' : 'Local service restored');
 });
 
-createRoot(document.getElementById('root')!).render(
+createRoot(
+  document.getElementById('root')!,
+  cloudReporter ? createCloudReactErrorHandlers() : undefined,
+).render(
   <StrictMode>
     <App />
     {!isCloud() && <ConnectionStatus />}

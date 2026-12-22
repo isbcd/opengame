@@ -9,6 +9,7 @@ import { externalGameTools } from '../../shared/external-game-mcp.ts';
 import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import { finalVideoTool } from '../../shared/phase1-tools.ts';
 import { publicToolName } from '../../shared/public-names.mjs';
+import { PRODUCT_ID, parseProductId } from '../../shared/product-identity.ts';
 import { QUEUE_NAMES, type QueueName } from '../contracts/jobs.ts';
 import { createBullMqJobWaitHistogram, observeBullMqJobWait, type BullMqClaimedJobTiming } from './bullmq-job-wait.ts';
 
@@ -78,6 +79,12 @@ const KNOWN_MCP_TOOL_NAMES = new Set<string>([
 ]);
 
 const KNOWN_DEPENDENCY_NAMES = new Set<string>(['pg', 'redis', 's3']);
+const EXTRA_KNOWN_PRODUCTS = new Set<string>(['opendesign', 'opentv']);
+const MCP_TOOL_FAILURE_CODES = new Set<string>([
+  'none', 'invalid_input', 'unauthorized', 'forbidden', 'not_found', 'rate_limited',
+  'insufficient_balance', 'policy_blocked', 'timeout', 'upstream_error', 'execution_error', 'internal_error',
+]);
+const OAUTH_REVOCATION_REASONS = new Set<string>(['refresh_reuse', 'explicit_revoke', 'other']);
 
 const KNOWN_DEPENDENCY_OPS = new Set<string>([
   // PG
@@ -119,6 +126,68 @@ const KNOWN_DEPENDENCY_OPS = new Set<string>([
 
 export type HttpMethodLabel = string;
 export type PilotSseOutcome = 'completed' | 'aborted' | 'error';
+export type AuthLoginFlow = 'oidc' | 'embedded' | 'one_tap' | 'other';
+export type AuthLoginFailureCategory = 'none' | 'policy' | 'user' | 'system';
+
+const AUTH_LOGIN_FLOWS = new Set<string>(['oidc', 'embedded', 'one_tap', 'other']);
+const AUTH_LOGIN_POLICY_CODES = new Set<string>(['challenge_invalid', 'turnstile_required', 'turnstile_failed', 'rate_limited',
+  'otp_rate_limited', 'too_many_attempts', 'email_domain_blocked', 'account_banned', 'account_frozen', 'origin_not_allowed']);
+const AUTH_LOGIN_USER_CODES = new Set<string>(['invalid_email_or_password', 'invalid_otp', 'email_flow_expired', 'email_flow_invalid',
+  'invalid_request', 'invalid_argument', 'name_required', 'password_required', 'password_already_set', 'registration_required',
+  'email_verification_required', 'account_changed', 'transaction_missing_or_expired', 'binding_failed', 'state_failed']);
+const AUTH_LOGIN_SYSTEM_CODES = new Set<string>(['auth_unavailable', 'service_unavailable', 'turnstile_unavailable',
+  'email_delivery_unavailable', 'oidc_start_failed', 'oidc_callback_failed', 'session_write_failed', 'authorization_failed',
+  'transaction_store_failed', 'discovery_failed', 'exchange_failed', 'id_token_failed', 'identity_failed']);
+const SYNTHETIC_HEADER_NAMES = ['x-od-synthetic', 'x-synthetic', 'x-is-synthetic', 'x-vision-synthetic'] as const;
+const SYNTHETIC_COOKIE_NAMES = new Set(['od_synthetic', 'is_synthetic']);
+const MIN_SYNTHETIC_TOKEN_BYTES = 16;
+
+const isTruthySyntheticFlag = (raw: string | undefined): boolean => ['1', 'true'].includes(raw?.trim().toLowerCase() ?? '');
+
+function matchesSyntheticToken(headers: HeaderCollection | undefined, expectedToken: string | undefined): boolean {
+  const expected = expectedToken?.trim();
+  if (!headers || !expected || Buffer.byteLength(expected) < MIN_SYNTHETIC_TOKEN_BYTES) return false;
+  const presented = readHeaderValue(headers, 'x-od-synthetic-token') ?? readHeaderValue(headers, 'x-synthetic-token');
+  return Boolean(presented && timingSafeEqual(createHash('sha256').update(expected).digest(), createHash('sha256').update(presented).digest()));
+}
+
+/** True only when a synthetic marker is present AND trusted (token, non-prod, or direct non-proxied internal peer). */
+export function isSyntheticTraffic(request: {
+  readonly url?: string; readonly headers?: HeaderCollection; readonly remoteAddress?: string;
+  readonly authToken?: string; readonly allowUntrustedMarkers?: boolean;
+}): boolean {
+  let hasMarker = false;
+  if (request.url) {
+    const q = request.url.indexOf('?');
+    if (q >= 0) {
+      const h = request.url.indexOf('#', q + 1);
+      const query = h >= 0 ? request.url.slice(q + 1, h) : request.url.slice(q + 1);
+      hasMarker = Boolean(query && new URLSearchParams(query).getAll('is_synthetic').some(isTruthySyntheticFlag));
+    }
+  }
+  if (!hasMarker && request.headers) {
+    hasMarker = SYNTHETIC_HEADER_NAMES.some((name) => isTruthySyntheticFlag(readHeaderValue(request.headers!, name))) ||
+      Boolean(readHeaderValue(request.headers, 'cookie')?.split(';').some((pair) => {
+        const eq = pair.indexOf('=');
+        return eq > 0 && SYNTHETIC_COOKIE_NAMES.has(pair.slice(0, eq).trim()) && isTruthySyntheticFlag(pair.slice(eq + 1));
+      }));
+  }
+  if (!hasMarker) return false;
+  if (matchesSyntheticToken(request.headers, request.authToken) || request.allowUntrustedMarkers) return true;
+  return Boolean(request.headers && !hasProxyForwardHeaders(request.headers) && request.remoteAddress && isInternalOrLoopbackIp(request.remoteAddress));
+}
+
+export function classifyAuthLoginFailure(rawCode: string | undefined, httpStatus?: number):
+  { category: Exclude<AuthLoginFailureCategory, 'none'>; code: string } {
+  const code = (rawCode ?? '').trim().toLowerCase();
+  if (AUTH_LOGIN_POLICY_CODES.has(code)) return { category: 'policy', code };
+  if (httpStatus === 429) return { category: 'policy', code: 'rate_limited' };
+  if (AUTH_LOGIN_USER_CODES.has(code)) return { category: 'user', code };
+  if (AUTH_LOGIN_SYSTEM_CODES.has(code)) return { category: 'system', code };
+  if (typeof httpStatus === 'number' && httpStatus >= 500 && httpStatus !== 501) return { category: 'system', code: 'auth_unavailable' };
+  if (typeof httpStatus === 'number' && httpStatus >= 400 && httpStatus < 500) return { category: 'user', code: 'other' };
+  return { category: 'system', code: 'other' };
+}
 export type PilotRequestOp =
   | 'create_session'
   | 'get_session'
@@ -135,6 +204,26 @@ export type PilotGrantTokenOp = 'issue' | 'refresh';
 export type BullMqQueueState = 'waiting' | 'active' | 'delayed' | 'failed';
 export type BullMqJobOutcome = 'completed' | 'failed';
 export type DependencyName = 'pg' | 'redis' | 's3';
+export type McpCallerSource = 'internal_pilot' | 'external_mcp';
+export type OAuthRevocationReason = 'refresh_reuse' | 'explicit_revoke' | 'other';
+
+export function resolveMcpCallerSource(auth: string | { readonly authMethod?: string } | undefined): McpCallerSource {
+  const method = typeof auth === 'string' ? auth : auth?.authMethod;
+  return method === 'pilot_turn' ? 'internal_pilot' : 'external_mcp';
+}
+
+export function normalizeProductLabel(product: string | undefined): string {
+  const parsed = parseProductId(product);
+  if (parsed) return parsed;
+  const normalized = (product ?? '').trim().toLowerCase();
+  return EXTRA_KNOWN_PRODUCTS.has(normalized) ? normalized : 'other';
+}
+
+function normalizeMcpToolFailureCode(code: string | undefined): string {
+  if (!code) return 'none';
+  const normalized = code === 'invalid_arguments' ? 'invalid_input' : code;
+  return MCP_TOOL_FAILURE_CODES.has(normalized) ? normalized : 'internal_error';
+}
 
 export function normalizeHttpMethodLabel(method: string): string {
   const upper = method.trim().toUpperCase();
@@ -230,6 +319,13 @@ export const httpInFlight = new Gauge({
   name: 'opengame_http_in_flight',
   help: 'Current number of in-flight HTTP requests in opengame-api.',
   registers: [metricsRegistry],
+});
+
+// Route-less login attempt counter separating risk-control policy blocks from real system failures.
+export const authLoginAttemptsTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}auth_login_attempts_total`,
+  help: 'Total authentication login attempts by flow, outcome, failure category, and bounded failure code.',
+  labelNames: ['flow', 'outcome', 'failure_category', 'failure_code'] as const, registers: [metricsRegistry],
 });
 
 // Pod-local scratch disk usage. A background sampler sets these values, so a scrape never walks the disk.
@@ -340,6 +436,48 @@ function initializeTurnCounters(): void {
 }
 initializeTurnCounters();
 
+const STABILITY_SURFACES = new Set<string>(['cloud', 'desktop']);
+
+export const BROWSER_STABILITY_SIGNALS = [
+  'auth_return_matched',
+  'auth_return_redirect_drift',
+  'auth_return_draft_lost',
+  'editor_draft_lost',
+] as const;
+export type BrowserStabilitySignal = (typeof BROWSER_STABILITY_SIGNALS)[number];
+const BROWSER_STABILITY_SIGNAL_SET = new Set<string>(BROWSER_STABILITY_SIGNALS);
+
+export const browserStabilitySignalsTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}browser_stability_signals_total`,
+  help: 'Total allowlisted browser stability signals for auth return verification and confirmed editor draft loss.',
+  labelNames: ['signal', 'product', 'surface'] as const,
+  registers: [metricsRegistry],
+});
+
+export function isBrowserStabilitySignal(value: unknown): value is BrowserStabilitySignal {
+  return typeof value === 'string' && BROWSER_STABILITY_SIGNAL_SET.has(value);
+}
+
+export function initBrowserStabilitySignals(product: string, surface: string): void {
+  const normalizedProduct = parseProductId(product) ?? PRODUCT_ID;
+  const normalizedSurface = STABILITY_SURFACES.has(surface) ? surface : 'cloud';
+  for (const signal of BROWSER_STABILITY_SIGNALS) {
+    browserStabilitySignalsTotal.inc({ signal, product: normalizedProduct, surface: normalizedSurface }, 0);
+  }
+}
+
+export function recordBrowserStabilitySignal(params: {
+  signal: BrowserStabilitySignal;
+  product: string;
+  surface: string;
+}): boolean {
+  if (!BROWSER_STABILITY_SIGNAL_SET.has(params.signal)) return false;
+  const product = parseProductId(params.product) ?? PRODUCT_ID;
+  const surface = STABILITY_SURFACES.has(params.surface) ? params.surface : 'cloud';
+  browserStabilitySignalsTotal.inc({ signal: params.signal, product, surface });
+  return true;
+}
+
 export const mcpToolCallsTotal = new Counter({
   name: 'opengame_mcp_tool_calls_total',
   help: 'Total MCP tool callback invocations by tool name and outcome.',
@@ -352,6 +490,25 @@ export const mcpToolCallDurationSeconds = new Histogram({
   help: 'Duration of MCP tool callback invocations in seconds.',
   labelNames: ['tool', 'outcome'] as const,
   buckets: [0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60],
+  registers: [metricsRegistry],
+});
+
+/**
+ * Route-less MCP outcome counter split by `caller_source` (`internal_pilot` vs `external_mcp`)
+ * and bounded `failure_code`. Kept strictly separate from route-labeled HTTP histograms to
+ * respect Prometheus cardinality limits.
+ */
+export const mcpToolOutcomesTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}mcp_tool_outcomes_total`,
+  help: 'Total MCP tool call outcomes by product, caller_source, outcome, and failure_code.',
+  labelNames: ['product', 'caller_source', 'outcome', 'failure_code'] as const,
+  registers: [metricsRegistry],
+});
+
+export const oauthTokenRevocationsTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}oauth_token_revocations_total`,
+  help: 'Total OAuth 2.1 token revocations by reason.',
+  labelNames: ['reason'] as const,
   registers: [metricsRegistry],
 });
 
@@ -478,6 +635,17 @@ export function recordHttpRequest(params: {
   httpRequestDurationSeconds.observe(labels, Math.max(0, params.durationSeconds));
 }
 
+export function recordAuthLoginAttempt(params: {
+  flow: AuthLoginFlow | string; outcome: BinaryOutcome;
+  failureCode?: string; httpStatus?: number; synthetic?: boolean;
+}): void {
+  if (params.synthetic) return;
+  const flow = AUTH_LOGIN_FLOWS.has(params.flow) ? params.flow : 'other';
+  if (params.outcome === 'ok') return void authLoginAttemptsTotal.inc({ flow, outcome: 'ok', failure_category: 'none', failure_code: 'none' });
+  const { category, code } = classifyAuthLoginFailure(params.failureCode, params.httpStatus);
+  authLoginAttemptsTotal.inc({ flow, outcome: 'error', failure_category: category, failure_code: code });
+}
+
 export function trackPilotSseStream(): (outcome: PilotSseOutcome) => void {
   pilotSseActiveStreams.inc();
   let finished = false;
@@ -531,6 +699,26 @@ export function recordMcpToolCall(params: {
   };
   mcpToolCallsTotal.inc(labels);
   mcpToolCallDurationSeconds.observe(labels, Math.max(0, params.durationSeconds));
+}
+
+export function recordMcpToolOutcome(params: {
+  product: string | undefined;
+  callerSource: McpCallerSource;
+  outcome: BinaryOutcome;
+  failureCode?: string;
+}): void {
+  mcpToolOutcomesTotal.inc({
+    product: normalizeProductLabel(params.product),
+    caller_source: params.callerSource,
+    outcome: params.outcome,
+    failure_code: params.outcome === 'ok' ? 'none' : normalizeMcpToolFailureCode(params.failureCode),
+  });
+}
+
+export function recordOAuthTokenRevocation(reason: OAuthRevocationReason | string): void {
+  oauthTokenRevocationsTotal.inc({
+    reason: OAUTH_REVOCATION_REASONS.has(reason) ? reason : 'other',
+  });
 }
 
 export function recordBullMqJobCompleted(queue: QueueName | string): void {

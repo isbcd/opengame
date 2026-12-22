@@ -14,7 +14,8 @@ import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
 import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
-import { signOutHostedAccount, useAccountSummary } from './AccountSettings';
+import { signOutHostedAccount, syncHostedActiveWorkspace, useAccountSummary, type CloudWorkspaceSummary } from './AccountSettings';
+import { buildTeamConsoleUrl } from './teamInvite';
 import { startDirectAccountSignIn } from './directSignIn';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
@@ -30,8 +31,61 @@ import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { useCloudWebMode } from './entitlementModalBus';
 import { isUltraPlanTier, normalizePlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
+import {
+  configureWorkspaceSwitchDraftStorage,
+  confirmWorkspaceSwitchIfDirty,
+} from '../../../shared/workspace-switch-guard';
+
+if (typeof window !== 'undefined') {
+  configureWorkspaceSwitchDraftStorage({
+    read: (key) => {
+      try {
+        return window.sessionStorage?.getItem(key) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    write: (key, value) => {
+      try {
+        if (value === null) window.sessionStorage?.removeItem(key);
+        else window.sessionStorage?.setItem(key, value);
+      } catch {
+        // Best-effort persistence in standalone Studio.
+      }
+    },
+  });
+}
 import { preloadWorkspacePage } from '../router/lazyPages';
-import { canInviteWorkspaceMembers, openWorkspaceInvite } from './workspaceInvite';
+import { canInviteWorkspaceMembers } from './workspaceInvite';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
+
+/**
+ * Resolve a safe workspace-level destination when switching workspaces from a
+ * workspace-scoped entity route (e.g. `/agent/<chatId>`, `/design/projects/<id>`,
+ * `/editor/<id>`) so the app exits the previous workspace's entity cleanly instead
+ * of refetching it under the new workspace and showing a load failure (OPEND-8451).
+ */
+export function workspaceSwitchExitHref(href: string): string | null {
+  try {
+    const url = new URL(href, 'http://localhost');
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+    if (/^\/agent\/.+/.test(path)) return '/agent';
+    if (/^\/design\/projects\/.+/.test(path)) return '/design';
+    if (/^\/editor\/.+/.test(path)) return '/motion';
+    if (/^\/assets\/.+/.test(path)) return '/assets';
+    if (/^\/scenarios\/[^/]+\/.+/.test(path)) return '/scenarios';
+    if (/^\/studios\/tv\/.+/.test(path)) return '/studios/tv';
+    if (path === '/studios/game' && (url.searchParams.has('game') || url.searchParams.has('project'))) {
+      return '/studios/game';
+    }
+    if (url.searchParams.has('chat')) return '/agent';
+    if (url.searchParams.has('designProject')) return '/design';
+    if (url.searchParams.has('project') || /^#project\/.+/.test(url.hash)) return '/explore';
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
@@ -122,35 +176,110 @@ export function ApplicationAccountMenu({
   const signedIn = account?.state === 'signed-in';
   const activeWorkspace = signedIn ? account?.activeWorkspace ?? null : null;
   const workspaces = signedIn ? (account?.workspaces ?? (activeWorkspace ? [activeWorkspace] : [])) : [];
-  const canInviteMembers = canInviteWorkspaceMembers(signedIn, activeWorkspace);
-  const switchWorkspace = async (workspaceId: string, externalWorkspaceId?: string | null) => {
+  const canInviteMembers = Boolean(activeWorkspace) && canInviteWorkspaceMembers(signedIn, activeWorkspace);
+  const lastObservedWorkspaceIdRef = useRef<string | null>(null);
+  const manualSwitchInFlightRef = useRef(false);
+  useEffect(() => {
+    const currentId = activeWorkspace?.id ?? null;
+    if (!signedIn || !currentId) {
+      lastObservedWorkspaceIdRef.current = null;
+      return;
+    }
+    const previousId = lastObservedWorkspaceIdRef.current;
+    lastObservedWorkspaceIdRef.current = currentId;
+    if (!previousId || previousId === currentId || manualSwitchInFlightRef.current) return;
+    // Server recovered a revoked/removed workspace back to personal workspace (OPEND-8359):
+    // leave any stale workspace-scoped entity route cleanly and notify mounted surfaces.
+    const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
+    void (async () => {
+      if (exitHref) {
+        await navigateWorkspaceHistory(exitHref, true);
+      }
+      window.dispatchEvent(new Event('motion:account-changed'));
+      notifyProvidersChanged();
+    })();
+  }, [signedIn, activeWorkspace?.id]);
+  const switchWorkspace = async (workspaceId: string, _externalWorkspaceId?: string | null) => {
     if (!workspaceId || workspaceId === activeWorkspace?.id) return;
+    if (!confirmWorkspaceSwitchIfDirty(locale.toLowerCase().startsWith('zh'))) return;
     trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
+    manualSwitchInFlightRef.current = true;
     try {
-      const res = await fetch('/motion-api/account/workspaces/switch', {
+      // Single authoritative session write with CAS guard against concurrent cross-tab switches
+      // (OPEND-8266 review #01, decoupled at `/api/account/*` per architecture review 2/3).
+      // Design resolves the same om_session via Contract 1 automatically.
+      const res = await fetch('/api/account/workspaces/switch', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspaceId }),
+        body: JSON.stringify({
+          workspaceId,
+          ...(activeWorkspace?.id ? { expectedWorkspaceId: activeWorkspace.id } : {}),
+        }),
       });
-      if (!res.ok) return;
-      if (externalWorkspaceId) {
-        await fetch('/api/design/workspaces/select', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ workspaceId: externalWorkspaceId }),
-        }).catch(() => {});
+      if (res.status === 409) {
+        // Another tab won the race (0 rows updated): exit any stale workspace-scoped entity route
+        // first, then re-read the real active workspace without broadcasting a false switch success.
+        const conflict = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
+        const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
+        if (exitHref) {
+          await navigateWorkspaceHistory(exitHref, true);
+        }
+        if (conflict?.activeWorkspace?.id) {
+          lastObservedWorkspaceIdRef.current = conflict.activeWorkspace.id;
+          syncHostedActiveWorkspace(conflict.activeWorkspace);
+        }
+        window.dispatchEvent(new Event('motion:account-resync'));
+        return;
+      }
+      if (!res.ok) {
+        // Stale/removed team clicked (403/404): refresh account state so removed team disappears and UI recovers.
+        manualSwitchInFlightRef.current = false;
+        void refresh(true, true);
+        return;
+      }
+      const payload = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
+      const nextWorkspace = payload?.activeWorkspace?.id
+        ? payload.activeWorkspace
+        : workspaces.find(w => w.id === workspaceId) ?? null;
+      // Leave any workspace-scoped entity route (/agent/<id>, /design/projects/<id>, etc.) BEFORE
+      // updating the hosted workspace identity so mounted pages never refetch old-workspace IDs
+      // and return 404 under the new workspace (OPEND-8451).
+      const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
+      if (exitHref) {
+        await navigateWorkspaceHistory(exitHref, true);
+      }
+      if (nextWorkspace) {
+        lastObservedWorkspaceIdRef.current = nextWorkspace.id;
+        syncHostedActiveWorkspace(nextWorkspace);
       }
       window.dispatchEvent(new Event('motion:account-changed'));
       notifyProvidersChanged();
     } catch {
       // Keep menu resilient on transient network errors.
+    } finally {
+      manualSwitchInFlightRef.current = false;
     }
   };
-  const openInviteMembers = () => {
-    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'open_external', nav_target: 'external' });
-    openWorkspaceInvite(account?.consoleUrl, activeWorkspace, () => openSettings('account'));
+  const openTeamConsole = (intent: 'members' | 'invite' | 'create') => {
+    trackV2ElementClicked({
+      ...v2RouteFields,
+      area: 'user_menu',
+      element: 'open_external',
+      nav_target: 'external',
+      option_value:
+        intent === 'create'
+          ? 'create_workspace'
+          : intent === 'members'
+            ? 'manage_members'
+            : 'invite_teammates',
+    });
+    const href = buildTeamConsoleUrl(account, intent);
+    if (href) {
+      window.open(href, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    openSettings('account');
   };
   const balance = signedIn && !account.billingUnavailable && account.balance != null ? account.balance : null;
   const quota = signedIn ? account.quota : undefined, share = quotaShare(quota);
@@ -209,21 +338,39 @@ export function ApplicationAccountMenu({
                     key={ws.id}
                     value={ws.id}
                     closeOnClick
-                    onClick={() => void switchWorkspace(ws.id, ws.externalWorkspaceId)}
+                    onClick={() => void switchWorkspace(ws.id)}
                   >
                     {ws.name}
                   </MenuRadioItem>
                 ))}
               </MenuRadioGroup>
+              <MenuSeparator />
+              <MenuItem onClick={() => openTeamConsole('create')}>
+                <span className="om-menu-label">
+                  <RemixIcon name="add-line" size={16} />
+                  {t('Create workspace')}
+                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+                </span>
+              </MenuItem>
             </MenuSubmenu>
           )}
           {canInviteMembers && (
-            <MenuItem onClick={openInviteMembers}>
-              <span className="om-menu-label">
-                <RemixIcon name="user-add-line" size={16} />
-                {t('Invite members')}
-              </span>
-            </MenuItem>
+            <>
+              <MenuItem onClick={() => openTeamConsole('members')}>
+                <span className="om-menu-label">
+                  <RemixIcon name="group-line" size={16} />
+                  {t('Members')}
+                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+                </span>
+              </MenuItem>
+              <MenuItem onClick={() => openTeamConsole('invite')}>
+                <span className="om-menu-label">
+                  <RemixIcon name="user-add-line" size={16} />
+                  {t('Invite members')}
+                  <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
+                </span>
+              </MenuItem>
+            </>
           )}
         </>
       )}

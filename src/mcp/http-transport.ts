@@ -40,6 +40,7 @@ import {
   type McpSessionState,
 } from './server.ts';
 import type { ExternalGameProjectTool } from '../services/external-game-projects.ts';
+import type { Logger } from '../infra/logger.ts';
 import type { McpToolDispatcher } from './tool-dispatcher.ts';
 
 export const DEFAULT_MCP_SESSION_TTL_SEC = 86_400; // 24 hours
@@ -270,6 +271,7 @@ export interface McpHttpTransportDeps {
   sessionStore: McpSessionStore;
   eventBus?: McpEventBusPort;
   rateLimiter?: Pick<RateLimiter, 'consume'>;
+  logger?: Logger;
   extraAllowedHosts?: readonly string[];
   sseKeepAliveMs?: number;
 }
@@ -512,6 +514,8 @@ export class McpStreamableHttpHandler {
       sessionState,
       dispatcher: this.deps.dispatcher,
       publicOrigin: this.deps.config.APP_PUBLIC_ORIGIN,
+      product: this.deps.config.APP_PRODUCT,
+      logger: this.deps.logger,
       templatePresentation,
       onBindSelection,
       ...(shelfRevisions ? { shelfRevisions } : {}),

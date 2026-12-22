@@ -967,6 +967,13 @@
   text-align: center;
 }
 
+.om-sa-empty-state-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  margin-top: var(--motion-space-8);
+}
+
 .om-sa-tone-icon {
   display: inline-flex;
   align-items: center;
@@ -4644,7 +4651,10 @@
 }
 
 .om-sa-browser-menu .om-sa-browser-menu-item {
+  display: flex;
+  align-items: center;
   justify-content: flex-start;
+  gap: var(--motion-space-8);
 }
 
 .om-sa-browser-menu .om-sa-browser-menu-item > span {
@@ -9579,6 +9589,58 @@
     inset 0 1px 0 color-mix(in srgb, var(--motion-strong) 9%, transparent);
 }
 
+.om-sa-deliverable-stage-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.om-sa-deliverable-design-thumb {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.om-sa-deliverable-stage-quick-actions {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.om-sa-deliverable-stage-btn {
+  background: color-mix(in srgb, var(--motion-panel) 88%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--motion-border) 80%, transparent) !important;
+  backdrop-filter: blur(8px);
+  box-shadow: var(--motion-shadow-sm);
+}
+
+.om-sa-deliverable-stage-btn:hover:not(:disabled) {
+  background: var(--motion-panel) !important;
+}
+
+.om-sa-deliverable-stage-live-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--motion-panel) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--motion-border) 80%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--motion-strong);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+  pointer-events: none;
+}
+
 .om-sa-deliverable-stage {
   position: relative;
   display: flex;
@@ -13061,6 +13123,39 @@
 .om-sa-approval-btn[data-quiet] {
   background: transparent;
   color: var(--motion-muted);
+}
+
+.om-sa-tv-quote-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-8);
+}
+
+.om-super-agent .om-sa-approval.om-sa-tv-quote[data-tv-quote-state='confirmed'] {
+  background: color-mix(in srgb, var(--motion-success) 9%, var(--motion-inset));
+}
+
+.om-sa-approval.om-sa-tv-quote[data-tv-quote-state='confirmed'] .om-sa-approval-icon {
+  background: color-mix(in srgb, var(--motion-success) 16%, transparent);
+  color: var(--motion-success);
+}
+
+.om-sa-tv-quote-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--motion-space-8);
+  padding: var(--motion-space-8) var(--motion-space-12);
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: color-mix(in srgb, var(--motion-danger) 10%, var(--motion-inset));
+  color: var(--motion-danger);
+  font-size: var(--motion-text-xs);
+  line-height: 1.5;
+}
+
+.om-sa-tv-quote-error svg {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
 .om-sa-approval-btn[data-quiet]:hover:not(:disabled) {

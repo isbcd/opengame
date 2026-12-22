@@ -8,6 +8,8 @@ export interface CloudWorkspaceSummary {
   role: 'owner' | 'admin' | 'editor' | 'viewer';
   externalWorkspaceId?: string | null;
   workspaceType?: 'personal' | 'team';
+  effectiveWriteAccess?: 'writable' | 'read_only' | 'unknown';
+  memberCount?: number | null;
 }
 
 export interface CloudAccountSummary extends AccountSummary {

@@ -12,6 +12,7 @@ import type {
 } from '../../packages/opendesign-contracts/src/index.ts';
 import { createDevTenantProvisioner } from '../auth/dev-auth.ts';
 import type { AmrIdentityClient, AmrIdentityLookupResponse } from '../auth/amr-identity.ts';
+import { syncAmrPilotSessionWorkspaceCache } from '../auth/amr-pilot-auth.ts';
 import { isPatToken, verifyPat } from '../auth/pat.ts';
 import {
   parseCookies,
@@ -148,6 +149,7 @@ async function resolveDesignSession(
     missingTeam ?? local.workspaceId,
   );
   await deps.cache?.del(sessionCacheKey(session.tokenHash));
+  await syncAmrPilotSessionWorkspaceCache(deps.cache, session.tokenHash, verified.auth.externalWorkspaceId);
   if (!changed) {
     // Another tab may already have repaired this exact session. Do not accept a switch or sign-out.
     const latest = await deps.store.findActiveSessionByTokenHash(session.tokenHash);
@@ -658,6 +660,7 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
           return c.json({ code: 'WORKSPACE_FORBIDDEN', error: 'Session changed' }, 403);
         }
         await deps.cache?.del(sessionCacheKey(tokenHash)).catch(() => {});
+        await syncAmrPilotSessionWorkspaceCache(deps.cache, tokenHash, matched.externalWorkspaceId);
       }
 
       const response: OpenGameWorkspaceSelectResponse = {

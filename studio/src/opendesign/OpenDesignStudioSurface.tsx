@@ -7,7 +7,9 @@ import { useShownStudioTheme } from '../utils/studioTheme';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { startDirectAccountSignIn } from '../motion/directSignIn';
+import { reportEditorSaveFailed, type EditorSaveMode } from '../motion/editorStability';
 import { trackV2ElementClicked } from '../motion/trackingV2';
+import { isInitialAccountHydrationEvent } from '../utils/cloudRuntime';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import type { DesignSceneTarget } from '../motion/workspacePageRouting';
 import { CloudWorkspace, type CloudActiveProjectAccess } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
@@ -59,6 +61,8 @@ export interface OpenDesignStudioSurfaceProps {
   onNavigateDesign: (next: { scene: DesignSceneTarget; projectId: string | null }, replace?: boolean) => void;
   onOpenSuperAgentDesign?: (moduleId: SuperAgentDesignModuleId) => void;
   onAttachResource?: (attachment: SuperAgentResourceAttachment) => void;
+  onSelectImageCategory?: () => void;
+  onSelectScenarioCategory?: (scenario: string) => void;
   onAttachAnnotations?: (attachments: SuperAgentResourceAttachment[]) => boolean | void;
   onActiveProjectAccessChange?: (access: ActiveDesignProjectAccess | null) => void;
   onToggleFullscreen?: (fullscreen: boolean) => void;
@@ -118,6 +122,8 @@ export default function OpenDesignStudioSurface({
   onNavigateDesign,
   onOpenSuperAgentDesign,
   onAttachResource,
+  onSelectImageCategory,
+  onSelectScenarioCategory,
   onAttachAnnotations,
   onActiveProjectAccessChange,
   onToggleFullscreen,
@@ -133,6 +139,38 @@ export default function OpenDesignStudioSurface({
   const { runtime, failed, workspaceRevoked, refresh, select, logout } = useCloudWorkspaceSession({
     shouldHoldRevokedWorkspace: () => unsavedRef.current,
   });
+
+  const activeDesignWorkspaceId = runtime?.session.authenticated
+    ? (runtime.context?.workspaceId ?? null)
+    : null;
+  const previousDesignWorkspaceRef = useRef<string | null>(activeDesignWorkspaceId);
+  const projectIdRef = useRef(projectId);
+  projectIdRef.current = projectId;
+  const sceneRef = useRef(scene);
+  sceneRef.current = scene;
+  const onNavigateDesignRef = useRef(onNavigateDesign);
+  onNavigateDesignRef.current = onNavigateDesign;
+
+  // Keep Design workspace session in sync when the user switches workspaces in the global account menu.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onAccountChanged = (event: Event) => {
+      if (isInitialAccountHydrationEvent(event)) return;
+      void refresh();
+    };
+    window.addEventListener('motion:account-changed', onAccountChanged);
+    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+  }, [refresh]);
+
+  // Leave any open Design project from the previous workspace once the active workspace switches.
+  useEffect(() => {
+    const previous = previousDesignWorkspaceRef.current;
+    previousDesignWorkspaceRef.current = activeDesignWorkspaceId;
+    if (!previous || !activeDesignWorkspaceId || previous === activeDesignWorkspaceId) return;
+    if (projectIdRef.current && !embedded) {
+      onNavigateDesignRef.current({ scene: sceneRef.current ?? 'projects', projectId: null }, true);
+    }
+  }, [activeDesignWorkspaceId, embedded]);
 
   const handleCompanionEvent = useCallback(
     (event: CompanionEvent): boolean => {
@@ -176,6 +214,19 @@ export default function OpenDesignStudioSurface({
     [embedded, onAttachAnnotations, onOpenSuperAgentDesign],
   );
 
+  // Keep mutable callbacks and state in refs so hostBridge identity stays stable across parent
+  // re-renders; otherwise FileViewer's companion fullscreen effect bounces onToggleFullscreen
+  // on every render (OPEND-8435).
+  const runtimeRef = useRef(runtime);
+  runtimeRef.current = runtime;
+  const onRequestSignInRef = useRef(onRequestSignIn);
+  onRequestSignInRef.current = onRequestSignIn;
+  const onToggleFullscreenRef = useRef(onToggleFullscreen);
+  onToggleFullscreenRef.current = onToggleFullscreen;
+  const handleCompanionEventRef = useRef(handleCompanionEvent);
+  handleCompanionEventRef.current = handleCompanionEvent;
+  const hasToggleFullscreen = Boolean(onToggleFullscreen);
+
   // Install the native in-process WorkbenchHost bridge so CloudDesignLanding,
   // CloudWorkspace, and CloudFileViewer operate natively inside OpenGame's shell.
   const hostBridge = useMemo<WorkbenchHost>(() => {
@@ -185,8 +236,8 @@ export default function OpenDesignStudioSurface({
       locale,
       locales: ['en', 'zh-CN', 'zh-TW'],
       account: {
-        signedIn: Boolean(runtime?.session.authenticated),
-        email: runtime?.session.email ?? null,
+        signedIn: Boolean(runtimeRef.current?.session.authenticated),
+        email: runtimeRef.current?.session.email ?? null,
       },
       tokens: {},
     });
@@ -200,19 +251,32 @@ export default function OpenDesignStudioSurface({
       navigate: async (path: string, replace = false) => {
         const match = /^\/projects\/([^/?#]+)/.exec(path);
         if (match) {
-          onNavigateDesign({ scene: scene ?? 'projects', projectId: decodeURIComponent(match[1]!) }, replace);
+          onNavigateDesignRef.current({ scene: sceneRef.current ?? 'projects', projectId: decodeURIComponent(match[1]!) }, replace);
         } else {
-          onNavigateDesign({ scene: 'prototype', projectId: null }, replace);
+          onNavigateDesignRef.current({ scene: 'prototype', projectId: null }, replace);
         }
         return true;
       },
       back: async () => {
-        onNavigateDesign({ scene: 'projects', projectId: null }, false);
+        onNavigateDesignRef.current({ scene: 'projects', projectId: null }, false);
         return true;
       },
       setLeaveGuard: () => {},
       fetch: (input, init) => fetch(input, { credentials: 'include', ...init }),
       track: (event, properties) => {
+        if (event === 'editor_save_failed') {
+          const rawMode = properties.save_mode;
+          const saveMode: EditorSaveMode =
+            rawMode === 'visual' || rawMode === 'autosave' || rawMode === 'commit' ? rawMode : 'manual';
+          reportEditorSaveFailed({
+            studio: 'design',
+            saveMode,
+            statusCode: typeof properties.status_code === 'number' ? properties.status_code : undefined,
+            errorCode: typeof properties.error_code === 'string' ? properties.error_code : undefined,
+            unsavedChangesLost: properties.unsaved_changes_lost === true,
+          });
+          return;
+        }
         if (event !== 'element_clicked') return;
         const area = typeof properties.area === 'string' ? properties.area : 'design_studio';
         const element = typeof properties.element === 'string' ? properties.element : 'other';
@@ -236,7 +300,7 @@ export default function OpenDesignStudioSurface({
       setLocale: () => {},
       openSettings: () => {},
       signIn: () => {
-        if (onRequestSignIn) onRequestSignIn();
+        if (onRequestSignInRef.current) onRequestSignInRef.current();
         else {
           const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}` || '/design';
           void startDirectAccountSignIn('header_signin', () => {
@@ -244,9 +308,11 @@ export default function OpenDesignStudioSurface({
           });
         }
       },
-      onCompanionEvent: handleCompanionEvent,
-      onSendToSuperAgent: attachments => handleCompanionEvent({ type: 'attachments', attachments }),
-      onToggleFullscreen,
+      onCompanionEvent: event => handleCompanionEventRef.current(event),
+      onSendToSuperAgent: attachments => handleCompanionEventRef.current({ type: 'attachments', attachments }),
+      ...(hasToggleFullscreen
+        ? { onToggleFullscreen: (fullscreen: boolean) => onToggleFullscreenRef.current?.(fullscreen) }
+        : {}),
       storage: {
         migrationDaemonOrigin: () => readStorage('local', 'open-design:migration-daemon-origin'),
         read: async area => {
@@ -265,7 +331,7 @@ export default function OpenDesignStudioSurface({
         },
       },
     };
-  }, [embedded, locale, theme, runtime, scene, onNavigateDesign, onRequestSignIn, onToggleFullscreen, handleCompanionEvent]);
+  }, [embedded, locale, theme, hasToggleFullscreen]);
 
   installWorkbenchHost(hostBridge);
   useEffect(() => {
@@ -296,6 +362,11 @@ export default function OpenDesignStudioSurface({
   const handleAttachTemplate = useCallback(
     (item: DesignTemplate) => {
       if (!onAttachResource) return;
+      const isZh = locale.toLowerCase().startsWith('zh');
+      const desc = item.description?.trim();
+      const prompt = isZh
+        ? (desc ? `基于「${item.title}」模板进行创作：${desc}` : `基于「${item.title}」模板进行创作。`)
+        : (desc ? `Adapt the "${item.title}" template: ${desc}` : `Adapt the "${item.title}" template for my project.`);
       onAttachResource({
         id: item.templateId,
         kind: 'design-template',
@@ -304,9 +375,10 @@ export default function OpenDesignStudioSurface({
         scenario: item.scenario ?? undefined,
         previewUrl: item.previewPosterUrl ?? undefined,
         tags: item.tags ? [...item.tags] : undefined,
+        prompt,
       });
     },
-    [onAttachResource],
+    [locale, onAttachResource],
   );
 
   const handleAttachSystem = useCallback(
@@ -374,6 +446,8 @@ export default function OpenDesignStudioSurface({
                 externalReloadKey={externalReloadKey}
                 onAttachTemplate={onAttachResource ? handleAttachTemplate : undefined}
                 onAttachSystem={onAttachResource ? handleAttachSystem : undefined}
+                onSelectImageCategory={onSelectImageCategory}
+                onSelectScenarioCategory={onSelectScenarioCategory}
                 workspaceRevoked={workspaceRevoked}
                 onUnsavedDraftChange={setHasUnsavedDraft}
                 onActiveProjectAccessChange={onActiveProjectAccessChange}

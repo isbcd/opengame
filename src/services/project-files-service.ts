@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
+import { canReadWorkspaceResource, canWriteWorkspaceResource } from '../auth/resource-visibility.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { ProjectEvent } from '../contracts/events.ts';
@@ -336,7 +337,7 @@ export async function loadProjectOrThrow(
   db: DbExecutor,
   workspaceId: string,
   projectId: string,
-  options: { allowTrashed?: boolean; forUpdate?: boolean; auth?: AuthContext } = {},
+  options: { allowTrashed?: boolean; forUpdate?: boolean; auth?: AuthContext; requireWrite?: boolean } = {},
 ): Promise<ProjectRecord> {
   assertValidUuid(workspaceId, 'workspaceId');
   assertValidUuid(projectId, 'projectId');
@@ -355,6 +356,19 @@ export async function loadProjectOrThrow(
     });
   }
   if (options.auth) {
+    const projectTarget = project.workspaceId ? project : { ...project, workspaceId };
+    if (!canReadWorkspaceResource(options.auth, projectTarget)) {
+      throw new CloudError('PROJECT_NOT_FOUND', `Project ${projectId} was not found in this workspace.`, {
+        status: 404,
+        applied: false,
+      });
+    }
+    if (options.requireWrite && !canWriteWorkspaceResource(options.auth, projectTarget)) {
+      throw new CloudError('FORBIDDEN', 'Only the project owner can modify this project.', {
+        status: 403,
+        applied: false,
+      });
+    }
     await assertAgentProjectAccess(db, options.auth, project);
   }
   if (project.trashed && !options.allowTrashed) {
@@ -472,14 +486,21 @@ export class ProjectFilesService {
     });
   }
 
-  /** Lightweight existence check for a file in an already-authorized project. */
+  /** Lightweight existence check for a file in a readable project. */
   async hasFile(ctx: AuthContext, projectId: string, filePath: string): Promise<boolean> {
     assertValidUuid(ctx.workspaceId, 'workspaceId');
     assertValidUuid(projectId, 'projectId');
     const safePath = normalizeSafeProjectPath(filePath);
     const rows = await this.db
-      .select({ path: projectFiles.path })
+      .select({
+        path: projectFiles.path,
+        project: projects,
+      })
       .from(projectFiles)
+      .innerJoin(
+        projects,
+        and(eq(projects.workspaceId, projectFiles.workspaceId), eq(projects.id, projectFiles.projectId)),
+      )
       .where(
         and(
           eq(projectFiles.workspaceId, ctx.workspaceId),
@@ -488,7 +509,9 @@ export class ProjectFilesService {
         ),
       )
       .limit(1);
-    return rows.length > 0;
+    const row = rows[0];
+    if (!row || !canReadWorkspaceResource(ctx, row.project)) return false;
+    return true;
   }
 
   /** Lookup metadata for a single project file (PG metadata only, zero S3 read). */
@@ -529,7 +552,7 @@ export class ProjectFilesService {
       .limit(1);
 
     const joined = rows[0];
-    if (!joined) {
+    if (!joined || !canReadWorkspaceResource(ctx, joined.project)) {
       throw new CloudError('PROJECT_NOT_FOUND', `Project ${projectId} was not found in this workspace.`, {
         status: 404,
         applied: false,
@@ -1022,6 +1045,7 @@ export class ProjectFilesService {
         allowTrashed: false,
         forUpdate: true,
         auth: ctx,
+        requireWrite: true,
       });
 
       if (input.requestId && inputHash) {

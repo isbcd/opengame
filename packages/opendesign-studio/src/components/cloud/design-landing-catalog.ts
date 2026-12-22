@@ -1,6 +1,6 @@
 import type { DesignTemplate } from '../../providers/design-cloud-client';
 
-export const categories = ['prototype', 'mobile-app', 'deck', 'document', 'poster', 'web-clone', 'live-artifact', 'webgl'] as const;
+export const categories = ['prototype', 'mobile-app', 'deck', 'web-clone', 'live-artifact', 'document', 'poster', 'webgl'] as const;
 type Category = typeof categories[number];
 export type Scene = Category | 'image';
 export const scenes: Scene[] = ['prototype', 'image', 'mobile-app', 'deck', 'web-clone', 'live-artifact', 'document', 'poster', 'webgl'];
@@ -14,7 +14,10 @@ export function category({ templateId: id, scenario, mode }: DesignTemplate): Ca
   if (id.endsWith('-poster') || mode === 'image') return 'poster';
   if (id.startsWith('webgl-')) return 'webgl';
   if (id.includes('live-dashboard')) return 'live-artifact';
-  return categories.find(key => key === scenario || key === mode || key === id) ?? 'prototype';
+  return categories.find(key => key === scenario)
+    ?? categories.find(key => key === id)
+    ?? categories.find(key => key === mode)
+    ?? 'prototype';
 }
 
 export function sceneCopy(zh: boolean) {

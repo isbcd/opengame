@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DraftRecoveryContext } from '../../../packages/opendesign-studio/src/components/cloud/draftRecovery';
 import { useRevokedDraft } from '../../../packages/opendesign-studio/src/components/cloud/useCloudWorkspaceSession';
+import * as editorStability from '../motion/editorStability';
 import { useDesignDraftRecovery } from './useDesignDraftRecovery';
 
 const auth = vi.hoisted(() => ({ owner: '' }));
@@ -97,6 +98,98 @@ it('rechecks the same personal scope when a second tab refreshes the account bef
     await act(async () => root.render(<Shell open={false} />));
     expect(host.textContent).toBe('');
   } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('retains pending recovery on transient session 503 and emits Lens-only editor_save_failed without P0 loss', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  auth.owner = 'cloud:author:team|1';
+  const reportSpy = vi.spyOn(editorStability, 'reportEditorSaveFailed').mockImplementation(() => {});
+  const fetchSession = vi.fn()
+    .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }))
+    .mockResolvedValueOnce(Response.json({
+      authenticated: true, user: { appUserId: 'author' }, activeWorkspaceId: 'home',
+      workspaces: [{ workspaceId: 'home', workspaceType: 'personal' }],
+    }));
+  vi.stubGlobal('fetch', fetchSession);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  function Shell({ open }: { open: boolean }) {
+    const recovery = useDesignDraftRecovery(auth.owner);
+    return <DraftRecoveryContext.Provider value={recovery.register}>
+      {open && <Editor dirty />}
+      {recovery.text}
+    </DraftRecoveryContext.Provider>;
+  }
+  try {
+    await act(async () => root.render(<Shell open />));
+    auth.owner = 'cloud:author:home|2';
+    await act(async () => root.render(<Shell open={false} />));
+    expect(host.textContent).toBe('');
+    expect(reportSpy).toHaveBeenCalledTimes(1);
+    expect(reportSpy).toHaveBeenCalledWith(expect.objectContaining({
+      studio: 'design',
+      saveMode: 'manual',
+      errorCode: 'REVOKED_DRAFT_RECOVERY_FAILED',
+      unsavedChangesLost: false,
+    }));
+
+    // Because pending recovery was retained, the next session refresh recovers the draft cleanly.
+    auth.owner = 'cloud:author:home|3';
+    await act(async () => root.render(<Shell open={false} />));
+    expect(host.textContent).toBe('local changes');
+    expect(reportSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    reportSpy.mockRestore();
+    await act(async () => root.unmount());
+  }
+});
+
+it('retries retained revoked-draft verification on focus after 503 without any cache epoch change', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  auth.owner = 'cloud:author:team|1';
+  const focusHandlers: Array<() => void> = [];
+  const origAdd = window.addEventListener.bind(window);
+  const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation(((type: string, listener: EventListenerOrEventListenerObject, opts?: AddEventListenerOptions | boolean) => {
+    if (type === 'focus' && typeof listener === 'function') focusHandlers.push(listener as () => void);
+    return origAdd(type, listener, opts);
+  }) as typeof window.addEventListener);
+  const reportSpy = vi.spyOn(editorStability, 'reportEditorSaveFailed').mockImplementation(() => {});
+  const fetchSession = vi.fn()
+    .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }))
+    .mockResolvedValueOnce(Response.json({
+      authenticated: true, user: { appUserId: 'author' }, activeWorkspaceId: 'home',
+      workspaces: [{ workspaceId: 'home', workspaceType: 'personal' }],
+    }));
+  vi.stubGlobal('fetch', fetchSession);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  function Shell({ open }: { open: boolean }) {
+    const recovery = useDesignDraftRecovery(auth.owner);
+    return <DraftRecoveryContext.Provider value={recovery.register}>
+      {open && <Editor dirty />}
+      {recovery.text}
+    </DraftRecoveryContext.Provider>;
+  }
+  try {
+    await act(async () => root.render(<Shell open />));
+    auth.owner = 'cloud:author:home|2';
+    await act(async () => root.render(<Shell open={false} />));
+    expect(host.textContent).toBe('');
+    expect(fetchSession).toHaveBeenCalledTimes(1);
+    expect(focusHandlers.length).toBeGreaterThan(0);
+
+    // Keep auth.owner and its cache epoch completely unchanged; returning focus triggers retry and recovers draft.
+    await act(async () => {
+      for (const listener of focusHandlers.slice()) listener();
+    });
+    expect(fetchSession).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toBe('local changes');
+    expect(reportSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    addSpy.mockRestore();
+    reportSpy.mockRestore();
     await act(async () => root.unmount());
   }
 });
