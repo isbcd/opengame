@@ -720,6 +720,7 @@ export class StorageService implements StoragePort {
       Bucket: this.bucket,
       Key: key,
       ContentType: options.contentType,
+      ...(options.createOnly ? { IfNoneMatch: '*' } : {}),
       ...(options.contentLength !== undefined ? { ContentLength: options.contentLength } : {}),
     });
     return getSignedUrl(this.signerClient, command, {

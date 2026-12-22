@@ -19,9 +19,9 @@ import {
   validateProjectTitle,
   validateStableRequestId,
 } from '../../shared/project-validation.ts';
-import { readProjectZip } from '../../shared/project-zip.ts';
+import { readProjectZip, readProjectZipAsync } from '../../shared/project-zip.ts';
 import { buildContentDisposition, getMimeType, sha256Hex } from '../studio/etag.ts';
-import { observeArchiveImport } from '../infra/archive-import-telemetry.ts';
+import { archiveDigest, observeArchiveImport } from '../infra/archive-import-telemetry.ts';
 import { lintProjectInMemory } from '../studio/engine/lint-project.ts';
 import { InMemoryVirtualProject, type VirtualFileRecord } from '../studio/virtual-project-store.ts';
 import {
@@ -82,6 +82,9 @@ export interface ArchiveImportInput {
   readonly onPhase?: (phase: ArchiveImportPhase) => void;
   readonly requestId: string;
   readonly zipBytes: Buffer;
+  readonly signal?: AbortSignal;
+  readonly enforceExpanded?: boolean;
+  readonly onExpanded?: (bytes: number) => void;
   readonly filename?: string;
 }
 
@@ -682,7 +685,7 @@ export class ProjectArchiveService {
       });
     }
 
-    const zipSha = sha256Hex(input.zipBytes);
+    const zipSha = await archiveDigest(input.zipBytes);
     const scope = 'archive:import';
     const inputHash = canonicalInputHash({ zipSha, bytes: input.zipBytes.byteLength });
 
@@ -722,7 +725,7 @@ export class ProjectArchiveService {
     phase('unzip');
     let rawFiles: Map<string, Buffer>;
     try {
-      rawFiles = readProjectZip(input.zipBytes);
+      rawFiles = await readProjectZipAsync(input.zipBytes, input);
     } catch (error) {
       throw new CloudError(
         'INVALID_ARGUMENT',
@@ -772,6 +775,7 @@ export class ProjectArchiveService {
     // Claim the idempotency receipt atomically with a unique lease token before creating any
     // projects so overlapping upload retries cannot create duplicate projects while an active
     // import periodically refreshes its lease, whereas a genuinely quiet/crashed claim can be reclaimed.
+    input.signal?.throwIfAborted();
     phase('create');
     const leaseToken = randomUUID();
     const claimed = await this.db
@@ -1098,6 +1102,9 @@ export class ProjectArchiveService {
         throw new ArchiveValidationError('manifest', 'openmotion-projects.json missing projects array.');
       }
 
+      if (manifest.projects.length > PROJECT_ARCHIVE_LIMITS.projects) {
+        throw new ArchiveValidationError('projects', 'Too many projects.');
+      }
       return manifest.projects.map((entry) => {
         const prefix = `${entry.folder.replace(/^\/+|\/+$/g, '')}/`;
         const files = new Map<string, Buffer>();

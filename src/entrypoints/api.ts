@@ -407,6 +407,7 @@ type PilotGamesPort = NonNullable<McpDomainPorts['pilotGames']>;
 type CloudGameToolCall = Parameters<PilotGamesPort['callGameTool']>[1];
 type CloudGameCreateCall = Parameters<PilotGamesPort['createGame']>[1];
 type CloudDesignCreateCall = Parameters<NonNullable<PilotGamesPort['createDesign']>>[1];
+import { ArchiveUploads } from '../services/archive-uploads.ts';
 import { createArchivesRouter, emitMotionArchiveExportFinished } from '../routes/archives.ts';
 import { mountCloudBridgeRoutes } from '../routes/cloud-bridge.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
@@ -860,6 +861,7 @@ export interface CreateApiAppDeps {
   readonly rateLimiter?: RateLimiter;
   readonly authStore?: AuthStore;
   readonly starsCache?: StarsCache;
+  readonly archiveUploads?: ArchiveUploads;
   readonly chatTickets?: Pick<Redis, 'set' | 'getdel'>;
   readonly gameReplayStore?: Redis;
   readonly authCache?: AuthKeyValueCache;
@@ -5140,7 +5142,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     }),
   );
   app.route('/', createSessionsRouter({ workspace, catalog, exports: exportsService, cloudTracking, workUsableMilestones }));
-  app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones, logger, lens }));
+  app.route('/', createArchivesRouter({ archives, uploads: deps.archiveUploads, enforceExpanded: config.ARCHIVE_ENFORCE_EXPANDED_LIMIT, cloudTracking, workUsableMilestones, logger, lens }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
   mountStudioProductRoutes(app, { config, authenticate: authWithWelcome, db });
   app.route('/', createLibraryUsageRoutes({ db, guard: assets.libraryQuota, auth: authWithWelcome }));
@@ -6168,7 +6170,14 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;
+  const archiveUploads = new ArchiveUploads(redisCmd, storage);
+  const cleanupArchives = setInterval(() => {
+    void archiveUploads.sweep().catch(() => logger.warn('Archive staging cleanup failed'));
+  }, 60_000);
+  cleanupArchives.unref();
+  shutdown.register('archive-cleanup', () => clearInterval(cleanupArchives));
   const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge } = createApiApp({
+    archiveUploads,
     trailerRuntime,
     config,
     db: dbHandle.db,

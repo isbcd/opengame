@@ -110,7 +110,7 @@ it('keeps the bounded archive rejection reason visible for repair', async () => 
 });
 
 it.each([
-  ['web', true, false, 99_000_000, 100],
+  ['web', true, false, 200_000_000, 200],
   ['local', false, false, 500_000_000, 500],
   ['desktop', true, true, 500_000_000, 500],
 ] as const)('checks the %s ZIP byte limit before starting an upload', async (_, cloud, desktop, bytes, mb) => {
@@ -133,10 +133,24 @@ it.each([
     expect(motionApi).not.toHaveBeenCalled();
     const feedback = document.querySelector('.motion-feedback-layer')?.textContent;
     expect(feedback).toContain(`${mb} MB`);
-    if (mb === 100) expect(feedback).toContain('import them separately');
+    if (mb === 200) {
+      expect(feedback).toContain('import them separately');
+      vi.mocked(motionApi).mockResolvedValueOnce({ id: 'ticket', url: 'https://storage.example.test/upload' });
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
+    }
     const allowed = await choose(bytes);
-    expect(motionApi).toHaveBeenCalledOnce();
-    expect(vi.mocked(motionApi).mock.calls[0][1]?.body).toBe(allowed);
+    if (mb === 200) {
+      const calls = vi.mocked(motionApi).mock.calls;
+      expect(calls.map(([path]) => path)).toEqual(['/project-archives/uploads', '/project-archives/complete']);
+      expect(JSON.parse(String(calls[0][1]?.body))).toEqual({ bytes, requestId: expect.any(String) });
+      expect(fetch).toHaveBeenCalledWith('https://storage.example.test/upload', expect.objectContaining({
+        method: 'PUT', credentials: 'omit', body: allowed, headers: { 'Content-Type': 'application/zip', 'If-None-Match': '*' },
+      }));
+      expect(JSON.parse(String(calls[1][1]?.body))).toEqual({ id: 'ticket' });
+    } else {
+      expect(motionApi).toHaveBeenCalledOnce();
+      expect(vi.mocked(motionApi).mock.calls[0][1]?.body).toBe(allowed);
+    }
   } finally {
     desktopCheck.mockRestore();
     await act(async () => setCachedCloudDisklessMode(null));

@@ -23,7 +23,7 @@ import {
   type ProjectType,
   type SessionMessageRole,
 } from '../db/schema/projects.ts';
-import { observeArchiveImport } from '../infra/archive-import-telemetry.ts';
+import { archiveDigest, observeArchiveImport } from '../infra/archive-import-telemetry.ts';
 import { projectCompThumbsPrefix, workspaceBlobKey } from '../infra/storage.ts';
 import { validateInstruction, type SessionMessage } from '../../shared/conversation.ts';
 import {
@@ -408,10 +408,10 @@ export class WorkspaceService {
         });
       } else {
         const buffer = file.data !== undefined ? file.data : Buffer.from(file.content ?? '', 'utf8');
-        const sha256 = sha256Hex(buffer);
+        const sha256 = onPhase ? await archiveDigest(buffer) : sha256Hex(buffer);
         const mimeType = file.mimeType ?? getMimeType(safePath);
         const isText = file.isText ?? (file.content !== undefined || isTextProjectPath(safePath));
-        const textContent = file.content !== undefined ? file.content : isText ? buffer.toString('utf8') : undefined;
+        const textContent = file.content !== undefined ? file.content : isText && buffer.length <= MAX_TEXT_FILE_BYTES ? buffer.toString('utf8') : undefined;
         if (!toUpload.has(sha256)) {
           toUpload.set(sha256, {
             s3Key: workspaceBlobKey(ctx.workspaceId, sha256),
