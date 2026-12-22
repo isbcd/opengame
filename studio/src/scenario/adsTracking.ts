@@ -5,6 +5,7 @@ import { embeddedView, newTrackingId, optionId, send, slugField, type Fields } f
 import {
   trackV2ElementClicked,
   trackV2ElementViewed,
+  trackV2SearchFinished,
 } from '../motion/trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 
@@ -15,6 +16,7 @@ export type AdsArea = Extract<
 >;
 
 const ADS_PAGE = { page_name: 'creative_studio', studio_id: 'ads' } as const;
+const ADS_V2_CTX = { studio: 'motion', workType: 'motion' } as const;
 
 /** One page_view per Ads Studio hub activation (v2 page_viewed is centralized in WorkspaceFrame.tsx). */
 export function reportAdsHubPageView(hasProject: boolean): void {
@@ -84,7 +86,28 @@ export function reportAdsDismiss(
     element: 'dismiss',
     option_value: reason,
     ...(templateId ? { template_id: templateId } : {}),
-  }, { studio: 'motion' });
+  }, ADS_V2_CTX);
+}
+
+/** Pure OpenDesign 2.0 local template search settlement for Marketing Studio. */
+export function reportAdsTemplateSearch(queryText: string, resultCount: number, durationMs: number): void {
+  trackV2SearchFinished({
+    search_id: newTrackingId(),
+    search_scope: 'template',
+    query_text: queryText,
+    result_count: resultCount,
+    filter_category: 'marketing',
+    duration_ms: durationMs,
+  }, ADS_V2_CTX);
+}
+
+/** Pure OpenDesign 2.0 filter clear event for Marketing Studio template collection. */
+export function reportAdsTemplateFilterClear(): void {
+  trackV2ElementClicked({
+    page: 'studio',
+    area: 'template_library',
+    element: 'filter_clear',
+  }, ADS_V2_CTX);
 }
 
 /** One surface_view when the "Recreate this template" modal opens for a curated template slug. */
@@ -103,7 +126,7 @@ export function reportAdsRecreateModalShown(templateId: string): void {
     ...(validTemplateId ? { template_id: validTemplateId } : {}),
   }, {
     viewKey: `ads_recreate:${validTemplateId ?? 'default'}`,
-    studio: 'motion',
+    ...ADS_V2_CTX,
   });
 }
 
@@ -126,7 +149,7 @@ export function reportAdsWorkbenchSurfaceShown(
     element: element === 'detail' ? 'detail' : 'open',
   }, {
     viewKey: `ads_workbench:${element}:${sanitizeSnakeEnum(filterValue) ?? sanitizeSnakeEnum(sceneId) ?? 'default'}`,
-    studio: 'motion',
+    ...ADS_V2_CTX,
   });
 }
 
@@ -192,7 +215,7 @@ export function reportAdsClick(
     ...(validTemplateId ? { template_id: validTemplateId } : {}),
     ...(optionValue ? { option_value: optionValue } : {}),
     ...(v2Position !== undefined ? { position: v2Position } : {}),
-  }, { studio: 'motion' });
+  }, ADS_V2_CTX);
 }
 
 /** Observed reference upload outcome in Ads Studio recreate modal or 3-step workbench. */

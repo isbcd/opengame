@@ -12,7 +12,7 @@ import {
 } from '../scenario/adsTracking';
 
 describe('Round-2 Tracking v2 coverage (Ads, onboarding, templates & navigation)', () => {
-  const sentPackets: Array<{ event_name: string; studio: string; properties: Record<string, unknown> }> = [];
+  const sentPackets: Array<{ event_name: string; studio: string; work_type: string; properties: Record<string, unknown> }> = [];
 
   beforeEach(() => {
     sentPackets.length = 0;
@@ -54,12 +54,16 @@ describe('Round-2 Tracking v2 coverage (Ads, onboarding, templates & navigation)
     expect(sentPackets.some(p => p.event_name === 'page_viewed')).toBe(false);
     expect(sentPackets.some(p =>
       p.event_name === 'element_viewed'
+      && p.studio === 'motion'
+      && p.work_type === 'motion'
       && p.properties.area === 'template_detail'
       && p.properties.element === 'detail'
       && p.properties.template_id === 'ad_tpl_coffee_01',
     )).toBe(true);
     expect(sentPackets.some(p =>
       p.event_name === 'element_clicked'
+      && p.studio === 'motion'
+      && p.work_type === 'motion'
       && p.properties.area === 'template_library'
       && p.properties.element === 'open_template'
       && p.properties.template_id === 'ad_tpl_coffee_01'

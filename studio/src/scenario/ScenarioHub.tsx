@@ -272,7 +272,7 @@ export function ScenarioHub({
     void uploadHeroPhotoFile(file);
   };
 
-  const handleHeroStart = async (overrideBrief?: string) => {
+  const handleHeroStart = async (overrideBrief?: string, options?: { isRetry?: boolean }) => {
     if (heroSubmitting) return;
     if (heroPhoto?.uploading) {
       toast.showToast(t('Uploading product image, please wait a moment'), 'info', 'feedback');
@@ -302,11 +302,13 @@ export function ScenarioHub({
     const activeStyleLabel = t(activeHeroStyle.labelKey);
     const activeStyleSub = t(activeHeroStyle.subKey);
 
-    reportAdsClick('ads_hero', 'try_prompt', {
-      sceneId: targetId,
-      filterValue: activeHeroChannel.id,
-      promptEdited: Boolean(trimmed || hasPhoto),
-    });
+    if (!options?.isRetry) {
+      reportAdsClick('ads_hero', 'try_prompt', {
+        sceneId: targetId,
+        filterValue: activeHeroChannel.id,
+        promptEdited: Boolean(trimmed || hasPhoto),
+      });
+    }
 
     if (chrome?.openInSuperAgent) {
       setHeroSubmitting(true);
@@ -343,7 +345,7 @@ export function ScenarioHub({
             });
             ensuredRun = created.run;
           } catch (err) {
-            if (handleAdsMonetizationError(err, { sceneId: targetId, modality: 'all', onRetry: () => handleHeroStart(overrideBrief) })) {
+            if (handleAdsMonetizationError(err, { sceneId: targetId, modality: 'all', onRetry: () => handleHeroStart(overrideBrief, { isRetry: true }) })) {
               return;
             }
             console.warn('[marketing-studio] scenarioClient.create failed; launching Super Agent without bound run', err);
