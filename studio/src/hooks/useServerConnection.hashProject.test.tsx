@@ -496,3 +496,58 @@ describe("useServerConnection semantic /editor/:projectId synchronization", () =
     await act(async () => root.unmount());
   });
 });
+
+describe("useServerConnection /editor/:projectId synchronization under the merged-site page prefix", () => {
+  let uninstall: () => void = () => {};
+
+  beforeEach(async () => {
+    const { resetPublicBaseCache } = await import("../../../shared/public-base");
+    const { installPublicBaseRouting } = await import("../utils/publicBase");
+    document.head.insertAdjacentHTML("beforeend", `<meta name="od-public-base" content="/studio" data-origin="${location.origin}"`
+      + ' data-api="/studio/_api/site" data-auth="/studio/_api/game" data-assets="/studio-assets/game/b1">');
+    resetPublicBaseCache();
+    uninstall = installPublicBaseRouting(window as Window & typeof globalThis);
+    captured.projectId = null;
+    window.history.replaceState(null, "", "/studio/");
+  });
+
+  afterEach(async () => {
+    uninstall();
+    document.head.querySelectorAll('meta[name="od-public-base"]').forEach(node => node.remove());
+    (await import("../../../shared/public-base")).resetPublicBaseCache();
+    window.history.replaceState(null, "", "/");
+    vi.unstubAllGlobals();
+  });
+
+  it("rewrites the prefixed /editor/:id pathname and hash on mount fallback", async () => {
+    stubFetch({ status: 404 });
+    window.history.replaceState(null, "", "/studio/editor/deleted-project?embed=1#project/deleted-project");
+
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(<Probe />));
+    await flush();
+
+    expect(captured.projectId).toBe("real-project");
+    expect(window.location.pathname).toBe("/studio/editor/real-project");
+    expect(window.location.search).toBe("?embed=1");
+    expect(window.location.hash).toBe("#project/real-project");
+    await act(async () => root.unmount());
+  });
+
+  it("syncs the prefixed /editor/:id pathname on a valid hashchange", async () => {
+    stubFetchByProject({ first: 200, second: 200 });
+    window.history.replaceState(null, "", "/studio/editor/first#project/first");
+
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(<Probe />));
+    await flush();
+    expect(captured.projectId).toBe("first");
+
+    await replaceHashAndDispatch("#project/second?t=5");
+
+    expect(captured.projectId).toBe("second");
+    expect(window.location.pathname).toBe("/studio/editor/second");
+    expect(window.location.hash).toBe("#project/second?t=5");
+    await act(async () => root.unmount());
+  });
+});

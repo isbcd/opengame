@@ -1,3 +1,5 @@
+import { publicUrl, studioRouterBasename } from './publicBase';
+
 /** The cloud shell decides whether this document shares its origin with a Motion mount. */
 export function motionLaneEnabled(): boolean {
   return typeof document !== 'undefined' &&
@@ -28,7 +30,7 @@ function safeReturn(value: string | null, origin: string): string | null {
 
 /** Old projects, editor hashes and conversations belong to the original database. */
 export function motionLaneTarget(target: URL, current: URL): string | null {
-  if (!motionLaneEnabled() || target.origin !== current.origin || !entry(target)) return null;
+  if (studioRouterBasename() || !motionLaneEnabled() || target.origin !== current.origin || !entry(target)) return null;
   const url = new URL(target);
   if (!mounted(url.pathname)) {
     url.pathname = '/motion';
@@ -69,7 +71,21 @@ export function guardLaneDraft() {
   return remove;
 }
 
+// A local logout owns navigation until its bounded upstream requests settle.
+// Mounted editors still unmount immediately when their account disappears.
+let pendingNavigation = 0;
+
+export async function deferLogoutNavigation<T>(logout: () => Promise<T>): Promise<T> {
+  pendingNavigation++;
+  try {
+    return await logout();
+  } finally {
+    pendingNavigation--;
+  }
+}
+
 export function redirectAfterLogout(): void {
+  if (pendingNavigation) return;
   for (const remove of draftGuards) remove();
-  window.location.replace('/');
+  window.location.replace(publicUrl('/'));
 }
