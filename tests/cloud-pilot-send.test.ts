@@ -32,7 +32,8 @@ import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
-import { pilotDesignCreation } from '../src/mcp/pilot-game-kernel.ts';
+import { pilotDesignCreation, pilotDesignReadSchema } from '../src/mcp/pilot-game-kernel.ts';
+import { validateInput } from '../shared/phase1-tools.ts';
 import {
   inferSuperAgentIntent,
   resolveSuperAgentTurnTrack,
@@ -1930,4 +1931,29 @@ test('pilotDesignCreation accepts optional prompt alongside title or as title fa
     title: 'Product launch landing page',
     scenario: 'prototype',
   });
+});
+
+test('pilotDesignReadSchema accepts pagination limit and cursor for list action (OPEND-8313)', () => {
+  assert.doesNotThrow(() => {
+    validateInput(pilotDesignReadSchema, {
+      studio: 'design',
+      action: 'list',
+      limit: 20,
+      cursor: 'cursor-1',
+    });
+  });
+  assert.doesNotThrow(() => {
+    validateInput(pilotDesignReadSchema, {
+      studio: 'design',
+      action: 'get',
+      projectId: 'proj-1',
+    });
+  });
+  assert.throws(() => {
+    validateInput(pilotDesignReadSchema, {
+      studio: 'design',
+      action: 'list',
+      unknownKey: true,
+    });
+  }, /unknown arguments\.unknownKey/);
 });
