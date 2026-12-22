@@ -19,6 +19,7 @@ import { assetUploadFormatsHint } from '../i18n/assetUploadMessages';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { AssetPicker } from '../motion/AssetBrowser';
+import { usePoolOwner } from './poolUploadScope';
 import { usePoolUploads } from './usePoolUploads';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { downloadText } from './scenarioClient';
@@ -134,7 +135,13 @@ function usePoolLayoutMode(): LayoutMode {
   return mode;
 }
 
-export function AssetPoolPanel({
+export function AssetPoolPanel(props: AssetPoolPanelProps) {
+  const owner = usePoolOwner();
+  return <PoolPanel key={owner} {...props} owner={owner} />;
+}
+
+function PoolPanel({
+  owner,
   scenario,
   run,
   currentStep,
@@ -159,7 +166,7 @@ export function AssetPoolPanel({
   exportingBundle = false,
   onCopySummaryJson,
   toast,
-}: AssetPoolPanelProps) {
+}: AssetPoolPanelProps & { owner: number }) {
   const { t } = useI18n();
   const uploadHintId = useId();
   const uploadHint = assetUploadFormatsHint(t);
@@ -170,7 +177,7 @@ export function AssetPoolPanel({
   const [pickFilters, setPickFilters] = useState(EMPTY_POOL_FILTERS);
   const { kind: kindFilter, steps: stepFilters } = pickRequest ? pickFilters : browseFilters;
   const setFilters = pickRequest ? setPickFilters : setBrowseFilters;
-  const { lifetime, uploading, addItemsBatched, uploadFilesToPool } = usePoolUploads(onAddItems, toast);
+  const { captureImport, uploading, uploadFilesToPool } = usePoolUploads(owner, onAddItems, toast);
   const [importingProjects, setImportingProjects] = useState(false);
   const [fileDragActive, setFileDragActive] = useState(false);
   const [assetPickerOpen, setAssetPickerOpen] = useState(false);
@@ -338,6 +345,7 @@ export function AssetPoolPanel({
   ) => {
     if (picked.length === 0) return;
     setAssetPickerBusy(true);
+    const { current, addItemsBatched } = captureImport();
     try {
       await addItemsBatched(
         picked.map(({ reference, asset }) => ({
@@ -351,7 +359,7 @@ export function AssetPoolPanel({
           source: 'workspace',
         })),
       );
-      if (lifetime.current?.signal.aborted) return;
+      if (!current()) return;
       setAssetPickerOpen(false);
       toast.showToast(
         picked.length === 1
@@ -361,7 +369,7 @@ export function AssetPoolPanel({
         'feedback',
       );
     } catch (err) {
-      if (!lifetime.current?.signal.aborted && !isScenarioConflictError(err)) {
+      if (current() && !isScenarioConflictError(err)) {
         toast.showToast(
           err instanceof Error ? err.message : t('Could not add asset'),
           'error',
@@ -376,6 +384,7 @@ export function AssetPoolPanel({
   const handleImportDesignProjects = async (projects: DesignProject[]) => {
     if (projects.length === 0) return;
     setImportingProjects(true);
+    const { current, addItemsBatched } = captureImport();
     try {
       await addItemsBatched(
         projects.map(project => ({
@@ -390,7 +399,7 @@ export function AssetPoolPanel({
           source: 'workspace',
         })),
       );
-      if (lifetime.current?.signal.aborted) return;
+      if (!current()) return;
       setDesignPickerOpen(false);
       toast.showToast(
         projects.length === 1
@@ -400,7 +409,7 @@ export function AssetPoolPanel({
         'feedback',
       );
     } catch (err) {
-      if (!lifetime.current?.signal.aborted && !isScenarioConflictError(err)) {
+      if (current() && !isScenarioConflictError(err)) {
         toast.showToast(
           err instanceof Error ? err.message : t('Could not add Design project'),
           'error',
@@ -415,6 +424,7 @@ export function AssetPoolPanel({
   const handleImportMotionProjects = async (projects: { id: string; title: string }[]) => {
     if (projects.length === 0) return;
     setImportingProjects(true);
+    const { current, addItemsBatched } = captureImport();
     try {
       await addItemsBatched(
         projects.map(project => ({
@@ -428,7 +438,7 @@ export function AssetPoolPanel({
           source: 'workspace',
         })),
       );
-      if (lifetime.current?.signal.aborted) return;
+      if (!current()) return;
       setMotionPickerOpen(false);
       toast.showToast(
         projects.length === 1
@@ -438,7 +448,7 @@ export function AssetPoolPanel({
         'feedback',
       );
     } catch (err) {
-      if (!lifetime.current?.signal.aborted && !isScenarioConflictError(err)) {
+      if (current() && !isScenarioConflictError(err)) {
         toast.showToast(
           err instanceof Error ? err.message : t('Could not add Motion project'),
           'error',

@@ -1,4 +1,4 @@
-import { withScenarioOwner } from './withScenarioOwner';
+import { PoolUploadScope } from './poolUploadScope';
 import { buildScenarioRunProgress, type ScenarioLifecycleStatus } from '../../../shared/scenario-delivery';
 import { peekAdsStudioSeed, writeSavedOutputsPanelPref } from './adsStudioSeed';
 import {
@@ -128,10 +128,8 @@ function StepIterationsBridge({
   return null;
 }
 
-export const ScenarioWorkspace = withScenarioOwner(AccountScenarioWorkspace);
-
-function AccountScenarioWorkspace({
-  canResume, scenarioId, designEntry = false,
+export function ScenarioWorkspace({
+  scenarioId, designEntry = false,
   runId, stepId,
   mode: routedMode,
   active,
@@ -146,7 +144,7 @@ function AccountScenarioWorkspace({
   onOpenStudioScene,
   onOpenProviders,
   onOpenMcp,
-}: ScenarioWorkspaceProps & { canResume: boolean }) {
+}: ScenarioWorkspaceProps) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const { info: integration, failed: integrationFailed } = useIntegrationInfo();
@@ -390,7 +388,7 @@ function AccountScenarioWorkspace({
     onToast: handleRunToast,
     onNewPoolItems: highlight,
     briefSaveRef,
-    resumeLatest: canResume && !designEntry && !seededEntry,
+    resumeLatest: !designEntry && !seededEntry,
   });
 
   const { scenario, run, loading, deferred, error, busy, ensureRun, mutate, refresh, startNewRun, reload } = runState;
@@ -1110,6 +1108,7 @@ function AccountScenarioWorkspace({
       : workspaceProgress.hasActivity;
 
   return (
+    <PoolUploadScope>
     <section
       ref={workspaceRef}
       className="om-scenario-workspace"
@@ -1722,5 +1721,6 @@ function AccountScenarioWorkspace({
 
       <StudioToastViewport {...toast} />
     </section>
+    </PoolUploadScope>
   );
 }

@@ -1,60 +1,34 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import type { PoolItem, PoolRef } from '../../../shared/scenario-runs';
+import { useState } from 'react';
+import type { PoolRef } from '../../../shared/scenario-runs';
 import { assetUploadMessage, recordAssetUploadFailure, type AssetUploadSummary } from '../i18n/assetUploadMessages';
 import { useI18n } from '../i18n/I18n';
-import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import { isPoolOwnerCurrent, usePoolSignal } from './poolUploadScope';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import type { AssetPoolPanelProps } from './AssetPoolPanel';
 import { isScenarioConflictError } from './steps/stepUtils';
 
 const MAX_POOL_ADD_BATCH = 50;
 
-export function usePoolUploads(onAddItems: AssetPoolPanelProps['onAddItems'], toast: AssetPoolPanelProps['toast']) {
+export function usePoolUploads(owner: number, onAddItems: AssetPoolPanelProps['onAddItems'], toast: AssetPoolPanelProps['toast']) {
   const { t } = useI18n();
   const [uploading, setUploading] = useState(false);
-  const lifetime = useRef<AbortController | null>(null);
-  useLayoutEffect(() => {
-    const controller = new AbortController();
-    lifetime.current = controller;
-    const unsubscribe = subscribePrivateStorageInvalidation(leaving => {
-      if (leaving) controller.abort();
-    });
-    return () => {
-      unsubscribe();
-      controller.abort();
-    };
-  }, []);
+  const workspaceSignal = usePoolSignal();
 
-  const addItemsBatched = useCallback(
-    async (
-      entries: {
-        ref: PoolRef;
-        label?: string;
-        tags?: string[];
-        stepId?: string | null;
-        source: PoolItem['source'];
-      }[],
-    ): Promise<string[]> => {
-      const epoch = getPrivateStorageEpoch();
-      const signal = lifetime.current!.signal;
-      const ids: string[] = [];
-      for (let i = 0; i < entries.length; i += MAX_POOL_ADD_BATCH) {
-        if (signal.aborted || !isCurrentPrivateStorageEpoch(epoch)) return [];
-        const chunk = entries.slice(i, i + MAX_POOL_ADD_BATCH);
-        const added = await onAddItems(chunk);
-        ids.push(...added);
+  function captureImport() {
+    const signal = workspaceSignal?.current ?? undefined;
+    const current = () => !signal?.aborted && isPoolOwnerCurrent(owner);
+    const addItemsBatched = async (entries: Parameters<typeof onAddItems>[0]) => {
+      for (let i = 0; i < entries.length && current(); i += MAX_POOL_ADD_BATCH) {
+        await onAddItems(entries.slice(i, i + MAX_POOL_ADD_BATCH));
       }
-      return ids;
-    },
-    [onAddItems],
-  );
+    };
+    return { signal, current, addItemsBatched };
+  }
 
   const uploadFilesToPool = async (files: File[]) => {
     if (uploading || files.length === 0) return;
 
-    const epoch = getPrivateStorageEpoch();
-    const signal = lifetime.current!.signal;
-    const current = () => !signal.aborted && isCurrentPrivateStorageEpoch(epoch);
+    const { signal, current, addItemsBatched } = captureImport();
     setUploading(true);
     try {
       const toAdd: { ref: PoolRef; label: string; stepId: null; source: 'upload' }[] = [];
@@ -95,7 +69,7 @@ export function usePoolUploads(onAddItems: AssetPoolPanelProps['onAddItems'], to
         );
       }
     } catch (err) {
-      if (!lifetime.current?.signal.aborted && !isScenarioConflictError(err)) {
+      if (current() && !isScenarioConflictError(err)) {
         toast.showToast(
           err instanceof Error ? err.message : t('Could not add uploaded files'),
           'error',
@@ -107,5 +81,5 @@ export function usePoolUploads(onAddItems: AssetPoolPanelProps['onAddItems'], to
     }
   };
 
-  return { lifetime, uploading, addItemsBatched, uploadFilesToPool };
+  return { captureImport, uploading, uploadFilesToPool };
 }

@@ -8,6 +8,7 @@ import type { PoolItem } from '../../../shared/scenario-runs';
 import { findScenario } from '../../../shared/scenarios';
 import { I18nProvider } from '../i18n/I18n';
 import * as assetClient from '../motion/assetClient';
+import { PoolUploadScope } from './poolUploadScope';
 import { AssetUploadError } from '../motion/assetUploadError';
 import { AssetPoolPanel, type AssetPoolPanelProps } from './AssetPoolPanel';
 
@@ -185,7 +186,7 @@ describe('AssetPoolPanel', () => {
     await act(async () => {
       root.render(
         <I18nProvider initialLocale="en">
-          <AssetPoolPanel {...props} />
+          <PoolUploadScope><AssetPoolPanel {...props} /></PoolUploadScope>
         </I18nProvider>,
       );
     });
