@@ -1,7 +1,7 @@
 import { reportSignInClick } from './pageTracking';
 import { buildLoginUrl } from './AccountSettings';
+import { navigateToHostedLogin } from './accountLogin';
 import { type AuthRecoveryDetail } from './authRecoveryStore';
-import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
 import { isolatedPreviewOrigin, preparePreviewLease, type PreparedPreviewLease } from "../player/lib/previewLease";
 import { EditorOpeningHeadContext, InitialPreviewLeaseContext, useStudioHost } from "./StudioHost";
 import { Button } from 'open-design-ui/button';
@@ -244,12 +244,9 @@ function MotionAppContent() {
 function ProjectAuthRequiredScreen({ sessionExpired }: { sessionExpired: boolean }) {
   const { t } = useI18n();
   const handleSignIn = () => {
-    const loginUrl = buildLoginUrl(undefined, reportSignInClick(sessionExpired ? 'session_expired_401' : 'onboarding_signin', 'entitlement_gate'));
-    if (isDesktopApp()) {
-      void startDesktopBrowserLogin({ loginUrl });
-      return;
-    }
-    window.location.assign(loginUrl);
+    const hookId = sessionExpired ? 'session_expired_401' : 'onboarding_signin';
+    const loginUrl = buildLoginUrl(undefined, reportSignInClick(hookId, 'entitlement_gate'));
+    void navigateToHostedLogin(loginUrl, { hookId });
   };
   return (
     <>

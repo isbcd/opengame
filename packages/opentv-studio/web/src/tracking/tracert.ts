@@ -1,6 +1,13 @@
 import { API_ENV } from '../../../../../packages/opentv-shared/api-environment.ts';
+import { isCloud } from '../api/cloud.ts';
 import { getHost, trackingContext } from '../host.ts';
 import { apiFetch, apiUrl } from '../api/transport.ts';
+import {
+  CLOUD_HTTP_PROPAGATION_EXCLUDE_RE,
+  createCloudSentryMonitorPlugin,
+  setCloudObservabilityContext,
+  setCloudSessionIdProvider,
+} from '../observability/cloudSentry.ts';
 import type { AccountStatus } from '@shared/types';
 import {
   buildOpenDesignOutboundUrl,
@@ -53,7 +60,7 @@ import {
 import type { WebLensClient } from '@powerformer/lens/web';
 import { runOptionalImport } from '../utils/lazyWithRetry.ts';
 
-export type ClientSurface = 'web' | 'desktop';
+export type ClientSurface = 'cloud' | 'web' | 'desktop';
 
 export const FIRST_TOUCH_STORAGE_KEY = 'opentv.tracking.first_touch' as const;
 export const SESSION_UTM_STORAGE_KEY = 'opentv.tracking.session_utm' as const;
@@ -318,6 +325,7 @@ export function subscribeTrackingStatus(listener: () => void): () => void {
 
 export function detectClientSurface(): ClientSurface {
   if (mounted) return 'web';
+  if (isCloud()) return 'cloud';
   return getHost().surface;
 }
 
@@ -334,6 +342,12 @@ async function resolveRuntimeConfig(options?: { readonly forceNetwork?: boolean 
     if (runtimeConfig) return runtimeConfig;
     const fromDoc = readTrackingRuntimeConfigFromDocument();
     if (fromDoc) { runtimeConfig = fromDoc; notifyStatusListeners(); return runtimeConfig; }
+  }
+  // Cloud iframe config is injected into HTML by the host; avoid 404 requests to desktop `/tracking/config`.
+  if (isCloud()) {
+    const fromDoc = readTrackingRuntimeConfigFromDocument();
+    if (fromDoc) { runtimeConfig = fromDoc; notifyStatusListeners(); return runtimeConfig; }
+    return runtimeConfig;
   }
   if (!runtimeConfigPromise) {
     runtimeConfigPromise = (async () => {
@@ -484,6 +498,7 @@ async function ensureLensInitialized(
         fallbackSession: false,
         // Let Tracert's native sendBeacon/keepalive pagehide handler own unload delivery without duplicate fetch().
         autoPageHideFlush: false,
+        ...(surface === 'cloud' ? { monitor: createCloudSentryMonitorPlugin() } : {}),
         tracker: syncTracertPlugin({
           spmA: targetTracert.spmA,
           endpoint: targetTracert.endpoint,
@@ -507,7 +522,12 @@ async function ensureLensInitialized(
             httpPropagation: origin
               ? {
                   targets: [origin],
-                  exclude: [apiUrl('/events'), apiUrl('/tracking/config')],
+                  exclude: [
+                    apiUrl('/events'),
+                    apiUrl('/tracking/config'),
+                    // Exclude presigned S3/CDN redirect routes so custom propagation headers never trigger CORS preflight failures.
+                    CLOUD_HTTP_PROPAGATION_EXCLUDE_RE,
+                  ],
                   ...(unifiedDeviceId
                     ? { headers: { sessionId: TRACERT_SESSION_HEADER, anonymousId: 'x-opentv-browser-tab-id' } }
                     : {}),
@@ -578,6 +598,11 @@ async function ensureLensInitialized(
         }),
       });
       lensClient = client;
+      if (surface === 'cloud') {
+        setCloudSessionIdProvider(() => lensClient?.getContext().sessionId ?? null);
+        const activeSessionId = client.getContext().sessionId;
+        if (activeSessionId) setCloudObservabilityContext({ sessionId: activeSessionId });
+      }
       if (surface === 'desktop') sampleFps(shouldCollectNow, subscribeTrackingStatus, trackEvent);
       client.setContext({ locale: currentLocale }, { scope: 'browser' });
       applyIdentity(client, latestAccount);

@@ -222,7 +222,14 @@ const rawConfigSchema = z.object({
   SENTRY_WEB_DSN: optionalUrl,
   SENTRY_ENVIRONMENT: optionalNonEmptyString,
   SENTRY_RELEASE: optionalNonEmptyString,
-  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(DEFAULT_TRACES_SAMPLE_RATE),
+  SENTRY_TRACES_SAMPLE_RATE: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.coerce.number().min(0).max(1).default(DEFAULT_TRACES_SAMPLE_RATE),
+  ),
+  SENTRY_ERROR_SAMPLE_RATE: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.coerce.number().min(0).max(1).optional(),
+  ),
 
   // Backend OTLP/HTTP trace export -> Tempo (e.g. http://otel-collector-opentelemetry-collector.refly-observability.svc:4318/v1/traces; empty = disabled)
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: optionalUrl,

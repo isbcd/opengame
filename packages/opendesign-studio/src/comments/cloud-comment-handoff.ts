@@ -164,6 +164,7 @@ export function readCloudCommentAnchorMeta(row: Pick<DesignCommentRecord, 'ancho
   region?: CloudCommentBox;
   viewport?: { width: number; height: number };
   scroll?: { x: number; y: number };
+  slideIndex?: number;
   hasMarks: boolean;
   marksCount: number;
 } {
@@ -187,6 +188,9 @@ export function readCloudCommentAnchorMeta(row: Pick<DesignCommentRecord, 'ancho
   const region = asBox(anchor.region);
   const viewport = asViewport(anchor.viewport);
   const scroll = asPoint(anchor.scroll);
+  const slideIndex = typeof anchor.slideIndex === 'number' && Number.isInteger(anchor.slideIndex) && anchor.slideIndex >= 0
+    ? anchor.slideIndex
+    : undefined;
   const annotation = asRecord(anchor.annotation);
   const marksCount = Array.isArray(annotation?.marks) ? annotation.marks.length : 0;
   return {
@@ -197,6 +201,7 @@ export function readCloudCommentAnchorMeta(row: Pick<DesignCommentRecord, 'ancho
     region,
     viewport,
     scroll,
+    slideIndex,
     hasMarks: marksCount > 0,
     marksCount,
   };

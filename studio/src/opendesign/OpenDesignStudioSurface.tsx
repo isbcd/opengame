@@ -177,6 +177,23 @@ export default function OpenDesignStudioSurface({
     [embedded, onAttachAnnotations, onOpenSuperAgentDesign],
   );
 
+  // Keep mutable callbacks and state in refs so hostBridge identity stays stable across parent
+  // re-renders; otherwise FileViewer's companion fullscreen effect bounces onToggleFullscreen
+  // on every render (OPEND-8435).
+  const runtimeRef = useRef(runtime);
+  runtimeRef.current = runtime;
+  const sceneRef = useRef(scene);
+  sceneRef.current = scene;
+  const onNavigateDesignRef = useRef(onNavigateDesign);
+  onNavigateDesignRef.current = onNavigateDesign;
+  const onRequestSignInRef = useRef(onRequestSignIn);
+  onRequestSignInRef.current = onRequestSignIn;
+  const onToggleFullscreenRef = useRef(onToggleFullscreen);
+  onToggleFullscreenRef.current = onToggleFullscreen;
+  const handleCompanionEventRef = useRef(handleCompanionEvent);
+  handleCompanionEventRef.current = handleCompanionEvent;
+  const hasToggleFullscreen = Boolean(onToggleFullscreen);
+
   // Install the native in-process WorkbenchHost bridge so CloudDesignLanding,
   // CloudWorkspace, and CloudFileViewer operate natively inside OpenGame's shell.
   const hostBridge = useMemo<WorkbenchHost>(() => {
@@ -186,8 +203,8 @@ export default function OpenDesignStudioSurface({
       locale,
       locales: ['en', 'zh-CN', 'zh-TW'],
       account: {
-        signedIn: Boolean(runtime?.session.authenticated),
-        email: runtime?.session.email ?? null,
+        signedIn: Boolean(runtimeRef.current?.session.authenticated),
+        email: runtimeRef.current?.session.email ?? null,
       },
       tokens: {},
     });
@@ -201,14 +218,14 @@ export default function OpenDesignStudioSurface({
       navigate: async (path: string, replace = false) => {
         const match = /^\/projects\/([^/?#]+)/.exec(path);
         if (match) {
-          onNavigateDesign({ scene: scene ?? 'projects', projectId: decodeURIComponent(match[1]!) }, replace);
+          onNavigateDesignRef.current({ scene: sceneRef.current ?? 'projects', projectId: decodeURIComponent(match[1]!) }, replace);
         } else {
-          onNavigateDesign({ scene: 'prototype', projectId: null }, replace);
+          onNavigateDesignRef.current({ scene: 'prototype', projectId: null }, replace);
         }
         return true;
       },
       back: async () => {
-        onNavigateDesign({ scene: 'projects', projectId: null }, false);
+        onNavigateDesignRef.current({ scene: 'projects', projectId: null }, false);
         return true;
       },
       setLeaveGuard: () => {},
@@ -250,7 +267,7 @@ export default function OpenDesignStudioSurface({
       setLocale: () => {},
       openSettings: () => {},
       signIn: () => {
-        if (onRequestSignIn) onRequestSignIn();
+        if (onRequestSignInRef.current) onRequestSignInRef.current();
         else {
           const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}` || '/design';
           void startDirectAccountSignIn('header_signin', () => {
@@ -258,9 +275,11 @@ export default function OpenDesignStudioSurface({
           });
         }
       },
-      onCompanionEvent: handleCompanionEvent,
-      onSendToSuperAgent: attachments => handleCompanionEvent({ type: 'attachments', attachments }),
-      onToggleFullscreen,
+      onCompanionEvent: event => handleCompanionEventRef.current(event),
+      onSendToSuperAgent: attachments => handleCompanionEventRef.current({ type: 'attachments', attachments }),
+      ...(hasToggleFullscreen
+        ? { onToggleFullscreen: (fullscreen: boolean) => onToggleFullscreenRef.current?.(fullscreen) }
+        : {}),
       storage: {
         migrationDaemonOrigin: () => readStorage('local', 'open-design:migration-daemon-origin'),
         read: async area => {
@@ -279,7 +298,7 @@ export default function OpenDesignStudioSurface({
         },
       },
     };
-  }, [embedded, locale, theme, runtime, scene, onNavigateDesign, onRequestSignIn, onToggleFullscreen, handleCompanionEvent]);
+  }, [embedded, locale, theme, hasToggleFullscreen]);
 
   installWorkbenchHost(hostBridge);
   useEffect(() => {

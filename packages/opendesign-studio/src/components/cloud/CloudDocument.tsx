@@ -6,6 +6,7 @@ import { Input } from '../../shims/components';
 import { CloudToolbarButton, useCloudToolbar } from './CloudToolbarButton';
 import { Button } from 'open-design-ui-tabs/button';
 import { RiCloseLine, RiCursorLine, RiMarkupLine, RiRectangleLine } from 'open-design-ui-tabs/icons';
+import { ChevronLeft, ChevronRight } from '../../shims/lucide-icons';
 import { renderMarkdownToSafeHtml } from '../../artifacts/markdown';
 import { cloudProjectAccess } from '../../collab/cloud-project';
 import {
@@ -74,7 +75,7 @@ import {
   renderPreviewMarkup,
 } from './preview-stylesheets';
 import {
-  estimateHtmlSlideCount, focusPreviewSlide, sourceLooksLikeExportableDeck, sourcesDifferOnlyInSpeakerNotes,
+  collectPreviewSlideElements, estimateHtmlSlideCount, focusPreviewSlide, sourceLooksLikeExportableDeck, sourcesDifferOnlyInSpeakerNotes,
 } from '../../runtime/speaker-notes';
 import { CloudSpeakerNotes, type CloudNotesState } from './CloudSpeakerNotes';
 import { assetUrl, usePreviewAssets } from './usePreviewAssets';
@@ -87,6 +88,7 @@ export interface CloudLocateRequest {
   filePath: string;
   selector: string;
   elementId?: string;
+  slideIndex?: number;
   seq: number;
 }
 
@@ -252,6 +254,8 @@ export function CloudDocument(props: Props) {
     if (!html || source || !text || deckTemplate === undefined) return 0;
     return deckTemplate || sourceLooksLikeExportableDeck(text) ? estimateHtmlSlideCount(text) : 0;
   }, [html, source, text, deckTemplate]);
+  const activeSlideIndex = slideCount > 0 ? Math.max(0, Math.min(speakerNotes?.slideIndex ?? 0, slideCount - 1)) : 0;
+  const showStaticSlideNav = !interactivePreview && slideCount > 1 && Boolean(speakerNotes);
   const { client, project: { projectId } } = cloud;
 
   const fileComments = useMemo(
@@ -561,6 +565,42 @@ export function CloudDocument(props: Props) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [inspect, source, html, writable, handleVisualShortcut]);
 
+  const stepStaticSlide = useCallback((delta: number) => {
+    if (!speakerNotes || slideCount < 2) return;
+    const nextIndex = Math.max(0, Math.min(activeSlideIndex + delta, slideCount - 1));
+    if (nextIndex === activeSlideIndex) return;
+    onDismissComment?.();
+    setSelected(null);
+    setDraftRegionNorm(null);
+    setDraftMarks([]);
+    setAnnotateNote('');
+    setIsDrawing(false);
+    dragOriginRef.current = null;
+    activePenPointsRef.current = null;
+    lastPenPxRef.current = null;
+    speakerNotes.onSlideIndexChange(nextIndex);
+  }, [speakerNotes, slideCount, activeSlideIndex, onDismissComment]);
+
+  // Allow keyboard slide flipping when project scripts are paused in static Comment / Visual Edit mode (OPEND-8428).
+  useEffect(() => {
+    if (!showStaticSlideNav) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+        event.preventDefault();
+        stepStaticSlide(-1);
+      } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
+        event.preventDefault();
+        stepStaticSlide(1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showStaticSlideNav, stepStaticSlide]);
+
   const handlePinsLayout = useCallback((pins: CanvasPinLayout[], brokenIds: Set<string>) => {
     const { toStage } = cloudAnnotationMapper(stageRef.current, previewRef.current?.getIframe() ?? null);
     const midline = (stageRef.current?.clientHeight ?? 0) / 2;
@@ -724,6 +764,7 @@ export function CloudDocument(props: Props) {
     const anchorExtra: Record<string, unknown> = {
       viewport: { width: vw, height: vh },
       scroll: scrollPos,
+      ...(slideCount > 1 ? { slideIndex: activeSlideIndex } : {}),
     };
 
     if (annotateTool === 'element' && selected) {
@@ -795,7 +836,7 @@ export function CloudDocument(props: Props) {
   }, [
     showAnnotateControls, submittingAnnotation, annotateNote, annotateTool, selected,
     draftRegionNorm, draftMarks, path, getStageViewport, commentCopy.modeRegion, commentCopy.modePen,
-    capturePreview, comments, onPinClick,
+    capturePreview, comments, onPinClick, slideCount, activeSlideIndex,
   ]);
 
   if (binary) {
@@ -849,41 +890,80 @@ export function CloudDocument(props: Props) {
           />
         ) : preview && !source ? (
           <div ref={stageRef} className={styles.stage}>
-            {showAnnotateControls && (
-              <div className={styles.annotateBar} data-testid="cloud-annotate-toolbar">
-                <div className={styles.row} role="group" aria-label={commentCopy.annotate}>
-                  {([
-                    ['element', commentCopy.modeElement, RiCursorLine],
-                    ['region', commentCopy.modeRegion, RiRectangleLine],
-                    ['pen', commentCopy.modePen, RiMarkupLine],
-                  ] as const).map(([tool, label, Icon]) => (
-                    <Button size="xs" variant="ghost"
-                      key={tool} icon={<Icon />}
-                      type="button"
-                      disabled={submittingAnnotation}
-                      aria-pressed={annotateTool === tool}
-                      onClick={() => {
-                        onDismissComment?.();
-                        setAnnotateTool(tool);
-                        setSelected(null);
-                        setDraftRegionNorm(null);
-                        setDraftMarks([]);
-                        setIsDrawing(false);
-                      }}
+            {(showAnnotateControls || showStaticSlideNav) && (
+              <div className={styles.annotateBar} data-testid={showAnnotateControls ? 'cloud-annotate-toolbar' : 'cloud-static-slide-nav'}>
+                <div className={styles.row}>
+                  {showAnnotateControls && (
+                    <div className={styles.row} role="group" aria-label={commentCopy.annotate}>
+                      {([
+                        ['element', commentCopy.modeElement, RiCursorLine],
+                        ['region', commentCopy.modeRegion, RiRectangleLine],
+                        ['pen', commentCopy.modePen, RiMarkupLine],
+                      ] as const).map(([tool, label, Icon]) => (
+                        <Button size="xs" variant="ghost"
+                          key={tool} icon={<Icon />}
+                          type="button"
+                          disabled={submittingAnnotation}
+                          aria-pressed={annotateTool === tool}
+                          onClick={() => {
+                            onDismissComment?.();
+                            setAnnotateTool(tool);
+                            setSelected(null);
+                            setDraftRegionNorm(null);
+                            setDraftMarks([]);
+                            setIsDrawing(false);
+                          }}
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                      {(draftRegionNorm || draftMarks.length > 0) && (
+                        <Button size="xs" variant="ghost"
+                          type="button"
+                          onClick={() => {
+                            setDraftRegionNorm(null);
+                            setDraftMarks([]);
+                          }}
+                        >
+                          {commentCopy.clearDrawing}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  {showAnnotateControls && showStaticSlideNav && (
+                    <span className={styles.annotateDivider} aria-hidden="true" />
+                  )}
+                  {showStaticSlideNav && (
+                    <div
+                      className={styles.slideNavGroup}
+                      role="group"
+                      data-testid="cloud-static-slide-nav-controls"
+                      aria-label={locale.startsWith('zh') ? '幻灯片翻页' : 'Slide navigation'}
                     >
-                      {label}
-                    </Button>
-                  ))}
-                  {(draftRegionNorm || draftMarks.length > 0) && (
-                    <Button size="xs" variant="ghost"
-                      type="button"
-                      onClick={() => {
-                        setDraftRegionNorm(null);
-                        setDraftMarks([]);
-                      }}
-                    >
-                      {commentCopy.clearDrawing}
-                    </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        type="button"
+                        icon={<ChevronLeft size={14} />}
+                        aria-label={locale.startsWith('zh') ? '上一页' : 'Previous slide'}
+                        data-testid="cloud-slide-prev"
+                        disabled={activeSlideIndex <= 0}
+                        onClick={() => stepStaticSlide(-1)}
+                      />
+                      <span className={styles.slideNavCounter} data-testid="cloud-slide-counter">
+                        {activeSlideIndex + 1} / {slideCount}
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        type="button"
+                        icon={<ChevronRight size={14} />}
+                        aria-label={locale.startsWith('zh') ? '下一页' : 'Next slide'}
+                        data-testid="cloud-slide-next"
+                        disabled={activeSlideIndex >= slideCount - 1}
+                        onClick={() => stepStaticSlide(1)}
+                      />
+                    </div>
                   )}
                 </div>
               </div>
@@ -893,6 +973,7 @@ export function CloudDocument(props: Props) {
               {...props}
               interactivePreview={interactivePreview}
               slideCount={slideCount}
+              onStepSlide={showStaticSlideNav ? stepStaticSlide : undefined}
               visualEdit={visualEditing}
               inspect={interactiveElementPick && !submittingAnnotation}
               fileComments={fileComments}
@@ -980,7 +1061,14 @@ export function CloudDocument(props: Props) {
                                   false,
                                   undefined,
                                   undefined,
-                                  { previewDataUrl, anchorExtra: { viewport: { width: vw, height: vh }, scroll: scrollPos } },
+                                  {
+                                    previewDataUrl,
+                                    anchorExtra: {
+                                      viewport: { width: vw, height: vh },
+                                      scroll: scrollPos,
+                                      ...(slideCount > 1 ? { slideIndex: activeSlideIndex } : {}),
+                                    },
+                                  },
                                 )) {
                                   setNote('');
                                 }
@@ -1182,6 +1270,7 @@ const commentCursor = `url("data:image/svg+xml,${encodeURIComponent(
 interface CloudPreviewProps extends Props {
   interactivePreview: boolean;
   slideCount: number;
+  onStepSlide?: (delta: number) => void;
   visualEdit: boolean;
   markup: string;
   reloadSeq: number;
@@ -1220,7 +1309,7 @@ function positionOutline(box: HTMLDivElement | null, target: Element | null) {
 const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function CloudPreview(
   {
     interactivePreview, visualEdit, markup, cloud, reloadSeq, fileComments, stagedAssets, getStagedAsset, controller, manifest, versionId,
-    path, inspect, speakerNotes, slideCount, selectedSelector, selectedElementId, restoreScrollY,
+    path, inspect, speakerNotes, slideCount, onStepSlide, selectedSelector, selectedElementId, restoreScrollY,
     onSyncPreviewMarkup, onShortcut, onModeEscape, onPinsLayout, onSelect,
   },
   ref,
@@ -1251,6 +1340,15 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
   inspectRef.current = inspect;
   const pathRef = useRef(path);
   pathRef.current = path;
+  const activeSlideIndex = slideCount > 0 ? Math.max(0, Math.min(speakerNotes?.slideIndex ?? 0, slideCount - 1)) : 0;
+  const activeSlideIndexRef = useRef(activeSlideIndex);
+  activeSlideIndexRef.current = activeSlideIndex;
+  const slideCountRef = useRef(slideCount);
+  slideCountRef.current = slideCount;
+  const onSlideIndexChangeRef = useRef(speakerNotes?.onSlideIndexChange);
+  onSlideIndexChangeRef.current = speakerNotes?.onSlideIndexChange;
+  const onStepSlideRef = useRef(onStepSlide);
+  onStepSlideRef.current = onStepSlide;
 
   const paths = useMemo(() => new Set(manifest.map(item => item.path)), [manifest]);
   const effectivePaths = useMemo(() => {
@@ -1329,9 +1427,15 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     const pins: CanvasPinLayout[] = [];
     const broken = new Set<string>();
     const list = fileCommentsRef.current;
+    const isMultiSlide = slideCountRef.current > 1;
+    const currentSlideIdx = activeSlideIndexRef.current;
+    const slides = isMultiSlide ? collectPreviewSlideElements(doc) : [];
 
     list.forEach(row => {
       const meta = readCloudCommentAnchorMeta(row);
+      if (isMultiSlide && meta.slideIndex !== undefined && meta.slideIndex !== currentSlideIdx) {
+        return;
+      }
       if (meta.region) {
         const scaleX = meta.viewport ? vw / meta.viewport.width : 1;
         const scaleY = meta.viewport ? vh / meta.viewport.height : 1;
@@ -1370,6 +1474,10 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
         broken.add(row.commentId);
         return;
       }
+      if (slides.length > 1) {
+        const ownerSlide = slides.findIndex(slide => slide === target || slide.contains(target));
+        if (ownerSlide >= 0 && ownerSlide !== currentSlideIdx) return;
+      }
       const rect = typeof target.getBoundingClientRect === 'function'
         ? target.getBoundingClientRect()
         : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
@@ -1392,7 +1500,7 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
       });
     });
 
-    const sig = JSON.stringify([vw, vh, pins, [...broken].sort()]);
+    const sig = JSON.stringify([currentSlideIdx, vw, vh, pins, [...broken].sort()]);
     if (sig !== lastPinsSignatureRef.current) {
       lastPinsSignatureRef.current = sig;
       onPinsLayoutRef.current(pins, broken);
@@ -1410,6 +1518,25 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     }
     recomputePins(iframeRef.current?.contentDocument);
   }, [interactivePreview, fileComments, recomputePins]);
+
+  // Keep static preview focused on the active slide whenever the user flips slides in Comment / Visual Edit mode.
+  useEffect(() => {
+    if (interactivePreview || slideCount < 2) return;
+    const doc = iframeRef.current?.contentDocument;
+    if (!doc || doc.URL !== 'about:srcdoc') return;
+    focusPreviewSlide(doc, activeSlideIndex);
+    fitFixedDeckStageInDoc(doc);
+    positionOutline(hoverBoxRef.current, null);
+    if (selectedElRef.current) {
+      const slides = collectPreviewSlideElements(doc);
+      const ownerSlide = slides.findIndex(slide => slide === selectedElRef.current || slide.contains(selectedElRef.current));
+      if (ownerSlide >= 0 && ownerSlide !== activeSlideIndex) {
+        selectedElRef.current = null;
+        positionOutline(selectBoxRef.current, null);
+      }
+    }
+    recomputePins(doc);
+  }, [interactivePreview, slideCount, activeSlideIndex, recomputePins]);
 
   const resolveLiveImageSrc = useCallback((rawSrc: string) => {
     if (!rawSrc || /^data:/i.test(rawSrc)) return rawSrc;
@@ -1452,14 +1579,44 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
     if (doc.URL !== 'about:srcdoc' || request.filePath !== pathRef.current) return false;
     const row = fileCommentsRef.current.find(item => item.commentId === request.commentId);
     const meta = row && readCloudCommentAnchorMeta(row);
-    if (meta && (meta.region || (meta.hasMarks && meta.position))) {
-      doc.defaultView?.scrollTo({ left: meta.scroll?.x ?? 0, top: meta.scroll?.y ?? 0 });
+    const isDrawing = Boolean(meta && (meta.region || (meta.hasMarks && meta.position)));
+    const target = !isDrawing && request.selector && request.selector !== 'body'
+      ? resolveVisualTarget(doc, request.selector, request.elementId)
+      : null;
+
+    let targetSlideIdx: number | undefined;
+    if (slideCountRef.current > 1) {
+      const explicitSlide = request.slideIndex ?? meta?.slideIndex;
+      if (typeof explicitSlide === 'number' && Number.isInteger(explicitSlide) && explicitSlide >= 0 && explicitSlide < slideCountRef.current) {
+        targetSlideIdx = explicitSlide;
+      } else if (target) {
+        const slides = collectPreviewSlideElements(doc);
+        const ownerIdx = slides.findIndex(slide => slide === target || slide.contains(target));
+        if (ownerIdx >= 0) targetSlideIdx = ownerIdx;
+      }
+      if (targetSlideIdx !== undefined) {
+        focusPreviewSlide(doc, targetSlideIdx);
+        fitFixedDeckStageInDoc(doc);
+        activeSlideIndexRef.current = targetSlideIdx;
+        onSlideIndexChangeRef.current?.(targetSlideIdx);
+      }
+    }
+
+    if (isDrawing && meta) {
+      if (targetSlideIdx === undefined && meta.scroll) {
+        doc.defaultView?.scrollTo({ left: meta.scroll.x, top: meta.scroll.y });
+      }
       recomputePins(doc);
       return true;
     }
-    const target = resolveVisualTarget(doc, request.selector, request.elementId);
-    if (!target) return false;
-    if (typeof target.scrollIntoView === 'function') {
+    if (!target) {
+      if (targetSlideIdx !== undefined) {
+        recomputePins(doc);
+        return true;
+      }
+      return false;
+    }
+    if (targetSlideIdx === undefined && typeof target.scrollIntoView === 'function') {
       target.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
     }
     locatedElRef.current = target;
@@ -1675,8 +1832,8 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
           const deferred = pendingLocateRef.current;
           pendingLocateRef.current = null;
           applyLocateInDoc(doc, deferred);
-        } else if (slideCount && speakerNotes && speakerNotes.slideIndex > 0) {
-          focusPreviewSlide(doc, Math.min(speakerNotes.slideIndex, slideCount - 1));
+        } else if (slideCountRef.current > 1) {
+          focusPreviewSlide(doc, activeSlideIndexRef.current);
         }
         fitFixedDeckStageInDoc(doc);
         recomputePins(doc);
@@ -1704,6 +1861,28 @@ const CloudPreview = forwardRef<CloudPreviewHandle, CloudPreviewProps>(function 
           if (keyEvent.key === 'Escape') {
             onModeEscapeRef.current?.(keyEvent);
             return;
+          }
+          if (
+            onStepSlideRef.current
+            && !keyEvent.metaKey
+            && !keyEvent.ctrlKey
+            && !keyEvent.altKey
+            && !keyEvent.isComposing
+          ) {
+            const target = keyEvent.target as HTMLElement | null;
+            const tag = target?.tagName?.toLowerCase();
+            if (tag !== 'input' && tag !== 'textarea' && tag !== 'select' && !target?.isContentEditable) {
+              if (keyEvent.key === 'ArrowLeft' || keyEvent.key === 'PageUp') {
+                keyEvent.preventDefault();
+                onStepSlideRef.current(-1);
+                return;
+              }
+              if (keyEvent.key === 'ArrowRight' || keyEvent.key === 'PageDown') {
+                keyEvent.preventDefault();
+                onStepSlideRef.current(1);
+                return;
+              }
+            }
           }
           if (!inspectRef.current || !(keyEvent.metaKey || keyEvent.ctrlKey)) return;
           const key = keyEvent.key.toLowerCase();

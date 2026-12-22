@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { buildBrowserObservabilityConfig, type BrowserObservabilityInput } from '../../packages/observability/config.ts';
+import {
+  DEFAULT_PROD_ERROR_SAMPLE_RATE,
+  buildBrowserObservabilityConfig,
+  type BrowserObservabilityInput,
+} from '../../packages/observability/config.ts';
 import { prismPublicOrigin } from '../../shared/prism-publication.ts';
 import { VERSION } from '../../shared/version.ts';
 import type { AppConfig } from './config.ts';
@@ -18,9 +22,15 @@ export function studioWebObservability(config: AppConfig, root: string, { isGame
     environment: config.SENTRY_ENVIRONMENT ?? config.NODE_ENV,
     release: config.SENTRY_RELEASE ?? `${product}@${VERSION}`,
   };
+  const selected = isGame ? gameWebSentry(config, root, origin, runtime) : runtime;
+  const resolvedEnvironment = selected.environment?.trim() || 'production';
+  // Production defaults to low error sampling to protect Team-plan quota; test/lane/dev keep 1.0 for smoke & sourcemap checks.
+  const errorSampleRate =
+    config.SENTRY_ERROR_SAMPLE_RATE ?? (resolvedEnvironment === 'production' ? DEFAULT_PROD_ERROR_SAMPLE_RATE : 1);
   return buildBrowserObservabilityConfig({
-    ...(isGame ? gameWebSentry(config, root, origin, runtime) : runtime),
+    ...selected,
     tracesSampleRate: config.SENTRY_TRACES_SAMPLE_RATE,
+    errorSampleRate,
     previewOrigin,
     appVersion: VERSION,
     deploymentMode: 'cloud-container',
