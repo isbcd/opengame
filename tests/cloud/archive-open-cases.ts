@@ -48,7 +48,7 @@ export function registerArchiveOpenCases(fixture: typeof createApiFixture) {
     for (const id of [broken, deep]) {
       assert.equal((await post(apiUrl(`projects/${id}/open?view=editor`))).status, 200);
       const response = await preview(id);
-      assert.equal(response.status, 500);
+      assert.equal(response.status, id === broken ? 500 : 400);
       assert.match(await response.clone().text(), /Preview failed to load/);
       assert.match(response.headers.get('cache-control') ?? '', /no-store/);
       const html = await response.text();
@@ -63,7 +63,6 @@ export function registerArchiveOpenCases(fixture: typeof createApiFixture) {
       assert.deepEqual(sent, [[{ source: PREVIEW_BRIDGE_SOURCE, version: PREVIEW_BRIDGE_VERSION, projectId: id,
         token: 'grant', type: 'preview-build-failed' }, studio]]);
     }
-    // A successful preview alone does not guarantee the full project can be checked or exported.
     for (const id of [broken, deep, nested]) {
       const reason = id === broken ? /Check the root element/ : /nested too deeply/;
       const args = { action: 'export', projectIds: [id], requestId: randomUUID() };
