@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { isIntegrationInfo, type IntegrationInfo } from '../../../shared/integration';
+import { isIntegrationInfo } from '../../../shared/integration-info';
+import type { IntegrationInfo } from '../../../shared/integration';
 import { isKnownCloudGuest, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';

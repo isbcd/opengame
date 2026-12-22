@@ -3,7 +3,7 @@ import { Button } from 'open-design-ui/button';
 import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui-tabs/tabs';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import type { DesignTemplateSummary } from '../../../shared/design-project';
-import type { GameCard } from '../../../shared/game-contract';
+import { isListedGameTemplate, type GameCard } from '../../../shared/game-contract';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { SearchInput } from '../components/ui/SearchInput';
@@ -11,13 +11,14 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { HomeDesignCards } from '../design/scenes/HomeDesignShelf';
 import { useNearViewport } from '../hooks/useNearViewport';
 import { RemixIcon } from '../icons/RemixIcons';
+import { prioritizeVisibleCovers } from './prioritizeVisibleCovers';
 import { useI18n } from '../i18n/I18n';
 import type { AssetDraft } from '../motion/AssetComposer';
 import { AssetHoverVideo } from '../motion/AssetHoverVideo';
 import { HomeGameCard } from '../motion/HomeGameShelf';
 import { TemplateGalleryCard } from '../motion/TemplateGalleryCard';
 import { useWorkspaceChrome } from '../motion/WorkspaceChromeContext';
-import { bundledGames, communityGames, gameApi, genreLabels, isMarketGame } from '../motion/game/gameCatalog';
+import { communityGames, gameApi, genreLabels, isMarketGame, loadBundledGames } from '../motion/game/gameCatalogRuntime';
 import { localizedGameTitle } from '../motion/game/gameSuperAgent';
 import { useGameGallery } from '../motion/game/useGameGallery';
 import { MODEL_HUB_LATEST_MODELS, type ModelHubId } from '../motion/modelHubMeta';
@@ -56,12 +57,19 @@ const batch = 24;
 
 // A fixed two-row selection from Explore's “Play Hot Games, Remix in 1 Click” rail.
 // The live gallery is paginated and its first page does not contain all of these picks.
+// Service builds retain only a subset of manifests. Match available picks without importing the offline library.
+const featuredMeta = import.meta.glob(
+  '../../../templates/games/{plants-vs-zombies,fire-water-duo,big-hero-squad,dream-kitchen-chef,hoop-dunk-master,gold-miner,fruit-slash-frenzy,billiards-3d-pro}/game.json',
+  { eager: true, import: 'default' },
+) as Record<string, Pick<GameCard, 'title' | 'i18n'>>;
 const featuredGames = [
   'plants-vs-zombies', 'fire-water-duo', 'big-hero-squad', 'dream-kitchen-chef',
   'hoop-dunk-master', 'gold-miner', 'fruit-slash-frenzy', 'billiards-3d-pro',
 ].flatMap(id => {
-  const game = bundledGames.find(item => item.id === id);
-  return game ? [{ ...game, cover: 'cover.webp' }] : [];
+  const meta = featuredMeta[`../../../templates/games/${id}/game.json`];
+  return meta && isListedGameTemplate(id)
+    ? [{ id, title: meta.title, i18n: meta.i18n, source: 'template' as const, cover: 'cover.webp' }]
+    : [];
 });
 
 type MediaTemplate = ReturnType<typeof buildImageCardsByCategory>[number] & {
@@ -331,7 +339,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   const designEnabled = useCloudFeatureEnabled('designStudio');
   const browseGames = filter === 'game' || (filter === 'recommended' && Boolean(query));
   const games = useGameGallery(enabled && gamesEnabled && cloud && browseGames, 'all', query, 'relevance', locale);
-  const [localGames, setLocalGames] = useState<GameCard[]>(bundledGames);
+  const [localGames, setLocalGames] = useState<GameCard[]>([]);
   const motion = useCoveredTemplates(locale, enabled, {
     showFirstPage: true, covered: false, firstPageSize: batch,
     firstPageOnly: filter !== 'motion' && !(filter === 'recommended' && query),
@@ -343,9 +351,16 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   useEffect(() => {
     if (!enabled || !gamesEnabled || cloud || !browseGames) return;
     let disposed = false;
+    let receivedCatalog = false;
+    void loadBundledGames().then(games => {
+      if (!disposed && !receivedCatalog) setLocalGames(games);
+    }).catch(() => { /* fail-open: the local service can still supply the catalog. */ });
     void gameApi.catalog().then(result => {
-      if (!disposed && (result.games.length || result.templateSource === 'prism')) setLocalGames(result.games.filter(isMarketGame));
-    }).catch(() => { /* Offline Studio has its bundled templates. */ });
+      if (!disposed && (result.games.length || result.templateSource === 'prism')) {
+        receivedCatalog = true;
+        setLocalGames(result.games.filter(isMarketGame));
+      }
+    }).catch(() => { /* fail-open: offline Studio has its bundled templates. */ });
     return () => { disposed = true; };
   }, [enabled, gamesEnabled, cloud, browseGames]);
 
@@ -382,7 +397,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
         count: list.length, pending: games.pending,
         retry: games.error ? games.fetchPage : undefined,
         loadMore: cloud && games.page.nextOffset != null ? games.fetchPage : undefined,
-        grid: <div className="om-home-template-grid">
+        grid: <div ref={prioritizeVisibleCovers} className="om-home-template-grid">
           {list.slice(0, size).map((game, index) => (
             <HomeGameCard key={game.id} game={game} locale={locale} onOpen={() => {
               trackGalleryTemplateClick('game', game.id, index + 1);
@@ -397,7 +412,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
         : id === 'video' && filter === 'recommended' ? media.featuredVideo : media[id];
       return {
         count: list.length,
-        grid: <div className="om-home-template-grid">
+        grid: <div ref={prioritizeVisibleCovers} className="om-home-template-grid">
           {list.slice(0, size).map((item, index) => <PromptCard key={item.id} active={active} item={item} kind={id} position={index + 1} onNavigate={onNavigate} />)}
         </div>,
       };

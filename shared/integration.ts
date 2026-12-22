@@ -8,8 +8,13 @@ import { formatTemplatePrompt } from './template-prompts.ts';
 import { templateGuideContinuationInstruction } from './template-guide.ts';
 import { workflowEntryGuide } from './workflow-entry.js';
 import { transcriptWorkflowPrompt } from './transcript-workflow.ts';
-import { RuntimeEnv } from './runtime-env.ts';
+import {
+  cloudInstallGuideUrl, guideUrl, isCloudIntegration, isStreamableHttpTransport,
+  setupGuideUrl, setupReadmeUrl, setupSkillUrl, supportsChatgptCloud, type PartialIntegrationHint,
+} from './integration-info.ts';
 import type { ProductId } from './product-identity.ts';
+
+export * from './integration-info.ts';
 
 export function transcriptExamplePrompt(info?: Pick<IntegrationInfo, 'previewUrl' | 'dataDirectory'> | null, locale = 'en') {
   return `First list projects with openmotion_get_project and ask the user to identify the source project and media. Replace SELECTED_PROJECT_ID with that confirmed identity before any operation.\n\n` + transcriptWorkflowPrompt({
@@ -119,31 +124,6 @@ export function buildCloudIntegrationInfo(options: {
   };
 }
 
-export function isStreamableHttpTransport(
-  transport: IntegrationTransport | undefined | null,
-): transport is StreamableHttpIntegrationTransport {
-  return transport?.type === 'streamable-http';
-}
-
-export type PartialIntegrationHint = Partial<
-  Pick<IntegrationInfo, 'previewUrl' | 'dataDirectory' | 'transport' | 'deployment'>
->;
-
-export function isCloudIntegration(info: PartialIntegrationHint | null | undefined): boolean {
-  if (!info) return false;
-  if (isStreamableHttpTransport(info.transport)) return true;
-  if (info.deployment?.type === 'cloud') return true;
-  return Boolean(info.dataDirectory?.startsWith('workspace:'));
-}
-
-export function cloudInstallGuideUrl(originOrUrl: string): string {
-  try {
-    return `${new URL(originOrUrl).origin}/install.md`;
-  } catch {
-    return `${originOrUrl.replace(/\/+$/, '')}/install.md`;
-  }
-}
-
 /**
  * Resolves the machine-readable connection guide URL to place inside Agent prompts:
  * - Cloud Streamable HTTP deployments always point to `<ORIGIN>/install.md` (public Markdown).
@@ -157,11 +137,6 @@ export function agentConnectionGuideUrl(
     return cloudInstallGuideUrl(info.previewUrl);
   }
   return guideUrl({ previewUrl: new URL(info.previewUrl).origin }, host);
-}
-
-export function supportsChatgptCloud(info: IntegrationInfo | null | undefined): boolean {
-  if (!info || !isStreamableHttpTransport(info.transport)) return false;
-  return info.transport.url.startsWith('https://') && Boolean(info.transport.auth?.oauth2);
 }
 
 function workspaceVerifyCall(info: IntegrationInfo | null) {
@@ -180,30 +155,6 @@ export function containerIntegration(info: IntegrationInfo, containerName?: stri
     type: 'stdio', command: 'docker', env: {},
     args: ['exec', '-i', ...(cwd ? ['--workdir', cwd] : []), ...containerEnvironment, containerName, command, ...args],
   } };
-}
-
-/** Discovery is consumed by both the Studio handbook and the retained connection view. */
-export function isIntegrationInfo(value: IntegrationInfo): boolean {
-  const transport = value?.transport;
-  if (!Array.isArray(value?.tools) || !value.previewUrl) return false;
-  if (transport?.type === 'unavailable') return value.name === 'OpenGame' && value.deployment?.type === 'cloud';
-  const hostedGame = value.name === 'OpenGame' && value.deployment?.type === 'cloud' && isStreamableHttpTransport(transport);
-  if (!hostedGame && !['OpenMotion', 'OpenDesign', 'OpenDesign Motion'].includes(value?.name)) return false;
-  if (isStreamableHttpTransport(transport)) {
-    try {
-      const parsed = new URL(transport.url);
-      if (!['http:', 'https:'].includes(parsed.protocol)) return false;
-    } catch {
-      return false;
-    }
-    return Boolean(transport.auth && ['oidc', 'dev'].includes(transport.auth.mode));
-  }
-  const containerName = value?.deployment?.type === 'docker' ? value.deployment.containerName : undefined;
-  const docker = Boolean(containerName
-    && transport?.command === 'docker' && Array.isArray(transport.args) && transport.args.includes(containerName));
-  return Boolean(transport?.type === 'stdio'
-    && transport.command && Array.isArray(transport.args) && (new RuntimeEnv(transport.env ?? {}).has('dataDir') || docker)
-    && value.dataDirectory);
 }
 
 export function integrationHost(value: string | null): IntegrationHost {
@@ -379,22 +330,6 @@ export function apiDiscoveryCommand(info: IntegrationInfo) {
     return `curl --fail-with-body ${shellQuote(info.previewUrl + '/.well-known/oauth-protected-resource/mcp')}\ncurl --fail-with-body -H "Authorization: Bearer $OPENMOTION_TOKEN" ${shellQuote(info.previewUrl + '/motion-api/account/integration')}`;
   }
   return `curl --fail-with-body ${shellQuote(info.previewUrl + '/api/integration')}\ncurl --fail-with-body ${shellQuote(info.previewUrl + '/api/project/status')}`;
-}
-
-export function guideUrl(info: Pick<IntegrationInfo, 'previewUrl'>, host: IntegrationHost, templateId?: string) { return `${info.previewUrl}/connect/guide?host=${host}${templateId ? '&template=' + encodeURIComponent(templateId) : ''}`; }
-export const setupSkillUrl = 'https://github.com/nexu-io/openmotion/blob/main/skills/openmotion/SKILL.md';
-export const setupReadmeUrl = 'https://github.com/nexu-io/openmotion#quick-start';
-export function setupGuideUrl(info: IntegrationInfo | null) {
-  if (info && info.transport.type !== 'stdio') {
-    return `${info.previewUrl.replace(/\/+$/, '')}/install.md`;
-  }
-  if (info?.deployment?.type === 'docker') {
-    return 'https://github.com/nexu-io/openmotion/blob/main/deploy/README.md';
-  }
-  if (!info || info.templateSource === 'repository') return 'https://github.com/nexu-io/openmotion/blob/main/docs/install.md';
-  const envVal = info.transport.type === 'stdio' ? new RuntimeEnv(info.transport.env).get('templateEnv') : undefined;
-  const environment = info.templateEnvironment ?? envVal ?? 'prod';
-  return `https://releases.open-design.ai/open-motion/${environment === 'dev' ? 'dev/' : ''}install.md`;
 }
 
 export function cloudMcpLocalMigrationInstructions(publicOrigin: string): string {

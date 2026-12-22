@@ -2,7 +2,6 @@ import { Suspense, type RefObject } from 'react';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import { useI18n } from '../i18n/I18n';
 import { SettingsSurfaceBoundary } from '../motion/SettingsSurfaceBoundary';
-import { prepareTemplateProject, TemplatePreparationBlockedError } from '../motion/templateHandoff';
 import { peekCachedGateway } from '../motion/gatewayClient';
 import { workspacePageHref, type WorkspacePage } from '../motion/workspacePageRouting';
 import { writeWorkspaceHistory } from '../utils/workspaceHistory';
@@ -126,6 +125,7 @@ export function OverlayLayer({
                       : navigatePage({ templates: false })
             }
             onPrepareTemplate={async (template, requestId) => {
+              const { prepareTemplateProject, TemplatePreparationBlockedError } = await import('../motion/templateHandoff');
               try {
                 await beforeViewChange();
               } catch (error) {
