@@ -69,6 +69,29 @@ it('adds a stylesheet for same-origin previews without a link and embeds shared 
   assert.equal(capture?.match(/font-weight: 100 500/g)?.length, 30);
 });
 
+it('merges variable weight bounds only for otherwise identical capture rules', async () => {
+  const ranges = ['300 600', '100 400', '500 900', '700'];
+  const variants = ['normal', 'italic', 'oblique 5deg 10deg', 'oblique 10deg 15deg'];
+  const styles = variants.map((style, i) => face(0)
+    .replace('normal', style).replace('weight: 400', `weight: ${ranges[i]}`));
+  const css = [
+    ...styles, styles[0].replace('300 600', '100 500'), styles[0].replace('300 600', '400 800'),
+    styles[0].replace('300 600', '400 400').replace('normal;', 'normal; font-stretch: 75% 90%;'),
+    styles[0].replace('normal;', 'normal; font-stretch: 90% 100%;'),
+  ].join('\n').repeat(17);
+  const html = await bundlePreviewInMemory(project(''), {
+    capture: true,
+    fetchImpl: async input => new Response(String(input).includes('googleapis') ? css : 'woff2'),
+  });
+  assert.ok(html && html.includes('data:font/woff2'));
+  assert.deepEqual(Array.from(html.matchAll(/font-style: ([^;]+); (?:font-stretch: ([^;]+); )?font-weight: ([^;]+);/g),
+    match => match.slice(1)), [
+    ['normal', undefined, '100 800'], ['italic', undefined, '100 400'],
+    ['oblique 5deg 10deg', undefined, '500 900'], ['oblique 10deg 15deg', undefined, '700'],
+    ['normal', '75% 90%', '400'], ['normal', '90% 100%', '300 600'],
+  ]);
+});
+
 it('never enters the compiler cache on an unavailable full stylesheet', async () => {
   for (const failure of ['http', 'offline', 'timeout']) {
     const source = project('<p style="font-family: Another Probe">text</p>', 'Probe ' + failure);
