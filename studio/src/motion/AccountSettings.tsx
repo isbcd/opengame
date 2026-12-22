@@ -2,6 +2,7 @@ import { useAccountReturn } from './useAccountReturn';
 export { workspaceAccountOptions } from './useAccountReturn';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
+import { leavePrivatePageAfterMergedLogout } from './mergedLogoutNavigation';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { deferLogoutNavigation, motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
 import type { CloudAccountSummary, CloudSummaryApiResponse } from './cloudAccountTypes';
@@ -581,6 +582,7 @@ function rereadHostedAccount(): void {
   invalidateCloudBillingSummary();
   publishHostedAccount(null);
 }
+
 function checkMergedSession(state: MergedSessionState, source: MergedSessionSource) {
   const pending = pendingMergedSessionSignOut;
   if (state === 'signed_out' && pending?.source && pending.source !== source && !pending.consumed) {
@@ -746,7 +748,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         if (superseded()) return;
         if (checkingLogout && result.account.state === 'signed-out') {
           if (!result.confirmedGuest) { setError(true); return; }
+          const wasAuthenticated = hadAuthenticatedSession();
           confirmHostedLogout();
+          if (wasAuthenticated) leavePrivatePageAfterMergedLogout(() => hostedAccountChange);
           setError(false);
           return result.account;
         }
