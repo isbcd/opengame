@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { designScenarios, type DesignScenarioId } from '../../../shared/design-project';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { trackDesignModuleSwitch } from './designModuleTracking';
+import { trackDesignModuleSelect } from './designModuleTracking';
 
 export type DesignDeckModuleId = 'image' | DesignScenarioId;
 
@@ -193,7 +193,7 @@ export function DesignModuleDeck({
             aria-pressed={selected}
             data-active={selected || undefined}
             onClick={() => {
-              if (!selected) trackDesignModuleSwitch(routeCtx, item.id);
+              if (!selected) trackDesignModuleSelect(routeCtx, item.id, { area: 'design_studio', position: index + 1 });
               if (item.id === 'image') onSelectImage();
               else onSelectScenario(item.id);
             }}

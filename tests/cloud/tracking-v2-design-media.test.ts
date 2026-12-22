@@ -19,8 +19,21 @@ import {
   resolveCloudProjectMediaAttribution,
   resolveMediaGenerateTrackingAttribution,
 } from '../../src/services/media-tracking-attribution.ts';
-import { runOfflineTurnLabelingBatch } from '../../src/services/turn-labeler.ts';
-import type { TurnColdArchiveRecord } from '../../src/services/turn-cold-archive.ts';
+import {
+  trackingTurnRuns,
+  trackingWorks,
+  workFeedback,
+  workUsableMilestones,
+} from '../../src/db/schema/tracking-v2.ts';
+import {
+  enrichTurnArchiveRecordsForLabeling,
+  runOfflineTurnLabelingBatch,
+} from '../../src/services/turn-labeler.ts';
+import {
+  TurnColdArchiveService,
+  type ColdArchiveStorageBackend,
+  type TurnColdArchiveRecord,
+} from '../../src/services/turn-cold-archive.ts';
 import { WorkUsableMilestoneService } from '../../src/services/work-usable-milestones.ts';
 import { deterministicV2EventId, validateV2Event } from '../../tracking/v2/contract.ts';
 
@@ -935,6 +948,7 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
     assert.equal(designScenarioToV2WorkSubCategory('slides'), 'deck');
     assert.equal(designScenarioToV2WorkSubCategory('document'), 'document');
     assert.equal(designScenarioToV2WorkSubCategory('web-clone'), 'web_clone');
+    assert.equal(designScenarioToV2WorkSubCategory('website'), 'landing_page');
     assert.equal(designScenarioToV2WorkSubCategory('live-artifact'), 'live_artifact');
     assert.equal(designScenarioToV2WorkSubCategory('webgl'), 'webgl');
     assert.equal(designScenarioToV2WorkSubCategory('image'), 'image_design');
@@ -981,19 +995,24 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
     );
     const labelSamples: Array<{
       turnId: string;
+      workId: string | null;
       workType: 'ppt' | 'website' | 'prototype' | 'design' | 'none';
       studio: 'design';
+      workSubCategory?: 'mobile_app' | 'webgl';
       userText: string;
       expected: string;
     }> = [
-      { turnId: randomUUID(), workType: 'ppt', studio: 'design', userText: 'Create a 10-slide investor deck', expected: 'deck' },
-      { turnId: randomUUID(), workType: 'website', studio: 'design', userText: 'Clone https://linear.app homepage', expected: 'web_clone' },
-      { turnId: randomUUID(), workType: 'prototype', studio: 'design', userText: 'Design an iOS mobile app for fitness', expected: 'mobile_app' },
-      { turnId: randomUUID(), workType: 'prototype', studio: 'design', userText: 'Build an interactive WebGL particle hero', expected: 'webgl' },
-      { turnId: randomUUID(), workType: 'prototype', studio: 'design', userText: 'Build a clickable CRM prototype', expected: 'prototype' },
-      { turnId: randomUUID(), workType: 'design', studio: 'design', userText: 'Format a two-page resume document', expected: 'document' },
-      { turnId: randomUUID(), workType: 'design', studio: 'design', userText: 'Design a vertical 3:4 launch poster', expected: 'poster_banner' },
-      { turnId: randomUUID(), workType: 'none', studio: 'design', userText: 'Generate a minimalist product illustration', expected: 'image_design' },
+      { turnId: randomUUID(), workId: 'work-label-0', workType: 'ppt', studio: 'design', userText: 'Create a 10-slide investor deck', expected: 'deck' },
+      { turnId: randomUUID(), workId: 'work-label-1', workType: 'website', studio: 'design', userText: 'Clone https://linear.app homepage', expected: 'web_clone' },
+      { turnId: randomUUID(), workId: 'work-label-2', workType: 'prototype', studio: 'design', userText: 'Design an iOS mobile app for fitness', expected: 'mobile_app' },
+      { turnId: randomUUID(), workId: 'work-label-3', workType: 'prototype', studio: 'design', userText: 'Build an interactive WebGL particle hero', expected: 'webgl' },
+      { turnId: randomUUID(), workId: 'work-label-4', workType: 'prototype', studio: 'design', userText: 'Build a clickable CRM prototype', expected: 'prototype' },
+      { turnId: randomUUID(), workId: 'work-label-5', workType: 'design', studio: 'design', userText: 'Format a two-page resume document', expected: 'document' },
+      { turnId: randomUUID(), workId: 'work-label-6', workType: 'design', studio: 'design', userText: 'Design a vertical 3:4 launch poster', expected: 'poster_banner' },
+      { turnId: randomUUID(), workId: null, workType: 'none', studio: 'design', userText: 'Generate a minimalist product illustration', expected: 'image_design' },
+      // Authoritative work_sub_category from cold archive or tracking_works overrides generic prompts without keywords
+      { turnId: randomUUID(), workId: 'work-label-8', workType: 'prototype', studio: 'design', workSubCategory: 'webgl', userText: 'Make the hero section feel snappier', expected: 'webgl' },
+      { turnId: randomUUID(), workId: 'work-label-db', workType: 'prototype', studio: 'design', userText: 'Add a login form to the start screen', expected: 'mobile_app' },
     ];
     const nowIso = new Date().toISOString();
     const expiresIso = new Date(Date.now() + 30 * 86_400_000).toISOString();
@@ -1001,8 +1020,9 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
       turn_id: sample.turnId,
       chat_id: `chat-label-${idx}`,
       anon_session_key: `anon_design_label_${idx}`,
-      work_id: sample.workType === 'none' ? null : `work-label-${idx}`,
+      work_id: sample.workId,
       work_type: sample.workType,
+      ...(sample.workSubCategory ? { work_sub_category: sample.workSubCategory } : {}),
       studio: sample.studio,
       turn_index: 1,
       occurred_at: nowIso,
@@ -1018,8 +1038,69 @@ describe('OpenDesign Tracking v2 — 3-bucket media generation attribution', () 
       redacted_user_intent: sample.userText,
       redacted_assistant_summary: '',
     }));
-    const batchRes = await runOfflineTurnLabelingBatch({
+
+    // Verify enrichTurnArchiveRecordsForLabeling joins authoritative work_sub_category from tracking_works
+    const fakeEnrichDb = {
+      select() {
+        return {
+          from(table: unknown) {
+            const rows =
+              table === trackingWorks
+                ? [{ workId: 'work-label-db', workSubCategory: 'mobile_app' }]
+                : table === workFeedback || table === trackingTurnRuns || table === workUsableMilestones
+                  ? []
+                  : [];
+            return {
+              where() {
+                const result = Promise.resolve(rows) as Promise<typeof rows> & {
+                  orderBy: () => Promise<typeof rows>;
+                };
+                result.orderBy = () => Promise.resolve(rows);
+                return result;
+              },
+            };
+          },
+        };
+      },
+    };
+    const enrichedRecords = await enrichTurnArchiveRecordsForLabeling({
+      db: fakeEnrichDb as never,
       records: archiveRecords,
+    });
+
+    // Verify TurnColdArchiveService persists structured work_sub_category without PII
+    const storedObjects = new Map<string, string>();
+    const memoryBackend: ColdArchiveStorageBackend = {
+      async putObject(key, body) { storedObjects.set(key, body); },
+      async listKeys() { return [...storedObjects.keys()]; },
+      async getObject(key) { return storedObjects.get(key) ?? null; },
+      async deleteObject(key) { storedObjects.delete(key); },
+    };
+    const coldArchive = new TurnColdArchiveService({ enabled: true, backend: memoryBackend });
+    const written = await coldArchive.writeTurnRecord({
+      turnId: 'turn-cold-subcat',
+      chatId: 'chat-cold-subcat',
+      workId: null,
+      workType: 'none',
+      workSubCategory: 'image_design',
+      studio: 'design',
+      turnIndex: 1,
+      occurredAt: nowIso,
+      accountId: 'acc-cold-1',
+      workspaceType: 'personal',
+      outcome: 'success',
+      isWorkModified: false,
+      isUsableAfterTurn: false,
+      isWorkUsableBeforeTurn: false,
+      toolSequence: [],
+      attachmentKinds: [],
+      userText: 'Create a minimalist hero visual',
+      assistantText: 'Generated image',
+    });
+    assert.equal(written?.work_sub_category, 'image_design');
+
+    const batchRes = await runOfflineTurnLabelingBatch({
+      records: enrichedRecords,
       cloudTracking: tracking,
       labelVersion: 'v2.1-design-subcat',
     });

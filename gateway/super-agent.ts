@@ -26,7 +26,7 @@ import {
   buildVisualVerifyToolResult, DEGRADED_VISUAL_VERIFICATION_INSTRUCTION,
   extractDegradedVisualErrorFields, isVisualVerifyTool,
 } from '../shared/visual-verification.ts';
-import { resolveSuperAgentFeedbackDesignScenario, resolveSuperAgentTurnDesignScenario }
+import { isDesignStudioImagePrompt, resolveSuperAgentFeedbackDesignScenario, resolveSuperAgentTurnDesignScenario }
   from './super-agent-design-scenario.ts';
 import { classifyAudioKind, isAudioKind } from '../shared/audio-kind.ts';
 import { webAddress } from '../shared/browser.ts';
@@ -13343,12 +13343,7 @@ export class SuperAgentConversations {
           ? Math.max(0, Math.round(firstAssistant.createdAt - active.turnStartedAt))
           : undefined;
       const isWorkModified =
-        turnChangedFileCount > 0 ||
-        (active.mutatedGameIds?.size ?? 0) > 0 ||
-        (active.mutatedDesignIds?.size ?? 0) > 0 ||
-        (active.writtenGameCodeIds?.size ?? 0) > 0 ||
-        (active.wroteGameFilesIds?.size ?? 0) > 0 ||
-        (active.mutatedDesignIds?.size ?? 0) > 0;
+        turnChangedFileCount > 0 || (active.mutatedGameIds?.size ?? 0) > 0 || (active.mutatedDesignIds?.size ?? 0) > 0 || (active.writtenGameCodeIds?.size ?? 0) > 0 || (active.wroteGameFilesIds?.size ?? 0) > 0;
       const isWorkUsableBeforeTurn = Boolean(active.v2IsWorkUsableBeforeTurn);
       const isUsableAfterTurn = Boolean(
         gameReadyAfterTurn ||
@@ -13357,6 +13352,7 @@ export class SuperAgentConversations {
       );
 
       const userTurnMsg = active.chat.messages.find(m => m.id === active.turnUserMessageId);
+      const v2WorkSubCategory = finishDesignScenario ? designScenarioToV2WorkSubCategory(finishDesignScenario) : (isDesignStudioImagePrompt(userTurnMsg, rawIntent ?? safeIntent) ? 'image_design' : undefined);
       const assistantReplyText = capturedTurnMessages
         .filter(m => m.role === 'assistant' && m.text?.trim())
         .map(m => m.text!.trim())
@@ -13372,7 +13368,7 @@ export class SuperAgentConversations {
         turnId,
         chatId: active.chat.id,
         ...(workId ? { workId } : {}),
-        workType,
+        workType, ...(v2WorkSubCategory ? { workSubCategory: v2WorkSubCategory } : {}),
         studio,
         turnIndex,
         outcome: v2Outcome,

@@ -440,8 +440,7 @@ export const V2_ELEMENTS = [
   'toggle_setting',
   'manage_api_tokens',
   'cursor_deeplink',
-  'card',
-  'open_external',
+  'card', 'open_external', 'design_module_select', 'design_format_select', 'image_scene_select',
 ] as const;
 export type V2Element = string;
 
@@ -798,7 +797,7 @@ export const V2_WORK_SUB_CATEGORIES = [
   'explainer',
   'ui_showcase',
   'brand_intro',
-  // PPT / Prototype / Website / Design
+  // PPT / Prototype / Website / Design (`pitch_deck` retained for schema-lock compatibility; emit `deck` for slides)
   'prototype', 'mobile_app', 'deck', 'document', 'web_clone', 'live_artifact', 'webgl', 'image_design',
   'pitch_deck', 'landing_page', 'web_app', 'poster_banner', 'other',
 ] as const;

@@ -3169,7 +3169,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
             turnId: event.turnId,
             chatId: event.chatId,
             workId: event.workId ?? null,
-            workType: event.workType,
+            workType: event.workType, ...(event.workSubCategory ? { workSubCategory: event.workSubCategory } : {}),
             studio: event.studio,
             turnIndex: event.turnIndex,
             occurredAt: now.toISOString(),

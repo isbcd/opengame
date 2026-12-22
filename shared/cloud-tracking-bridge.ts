@@ -94,6 +94,8 @@ export interface CloudBridgeTurnFinishedEvent {
   readonly chatId: string;
   readonly workId?: string;
   readonly workType: V2WorkType;
+  /** Authoritative work sub-category for cold-archive offline `turn_labeled` enrichment only (never emitted on `turn_finished`). */
+  readonly workSubCategory?: V2WorkSubCategory;
   readonly studio: V2Studio;
   readonly turnIndex: number;
   readonly outcome: V2Outcome;
@@ -222,8 +224,9 @@ export function designScenarioToV2WorkSubCategory(scenario: string | null | unde
     case 'document':
       return 'document';
     case 'web-clone':
-    case 'website':
       return 'web_clone';
+    case 'website':
+      return 'landing_page';
     case 'live-artifact':
       return 'live_artifact';
     case 'webgl':

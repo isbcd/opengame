@@ -43,7 +43,7 @@ function hasDesignStudioImageContextTags(tags: MinimalChatMessage['contextTags']
   return tags.some(tag => tag.optionKey === 'designFormat') && tags.some(tag => tag.optionKey === 'imageScene');
 }
 
-function isDesignStudioImagePrompt(
+export function isDesignStudioImagePrompt(
   userMsg: MinimalChatMessage | undefined,
   intentOrScene: string | undefined,
 ): boolean {

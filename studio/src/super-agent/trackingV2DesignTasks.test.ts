@@ -152,8 +152,9 @@ describe('OpenDesign Tracking v2 — Granular Design Studio scenes and composer 
     expect(deckClicks[0]).toMatchObject({
       studio: 'super_agent',
       work_type: 'prototype',
-      properties: { page: 'home', scene: 'prototype', area: 'composer', element: 'category_select', option_value: 'mobile_app' },
+      properties: { page: 'home', area: 'design_studio', element: 'design_module_select', option_value: 'mobile_app', position: 3 },
     });
+    expect(deckClicks[0]!.properties).not.toHaveProperty('scene');
 
     // Suppressed context emits zero clicks
     await act(async () => {
@@ -176,7 +177,7 @@ describe('OpenDesign Tracking v2 — Granular Design Studio scenes and composer 
     await flushTrackingV2();
     expect(events.filter(e => e.event_name === 'element_clicked')).toHaveLength(3);
 
-    // ModeComposerTopBar header picker emits category_select
+    // ModeComposerTopBar header module picker uses area='composer', element='design_module_select'
     await act(async () => {
       root!.render(
         createElement(
@@ -203,14 +204,68 @@ describe('OpenDesign Tracking v2 — Granular Design Studio scenes and composer 
     await act(async () => { webCloneOption!.click(); });
     await flushTrackingV2();
 
+    // ModeComposerTopBar default slot separates design_format_select and image_scene_select cleanly
+    await act(async () => {
+      root!.render(
+        createElement(
+          V2RouteContext.Provider,
+          { value: designCtx },
+          createElement(ModeComposerTopBar, {
+            modeId: 'design',
+            designSlot: 'default',
+            options: { ...DEFAULT_MODE_COMPOSER_OPTIONS, designFormat: 'image', imageScene: 'text-to-image' },
+            onChange: () => {},
+            onOpenResourcePicker: () => {},
+            onOpenModelSettings: () => {},
+          }),
+        ),
+      );
+    });
+    const pills = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-pill'));
+    const formatPill = pills.find(btn => btn.textContent?.includes('Image design'));
+    expect(formatPill).toBeDefined();
+    await act(async () => { formatPill!.click(); });
+    const htmlFormatOption = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(btn =>
+      btn.textContent?.includes('HTML Design'),
+    );
+    expect(htmlFormatOption).toBeDefined();
+    await act(async () => { htmlFormatOption!.click(); });
+
+    const imageScenePill = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-composer-top-pill')).find(btn =>
+      btn.textContent?.includes('Text to image'),
+    );
+    expect(imageScenePill).toBeDefined();
+    await act(async () => { imageScenePill!.click(); });
+    const imageEditOption = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(btn =>
+      btn.textContent?.includes('Image edit'),
+    );
+    expect(imageEditOption).toBeDefined();
+    await act(async () => { imageEditOption!.click(); });
+    await flushTrackingV2();
+
     const allClicks = events.filter(e => e.event_name === 'element_clicked');
-    expect(allClicks).toHaveLength(4);
+    expect(allClicks).toHaveLength(6);
     expect(allClicks[3]!.properties).toMatchObject({
       page: 'home',
-      scene: 'prototype',
       area: 'composer',
-      element: 'category_select',
+      element: 'design_module_select',
       option_value: 'web_clone',
+      position: 5,
     });
+    expect(allClicks[4]!.properties).toMatchObject({
+      page: 'home',
+      area: 'composer',
+      element: 'design_format_select',
+      option_value: 'html',
+    });
+    expect(allClicks[5]!.properties).toMatchObject({
+      page: 'home',
+      area: 'composer',
+      element: 'image_scene_select',
+      option_value: 'image_edit',
+    });
+    for (const click of allClicks) {
+      expect(click.properties).not.toHaveProperty('scene');
+    }
   });
 });
