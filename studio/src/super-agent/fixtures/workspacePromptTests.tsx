@@ -29,6 +29,7 @@ export function registerWorkspacePromptTests(
     gameMode?: boolean;
     requestedMode?: 'website' | 'research' | 'audio';
     directoryGate?: Promise<void>;
+    directoryState?: 'failed' | 'offline' | 'empty' | 'local';
     homeVisit?: number;
     createFailure?: () => Promise<Response> | undefined;
     onCreate?: (body: unknown) => void;
@@ -41,7 +42,7 @@ export function registerWorkspacePromptTests(
     onTestFinished(() => shell.remove());
     clearSuperAgentCache();
     const agent = (preview = options.preview?.()) => ({
-      id: 'pilot', label: 'Pilot', installed: true, auth: 'signed-in',
+      id: options.directoryState === 'local' ? 'codex' : 'pilot', label: 'Pilot', installed: true, auth: 'signed-in',
       models: [{ id: 'provider/a', label: 'Model A', default: true }, { id: 'provider/b', label: 'Model B' },
         ...(preview ? [] : [{ id: 'provider/c', label: 'Model C' }]), ...(options.extraModel ? [options.extraModel] : [])],
       previewModels: preview ? [{ provider: 'provider', id: 'c', label: 'Model C', minPlan: 'pro' }] : [],
@@ -62,6 +63,18 @@ export function registerWorkspacePromptTests(
           state: 'idle', approvals: [], artifacts: [], messages: [], threadId: 'started' }, turnStarted: true });
       }
       if (url.startsWith(apiUrl('agent-runtimes'))) await options.directoryGate;
+      if (url.startsWith(apiUrl('agent-runtimes')) && options.directoryState) {
+        const state = options.directoryState;
+        if (state === 'failed') return Response.json({ error: 'Unavailable' }, { status: 503 });
+        const local = state === 'local';
+        const id = local ? 'local' : 'service:pilot';
+        return Response.json({
+          deploymentMode: local ? 'local' : 'cloud', localDirectAvailable: local, defaultRuntimeId: id,
+          runtimes: [{ id, kind: local ? 'local-direct' : 'remote-service', name: id,
+            status: state === 'offline' ? 'offline' : 'online', runnableAgentIds: [agent().id],
+            agents: [{ ...agent(), models: state === 'empty' ? [] : agent().models }] }],
+        });
+      }
       // Optionally answer the runtime directory only after the routed chat has been applied.
       if (url.startsWith(apiUrl('agent-runtimes')) && options.runtimesAfterChat) {
         await chatLoaded;
@@ -148,6 +161,22 @@ export function registerWorkspacePromptTests(
     await act(async () => current().container.querySelector<HTMLButtonElement>('.om-sa-new-chat-btn')!.click());
     expect(readStorage('session', linkBackupKey)).toBeNull();
     expect(getComposerEditor().textContent).toBe('');
+  });
+
+  it.each(['failed', 'offline', 'empty', 'local'] as const)('retires an unresolved linked model when the directory is %s', async directoryState => {
+    openPromptLink('provider/c');
+    const create = vi.fn();
+    await renderCloudModelPicker(undefined, { gameMode: false, directoryState, onCreate: create });
+    await vi.waitFor(() => expect(document.body.textContent).toContain('The selected model isn’t available.'), { timeout: 5000 });
+    await vi.waitFor(() => {
+      const draft = JSON.parse(readStorage('session', linkBackupKey)!);
+      expect(draft.text).toBe('Linked draft');
+      expect(draft.promptLink.model).toBeUndefined();
+    });
+    const send = current().container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!;
+    if (directoryState === 'local') expect(send.disabled).toBe(false);
+    if (directoryState === 'offline') expect(send.disabled).toBe(true);
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('blocks linked submission while the directory is pending', async () => {

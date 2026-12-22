@@ -10,7 +10,7 @@ import { usePromptClaim } from './usePromptClaim';
 
 export function useWorkspacePrompt({
   active, homeVisit, chatId, requestedMode, studio, reset, composerScopeKey,
-  isCloudOnly, availableRuntimes, cloudGuest, showToast, onChatIdChange, onApply,
+  isCloudOnly, availableRuntimes, runtimesLoading, cloudGuest, showToast, onChatIdChange, onApply,
 }: {
   active: boolean;
   homeVisit?: number;
@@ -21,6 +21,7 @@ export function useWorkspacePrompt({
   composerScopeKey: number;
   isCloudOnly: boolean;
   availableRuntimes: AgentRuntimeInfo[];
+  runtimesLoading: boolean;
   cloudGuest: boolean;
   showToast: ReturnType<typeof useToast>['showToast'];
   onChatIdChange: (id: string | null, replace?: boolean, mode?: SuperAgentCreationModeId | null) => void;
@@ -48,11 +49,14 @@ export function useWorkspacePrompt({
     : baseSelection, [baseSelection, linkedModel]);
   const warnedDraft = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!promptDraft || !linkedModel?.fallback || warnedDraft.current === claimed?.visitId) return;
-    warnedDraft.current = claimed?.visitId;
-    showToast(t('The selected model isn’t available. Using the default model instead.'), 'info', 'feedback');
-    pickPromptModel(linkedModel.id);
-  }, [promptDraft, linkedModel, showToast, t, pickPromptModel, claimed]);
+    if (!promptDraft?.model || runtimesLoading || (linkedModel && !linkedModel.fallback)) return;
+    if (warnedDraft.current !== claimed?.visitId) {
+      warnedDraft.current = claimed?.visitId;
+      showToast(t('The selected model isn’t available. Using the default model instead.'), 'info', 'feedback');
+    }
+    // Without an eligible Pilot model, return control to the ordinary runtime picker.
+    pickPromptModel(linkedModel?.id);
+  }, [promptDraft, linkedModel, runtimesLoading, showToast, t, pickPromptModel, claimed]);
 
   // Keep the URL payload local to this visit, including the transition out of
   // a routed conversation. Internal handoffs alone use the shared send queue.

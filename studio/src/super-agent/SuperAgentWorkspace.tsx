@@ -853,7 +853,7 @@ export function SuperAgentWorkspace({
   const { selection, setSelection, promptDraft, linkedModel, cancelPrompt, restorePrompt, editPrompt, pickPromptModel } =
     useWorkspacePrompt({
       active, homeVisit, chatId, requestedMode, studio, reset, composerScopeKey,
-      isCloudOnly, availableRuntimes, cloudGuest, showToast, onChatIdChange,
+      isCloudOnly, availableRuntimes, runtimesLoading, cloudGuest, showToast, onChatIdChange,
       onApply(link) {
         setAttachments([]);
         setDraftSeed({ id: ++handoffSeqRef.current, ...link });
