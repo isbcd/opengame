@@ -61,7 +61,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function normalizeToolName(name: string): string {
+function normalizeToolName(name: unknown): string {
+  if (typeof name !== 'string') return '';
   return name.trim().toLowerCase().replace(/^mcp__(?:(?!__).)+__/, '');
 }
 
@@ -204,7 +205,7 @@ export function parseTvStageQuoteFromToolEvent(
   if (!toolEvent || toolEvent.status !== 'completed') return null;
   const cleanTool = normalizeToolName(toolEvent.tool);
   if (cleanTool !== 'opendesign_studio_action' && cleanTool !== 'stage_produce') return null;
-  const rawOutput = toolEvent.outputPreview?.trim();
+  const rawOutput = typeof toolEvent.outputPreview === 'string' ? toolEvent.outputPreview.trim() : '';
   if (!rawOutput) return null;
 
   // Quick prefilter before JSON parsing.
@@ -351,7 +352,7 @@ export function collectExecutedTvQuoteIds(messages: readonly SuperAgentMessage[]
     if (!ev || ev.status !== 'completed') continue;
     const cleanTool = normalizeToolName(ev.tool);
     if (cleanTool !== 'opendesign_studio_action' && cleanTool !== 'stage_produce') continue;
-    const raw = ev.outputPreview?.trim();
+    const raw = typeof ev.outputPreview === 'string' ? ev.outputPreview.trim() : '';
     if (!raw || !raw.includes('"stage_produce"') || raw.includes('"dryRun": true')) continue;
     try {
       const parsed = asRecord(JSON.parse(raw));

@@ -255,4 +255,22 @@ describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
       ok: true,
     });
   });
+
+  it('ignores malformed tool events with missing or non-string tool names', () => {
+    const malformedEvent = {
+      callId: 'c-malformed',
+      status: 'completed',
+    } as unknown as SuperAgentToolEvent;
+    const msg: SuperAgentMessage = {
+      id: 'm-malformed',
+      role: 'tool',
+      text: '',
+      createdAt: 1,
+      toolEvent: malformedEvent,
+    };
+
+    expect(parseTvStageQuoteFromToolEvent(malformedEvent, [TV_ARTIFACT])).toBeNull();
+    expect(collectExecutedTvQuoteIds([msg]).size).toBe(0);
+    expect(extractTurnTvStageQuotes([msg], [TV_ARTIFACT], new Set())).toEqual([]);
+  });
 });
