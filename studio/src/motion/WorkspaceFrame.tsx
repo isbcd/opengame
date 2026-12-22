@@ -5,6 +5,7 @@ import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { AuthRecoveryNotice } from './authRecovery';
 import { clearAuthPendingDraft, currentReturnToPath, hasPreservedUnsavedDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import { navigateToHostedLogin } from './accountLogin';
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { ArtifactViewActive } from './ArtifactViewState';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -47,7 +48,6 @@ import {
   getDesktopHostBridge,
   isDesktopApp,
   openExternalUrl,
-  startDesktopBrowserLogin,
   subscribeDesktopMenuActions,
 } from '../utils/platformHost';
 import { discord, feishu } from './CommunityLink';
@@ -556,11 +556,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
     persistDraft();
     const loginUrl = buildLoginUrl(returnTo, reportSignInClick(hookId, 'entitlement_gate'));
-    if (isDesktopApp()) {
-      void startDesktopBrowserLogin({ loginUrl, returnTo });
-    } else {
-      window.location.assign(loginUrl);
-    }
+    void navigateToHostedLogin(loginUrl, { returnTo, hookId, action: intent.action });
   }, [cloudWeb]);
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
     // Home drafts are restored by the original composer, never replayed.

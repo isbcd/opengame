@@ -1,11 +1,12 @@
+import { TV_MAX_BATCH_COUNT, TV_QUOTE_MAX_NODES } from '../../../../../packages/opentv-contracts/quote-scope.ts';
 import { getStaleNodeIds } from '../../../../../packages/opentv-shared/canvas-graph.ts';
 import type { CanvasDocument, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import type { WorkflowScope } from '../../../../../packages/opentv-shared/workflow-scope.ts';
 import { ApiError } from '../api/job-poll.ts';
 import type { CloudQuoteCard } from '../api/cloudJobs.ts';
 
-/** Matches TV_QUOTE_MAX_NODES in packages/opentv-contracts/quote-scope.ts. */
-export const TV_CLOUD_QUOTE_MAX_NODES = 100;
+/** Re-exported from packages/opentv-contracts/quote-scope.ts as the single source of truth. */
+export const TV_CLOUD_QUOTE_MAX_NODES = TV_QUOTE_MAX_NODES;
 
 const GENERATABLE_QUOTED_NODE_TYPES = new Set(['video', 'image', 'audio', 'text', 'script']);
 
@@ -318,15 +319,15 @@ export function formatCloudQuoteError(
           ? '所选节点中有未配置模型的节点，请先选择生成模型后再运行。'
           : 'One or more selected nodes are missing a configured model. Select a model and retry.';
       }
-      if (/exceeding the maximum batch size|exceeds the 100-node batch limit/i.test(rawDetail)) {
+      if (/exceeding the maximum batch size|exceeds the \d+-node batch limit/i.test(rawDetail)) {
         return isZh
           ? `单次批量运行最多支持 ${TV_CLOUD_QUOTE_MAX_NODES} 个节点，请框选部分节点分批运行。`
           : `Cloud batch runs support up to ${TV_CLOUD_QUOTE_MAX_NODES} nodes at a time. Select a smaller subset.`;
       }
       if (/batchCount/i.test(rawDetail)) {
         return isZh
-          ? '当前云端批量报价仅支持单张生成（生成数量为 1），请调整后重试。'
-          : 'Cloud quoting currently supports a batch count of 1 per node.';
+          ? `云端单节点生成数量仅支持 1–${TV_MAX_BATCH_COUNT}，请调整后重试。`
+          : `Cloud quoting supports a batch count of 1–${TV_MAX_BATCH_COUNT} per node. Adjust and retry.`;
       }
       return rawDetail.replace(/^INVALID_BATCH:\s*/i, '');
     }

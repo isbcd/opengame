@@ -2,7 +2,8 @@ import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
-import type { CloudAccountSummary, CloudSummaryApiResponse } from './cloudAccountTypes';
+import type { CloudAccountSummary, CloudSummaryApiResponse, CloudWorkspaceSummary } from './cloudAccountTypes';
+import { isUltraPlanTier } from './yearEndFlagships';
 import { openExternalUrl } from '../utils/platformHost';
 import { newTrackingId } from './reporting';
 import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
@@ -565,6 +566,31 @@ export function markHostedAccountSignedOut(): void {
   publishHostedAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
 }
 
+/**
+ * Synchronizes the client-side hosted account summary immediately after a workspace switch
+ * so billing handoff links (e.g. Manage subscription) never read a stale previous workspace
+ * while the fresh summary request is in flight.
+ */
+export function syncHostedActiveWorkspace(activeWorkspace: CloudWorkspaceSummary): void {
+  hostedAccountChange++;
+  invalidateCloudAccountSummary();
+  invalidateCloudBillingSummary();
+  if (!hostedAccountSummary || hostedAccountSummary.state !== 'signed-in') return;
+  const nextWorkspaces = hostedAccountSummary.workspaces?.some(ws => ws.id === activeWorkspace.id)
+    ? hostedAccountSummary.workspaces.map(ws => (ws.id === activeWorkspace.id ? activeWorkspace : ws))
+    : hostedAccountSummary.workspaces;
+  const updated: CloudAccountSummary = {
+    ...hostedAccountSummary,
+    activeWorkspace,
+    ...(nextWorkspaces ? { workspaces: nextWorkspaces } : {}),
+  };
+  setPrivateSwrIdentity({
+    userId: updated.userId ?? updated.user?.email ?? 'signed-in',
+    workspaceId: activeWorkspace.id,
+  });
+  publishHostedAccount(updated);
+}
+
 subscribeRemoteAccountChange(change => {
   if (change === 'signed-out') {
     suppressOneTapAfterConfirmedLogout();
@@ -903,6 +929,7 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
     (element, attribution, cardAttributed, clickOptions) => trackAction(element, false, attribution, cardAttributed, clickOptions?.v2Area),
     message => showToast(message, 'error'),
     refreshBilling,
+    { account: account as CloudAccountSummary | null },
   );
   // Order matters: the event below triggers a plain refresh, so the billing refresh must be issued after it to win.
   useEffect(() => {
@@ -1099,7 +1126,7 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
                   <h3 className="om-title">{signedIn && account.plan ? account.plan === 'free' ? t('Free plan') : account.plan : '—'}</h3>
                   <p className="om-muted">{t(signedIn ? 'Managed by OpenDesign' : 'Sign in to view your plan')}</p>
                 </div>
-                {cloud && signedIn && account.signupGrantUsage?.enabled && <Button variant="plain" type="button" className="om-button om-account-topup-btn"
+                {cloud && signedIn && account.signupGrantUsage?.enabled && !isUltraPlanTier(account.plan) && <Button variant="plain" type="button" className="om-button om-account-topup-btn"
                   onClick={() => openBilling('plan')}>{t('Go to upgrade')}<RemixIcon name="external-link-line" size={14} /></Button>}
               </div>
             </div>

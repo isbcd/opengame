@@ -210,8 +210,9 @@ test('httpMiddleware correlates headers, records low-cardinality Prometheus metr
   const scraped = await fetch(`${base}/metrics`, { headers: { 'x-metrics-token': metricsToken } });
   assert.equal(scraped.status, 200);
   const text = await scraped.text();
-  assert.match(text, /opendesign_cloud_api_http_requests_total\{[^}]*route="\/api\/health\/live"[^}]*status_class="2xx"/);
-  assert.match(text, /opendesign_cloud_api_http_requests_total\{[^}]*route="\/api\/:unmatched"[^}]*status_class="4xx"/);
+  assert.match(text, /opendesign_cloud_api_http_requests_total\{[^}]*route="\/api\/health\/live"[^}]*status="200"/);
+  assert.match(text, /opendesign_cloud_api_http_requests_total\{[^}]*route="\/api\/:unmatched"[^}]*status="404"/);
+  assert.doesNotMatch(text, /opendesign_cloud_api_http_requests_total\{[^}]*status_class=/);
   assert.match(text, /opendesign_cloud_api_http_request_duration_seconds_bucket/);
   assert.doesNotMatch(text, /secret-id-999|supersecret/);
 
@@ -243,7 +244,7 @@ test('dedicated internal metrics server serves only GET /metrics and rejects inv
   const metricsBase = await listen(t, metrics.server);
   obs.lens.recordMetric('http_requests_total', 1, {
     unit: 'count',
-    tags: { method: 'GET', route: '/api/design/templates', status_class: '2xx' },
+    tags: { method: 'GET', route: '/api/design/templates', status: '200' },
   });
 
   const ok = await fetch(`${metricsBase}/metrics`);
@@ -430,4 +431,46 @@ test('OTLP propagates traceparent to Shelf and AMR (scoped by target origin) and
   }
   assert.equal(serverSpan.name, 'GET /private/:token');
   assert.doesNotMatch(JSON.stringify(otlpBatches), /eyJhbGciOiJkaXI/);
+});
+
+test('emits exact HTTP status labels (501/402/503), excludes 501, and trusts only authorized synthetic markers in prod', async t => {
+  const logs: StructuredLogEntry[] = [];
+  const obs = createCloudObservability({ NODE_ENV: 'test' }, { accessLogs: true, logSink: entry => logs.push(entry) });
+  t.after(() => obs.shutdown(1000));
+  const server = createServer((req, res) => obs.instrument(req, res, () => {
+    const p = (req.url ?? '/').split('?', 1)[0];
+    res.writeHead(p === '/api/design/templates' ? 501 : p === '/api/workspace/billing' ? 402 : 503, { 'Content-Type': 'application/json' }).end('{}');
+  }));
+  const base = await listen(t, server);
+  for (const [u, h] of [
+    [`${base}/api/design/templates`, {}], [`${base}/api/workspace/billing`, {}], [`${base}/api/design/trash`, {}],
+    [`${base}/api/design/trash?is_synthetic=0&is_synthetic=1`, {}],
+    [`${base}/api/design/trash`, { 'x-od-synthetic': 'true' }], [`${base}/api/design/trash`, { cookie: 'od_synthetic=1' }],
+  ] as const) await fetch(u, { headers: h });
+  const { body } = await obs.renderMetrics();
+  assert.match(body, /opendesign_cloud_api_http_requests_total\{[^}]*route="\/api\/design\/templates"[^}]*status="501"\} 1\b/);
+  assert.match(body, /opendesign_cloud_api_http_requests_total\{[^}]*route="\/api\/workspace\/billing"[^}]*status="402"\} 1\b/);
+  assert.match(body, /opendesign_cloud_api_http_server_errors_total\{[^}]*route="\/api\/design\/trash"[^}]*status="503"\} 1\b/);
+  assert.doesNotMatch(body, /opendesign_cloud_api_http_server_errors_total\{[^}]*status="501"|status_class=/);
+  assert.equal(logs.filter(entry => entry.is_synthetic === true).length, 3);
+
+  const prodToken = 'prod-synthetic-token-0123456789ab';
+  const prodObs = createCloudObservability({ NODE_ENV: 'production', LENS_ENVIRONMENT: 'prod', SYNTHETIC_PROBE_TOKEN: prodToken }, { accessLogs: false });
+  t.after(() => prodObs.shutdown(1000));
+  const prodBase = await listen(t, createServer((req, res) => prodObs.instrument(req, res, () => { res.writeHead(503).end('{}'); })));
+  await fetch(`${prodBase}/api/design/trash?is_synthetic=1`, { headers: { 'x-forwarded-for': '203.0.113.5' } });
+  await fetch(`${prodBase}/api/design/trash?is_synthetic=1`, { headers: { 'x-forwarded-for': '203.0.113.5', 'x-od-synthetic-token': prodToken } });
+  assert.match((await prodObs.renderMetrics()).body, /opendesign_cloud_api_http_server_errors_total\{[^}]*route="\/api\/design\/trash"[^}]*status="503"\} 1\b/);
+});
+
+test('OPEND-8249: normalizeHttpRoute keeps /mcp exact and access log emits product', async t => {
+  assert.equal(normalizeHttpRoute('/mcp'), '/mcp');
+  const logs: Array<Record<string, unknown>> = [];
+  const obs = createCloudObservability({ NODE_ENV: 'test', APP_PRODUCT: 'opendesign' }, { logSink: entry => logs.push(entry as unknown as Record<string, unknown>) });
+  t.after(() => obs.shutdown(1000));
+  const base = await listen(t, createServer((req, res) => obs.instrument(req, res, () => { res.statusCode = 200; res.end('ok'); })));
+  assert.equal((await fetch(`${base}/mcp`, { method: 'POST' })).status, 200);
+  const access = logs.find(entry => entry.route === '/mcp');
+  assert.ok(access, 'expected http_request log for /mcp');
+  assert.equal(access.product, 'opendesign');
 });

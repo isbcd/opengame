@@ -14,7 +14,7 @@ import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
 import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
-import { signOutHostedAccount, useAccountSummary } from './AccountSettings';
+import { signOutHostedAccount, syncHostedActiveWorkspace, useAccountSummary, type CloudWorkspaceSummary } from './AccountSettings';
 import { buildTeamConsoleUrl } from './teamInvite';
 import { startDirectAccountSignIn } from './directSignIn';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
@@ -135,6 +135,13 @@ export function ApplicationAccountMenu({
         body: JSON.stringify({ workspaceId }),
       });
       if (!res.ok) return;
+      const payload = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
+      const nextWorkspace = payload?.activeWorkspace?.id
+        ? payload.activeWorkspace
+        : workspaces.find(w => w.id === workspaceId) ?? null;
+      if (nextWorkspace) {
+        syncHostedActiveWorkspace(nextWorkspace);
+      }
       if (externalWorkspaceId) {
         await fetch('/api/design/workspaces/select', {
           method: 'POST',

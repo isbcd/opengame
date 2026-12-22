@@ -37,8 +37,8 @@ import { hasSavedGeneration } from './assetTasks';
 import { GallerySearchField } from './GalleryFilters';
 import type { useAssetBrowser } from './AssetBrowser';
 import { reportSignInClick } from './pageTracking';
+import { navigateToHostedLogin } from './accountLogin';
 import { buildLoginUrl } from './AccountSettings';
-import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
 import {
   dayKey,
   formatAspectTag,
@@ -1156,11 +1156,7 @@ export function MediaGenerationHistory({
               data-primary
               onClick={() => {
                 const loginUrl = buildLoginUrl(undefined, reportSignInClick('assets_empty', 'assets_library'));
-                if (isDesktopApp()) {
-                  void startDesktopBrowserLogin({ loginUrl });
-                  return;
-                }
-                window.location.assign(loginUrl);
+                void navigateToHostedLogin(loginUrl, { hookId: 'assets_empty' });
               }}
             >
               <RemixIcon name="login-box-line" size={16} />

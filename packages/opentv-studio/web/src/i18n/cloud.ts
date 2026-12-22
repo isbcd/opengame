@@ -38,7 +38,7 @@ export const cloudEn = {
   conflict: 'The canvas changed elsewhere. Refresh and merge your edits? Your draft is kept and your changes take priority. Cancel to leave the draft unsaved.',
   quote: (cost: string, cap: string) => `Generation estimate • ${cost} credits\nRetake limit • ${cap} credits\nConfirm to start this batch.`,
   changed: 'The draft or quote changed. Review your canvas and request a new quote.',
-  selection: 'Choose one or more nodes (up to 100), or run the whole canvas for a cloud quote.',
+  selection: 'Choose one or more nodes (up to 500), or run the whole canvas for a cloud quote.',
   tooManyNodes: (count: number, max: number) =>
     `Selected batch has ${count} priced nodes, exceeding the cloud limit of ${max}. Select a smaller subset to run in batches.`,
   noRunnableNodes: 'No runnable nodes with a configured model were found in this selection.',
@@ -106,7 +106,7 @@ export const cloudZh = {
   conflict: '画布已在其他位置更新。要刷新并合并你的编辑吗？将保留草稿，冲突字段以你的修改为准。取消后草稿仍未保存。',
   quote: (cost: string, cap: string) => `生成报价 · ${cost} 点\n重拍上限 · ${cap} 点\n确认后将开始本批次生成。`,
   changed: '草稿或报价已变化，请检查画布并重新获取报价。',
-  selection: '云端支持单节点、框选多节点（最多 100 个）或整张画布报价运行。',
+  selection: '云端支持单节点、框选多节点（最多 500 个）或整张画布报价运行。',
   tooManyNodes: (count: number, max: number) =>
     `本次待运行节点共 ${count} 个，超出云端单批 ${max} 个上限。请框选部分节点分批运行。`,
   noRunnableNodes: '当前范围内没有可运行的计费节点，请先为节点配置生成模型。',

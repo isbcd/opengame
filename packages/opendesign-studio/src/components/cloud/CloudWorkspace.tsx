@@ -7,7 +7,8 @@ import { CommentAvatarProvider } from '../../comments/CommentAvatar';
 import { cloudDirectory, type useCloudWorkspaceSession } from './useCloudWorkspaceSession';
 import { CloudPilotSession, setInitialPrompt, useCloudPilotActions } from './CloudPilot';
 import { DesktopMigrationModal } from './DesktopMigrationModal';
-import { ArrowUpFromLine, File, Lock, LogOut, Users } from '../../shims/lucide-icons';
+import { Dialog, DialogDescription, DialogFooter, DialogTitle } from '../../shims/components';
+import { ArrowUpFromLine, File, Lock, LogOut, RefreshCw, Trash2, Users } from '../../shims/lucide-icons';
 import { Button, Divider } from 'open-design-ui-tabs';
 import { cloudLabels } from '../../collab/cloud-labels';
 import { cloudProjectAccess } from '../../collab/cloud-project';
@@ -21,6 +22,7 @@ import { navigate, registerNavigationGuard, useRoute } from '../../router';
 import {
   createDesignCloudClient, DesignCloudApiError, type DesignCloudClient, type DesignProjectDetail,
   type DesignProjectSummary, type DesignSystemSummary, type DesignTemplate, type DesignTemplateProjectInput,
+  type DesignTrashedProjectSummary,
 } from '../../providers/design-cloud-client';
 import { CloudDesignLanding } from './CloudDesignLanding';
 import {
@@ -161,12 +163,18 @@ function Projects({
   const [catalogAttempt, retryCatalog] = useState(0);
   const reload = () => refresh(n => n + 1);
   const [projects, setProjects] = useState<DesignProjectSummary[]>();
+  const [trashedProjects, setTrashedProjects] = useState<DesignTrashedProjectSummary[]>();
+  const [trashBusyId, setTrashBusyId] = useState<string | null>(null);
+  const [trashErrorMessage, setTrashErrorMessage] = useState('');
+  const [pendingPermanentDelete, setPendingPermanentDelete] = useState<DesignTrashedProjectSummary | null>(null);
   const [templates, setTemplates] = useState<DesignTemplate[]>([]);
   const [designSystems, setDesignSystems] = useState<DesignSystemSummary[]>([]);
   const [creating, setCreating] = useState<string>();
   const [error, setError] = useState(false);
   const [listError, setListError] = useState(false);
   const recheckingAccess = useRef(false);
+  const isZh = locale.startsWith('zh');
+  const isGuest = authenticated === false || context.workspaceId === 'guest';
 
   useEffect(() => {
     let current = true;
@@ -217,6 +225,77 @@ function Projects({
     });
     return () => { current = false; };
   }, [client, revision, refreshSession, verifiedContext]);
+
+  useEffect(() => {
+    if (isGuest || !client.workspaceMemberId || typeof client.listTrashedProjects !== 'function') {
+      setTrashedProjects([]);
+      return;
+    }
+    const abort = new AbortController();
+    void client.listTrashedProjects(abort.signal).then(list => {
+      if (!abort.signal.aborted) {
+        setTrashedProjects(Array.isArray(list) ? list : []);
+      }
+    }, () => {
+      if (!abort.signal.aborted) {
+        setTrashedProjects(prev => prev ?? []);
+      }
+    });
+    return () => abort.abort();
+  }, [client, isGuest, revision, verifiedContext]);
+
+  async function restoreTrashed(item: DesignTrashedProjectSummary) {
+    if (workspaceReadOnly || !item.canManageProject || trashBusyId) return;
+    setTrashBusyId(item.projectId);
+    setTrashErrorMessage('');
+    try {
+      await client.restoreProject(item.projectId, item.deletedAt);
+      if (mounted.current) reload();
+    } catch (cause) {
+      if (!mounted.current) return;
+      if (cause instanceof DesignCloudApiError && cause.status === 409) {
+        setTrashErrorMessage(isZh ? '回收站状态已变更，已刷新列表。' : 'Trash item changed. The list has been refreshed.');
+        reload();
+      } else {
+        setTrashErrorMessage(isZh ? '恢复项目失败，请稍后重试。' : 'Could not restore project. Try again.');
+      }
+    } finally {
+      if (mounted.current) setTrashBusyId(null);
+    }
+  }
+
+  async function confirmDeleteTrashed() {
+    const item = pendingPermanentDelete;
+    if (!item || workspaceReadOnly || !item.canManageProject || trashBusyId) return;
+    setTrashBusyId(item.projectId);
+    setTrashErrorMessage('');
+    try {
+      await client.deleteTrashedProject(item.projectId, item.deletedAt);
+      if (mounted.current) {
+        setPendingPermanentDelete(null);
+        reload();
+      }
+    } catch (cause) {
+      if (!mounted.current) return;
+      if (cause instanceof DesignCloudApiError && cause.status === 409) {
+        setPendingPermanentDelete(null);
+        setTrashErrorMessage(isZh ? '回收站状态已变更，已刷新列表。' : 'Trash item changed. The list has been refreshed.');
+        reload();
+      } else {
+        setTrashErrorMessage(isZh ? '彻底删除失败，请稍后重试。' : 'Could not delete project permanently. Try again.');
+      }
+    } finally {
+      if (mounted.current) setTrashBusyId(null);
+    }
+  }
+
+  function formatDeletedAt(raw: string): string {
+    const parsed = new Date(raw.includes('T') ? raw : raw.replace(' ', 'T'));
+    if (Number.isNaN(parsed.getTime())) return raw;
+    return parsed.toLocaleString(locale, {
+      year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    });
+  }
 
   async function create(input: Omit<DesignTemplateProjectInput, 'requestId'>, prompt?: string) {
     if (workspaceReadOnly || creating) return;
@@ -302,11 +381,57 @@ function Projects({
           reload();
         }}>{t('preview.retry')}</Button>
       </div>}
+      {trashErrorMessage && <div role="alert" className={styles.notice} data-testid="cloud-trash-error">
+        <span>{trashErrorMessage}</span>
+        <Button size="sm" variant="ghost" onClick={() => setTrashErrorMessage('')}>{t('common.close')}</Button>
+      </div>}
       <CloudDesignLanding hosted={hosted} pilotEnabled={pilotEnabled} client={client} templates={templates} systems={designSystems}
-        projects={projects} workspaceReadOnly={workspaceReadOnly} isGuest={authenticated === false || context.workspaceId === 'guest'} creating={creating}
+        projects={projects} trashedProjects={trashedProjects} workspaceReadOnly={workspaceReadOnly} isGuest={isGuest} creating={creating}
         catalogOnly={catalogOnly} activeScenario={activeScenario} headerTools={catalogToolsHost === undefined ? catalogHeaderTools : undefined}
         onAttachTemplate={onAttachTemplate} onAttachSystem={onAttachSystem}
-        create={create} renderProject={project => {
+        create={create}
+        renderTrashedProject={item => {
+          const busy = trashBusyId === item.projectId;
+          const locked = workspaceReadOnly || !item.canManageProject || busy;
+          return <article className={`${styles.card} ${styles.trashedCard}`} key={`${item.projectId}:${item.deletedAt}`} data-testid="cloud-trashed-project-card">
+            <div className={styles.trashedBody}>
+              <span className={styles.cover}>
+                <Trash2 className={styles.fileIcon} aria-hidden="true" />
+              </span>
+              <strong dir="auto" title={item.title}>{item.title}</strong>
+              <time dateTime={item.deletedAt}>
+                {isZh ? `删除于 ${formatDeletedAt(item.deletedAt)}` : `Deleted ${formatDeletedAt(item.deletedAt)}`}
+              </time>
+            </div>
+            <div className={styles.trashActions}>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<RefreshCw size={14} />}
+                data-testid="cloud-trash-restore"
+                disabled={locked}
+                onClick={() => void restoreTrashed(item)}
+              >
+                {isZh ? '恢复' : 'Restore'}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className={styles.remove}
+                icon={<Trash2 size={14} />}
+                data-testid="cloud-trash-delete"
+                disabled={locked}
+                onClick={() => {
+                  setTrashErrorMessage('');
+                  setPendingPermanentDelete(item);
+                }}
+              >
+                {isZh ? '彻底删除' : 'Delete permanently'}
+              </Button>
+            </div>
+          </article>;
+        }}
+        renderProject={project => {
           const matchedTemplate = project.templateId ? templates.find(item => item.templateId === project.templateId) : undefined;
           const posterUrl = matchedTemplate?.previewPosterUrl;
           return <article className={styles.card} key={project.projectId}>
@@ -338,6 +463,36 @@ function Projects({
               onChanged={reload} />
           </article>;
         }} />
+      {pendingPermanentDelete && (
+        <Dialog
+          role="alertdialog"
+          className={styles.dialog}
+          inertBackground
+          closeOnEscape
+          onClose={trashBusyId ? undefined : () => setPendingPermanentDelete(null)}
+        >
+          <DialogTitle>{isZh ? '彻底删除设计项目' : 'Delete project permanently'}</DialogTitle>
+          <DialogDescription>
+            {isZh
+              ? `确定要彻底删除「${pendingPermanentDelete.title}」吗？此操作无法撤销。`
+              : `Permanently delete "${pendingPermanentDelete.title}"? This action cannot be undone.`}
+          </DialogDescription>
+          <DialogFooter>
+            <Button size="sm" variant="secondary" disabled={Boolean(trashBusyId)} onClick={() => setPendingPermanentDelete(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              data-testid="cloud-trash-delete-confirm"
+              disabled={Boolean(trashBusyId)}
+              onClick={() => void confirmDeleteTrashed()}
+            >
+              {isZh ? '彻底删除' : 'Delete permanently'}
+            </Button>
+          </DialogFooter>
+        </Dialog>
+      )}
     </div>
   </main>;
 }
@@ -423,10 +578,12 @@ function ProjectSession({
 
   useEffect(() => {
     let live = true;
+    let lostReported = false;
     denialRechecked.current = false;
     const session = createDesignCloudProjectController({
       client, projectId,
       onStateChange: next => {
+        if (!next.hasUnsavedChanges && !unsavedNotesRef.current) lostReported = false;
         onUnsavedDraftChange?.(next.hasUnsavedChanges || unsavedNotesRef.current);
         setState(next);
       },
@@ -458,13 +615,38 @@ function ProjectSession({
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (session.hasUnsavedChanges || unsavedNotesRef.current) { event.preventDefault(); event.returnValue = true; }
     };
+    const onPageHide = (event: PageTransitionEvent) => {
+      // Pages entering bfcache keep their editor state and unsaved drafts intact.
+      if (event.persisted || lostReported) return;
+      const failure = session.getLastSaveFailure();
+      if (!failure) return;
+      const hasMatchingUnsavedDraft =
+        failure.saveMode === 'visual'
+          ? session.hasUnsavedChanges
+          : unsavedNotesRef.current || session.hasUnsavedChanges;
+      if (!hasMatchingUnsavedDraft) return;
+      lostReported = true;
+      try {
+        workbenchHost()?.track('editor_save_failed', {
+          studio: 'design',
+          save_mode: failure.saveMode,
+          ...(failure.statusCode !== undefined ? { status_code: failure.statusCode } : {}),
+          error_code: failure.errorCode,
+          unsaved_changes_lost: true,
+        });
+      } catch {
+        // fail-open: draft-loss telemetry must never interfere with page teardown
+      }
+    };
     window.addEventListener('beforeunload', beforeUnload);
+    window.addEventListener('pagehide', onPageHide);
     const unregister = registerNavigationGuard(() => !(session.hasUnsavedChanges || unsavedNotesRef.current) || window.confirm(discard.current));
     return () => {
       live = false;
       session.dispose();
       unregister();
       window.removeEventListener('beforeunload', beforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
     };
   }, [client, projectId, attempt, refreshSession, onUnsavedDraftChange]);
 
@@ -577,7 +759,9 @@ function ProjectSession({
         }
       }}
       onUnsavedNotesChange={dirtyNotes => {
+        const wasDirty = unsavedNotesRef.current;
         unsavedNotesRef.current = dirtyNotes;
+        if (wasDirty && !dirtyNotes) controller.clearSaveFailure('manual');
         onUnsavedDraftChange?.(controller.hasUnsavedChanges || dirtyNotes);
       }}
       cloud={{

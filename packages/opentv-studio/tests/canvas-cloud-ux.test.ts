@@ -123,7 +123,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     }
   });
 
-  it('rejects batches exceeding the 100-node cloud quote cap before hitting the server', () => {
+  it('rejects batches exceeding the cloud quote cap before hitting the server', () => {
     const nodes = Array.from({ length: TV_CLOUD_QUOTE_MAX_NODES + 2 }, (_, i) =>
       makeNode(`n-${i}`, 'image', { model: 'opendesign:nano-banana-3', status: 'idle' }),
     );
@@ -183,6 +183,22 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.match(
       formatCloudQuoteError(new ApiError('HTTP 504', 504), 'en-US', fallback),
       /timed out|busy/i,
+    );
+    assert.match(
+      formatCloudQuoteError(
+        new ApiError('HTTP 400', 400, { detail: `INVALID_BATCH: Requested node subset is empty or exceeds the ${TV_CLOUD_QUOTE_MAX_NODES}-node batch limit.` }),
+        'zh-CN',
+        fallback,
+      ),
+      new RegExp(`${TV_CLOUD_QUOTE_MAX_NODES}`),
+    );
+    assert.match(
+      formatCloudQuoteError(
+        new ApiError('HTTP 400', 400, { error: 'INVALID_BATCH_COUNT', detail: 'batchCount must be an integer between 1 and 4.' }),
+        'en-US',
+        fallback,
+      ),
+      /1–4/,
     );
   });
 

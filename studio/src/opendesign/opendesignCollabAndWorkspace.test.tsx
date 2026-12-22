@@ -18,6 +18,7 @@ import { CloudProjectActions } from '../../../packages/opendesign-studio/src/com
 import { CloudStudio } from '../../../packages/opendesign-studio/src/components/cloud/CloudStudio';
 import { projectMoveCopy } from '../../../packages/opendesign-studio/src/components/cloud/project-move-copy';
 import { CloudVisualEditPanel } from '../../../packages/opendesign-studio/src/components/cloud/CloudVisualEditPanel';
+import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
 import { CloudWorkspaceSwitcher } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspaceSwitcher';
 import { useCloudWorkspaceSession } from '../../../packages/opendesign-studio/src/components/cloud/useCloudWorkspaceSession';
 import { workspaceReadOnlyState } from '../../../packages/opendesign-studio/src/components/cloud/workspace-readonly-copy';
@@ -27,8 +28,10 @@ import {
   describeVisualElement,
 } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
+import { OpenDesignRouterProvider } from '../../../packages/opendesign-studio/src/router';
 import { OPEN_DESIGN_MESSAGES } from '../../../packages/opendesign-studio/src/i18n/messages';
 import {
+  DesignCloudApiError,
   createDesignCloudClient,
   type DesignCloudClient,
   type DesignCommentRecord,
@@ -38,6 +41,11 @@ import {
   type DesignVersionRecord,
 } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import { createDesignCloudProjectController } from '../../../packages/opendesign-studio/src/providers/design-cloud-controller';
+import {
+  installWorkbenchHost,
+  workbenchHost,
+  type WorkbenchHost,
+} from '../../../packages/opendesign-studio/src/platform/hosted-runtime';
 import type { WorkspaceCollabContext } from '../../../packages/opendesign-studio/src/shims/contracts';
 import { OpenDesignToolbarProvider } from './openDesignToolbar';
 import { cloudExportMenuItems } from '../../../packages/opendesign-studio/src/components/FileViewer';
@@ -1198,6 +1206,454 @@ describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => 
       expect(document.querySelector('[data-testid="cloud-export-html"]')).not.toBeNull();
     } finally {
       rectSpy.mockRestore();
+    }
+  });
+});
+
+describe('OPEND-8241 Design controller save failure scoping against stale retries and edits', () => {
+  it('clears lastSaveFailure on continued editing, in-flight retry, and explicit discard while emitting Lens failure telemetry', async () => {
+    const track = vi.fn();
+    const previousHost = workbenchHost();
+    installWorkbenchHost({
+      apiPrefix: '',
+      fetch: globalThis.fetch.bind(globalThis),
+      track,
+    } as unknown as WorkbenchHost);
+    const capabilities = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const detail: DesignProjectDetail = {
+      projectId: 'proj_save_1',
+      workspaceId: 'ws_team',
+      title: 'Save Scoping Project',
+      visibility: 'team',
+      projectMode: 'editable',
+      headRevision: '1',
+      currentVersionId: 'ver_1',
+      entryFile: 'index.html',
+      ownerMemberId: 'mem_a',
+      isOwner: true,
+      isImported: false,
+      capabilities,
+      files: [{ path: 'index.html', sizeBytes: 10, contentType: 'text/html', sha256: 'abc' }],
+    };
+    let rejectRetry!: (error: unknown) => void;
+    const saveSnapshot = vi.fn()
+      .mockRejectedValueOnce(new DesignCloudApiError(503, 'UPSTREAM_DOWN', 'Service unavailable', true, false))
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectRetry = reject; }));
+    const mockClient = {
+      workspaceId: 'ws_team',
+      workspaceMemberId: 'mem_a',
+      getProject: vi.fn(async () => detail),
+      getProjectState: vi.fn(async (): Promise<DesignProjectState> => ({
+        projectId: 'proj_save_1', headRevision: '1', currentVersionId: 'ver_1',
+        projectMode: 'editable', activeViewers: [], capabilities,
+      })),
+      saveSnapshot,
+    } as unknown as DesignCloudClient;
+    const controller = createDesignCloudProjectController({ client: mockClient, projectId: 'proj_save_1' });
+    try {
+      await controller.initialize();
+      controller.setDirty(true);
+      await expect(controller.saveSnapshot({ source: 'visual', summary: 'edit 1', puts: [] })).rejects.toThrow();
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'visual', status_code: 503, error_code: 'SERVER_ERROR', unsaved_changes_lost: false,
+      }));
+      expect(controller.getLastSaveFailure()).toEqual({ saveMode: 'visual', statusCode: 503, errorCode: 'SERVER_ERROR' });
+
+      // Continuing to edit supersedes the prior failed draft version.
+      controller.setDirty(true);
+      expect(controller.getLastSaveFailure()).toBeNull();
+
+      // An in-flight retry must not expose a stale failure until it actually fails.
+      const pendingRetry = controller.saveSnapshot({ source: 'visual', summary: 'edit 2', puts: [] });
+      expect(controller.mutating).toBe(true);
+      expect(controller.getLastSaveFailure()).toBeNull();
+      rejectRetry(new DesignCloudApiError(502, 'BAD_GATEWAY', 'Bad gateway', true, false));
+      await expect(pendingRetry).rejects.toThrow();
+      expect(controller.getLastSaveFailure()).toEqual({ saveMode: 'visual', statusCode: 502, errorCode: 'SERVER_ERROR' });
+
+      // Explicit discard clears the failure cleanly.
+      controller.setDirty(false);
+      expect(controller.getLastSaveFailure()).toBeNull();
+    } finally {
+      controller.dispose();
+      installWorkbenchHost(previousHost as unknown as WorkbenchHost);
+    }
+  });
+
+  it('tracks speaker-notes 503 failure through permanent pagehide as confirmed lost draft and clears it on revert', async () => {
+    const projectId = 'proj_notes_loss_8241';
+    const workspaceId = 'ws_personal_8241';
+    const track = vi.fn();
+    const previousHost = workbenchHost();
+    const deckHtml = [
+      '<!doctype html><html><body><div class="deck">',
+      '<section class="slide">S1</section>',
+      '<section class="slide">S2</section>',
+      '</div></body></html>',
+    ].join('');
+    const caps = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const manifest = [
+      { path: 'index.html', sizeBytes: deckHtml.length, blobSha256: 'a'.repeat(64), contentType: 'text/html; charset=utf-8' },
+    ];
+    const snapshotBodies: Array<Record<string, unknown>> = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, 'http://127.0.0.1:5173');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname.endsWith(`/projects/${projectId}`)) {
+        return new Response(JSON.stringify({
+          projectId, workspaceId, ownerMemberId: 'mem_1', visibility: 'private', projectMode: 'editable',
+          isOwner: true, capabilities: caps, title: 'Deck 8241', description: '', templateId: 'deck-guizang-editorial',
+          entryPath: 'index.html', headRevision: '1', currentVersionId: 'ver_1',
+          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), filesManifest: manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname.endsWith(`/projects/${projectId}/state`)) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '1', currentVersionId: 'ver_1', updatedAt: new Date().toISOString(),
+          versionCount: 1, openCommentCount: 0, capabilities: caps,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname.endsWith(`/projects/${projectId}/comments`)) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname.endsWith(`/projects/${projectId}/file`)) {
+        return new Response(deckHtml, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      }
+      if (method === 'POST' && url.pathname.endsWith(`/projects/${projectId}/snapshot`)) {
+        if (typeof init?.body === 'string') snapshotBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        return new Response(JSON.stringify({ error: { code: 'UPSTREAM_DOWN', message: 'Service unavailable', retryable: true } }), {
+          status: 503, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (method === 'POST' && url.pathname.endsWith(`/projects/${projectId}/preview-token`)) {
+        return new Response(JSON.stringify({ error: { code: 'PREVIEW_UNAVAILABLE' } }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', mockFetch);
+    installWorkbenchHost({
+      apiPrefix: '',
+      fetch: mockFetch,
+      track,
+    } as unknown as WorkbenchHost);
+
+    const context: WorkspaceCollabContext = {
+      workspaceId, workspaceName: 'Personal', workspaceType: 'personal',
+      workspaceMemberId: 'mem_1', role: 'owner', memberStatus: 'active',
+      lifecycleState: 'active', effectiveWriteAccess: 'writable',
+      permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+    };
+
+    const pageHideHandlers = new Set<EventListener>();
+    const origAdd = window.addEventListener.bind(window);
+    const origRemove = window.removeEventListener.bind(window);
+    const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, opts) => {
+      if (type === 'pagehide' && typeof listener === 'function') pageHideHandlers.add(listener);
+      return origAdd(type, listener, opts);
+    });
+    const removeSpy = vi.spyOn(window, 'removeEventListener').mockImplementation((type, listener, opts) => {
+      if (type === 'pagehide' && typeof listener === 'function') pageHideHandlers.delete(listener);
+      return origRemove(type, listener, opts);
+    });
+    const firePageHide = (persisted: boolean) => {
+      const event = new Event('pagehide');
+      Object.defineProperty(event, 'persisted', { value: persisted });
+      for (const listener of Array.from(pageHideHandlers)) listener(event);
+    };
+
+    try {
+      const mountWorkspace = () => mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignToolbarProvider>
+            <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+              <CloudWorkspace
+                context={context}
+                workspaceMemberId="mem_1"
+                pilotEnabled={false}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignToolbarProvider>
+        </OpenDesignLocaleProvider>,
+      );
+
+      // 1. Notes 503 followed by bfcache (ignored) and then permanent pagehide (confirmed lost draft).
+      const first = mountWorkspace();
+      await flushUi();
+      await flushUi();
+      const notesPanel = first.container.querySelector<HTMLElement>('[data-testid="cloud-speaker-notes-panel"]')!;
+      await act(async () => notesPanel.querySelector<HTMLElement>('[role="textbox"]')!.click());
+      const ta = first.container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+      await act(async () => { setTextareaValue(ta, 'Unsaved speaker note draft'); });
+      await act(async () => { ta.blur(); });
+      await flushUi();
+
+      // Wire payload keeps source='visual' (no documentRevision remount) and omits local telemetrySaveMode.
+      expect(snapshotBodies).toHaveLength(1);
+      expect(snapshotBodies[0]?.source).toBe('visual');
+      expect('telemetrySaveMode' in (snapshotBodies[0] ?? {})).toBe(false);
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'manual', status_code: 503, error_code: 'SERVER_ERROR', unsaved_changes_lost: false,
+      }));
+
+      // bfcache pagehide must NOT emit confirmed draft loss.
+      firePageHide(true);
+      expect(track.mock.calls.filter(([, payload]) => (payload as Record<string, unknown>)?.unsaved_changes_lost === true)).toHaveLength(0);
+
+      // Permanent pagehide MUST emit confirmed lost draft with save_mode='manual'.
+      firePageHide(false);
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'manual', status_code: 503, error_code: 'SERVER_ERROR', unsaved_changes_lost: true,
+      }));
+
+      await act(async () => { first.root.unmount(); });
+      first.container.remove();
+      activeRoots.pop();
+
+      // 2. Reverting speaker notes back to saved text clears the manual save failure so permanent pagehide emits nothing.
+      track.mockClear();
+      const second = mountWorkspace();
+      await flushUi();
+      await flushUi();
+      const secondNotes = second.container.querySelector<HTMLElement>('[data-testid="cloud-speaker-notes-panel"]')!;
+      await act(async () => secondNotes.querySelector<HTMLElement>('[role="textbox"]')!.click());
+      const ta2 = second.container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+      await act(async () => { setTextareaValue(ta2, 'Will revert this draft'); });
+      await act(async () => { ta2.blur(); });
+      await flushUi();
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'manual', status_code: 503, unsaved_changes_lost: false,
+      }));
+
+      await act(async () => secondNotes.querySelector<HTMLElement>('[role="textbox"]')!.click());
+      const ta2Revert = second.container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+      await act(async () => { setTextareaValue(ta2Revert, ''); });
+      await flushUi();
+
+      firePageHide(false);
+      expect(track.mock.calls.filter(([, payload]) => (payload as Record<string, unknown>)?.unsaved_changes_lost === true)).toHaveLength(0);
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+      installWorkbenchHost(previousHost as unknown as WorkbenchHost);
+    }
+  });
+});
+
+describe('OPEND-7909 Cloud Design Trash tab and restore/delete lifecycle', () => {
+  it('opens on Trash via ?tab=trash, lists trashed projects, restores with verbatim microsecond deletedAt, and permanently deletes after confirmation', async () => {
+    const originalUrl = window.location.href;
+    window.history.replaceState(null, '', '/design?tab=trash');
+    const deletedStamp = '2026-12-22 07:30:12.123456+00';
+    let trashed = [
+      {
+        projectId: 'proj_trash_1',
+        workspaceId: 'ws_1',
+        title: 'Aster Atelier',
+        deletedAt: deletedStamp,
+        canManageProject: true,
+      },
+      {
+        projectId: 'proj_trash_2',
+        workspaceId: 'ws_1',
+        title: 'Temp Draft',
+        deletedAt: '2026-12-22 07:31:00.654321+00',
+        canManageProject: true,
+      },
+    ];
+    const restoreCalls: Array<{ id: string; body: unknown }> = [];
+    const deleteCalls: Array<{ id: string; body: unknown }> = [];
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'https://studio.test');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === '/api/design/templates') {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === '/api/design/workspaces/ws_1/projects') {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === '/api/design/trash') {
+        return new Response(JSON.stringify({ projects: trashed }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      const restoreMatch = /^\/api\/design\/projects\/([^/]+)\/restore$/.exec(url.pathname);
+      if (method === 'POST' && restoreMatch) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        restoreCalls.push({ id: restoreMatch[1]!, body });
+        trashed = trashed.filter(item => item.projectId !== restoreMatch[1]);
+        return new Response(JSON.stringify({ projectId: restoreMatch[1], workspaceId: 'ws_1', action: 'restore', deletedAt: null }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const deleteMatch = /^\/api\/design\/projects\/([^/]+)\/delete$/.exec(url.pathname);
+      if (method === 'POST' && deleteMatch) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        deleteCalls.push({ id: deleteMatch[1]!, body });
+        trashed = trashed.filter(item => item.projectId !== deleteMatch[1]);
+        return new Response(JSON.stringify({ projectId: deleteMatch[1], workspaceId: 'ws_1', action: 'delete', deletedAt: null }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    }));
+
+    try {
+      const { CloudWorkspace } = await import('../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace');
+      const { OpenDesignRouterProvider } = await import('../../../packages/opendesign-studio/src/router');
+      const { container } = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignRouterProvider route={{ kind: 'home', view: 'projects' }} onNavigate={() => {}}>
+            <CloudWorkspace
+              context={{
+                workspaceId: 'ws_1', workspaceName: 'Personal', workspaceType: 'personal',
+                workspaceMemberId: 'mem_1', role: 'owner', memberStatus: 'active',
+                lifecycleState: 'active', effectiveWriteAccess: 'writable',
+                permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+              }}
+              workspaceMemberId="mem_1"
+              authenticated
+              pilotEnabled={false}
+              select={async () => {}}
+              logout={async () => {}}
+              refreshSession={async () => {}}
+            />
+          </OpenDesignRouterProvider>
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      await flushUi();
+
+      const trashTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'))
+        .find(btn => btn.textContent?.includes('回收站'));
+      expect(trashTab?.getAttribute('aria-pressed')).toBe('true');
+      expect(container.querySelectorAll('[data-testid="cloud-trashed-project-card"]')).toHaveLength(2);
+      expect(container.textContent).toContain('Aster Atelier');
+
+      // Restore first trashed project with exact PostgreSQL microsecond deletedAt timestamp.
+      const restoreBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-trash-restore"]')!;
+      await act(async () => { restoreBtn.click(); });
+      await flushUi();
+      await flushUi();
+      expect(restoreCalls).toEqual([{ id: 'proj_trash_1', body: { workspaceId: 'ws_1', deletedAt: deletedStamp } }]);
+      expect(container.querySelectorAll('[data-testid="cloud-trashed-project-card"]')).toHaveLength(1);
+
+      // Permanently delete remaining trashed project via confirmation dialog.
+      const deleteBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-trash-delete"]')!;
+      await act(async () => { deleteBtn.click(); });
+      await flushUi();
+      const confirmBtn = document.querySelector<HTMLButtonElement>('[data-testid="cloud-trash-delete-confirm"]')!;
+      expect(confirmBtn).not.toBeNull();
+      await act(async () => { confirmBtn.click(); });
+      await flushUi();
+      await flushUi();
+      expect(deleteCalls).toEqual([{ id: 'proj_trash_2', body: { workspaceId: 'ws_1', deletedAt: '2026-12-22 07:31:00.654321+00' } }]);
+      expect(container.querySelector('[data-testid="cloud-trash-empty"]')).not.toBeNull();
+    } finally {
+      window.history.replaceState(null, '', originalUrl);
+    }
+  });
+});
+
+describe('OPEND-8435 Companion fullscreen does not oscillate when host bridge updates', () => {
+  it('calls onToggleFullscreen exactly once on enter and once on exit without bouncing on re-renders', async () => {
+    const { CloudFileViewer } = await import('../../../packages/opendesign-studio/src/components/FileViewer');
+    const { installWorkbenchHost } = await import('../../../packages/opendesign-studio/src/platform/hosted-runtime');
+    const calls: boolean[] = [];
+    let toggleFn: (() => void) | null = null;
+    const makeHost = () => ({
+      embedded: true,
+      theme: 'light' as const,
+      apiPrefix: '',
+      assetPrefix: '/',
+      snapshot: () => ({ href: 'https://studio.test/design', theme: 'light' as const, locale: 'zh-CN' as const, locales: ['zh-CN' as const], account: { signedIn: true, email: 'a@b.c' }, tokens: {} }),
+      subscribe: () => () => {},
+      navigate: async () => true,
+      back: async () => true,
+      setLeaveGuard: () => {},
+      fetch: globalThis.fetch,
+      track: () => {},
+      setLocale: () => {},
+      openSettings: () => {},
+      signIn: () => {},
+      registerFullscreenToggle: (fn: (() => void) | null) => { toggleFn = fn; },
+      onToggleFullscreen: (next: boolean) => { calls.push(next); },
+      storage: { migrationDaemonOrigin: () => null, read: async () => null, write: async () => {} },
+    });
+    installWorkbenchHost(makeHost());
+    try {
+      const client = createDesignCloudClient('ws_1', undefined, 'mem_1');
+      const project = {
+        projectId: 'p_fs', workspaceId: 'ws_1', ownerMemberId: 'mem_1', visibility: 'private' as const,
+        projectMode: 'editable' as const, isOwner: true, title: 'FS Demo', description: '',
+        templateId: null, entryPath: 'index.html', headRevision: '1', currentVersionId: 'v1',
+        createdAt: '2026-12-22T00:00:00Z', updatedAt: '2026-12-22T00:00:00Z',
+        capabilities: {
+          canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+          canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+        },
+        filesManifest: [{ path: 'index.html', sizeBytes: 12, blobSha256: 'a'.repeat(64), contentType: 'text/html' }],
+      };
+      const controller = {
+        mutating: false,
+        setViewingFile: vi.fn(),
+        setDirty: vi.fn(),
+        readFileText: vi.fn(async () => '<html><body>Hi</body></html>'),
+        buildFileUrl: () => '/api/design/projects/p_fs/file',
+        restoreVersion: vi.fn(),
+      } as unknown as Parameters<typeof CloudFileViewer>[0]['controller'];
+      const comments = {
+        comments: [], previews: [], unreadCount: 0, openCount: 0, canComment: true, pending: false,
+        save: vi.fn(), resolve: vi.fn(), reopen: vi.fn(), remove: vi.fn(), refresh: vi.fn(),
+      } as unknown as Parameters<typeof CloudFileViewer>[0]['comments'];
+      const baseProps = {
+        controller,
+        state: {
+          project, headRevision: '1', remoteHeadRevision: '1', hasUnsavedChanges: false,
+          conflict: false, busy: false, accessDenied: false, activeViewers: [],
+        } as unknown as Parameters<typeof CloudFileViewer>[0]['state'],
+        cloud: { project, client },
+        fileName: 'index.html',
+        onSelectFile: vi.fn(),
+        source: false,
+        onSourceChange: vi.fn(),
+        comments,
+        onReload: vi.fn(),
+      };
+      const { root, container } = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <CloudFileViewer {...baseProps} />
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      expect(toggleFn).not.toBeNull();
+      await act(async () => { toggleFn!(); });
+      expect(calls).toEqual([true]);
+      // Reinstall a brand-new host object and re-render FileViewer (simulating parent state update)
+      installWorkbenchHost(makeHost());
+      await act(async () => {
+        root.render(
+          <OpenDesignLocaleProvider locale="zh-CN">
+            <CloudFileViewer {...baseProps} />
+          </OpenDesignLocaleProvider>,
+        );
+      });
+      await flushUi();
+      expect(calls).toEqual([true]);
+      // Exit fullscreen via CloudStudio button
+      const exitBtn = container.querySelector<HTMLButtonElement>('button[aria-label="退出全屏"]');
+      expect(exitBtn).not.toBeNull();
+      await act(async () => { exitBtn!.click(); });
+      expect(calls).toEqual([true, false]);
+    } finally {
+      installWorkbenchHost(undefined);
     }
   });
 });
