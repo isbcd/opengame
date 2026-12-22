@@ -113,7 +113,7 @@ function gameBookmark(pathname: string): { path: string; slug?: string } | null 
   const id = decodeSegment(match[1]);
   if (!id.trim() || id === '.' || id === '..' || /[\\/%]|^[a-z]:/i.test(id)
     || Array.from(id).some(char => char.charCodeAt(0) < 32) || NON_SPA_FILE_EXTENSION.test(id)) return null;
-  return path.includes('/play/') ? { path: gameHome, slug: id } : { path: '/editor/' + encodeURIComponent(id) };
+  return { path: gameHome, slug: id };
 }
 
 export function gameBookmarkRedirect(pathname: string, search: string, hash = ''): string | null {
@@ -129,7 +129,6 @@ export function gameBookmarkRedirect(pathname: string, search: string, hash = ''
   const fields = search.replace(/^\?/, '').split('&').filter(field => {
     if (!field) return false;
     const key = new URLSearchParams(field).keys().next().value;
-    if (key === 'project' && bookmark.path.startsWith('/editor/')) return false;
     return key !== 'page' && (!home || (key !== 'id' && key !== 'game'));
   });
   if (home && game) fields.push(new URLSearchParams({ game }).toString());
@@ -216,8 +215,7 @@ export function isStandaloneSpaPath(
   if (normalized === '/') return isWorkspaceSettingsPage(search, hash, capabilities);
   if (parseLocalizedModelHubPath(pathname)) return true;
   if (matchesPrefix(normalized, '/editor')) return false;
-  const bookmark = gameBookmark(pathname);
-  if (bookmark) return !bookmark.path.startsWith('/editor/');
+  if (gameBookmark(pathname)) return true;
   if (/^\/(?:studios\/)?game\//.test(pathname)) {
     const scene = /^\/studios\/game\/([^/]+)$/.exec(normalized)?.[1];
     return Boolean(scene && findTechniqueStudio('game')?.scenes.some(id => id === scene));
@@ -233,7 +231,7 @@ export function isStandaloneSpaPath(
 
 /** Extract the project ID from `/editor/:projectId`, if present. */
 export function editorProjectIdFromPath(pathname: string): string | null {
-  const path = gameBookmark(pathname)?.path ?? normalizePathname(pathname);
+  const path = normalizePathname(pathname);
   const match = path.match(/^\/editor\/([^/]+)$/);
   if (!match) return null;
   return decodeSegment(match[1]);
@@ -287,7 +285,6 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
   if (bookmark) {
     query.delete('page');
     if (bookmark.slug) query.set('game', bookmark.slug);
-    if (bookmark.path.startsWith('/editor/')) query.delete('project');
   }
   // The dedicated editorial pathname owns its destination even when old query
   // selectors are retained verbatim during a redirect.

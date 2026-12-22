@@ -34,15 +34,16 @@ test('routePreloadKeyForPath covers canonical and alias Explore, Design, and Gam
   assert.equal(routePreloadKeyForPath('/design/projects'), null);
   assert.equal(routePreloadKeyForPath('/design/projects/abc-123'), null);
 
-  // Game Studio routes (canonical + legacy alias, excluding explore/editor/project aliases)
+  // Game Studio routes (canonical + legacy alias, excluding explore/project aliases)
   assert.equal(routePreloadKeyForPath('/game'), 'game');
   assert.equal(routePreloadKeyForPath('/game/'), 'game');
   assert.equal(routePreloadKeyForPath('/game/play/game-123'), 'game');
   assert.equal(routePreloadKeyForPath('/game/explore'), 'explore');
   assert.equal(routePreloadKeyForPath('/game/app/explore'), 'explore');
   assert.equal(routePreloadKeyForPath('/studios/game/explore'), 'explore');
-  assert.equal(routePreloadKeyForPath('/game/editor/game-123'), null);
-  assert.equal(routePreloadKeyForPath('/studios/game/editor/game-123'), null);
+  assert.equal(routePreloadKeyForPath('/game/editor/game-123'), 'game');
+  assert.equal(routePreloadKeyForPath('/studios/game/editor/game-123'), 'game');
+  assert.equal(routePreloadKeyForPath('/game/app/editor/game-123'), 'game');
   assert.equal(routePreloadKeyForPath('/game/projects'), null);
   assert.equal(routePreloadKeyForPath('/game/projects/game-123'), null);
   assert.equal(routePreloadKeyForPath('/studios/game'), 'game');
