@@ -183,6 +183,7 @@ const rawConfigSchema = z.object({
   PILOT_TURN_TIMEOUT_MINUTES: z.coerce.number().int().min(1).max(24 * 60).default(DEFAULT_PILOT_TURN_TIMEOUT_MINUTES),
   // Workspace library storage quota (OPEND-8106). Hard blocking is opt-in; the default is observe-only (usage API,
   // warning levels) so public quota commitments and enforcement can be switched on per environment.
+  // Enable only after the historical backfill finishes and a full audit reports no differences.
   LIBRARY_QUOTA_HARD_BLOCK_ENABLED: booleanEnv.default(false),
   // JSON object of plan name -> GiB, merged over the defaults (Free=1, Plus=5, Pro=20, Max=100, Enterprise=500).
   LIBRARY_QUOTA_TIERS_GIB_JSON: optionalNonEmptyString,

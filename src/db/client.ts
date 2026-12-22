@@ -21,7 +21,6 @@ export interface DbPoolOptions {
   idleTimeoutMs?: number;
   connectionTimeoutMs?: number;
   statementTimeoutMs?: number;
-  lockTimeoutMs?: number;
   allowExitOnIdle?: boolean;
 }
 
@@ -123,7 +122,6 @@ export function createDbPool(options: DbPoolOptions): pg.Pool {
     max: options.max ?? 20,
     idleTimeoutMillis: options.idleTimeoutMs ?? 30_000,
     connectionTimeoutMillis: options.connectionTimeoutMs ?? 10_000,
-    lock_timeout: options.lockTimeoutMs,
     statement_timeout: options.statementTimeoutMs ?? DEFAULT_PG_STATEMENT_TIMEOUT_MS,
     allowExitOnIdle: options.allowExitOnIdle ?? false,
   });

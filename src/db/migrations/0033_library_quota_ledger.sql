@@ -130,28 +130,3 @@ DROP TRIGGER IF EXISTS "trg_library_quota_upload_ticket" ON "upload_tickets";
 CREATE TRIGGER "trg_library_quota_upload_ticket" AFTER UPDATE OF "state" ON "upload_tickets"
   FOR EACH ROW WHEN (NEW."state" IN ('committed', 'failed', 'expired') AND OLD."state" IS DISTINCT FROM NEW."state")
   EXECUTE FUNCTION "library_quota_sync_upload_ticket"();
---> statement-breakpoint
--- Installing triggers first holds off concurrent writers until the backfill and trigger definitions commit together.
--- Trashed assets count as `trash`. When several
--- versions point at the same Shelf object (workspace, project, path) only the newest is counted.
-INSERT INTO "library_quota_ledger" ("workspace_id", "asset_id", "asset_version_id", "size_bytes", "state", "shelf_project_id", "shelf_path")
-SELECT v."workspace_id", v."asset_id", v."id", v."size_bytes",
-       CASE WHEN v."trashed" THEN 'trash' ELSE 'active' END,
-       v."shelf_project_id", v."shelf_path"
-FROM (
-  SELECT av."workspace_id", av."asset_id", av."id", av."size_bytes", av."shelf_project_id", av."shelf_path", a."trashed",
-         ROW_NUMBER() OVER (
-           PARTITION BY av."workspace_id", av."shelf_project_id", av."shelf_path"
-           ORDER BY av."created_at" DESC, av."id" DESC
-         ) AS rn
-  FROM "asset_versions" av
-  JOIN "assets" a ON a."id" = av."asset_id"
-) v
--- After the original backfill, deleting a newer Shelf version must not resurrect its uncharged predecessor.
-WHERE (v."shelf_path" IS NULL OR v."shelf_project_id" IS NULL OR v.rn = 1)
-  AND NOT EXISTS (
-    SELECT 1 FROM drizzle.__drizzle_migrations
-    WHERE created_at = 1798100000000
-      AND hash = 'ad575c02d7499dc3cf3e4f526ae1480d24420d053227f09fefb687d18eba4e9f'
-  )
-ON CONFLICT ("asset_version_id") DO NOTHING;

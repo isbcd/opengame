@@ -1,8 +1,9 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { isMain } from '../../shared/entry.ts';
-import { createDb, createDbPool } from './client.ts';
+import { createDbPool } from './client.ts';
 
 const MIGRATION_LOCK_KEY = 'openmotion:db:migrate';
 const DEFAULT_MIGRATIONS_FOLDER = fileURLToPath(new URL('./migrations', import.meta.url));
@@ -12,14 +13,15 @@ export interface RunMigrationsOptions {
   migrationsFolder?: string;
   /**
    * PostgreSQL statement timeout in ms for the migration pool.
-   * Defaults to `0` (disabled) so long DDL statements
+   * Defaults to `0` (disabled) so `pg_advisory_lock` waits and long DDL statements
    * use `MIGRATION_TIMEOUT_MS` rather than the 30s request-pool default.
    */
   statementTimeoutMs?: number;
 }
 
 /**
- * Bound each lock wait independently of the time needed to run a large backfill.
+ * Build the dedicated migration pool with `statement_timeout` disabled (`0`) by default
+ * so `pg_advisory_lock` waits and long DDL statements follow `MIGRATION_TIMEOUT_MS`.
  */
 export function createMigrationPool(options: {
   connectionString: string;
@@ -28,7 +30,6 @@ export function createMigrationPool(options: {
   return createDbPool({
     connectionString: options.connectionString,
     max: 2,
-    lockTimeoutMs: 5_000,
     statementTimeoutMs: options.statementTimeoutMs ?? 0,
     allowExitOnIdle: true,
   });
@@ -52,8 +53,14 @@ export async function runMigrations(options: RunMigrationsOptions = {}): Promise
   try {
     await lockClient.query('SELECT pg_advisory_lock(hashtext($1))', [MIGRATION_LOCK_KEY]);
     try {
-      const db = createDb(pool);
-      await migrate(db, { migrationsFolder });
+      const client = await pool.connect();
+      try {
+        // Bound DDL lock waits without timing out replicas waiting for the startup advisory lock.
+        await client.query("SET lock_timeout = '5s'");
+        await migrate(drizzle(client), { migrationsFolder });
+      } finally {
+        client.release();
+      }
     } finally {
       await lockClient.query('SELECT pg_advisory_unlock(hashtext($1))', [MIGRATION_LOCK_KEY]);
     }
