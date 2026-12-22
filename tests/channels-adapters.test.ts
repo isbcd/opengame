@@ -15,6 +15,10 @@ import { createPgChannelActorAuthorizer } from '../src/channels/cloud-runtime-he
 import { buildChannelCredentialAad, ChannelCredentialCipher, fetchWithRetryAfter } from '../src/channels/crypto.ts';
 import { createChannelGatewayManager } from '../src/channels/gateway-manager.ts';
 import { CHANNEL_STATIC_COPY } from '../src/channels/i18n.ts';
+import {
+  buildPersonalAgentOutboundMessage,
+  type ChannelRouterDeps,
+} from '../src/channels/router-helpers.ts';
 import { createChannelRouter } from '../src/channels/router.ts';
 import { createChannelService } from '../src/channels/service.ts';
 import {
@@ -306,6 +310,7 @@ test('attachment downloader blocks private DNS, compressed IPv4-mapped IPv6, NAT
   await assert.rejects(() => downloadInboundAttachment('https://example.test/a', {
     dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     maxBytes: 8,
+    allowUnpinnedFetch: true,
     fetchImpl: async () => new Response(body, { status: 200 }),
   }));
 });
@@ -344,7 +349,7 @@ test('attachment downloader pins validated DNS addresses at connect time and blo
     /host mismatch blocked/,
   );
 
-  // TOCTOU rebinding under custom fetchImpl (1st lookup public, 2nd lookup loopback -> rejected)
+  // TOCTOU rebinding under explicitly opted-in unpinned test fetchImpl (1st lookup public, 2nd lookup loopback -> rejected)
   let rebindCalls = 0;
   await assert.rejects(
     () => downloadInboundAttachment('https://rebind.example.test/file.bin', {
@@ -354,11 +359,31 @@ test('attachment downloader pins validated DNS addresses at connect time and blo
           ? [{ address: '93.184.216.34', family: 4 }]
           : [{ address: '127.0.0.1', family: 4 }];
       },
+      allowUnpinnedFetch: true,
       fetchImpl: async () => new Response('should-not-connect', { status: 200 }),
     }),
     /private address/,
   );
   assert.equal(rebindCalls, 2);
+
+  // Passing fetchImpl WITHOUT allowUnpinnedFetch must NOT bypass pinned undici dispatcher
+  let unbypassedCalls = 0;
+  let unbypassedFetchInvoked = false;
+  await assert.rejects(
+    () => downloadInboundAttachment('https://no-bypass.example.test:1/file.bin', {
+      timeoutMs: 120,
+      dnsLookup: async () => {
+        unbypassedCalls += 1;
+        return [{ address: '93.184.216.34', family: 4 }];
+      },
+      fetchImpl: async () => {
+        unbypassedFetchInvoked = true;
+        return new Response('bypassed', { status: 200 });
+      },
+    }),
+  );
+  assert.equal(unbypassedFetchInvoked, false, 'fetchImpl must not bypass pinned undici dispatcher by default');
+  assert.equal(unbypassedCalls, 1, 'Pinned undici path must resolve hostname strictly once even when fetchImpl is passed');
 
   // Real undici pinned Agent path invokes dnsLookup strictly ONCE (no second connect-time DNS re-query)
   let pinnedCalls = 0;
@@ -372,6 +397,152 @@ test('attachment downloader pins validated DNS addresses at connect time and blo
     },
   }));
   assert.equal(pinnedCalls, 1, 'Pinned undici transport must resolve DNS once and reuse the pinned IP');
+});
+
+test('router inbound attachment download resolves hostname strictly once and never passes deps.fetchImpl', async () => {
+  let dnsLookups = 0;
+  const fetchUrls: string[] = [];
+  const channel: DecryptedChannel = {
+    id: 'ch-pin-router',
+    workspaceId: 'ws-pin',
+    ownerId: 'owner-pin',
+    platform: 'discord',
+    name: 'Pinned Router Bot',
+    enabled: true,
+    transport: 'discord_gateway',
+    config: normalizeChannelConfig('discord', { accessPolicy: 'open', groupRequireMention: false }),
+    credentialsKeyVersion: 1,
+    credentialsEncrypted: 'enc',
+    credentials: { botToken: 'tok_pin_test' },
+    webhookSecretHash: null,
+    botIdentity: { botId: 'bot-pin', botName: 'PinBot' },
+    status: 'connected',
+    lastError: null,
+    lastConnectedAt: null,
+    lastEventAt: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  const routerDeps: ChannelRouterDeps = {
+    store: {
+      getSession: async () => null,
+      upsertSession: async (input) => ({
+        id: 'sess-pin-1',
+        ...input,
+        externalSenderName: input.externalSenderName ?? null,
+        contextMeta: input.contextMeta ?? null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }),
+      recordMessage: async (input) => ({
+        id: 'msg-pin-1',
+        ...input,
+        externalEventId: input.externalEventId ?? null,
+        externalSenderId: input.externalSenderId ?? null,
+        superAgentChatId: input.superAgentChatId ?? null,
+        error: input.error ?? null,
+        createdAt: new Date().toISOString(),
+      }),
+      updateRuntimeState: async () => {},
+    } as never,
+    coordinator: createLocalChannelCoordinator(),
+    runner: {
+      runTurn: async () => ({
+        chatId: 'sa-pin-1',
+        state: 'idle',
+        assistantText: 'Processed',
+        artifacts: [],
+        approvals: [],
+      }),
+      stopTurn: async () => {},
+      answerApproval: async (_o, chatId) => ({ chatId, state: 'idle', assistantText: 'ok', artifacts: [], approvals: [] }),
+      getChat: async () => null,
+      uploadAttachment: async (_o, input) => ({
+        id: 'att-pin-1',
+        kind: 'image',
+        title: input.filename,
+        mimeType: input.mimeType,
+      }),
+    },
+    publicOrigin: 'https://studio.example.test',
+    previewOrigin: 'https://preview.example.test',
+    dnsLookup: async () => {
+      dnsLookups += 1;
+      return [{ address: '93.184.216.34', family: 4 }];
+    },
+    fetchImpl: (async (input: Parameters<typeof fetch>[0]) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      fetchUrls.push(url);
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch,
+  };
+  const router = createChannelRouter(routerDeps);
+  await router.handleInbound(
+    channel,
+    {
+      channelId: channel.id,
+      platform: 'discord',
+      eventId: 'evt-pin-1',
+      chatId: 'dm-pin-1',
+      threadKey: 'dm-pin-1',
+      senderId: 'user-pin-1',
+      chatType: 'dm',
+      isMentioned: true,
+      text: 'Inspect attachment',
+      attachments: [
+        {
+          filename: 'diagram.png',
+          mimeType: 'image/png',
+          url: 'https://cdn-attach.example.test:1/diagram.png',
+        },
+      ],
+    },
+    {
+      adapter: {
+        platform: 'discord',
+        testConnection: async () => ({ ok: true }),
+        sendMessage: async () => ({ messageId: 'm-1' }),
+      },
+    },
+  );
+  assert.equal(dnsLookups, 1, 'Router inbound attachment download must resolve hostname strictly once');
+  assert.equal(
+    fetchUrls.some((u) => u.includes('cdn-attach.example.test')),
+    false,
+    `Router must never route attachment URL through deps.fetchImpl, saw: ${JSON.stringify(fetchUrls)}`,
+  );
+
+  // Also verify Odi outbound replies include direct ${publicOrigin}/odi link and resolve /design-preview/ via previewOrigin
+  const odiMsg = await buildPersonalAgentOutboundMessage({
+    deps: routerDeps,
+    owner: { workspaceId: 'ws-pin', ownerId: 'owner-pin' },
+    channel,
+    event: {
+      channelId: channel.id,
+      platform: 'feishu',
+      eventId: 'evt-odi-link',
+      chatId: 'oc-odi',
+      threadKey: 'oc-odi',
+      senderId: 'ou-odi',
+      chatType: 'dm',
+      isMentioned: true,
+      text: 'Here is my design preview',
+    },
+    dryRun: false,
+    paRes: {
+      text: 'Preview ready',
+      links: [{ label: 'Preview', url: '/design-preview/proj-1/index.html' }],
+      actions: [],
+    },
+  });
+  assert.ok(
+    odiMsg.links?.some((l) => l.url === 'https://studio.example.test/odi'),
+    `Expected ${JSON.stringify(odiMsg.links)} to contain https://studio.example.test/odi`,
+  );
+  assert.ok(
+    odiMsg.links?.some((l) => l.url === 'https://preview.example.test/design-preview/proj-1/index.html'),
+    `Expected preview link to use previewOrigin, got: ${JSON.stringify(odiMsg.links)}`,
+  );
 });
 
 test('429 Retry-After is retried with a bounded delay', async () => {

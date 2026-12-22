@@ -12,11 +12,25 @@ import { after, before, describe, it } from 'node:test';
 import { CLOUD_API_PREFIX } from '../../shared/api-paths.ts';
 import { normalizeChannelConfig } from '../../shared/channels.ts';
 import { InMemoryAuthCache } from '../../src/auth/store.ts';
+import { createTurnJobConsumerHandler, createWorkerTurnJobBridge, runWithChannelInboundContext } from '../../src/channels/cloud-turn-job-bridge.ts';
 import { ChannelCredentialCipher } from '../../src/channels/crypto.ts';
 import { createPgChannelStore } from '../../src/channels/stores/pg-store.ts';
+import { createLocalChannelCoordinator } from '../../src/channels/stores/redis-coord.ts';
+import { createRedisCloudTurnJobPort } from '../../src/channels/turn-job-port.ts';
+import type { ChannelUploadedAttachment } from '../../src/channels/types.ts';
 import { createApiApp } from '../../src/entrypoints/api.ts';
+import { deliverChannelCallback } from '../../src/entrypoints/worker-channels.ts';
+import { createPgAuthStore } from '../../src/auth/store.ts';
+import { createDbHandle } from '../../src/db/client.ts';
+import { runMigrations } from '../../src/db/migrate.ts';
+import { createRedisClient } from '../../src/infra/redis.ts';
 import { createFeishuSimulator, nodeHttpFetch } from '../harness/channel-simulator.ts';
-import type { ReplicaProcessHandle } from '../harness/dual-replica-env.ts';
+import {
+  listOp8148CnContainers,
+  startDualReplicaEnv,
+  type DualReplicaEnv,
+  type ReplicaProcessHandle,
+} from '../harness/dual-replica-env.ts';
 import { createFakeAmrBillingServer } from '../harness/fake-amr-billing.ts';
 import {
   apiPath,
@@ -397,6 +411,278 @@ describe('OPEND-8148 Looper Channels E2E: Real worker-channels Turn Execution, F
       }
       await feishuSim.close();
       await fakeAmr.close();
+    }
+  });
+});
+
+describe('OPEND-8148 Feishu Cloud Media, Async Odi & Inbound Attachments E2E (real PG + Redis)', () => {
+  let env: DualReplicaEnv;
+  let dbHandle: ReturnType<typeof createDbHandle>;
+  let redis: ReturnType<typeof createRedisClient>;
+  let ownerA: { userId: string; workspaceId: string };
+
+  before(async () => {
+    env = await startDualReplicaEnv();
+    await runMigrations({ connectionString: env.databaseUrl });
+    dbHandle = createDbHandle({ connectionString: env.databaseUrl, max: 6 });
+    redis = createRedisClient(env.redisUrl, 'command');
+    const authStore = createPgAuthStore(dbHandle.db);
+    const projected = await authStore.projectAmrUserAndWorkspace({
+      appUserId: 'app-user-feishu-media',
+      oidcSub: 'oidc:app-user-feishu-media',
+      email: 'feishu-media@opendesign.test',
+      displayName: 'Media Owner',
+      externalWorkspaceId: 'ext-ws-feishu-media',
+      workspaceName: 'Workspace Media',
+      role: 'owner',
+    });
+    ownerA = { userId: projected.user.id, workspaceId: projected.workspace.id };
+  });
+
+  after(async () => {
+    await redis?.quit().catch((err) => {
+      // fail-open: ignore quit error during E2E teardown
+      void err;
+    });
+    await dbHandle?.close().catch((err) => {
+      // fail-open: ignore pool close error during E2E teardown
+      void err;
+    });
+    await env?.teardown();
+    if (env) {
+      const remaining = (await listOp8148CnContainers()).filter(
+        (name) => name === env.pgContainerName || name === env.redisContainerName,
+      );
+      assert.deepEqual(remaining, [], `Expected zero lingering containers for ${env.id}`);
+    }
+  });
+
+  it('round-trips PNG bytes via real Redis callback to Feishu /open-apis/im/v1/images + Card 2.0 image_key, runs async Odi past syncTimeoutMs, and forwards inbound attachments', async () => {
+    const feishuSim = await createFeishuSimulator();
+    const cipher = new ChannelCredentialCipher({
+      AUTH_MODE: 'oidc',
+      ALLOW_INSECURE_DEV_AUTH: false,
+      NODE_ENV: 'production',
+      APP_DEPLOYMENT_MODE: 'cloud',
+      CHANNEL_CREDENTIAL_ENCRYPTION_KEY: `v1:${KEK_V1}`,
+    });
+    const store = createPgChannelStore(dbHandle.db, cipher);
+    const channel = await store.create({
+      id: randomUUID(),
+      workspaceId: ownerA.workspaceId,
+      ownerId: ownerA.userId,
+      platform: 'feishu',
+      name: 'Redis PNG & Async Odi Feishu',
+      enabled: false,
+      transport: 'feishu_ws',
+      config: normalizeChannelConfig('feishu', {
+        domain: 'feishu',
+        accessPolicy: 'allowlist',
+        allowedSenders: ['ou_media_owner'],
+      }),
+      credentials: {
+        appId: 'cli_media_redis',
+        appSecret: ['sec', 'media', 'redis', '1234567890'].join('_'),
+      },
+      botIdentity: null,
+      webhookSecretHash: null,
+    });
+
+    const samplePng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const redisTurnJobs = createRedisCloudTurnJobPort(redis);
+    const rewriteFeishuFetch = ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      return nodeHttpFetch(rawUrl.replace(FEISHU_OPEN_ORIGIN, feishuSim.httpBaseUrl), init);
+    }) as typeof fetch;
+
+    const capturedDirectAttachments: ChannelUploadedAttachment[][] = [];
+    const bridge = createWorkerTurnJobBridge(redisTurnJobs, {
+      syncTimeoutMs: 80,
+      asyncTimeoutMs: 5_000,
+      asyncPollIntervalMs: 25,
+    });
+    const consumer = redisTurnJobs.startConsumer!(
+      createTurnJobConsumerHandler({
+        turnJobs: redisTurnJobs,
+        routerDeps: {
+          store,
+          coordinator: createLocalChannelCoordinator(),
+          runner: bridge.runner,
+          publicOrigin: 'https://cloud-e2e.example.test',
+        },
+        runner: {
+          uploadAttachment: async (_owner, input) => ({
+            id: 'att-redis-1',
+            kind: 'image',
+            title: input.filename,
+            mimeType: input.mimeType,
+            sizeBytes: input.bytes.byteLength,
+          }),
+          runTurn: async (_owner, input) => {
+            capturedDirectAttachments.push(input.attachments ?? []);
+            return {
+              chatId: 'sa-media-1',
+              state: 'idle',
+              assistantText: 'Image ready',
+              artifacts: [],
+              approvals: [],
+            };
+          },
+          stopTurn: async () => {},
+          answerApproval: async (_o, chatId) => ({ chatId, state: 'idle', assistantText: 'ok', artifacts: [], approvals: [] }),
+          getChat: async () => null,
+        },
+        sessions: {
+          listSessions: async () => [],
+          inspectSession: async () => null,
+          searchSessions: async () => [],
+          createAndRunSession: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 260));
+            return {
+              chatId: 'sa-async-redis-1',
+              state: 'idle',
+              assistantText: 'Async Redis Odi finished past syncTimeoutMs',
+              artifacts: [],
+              approvals: [],
+            };
+          },
+          sendToSession: async () => ({ chatId: 'sa-async-redis-1', state: 'idle', assistantText: 'sent', artifacts: [], approvals: [] }),
+          stopSession: async () => {},
+          answerSessionApproval: async () => ({ chatId: 'sa-async-redis-1', state: 'idle', assistantText: 'ok', artifacts: [], approvals: [] }),
+          renameSession: async () => true,
+        },
+      }),
+      { pollIntervalMs: 25 },
+    );
+
+    try {
+      // 1. Outbound PNG media round-trip through real Redis -> deliverChannelCallback -> Feishu /images + Card 2.0 image_key
+      const deliveryId = `cb-png-${randomUUID()}`;
+      await redisTurnJobs.enqueueCallback!({
+        deliveryId,
+        jobId: `job-png-${randomUUID()}`,
+        channelId: channel.id,
+        payload: {
+          chatId: 'oc_media_png',
+          title: 'OpenDesign · PNG Test',
+          cardTone: 'done',
+          text: 'Rendered PNG attached',
+          media: [
+            {
+              kind: 'image',
+              filename: 'pixel.png',
+              mimeType: 'image/png',
+              bytes: samplePng,
+            },
+          ],
+        },
+      });
+      const claimedPng = (await redisTurnJobs.claimPendingCallbacks!(10)).find((c) => c.deliveryId === deliveryId);
+      assert.ok(claimedPng, 'Expected PNG callback claimed from Redis');
+      const pngMedia = (claimedPng.payload as { media: Array<{ bytes: Uint8Array }> }).media[0]!;
+      assert.ok(pngMedia.bytes instanceof Uint8Array, 'Decoded Redis media bytes must be Uint8Array');
+      assert.equal(pngMedia.bytes.byteLength, samplePng.byteLength);
+
+      const pngOutcome = await deliverChannelCallback(claimedPng, {
+        turnJobs: redisTurnJobs,
+        store,
+        workerId: 'worker-png-e2e',
+        fetchImpl: rewriteFeishuFetch,
+      });
+      assert.equal(pngOutcome, 'delivered');
+
+      const apiCalls = feishuSim.getApiCalls();
+      const imageUploadCall = apiCalls.find((c) => c.path.includes('/open-apis/im/v1/images'));
+      assert.ok(imageUploadCall, `Expected Feishu /open-apis/im/v1/images upload call, saw: ${apiCalls.map((c) => c.path).join(', ')}`);
+      const rawUploadBody = typeof imageUploadCall.body === 'string'
+        ? imageUploadCall.body
+        : JSON.stringify(imageUploadCall.body);
+      assert.ok(
+        rawUploadBody.includes('pixel.png')
+          && rawUploadBody.includes('image_type')
+          && rawUploadBody.includes('PNG')
+          && rawUploadBody.includes('IHDR'),
+        `Expected multipart PNG upload body, got length=${rawUploadBody.length}`,
+      );
+      assert.ok(rawUploadBody.length > 200, 'Uploaded multipart PNG body must be non-empty');
+
+      const cardMsgCall = apiCalls.find(
+        (c) => c.path.includes('/open-apis/im/v1/messages') && JSON.stringify(c.body).includes('img_sim_'),
+      );
+      assert.ok(cardMsgCall, 'Expected Feishu Card 2.0 message to render uploaded img_key');
+
+      // 2. Worker uploadAttachment + run_turn attachments pass-through over real Redis
+      const uploaded = await bridge.runner.uploadAttachment!(
+        { workspaceId: ownerA.workspaceId, ownerId: ownerA.userId },
+        { filename: 'ref.png', mimeType: 'image/png', bytes: samplePng },
+      );
+      assert.equal(uploaded.sizeBytes, samplePng.byteLength);
+      await bridge.runner.runTurn(
+        { workspaceId: ownerA.workspaceId, ownerId: ownerA.userId },
+        {
+          channelId: channel.id,
+          title: 'Attachment E2E',
+          text: 'Use attached PNG',
+          requestId: `req-att-${randomUUID()}`,
+          attachments: [uploaded],
+        },
+      );
+      await waitUntil(() => capturedDirectAttachments.length === 1, 5_000, 50, 'run_turn attachment received by consumer');
+      assert.equal(capturedDirectAttachments[0]![0]?.id, 'att-redis-1');
+
+      // 3. Real Redis startAsyncSession exceeds syncTimeoutMs=80ms and delivers Card 2.0 with /odi link
+      const inboundCtx = {
+        platform: 'feishu' as const,
+        chatId: 'oc_async_odi_redis',
+        threadKey: 'oc_async_odi_redis',
+        senderId: 'ou_media_owner',
+        chatType: 'dm' as const,
+        durableCallbackHandled: false,
+      };
+      const started = await runWithChannelInboundContext(inboundCtx, () =>
+        bridge.sessions.startAsyncSession!(
+          { workspaceId: ownerA.workspaceId, ownerId: ownerA.userId },
+          {
+            channelId: channel.id,
+            title: 'Long Async Redis Odi',
+            text: 'Run slow creative job',
+            requestId: `req-async-${randomUUID()}`,
+          },
+          async () => {},
+        ),
+      );
+      assert.equal(started.state, 'running');
+      assert.equal(inboundCtx.durableCallbackHandled, true);
+
+      await waitUntil(
+        async () => {
+          const pending = await redisTurnJobs.claimPendingCallbacks!(10);
+          for (const cb of pending) {
+            if (JSON.stringify(cb.payload).includes('Async Redis Odi finished past syncTimeoutMs')) {
+              await deliverChannelCallback(cb, {
+                turnJobs: redisTurnJobs,
+                store,
+                workerId: 'worker-png-e2e',
+                fetchImpl: rewriteFeishuFetch,
+              });
+              return true;
+            }
+          }
+          return false;
+        },
+        10_000,
+        60,
+        'async Odi callback delivered from real Redis',
+      );
+      const odiCard = feishuSim.getApiCalls().find((c) => JSON.stringify(c.body).includes('https://cloud-e2e.example.test/odi'));
+      assert.ok(odiCard, 'Expected delivered Feishu card to include https://cloud-e2e.example.test/odi');
+    } finally {
+      await consumer.stop();
+      await store.delete({ workspaceId: ownerA.workspaceId, ownerId: ownerA.userId }, channel.id);
+      await feishuSim.close();
     }
   });
 });

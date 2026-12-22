@@ -1,6 +1,23 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import type { ManagedSessionDetail, ManagedSessionSummary } from '../../shared/personal-agent.ts';
 import type { PersonalAgentSessionsPort } from '../personal-agent/types.ts';
+import {
+  ASYNC_JOB_POLL_INTERVAL_MS,
+  DEFAULT_ASYNC_JOB_WATCH_TIMEOUT_MS,
+  SYNC_JOB_TIMEOUT_MS,
+  ensureOdiWorkspaceLinkForOrigin,
+  requiredActionForJob,
+  submitAndAwaitTurnJob,
+  syntheticEventForJob,
+  watchAsyncTurnJob,
+  type TurnJobPayload,
+} from './cloud-turn-job-types.ts';
+import {
+  decodeTurnJobBytes,
+  encodeTurnJobBytes,
+  MAX_TURN_JOB_MEDIA_BYTES,
+} from './codecs/turn-job-media.ts';
 import { channelMessages } from './i18n.ts';
 import { isChinesePrompt } from './interaction.ts';
 import {
@@ -10,108 +27,35 @@ import {
   type ChannelRouterDeps,
 } from './router-helpers.ts';
 import type { CloudTurnJob, CloudTurnJobPort } from './turn-job-port.ts';
-import type {
-  ChannelDeployPort,
-  ChannelDeployResult,
-  ChannelOwner,
-  ChannelSuperAgentRunner,
-  ChannelSuperAgentTurnResult,
-  ChannelTurnInboundContext,
-  InboundChannelEvent,
-  OutboundChannelMessage,
+import {
+  PERSONAL_AGENT_SESSION_ID,
+  type ChannelDeployPort,
+  type ChannelDeployResult,
+  type ChannelOwner,
+  type ChannelSuperAgentRunner,
+  type ChannelSuperAgentTurnResult,
+  type ChannelTurnInboundContext,
+  type ChannelUploadedAttachment,
+  type InboundChannelEvent,
+  type OutboundChannelMessage,
 } from './types.ts';
 
-type TurnJobPayload =
-  | {
-      kind: 'run_turn';
-      owner: ChannelOwner;
-      input: {
-        channelId: string;
-        chatId?: string;
-        title: string;
-        text: string;
-        hiddenInstructions?: string;
-        requestId: string;
-        model?: string;
-        paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
-        inboundContext?: ChannelTurnInboundContext;
-      };
-    }
-  | { kind: 'abort_turn'; owner: ChannelOwner; chatId: string }
-  | { kind: 'answer_approval'; owner: ChannelOwner; chatId: string; approvalId: string; approved: boolean }
-  | {
-      kind: 'deploy_publish';
-      owner: ChannelOwner;
-      input: Parameters<ChannelDeployPort['publishProject']>[1];
-    }
-  | {
-      kind: 'deploy_status';
-      owner: ChannelOwner;
-      input: Parameters<ChannelDeployPort['getPublicationStatus']>[1];
-    }
-  | {
-      kind: 'deploy_stop';
-      owner: ChannelOwner;
-      input: Parameters<ChannelDeployPort['stopPublication']>[1];
-    }
-  | { kind: 'pa_list_sessions'; owner: ChannelOwner }
-  | { kind: 'pa_inspect_session'; owner: ChannelOwner; chatId: string }
-  | { kind: 'pa_search_sessions'; owner: ChannelOwner; query: string }
-  | {
-      kind: 'pa_create_and_run';
-      owner: ChannelOwner;
-      input: {
-        title: string;
-        text: string;
-        hiddenInstructions?: string;
-        requestId: string;
-        model?: string;
-        paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
-        channelId?: string;
-      };
-    }
-  | {
-      kind: 'pa_send_to_session';
-      owner: ChannelOwner;
-      input: {
-        chatId: string;
-        title?: string;
-        text: string;
-        hiddenInstructions?: string;
-        requestId: string;
-        model?: string;
-        paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
-        channelId?: string;
-      };
-    }
-  | { kind: 'pa_stop_session'; owner: ChannelOwner; chatId: string }
-  | { kind: 'pa_answer_approval'; owner: ChannelOwner; chatId: string; approvalId: string; accepted: boolean }
-  | { kind: 'pa_rename_session'; owner: ChannelOwner; chatId: string; title: string };
+type TrackedInboundContext = ChannelTurnInboundContext & {
+  durableCallbackHandled?: boolean;
+};
 
-const SYNC_JOB_POLL_MS = 40;
-const SYNC_JOB_TIMEOUT_MS = 30_000;
+const inboundContextStorage = new AsyncLocalStorage<TrackedInboundContext>();
 
-async function submitAndAwaitTurnJob<T>(
-  turnJobs: CloudTurnJobPort,
-  input: { idempotencyKey: string; workspaceId: string; channelId: string; payload: TurnJobPayload },
-  timeoutMs = SYNC_JOB_TIMEOUT_MS,
+/**
+ * Propagates inbound chat metadata across `personalAgent.handleChannelTurn` so
+ * worker `sessions.startAsyncSession` can attach it to durable turn-jobs without
+ * widening the frozen `PersonalAgentSessionsPort` signature.
+ */
+export function runWithChannelInboundContext<T>(
+  ctx: TrackedInboundContext,
+  fn: () => Promise<T>,
 ): Promise<T> {
-  const job = await turnJobs.submit(input);
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const current = await turnJobs.getJob?.(job.id);
-    if (current?.status === 'completed') {
-      return current.result as T;
-    }
-    if (current?.status === 'failed') {
-      throw new Error(current.error || 'Channel turn job failed');
-    }
-    if (current?.status === 'cancelled') {
-      throw new Error('Channel turn job cancelled');
-    }
-    await new Promise((resolve) => setTimeout(resolve, SYNC_JOB_POLL_MS));
-  }
-  throw new Error(`Timed out waiting for channel turn job ${job.id}`);
+  return inboundContextStorage.run(ctx, fn);
 }
 
 /**
@@ -121,13 +65,15 @@ async function submitAndAwaitTurnJob<T>(
  */
 export function createWorkerTurnJobBridge(
   turnJobs: CloudTurnJobPort,
-  options?: { syncTimeoutMs?: number },
+  options?: { syncTimeoutMs?: number; asyncTimeoutMs?: number; asyncPollIntervalMs?: number },
 ): {
   runner: ChannelSuperAgentRunner;
   deploy: ChannelDeployPort;
   sessions: PersonalAgentSessionsPort;
 } {
   const timeoutMs = options?.syncTimeoutMs ?? SYNC_JOB_TIMEOUT_MS;
+  const asyncTimeoutMs = options?.asyncTimeoutMs ?? DEFAULT_ASYNC_JOB_WATCH_TIMEOUT_MS;
+  const asyncPollIntervalMs = options?.asyncPollIntervalMs ?? ASYNC_JOB_POLL_INTERVAL_MS;
 
   const runner: ChannelSuperAgentRunner = {
     async runTurn(owner, input) {
@@ -147,6 +93,7 @@ export function createWorkerTurnJobBridge(
             requestId: input.requestId,
             model: input.model,
             paidGenerationPolicy: input.paidGenerationPolicy,
+            ...(input.attachments?.length ? { attachments: input.attachments } : {}),
             inboundContext: input.inboundContext,
           },
         } satisfies TurnJobPayload,
@@ -158,6 +105,28 @@ export function createWorkerTurnJobBridge(
         artifacts: [],
         approvals: [],
       };
+    },
+    async uploadAttachment(owner, input) {
+      const bytesBase64 = encodeTurnJobBytes(input.bytes, MAX_TURN_JOB_MEDIA_BYTES);
+      return submitAndAwaitTurnJob<ChannelUploadedAttachment>(
+        turnJobs,
+        {
+          idempotencyKey: `attach:${owner.workspaceId}:${randomUUID()}`,
+          workspaceId: owner.workspaceId,
+          channelId: 'attachment',
+          payload: {
+            kind: 'upload_attachment',
+            owner,
+            input: {
+              ...(input.chatId ? { chatId: input.chatId } : {}),
+              filename: input.filename,
+              mimeType: input.mimeType,
+              bytesBase64,
+            },
+          } satisfies TurnJobPayload,
+        },
+        timeoutMs,
+      );
     },
     async stopTurn(owner, chatId) {
       await turnJobs.cancel(chatId);
@@ -291,6 +260,49 @@ export function createWorkerTurnJobBridge(
         },
         timeoutMs,
       ),
+    async startAsyncSession(owner, input, onSettled) {
+      const activeCtx = inboundContextStorage.getStore();
+      const inboundContext: ChannelTurnInboundContext | undefined = activeCtx
+        ? {
+            platform: activeCtx.platform,
+            chatId: activeCtx.chatId,
+            threadKey: activeCtx.threadKey,
+            threadId: activeCtx.threadId,
+            messageId: activeCtx.messageId,
+            senderId: activeCtx.senderId,
+            senderName: activeCtx.senderName,
+            chatType: activeCtx.chatType,
+            contextMeta: activeCtx.contextMeta,
+          }
+        : undefined;
+      const job = await turnJobs.submit({
+        idempotencyKey: `pa:async:${input.requestId}`,
+        workspaceId: owner.workspaceId,
+        channelId: input.channelId ?? 'odi',
+        payload: {
+          kind: 'pa_start_async',
+          owner,
+          input: {
+            ...(input.chatId ? { chatId: input.chatId } : {}),
+            title: input.title,
+            text: input.text,
+            hiddenInstructions: input.hiddenInstructions,
+            requestId: input.requestId,
+            model: input.model,
+            paidGenerationPolicy: input.paidGenerationPolicy,
+            channelId: input.channelId,
+            ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+            ...(inboundContext ? { inboundContext } : {}),
+          },
+        } satisfies TurnJobPayload,
+      });
+      if (activeCtx) {
+        activeCtx.durableCallbackHandled = true;
+      }
+      const chatId = input.chatId ?? job.id;
+      watchAsyncTurnJob(turnJobs, job.id, chatId, onSettled, asyncTimeoutMs, asyncPollIntervalMs);
+      return { chatId, state: 'running' };
+    },
     stopSession: async (owner, chatId) => {
       await submitAndAwaitTurnJob<boolean>(
         turnJobs,
@@ -328,40 +340,6 @@ export function createWorkerTurnJobBridge(
   };
 
   return { runner, deploy, sessions };
-}
-
-function syntheticEventForJob(job: CloudTurnJob, ctx?: ChannelTurnInboundContext, text = ''): InboundChannelEvent {
-  return {
-    channelId: job.channelId,
-    platform: ctx?.platform ?? 'feishu',
-    eventId: job.id,
-    chatId: ctx?.chatId ?? job.channelId,
-    threadKey: ctx?.threadKey ?? ctx?.chatId ?? job.channelId,
-    threadId: ctx?.threadId,
-    messageId: ctx?.messageId,
-    senderId: ctx?.senderId ?? 'worker',
-    senderName: ctx?.senderName,
-    chatType: ctx?.chatType ?? 'dm',
-    isMentioned: true,
-    text,
-    contextMeta: ctx?.contextMeta,
-  };
-}
-
-function requiredActionForJob(payload: TurnJobPayload): ChannelActorAction {
-  switch (payload.kind) {
-    case 'deploy_status':
-      return 'deploy_read';
-    case 'deploy_publish':
-    case 'deploy_stop':
-      return 'deploy_write';
-    case 'pa_list_sessions':
-    case 'pa_inspect_session':
-    case 'pa_search_sessions':
-      return 'read';
-    default:
-      return 'write';
-  }
 }
 
 export type TurnJobConsumerDeps = {
@@ -411,24 +389,30 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
           },
         };
 
-    const inboundCtx = payload.kind === 'run_turn' ? payload.input.inboundContext : undefined;
-    const event = syntheticEventForJob(job, inboundCtx, payload.kind === 'run_turn' ? payload.input.text : '');
+    const isCallbackEligible = payload.kind === 'run_turn' || payload.kind === 'pa_start_async';
+    const inboundCtx = isCallbackEligible ? payload.input.inboundContext : undefined;
+    const promptText = isCallbackEligible ? payload.input.text : '';
+    const event = syntheticEventForJob(job, inboundCtx, promptText);
+    const ensureOdiWorkspaceLink = (outbound: OutboundChannelMessage): OutboundChannelMessage =>
+      payload.kind === 'pa_start_async'
+        ? ensureOdiWorkspaceLinkForOrigin(routerDeps.publicOrigin, event.text, outbound)
+        : outbound;
 
     if (authorizeActor) {
       const authz = await authorizeActor(payload.owner, event, requiredActionForJob(payload));
       if (!authz.allowed) {
         const reason = authz.reason ?? 'forbidden';
         await turnJobs.failJob?.(job.id, reason);
-        if (payload.kind === 'run_turn' && inboundCtx) {
-          const copy = channelMessages(isChinesePrompt(payload.input.text));
-          const forbiddenOutbound: OutboundChannelMessage = {
+        if (isCallbackEligible && inboundCtx) {
+          const copy = channelMessages(isChinesePrompt(promptText));
+          const forbiddenOutbound: OutboundChannelMessage = ensureOdiWorkspaceLink({
             chatId: inboundCtx.chatId,
             threadId: inboundCtx.threadId,
             replyToMessageId: inboundCtx.messageId,
             text: copy.directAuthzForbidden,
             cardTone: 'error',
             contextMeta: inboundCtx.contextMeta,
-          };
+          });
           await turnJobs.enqueueCallback?.({
             deliveryId: `cb-${job.id}`,
             jobId: job.id,
@@ -453,6 +437,7 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
             requestId: payload.input.requestId,
             model: payload.input.model,
             paidGenerationPolicy: payload.input.paidGenerationPolicy,
+            ...(payload.input.attachments?.length ? { attachments: payload.input.attachments } : {}),
           });
           if (inboundCtx) {
             await routerDeps.store.upsertSession({
@@ -475,6 +460,20 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
             });
           }
           await turnJobs.completeJob?.(job.id, result);
+          return;
+        }
+        case 'upload_attachment': {
+          if (!runner.uploadAttachment) {
+            throw new Error('Attachment upload is unavailable on this API consumer');
+          }
+          const bytes = decodeTurnJobBytes(payload.input.bytesBase64, MAX_TURN_JOB_MEDIA_BYTES);
+          const uploaded = await runner.uploadAttachment(payload.owner, {
+            ...(payload.input.chatId ? { chatId: payload.input.chatId } : {}),
+            filename: payload.input.filename,
+            mimeType: payload.input.mimeType,
+            bytes,
+          });
+          await turnJobs.completeJob?.(job.id, uploaded);
           return;
         }
         case 'abort_turn': {
@@ -530,6 +529,45 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
           await turnJobs.completeJob?.(job.id, result);
           return;
         }
+        case 'pa_start_async': {
+          await turnJobs.heartbeat(job.id);
+          const result = payload.input.chatId
+            ? await sessions.sendToSession(payload.owner, {
+                ...payload.input,
+                chatId: payload.input.chatId,
+              })
+            : await sessions.createAndRunSession(payload.owner, payload.input);
+          if (inboundCtx) {
+            const sanitized = sanitizeSessionContextMeta(inboundCtx.contextMeta);
+            const contextMeta: Record<string, unknown> = {
+              ...sanitized,
+              routingMode: 'personal_agent',
+              activeWorkerChatId: result.chatId,
+            };
+            await routerDeps.store.upsertSession({
+              channelId: job.channelId,
+              externalThreadKey: inboundCtx.threadKey,
+              externalChatId: inboundCtx.chatId,
+              externalSenderId: inboundCtx.senderId,
+              externalSenderName: inboundCtx.senderName ?? null,
+              superAgentChatId: PERSONAL_AGENT_SESSION_ID,
+              contextMeta,
+            }).catch(() => {
+              // fail-open: session pointer update is non-fatal before callback enqueue.
+            });
+            const outbound = ensureOdiWorkspaceLink(
+              await formatDirectTurnResult(routerDeps, payload.owner, event, result, false),
+            );
+            await turnJobs.enqueueCallback?.({
+              deliveryId: `cb-${job.id}`,
+              jobId: job.id,
+              channelId: job.channelId,
+              payload: outbound,
+            });
+          }
+          await turnJobs.completeJob?.(job.id, result);
+          return;
+        }
         case 'pa_stop_session': {
           await sessions.stopSession(payload.owner, payload.chatId);
           await turnJobs.completeJob?.(job.id, true);
@@ -555,9 +593,9 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
       const errMsg = error instanceof Error ? error.message : String(error);
       logger?.warn('Turn job execution failed', { jobId: job.id, kind: payload.kind, error: errMsg });
       await turnJobs.failJob?.(job.id, errMsg);
-      if (payload.kind === 'run_turn' && inboundCtx) {
-        const copy = channelMessages(isChinesePrompt(payload.input.text));
-        const failOutbound: OutboundChannelMessage = {
+      if (isCallbackEligible && inboundCtx) {
+        const copy = channelMessages(isChinesePrompt(promptText));
+        const failOutbound: OutboundChannelMessage = ensureOdiWorkspaceLink({
           chatId: inboundCtx.chatId,
           threadId: inboundCtx.threadId,
           replyToMessageId: inboundCtx.messageId,
@@ -567,7 +605,7 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
           text: errMsg || copy.turnFailedDefaultText,
           footer: copy.turnFailedFooter,
           contextMeta: inboundCtx.contextMeta,
-        };
+        });
         await turnJobs.enqueueCallback?.({
           deliveryId: `cb-${job.id}`,
           jobId: job.id,

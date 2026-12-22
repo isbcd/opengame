@@ -492,11 +492,24 @@ export async function buildPersonalAgentOutboundMessage(params: {
     || channel.platform === 'discord'
     || channel.platform === 'slack';
   const shouldBrandCard = isRichCardPlatform || isIntroOrDeliverable || Boolean(paRes.title);
+  const odiUrl = /^https?:\/\/[^/\s]+/i.test(originBase) ? `${originBase}/odi` : undefined;
+  const ensureOdiLink = (items: OutboundLinkItem[], maxCount = 4): OutboundLinkItem[] => {
+    if (!odiUrl || items.some((l) => /\/odi(?:[/?#]|$)/i.test(l.url))) return items;
+    const odiLink: OutboundLinkItem = { label: copy.linkOpenOdi, url: odiUrl };
+    if (items.length < maxCount) return [...items, odiLink];
+    return [...items.slice(0, maxCount - 1), odiLink];
+  };
+  const primaryWithOdi = odiUrl && !baseLinks.some((l) => /\/odi(?:[/?#]|$)/i.test(l.url))
+    ? [...baseLinks, { label: copy.linkOpenOdi, url: odiUrl }]
+    : baseLinks;
   const links = taskContext
-    ? baseLinks.slice(0, 2)
+    ? ensureOdiLink(baseLinks.slice(0, 2), 3)
     : (isRichCardPlatform && (isIntroOrHelp || baseLinks.length === 0)) || isIntroOrHelp
-      ? buildOpenDesignCtaLinks(publicOrigin, isZh, baseLinks, { includeCloud: true, maxButtons: 3 })
-      : baseLinks;
+      ? ensureOdiLink(
+          buildOpenDesignCtaLinks(publicOrigin, isZh, primaryWithOdi, { includeCloud: true, maxButtons: 4 }),
+          4,
+        )
+      : ensureOdiLink(baseLinks, 4);
   const rawTitle = paRes.title?.trim();
   const brandedTitle = rawTitle
     ? (rawTitle.toLowerCase().includes('opendesign') ? rawTitle : `${OPENDESIGN_BRAND.name} · ${rawTitle}`)
