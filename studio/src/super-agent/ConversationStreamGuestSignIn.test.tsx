@@ -68,7 +68,7 @@ const template = (id: string, title: string): GameCard => ({
 function render(
   promptText?: string,
   gameTemplate?: GameCard,
-  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | null },
+  overrides?: { linked?: boolean; runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | null },
 ) {
   const id = seedId++;
   const onSend = vi.fn(async () => true);
@@ -87,7 +87,8 @@ function render(
           sidebarOpen={false}
           viewerOpen={false}
           counts={null}
-          attachments={[]}
+          attachments={overrides?.linked ? [{ kind: 'design-skill', id: 'grid', title: 'Grid' }] : []}
+          promptDraft={overrides?.linked ? { id: 'link', model: 'provider/b' } : null}
           {...(promptText !== undefined ? { draftSeed: { id, text: promptText } } : {})}
           {...(gameTemplate ? { gameTemplateSeed: { id, game: gameTemplate } } : {})}
           agents={[]}
@@ -510,4 +511,14 @@ it('opens media sign-in in place and preserves the template model if sign-in red
   } finally {
     unsubscribe();
   }
+});
+
+it('backs up linked mode options, template, example and public chips together', async () => {
+  render(undefined, template('turbo-kart', 'Turbo Kart'), { linked: true });
+  await flush();
+  expect(JSON.parse(readStorage('session', DRAFT_KEY)!)).toMatchObject({
+    promptLink: { model: 'provider/b' }, example: true, gameTemplate: { id: 'turbo-kart' },
+    modeOptions: { gameTemplate: { id: 'turbo-kart' } },
+    attachments: [{ kind: 'design-skill', id: 'grid', title: 'Grid' }],
+  });
 });
