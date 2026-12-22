@@ -7,6 +7,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { parseTraceparent } from '@powerformer/lens/node';
 import {
+  DEFAULT_MAX_ERRORS_PER_SESSION,
   initBrowserObservability,
   resetBrowserObservabilityForTests,
   type SentryBrowserSdkLike,
@@ -294,6 +295,59 @@ describe('@openmotion/observability sanitization & noise filtering', () => {
       ),
       false,
     );
+
+    // Keep first-party Studio fetch/storage failures, ErrorBoundary crashes, and wrapped exception chains.
+    const studioFrame = { abs_path: 'https://motion.example.com/editor-assets/index-abc.js' };
+    assert.equal(
+      shouldDropBrowserEvent({
+        exception: { values: [{ type: 'TypeError', value: 'Failed to fetch', stacktrace: { frames: [studioFrame] } }] },
+      }),
+      false,
+    );
+    assert.equal(
+      shouldDropBrowserEvent({
+        exception: { values: [{ type: 'QuotaExceededError', value: 'Quota exceeded', stacktrace: { frames: [studioFrame] } }] },
+      }),
+      false,
+    );
+    assert.equal(
+      shouldDropBrowserEvent({
+        exception: {
+          values: [
+            { type: 'TypeError', value: 'Failed to fetch' },
+            { type: 'Error', value: 'Studio boot failed', stacktrace: { frames: [studioFrame] } },
+          ],
+        },
+      }),
+      false,
+    );
+    assert.equal(
+      shouldDropBrowserEvent({
+        tags: { error_boundary: 'StudioErrorBoundary' },
+        exception: { values: [{ type: 'TypeError', value: 'Failed to fetch' }] },
+      }),
+      false,
+    );
+    // Drop stackless browser noise and explicit offline fetch rejections.
+    assert.equal(shouldDropBrowserEvent({ message: 'Script error.' }), true);
+    assert.equal(
+      shouldDropBrowserEvent({ exception: { values: [{ type: 'TypeError', value: 'Failed to fetch' }] } }),
+      true,
+    );
+    assert.equal(
+      shouldDropBrowserEvent({
+        exception: {
+          values: [
+            {
+              type: 'TypeError',
+              value: 'The Internet connection appears to be offline.',
+              stacktrace: { frames: [studioFrame] },
+            },
+          ],
+        },
+      }),
+      true,
+    );
   });
 });
 
@@ -373,10 +427,20 @@ describe('@openmotion/observability Vite sourcemap & zero-dependency Debug ID pl
 });
 
 describe('Cloud infra config & API runtime injection + production sourcemap guard', () => {
-  it('validates SENTRY_WEB_* env vars in parseConfig', () => {
-    const defaultCfg = parseConfig(baseDevEnv());
+  it('validates SENTRY_WEB_* env vars in parseConfig and syncs deploy defaults', async () => {
+    const defaultCfg = parseConfig(baseDevEnv({ SENTRY_TRACES_SAMPLE_RATE: '', SENTRY_ERROR_SAMPLE_RATE: '' }));
     assert.equal(defaultCfg.SENTRY_WEB_DSN, undefined);
-    assert.equal(defaultCfg.SENTRY_TRACES_SAMPLE_RATE, 0.1);
+    assert.equal(defaultCfg.SENTRY_TRACES_SAMPLE_RATE, 0.02);
+    assert.equal(defaultCfg.SENTRY_ERROR_SAMPLE_RATE, undefined);
+
+    const configMapText = await readFile(path.resolve('deploy/k8s/configmap.yaml'), 'utf8');
+    const apiDeployText = await readFile(path.resolve('deploy/k8s/api-deployment.yaml'), 'utf8');
+    const composeText = await readFile(path.resolve('deploy/docker-compose.services.yml'), 'utf8');
+    assert.match(configMapText, /SENTRY_TRACES_SAMPLE_RATE:\s*"0\.02"/);
+    assert.match(configMapText, /SENTRY_ERROR_SAMPLE_RATE:\s*""/);
+    assert.match(apiDeployText, /name:\s*SENTRY_ERROR_SAMPLE_RATE/);
+    assert.match(composeText, /SENTRY_TRACES_SAMPLE_RATE:\s*\$\{SENTRY_TRACES_SAMPLE_RATE:-0\.02\}/);
+    assert.match(composeText, /SENTRY_ERROR_SAMPLE_RATE:\s*\$\{SENTRY_ERROR_SAMPLE_RATE:-\}/);
 
     const configured = parseConfig(
       baseDevEnv({
@@ -384,12 +448,14 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
         SENTRY_ENVIRONMENT: 'staging',
         SENTRY_RELEASE: 'openmotion@2.0.0',
         SENTRY_TRACES_SAMPLE_RATE: '0.25',
+        SENTRY_ERROR_SAMPLE_RATE: '0.5',
       }),
     );
     assert.equal(configured.SENTRY_WEB_DSN, TEST_DSN);
     assert.equal(configured.SENTRY_ENVIRONMENT, 'staging');
     assert.equal(configured.SENTRY_RELEASE, 'openmotion@2.0.0');
     assert.equal(configured.SENTRY_TRACES_SAMPLE_RATE, 0.25);
+    assert.equal(configured.SENTRY_ERROR_SAMPLE_RATE, 0.5);
 
     assert.throws(
       () => parseConfig(baseDevEnv({ SENTRY_WEB_DSN: 'https://example.com/not-a-dsn' })),
@@ -397,6 +463,10 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     );
     assert.throws(
       () => parseConfig(baseDevEnv({ SENTRY_TRACES_SAMPLE_RATE: '1.5' })),
+      /INVALID_CONFIG/,
+    );
+    assert.throws(
+      () => parseConfig(baseDevEnv({ SENTRY_ERROR_SAMPLE_RATE: '1.5' })),
       /INVALID_CONFIG/,
     );
   });
@@ -471,6 +541,8 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
       assert.ok(html.includes(TEST_DSN));
       assert.ok(html.includes('"release":"opengame@aabbcc112233"'));
       assert.ok(html.includes('"environment":"' + expected + '"'));
+      assert.ok(html.includes(`"errorSampleRate":${expected === 'production' ? 0.25 : 1}`));
+      assert.ok(html.includes('"tracesSampleRate":0.02'));
       assert.ok(!html.includes('"dist":'));
     }
     build(TEST_DSN, '123456789abc', 'lane');
@@ -936,7 +1008,7 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
     assert.equal(errorServerSpan.events?.some((e) => e.name === 'exception'), true);
   });
 
-  it('reproduces all OpenGame Sentry redaction, preview-drop, and 50-error session cap rules via pinned @powerformer/lens sentryPlugin', async (t) => {
+  it('reproduces all OpenGame Sentry redaction, preview-drop, and tightened 15-error session cap rules via pinned @powerformer/lens sentryPlugin', async (t) => {
     resetBrowserObservabilityForTests();
     t.after(() => resetBrowserObservabilityForTests());
 
@@ -1016,9 +1088,15 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
       }),
       null,
     );
+    assert.equal(
+      beforeSendTransaction({
+        request: { url: 'https://preview.games.test/index.html' },
+      }),
+      null,
+    );
 
-    // 4. Enforces 50-error per-session cap (1 error already accepted above -> 49 more accepted, 51st dropped)
-    for (let i = 0; i < 49; i++) {
+    // 4. Enforces tightened 15-error per-session cap (1 error already accepted above -> 14 more accepted, 16th dropped)
+    for (let i = 0; i < DEFAULT_MAX_ERRORS_PER_SESSION - 1; i++) {
       assert.notEqual(beforeSend({ message: `err-${i}` }), null, `expected error ${i + 2} to be allowed`);
     }
     assert.equal(beforeSend({ message: 'err-overflow' }), null);

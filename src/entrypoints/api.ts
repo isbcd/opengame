@@ -366,7 +366,7 @@ import { createDbHandle, type Database, type DbHandle } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { projects } from '../db/schema/projects.ts';
-import { cloudDataRoot, gamePlayOrigins, getConfig, isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
+import { cloudDataRoot, gamePlayOrigins, getConfig, isCloudBridgeEnabled, isProductionCloudConfig, type AppConfig } from '../infra/config.ts';
 import type { NodeLensClient } from '@powerformer/lens/node';
 import { createLogger, type Logger } from '../infra/logger.ts';
 import {
@@ -384,11 +384,17 @@ import {
   METRICS_CONTENT_TYPE,
   beginHttpInFlight,
   elapsedSecondsSince,
+  initBrowserStabilitySignals,
+  isBrowserStabilitySignal,
   isMetricsScrapeAuthorized,
+  isSyntheticTraffic,
   normalizeHttpRouteLabel,
+  normalizeProductLabel,
   observeDependencyOp,
+  recordBrowserStabilitySignal,
   recordHttpRequest,
   renderPrometheusMetrics,
+  resolveMcpCallerSource,
 } from '../observability/metrics.ts';
 import { relocateFontCacheToDataDir, startScratchDiskMonitor } from '../observability/scratch-disk.ts';
 import {
@@ -4110,6 +4116,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           pilotTv: createHttpPilotTvPort({
             baseUrl: config.OPENTV_INTERNAL_BASE_URL,
             serviceToken: config.OPENTV_SUPERAGENT_SERVICE_TOKEN,
+            fetchImpl: lens.createFetch({ spanNamePrefix: 'opentv-internal' }),
           }),
         }
       : {}),
@@ -4156,7 +4163,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           },
         }
       : {}) },
-    { cloudTracking },
+    { cloudTracking, logger },
   );
 
   const templateGames = new BuiltinTemplateGameSource({
@@ -4401,10 +4408,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
       area: c.req.path,
       tags: { method: c.req.method },
     });
+    const path = c.req.path;
+    const isMcpTraffic = path === '/mcp' || path.startsWith('/mcp/') || auth?.entry === 'mcp';
+    const route = normalizeHttpRouteLabel(routePath(c), path, 500);
+    const callerSource = isMcpTraffic && auth ? resolveMcpCallerSource(auth) : undefined;
     logger.error('Unhandled API error', {
       error,
+      product: normalizeProductLabel(config.APP_PRODUCT),
       method: c.req.method,
-      path: c.req.path,
+      path,
+      route,
+      ...(callerSource ? { caller_source: callerSource } : {}),
       ...(auth ? { userId: auth.userId, workspaceId: auth.workspaceId, authMethod: auth.authMethod } : {}),
       ...(auth?.clientId ? { clientId: auth.clientId } : {}),
     });
@@ -4419,20 +4433,32 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.res?.status ?? 500;
   };
 
+  const isTrustedSynthetic = (c: Context<AuthEnv>): boolean =>
+    isSyntheticTraffic({
+      url: c.req.url,
+      headers: c.req.raw.headers,
+      remoteAddress: (c.env as Partial<HttpBindings> | undefined)?.incoming?.socket?.remoteAddress,
+      authToken: config.SYNTHETIC_PROBE_TOKEN,
+      allowUntrustedMarkers: !isProductionCloudConfig(config),
+    });
+
   app.use('*', async (c, next) => {
     const endInFlight = beginHttpInFlight();
     const startNs = process.hrtime.bigint();
+    const synthetic = isTrustedSynthetic(c);
     try {
       await next();
     } finally {
       endInFlight();
-      const status = resolveResponseStatus(c);
-      recordHttpRequest({
-        method: c.req.method,
-        route: normalizeHttpRouteLabel(routePath(c), c.req.path, status),
-        status,
-        durationSeconds: elapsedSecondsSince(startNs),
-      });
+      if (!synthetic) {
+        const status = resolveResponseStatus(c);
+        recordHttpRequest({
+          method: c.req.method,
+          route: normalizeHttpRouteLabel(routePath(c), c.req.path, status),
+          status,
+          durationSeconds: elapsedSecondsSince(startNs),
+        });
+      }
     }
   });
 
@@ -4452,17 +4478,25 @@ export function createApiApp(deps: CreateApiAppDeps): {
       return;
     }
     const startedAt = Date.now();
+    const synthetic = isTrustedSynthetic(c);
     await next();
     const auth = c.get('auth') as AuthContext | undefined;
     if (auth) {
       lens.identify(auth.userId);
       lens.setContext({ workspaceId: auth.workspaceId });
     }
+    const status = resolveResponseStatus(c);
+    const durationMs = Date.now() - startedAt;
+    const route = normalizeHttpRouteLabel(routePath(c), c.req.path, status);
+    const isMcpTraffic = path === '/mcp' || path.startsWith('/mcp/') || auth?.entry === 'mcp';
+    const rawMcpSessionId = isMcpTraffic ? c.req.header('mcp-session-id')?.trim() : undefined;
+    const safeSessionId = rawMcpSessionId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawMcpSessionId) ? rawMcpSessionId : undefined;
     logger.info('HTTP request completed', {
-      method: c.req.method,
-      path: routePath(c),
-      status: resolveResponseStatus(c),
-      durationMs: Date.now() - startedAt,
+      product: normalizeProductLabel(config.APP_PRODUCT),
+      method: c.req.method, path: routePath(c), route, status, durationMs, duration_ms: durationMs,
+      ...(synthetic ? { is_synthetic: true } : {}),
+      ...(isMcpTraffic && auth ? { caller_source: resolveMcpCallerSource(auth) } : {}),
+      ...(safeSessionId ? { session_id: safeSessionId } : {}),
       ...(auth
         ? {
             userId: auth.userId,
@@ -4982,6 +5016,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       sessionStore: mcpSessionStore,
       eventBus,
       rateLimiter: deps.rateLimiter,
+      logger,
     }),
   );
 
@@ -5022,7 +5057,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/web/inline-video.css', handleStaticPath);
   app.get('/web/inline-video.js', handleStaticPath);
   app.get('/web/inline-video-notices.txt', handleStaticPath);
-  mountOpentvStaticApp(app, { runtimeRoot, documentHeaders: studioEmbeddedDocumentSecurityHeaders });
+  mountOpentvStaticApp(app, {
+    runtimeRoot,
+    documentHeaders: studioEmbeddedDocumentSecurityHeaders,
+    // Require explicit runtime SENTRY_WEB_DSN opt-in for OpenTV while preserving managed-site isolation.
+    observabilityConfig: config.SENTRY_WEB_DSN?.trim() ? browserObservabilityConfig : null,
+    getTrackingConfig: () => cloudTracking.browserConfig(),
+  });
   app.get('/web/final-video-component.js', handleStaticPath);
   app.get('/mcp-ui/template-recommendations/*', handleStaticPath);
 
@@ -5270,7 +5311,50 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.json({ ok: true, accepted: acceptedCount > 0, acceptedCount }, 202);
   });
 
+  const stabilitySurface = config.APP_DEPLOYMENT_MODE === 'cloud' ? 'cloud' : 'desktop';
+  initBrowserStabilitySignals(config.APP_PRODUCT, stabilitySurface);
+
   for (const prefix of ['/motion-api', '/cloud-api']) {
+    app.post(`${prefix}/tracking/stability-signal`, bodyLimit({
+      maxSize: 256,
+      onError: (c) => c.json({ error: 'Payload too large' }, 413),
+    }), async (c) => {
+      if (!/^application\/json(?:\s*;|$)/i.test(c.req.header('content-type') ?? '')) {
+        return c.json({ error: 'Content-Type must be application/json' }, 415);
+      }
+      const origin = c.req.header('origin');
+      const requestOrigin = new URL(c.req.url).origin;
+      const expectedOrigin = config.APP_PUBLIC_ORIGIN ? new URL(config.APP_PUBLIC_ORIGIN).origin : requestOrigin;
+      if (c.req.header('sec-fetch-site') !== 'same-origin' || (origin && origin !== expectedOrigin)) {
+        return c.json({ error: 'Same-origin browser fetch required' }, 403);
+      }
+      if (
+        !cloudTracking.isEnabled() ||
+        c.req.header('dnt') === '1' ||
+        c.req.header('sec-gpc') === '1' ||
+        !cloudTracking.allowsBrowserOrigin(origin ?? c.req.header('host') ?? requestOrigin)
+      ) {
+        return c.body(null, 204);
+      }
+      const ip = resolveTrustedClientIp(c.req.raw.headers, { trustProxyHops: config.TRUST_PROXY_HOPS, fallback: 'local' });
+      if (!(await checkTrackingRateLimit(ip))) return c.json({ error: 'Too many tracking requests' }, 429);
+      // fail-open: malformed JSON returns null for explicit 400 validation below
+      const raw = await c.req.json().catch(() => null);
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return c.json({ error: 'Invalid stability signal' }, 400);
+      }
+      const keys = Object.keys(raw as Record<string, unknown>);
+      const signal = (raw as { signal?: unknown }).signal;
+      if (keys.length !== 1 || keys[0] !== 'signal' || !isBrowserStabilitySignal(signal)) {
+        return c.json({ error: 'Invalid stability signal' }, 400);
+      }
+      const synthetic = (c.req.header('x-od-synthetic') ?? '').trim().toLowerCase();
+      if (synthetic !== '1' && synthetic !== 'true') {
+        recordBrowserStabilitySignal({ signal, product: config.APP_PRODUCT, surface: stabilitySurface });
+      }
+      return c.body(null, 204);
+    });
+
     app.post(`${prefix}/tracking/webmcp`, bodyLimit({ maxSize: 2048 }), async (c) => {
       if (!/^application\/json(?:\s*;|$)/i.test(c.req.header('content-type') ?? '')) {
         return c.json({ error: 'Content-Type must be application/json' }, 415);
