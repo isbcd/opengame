@@ -414,7 +414,7 @@ export function RouteViewport({
 
       {page.shortDrama && !templatesPage && !settings && (
         <div className="om-explore-host om-route-surface">
-          <ShortDramaPreview title={t('Short Drama Studio')} />
+          <ShortDramaPreview locale={locale} title={t('Short Drama Studio')} />
         </div>
       )}
 

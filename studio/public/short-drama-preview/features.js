@@ -5,6 +5,16 @@ const dock = stage.querySelector('.fb-dock');
 const tabs = [...dock.querySelectorAll('[data-feature]')];
 const panels = [...document.querySelectorAll('[data-tv-feature-panel]')];
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+// Localize templates before cloning them for scroll transitions and layout measurements.
+if (new URLSearchParams(location.search).get('lang') === 'en') {
+  document.documentElement.lang = 'en';
+  document.querySelectorAll('[data-locale]').forEach(el => el.dataset.locale = 'en');
+  for (const root of [document, ...panels.map(panel => panel.content)]) {
+    root.querySelectorAll('[data-en]').forEach(el => el.textContent = el.dataset.en);
+    root.querySelectorAll('[data-en-alt]').forEach(img => img.alt = img.dataset.enAlt);
+  }
+}
+
 let active = 0;
 let distance = 0;
 

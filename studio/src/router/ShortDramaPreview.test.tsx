@@ -16,7 +16,16 @@ it.each(['', '/studio', '/studio-assets/game/build'])('uses the preview asset pr
     }));
   }
   resetPublicBaseCache();
-  const frame = renderToStaticMarkup(<ShortDramaPreview title="Short Drama Studio" />);
-  expect(frame).toContain('src="' + assetPrefix + '/short-drama-preview/index.html"');
+  const frame = renderToStaticMarkup(<ShortDramaPreview locale="en" title="Short Drama Studio" />);
+  expect(frame).toContain('src="' + assetPrefix + '/short-drama-preview/index.html?lang=en"');
   expect(frame).toContain('sandbox="allow-scripts"');
+});
+
+it.each([
+  ['zh-CN', 'zh'],
+  ['en', 'en'],
+  ['ja', 'en'],
+] as const)('selects OpenTV copy for %s', (locale, language) => {
+  const frame = renderToStaticMarkup(<ShortDramaPreview locale={locale} title="Short Drama Studio" />);
+  expect(frame).toContain('/short-drama-preview/index.html?lang=' + language + '"');
 });
