@@ -327,23 +327,38 @@ export function subscribeMergedSessionChanges(
 export function subscribeMergedSessionReturn(revalidate: () => void, hadSession: () => boolean): () => void {
   const merged = !!readPublicBase();
   if (typeof window === 'undefined' || (!merged && !readAmrSignoutConfig())) return () => {};
-  const onFocus = () => {
+  let leftWindow = false;
+  const onBlur = () => {
+    // A focused child frame still belongs to this document's focus chain. Check
+    // synchronously: removing it can make hasFocus() false by the next task.
+    leftWindow = !document.hasFocus();
+  };
+  const verifyKnownSession = () => {
     if (getPrivateSwrIdentity() || hadSession()) revalidate();
+  };
+  const onFocus = () => {
+    if (!leftWindow || document.visibilityState !== 'visible') return;
+    leftWindow = false;
+    verifyKnownSession();
   };
   const onRestore = (event: PageTransitionEvent) => {
     if (!event.persisted) return;
+    leftWindow = false;
     if (merged) revalidate();
-    else onFocus();
+    else verifyKnownSession();
   };
   const onVisible = () => {
     if (document.visibilityState !== 'visible') return;
+    leftWindow = false;
     if (merged && !amrChannel) revalidate();
-    else onFocus();
+    else verifyKnownSession();
   };
+  window.addEventListener('blur', onBlur);
   window.addEventListener('focus', onFocus);
   window.addEventListener('pageshow', onRestore);
   document.addEventListener('visibilitychange', onVisible);
   return () => {
+    window.removeEventListener('blur', onBlur);
     window.removeEventListener('focus', onFocus);
     window.removeEventListener('pageshow', onRestore);
     document.removeEventListener('visibilitychange', onVisible);

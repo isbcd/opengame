@@ -183,6 +183,7 @@ type ResumeSignal = 'focus' | 'visibilitychange' | 'pageshow';
 function returnToTab(signal: ResumeSignal) {
   const target: EventTarget = signal === 'visibilitychange' ? document : window;
   const event = signal === 'pageshow' ? new PageTransitionEvent(signal, { persisted: true }) : new Event(signal);
+  if (signal === 'focus') target.dispatchEvent(new Event('blur'));
   target.dispatchEvent(event);
 }
 

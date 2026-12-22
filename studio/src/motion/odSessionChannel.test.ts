@@ -745,6 +745,7 @@ it('rechecks a signed-in legacy tab on return after a merged-host logout without
   const unsubscribe = subscribeMergedSessionReturn(recheck, () => true);
   const target: EventTarget = window;
   try {
+    target.dispatchEvent(new Event('blur'));
     target.dispatchEvent(new Event('focus'));
     expect(recheck).toHaveBeenCalledExactlyOnceWith();
     expect(fakeChannels.size).toBe(0);
@@ -766,6 +767,7 @@ it.each(['passthrough', 'split'])('verifies %s returns without AMR metadata or l
   try {
     page.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false }));
     expect(recheck).not.toHaveBeenCalled();
+    page.dispatchEvent(new Event('blur'));
     page.dispatchEvent(new Event('focus'));
     visibility.dispatchEvent(new Event('visibilitychange'));
     page.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
@@ -789,4 +791,57 @@ it('leaves a standalone application tab without legacy logout metadata alone', (
     page.dispatchEvent(new Event('focus'));
     expect(recheck).not.toHaveBeenCalled();
   } finally { stop(); }
+});
+
+it('ignores frame focus, including replacement before the first frame loads', async () => {
+  useAmrMergedSite();
+  const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const recheck = vi.fn();
+  const stop = subscribeMergedSessionReturn(recheck, () => true);
+  const page: EventTarget = window;
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  try {
+    frame.focus();
+    page.dispatchEvent(new Event('blur'));
+    frame.remove();
+    // Removing a focused frame can leave hasFocus() false until its replacement takes focus.
+    focused.mockReturnValue(false);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    focused.mockReturnValue(true);
+    page.dispatchEvent(new Event('focus'));
+    page.dispatchEvent(new Event('blur'));
+    page.dispatchEvent(new Event('focus'));
+    expect(recheck).not.toHaveBeenCalled();
+  } finally {
+    stop();
+    focused.mockRestore();
+    frame.remove();
+  }
+});
+
+it.each(['window', 'tab'])('checks once after leaving the %s and returning', destination => {
+  useAmrMergedSite();
+  const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get');
+  const recheck = vi.fn();
+  const stop = subscribeMergedSessionReturn(recheck, () => true);
+  const page: EventTarget = window, doc: EventTarget = document;
+  try {
+    page.dispatchEvent(new Event('blur'));
+    if (destination === 'tab') {
+      visibility.mockReturnValue('hidden');
+      doc.dispatchEvent(new Event('visibilitychange'));
+      visibility.mockReturnValue('visible');
+      doc.dispatchEvent(new Event('visibilitychange'));
+    }
+    focused.mockReturnValue(true);
+    page.dispatchEvent(new Event('focus'));
+    page.dispatchEvent(new Event('focus'));
+    expect(recheck).toHaveBeenCalledTimes(1);
+  } finally {
+    stop();
+    focused.mockRestore();
+    visibility.mockRestore();
+  }
 });
