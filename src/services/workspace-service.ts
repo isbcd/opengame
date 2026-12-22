@@ -6,7 +6,7 @@ import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError, featureDeferredP2 } from '../contracts/errors.ts';
 import type { BlobMetadata, BlobScope, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
-import type { Database } from '../db/client.ts';
+import type { Database, DbTransaction } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { workspaces } from '../db/schema/auth.ts';
 import { idempotencyReceipts } from '../db/schema/jobs.ts';
@@ -365,7 +365,7 @@ export class WorkspaceService {
 
   async createProject(
     ctx: AuthContext, input: CreateProjectInput = {},
-    archive?: { onPhase?: (phase: 'storage' | 'create') => void },
+    archive?: { onPhase?: (phase: 'storage' | 'create') => void; checkpoint(tx: DbTransaction, project: CreatedProjectResult): Promise<void> },
   ): Promise<CreatedProjectResult> {
     assertValidUuid(ctx.workspaceId, 'workspaceId');
     const title = safeTitle(input.title, 'Untitled Project');
@@ -727,9 +727,9 @@ export class WorkspaceService {
           });
       }
 
+      await archive?.checkpoint(tx, payload);
       return payload;
     });
-
     if (!result.replayed && this.hotTextCache) {
       for (const [sha256, upload] of toUpload) {
         if (upload.textContent !== undefined) {

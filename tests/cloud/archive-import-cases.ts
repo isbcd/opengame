@@ -19,6 +19,28 @@ import { createLogger } from '../../src/infra/logger.ts';
 import { InMemoryVirtualProject } from '../../src/studio/virtual-project-store.ts';
 import type { createHarness as createFixture } from './version-optimistic-lock.test.ts';
 
+function uploadRegistry() {
+  const values = new Map<string, string>();
+  const scores = new Map<string, number>();
+  return {
+    get: async (key: string) => values.get(key),
+    set: async (key: string, value: string, _ex: string, _ttl: number, nx?: string) => {
+      if (nx && values.has(key)) return null;
+      values.set(key, value);
+      return 'OK';
+    },
+    eval: async (_script: string, _count: number, key: string, token: string) =>
+      values.get(key) === token && values.delete(key),
+    del: async (key: string) => values.delete(key),
+    zadd: async (_set: string, ...args: Array<number | string>) =>
+      scores.set(String(args.at(-1)), Number(args.at(-2))),
+    zrangebyscore: async (_set: string, _min: number, max: number) =>
+      [...scores].filter(([, score]) => score <= max).map(([key]) => key),
+    zrem: async (_set: string, key: string) => scores.delete(key),
+    zcard: async () => scores.size,
+  } as unknown as Redis;
+}
+
 export function registerArchiveImportCases(createHarness: typeof createFixture) {
   it('serializes imports and removes aborted and timed-out waiters', async () => {
     const queue = new ArchiveQueue();
@@ -79,27 +101,39 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
     assert.equal(h.storage.objects.size, 0);
   });
 
+  it('resumes the same ticket after the second project fails without creating the first twice', async (t) => {
+    const h = createHarness();
+    const redis = uploadRegistry();
+    const uploads = new ArchiveUploads(redis, h.storage);
+    const projects = [{ folder: 'a', title: 'A' }, { folder: 'b', title: 'B' }];
+    const zip = buildProjectZip(new Map([
+      [ARCHIVE_MANIFEST_NAME, Buffer.from(JSON.stringify({ projects }))],
+      ['a/index.html', Buffer.from('first')], ['b/index.html', Buffer.from('second')],
+    ]));
+    const ticket = await uploads.prepare(h.authA, zip.length, randomUUID());
+    await h.storage.putObject(new URL(ticket.url).pathname.slice(1), zip, 'application/zip');
+    const original = h.workspace.createProject.bind(h.workspace);
+    const attempts: string[] = [];
+    t.mock.method(h.workspace, 'createProject', async (...args: Parameters<typeof original>) => {
+      attempts.push(args[1]?.title ?? '');
+      if (attempts.length === 2) throw new Error('Interrupted second project');
+      return original(...args);
+    });
+    const submit = () => new ArchiveUploads(redis, h.storage).complete(h.authA, ticket.id, new AbortController().signal,
+      (zipBytes, requestId, signal) => h.archives.importProjects(h.authA, { zipBytes, requestId, signal }));
+    await assert.rejects(submit(), /Interrupted second project/);
+    const firstId = h.pgClient.rows('projects')[0].id;
+    const result = await submit();
+    assert.deepEqual(h.pgClient.rows('projects').map(row => row.title), ['A', 'B']);
+    assert.deepEqual(attempts, ['A', 'B', 'B']);
+    assert.equal(result.imported[0].projectId, firstId);
+    assert.deepEqual(result.imported.map(project => project.title), ['A', 'B']);
+    assert.deepEqual(await submit(), { ...result, replayed: true });
+  });
+
   it('binds uploads across replicas, rejects interrupted reads, replays completed imports and sweeps expiry',
     async () => {
-      const values = new Map<string, string>();
-      const scores = new Map<string, number>();
-      const redis = {
-        get: async (key: string) => values.get(key),
-        set: async (key: string, value: string, _ex: string, _ttl: number, nx?: string) => {
-          if (nx && values.has(key)) return null;
-          values.set(key, value);
-          return 'OK';
-        },
-        eval: async (_script: string, _count: number, key: string, token: string) =>
-          values.get(key) === token && values.delete(key),
-        del: async (key: string) => values.delete(key),
-        zadd: async (_set: string, ...args: Array<number | string>) =>
-          scores.set(String(args.at(-1)), Number(args.at(-2))),
-        zrangebyscore: async (_set: string, _min: number, max: number) =>
-          [...scores].filter(([, score]) => score <= max).map(([key]) => key),
-        zrem: async (_set: string, key: string) => scores.delete(key),
-        zcard: async () => scores.size,
-      } as unknown as Redis;
+      const redis = uploadRegistry();
       const h = createHarness();
       const uploads = new ArchiveUploads(redis, h.storage);
       const other = new ArchiveUploads(redis, h.storage);

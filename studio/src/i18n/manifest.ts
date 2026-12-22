@@ -198,6 +198,7 @@ export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
   'Building your game',
   'Cancelling…',
   'Check your connection and try again.',
+  'Direct upload is temporarily unavailable. Retry later or choose a ZIP up to 99 MB.',
   'Choose a ZIP file up to 200 MB.',
   'Choose a ZIP file up to 500 MB.',
   'Use a smaller ZIP to stay within the web app’s 200 MB upload limit. Export fewer projects at a time and import them separately.',

@@ -23,14 +23,32 @@ import { WEB_ZIP_LIMIT_BYTES, PROJECT_ARCHIVE_LIMITS, PROJECT_ARCHIVE_VALIDATION
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { ProjectLocation, ProjectManagementInput } from '../../../shared/project-management';
 
-async function uploadArchive(file: File, requestId: string) {
+async function uploadArchive(file: File, requestId: string, legacyLimitMessage: string) {
   const post = (body: object) => ({
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
-  const upload = await motionApi<{ id: string; url: string }>('/project-archives/uploads', post({ bytes: file.size, requestId }));
+  const fallback = (error: unknown) => {
+    const failure = error as { status?: number; code?: string; errorCode?: string } | undefined;
+    if (failure?.status !== 404 || failure.code || failure.errorCode) throw error;
+    if (file.size > 99_000_000) throw new Error(legacyLimitMessage);
+    return uploadRawArchive(file, requestId);
+  };
+  let upload: { id: string; url: string };
+  try {
+    upload = await motionApi('/project-archives/uploads', post({ bytes: file.size, requestId }));
+  } catch (error) {
+    return fallback(error);
+  }
   const response = await putBlobWithProgress(upload.url, 'PUT', 'application/zip', file, undefined, undefined, true);
   if (!response.ok) throw new Error('ZIP upload failed.');
-  return motionApi<{ imported: { projectId: string }[] }>('/project-archives/complete', post({ id: upload.id }));
+  return motionApi<ImportResult>('/project-archives/complete', post({ id: upload.id })).catch(fallback);
+}
+
+type ImportResult = { imported: { projectId: string }[] };
+
+function uploadRawArchive(file: File, requestId: string) {
+  return motionApi<ImportResult>('/project-archives/import?requestId=' + requestId,
+    { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file });
 }
 
 type Workspace = ReturnType<typeof useWorkspace>;
@@ -121,9 +139,9 @@ export function useProjectArchives(
     }
     acting.current = true; setBusy('import');
     try {
-      type ImportedProjects = { projectId: string }[];
-      const result = cloudWeb ? await uploadArchive(file, requestId) : await motionApi<{ imported: ImportedProjects }>('/project-archives/import?requestId=' + requestId,
-        { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file });
+      const result = cloudWeb
+        ? await uploadArchive(file, requestId, t('Direct upload is temporarily unavailable. Retry later or choose a ZIP up to 99 MB.'))
+        : await uploadRawArchive(file, requestId);
       const imported = result.imported;
       workspace.retryConnection();
       tracking.reportProjectManage('import', 'success', imported.length);

@@ -176,6 +176,28 @@ it.each([
   }
 });
 
+it.each(['uploads', 'complete'])('falls back with the same request ID when an older API lacks %s', async missing => {
+  await act(async () => setCachedCloudDisklessMode(true));
+  try {
+    const put = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
+    const api = vi.mocked(motionApi);
+    if (missing === 'complete') api.mockResolvedValueOnce({ id: 'ticket', url: 'https://storage.example.test/upload' });
+    api.mockRejectedValueOnce(Object.assign(new Error('Not found'), { status: 404 }))
+      .mockResolvedValueOnce({ imported: [{ projectId: 'a' }, { projectId: 'b' }] });
+    const file = new File(['zip'], 'example.zip');
+    const input = document.querySelector<HTMLInputElement>('input[type=file]')!;
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+    const { requestId } = JSON.parse(String(api.mock.calls[0][1]?.body));
+    expect(api.mock.calls.at(-1)?.[0]).toBe('/project-archives/import?requestId=' + requestId);
+    expect(api.mock.calls.at(-1)?.[1]?.body).toBe(file);
+    expect(put).toHaveBeenCalledTimes(missing === 'complete' ? 1 : 0);
+    expect(refresh).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => setCachedCloudDisklessMode(null));
+  }
+});
+
 it('rejects oversized or non-ZIP selections locally with floating feedback', async () => {
   const input = document.querySelector<HTMLInputElement>('input[type=file]')!;
   Object.defineProperty(input, 'files', { configurable: true, value: [new File(['text'], 'note.txt')] });
