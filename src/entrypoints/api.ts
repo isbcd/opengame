@@ -388,10 +388,12 @@ import {
   isBrowserStabilitySignal,
   isMetricsScrapeAuthorized,
   normalizeHttpRouteLabel,
+  normalizeProductLabel,
   observeDependencyOp,
   recordBrowserStabilitySignal,
   recordHttpRequest,
   renderPrometheusMetrics,
+  resolveMcpCallerSource,
 } from '../observability/metrics.ts';
 import { relocateFontCacheToDataDir, startScratchDiskMonitor } from '../observability/scratch-disk.ts';
 import {
@@ -4154,7 +4156,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           },
         }
       : {}) },
-    { cloudTracking },
+    { cloudTracking, logger },
   );
 
   const templateGames = new BuiltinTemplateGameSource({
@@ -4399,10 +4401,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
       area: c.req.path,
       tags: { method: c.req.method },
     });
+    const path = c.req.path;
+    const isMcpTraffic = path === '/mcp' || path.startsWith('/mcp/') || auth?.entry === 'mcp';
+    const route = normalizeHttpRouteLabel(routePath(c), path, 500);
+    const callerSource = isMcpTraffic && auth ? resolveMcpCallerSource(auth) : undefined;
     logger.error('Unhandled API error', {
       error,
+      product: normalizeProductLabel(config.APP_PRODUCT),
       method: c.req.method,
-      path: c.req.path,
+      path,
+      route,
+      ...(callerSource ? { caller_source: callerSource } : {}),
       ...(auth ? { userId: auth.userId, workspaceId: auth.workspaceId, authMethod: auth.authMethod } : {}),
       ...(auth?.clientId ? { clientId: auth.clientId } : {}),
     });
@@ -4456,11 +4465,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
       lens.identify(auth.userId);
       lens.setContext({ workspaceId: auth.workspaceId });
     }
+    const status = resolveResponseStatus(c);
+    const durationMs = Date.now() - startedAt;
+    const route = normalizeHttpRouteLabel(routePath(c), c.req.path, status);
+    const isMcpTraffic = path === '/mcp' || path.startsWith('/mcp/') || auth?.entry === 'mcp';
+    const rawMcpSessionId = isMcpTraffic ? c.req.header('mcp-session-id')?.trim() : undefined;
+    const safeSessionId = rawMcpSessionId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawMcpSessionId) ? rawMcpSessionId : undefined;
     logger.info('HTTP request completed', {
-      method: c.req.method,
-      path: routePath(c),
-      status: resolveResponseStatus(c),
-      durationMs: Date.now() - startedAt,
+      product: normalizeProductLabel(config.APP_PRODUCT),
+      method: c.req.method, path: routePath(c), route, status, durationMs, duration_ms: durationMs,
+      ...(isMcpTraffic && auth ? { caller_source: resolveMcpCallerSource(auth) } : {}),
+      ...(safeSessionId ? { session_id: safeSessionId } : {}),
       ...(auth
         ? {
             userId: auth.userId,
@@ -4980,6 +4995,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       sessionStore: mcpSessionStore,
       eventBus,
       rateLimiter: deps.rateLimiter,
+      logger,
     }),
   );
 

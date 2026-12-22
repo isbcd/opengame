@@ -431,3 +431,15 @@ test('OTLP propagates traceparent to Shelf and AMR (scoped by target origin) and
   assert.equal(serverSpan.name, 'GET /private/:token');
   assert.doesNotMatch(JSON.stringify(otlpBatches), /eyJhbGciOiJkaXI/);
 });
+
+test('OPEND-8249: normalizeHttpRoute keeps /mcp exact and access log emits product', async t => {
+  assert.equal(normalizeHttpRoute('/mcp'), '/mcp');
+  const logs: Array<Record<string, unknown>> = [];
+  const obs = createCloudObservability({ NODE_ENV: 'test', APP_PRODUCT: 'opendesign' }, { logSink: entry => logs.push(entry as unknown as Record<string, unknown>) });
+  t.after(() => obs.shutdown(1000));
+  const base = await listen(t, createServer((req, res) => obs.instrument(req, res, () => { res.statusCode = 200; res.end('ok'); })));
+  assert.equal((await fetch(`${base}/mcp`, { method: 'POST' })).status, 200);
+  const access = logs.find(entry => entry.route === '/mcp');
+  assert.ok(access, 'expected http_request log for /mcp');
+  assert.equal(access.product, 'opendesign');
+});

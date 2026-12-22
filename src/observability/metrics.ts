@@ -8,6 +8,7 @@ import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
 import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import { finalVideoTool } from '../../shared/phase1-tools.ts';
+import { parseProductId } from '../../shared/product-identity.ts';
 import { publicToolName } from '../../shared/public-names.mjs';
 import { PRODUCT_ID, parseProductId } from '../../shared/product-identity.ts';
 import { QUEUE_NAMES, type QueueName } from '../contracts/jobs.ts';
@@ -79,6 +80,12 @@ const KNOWN_MCP_TOOL_NAMES = new Set<string>([
 ]);
 
 const KNOWN_DEPENDENCY_NAMES = new Set<string>(['pg', 'redis', 's3']);
+const EXTRA_KNOWN_PRODUCTS = new Set<string>(['opendesign', 'opentv']);
+const MCP_TOOL_FAILURE_CODES = new Set<string>([
+  'none', 'invalid_input', 'unauthorized', 'forbidden', 'not_found', 'rate_limited',
+  'insufficient_balance', 'policy_blocked', 'timeout', 'upstream_error', 'execution_error', 'internal_error',
+]);
+const OAUTH_REVOCATION_REASONS = new Set<string>(['refresh_reuse', 'explicit_revoke', 'other']);
 
 const KNOWN_DEPENDENCY_OPS = new Set<string>([
   // PG
@@ -136,6 +143,26 @@ export type PilotGrantTokenOp = 'issue' | 'refresh';
 export type BullMqQueueState = 'waiting' | 'active' | 'delayed' | 'failed';
 export type BullMqJobOutcome = 'completed' | 'failed';
 export type DependencyName = 'pg' | 'redis' | 's3';
+export type McpCallerSource = 'internal_pilot' | 'external_mcp';
+export type OAuthRevocationReason = 'refresh_reuse' | 'explicit_revoke' | 'other';
+
+export function resolveMcpCallerSource(auth: string | { readonly authMethod?: string } | undefined): McpCallerSource {
+  const method = typeof auth === 'string' ? auth : auth?.authMethod;
+  return method === 'pilot_turn' ? 'internal_pilot' : 'external_mcp';
+}
+
+export function normalizeProductLabel(product: string | undefined): string {
+  const parsed = parseProductId(product);
+  if (parsed) return parsed;
+  const normalized = (product ?? '').trim().toLowerCase();
+  return EXTRA_KNOWN_PRODUCTS.has(normalized) ? normalized : 'other';
+}
+
+function normalizeMcpToolFailureCode(code: string | undefined): string {
+  if (!code) return 'none';
+  const normalized = code === 'invalid_arguments' ? 'invalid_input' : code;
+  return MCP_TOOL_FAILURE_CODES.has(normalized) ? normalized : 'internal_error';
+}
 
 export function normalizeHttpMethodLabel(method: string): string {
   const upper = method.trim().toUpperCase();
@@ -398,6 +425,25 @@ export const mcpToolCallDurationSeconds = new Histogram({
   registers: [metricsRegistry],
 });
 
+/**
+ * Route-less MCP outcome counter split by `caller_source` (`internal_pilot` vs `external_mcp`)
+ * and bounded `failure_code`. Kept strictly separate from route-labeled HTTP histograms to
+ * respect Prometheus cardinality limits.
+ */
+export const mcpToolOutcomesTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}mcp_tool_outcomes_total`,
+  help: 'Total MCP tool call outcomes by product, caller_source, outcome, and failure_code.',
+  labelNames: ['product', 'caller_source', 'outcome', 'failure_code'] as const,
+  registers: [metricsRegistry],
+});
+
+export const oauthTokenRevocationsTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}oauth_token_revocations_total`,
+  help: 'Total OAuth 2.1 token revocations by reason.',
+  labelNames: ['reason'] as const,
+  registers: [metricsRegistry],
+});
+
 export interface BullMqQueueCollectorTarget {
   readonly name: string;
   getJobCounts(...types: string[]): Promise<Record<string, number>>;
@@ -574,6 +620,26 @@ export function recordMcpToolCall(params: {
   };
   mcpToolCallsTotal.inc(labels);
   mcpToolCallDurationSeconds.observe(labels, Math.max(0, params.durationSeconds));
+}
+
+export function recordMcpToolOutcome(params: {
+  product: string | undefined;
+  callerSource: McpCallerSource;
+  outcome: BinaryOutcome;
+  failureCode?: string;
+}): void {
+  mcpToolOutcomesTotal.inc({
+    product: normalizeProductLabel(params.product),
+    caller_source: params.callerSource,
+    outcome: params.outcome,
+    failure_code: params.outcome === 'ok' ? 'none' : normalizeMcpToolFailureCode(params.failureCode),
+  });
+}
+
+export function recordOAuthTokenRevocation(reason: OAuthRevocationReason | string): void {
+  oauthTokenRevocationsTotal.inc({
+    reason: OAUTH_REVOCATION_REASONS.has(reason) ? reason : 'other',
+  });
 }
 
 export function recordBullMqJobCompleted(queue: QueueName | string): void {
