@@ -46,6 +46,11 @@ function visibility(state: DocumentVisibilityState) {
 }
 
 beforeEach(() => {
+  // Node broadcasts across Vitest threads. Only sibling tabs in this test should share logout events.
+  const browser = crypto.randomUUID();
+  vi.stubGlobal('BroadcastChannel', class extends BroadcastChannel {
+    constructor(name: string) { super(browser + ':' + name); }
+  });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
   vi.clearAllMocks();

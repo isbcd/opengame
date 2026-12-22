@@ -62,6 +62,11 @@ function setViewportWidth(width: number) {
 }
 
 beforeEach(() => {
+  // Node broadcasts across Vitest threads. Only sibling tabs in this test should share logout events.
+  const browser = crypto.randomUUID();
+  vi.stubGlobal('BroadcastChannel', class extends BroadcastChannel {
+    constructor(name: string) { super(browser + ':' + name); }
+  });
   setCachedCloudDisklessMode(true);
   vi.useFakeTimers();
   tracked.length = 0;
