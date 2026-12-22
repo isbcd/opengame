@@ -159,3 +159,33 @@ test('renders capture text identically with font network access blocked after em
     assert.ok(baseline.equals(offline), source);
   }
 });
+
+test('shares capture font data between literal plus signs and spaces before dynamic text renders', async t => {
+  const font = await readFile(new URL('../packages/design-system/fonts/AlbertSans-VariableFont_wght.woff2', import.meta.url));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 560, height: 100 } });
+  const requests = [];
+  await page.route(/^https:/, route => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  const padding = Array.from({ length: 200 }, (_, i) => String.fromCodePoint(0x6000 + i)).join('');
+  const css = stylesheet.replaceAll("'Probe'", "'Test Font'");
+  const html = `<html><head><style>body{font:400 32px "Test Font"}span{font-family:"Test+Font"}</style></head>
+    <body>Preview 400 <span></span><script>document.querySelector("span").textContent="Dynamic 400"</script><!--${padding}--></body></html>`;
+  const fetchImpl = async input => new Response(String(input).includes('googleapis') ? css : font);
+  async function render(source) {
+    const prepared = await preparePreviewFonts(source, fetchImpl, true);
+    assert.equal(prepared.tags.split('data:font/woff2;base64,').length - 1, 15);
+    await page.setContent(prepared.html.replace('</head>', () => prepared.tags + '</head>'));
+    await page.evaluate(() => document.fonts.ready);
+    return page.screenshot();
+  }
+  const baseline = await render(html.replace('Test+Font', 'Test Font'));
+  const mixed = await render(html);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(await page.evaluate(() => Array.from(document.fonts, face => face.family)
+    .filter(name => name.includes('+')).length), 15);
+  assert.ok(baseline.equals(mixed));
+});

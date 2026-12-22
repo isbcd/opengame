@@ -174,3 +174,44 @@ it('shares a failed font build without caching or revalidating its fallback', as
     assert.equal(builds, failure === 'stylesheet' ? 3 : 2);
   }
 });
+
+it('budgets capture files by URL across spelling variants and embeds each payload once', async () => {
+  const downloads = new Set<string>();
+  const source = project('<p style="font-family: Noto Sans SC">text</p>', 'Noto+Sans+SC');
+  for (const size of [256, 257]) {
+    downloads.clear();
+    const css = Array.from({ length: size }, (_, i) => face(i, 'Noto Sans SC')).join('\n');
+    const html = await bundlePreviewInMemory(source, {
+      capture: true,
+      fetchImpl: async input => {
+        if (String(input).includes('googleapis')) return new Response(css);
+        assert.ok(!downloads.has(String(input)));
+        downloads.add(String(input));
+        return new Response('woff2');
+      },
+    });
+    const expected = size === 256 ? size : 0;
+    assert.equal(downloads.size, expected);
+    assert.equal(html!.split('data:font/woff2;base64,').length - 1, expected);
+    assert.equal(html!.includes('fonts.googleapis.com'), size === 257);
+  }
+});
+
+it('counts a shared payload once and bounds the encoded capture styles', async () => {
+  const source = project('<p style="font-family: Noto+Sans+SC">text</p>', 'Noto Sans SC');
+  const css = face(0, 'Noto Sans SC').repeat(129);
+  for (const mib of [9, 13]) {
+    let downloads = 0;
+    const html = await bundlePreviewInMemory(source, {
+      capture: true,
+      fetchImpl: async input => {
+        if (String(input).includes('googleapis')) return new Response(css);
+        downloads++;
+        return new Response(new Uint8Array(mib * 1024 * 1024));
+      },
+    });
+    assert.equal(downloads, 1);
+    assert.equal(html!.includes('data:font/woff2;base64,'), mib === 9);
+    assert.ok(Buffer.byteLength(html!) < 16 * 1024 * 1024);
+  }
+});

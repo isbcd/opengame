@@ -15,6 +15,9 @@ const STYLESHEET_TIMEOUT_MS = 1000;
 // Capture can afford a slower cache miss. Give each stage one shared deadline,
 // at most 8 s for all stylesheets plus 8 s for all files, regardless of batches.
 const CAPTURE_STAGE_TIMEOUT_MS = 8000;
+// Leave room for two CJK families and four encoded captures in the 64 MiB cache.
+const MAX_CAPTURE_FILES = 256;
+const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
 const WOFF2_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const STYLESHEET_LINK = 'link[rel~="stylesheet"][href]:not([disabled])';
@@ -132,29 +135,49 @@ async function captureStyles(sheets: Map<string, string>, fetchImpl: typeof fetc
       }
     }
   }
-  // Allow two full CJK families after grouping, but bound both downloads and HTML.
-  if (!groups.size || groups.size > 256) return null;
+  const sources = new Map<string, number>();
+  const shared: [number, number][] = [];
   const rules: string[] = [];
-  const entries = [...groups];
+  for (const [rule, { url, min, max }] of groups) {
+    const weight = min === max ? String(min) : `${min} ${max}`;
+    const face = rule.replace('font-weight: #;', `font-weight: ${weight};`);
+    const first = sources.get(url);
+    if (first === undefined) {
+      sources.set(url, rules.length);
+      rules.push(face);
+    } else {
+      shared.push([rules.length, first]);
+      rules.push(face.replace(/([;{]\s*)src\s*:[^;}]+/i, '$1src: local("")'));
+    }
+  }
+  if (!sources.size || sources.size > MAX_CAPTURE_FILES) return null;
+  const entries = [...sources];
   let bytes = 0;
   for (let i = 0; i < entries.length; i += 8) {
-    const batch = await Promise.all(entries.slice(i, i + 8).map(async ([rule, { url, min, max }]) => {
+    await Promise.all(entries.slice(i, i + 8).map(async ([url, index]) => {
       signal.throwIfAborted();
       const response = await fetchImpl(url, { signal });
       if (!response.ok) throw new Error('Font file unavailable');
       const data = Buffer.from(await response.arrayBuffer());
-      bytes += data.length;
-      if (bytes > 16 * 1024 * 1024) return null;
-      const weight = min === max ? String(min) : `${min} ${max}`;
-      return rule.replace('font-weight: #;', `font-weight: ${weight};`)
-        .replace(url, `data:font/woff2;base64,${data.toString('base64')}`);
+      // Base64 emits four characters per three bytes, including padding.
+      bytes += 4 * Math.ceil(data.length / 3);
+      if (bytes <= MAX_CAPTURE_BYTES) {
+        rules[index] = rules[index].replace(url, `data:font/woff2;base64,${data.toString('base64')}`);
+      }
     }));
-    for (const rule of batch) {
-      if (!rule) return null;
-      rules.push(rule);
-    }
+    if (bytes > MAX_CAPTURE_BYTES) return null;
   }
-  return `<style data-hyperframes-deterministic-fonts="true">${rules.join('\n')}</style>`;
+  // Font descriptors cannot reference CSS variables. Copy the parsed src before
+  // the body renders, without serializing the data URI again for each alias.
+  // Only numeric rule indexes enter the script, never authored family names.
+  const bind = shared.length ? `<script>{
+    const rules = document.currentScript.previousElementSibling.sheet.cssRules;
+    for (const [target, source] of ${JSON.stringify(shared)}) {
+      rules[target].style.setProperty('src', rules[source].style.getPropertyValue('src'));
+    }
+  }</script>` : '';
+  const tags = `<style data-hyperframes-deterministic-fonts="true">${rules.join('\n')}</style>${bind}`;
+  return Buffer.byteLength(tags) <= MAX_CAPTURE_BYTES ? tags : null;
 }
 
 async function withFontDeadline<T>(ms: number, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
