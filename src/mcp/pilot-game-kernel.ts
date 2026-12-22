@@ -221,7 +221,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_asset_write',
-    'Mutate workspace library assets without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import imports a library asset into a Motion project (assetId + optional params.versionId + params.projectId + requestId), registers mounted game assets (params.projectId + optional params.path/paths), or imports public HTTPS media (params.url + requestId); action=acquire_catalog installs game runtime kits (catalogId="game-kit:<id>" + params.projectId), opengame-kits 3D props (catalogId + params.projectId, optional params.palette), design systems (catalogId="design-system:<id>" + params.projectId), or CC0 catalog items.',
+    'Mutate workspace library assets without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import imports a library asset into Motion (assetId+params.projectId+requestId, optional params.versionId), registers mounted game/design assets (params.projectId + ASCII assets/ params.path/paths), indexes standalone _outputs media (params.source="conversation_outputs" + ASCII params.path="assets/<file>", no projectId), or imports public HTTPS media (params.url+requestId); action=acquire_catalog installs game-kit, 3D prop (optional params.palette), design-system (catalogId+params.projectId), or CC0 catalog items.',
     ['requestId', 'assetId', 'kitId', 'operation', 'catalogId', 'dimension', 'name', 'params'],
     { action: ['import', 'update', 'acquire_catalog', 'brand_kit_write'] },
     { includeProjectId: false },

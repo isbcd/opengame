@@ -1862,5 +1862,11 @@
   "Zoom to selected clips": "Zoom no clipe selecionado",
   "Zoom to selected clips ({value0})": "Zoom no clipe selecionado ({value0})",
   "Workspace": "Espaço de trabalho",
-  "Invite members": "Convidar membros"
+  "Invite members": "Convidar membros",
+  "Create workspace": "Criar espaço de trabalho",
+  "Members": "Membros",
+  "Need to edit together?": "Precisa editar em equipe?",
+  "Invite teammates (publish popover)": "Convidar colegas",
+  "Sharing with teammates? Invite them to collaborate": "Compartilhando com a equipe? Convide para colaborar",
+  "Invite teammates to review": "Convidar colegas para revisar"
 }

@@ -462,3 +462,15 @@ test('emits exact HTTP status labels (501/402/503), excludes 501, and trusts onl
   await fetch(`${prodBase}/api/design/trash?is_synthetic=1`, { headers: { 'x-forwarded-for': '203.0.113.5', 'x-od-synthetic-token': prodToken } });
   assert.match((await prodObs.renderMetrics()).body, /opendesign_cloud_api_http_server_errors_total\{[^}]*route="\/api\/design\/trash"[^}]*status="503"\} 1\b/);
 });
+
+test('OPEND-8249: normalizeHttpRoute keeps /mcp exact and access log emits product', async t => {
+  assert.equal(normalizeHttpRoute('/mcp'), '/mcp');
+  const logs: Array<Record<string, unknown>> = [];
+  const obs = createCloudObservability({ NODE_ENV: 'test', APP_PRODUCT: 'opendesign' }, { logSink: entry => logs.push(entry as unknown as Record<string, unknown>) });
+  t.after(() => obs.shutdown(1000));
+  const base = await listen(t, createServer((req, res) => obs.instrument(req, res, () => { res.statusCode = 200; res.end('ok'); })));
+  assert.equal((await fetch(`${base}/mcp`, { method: 'POST' })).status, 200);
+  const access = logs.find(entry => entry.route === '/mcp');
+  assert.ok(access, 'expected http_request log for /mcp');
+  assert.equal(access.product, 'opendesign');
+});

@@ -198,12 +198,17 @@ export function createEmbeddedAuthRoutes(options: {
   };
   app.use('*', async (c, next) => {
     if (c.req.method !== 'POST') return next();
-    await next();
+    const synthetic = isTrustedSynthetic(c);
+    try { await next(); } catch (error) {
+      const safe = error instanceof EmbeddedAuthError ? error : unavailable();
+      recordAuthLoginAttempt({ flow: 'embedded', outcome: 'error', failureCode: safe.code, httpStatus: safe.status, synthetic });
+      throw error;
+    }
     if (c.res.status >= 200 && c.res.status < 300) return;
     let code: string | undefined;
     try { const body = (await c.res.clone().json()) as { code?: unknown }; if (typeof body?.code === 'string') code = body.code; }
     catch { /* fail-open: non-JSON error responses fall back to HTTP status classification. */ }
-    recordAuthLoginAttempt({ flow: 'embedded', outcome: 'error', failureCode: code, httpStatus: c.res.status, synthetic: isTrustedSynthetic(c) });
+    recordAuthLoginAttempt({ flow: 'embedded', outcome: 'error', failureCode: code, httpStatus: c.res.status, synthetic });
   });
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store');

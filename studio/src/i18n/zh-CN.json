@@ -1826,5 +1826,11 @@
   "Screen too small to expand this panel": "屏幕过小，无法展开面板",
   "Generating video — export unlocks once the first version is ready": "正在生成视频，首个版本就绪后即可导出",
   "Workspace": "工作空间",
-  "Invite members": "添加成员"
+  "Invite members": "添加成员",
+  "Create workspace": "创建工作空间",
+  "Members": "成员管理",
+  "Need to edit together?": "需要同事一起改？",
+  "Invite teammates (publish popover)": "免费拉同事进空间",
+  "Sharing with teammates? Invite them to collaborate": "发给同事看？免费拉进空间一起改",
+  "Invite teammates to review": "免费邀请同事一起审阅"
 }

@@ -11,6 +11,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { notifyAccountChanged, startPublishSignIn, usePublishSession } from '../gameHostBoundary/account';
 import { useAccountSummary } from '../motion/AccountSettings';
+import { WebPublishCollabRow } from './WebPublishCollabRow';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { notifyProvidersChanged } from '../motion/useProviderDirectory';
 import { publishAccountAttribution } from '../motion/pageTracking';
@@ -119,12 +120,8 @@ function formatPublishError(err: unknown, fallback: string, t: (key: string) => 
   return err instanceof Error ? err.message : fallback;
 }
 
-function formatCompactBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) {
-    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+const formatCompactBytes = (bytes: number): string =>
+  bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
 function mergePublicationStatus(
   prev: WebPublishStatusResponse | null,
@@ -879,6 +876,7 @@ export function WebPublishPopover({
               </Button>
             )}
           </div>
+          <WebPublishCollabRow account={account} workId={validWorkId} studio={publishStudio} workType={publishWorkType} />
         </>
       ) : (
         <>
