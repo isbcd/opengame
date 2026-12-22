@@ -1,5 +1,6 @@
-import { confirmAccountScope, hasConfirmedAccount, resetConfirmedAccountForTest } from './confirmedAccount';
+import { confirmAccountScope, hasAccountHistory, hasConfirmedAccount, resetConfirmedAccountForTest } from './confirmedAccount';
 import { leavePrivatePageAfterMergedLogout } from './mergedLogoutNavigation';
+import { readAccountOnReturn } from './readAccountOnReturn';
 import { useAccountReturn } from './useAccountReturn';
 import { DEFAULT_PAT_SCOPES, formatTokenDate, type PersonalAccessTokenRecord } from './personalAccessTokens';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
@@ -33,7 +34,7 @@ import type { StudioDestination } from './creativeStudios';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
 import { Tooltip } from "../components/ui/Tooltip";
 import { Select } from '../components/ui/Select';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
@@ -541,6 +542,17 @@ function confirmHostedLogout() {
   resetMotionTrackingIdentity();
 }
 
+// A menu read can settle before the workspace read. Both must retire the same views.
+function finishVerifiedLogout() {
+  const leavingAccount = hasConfirmedAccount();
+  confirmHostedLogout();
+  if (leavingAccount) {
+    dispatchPrivateAccountChanged(true, true);
+    leavePrivatePageAfterMergedLogout(() => hostedAccountChange);
+  }
+  return DEFAULT_CLOUD_GUEST_ACCOUNT;
+}
+
 export function markHostedAccountSignedOut(): void {
   confirmAccountScope(null);
   clearHostedAccount();
@@ -695,8 +707,6 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const enabled = options?.enabled ?? true;
   const eager = options?.eager ?? true;
   const recheckOnReturn = options?.recheckOnReturn;
-  const verifyOnReturn = useRef(recheckOnReturn);
-  useLayoutEffect(() => { verifyOnReturn.current = recheckOnReturn; }, [recheckOnReturn]);
   const [localAccount, setLocalAccount] = useState<CloudAccountSummary | null>(null), [error, setError] = useState(false);
   const hostedAccount = useSyncExternalStore(
     subscribeHostedAccount,
@@ -707,7 +717,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const updateAccount = cloud ? publishHostedAccount : setLocalAccount;
   const request = useRef(0);
   const setAccount = useCallback((value: AccountSummary) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); setError(false); }, [updateAccount]);
-  const refresh = useCallback(async (billing = false, coalesce = false, knownGuest = false) => {
+  const refresh = useCallback(async (billing = false, coalesce = false, knownGuest = false, returnSignal?: AbortSignal) => {
     const current = ++request.current;
     const checkingLogout = pendingMergedSessionSignOut;
     const pending = cloud ? pendingGameLogout() : null;
@@ -717,7 +727,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       billingEpoch: cloudBillingEpoch,
       isBilling: cloud && (billing || (coalesce && Boolean(pendingCloudBillingSummary))),
     };
-    const superseded = () => current !== request.current || (cloud && (
+    const superseded = () => returnSignal?.aborted || current !== request.current || (cloud && (
       change !== hostedAccountChange
       || stamp.accountEpoch !== cloudAccountEpoch
       || (stamp.isBilling && stamp.billingEpoch !== cloudBillingEpoch)
@@ -727,17 +737,24 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       let rawForCache: CloudSummaryApiResponse | null = null;
       let cacheAsBilling = false;
       let silentSignedIn = false;
-      if (cloud) {
+      if (cloud && returnSignal) {
+        const snapshot = hostedAccountSummary ?? (hasAccountHistory() ? null : DEFAULT_CLOUD_GUEST_ACCOUNT);
+        const raw = await readAccountOnReturn(snapshot, returnSignal, superseded);
+        if (superseded() || !raw) return;
+        if (raw === 'signed-out') return finishVerifiedLogout();
+        value = normalizeAccountSummary(raw);
+        if (value.state !== 'signed-in') return;
+        rawForCache = raw;
+        cacheAsBilling = true;
+        recordFreshCloudSummary(raw, true);
+      } else if (cloud) {
         const result = await readHostedAccountSummaryWithRaw(billing, coalesce, knownGuest, stamp, pending);
         if (superseded()) return;
-        const verifyLogout = checkingLogout || (verifyOnReturn.current && hasConfirmedAccount());
+        const verifyLogout = checkingLogout || hasConfirmedAccount();
         if (verifyLogout && result.account.state === 'signed-out') {
           if (!result.confirmedGuest) { setError(true); return; }
-          const leavingAccount = hasConfirmedAccount();
-          confirmHostedLogout();
-          if (leavingAccount) leavePrivatePageAfterMergedLogout(() => hostedAccountChange);
           setError(false);
-          return result.account;
+          return finishVerifiedLogout();
         }
         if (result.confirmedGuest) confirmAccountScope(null);
         value = result.account;
@@ -788,8 +805,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       }
       return value;
     } catch (error) {
-      if (superseded()) return;
+      if (superseded() || returnSignal) return;
       if (cloud && error instanceof Error && 'status' in error && error.status === 401) {
+        if (hasConfirmedAccount()) return finishVerifiedLogout();
         invalidateCloudAccountSummary();
         invalidateCloudBillingSummary();
         if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');

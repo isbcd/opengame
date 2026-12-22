@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetPublicBaseCache } from '../../../shared/public-base';
 import { readWorkspacePage } from '../motion/workspacePageRouting';
+import { ApplicationAccountMenu } from '../motion/ApplicationChrome';
 import { DesignProjectEditor } from './DesignProjectEditor';
 import { I18nProvider } from '../i18n/I18n';
 import { resetAccountSummaryCacheForTest, useAccountSummary } from '../motion/AccountSettings';
@@ -48,7 +49,10 @@ vi.mock('../motion/odSilentSignIn', async original => ({
   ...await original<typeof import('../motion/odSilentSignIn')>(), startOdSilentSignInIfEligible: () => null,
 }));
 
-const account = (id: string) => ({ authenticated: true, user: { id, displayName: id } });
+const account = (id: string) => ({ authenticated: true, user: { id, displayName: id }, activeWorkspace: { id: 'default' } });
+const identity = (id: string) => Response.json({ ...account(id), activeWorkspaceId: 'default' });
+const signedOut = () => Response.json({ errorCode: 'auth_required' }, { status: 401 });
+const probe = vi.fn();
 const cards = (title: string) => Response.json({ projects: [{
   id: title, title, scenario: 'prototype', entry: 'index.html', source: 'blank', revision: 'b'.repeat(64),
   createdAt: 1, updatedAt: 1, trashedAt: null, templateId: null, designSystemId: null, versionId: null, versionLabel: null,
@@ -56,10 +60,12 @@ const cards = (title: string) => Response.json({ projects: [{
 
 const openProject = vi.fn();
 
-function Shell({ projectId }: { projectId?: string }) {
+function Shell({ projectId, embedded = false }: { projectId?: string; embedded?: boolean }) {
   useAccountSummary({ recheckOnReturn: true });
-  return <I18nProvider>{projectId
-    ? <DesignProjectEditor projectId={projectId} onBack={vi.fn()} />
+  return <I18nProvider>
+    {embedded && <ApplicationAccountMenu trackingPage="studio" settings={null} openSettings={vi.fn()} />}
+    {projectId
+    ? <DesignProjectEditor projectId={projectId} embedded={embedded} controlledViewMode={embedded ? 'code' : undefined} chatId={embedded ? 'chat' : null} onBack={vi.fn()} />
     : <DesignProjectList onOpen={openProject} />}</I18nProvider>;
 }
 
@@ -77,10 +83,12 @@ beforeEach(() => {
   setCachedCloudDisklessMode(true);
   setPrivateSwrIdentity(null);
   request.mockReset().mockResolvedValue(account('first'));
+  probe.mockReset().mockImplementation(async () => identity('second'));
   reads = 0;
   nextList = async () => cards('First card');
   vi.spyOn(designClient, 'detectEditors').mockResolvedValue({ editors: [] });
   vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+    if (String(input) === '/auth/me' || String(input) === '/auth/session') return probe();
     if (!String(input).includes('/design/projects')) return Response.json({});
     reads++;
     return nextList();
@@ -114,6 +122,8 @@ it.each(['logout', 'switch', 'list failure', 'same owner', 'summary failure', 'a
     });
     host.scrollTop = 80;
     const before = request.mock.calls.length;
+    if (outcome === 'logout') probe.mockResolvedValueOnce(signedOut());
+    if (outcome === 'same owner') probe.mockResolvedValueOnce(identity('first'));
     if (outcome === 'summary failure') request.mockRejectedValue(new Error('Offline'));
     else if (outcome === 'ambiguous') request.mockResolvedValue({});
     else if (outcome === 'logout') request.mockResolvedValue({ authenticated: false });
@@ -123,7 +133,8 @@ it.each(['logout', 'switch', 'list failure', 'same owner', 'summary failure', 'a
       if (outcome === 'switch') returnToTab('visibilitychange');
       else returnToTab();
     });
-    expect(request.mock.calls.length).toBeGreaterThan(before);
+    expect(probe).toHaveBeenCalledOnce();
+    expect(request.mock.calls.length - before).toBe(outcome === 'same owner' || outcome === 'logout' ? 0 : 1);
     if (outcome === 'same owner' || outcome === 'summary failure' || outcome === 'ambiguous') {
       expect(host.querySelector('input[type=search]')).toBe(input);
       expect(input.value).toBe('First');
@@ -160,15 +171,16 @@ it('bounds rapid focus returns and still verifies a switch inside the summary ca
   await mountList();
   vi.useFakeTimers();
   try {
-    const before = request.mock.calls.length;
+    probe.mockResolvedValueOnce(identity('first'));
     await act(async () => { returnToTab('visibilitychange'); });
-    expect(request).toHaveBeenCalledTimes(before + 1);
+    expect(probe).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(150); });
     request.mockResolvedValue(account('second'));
     nextList = async () => cards('Second card');
     for (let i = 0; i < 5; i++) await act(async () => { returnToTab(); });
-    expect(request).toHaveBeenCalledTimes(before + 1);
+    expect(probe).toHaveBeenCalledOnce();
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(request).toHaveBeenCalledTimes(before + 2);
+    expect(probe).toHaveBeenCalledTimes(2);
     expect(host.textContent).toContain('Second card');
   } finally {
     vi.useRealTimers();
@@ -233,7 +245,7 @@ async function onDesignRoute(prefix: string, projectId: string | null, test: () 
 
 const id = '22222222-2222-4222-8222-222222222222';
 
-async function editSource() {
+async function editSource(embedded = false) {
   const revision = 'b'.repeat(64);
   vi.spyOn(designClient, 'getProject').mockResolvedValue({ project: {
     id, title: 'Prototype', scenario: 'prototype', entry: 'index.html', source: 'blank', revision,
@@ -244,8 +256,8 @@ async function editSource() {
   vi.spyOn(designClient, 'readFile').mockResolvedValue({
     path: 'index.html', content: 'saved', revision, size: 5, nextOffset: null,
   });
-  await act(async () => root.render(<Shell projectId={id} />));
-  for (const label of ['Code', 'Edit source']) {
+  await act(async () => root.render(<Shell projectId={id} embedded={embedded} />));
+  for (const label of embedded ? ['Edit source'] : ['Code', 'Edit source']) {
     const button = Array.from(host.querySelectorAll('button')).find(item => item.textContent?.includes(label));
     await act(async () => button!.click());
   }
@@ -259,12 +271,21 @@ async function editSource() {
 
 it('loads projects after signing back in from a verified guest state', async () => {
   await mountList();
-  request.mockResolvedValue({ authenticated: false });
+  probe.mockResolvedValueOnce(signedOut());
   await act(async () => { returnToTab(); });
   expect(host.textContent).not.toContain('First card');
   request.mockResolvedValue(account('second'));
   nextList = async () => cards('Second card');
-  await act(async () => { returnToTab(); });
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+      returnToTab();
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
   expect(host.textContent).toContain('Second card');
 });
 
@@ -282,10 +303,51 @@ async function notifySession(reason: string) {
 }
 
 for (const prefix of ['', '/studio']) {
+  it.each(['logout', 'switch', 'same owner'])('rechecks the menu and embedded Design editor after a failed notice (%s) at ' + prefix + '/agent', async outcome => {
+    history.replaceState(null, '', prefix + '/agent');
+    try {
+      const editor = await editSource(true);
+      request.mockRejectedValueOnce(new Error('Offline'));
+      await notifySession('switch');
+      expect(editor.isConnected).toBe(true);
+      expect(editor.value).toBe('unsaved source');
+      const next = outcome === 'switch' ? 'second' : 'first';
+      request.mockResolvedValue(account(next));
+      probe.mockResolvedValueOnce(outcome === 'logout' ? signedOut() : identity(next));
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+        document.dispatchEvent(new Event('visibilitychange'));
+        await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce());
+      });
+      expect(getPrivateSwrIdentity()).toBe(outcome === 'logout' ? null : next + ':default');
+      expect(editor.isConnected).toBe(outcome === 'same owner');
+      if (outcome === 'same owner') expect(editor.value).toBe('unsaved source');
+    } finally {
+      history.replaceState(null, '', '/');
+    }
+  });
+
+  it('handles a confirmed account menu logout while the Design check is pending at ' + prefix, async () => {
+    await onDesignRoute(prefix, id, async () => {
+      const editor = await editSource(true);
+      const pending = Promise.withResolvers<Response>();
+      probe.mockReturnValueOnce(pending.promise);
+      await act(async () => { returnToTab(); });
+      expect(editor.isConnected).toBe(true);
+      request.mockResolvedValue({ authenticated: false });
+      await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+      expect(editor.isConnected).toBe(false);
+      expect(redirect).toHaveBeenCalledTimes(prefix ? 1 : 0);
+      await act(async () => pending.resolve(identity('second')));
+      expect(getPrivateSwrIdentity()).toBeNull();
+      expect(redirect).toHaveBeenCalledTimes(prefix ? 1 : 0);
+    });
+  });
+
   it('leaves only a merged private route on confirmed logout after focus at ' + prefix + '/design/projects', async () => {
     await onDesignRoute(prefix, null, async () => {
       await mountList();
-      request.mockResolvedValue({ authenticated: false });
+      probe.mockResolvedValueOnce(signedOut());
       await act(async () => { returnToTab(); });
       expect(redirect).toHaveBeenCalledTimes(prefix ? 1 : 0);
     });
