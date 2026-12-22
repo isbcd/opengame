@@ -3,7 +3,7 @@ import type { LibraryAsset } from '../../../shared/asset-library';
 import type { GenerationJob } from '../../../shared/gateway';
 import { MAX_ASSET_BYTES } from '../../../shared/asset-limits';
 import type { AssetChatSummary } from './assetTasks';
-import { AssetUploadError, uploadResponseError } from './assetUploadError';
+import { AssetUploadError, uploadConfirmationError, uploadResponseError } from './assetUploadError';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import {
   MULTIPART_DEFAULT_PART_BYTES,
@@ -269,15 +269,13 @@ async function uploadCloudLibraryAsset(
   let committed: ConfirmUploadPayload;
   try {
     const confirm = await confirmUploadTicket(uploadId, confirmBody, signal);
-    if (!confirm.ok) throw uploadResponseError(confirm.status, confirm.data);
+    if (!confirm.ok) throw uploadConfirmationError(confirm.status, confirm.data);
     if (confirm.data.state === 'failed') throw committedFailure(confirm.data);
     if (confirm.data.state === 'committed') committed = confirm.data;
     else {
       const poll = await pollUploadConfirmation({ uploadId, body: confirmBody, deadline, signal });
       if (poll.state === 'failed') throw committedFailure(poll.data);
-      if (poll.state === 'error' && poll.status >= 400 && poll.status < 500 && poll.data.applied === false) {
-        throw uploadResponseError(poll.status, poll.data);
-      }
+      if (poll.state === 'error') throw uploadConfirmationError(poll.status, poll.data);
       if (poll.state !== 'committed') throw new AssetUploadError('unknown');
       committed = poll.data;
     }

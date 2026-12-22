@@ -141,20 +141,54 @@ describe('cloud library upload', () => {
     '/motion-api/assets/uploads/up-slow/confirm': confirm,
   });
 
+  const formatError = 'Unsupported media format or dimensions';
   it.each([
-    [400, false, 'rejected', 'unsupported'],
-    [400, undefined, 'unknown', undefined],
-    [503, false, 'unknown', undefined],
-    [0, undefined, 'unknown', undefined],
-  ] as const)('classifies a confirmation poll failure (status %s, applied %s)', async (status, applied, outcome, reason) => {
+    [formatError, 'unsupported'],
+    ['Unsupported media type (no video or audio streams)', 'unsupported'],
+    ['Library assets must be image, video, or audio media', 'unsupported'],
+    ['File is not readable image, video, or audio media', 'unreadable'],
+    ['Media file failed decode validation', 'unreadable'],
+  ])('reports a failed media ticket after polling: %s', async (error, reason) => {
+    let confirms = 0;
+    pollingUpload(() => ++confirms === 1
+      ? Response.json({ state: 'queued' }, { status: 202 })
+      : Response.json({ error, applied: false }, { status: 400 }));
+    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'rejected', reason });
+    expect(confirms).toBe(2);
+  });
+
+  it.each([
+    [400, 'Staged upload object was not found in storage', false],
+    [400, 'Invalid request', false],
+    [400, formatError, undefined],
+    [400, formatError, true],
+    [401, 'Authentication required', false],
+    [403, 'Upload ticket belongs to another workspace member', false],
+    [408, 'Request timeout', false],
+    [409, 'Conflict', false],
+    [425, 'Too early', false],
+    [429, 'Rate limited', false],
+    [503, formatError, false],
+    [0, 'Failed to fetch', undefined],
+  ] as const)('keeps an inconclusive poll uncertain (%s, %s, applied %s)', async (status, error, applied) => {
     let confirms = 0;
     pollingUpload(() => {
       if (++confirms === 1) return Response.json({ state: 'queued' }, { status: 202 });
-      if (!status) throw new TypeError('Failed to fetch');
-      return Response.json({ error: 'Unsupported media format or dimensions', applied }, { status });
+      if (!status) throw new TypeError(error);
+      return Response.json({ error, applied }, { status });
     });
-    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome, reason });
+    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'unknown', reason: undefined });
     expect(confirms).toBe(2);
+  });
+
+  it('keeps a missing staging object uncertain on the initial confirmation', async () => {
+    pollingUpload(() => Response.json({ error: 'Staged upload object was not found in storage', applied: false }, { status: 400 }));
+    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'unknown' });
+  });
+
+  it('recognizes the worker format error on the initial confirmation', async () => {
+    pollingUpload(() => Response.json({ error: formatError, applied: false }, { status: 400 }));
+    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'rejected', reason: 'unsupported' });
   });
 
   it('keeps a commit that outlasts polling uncertain without uploading again', async () => {
