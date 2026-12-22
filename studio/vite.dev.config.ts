@@ -16,7 +16,7 @@ import {
   expiredDevSessionCookies,
   isLocalStudioRequest,
   hasCloudSessionCookie,
-  mergeCookieHeader,
+  devProxyAuthHeaders,
   normalizeExtraCookie,
   parseRemoteOrigin,
   rewriteSetCookieForLocalhost,
@@ -285,6 +285,28 @@ function openmotionStudioDevBackendPlugin(): Plugin {
         targetOrigin = target.origin;
         void loadCloudShellTags();
 
+        const prepareRequest = (proxyReq: ClientRequest, req: IncomingMessage) => {
+          const local = isLocalStudioRequest(req.headers, req.socket.localPort);
+          const { cookie, authorization } = devProxyAuthHeaders(req.headers, local, manualOwner, runtimeToken, runtimeCookie);
+          if (cookie) proxyReq.setHeader('cookie', cookie);
+          else proxyReq.removeHeader('cookie');
+          if (!local) return;
+          if (authorization) proxyReq.setHeader('authorization', authorization);
+          // Rewrite Origin / Referer to the target origin so cookie-authenticated writes pass
+          // backend CSRF checks without weakening target environment security.
+          if (req.headers.origin) {
+            proxyReq.setHeader('origin', target.origin);
+          }
+          if (req.headers.referer) {
+            try {
+              const ref = new URL(req.headers.referer);
+              proxyReq.setHeader('referer', `${target.origin}${ref.pathname}${ref.search}`);
+            } catch {
+              proxyReq.setHeader('referer', `${target.origin}/`);
+            }
+          }
+        };
+
         const backendProxy: ProxyOptions = {
           target: target.origin,
           changeOrigin: true,
@@ -300,33 +322,6 @@ function openmotionStudioDevBackendPlugin(): Plugin {
             if (!anonymousProbe) return false;
           },
           configure(proxy) {
-            const prepareRequest = (proxyReq: ClientRequest, req: IncomingMessage) => {
-              if (!isLocalStudioRequest(req.headers, req.socket.localPort)) return;
-              // Rewrite Origin / Referer to the target origin so cookie-authenticated writes pass
-              // backend CSRF checks without weakening target environment security.
-              if (req.headers.origin) {
-                proxyReq.setHeader('origin', target.origin);
-              }
-              if (req.headers.referer) {
-                try {
-                  const ref = new URL(req.headers.referer);
-                  proxyReq.setHeader('referer', `${target.origin}${ref.pathname}${ref.search}`);
-                } catch {
-                  proxyReq.setHeader('referer', `${target.origin}/`);
-                }
-              }
-              const { matches, upstream } = devProxyCookies(req.headers.cookie, manualOwner);
-              if (upstream) proxyReq.setHeader('cookie', upstream);
-              else proxyReq.removeHeader('cookie');
-              if (manualOwner && !matches) return;
-              if (runtimeToken && !req.headers.authorization) {
-                const headerVal = /^Bearer\s+/i.test(runtimeToken) ? runtimeToken : `Bearer ${runtimeToken}`;
-                proxyReq.setHeader('authorization', headerVal);
-              } else if (runtimeCookie) {
-                const merged = mergeCookieHeader(upstream, runtimeCookie);
-                if (merged) proxyReq.setHeader('cookie', merged);
-              }
-            };
             proxy.on('proxyReq', prepareRequest);
             proxy.on('proxyReqWs', prepareRequest);
             proxy.on('proxyRes', (proxyRes) => {
@@ -355,29 +350,8 @@ function openmotionStudioDevBackendPlugin(): Plugin {
               changeOrigin: true,
               ws: true,
               configure(proxy) {
-                const attachDevAuth = (proxyReq: ClientRequest, req: IncomingMessage) => {
-                  if (!isLocalStudioRequest(req.headers, req.socket.localPort)) return;
-                  if (req.headers.origin) {
-                    proxyReq.setHeader('origin', target.origin);
-                  }
-                  if (req.headers.referer) {
-                    try {
-                      const ref = new URL(req.headers.referer);
-                      proxyReq.setHeader('referer', `${target.origin}${ref.pathname}${ref.search}`);
-                    } catch {
-                      proxyReq.setHeader('referer', `${target.origin}/`);
-                    }
-                  }
-                  if (runtimeToken && !req.headers.authorization) {
-                    const headerVal = /^Bearer\s+/i.test(runtimeToken) ? runtimeToken : `Bearer ${runtimeToken}`;
-                    proxyReq.setHeader('authorization', headerVal);
-                  } else if (runtimeCookie) {
-                    const merged = mergeCookieHeader(req.headers.cookie, runtimeCookie);
-                    if (merged) proxyReq.setHeader('cookie', merged);
-                  }
-                };
-                proxy.on('proxyReq', attachDevAuth);
-                proxy.on('proxyReqWs', attachDevAuth);
+                proxy.on('proxyReq', prepareRequest);
+                proxy.on('proxyReqWs', prepareRequest);
               },
             }
           : undefined;

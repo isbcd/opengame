@@ -197,6 +197,21 @@ export function devProxyCookies(header: string | undefined, owner: string | unde
   return { matches, upstream: cookies.join('; ') || undefined };
 }
 
+export function devProxyAuthHeaders(
+  headers: { cookie?: string; authorization?: string },
+  local: boolean,
+  owner: string | undefined,
+  token: string,
+  extraCookie: string,
+) {
+  const { matches, upstream } = devProxyCookies(headers.cookie, owner);
+  if (!local || (owner && !matches)) return { cookie: upstream };
+  if (token && !headers.authorization) {
+    return { cookie: upstream, authorization: /^Bearer\s+/i.test(token) ? token : `Bearer ${token}` };
+  }
+  return { cookie: mergeCookieHeader(upstream, extraCookie) };
+}
+
 /** Minimal `.env.local` parser supporting comments, optional `export`, and single/double quotes. */
 export function parseEnvFile(content: string): Record<string, string> {
   const result: Record<string, string> = {};

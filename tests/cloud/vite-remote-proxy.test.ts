@@ -5,6 +5,7 @@ import { beginDevLogin, DEV_CALLBACK_PATH, finishDevLogin, supportsDevLogin } fr
 import {
   applyRemoteAuthState,
   devProxyCookies,
+  devProxyAuthHeaders,
   buildOpenDesignApiProxyEntries,
   extractCloudShellTags,
   expiredDevSessionCookies,
@@ -240,4 +241,16 @@ test('manual proxy auth is browser-scoped and never forwards the local handle', 
   assert.equal(devProxyCookies(header, undefined).matches, false);
   assert.deepEqual(devProxyCookies('om_dev_proxy=expired', 'new'), { matches: false, upstream: undefined });
   assert.equal(devProxyCookies(undefined, 'local-id').matches, false);
+});
+
+test('Studio and OpenTV only inject manual credentials for the owning local browser', () => {
+  const browser = { cookie: 'theme=dark; om_dev_proxy=owner' };
+  const clean = { cookie: 'theme=dark' };
+  assert.deepEqual(devProxyAuthHeaders(browser, true, 'other', 'token', 'session'), clean);
+  assert.deepEqual(devProxyAuthHeaders(browser, false, 'owner', 'token', 'session'), clean);
+  assert.deepEqual(devProxyAuthHeaders({}, true, 'owner', '', 'session'), { cookie: undefined });
+  assert.deepEqual(devProxyAuthHeaders(browser, true, 'owner', 'token', ''), { ...clean, authorization: 'Bearer token' });
+  assert.deepEqual(devProxyAuthHeaders(browser, true, 'owner', '', 'session'), { cookie: 'theme=dark; om_session=session' });
+  assert.deepEqual(devProxyAuthHeaders({ ...browser, authorization: 'Bearer existing' }, true, 'owner', 'token', ''), clean);
+  assert.deepEqual(devProxyAuthHeaders({}, true, undefined, 'Bearer env', ''), { cookie: undefined, authorization: 'Bearer env' });
 });
