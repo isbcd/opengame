@@ -1,3 +1,6 @@
+import { useAccountSummary } from '../motion/AccountSettings';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { isDeferredP2Error } from '../motion/p2Deferred';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -325,6 +328,7 @@ export function useScenarioRun({
       return ensurePromiseRef.current;
     }
     const promise = (async () => {
+      const epoch = getPrivateStorageEpoch();
       beginBusy('ensure-run');
       try {
         const res = await scenarioClient.create({
@@ -332,6 +336,7 @@ export function useScenarioRun({
           scenarioId,
           locale,
         });
+        if (!mountedRef.current || !isCurrentPrivateStorageEpoch(epoch)) throw new DOMException('The workspace changed.', 'AbortError');
         applyRun(res.run, false);
         onRunCreatedRef.current(res.run.id, true);
         return res.run;
@@ -376,7 +381,9 @@ export function useScenarioRun({
     ): Promise<T> => {
       beginBusy(intent);
       try {
+        const epoch = getPrivateStorageEpoch();
         const current = await ensureRun();
+        if (!mountedRef.current || !isCurrentPrivateStorageEpoch(epoch)) throw new DOMException('The workspace changed.', 'AbortError');
         const signature = stableArgsSignature(command, args);
         let requestId = typeof args.requestId === 'string' && args.requestId ? args.requestId : '';
         if (!requestId) {
@@ -439,6 +446,20 @@ export function useScenarioRun({
   const pendingJobs = useMemo(() => countPendingJobs(run), [run]);
   const activeRunId = run?.id ?? null;
 
+  const cloud = getCachedCloudDisklessMode();
+  const { refresh: refreshAccount } = useAccountSummary({ enabled: cloud, eager: false });
+  const recheck = useRef<Promise<boolean> | null>(null);
+  // Focus and visibility can arrive together. Verify the session before reusing a retained run ID.
+  const verifyOwner = useCallback(() => {
+    if (!recheck.current) {
+      const epoch = getPrivateStorageEpoch();
+      recheck.current = refreshAccount()
+        .then(account => account?.state === 'signed-in' && mountedRef.current && isCurrentPrivateStorageEpoch(epoch))
+        .finally(() => { recheck.current = null; });
+    }
+    return recheck.current;
+  }, [refreshAccount]);
+
   // Poll `sync` every 2500ms while pendingJobs > 0, active, and document is visible.
   useEffect(() => {
     if (!active || !activeRunId || pendingJobs <= 0) return;
@@ -483,8 +504,16 @@ export function useScenarioRun({
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void tick();
-        startPolling();
+        if (cloud) {
+          void verifyOwner().then(current => {
+            if (cancelled) return;
+            if (current) void tick();
+            startPolling();
+          });
+        } else {
+          void tick();
+          startPolling();
+        }
       } else {
         stopPolling();
       }
@@ -497,20 +526,18 @@ export function useScenarioRun({
       stopPolling();
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [active, activeRunId, applyRun, pendingJobs]);
+  }, [active, activeRunId, applyRun, pendingJobs, cloud, verifyOwner]);
 
   // Cross-tab refresh on window focus and tab visibility restore.
   useEffect(() => {
-    if (!active || !activeRunId) return;
-    const onFocus = () => {
-      if (document.visibilityState === 'visible') {
-        void refresh();
-      }
+    if (!active || (!activeRunId && !cloud)) return;
+    const onFocus = async () => {
+      if (document.visibilityState !== 'visible') return;
+      if (cloud && !(await verifyOwner())) return;
+      if (activeRunId) void refresh();
     };
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && countPendingJobs(runRef.current) === 0) {
-        void refresh();
-      }
+      if (countPendingJobs(runRef.current) === 0) void onFocus();
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -518,7 +545,7 @@ export function useScenarioRun({
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [active, activeRunId, refresh]);
+  }, [active, activeRunId, refresh, cloud, verifyOwner]);
 
   const reload = useCallback(() => {
     setReloadToken(value => value + 1);

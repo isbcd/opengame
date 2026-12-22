@@ -208,7 +208,7 @@ describe('AssetPoolPanel', () => {
       await Promise.resolve();
     });
 
-    expect(uploadSpy).toHaveBeenCalledWith(file);
+    expect(uploadSpy).toHaveBeenCalledWith(file, { signal: expect.any(AbortSignal) });
     expect(props.onAddItems).toHaveBeenCalledWith([
       {
         ref: {

@@ -15,11 +15,11 @@ import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
 import { designClient } from '../design/designClient';
 import type { useToast } from '../hooks/useToast';
-import { assetUploadFormatsHint, assetUploadMessage, recordAssetUploadFailure, type AssetUploadSummary } from '../i18n/assetUploadMessages';
+import { assetUploadFormatsHint } from '../i18n/assetUploadMessages';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { AssetPicker } from '../motion/AssetBrowser';
-import { uploadLibraryAsset } from '../motion/assetClient';
+import { usePoolUploads } from './usePoolUploads';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { downloadText } from './scenarioClient';
 import { PoolItemPreviewDialog, PoolThumb, resolvePoolTextContent } from './PoolItemPreview';
@@ -73,7 +73,6 @@ export type AssetPoolPanelProps = {
   toast: Pick<ReturnType<typeof useToast>, 'showToast'>;
 };
 
-const MAX_POOL_ADD_BATCH = 50;
 
 type KindFilter = 'all' | PoolKind;
 type PoolFilters = { kind: KindFilter; steps: string[] };
@@ -171,7 +170,7 @@ export function AssetPoolPanel({
   const [pickFilters, setPickFilters] = useState(EMPTY_POOL_FILTERS);
   const { kind: kindFilter, steps: stepFilters } = pickRequest ? pickFilters : browseFilters;
   const setFilters = pickRequest ? setPickFilters : setBrowseFilters;
-  const [uploading, setUploading] = useState(false);
+  const { lifetime, uploading, addItemsBatched, uploadFilesToPool } = usePoolUploads(onAddItems, toast);
   const [importingProjects, setImportingProjects] = useState(false);
   const [fileDragActive, setFileDragActive] = useState(false);
   const [assetPickerOpen, setAssetPickerOpen] = useState(false);
@@ -328,79 +327,6 @@ export function AssetPoolPanel({
 
   const clearAllFilters = () => setFilters(EMPTY_POOL_FILTERS);
 
-  const addItemsBatched = useCallback(
-    async (
-      entries: {
-        ref: PoolRef;
-        label?: string;
-        tags?: string[];
-        stepId?: string | null;
-        source: PoolItem['source'];
-      }[],
-    ): Promise<string[]> => {
-      const ids: string[] = [];
-      for (let i = 0; i < entries.length; i += MAX_POOL_ADD_BATCH) {
-        const chunk = entries.slice(i, i + MAX_POOL_ADD_BATCH);
-        const added = await onAddItems(chunk);
-        ids.push(...added);
-      }
-      return ids;
-    },
-    [onAddItems],
-  );
-
-  const uploadFilesToPool = async (files: File[]) => {
-    if (uploading || files.length === 0) return;
-
-    setUploading(true);
-    try {
-      const toAdd: { ref: PoolRef; label: string; stepId: null; source: 'upload' }[] = [];
-      const summary: AssetUploadSummary = { uploaded: 0, failed: 0, unknown: 0, reasons: new Set() };
-
-      for (const file of files) {
-        try {
-          const uploaded = await uploadLibraryAsset(file);
-          toAdd.push({
-            ref: {
-              type: 'asset',
-              assetId: uploaded.id,
-              versionId: uploaded.currentVersionId,
-            },
-            label: uploaded.name || file.name,
-            stepId: null,
-            source: 'upload',
-          });
-        } catch (error) {
-          recordAssetUploadFailure(summary, file, error);
-        }
-      }
-
-      if (toAdd.length > 0) {
-        await addItemsBatched(toAdd);
-        summary.uploaded = toAdd.length;
-      }
-      if (summary.failed || summary.unknown) {
-        toast.showToast(assetUploadMessage(summary), 'error', 'feedback');
-      } else {
-        toast.showToast(
-          t('Added {count} file(s) to assets', { count: toAdd.length }),
-          'info',
-          'feedback',
-        );
-      }
-    } catch (err) {
-      if (!isScenarioConflictError(err)) {
-        toast.showToast(
-          err instanceof Error ? err.message : t('Could not add uploaded files'),
-          'error',
-          'feedback',
-        );
-      }
-    } finally {
-      setUploading(false);
-    }
-  };
-
   const handleFileUpload = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     event.target.value = '';
@@ -425,6 +351,7 @@ export function AssetPoolPanel({
           source: 'workspace',
         })),
       );
+      if (lifetime.current?.signal.aborted) return;
       setAssetPickerOpen(false);
       toast.showToast(
         picked.length === 1
@@ -434,7 +361,7 @@ export function AssetPoolPanel({
         'feedback',
       );
     } catch (err) {
-      if (!isScenarioConflictError(err)) {
+      if (!lifetime.current?.signal.aborted && !isScenarioConflictError(err)) {
         toast.showToast(
           err instanceof Error ? err.message : t('Could not add asset'),
           'error',
@@ -463,6 +390,7 @@ export function AssetPoolPanel({
           source: 'workspace',
         })),
       );
+      if (lifetime.current?.signal.aborted) return;
       setDesignPickerOpen(false);
       toast.showToast(
         projects.length === 1
@@ -472,7 +400,7 @@ export function AssetPoolPanel({
         'feedback',
       );
     } catch (err) {
-      if (!isScenarioConflictError(err)) {
+      if (!lifetime.current?.signal.aborted && !isScenarioConflictError(err)) {
         toast.showToast(
           err instanceof Error ? err.message : t('Could not add Design project'),
           'error',
@@ -500,6 +428,7 @@ export function AssetPoolPanel({
           source: 'workspace',
         })),
       );
+      if (lifetime.current?.signal.aborted) return;
       setMotionPickerOpen(false);
       toast.showToast(
         projects.length === 1
@@ -509,7 +438,7 @@ export function AssetPoolPanel({
         'feedback',
       );
     } catch (err) {
-      if (!isScenarioConflictError(err)) {
+      if (!lifetime.current?.signal.aborted && !isScenarioConflictError(err)) {
         toast.showToast(
           err instanceof Error ? err.message : t('Could not add Motion project'),
           'error',
