@@ -7,6 +7,7 @@ import { useShownStudioTheme } from '../utils/studioTheme';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { startDirectAccountSignIn } from '../motion/directSignIn';
+import { reportEditorSaveFailed, type EditorSaveMode } from '../motion/editorStability';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import type { DesignSceneTarget } from '../motion/workspacePageRouting';
@@ -230,6 +231,19 @@ export default function OpenDesignStudioSurface({
       setLeaveGuard: () => {},
       fetch: (input, init) => fetch(input, { credentials: 'include', ...init }),
       track: (event, properties) => {
+        if (event === 'editor_save_failed') {
+          const rawMode = properties.save_mode;
+          const saveMode: EditorSaveMode =
+            rawMode === 'visual' || rawMode === 'autosave' || rawMode === 'commit' ? rawMode : 'manual';
+          reportEditorSaveFailed({
+            studio: 'design',
+            saveMode,
+            statusCode: typeof properties.status_code === 'number' ? properties.status_code : undefined,
+            errorCode: typeof properties.error_code === 'string' ? properties.error_code : undefined,
+            unsavedChangesLost: properties.unsaved_changes_lost === true,
+          });
+          return;
+        }
         if (event !== 'element_clicked') return;
         const area = typeof properties.area === 'string' ? properties.area : 'design_studio';
         const element = typeof properties.element === 'string' ? properties.element : 'other';

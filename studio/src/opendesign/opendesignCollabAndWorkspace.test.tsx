@@ -18,6 +18,7 @@ import { CloudProjectActions } from '../../../packages/opendesign-studio/src/com
 import { CloudStudio } from '../../../packages/opendesign-studio/src/components/cloud/CloudStudio';
 import { projectMoveCopy } from '../../../packages/opendesign-studio/src/components/cloud/project-move-copy';
 import { CloudVisualEditPanel } from '../../../packages/opendesign-studio/src/components/cloud/CloudVisualEditPanel';
+import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
 import { CloudWorkspaceSwitcher } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspaceSwitcher';
 import { useCloudWorkspaceSession } from '../../../packages/opendesign-studio/src/components/cloud/useCloudWorkspaceSession';
 import { workspaceReadOnlyState } from '../../../packages/opendesign-studio/src/components/cloud/workspace-readonly-copy';
@@ -27,8 +28,10 @@ import {
   describeVisualElement,
 } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
+import { OpenDesignRouterProvider } from '../../../packages/opendesign-studio/src/router';
 import { OPEN_DESIGN_MESSAGES } from '../../../packages/opendesign-studio/src/i18n/messages';
 import {
+  DesignCloudApiError,
   createDesignCloudClient,
   type DesignCloudClient,
   type DesignCommentRecord,
@@ -38,6 +41,11 @@ import {
   type DesignVersionRecord,
 } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import { createDesignCloudProjectController } from '../../../packages/opendesign-studio/src/providers/design-cloud-controller';
+import {
+  installWorkbenchHost,
+  workbenchHost,
+  type WorkbenchHost,
+} from '../../../packages/opendesign-studio/src/platform/hosted-runtime';
 import type { WorkspaceCollabContext } from '../../../packages/opendesign-studio/src/shims/contracts';
 import { OpenDesignToolbarProvider } from './openDesignToolbar';
 import { cloudExportMenuItems } from '../../../packages/opendesign-studio/src/components/FileViewer';
@@ -1198,6 +1206,244 @@ describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => 
       expect(document.querySelector('[data-testid="cloud-export-html"]')).not.toBeNull();
     } finally {
       rectSpy.mockRestore();
+    }
+  });
+});
+
+describe('OPEND-8241 Design controller save failure scoping against stale retries and edits', () => {
+  it('clears lastSaveFailure on continued editing, in-flight retry, and explicit discard while emitting Lens failure telemetry', async () => {
+    const track = vi.fn();
+    const previousHost = workbenchHost();
+    installWorkbenchHost({
+      apiPrefix: '',
+      fetch: globalThis.fetch.bind(globalThis),
+      track,
+    } as unknown as WorkbenchHost);
+    const capabilities = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const detail: DesignProjectDetail = {
+      projectId: 'proj_save_1',
+      workspaceId: 'ws_team',
+      title: 'Save Scoping Project',
+      visibility: 'team',
+      projectMode: 'editable',
+      headRevision: '1',
+      currentVersionId: 'ver_1',
+      entryFile: 'index.html',
+      ownerMemberId: 'mem_a',
+      isOwner: true,
+      isImported: false,
+      capabilities,
+      files: [{ path: 'index.html', sizeBytes: 10, contentType: 'text/html', sha256: 'abc' }],
+    };
+    let rejectRetry!: (error: unknown) => void;
+    const saveSnapshot = vi.fn()
+      .mockRejectedValueOnce(new DesignCloudApiError(503, 'UPSTREAM_DOWN', 'Service unavailable', true, false))
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectRetry = reject; }));
+    const mockClient = {
+      workspaceId: 'ws_team',
+      workspaceMemberId: 'mem_a',
+      getProject: vi.fn(async () => detail),
+      getProjectState: vi.fn(async (): Promise<DesignProjectState> => ({
+        projectId: 'proj_save_1', headRevision: '1', currentVersionId: 'ver_1',
+        projectMode: 'editable', activeViewers: [], capabilities,
+      })),
+      saveSnapshot,
+    } as unknown as DesignCloudClient;
+    const controller = createDesignCloudProjectController({ client: mockClient, projectId: 'proj_save_1' });
+    try {
+      await controller.initialize();
+      controller.setDirty(true);
+      await expect(controller.saveSnapshot({ source: 'visual', summary: 'edit 1', puts: [] })).rejects.toThrow();
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'visual', status_code: 503, error_code: 'SERVER_ERROR', unsaved_changes_lost: false,
+      }));
+      expect(controller.getLastSaveFailure()).toEqual({ saveMode: 'visual', statusCode: 503, errorCode: 'SERVER_ERROR' });
+
+      // Continuing to edit supersedes the prior failed draft version.
+      controller.setDirty(true);
+      expect(controller.getLastSaveFailure()).toBeNull();
+
+      // An in-flight retry must not expose a stale failure until it actually fails.
+      const pendingRetry = controller.saveSnapshot({ source: 'visual', summary: 'edit 2', puts: [] });
+      expect(controller.mutating).toBe(true);
+      expect(controller.getLastSaveFailure()).toBeNull();
+      rejectRetry(new DesignCloudApiError(502, 'BAD_GATEWAY', 'Bad gateway', true, false));
+      await expect(pendingRetry).rejects.toThrow();
+      expect(controller.getLastSaveFailure()).toEqual({ saveMode: 'visual', statusCode: 502, errorCode: 'SERVER_ERROR' });
+
+      // Explicit discard clears the failure cleanly.
+      controller.setDirty(false);
+      expect(controller.getLastSaveFailure()).toBeNull();
+    } finally {
+      controller.dispose();
+      installWorkbenchHost(previousHost as unknown as WorkbenchHost);
+    }
+  });
+
+  it('tracks speaker-notes 503 failure through permanent pagehide as confirmed lost draft and clears it on revert', async () => {
+    const projectId = 'proj_notes_loss_8241';
+    const workspaceId = 'ws_personal_8241';
+    const track = vi.fn();
+    const previousHost = workbenchHost();
+    const deckHtml = [
+      '<!doctype html><html><body><div class="deck">',
+      '<section class="slide">S1</section>',
+      '<section class="slide">S2</section>',
+      '</div></body></html>',
+    ].join('');
+    const caps = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+    const manifest = [
+      { path: 'index.html', sizeBytes: deckHtml.length, blobSha256: 'a'.repeat(64), contentType: 'text/html; charset=utf-8' },
+    ];
+    const snapshotBodies: Array<Record<string, unknown>> = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, 'http://127.0.0.1:5173');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname.endsWith(`/projects/${projectId}`)) {
+        return new Response(JSON.stringify({
+          projectId, workspaceId, ownerMemberId: 'mem_1', visibility: 'private', projectMode: 'editable',
+          isOwner: true, capabilities: caps, title: 'Deck 8241', description: '', templateId: 'deck-guizang-editorial',
+          entryPath: 'index.html', headRevision: '1', currentVersionId: 'ver_1',
+          createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), filesManifest: manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname.endsWith(`/projects/${projectId}/state`)) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '1', currentVersionId: 'ver_1', updatedAt: new Date().toISOString(),
+          versionCount: 1, openCommentCount: 0, capabilities: caps,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname.endsWith(`/projects/${projectId}/comments`)) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname.endsWith(`/projects/${projectId}/file`)) {
+        return new Response(deckHtml, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      }
+      if (method === 'POST' && url.pathname.endsWith(`/projects/${projectId}/snapshot`)) {
+        if (typeof init?.body === 'string') snapshotBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        return new Response(JSON.stringify({ error: { code: 'UPSTREAM_DOWN', message: 'Service unavailable', retryable: true } }), {
+          status: 503, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (method === 'POST' && url.pathname.endsWith(`/projects/${projectId}/preview-token`)) {
+        return new Response(JSON.stringify({ error: { code: 'PREVIEW_UNAVAILABLE' } }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', mockFetch);
+    installWorkbenchHost({
+      apiPrefix: '',
+      fetch: mockFetch,
+      track,
+    } as unknown as WorkbenchHost);
+
+    const context: WorkspaceCollabContext = {
+      workspaceId, workspaceName: 'Personal', workspaceType: 'personal',
+      workspaceMemberId: 'mem_1', role: 'owner', memberStatus: 'active',
+      lifecycleState: 'active', effectiveWriteAccess: 'writable',
+      permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+    };
+
+    const pageHideHandlers = new Set<EventListener>();
+    const origAdd = window.addEventListener.bind(window);
+    const origRemove = window.removeEventListener.bind(window);
+    const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, opts) => {
+      if (type === 'pagehide' && typeof listener === 'function') pageHideHandlers.add(listener);
+      return origAdd(type, listener, opts);
+    });
+    const removeSpy = vi.spyOn(window, 'removeEventListener').mockImplementation((type, listener, opts) => {
+      if (type === 'pagehide' && typeof listener === 'function') pageHideHandlers.delete(listener);
+      return origRemove(type, listener, opts);
+    });
+    const firePageHide = (persisted: boolean) => {
+      const event = new Event('pagehide');
+      Object.defineProperty(event, 'persisted', { value: persisted });
+      for (const listener of Array.from(pageHideHandlers)) listener(event);
+    };
+
+    try {
+      const mountWorkspace = () => mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignToolbarProvider>
+            <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+              <CloudWorkspace
+                context={context}
+                workspaceMemberId="mem_1"
+                pilotEnabled={false}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignToolbarProvider>
+        </OpenDesignLocaleProvider>,
+      );
+
+      // 1. Notes 503 followed by bfcache (ignored) and then permanent pagehide (confirmed lost draft).
+      const first = mountWorkspace();
+      await flushUi();
+      await flushUi();
+      const notesPanel = first.container.querySelector<HTMLElement>('[data-testid="cloud-speaker-notes-panel"]')!;
+      await act(async () => notesPanel.querySelector<HTMLElement>('[role="textbox"]')!.click());
+      const ta = first.container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+      await act(async () => { setTextareaValue(ta, 'Unsaved speaker note draft'); });
+      await act(async () => { ta.blur(); });
+      await flushUi();
+
+      // Wire payload keeps source='visual' (no documentRevision remount) and omits local telemetrySaveMode.
+      expect(snapshotBodies).toHaveLength(1);
+      expect(snapshotBodies[0]?.source).toBe('visual');
+      expect('telemetrySaveMode' in (snapshotBodies[0] ?? {})).toBe(false);
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'manual', status_code: 503, error_code: 'SERVER_ERROR', unsaved_changes_lost: false,
+      }));
+
+      // bfcache pagehide must NOT emit confirmed draft loss.
+      firePageHide(true);
+      expect(track.mock.calls.filter(([, payload]) => (payload as Record<string, unknown>)?.unsaved_changes_lost === true)).toHaveLength(0);
+
+      // Permanent pagehide MUST emit confirmed lost draft with save_mode='manual'.
+      firePageHide(false);
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'manual', status_code: 503, error_code: 'SERVER_ERROR', unsaved_changes_lost: true,
+      }));
+
+      await act(async () => { first.root.unmount(); });
+      first.container.remove();
+      activeRoots.pop();
+
+      // 2. Reverting speaker notes back to saved text clears the manual save failure so permanent pagehide emits nothing.
+      track.mockClear();
+      const second = mountWorkspace();
+      await flushUi();
+      await flushUi();
+      const secondNotes = second.container.querySelector<HTMLElement>('[data-testid="cloud-speaker-notes-panel"]')!;
+      await act(async () => secondNotes.querySelector<HTMLElement>('[role="textbox"]')!.click());
+      const ta2 = second.container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+      await act(async () => { setTextareaValue(ta2, 'Will revert this draft'); });
+      await act(async () => { ta2.blur(); });
+      await flushUi();
+      expect(track).toHaveBeenCalledWith('editor_save_failed', expect.objectContaining({
+        studio: 'design', save_mode: 'manual', status_code: 503, unsaved_changes_lost: false,
+      }));
+
+      await act(async () => secondNotes.querySelector<HTMLElement>('[role="textbox"]')!.click());
+      const ta2Revert = second.container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
+      await act(async () => { setTextareaValue(ta2Revert, ''); });
+      await flushUi();
+
+      firePageHide(false);
+      expect(track.mock.calls.filter(([, payload]) => (payload as Record<string, unknown>)?.unsaved_changes_lost === true)).toHaveLength(0);
+    } finally {
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+      installWorkbenchHost(previousHost as unknown as WorkbenchHost);
     }
   });
 });
