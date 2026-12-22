@@ -1,3 +1,4 @@
+import { captureContinuation, continuation } from '../motion/continuationAccount';
 import { buildScenarioRunProgress, type ScenarioLifecycleStatus } from '../../../shared/scenario-delivery';
 import { peekAdsStudioSeed, writeSavedOutputsPanelPref } from './adsStudioSeed';
 import {
@@ -612,6 +613,7 @@ export function ScenarioWorkspace({
   const handleRunInSuperAgent = useCallback(
     async (idea?: string): Promise<{ chatId: string; runId: string | null } | null> => {
       if (agentIntegrationBlocked) return null;
+      const owner = captureContinuation();
       let ensuredRun: ScenarioRun;
       try {
         ensuredRun = await ensureRun();
@@ -619,25 +621,22 @@ export function ScenarioWorkspace({
         toast.showToast(error instanceof Error ? error.message : t('Could not save or read the workflow. Super Agent was not started.'), 'error', 'feedback');
         return null;
       }
+      if (!(await owner.ready())) return null;
       const instructions = scenarioConcisePrompt(scenario, ensuredRun, { locale, integration });
       const { prompt: promptText, title: taskTitle } = buildScenarioHandoffPromptAndTitle({ scenario, run: ensuredRun, idea, t });
       const payload = buildSuperAgentHandoff(
-        { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, ...(ensuredRun ? { runId: ensuredRun.id } : {}) },
-        {
-          prompt: promptText,
-          hiddenInstructions: instructions,
-          locale,
-          autoSend: true,
-          newChat: true,
-        },
+        { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, runId: ensuredRun.id },
+        { prompt: promptText, hiddenInstructions: instructions, locale, autoSend: true, newChat: true },
       );
       try {
         const started = await startBackgroundSuperAgentTask(
           { ...payload, title: taskTitle },
-          { cloudMode: integration?.deployment?.type === 'cloud' },
+          { cloudMode: integration?.deployment?.type === 'cloud', owner },
         );
+        if (!(await owner.ready())) return null;
         if (started.ok) return { chatId: started.chat.id, runId: ensuredRun?.id ?? null };
-        chrome?.openInSuperAgent?.(payload);
+        const handoff = { ...payload, [continuation]: owner };
+        chrome?.openInSuperAgent?.(handoff);
         return null;
       } catch (error) {
         toast.showToast(error instanceof Error && error.message ? error.message : t('Could not start Super Agent'), 'error', 'feedback');

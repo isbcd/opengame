@@ -1,3 +1,4 @@
+import { beginAccountCheck, finishAccountCheck } from './continuationAccount';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
@@ -243,9 +244,7 @@ export function UpgradeGuide({ plan, subscription, v2Page = 'account' }: Upgrade
 }
 
 const DEFAULT_CLOUD_GUEST_ACCOUNT: CloudAccountSummary = Object.freeze({
-  state: 'signed-out',
-  consoleUrl: DEFAULT_CONSOLE_URL,
-  authMode: 'oidc',
+  state: 'signed-out', consoleUrl: DEFAULT_CONSOLE_URL, authMode: 'oidc',
 });
 
 let hostedAccountSummary: CloudAccountSummary | null = null;
@@ -253,6 +252,7 @@ let hostedAccountChange = 0;
 let pendingMergedSessionSignOut: { source: MergedSessionSource | 'resume' | null; consumed: boolean } | null = null;
 const hostedAccountListeners = new Set<() => void>();
 function publishHostedAccount(value: CloudAccountSummary | null, preserveLoginProtection = false) {
+  if (value !== null) finishAccountCheck(true);
   if (value !== null) pendingMergedSessionSignOut = null;
   if (value !== null) bindStudioSignoutOwner(value.state === 'signed-in' ? value.appUserId : null);
   if (value?.state === 'signed-in') {
@@ -535,13 +535,9 @@ export async function readHostedAccountSummary(billing: boolean, coalesce: boole
 
 /** Coalesces simultaneous cold-start `settings/account` reads without caching settled responses. */
 export function fetchAccountSummary(options?: { billing?: boolean; coalesce?: boolean }): Promise<AccountSummary> {
-  if (options?.billing) {
+  if (options?.billing || !options?.coalesce) {
     pendingAccountSummary = null;
-    return gatewayRequest<AccountSummary>('settings/account?refresh=true');
-  }
-  if (!options?.coalesce) {
-    pendingAccountSummary = null;
-    return gatewayRequest<AccountSummary>('settings/account');
+    return gatewayRequest<AccountSummary>(options?.billing ? 'settings/account?refresh=true' : 'settings/account');
   }
   if (!pendingAccountSummary) {
     const request = gatewayRequest<AccountSummary>('settings/account').finally(() => {
@@ -590,6 +586,7 @@ function checkMergedSession(state: MergedSessionState, source: MergedSessionSour
   const rechecking = state === 'changed' && (pending || hostedAccountSummary?.state === 'signed-in' || hadAuthenticatedSession());
   pendingMergedSessionSignOut = state === 'signed_out' || rechecking
     ? { source: state === 'signed_out' || source === 'resume' ? source : null, consumed: false } : null;
+  if (getPrivateSwrIdentity()) beginAccountCheck();
   rereadHostedAccount();
   dispatchPrivateAccountChanged(false, true);
 }
@@ -810,7 +807,10 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       }
       setError(true);
     } finally {
-      if (cloud && checkingLogout === pendingMergedSessionSignOut && !superseded()) pendingMergedSessionSignOut = null;
+      if (cloud && !superseded()) {
+        finishAccountCheck(false);
+        if (checkingLogout === pendingMergedSessionSignOut) pendingMergedSessionSignOut = null;
+      }
     }
   }, [cloud, setAccount]);
   useEffect(() => {

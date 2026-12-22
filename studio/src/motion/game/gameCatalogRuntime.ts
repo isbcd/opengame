@@ -1,3 +1,4 @@
+import type { Continuation } from '../continuationAccount';
 import { normalizeGameCatalog } from './gameCatalogValidation';
 import type { GameTrialRequest } from '../../../../shared/game-trial-request';
 import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
@@ -806,7 +807,7 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
   return {
     game,
     get requestId() { return requestId; },
-    copy(options: GameRemixOptions = {}) {
+    copy(options: GameRemixOptions = {}, owner?: Continuation) {
       const signature = JSON.stringify(options);
       if (signature !== previousOptions) {
         previousOptions = signature;
@@ -821,6 +822,7 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
           if (!publicationId && getCachedCloudDisklessMode() && game.source !== 'mine') {
             // Only a successful lookup can confirm that a bundled starter has no publication to pin.
             const card = await gameApi.cloudCard(id);
+            if (owner && !(await owner.ready())) throw new DOMException('The active workspace changed.', 'AbortError');
             if (typeof card?.templatePublicationId === 'string' && card.templatePublicationId) {
               publicationId = card.templatePublicationId;
               resolvedPublicationId = publicationId;
@@ -830,10 +832,8 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
               }
             }
           }
-          return gameApi.remix(
-            id,
-            publicationId ? { ...options, templatePublicationId: publicationId, requestId: callRequestId } : options,
-          );
+          const pinned = publicationId ? { ...options, templatePublicationId: publicationId, requestId: callRequestId } : options;
+          return gameApi.remix(id, pinned);
         })();
         result = pending;
         void pending.catch(() => { if (result === pending) result = undefined; });

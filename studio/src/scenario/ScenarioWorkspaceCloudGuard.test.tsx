@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { setPrivateSwrIdentity } from '../motion/swrCache';
+import * as runs from './useScenarioRun';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -172,7 +174,16 @@ describe('ScenarioWorkspace cloud Agent handoff guard', () => {
     expect(skipBtn2?.disabled).toBe(true);
   });
 
-  it('launches Cloud Super Agent directly from a URL-only run without querying local settings/agents', async () => {
+  it.each([
+    ['account', 'b', 'one', false],
+    ['workspace', 'a', 'two', false],
+    ['same', 'a', 'one', true],
+  ] as const)('checks the %s after ensuring a run before launching Cloud Super Agent', async (_, userId, workspaceId, send) => {
+    setPrivateSwrIdentity({ userId: 'a', workspaceId: 'one' });
+    const pending = Promise.withResolvers<ScenarioRun>();
+    const original = runs.useScenarioRun;
+    const ensureRun = vi.fn(() => pending.promise);
+    vi.spyOn(runs, 'useScenarioRun').mockImplementation(options => ({ ...original(options), ensureRun }));
     const run = makeRun({ pageUrl: 'https://brand.example.com/p/serum', productSource: 'link-only' });
     setCachedCloudDisklessMode(true);
     const cloudIntegration = buildCloudIntegrationInfo({
@@ -252,7 +263,17 @@ describe('ScenarioWorkspace cloud Agent handoff guard', () => {
       await new Promise(resolve => setTimeout(resolve, 40));
     });
 
+    expect(ensureRun).toHaveBeenCalled();
+    await act(async () => {
+      setPrivateSwrIdentity({ userId, workspaceId });
+      pending.resolve(run);
+    });
     expect(queriedLocalAgents).toBe(false);
+    expect(chrome.openInSuperAgent).not.toHaveBeenCalled();
+    expect(chatCreatePayloads).toHaveLength(send ? 1 : 0);
+    expect(container.querySelector<HTMLInputElement>('[aria-label="Product URL"]')?.value).toBe(run.brief.pageUrl);
+    setPrivateSwrIdentity(null);
+    if (!send) return;
     expect(chatCreatePayloads).toHaveLength(1);
     const turn = chatCreatePayloads[0].turn as { text?: string; attachments?: Array<Record<string, unknown>> };
     expect(turn?.text).toContain('https://brand.example.com/p/serum');

@@ -28,7 +28,7 @@ import { normalizeHookId } from '../../../../tracking/v2/contract.ts';
 import { notifyProvidersChanged } from '../useProviderDirectory';
 import {
   closeMonetizationGate,
-  defaultGateHookId,
+  defaultGateHookId, canRecoverGate,
   notifyEntitlementStateChanged,
   openMonetizationGate,
   readPreviewGateFromSearch,
@@ -216,10 +216,8 @@ export function MonetizationGateModal() {
   }, []);
 
   useEffect(() => () => {
-    if (closeTimerRef.current !== null) {
-      window.clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
+    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = null;
   }, [gate]);
 
   // Reset state and record the impression once for each gate opening.
@@ -275,17 +273,19 @@ export function MonetizationGateModal() {
       ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
     });
 
-    void refresh(true).then(summary => {
-      if (activeGateRef.current !== gate) return;
+    gate.continuation?.current(account);
+    void refresh(true).then(async summary => {
+      if (!(await canRecoverGate(gate, summary))) return;
       baselineRef.current = {
         plan: readAccountPlan(summary),
         balance: parseBalanceNumber(summary?.balance),
         quota: quotaShare(summary?.quota),
       };
     });
-  }, [gate, campaign, initialEntryId, refresh]);
+  }, [account, gate, campaign, initialEntryId, refresh]);
 
   const runOnRecovered = useCallback(async (target: MonetizationGateRequest) => {
+    if (!(await canRecoverGate(target))) return;
     const scheduleClose = () => {
       if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = window.setTimeout(() => {
@@ -293,17 +293,12 @@ export function MonetizationGateModal() {
         if (activeGateRef.current === target) closeMonetizationGate();
       }, 900);
     };
-    if (!target.onRecovered) {
-      scheduleClose();
-      return;
-    }
+    if (!target.onRecovered) return scheduleClose();
     setResumeError(null);
     setRetryingResume(true);
     try {
       await target.onRecovered();
-      if (activeGateRef.current === target) {
-        scheduleClose();
-      }
+      if (activeGateRef.current === target) scheduleClose();
     } catch (error) {
       if (activeGateRef.current === target) {
         setResumeError(
@@ -313,9 +308,7 @@ export function MonetizationGateModal() {
         );
       }
     } finally {
-      if (activeGateRef.current === target) {
-        setRetryingResume(false);
-      }
+      if (activeGateRef.current === target) setRetryingResume(false);
     }
   }, [t]);
 
@@ -330,6 +323,7 @@ export function MonetizationGateModal() {
       const updated = cloudWeb
         ? await refresh(true)
         : await gatewayRequest<AccountSummary>('settings/account?refresh=true');
+      if (!(await canRecoverGate(current, updated))) return;
       const { billingOk, planChanged } = evaluateEntitlementRefresh(baselineRef.current.plan, updated);
       const improved = hasEntitlementImproved(
         current.kind,

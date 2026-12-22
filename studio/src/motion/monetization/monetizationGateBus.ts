@@ -1,3 +1,5 @@
+import type { CloudAccountSummary } from '../cloudAccountTypes';
+import { captureContinuation, type Continuation } from '../continuationAccount';
 /**
  * Frontend monetization gate coordinator for OpenGame Studio.
  *
@@ -40,6 +42,7 @@ export interface MonetizationGateRequest {
   requiredPlan?: 'go' | 'plus' | 'pro';
   /** Optional callback invoked once after polling detects an upgraded plan or increased balance. */
   onRecovered?: () => void | Promise<unknown>;
+  continuation?: Continuation;
 }
 
 export type MonetizationGateContext = Pick<
@@ -94,7 +97,7 @@ export function useMonetizationGate(): MonetizationGateRequest | null {
 }
 
 export function openMonetizationGate(request: MonetizationGateRequest) {
-  currentGate = request;
+  currentGate = request.onRecovered ? { ...request, continuation: captureContinuation() } : request;
   emit();
 }
 
@@ -202,4 +205,12 @@ export function readPreviewGateFromSearch(search: string): MonetizationGateReque
     return { kind: 'resolution', reason: 'high_resolution', resolutionLabel: '4K', pageName: 'creative_studio', studioId: 'design' };
   }
   return null;
+}
+
+export async function canRecoverGate(gate: MonetizationGateRequest, summary?: CloudAccountSummary | null) {
+  if (gate.continuation && !(await gate.continuation.ready(summary))) {
+    if (currentGate === gate) closeMonetizationGate();
+    return false;
+  }
+  return currentGate === gate;
 }

@@ -37,6 +37,7 @@ import { subscribeEntitlementModal } from '../motion/entitlementModalBus';
 import { dispatchCloudSignOutAccountChanged, setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setFollowUpBehavior } from '../utils/superAgentPreferences';
 import { resetAccountHandoffSessions } from './useAccountHandoff';
+import { captureContinuation, continuation } from '../motion/continuationAccount';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { readBuildWait, writeBuildWait } from './buildWaitStore';
 
@@ -2820,26 +2821,9 @@ it('dispatches existing-chat handoffs only to the matching loaded conversation',
 
 /** Shared harness for a pending auto-send handoff whose chat creation resolves after a scope switch. */
 function setUpPendingAutoSendHandoffCreate() {
-  const otherChat: SuperAgentChat = {
-    ...sampleChat,
-    id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-    title: 'Conversation opened while creating',
-    intent: 'game',
-    state: 'idle',
-    messages: [],
-    artifacts: [],
-    approvals: [],
-  };
-  const handoffChat: SuperAgentChat = {
-    ...sampleChat,
-    id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-    title: 'Handoff conversation',
-    intent: 'game',
-    state: 'idle',
-    messages: [],
-    artifacts: [],
-    approvals: [],
-  };
+  const emptyGame: SuperAgentChat = { ...sampleChat, intent: 'game', state: 'idle', messages: [], artifacts: [], approvals: [] };
+  const otherChat = { ...emptyGame, id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', title: 'Conversation opened while creating' };
+  const handoffChat = { ...emptyGame, id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', title: 'Handoff conversation' };
   const chatPath = `${SUPER_AGENT_API}/chats`;
   const onChatIdChange = vi.fn();
   const turns: Record<string, any>[] = [];
@@ -2898,6 +2882,20 @@ const pendingAutoSendArtifact = {
   title: 'Handoff game',
   url: '/motion-api/games/handoff-game/play/index.html',
 };
+
+it('drops a game handoff when the account changes before the Agent is ready', async () => {
+  clearSuperAgentCache();
+  const harness = setUpPendingAutoSendHandoffCreate();
+  setPrivateSwrIdentity({ userId: 'first', workspaceId: 'team' });
+  const handoff = { autoSend: true, mode: 'game' as const, prompt: 'Build the handoff game', [continuation]: captureContinuation() };
+  queueSuperAgentHandoff(handoff);
+  setPrivateSwrIdentity({ userId: 'second', workspaceId: 'team' });
+  await harness.render(null);
+  await flush();
+  expect(harness.createStarted()).toBe(false);
+  expect(harness.turns).toHaveLength(0);
+  setPrivateSwrIdentity(null);
+});
 
 it('leaves a chat created by a pending auto-send handoff unrouted when the user opens another conversation first (OPEND-6676)', async () => {
   clearSuperAgentCache();

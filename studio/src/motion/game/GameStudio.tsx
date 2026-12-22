@@ -1,3 +1,4 @@
+import { captureContinuation, continuation, type Continuation } from '../continuationAccount';
 import { SectionErrorBoundary } from '../../components/SectionErrorBoundary';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
@@ -246,6 +247,8 @@ export function GameStudio({
   const toast = useToast();
   const accountSignIn = useAccountSignIn('account', toast.showToast);
   const { account } = accountSignIn.state;
+  const liveAccount = useRef(account);
+  liveAccount.current = account;
   const [authRequest, setAuthRequest] = useState<GameAuthRequest | null>(null);
   const [genre, setGenre] = useState<GameGenre | null>('shooter');
   const [style, setStyle] = useState<GameStyle | null>(null);
@@ -633,6 +636,7 @@ export function GameStudio({
   };
   const started = (
     created: GameCreated,
+    owner: Continuation,
     options?: { builtInTemplateRemix?: boolean; openCopy?: boolean; userPrompt?: string; explicitOptionKeys?: string[] },
   ): 'super_agent' | 'detail' => {
     rememberInstruction(created.game.id, created.agentInstruction);
@@ -662,7 +666,8 @@ export function GameStudio({
         autoSend: true,
         ...(ready ? { initialArtifact: toGameArtifact(created.game, displayTitle) } : {}),
       });
-      chrome.openInSuperAgent({ ...handoff, title: ready ? displayTitle : undefined });
+      const payload = { ...handoff, title: ready ? displayTitle : undefined, [continuation]: owner };
+      chrome.openInSuperAgent(payload);
       return 'super_agent';
     }
     setOpenId(created.game.id);
@@ -670,10 +675,11 @@ export function GameStudio({
   };
   const createError = (error: unknown) => error instanceof TypeError || offline ? 'service_unavailable' as const : 'rejected' as const;
   /** The cloud Agent creates new games itself: send it the brief and the chosen options instead of a game. */
-  const briefCloudAgent = (prompt: string, options: Parameters<typeof buildGameContextTags>[0], explicitOptionKeys?: string[]) => {
+  const briefCloudAgent = (owner: Continuation, prompt: string, options: Parameters<typeof buildGameContextTags>[0], explicitOptionKeys?: string[]) => {
     if (!cloud || !chrome?.openInSuperAgent) return false;
     setOpenIdState(null);
-    chrome.openInSuperAgent({ prompt, contextTags: buildGameContextTags(options, t, explicitOptionKeys), mode: 'game', newChat: true, autoSend: true });
+    const payload = { prompt, contextTags: buildGameContextTags(options, t, explicitOptionKeys), mode: 'game' as const, newChat: true, autoSend: true, [continuation]: owner };
+    chrome.openInSuperAgent(payload);
     return true;
   };
   const continueInSuperAgent = (game: GameCard, instruction: string) => {
@@ -719,22 +725,13 @@ export function GameStudio({
         returnTo: currentReturnToPath(),
         preferPopup: true,
         attribution: { studioId: 'game' },
-        ...(request.onSignedIn
-          ? {
-              onAuthSuccess: async () => {
-                if (studioMountedRef.current) {
-                  await request.onSignedIn?.();
-                }
-              },
-            }
-          : {}),
+        onAuthSuccess: request.onSignedIn ? async () => {
+          if (studioMountedRef.current) await request.onSignedIn?.();
+        } : undefined,
       });
       return;
     }
-    setAuthRequest({
-      ...request,
-      reauth: request.reauth ?? account?.state === 'reauth-required',
-    });
+    setAuthRequest({ ...request, reauth: request.reauth ?? account?.state === 'reauth-required' });
   }, [account?.state, cloud]);
 
   // Handles HTTP 401/402/403 auth & entitlement errors returned by Cloud/gateway proxies on /motion-api/games/*.
@@ -764,58 +761,61 @@ export function GameStudio({
         openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate', attribution: { studioId: 'game' } });
         return true;
       }
-      openMonetizationGate({
-        ...gate,
-        ...(options.onRetry ? { onRecovered: options.onRetry } : {}),
-      });
+      openMonetizationGate({ ...gate, onRecovered: options.onRetry });
       return true;
     }
     return false;
   }, [account, cloud, requestSignIn]);
 
-  const submit = async () => {
+  const submit = async (owner = captureContinuation(account)) => {
     if (!brief || submitting || deferred) return;
     setSubmitting(true);
     const tracked = { brief: { genre, style, setting, orientation, multiplayer: false, playableAd: adBuild, hasPrompt: Boolean(prompt.trim()) } };
     // Choosing options without typing is enough to start: the composed brief becomes the prompt.
     try {
+      if (!(owner.pending ? await owner.ready() : owner.current(liveAccount.current))) return;
       const input = { prompt: prompt.trim() || brief, genre, style, setting, multiplayer: false, orientation, playableAd: adBuild };
       const userPrompt = prompt.trim() || t('Create a game');
       const explicitOptionKeys = [...explicitGameOptions.current];
-      if (briefCloudAgent(userPrompt, input, explicitOptionKeys)) { setPrompt(''); return; }
+      if (briefCloudAgent(owner, userPrompt, input, explicitOptionKeys)) { setPrompt(''); return; }
       const created = await gameApi.create({ ...input, requestId: firstSendRequestId(createRequest, JSON.stringify(input)) });
+      if (!(await owner.ready(liveAccount.current))) return;
       createRequest.current = null;
-      reportGameCreate('brief', { game: created.game, handoff: started(created, { userPrompt, explicitOptionKeys }) }, tracked); setPrompt('');
+      reportGameCreate('brief', { game: created.game, handoff: started(created, owner, { userPrompt, explicitOptionKeys }) }, tracked); setPrompt('');
     }
     catch (error) {
+      if (!(await owner.ready(liveAccount.current))) return;
       reportGameCreate('brief', { error: createError(error) }, tracked);
-      if (!handleActionError(error, { action: 'create', modality: 'all', onRetry: () => submit() })) {
+      if (!handleActionError(error, { action: 'create', modality: 'all', onRetry: () => submit(owner) })) {
         notifyCreateFailure(error);
       }
     }
     finally { setSubmitting(false); }
   };
-  const remix = async (game: GameCard) => {
+  const remix = async (game: GameCard, owner = captureContinuation(account)) => {
     if (remixPending.current || game.multiplayer || isExternalEmbedRemixBlocked(game.id)) return;
     if (deferred) { notify(t('Game Studio is coming in Phase 2.'), 'info'); return; }
-    // Community games are not copied: a new original game is briefed from their genre, style and description.
-    if (game.external && briefCloudAgent(communityRemixPrompt(game), { ...game, multiplayer: false })) return;
     remixPending.current = true;
     try {
+      if (!(owner.pending ? await owner.ready() : owner.current(liveAccount.current))) return;
+      // Community games use a new brief instead of copying a project.
+      if (game.external && briefCloudAgent(owner, communityRemixPrompt(game), { ...game, multiplayer: false })) return;
       if (remixIntent.current?.game.id !== game.id || remixIntent.current.game.templatePublicationId !== game.templatePublicationId) {
         remixIntent.current = gameRemixIntent(game);
       }
       const created = game.external
         ? await gameApi.create({ prompt: communityRemixPrompt(game), genre: game.genre, style: game.style, setting: game.setting, multiplayer: false, orientation: game.orientation ?? 'landscape', requestId: firstSendRequestId(createRequest, JSON.stringify(['remix', game.id])) })
-        : await remixIntent.current.copy();
+        : await remixIntent.current.copy({}, owner);
+      if (!(await owner.ready(liveAccount.current))) { remixIntent.current = null; return; }
       const builtInTemplateRemix = isReadyBuiltInTemplate(game);
-      reportGameCreate('remix', { game: created.game, handoff: started(created, { builtInTemplateRemix, openCopy: Boolean(game.templatePublicationId) }) }, { source: game });
+      reportGameCreate('remix', { game: created.game, handoff: started(created, owner, { builtInTemplateRemix, openCopy: Boolean(game.templatePublicationId) }) }, { source: game });
       remixIntent.current = null;
       if (game.external) createRequest.current = null;
     }
     catch (error) {
+      if (!(await owner.ready(liveAccount.current))) { remixIntent.current = null; return; }
       reportGameCreate('remix', { error: createError(error) }, { source: game });
-      if (!handleActionError(error, { action: 'remix', modality: 'all', gameId: game.id, onRetry: () => remix(game) })) {
+      if (!handleActionError(error, { action: 'remix', modality: 'all', gameId: game.id, onRetry: () => remix(game, owner) })) {
         notifyCreateFailure(error);
       }
     }

@@ -1,3 +1,4 @@
+import { captureContinuation } from '../motion/continuationAccount';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { Button } from 'open-design-ui/button';
@@ -862,13 +863,12 @@ export function ScenarioStudioView({
       toast.showToast(t('Fill in {field} first', { field: t('Product or source URL') }), 'error', 'feedback');
       return;
     }
+    const owner = captureContinuation();
     setMaking(true);
     try {
-      if (!(await productSyncRef.current())) return;
-      if (!(await flush())) {
-        toast.showToast(t('Could not save brief revision.'), 'error', 'feedback');
-        return;
-      }
+      if (!(await productSyncRef.current()) || !(await owner.ready())) return;
+      if (!(await flush())) return void toast.showToast(t('Could not save brief revision.'), 'error', 'feedback');
+      if (!(await owner.ready())) return;
       if (onRunInSuperAgent) {
         const storageEpoch = getPrivateStorageEpoch();
         const started = await onRunInSuperAgent(latest.current.idea);

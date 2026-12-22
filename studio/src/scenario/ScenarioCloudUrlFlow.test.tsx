@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -152,10 +153,17 @@ describe('OpenAds relaxed URL-first launch flow', () => {
     expect(startedIdeas).toHaveLength(1);
   });
 
-  it('auto-applies a newly pasted valid URL on an empty draft and launches immediately', async () => {
+  it.each([
+    ['account', 'b', 'one', false],
+    ['workspace', 'a', 'two', false],
+    ['same', 'a', 'one', true],
+  ] as const)('checks the %s after saving a URL before launch', async (_, userId, workspaceId, send) => {
+    setPrivateSwrIdentity({ userId: 'a', workspaceId: 'one' });
+    const saved = Promise.withResolvers<void>();
     const scenario = findScenario('black-friday')!;
     const run = makeRun({}, '11111111-1111-4111-8111-111111111113');
     const mutate = vi.fn().mockImplementation(async (_op, _cmd, payload) => {
+      await saved.promise;
       if (payload?.brief) Object.assign(run.brief, payload.brief);
       return { run };
     });
@@ -201,7 +209,14 @@ describe('OpenAds relaxed URL-first launch flow', () => {
       cta!.click();
     });
 
-    expect(onRunInSuperAgent).toHaveBeenCalledTimes(1);
+    expect(mutate).toHaveBeenCalled();
+    await act(async () => {
+      setPrivateSwrIdentity({ userId, workspaceId });
+      saved.resolve();
+    });
+    expect(onRunInSuperAgent).toHaveBeenCalledTimes(send ? 1 : 0);
+    expect(urlInput!.value).toBe('https://allbirds.com/pages/wool-runner');
+    setPrivateSwrIdentity(null);
     expect(run.brief.pageUrl).toBe('https://allbirds.com/pages/wool-runner');
   });
 

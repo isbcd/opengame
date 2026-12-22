@@ -1,3 +1,4 @@
+import { captureContinuation, continuation } from '../motion/continuationAccount';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
 import {
@@ -280,6 +281,11 @@ export function ScenarioHub({
     void uploadHeroPhotoFile(file);
   };
 
+  const authFailure = (error: unknown) => error instanceof Error && (
+    ('status' in error && error.status === 401)
+    || ('code' in error && ['UNAUTHORIZED', 'auth_required', 'SESSION_EXPIRED'].includes(String(error.code)))
+  );
+
   const handleHeroStart = async (overrideBrief?: string) => {
     if (heroSubmitting) return;
     if (heroPhoto?.uploading) {
@@ -316,8 +322,10 @@ export function ScenarioHub({
     });
 
     if (chrome?.openInSuperAgent) {
+      const owner = captureContinuation();
       setHeroSubmitting(true);
       try {
+        if (!(owner.pending ? await owner.ready() : owner.current())) return;
         const scenarioDef = findScenario(targetId);
         const visiblePrompt =
           trimmed || t('Create a "{channel}" marketing kit based on this product photo', { channel: activeChannelLabel });
@@ -353,8 +361,10 @@ export function ScenarioHub({
               brief: briefPayload,
               locale,
             });
+            if (!(await owner.ready())) return;
             ensuredRun = created.run;
           } catch (err) {
+            if (authFailure(err) || !(await owner.ready())) return;
             console.warn('[marketing-studio] scenarioClient.create failed; launching Super Agent without bound run', err);
             ensuredRun = null;
           }
@@ -376,8 +386,10 @@ export function ScenarioHub({
                   source: 'upload',
                 }],
               });
+              if (!(await owner.ready())) return;
               ensuredRun = added.run;
             } catch (err) {
+              if (authFailure(err) || !(await owner.ready())) return;
               console.warn('[marketing-studio] scenarioClient.addPool failed; keeping created run', err);
             }
           }
@@ -392,15 +404,15 @@ export function ScenarioHub({
                 stepId,
                 status: 'skipped',
               });
+              if (!(await owner.ready())) return;
               ensuredRun = updated.run;
             } catch (err) {
+              if (authFailure(err) || !(await owner.ready())) return;
               console.warn(`[marketing-studio] scenarioClient.updateStep(${stepId}) failed; keeping created run`, err);
             }
           }
 
-          if (ensuredRun) {
-            writeSavedOutputsPanelPref(ensuredRun.id, true);
-          }
+          if (ensuredRun) writeSavedOutputsPanelPref(ensuredRun.id, true);
         }
 
         const extraAttachments: SuperAgentResourceAttachment[] = [];
@@ -468,43 +480,22 @@ export function ScenarioHub({
           .filter(Boolean)
           .join('\n\n');
 
+        const message = { prompt: visiblePrompt, hiddenInstructions, contextTags, autoSend: true, newChat: true };
+        const attachments = extraAttachments.length ? { attachments: extraAttachments } : {};
         const basePayload: SuperAgentHandoffPayload = scenarioDef
-          ? buildSuperAgentHandoff(
-              {
-                kind: 'workflow',
-                id: scenarioDef.id,
-                title: t(scenarioDef.title),
-                subtitle: t(scenarioDef.subtitle),
-                category: scenarioDef.category,
-                ...(ensuredRun ? { runId: ensuredRun.id } : {}),
-                ...(extraAttachments.length > 0 ? { attachments: extraAttachments } : {}),
-              },
-              {
-                prompt: visiblePrompt,
-                hiddenInstructions,
-                contextTags,
-                locale,
-                autoSend: true,
-                newChat: true,
-              },
-            )
-          : {
-              prompt: visiblePrompt,
-              hiddenInstructions,
-              ...(extraAttachments.length > 0 ? { attachments: extraAttachments } : {}),
-              contextTags,
-              autoSend: true,
-              newChat: true,
-            };
-
-        const payload: SuperAgentHandoffPayload = {
-          ...basePayload,
-          title: chatTitle,
-          interactionTrack: 'direct',
-          requestId: `ads-hub-${requestToken}`,
+          ? buildSuperAgentHandoff({
+              kind: 'workflow', id: scenarioDef.id, title: t(scenarioDef.title),
+              subtitle: t(scenarioDef.subtitle), category: scenarioDef.category,
+              ...(ensuredRun ? { runId: ensuredRun.id } : {}),
+              ...attachments,
+            }, { ...message, locale })
+          : { ...message, ...attachments };
+        if (!owner.current()) return;
+        const handoff = {
+          ...basePayload, title: chatTitle, interactionTrack: 'direct' as const,
+          requestId: `ads-hub-${requestToken}`, [continuation]: owner,
         };
-
-        chrome.openInSuperAgent(payload);
+        chrome.openInSuperAgent(handoff);
         if (overrideBrief === undefined) {
           setHeroUrl('');
           setHeroPhoto(null);

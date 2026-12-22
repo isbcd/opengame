@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { setPrivateSwrIdentity } from '../swrCache';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
@@ -14,7 +15,7 @@ import {
   closeMonetizationGate,
   getMonetizationGateSnapshot,
 } from '../monetization/monetizationGateBus';
-import { clearGamePreviewOriginCache } from './gameCatalogRuntime';
+import { clearGamePreviewOriginCache, gameApi } from './gameCatalogRuntime';
 import { detectGameMonetizationGate, GameStudio, isAuthRequiredError } from './GameStudio';
 
 const mocks = vi.hoisted(() => ({
@@ -294,6 +295,41 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
       setCachedCloudDisklessMode(null);
       vi.useRealTimers();
     }
+  });
+
+  it.each(['submit', 'remix'] as const)('guards delayed %s handoffs', async action => {
+    const chrome = makeChrome();
+    const remix = action === 'remix';
+    setPrivateSwrIdentity({ userId: 'a', workspaceId: 'one' });
+    await act(async () => root.render(<I18nProvider initialLocale="en">
+      <WorkspaceChromeContext.Provider value={chrome}>
+        <GameStudio onExplore={vi.fn()} onOpenMcp={vi.fn()} initialGameId={remix ? templateGame.id : undefined} />
+      </WorkspaceChromeContext.Provider>
+    </I18nProvider>));
+    await flushUi();
+    const input = container.querySelector<HTMLTextAreaElement>('.om-game-hero textarea');
+    if (!remix) await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Dodge stars');
+      input!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    for (const [userId, workspaceId, send] of [['b', 'one', false], ['b', 'two', false], ['b', 'two', true]] as const) {
+      const pending = Promise.withResolvers<GameCreated>();
+      const request = vi.spyOn(gameApi, remix ? 'remix' : 'create').mockReturnValue(pending.promise);
+      const button = remix
+        ? [...document.querySelectorAll<HTMLButtonElement>('footer[aria-label="Game actions"] button')].find(btn => btn.textContent?.includes('Remix'))
+        : container.querySelector<HTMLButtonElement>('.om-game-send');
+      await act(async () => button!.click());
+      expect(request).toHaveBeenCalledTimes(1);
+      request.mockRestore();
+      await act(async () => {
+        setPrivateSwrIdentity({ userId, workspaceId });
+        pending.resolve({ game: myGame, agentInstruction: 'Build' });
+      });
+      await flushUi();
+      expect(chrome.openInSuperAgent).toHaveBeenCalledTimes(send ? 1 : 0);
+      if (!send) expect(remix ? button!.isConnected : input!.value).toBe(remix ? true : 'Dodge stars');
+    }
+    setPrivateSwrIdentity(null);
   });
 
   it('renders StudioFreeGateCard with opengame-* attribution for Free accounts and opens MonetizationGateModal from real HTTP 402 responses through motionApi', async () => {

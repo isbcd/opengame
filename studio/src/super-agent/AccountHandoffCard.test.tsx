@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { StrictMode, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -85,6 +86,28 @@ async function render(target = card, strict = false, handoffKey?: string) {
 }
 
 describe('AccountHandoffCard', () => {
+  it.each([
+    ['account', 'b', 'one', false],
+    ['workspace', 'a', 'two', false],
+    ['same', 'a', 'one', true],
+  ] as const)('checks the %s before resuming a pending upgrade', async (_, userId, workspaceId, resume) => {
+    setPrivateSwrIdentity({ userId: 'a', workspaceId: 'one' });
+    account = { state: 'signed-in', plan: 'free', consoleUrl: '' };
+    await render({ ...card, kind: 'upgrade_free' });
+    await openPlansLink('Upgrade to Plus');
+    const pending = Promise.withResolvers<AccountSummary>();
+    request.mockReturnValueOnce(pending.promise);
+    await tick(5000);
+    expect(request).toHaveBeenLastCalledWith('settings/account?refresh=true');
+    await act(async () => {
+      setPrivateSwrIdentity({ userId, workspaceId });
+      pending.resolve({ ...account, plan: 'plus' });
+    });
+    expect(onResume).toHaveBeenCalledTimes(resume ? 1 : 0);
+    expect(status()).toBe(resume ? 'done' : 'idle');
+    setPrivateSwrIdentity(null);
+  });
+
   it('starts attributed sign-in, shows browser details, and resumes Plus exactly once', async () => {
     await render();
     await click('Sign in & continue');

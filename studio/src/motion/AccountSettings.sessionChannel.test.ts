@@ -28,6 +28,7 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
   isCloudWebMode: () => true,
 }));
 
+import { captureContinuation } from './continuationAccount';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { OD_SILENT_SIGNIN_OPT_OUT_KEY } from './odSilentSignIn';
 import { ONETAP_SUPPRESSED_ONCE_KEY } from './googleOneTap';
@@ -261,6 +262,7 @@ it.each(['same owner', 'failure', 'switch', 'logout'])('keeps drafts until chang
   const storage = safeLocalStorage()!;
   const draft = 'motion.conversation.draft.v1:session-check';
   const epoch = getPrivateAccountLeaveEpoch();
+  const owner = captureContinuation();
   storage.setItem(draft, 'unsent');
   try {
     const response = deferred<unknown>();
@@ -270,12 +272,18 @@ it.each(['same owner', 'failure', 'switch', 'logout'])('keeps drafts until chang
     expect(getPrivateSwrIdentity()).toBe('u1:default');
     expect(storage.getItem(draft)).toBe('unsent');
     expect(getPrivateAccountLeaveEpoch()).toBe(epoch);
+    const send = vi.fn();
+    const pending = owner.ready().then(valid => { if (valid) send(); });
+    await settle();
+    expect(send).not.toHaveBeenCalled();
     expectLogoutEffects(false);
     await act(async () => {
       if (result === 'failure') response.resolve(Promise.reject(new Error('Network failure')));
       else if (result === 'switch') response.resolve({ authenticated: true, user: { id: 'u2', displayName: 'B' } });
       else response.resolve(result === 'logout' ? { authenticated: false } : signedIn);
     });
+    await pending;
+    expect(send).toHaveBeenCalledTimes(result === 'same owner' ? 1 : 0);
     const departed = result === 'switch' || result === 'logout';
     expectLogoutEffects(result === 'logout');
     expect(getPrivateAccountLeaveEpoch()).toBe(epoch + (departed ? 1 : 0));

@@ -1,3 +1,4 @@
+import type { Continuation } from '../motion/continuationAccount';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { pickPreferredLocalAgent, type AgentDirectory } from '../../../shared/local-agents';
 import { isHostedPackageTarget, type SuperAgentChat } from '../../../shared/super-agent';
@@ -18,7 +19,7 @@ export type BackgroundSuperAgentTask =
  */
 export async function startBackgroundSuperAgentTask(
   payload: SuperAgentHandoffPayload,
-  options?: { cloudMode?: boolean },
+  options?: { cloudMode?: boolean; owner?: Continuation },
 ): Promise<BackgroundSuperAgentTask> {
   const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
@@ -47,6 +48,7 @@ export async function startBackgroundSuperAgentTask(
     return { ok: true, chat: conversation };
   }
   const directory = await gatewayRequest<AgentDirectory>('settings/agents');
+  if (options?.owner && !(await options.owner.ready())) return { ok: false, reason: 'no-agent' };
   const agents = Array.isArray(directory?.agents) ? directory.agents : [];
   const agent = pickPreferredLocalAgent(agents, directory?.default ?? null);
   if (!agent) return { ok: false, reason: 'no-agent' };

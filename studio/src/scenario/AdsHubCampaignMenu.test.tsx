@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -82,6 +84,44 @@ afterEach(() => {
 });
 
 describe('AdsHubCampaignMenu', () => {
+  it.each([
+    ['account', 'b', 'one', 200, false],
+    ['workspace', 'a', 'two', 200, false],
+    ['expired', 'a', 'one', 401, false],
+    ['degraded', 'a', 'one', 500, true],
+    ['same', 'a', 'one', 200, true],
+    ['hydration', 'a', 'one', 200, true],
+  ] as const)('checks the %s after creating the campaign', async (kind, userId, workspaceId, status, send) => {
+    setPrivateSwrIdentity(null);
+    if (kind !== 'hydration') setPrivateSwrIdentity({ userId: 'a', workspaceId: 'one' });
+    const created = Promise.withResolvers<Response>();
+    let calls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+      if (String(init?.body).includes('"command":"create"')) { calls++; return created.promise; }
+      return jsonResponse({ runs: [], run: makeRun() });
+    });
+    const openInSuperAgent = vi.fn();
+    await act(async () => root.render(<I18nProvider initialLocale="en">
+      <WorkspaceChromeContext.Provider value={{ openInSuperAgent } as unknown as WorkspaceChrome}>
+        <ScenarioHub category={null} active isMarketingRoute onCategory={vi.fn()} onOpenScenario={vi.fn()} onExplore={vi.fn()} />
+      </WorkspaceChromeContext.Provider>
+    </I18nProvider>));
+    const input = container.querySelector<HTMLTextAreaElement>('.om-sume-composer-input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Campaign brief');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sume-submit-btn')!.click());
+    expect(calls).toBe(1);
+    await act(async () => {
+      setPrivateSwrIdentity({ userId, workspaceId });
+      created.resolve(jsonResponse({ run: makeRun() }, status));
+    });
+    expect(openInSuperAgent).toHaveBeenCalledTimes(send ? 1 : 0);
+    expect(input.value).toBe(send ? '' : 'Campaign brief');
+    setPrivateSwrIdentity(null);
+  });
+
   it('omits New campaign kit from AdsHubCampaignMenu and respects startBlank seed when mounting a blank ScenarioWorkspace', async () => {
     const existingRun = makeRun();
     const summary: ScenarioRunSummary = {

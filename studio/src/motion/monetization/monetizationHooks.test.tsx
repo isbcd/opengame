@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { setPrivateSwrIdentity } from '../swrCache';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -270,6 +271,36 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     });
     expect(document.querySelector('[data-testid="concurrency-gate-dialog"]')).toBeNull();
     expect(tracked().some(item => item.event === 'ui_click' && item.properties.element === 'close_modal' && item.properties.hook_id === 'concurrency_gate_upgrade')).toBe(true);
+  });
+
+  it.each([
+    ['account', 'b', 'one', false],
+    ['workspace', 'a', 'two', false],
+    ['same', 'a', 'one', true],
+  ] as const)('checks the %s while reading checkout results', async (_, userId, workspaceId, resume) => {
+    const { gatewayRequest } = await import('../gatewayClient');
+    const check = Promise.withResolvers<unknown>();
+    vi.mocked(gatewayRequest)
+      .mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', balance: '0' })
+      .mockResolvedValueOnce({ opened: true })
+      .mockReturnValueOnce(check.promise);
+    setPrivateSwrIdentity({ userId: 'a', workspaceId: 'one' });
+    const draft = { text: 'pending' };
+    const onRecovered = vi.fn(() => { draft.text = ''; });
+    await act(async () => root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>));
+    await act(async () => openBalanceGate({ reason: 'insufficient_balance', onRecovered }));
+    const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+    cta.addEventListener('click', event => event.preventDefault());
+    await act(async () => cta.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-mg-inline-btn')!.click());
+    await act(async () => {
+      setPrivateSwrIdentity({ userId, workspaceId });
+      expect(onRecovered).not.toHaveBeenCalled();
+      check.resolve({ state: 'signed-in', plan: 'plus', balance: '10' });
+    });
+    expect(onRecovered).toHaveBeenCalledTimes(resume ? 1 : 0);
+    expect(draft.text).toBe(resume ? '' : 'pending');
+    setPrivateSwrIdentity(null);
   });
 
   it('invokes onRecovered once when balance increases after checkout check', async () => {

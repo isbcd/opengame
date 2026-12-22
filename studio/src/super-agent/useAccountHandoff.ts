@@ -1,3 +1,4 @@
+import { captureContinuation, type Continuation } from '../motion/continuationAccount';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
@@ -19,7 +20,7 @@ const UPGRADE_TIMEOUT = 20 * 60_000;
 // The conversation stream unmounts while the preview is expanded. In-flight handoffs live here, keyed by
 // chat + turn + card (gateway card ids repeat across turns and chats), so a remounted card picks up its
 // pending request, polling and deadline instead of falling back to idle; resumes stay once per key.
-type HandoffSession = { state: AccountHandoffState; entryId: string; deadline: number; plansEntryId: string | null };
+type HandoffSession = { owner: Continuation; state: AccountHandoffState; entryId: string; deadline: number; plansEntryId: string | null };
 
 /**
  * Same touchpoint hook ids as the commercialization gates (#24), so one funnel covers these cards. Publish sign-in
@@ -51,6 +52,8 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
   // Signed in on Free/Go at mount: an upgrade card can go straight to the pricing link.
   const [signedInForPlans, setSignedInForPlans] = useState(false);
   const [entryIdState, setEntryIdState] = useState('');
+  const owner = useRef<Continuation | null>(null);
+  const idleAccount = useRef<AccountSummary | undefined>(undefined);
   const attempts = useRef(0);
   // entry_id carried by the pricing link the user last opened; its checkout-return refresh reports this id.
   const plansEntryId = useRef<string | null>(null);
@@ -79,7 +82,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
       entryId.current = newCampaignEntryId();
       setEntryIdState(entryId.current);
     }
-    if (persisted(next)) sessions.set(key.current, { state: next, entryId: entryId.current, deadline: deadline.current, plansEntryId: plansEntryId.current });
+    if (persisted(next) && owner.current) sessions.set(key.current, { owner: owner.current, state: next, entryId: entryId.current, deadline: deadline.current, plansEntryId: plansEntryId.current });
     else sessions.delete(key.current);
   }, []);
   const isCurrent = useCallback((run: number) => !lifetime?.aborted && mounted.current && generation.current === run, [lifetime]);
@@ -103,6 +106,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
       if (!isCurrent(run)) return;
       let summary = await readAccount();
       if (!isCurrent(run)) return;
+      if (!owner.current?.current(summary)) return transition({ status: 'idle' });
       if (cloud && summary?.state !== 'signed-in') {
         transition({ status: 'idle' });
         openEntitlementModal({ mode: 'guest', hookId: 'studio_generate', entryId: entryId.current, returnTo: currentReturnToPath() });
@@ -112,8 +116,10 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
         summary = await gatewayRequest<AccountSummary>('settings/account/login', 'POST', { hookId: hookId.current, entryId: entryId.current });
       }
       if (!isCurrent(run)) return;
+      if (!owner.current?.current(summary)) return transition({ status: 'idle' });
       summary = await withPlan(summary);
       if (!isCurrent(run)) return;
+      if (!owner.current?.current(summary)) return transition({ status: 'idle' });
       if (summary.state === 'signed-in') notify();
       const next = accountHandoffReducer({ status: 'starting' }, summary, { signInOnly });
       transition(next);
@@ -127,6 +133,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
     const run = ++generation.current;
     const saved = sessions.get(handoffKey);
     if (saved) {
+      owner.current = saved.owner;
       entryId.current = saved.entryId;
       deadline.current = saved.deadline;
       plansEntryId.current = saved.plansEntryId;
@@ -138,6 +145,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
       if (restored.status === 'starting') void runStart(run);
       return () => { mounted.current = false; generation.current++; };
     }
+    idleAccount.current = undefined;
     current.current = { status: 'idle' };
     setState(current.current);
     setAlreadySignedIn(false);
@@ -148,6 +156,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
     // A restored card never resumes by itself. Its initial read only changes the idle CTA.
     void readAccount().then(summary => {
       if (summary && isCurrent(run) && current.current.status === 'idle') {
+        idleAccount.current = summary;
         if (signInOnly) { setAlreadySignedIn(summary.state === 'signed-in'); return; }
         const signedIn = summary.state === 'signed-in' && !summary.billingUnavailable;
         setAlreadySignedIn(signedIn && planMediaEntitlement(summary.plan) === 'included');
@@ -160,6 +169,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
   const start = useCallback(async (target: SuperAgentActionCard = card) => {
     if (!mounted.current || !['idle', 'failed'].includes(current.current.status)) return;
     const previous = current.current;
+    if (previous.status === 'idle') owner.current = captureContinuation(idleAccount.current);
     const reopenPlans = previous.status === 'failed' && previous.phase === 'upgrade';
     const run = ++generation.current;
     polling.current = null;
@@ -184,9 +194,13 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
     const run = generation.current;
     try {
       let summary = await readAccount(upgrade);
-      if (!summary || !isCurrent(run) || current.current.status !== previous.status) return;
+      if (!isCurrent(run) || current.current.status !== previous.status) return;
+      if (owner.current?.pending) return;
+      if (!owner.current?.current(summary)) return transition({ status: 'idle' });
+      if (!summary) return;
       if (!upgrade) summary = await withPlan(summary);
       if (!isCurrent(run) || current.current.status !== previous.status) return;
+      if (!owner.current?.current(summary)) return transition({ status: 'idle' });
       const next = accountHandoffReducer(current.current, summary, { signInOnly });
       if (summary.state === 'signed-in' && (previous.status === 'authorizing' || next.status === 'resuming')) notify();
       if (upgrade && next.status === 'resuming') reportEntitlementRefresh('creative_studio', hookId.current, plansEntryId.current ?? entryId.current, 'success', true);
@@ -205,6 +219,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
     const status = current.current.status;
     const upgradeFailed = status === 'failed' && (current.current as { phase?: string }).phase === 'upgrade';
     if (lifetime?.aborted || !mounted.current || !(status === 'opening_plan' || status === 'idle' || upgradeFailed)) return;
+    if (status === 'idle') owner.current = captureContinuation(idleAccount.current);
     ++generation.current;
     polling.current = null;
     deadline.current = Date.now() + UPGRADE_TIMEOUT;
@@ -250,16 +265,23 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
     if (state.status !== 'resuming' || (lifetime && current.current !== state)) return;
     const run = generation.current;
     const resumeKey = key.current;
+    const attempt = owner.current;
     let runOnce = resumeRuns.get(resumeKey);
     if (!runOnce) {
       // Reserved before the callback runs (Strict Mode, remounts). It still runs if this mount goes away first;
       // the workspace's stable requestId keeps a re-send idempotent.
-      runOnce = Promise.resolve().then(() => lifetime?.aborted ? undefined : resume.current?.(card, { plan: state.plan, key: resumeKey })).then(() => undefined);
+      runOnce = Promise.resolve().then(async () => {
+        if (!attempt || !(await attempt.ready()) || lifetime?.aborted) {
+          if (resumeRuns.get(resumeKey) === runOnce) resumeRuns.delete(resumeKey);
+          return;
+        }
+        await resume.current?.(card, { plan: state.plan, key: resumeKey });
+      });
       resumeRuns.set(resumeKey, runOnce);
       runOnce.catch(() => { if (resumeRuns.get(resumeKey) === runOnce) resumeRuns.delete(resumeKey); });
     }
     runOnce.then(() => {
-      if (isCurrent(run)) transition({ status: 'done' });
+      if (isCurrent(run)) transition({ status: attempt?.current() ? 'done' : 'idle' });
     }, error => {
       // Signed in fine; only the follow-up send failed. Retry re-sends the same continuation.
       if (isCurrent(run)) transition({ status: 'failed', reason: 'continue_failed', message: error instanceof Error ? error.message : undefined });

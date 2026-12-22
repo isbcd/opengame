@@ -1,3 +1,4 @@
+import { continuation, type Continuation } from '../motion/continuationAccount';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
@@ -3687,17 +3688,22 @@ export function SuperAgentWorkspace({
     );
     const needsRuntimeSync = !existingChatId && agentStatus.ready && Boolean(
       runtimesDir
-      && !selection.runtimeId
-      && (runtimesDir.defaultRuntimeId || !runtimesDir.localDirectAvailable)
+      && !selection.runtimeId && (runtimesDir.defaultRuntimeId || !runtimesDir.localDirectAvailable)
       && runtimesDir.runtimes.some(item => item.status === 'online'),
     );
     if (needsAgentSync || needsRuntimeSync) return;
     // The routed conversation is still loading: wait for it instead of dropping the task.
     if (existingChatId && chatId === existingChatId && activeChat?.id !== existingChatId) return;
     if (dispatchedHandoffIdsRef.current.has(pendingAutoSend.id)) return;
+    const owner = (payload as { [continuation]?: Continuation })[continuation];
+    if (owner?.pending) {
+      return void owner.pending.then(() => setPendingAutoSends(queue =>
+        queue.map(item => item === pendingAutoSend ? { ...item } : item)));
+    }
     dispatchedHandoffIdsRef.current.add(pendingAutoSend.id);
     setPendingAutoSends(current => current.filter(entry => entry.id !== pendingAutoSend.id));
 
+    if (owner && !owner.current()) return;
     if (existingChatId && (chatId !== existingChatId || activeChat?.id !== existingChatId)) return;
     const handoffAttachments = payload.attachments ?? [];
 
@@ -3714,14 +3720,8 @@ export function SuperAgentWorkspace({
       });
       if (payload.initialArtifact) {
         const intent = modeChatIntent(payload.mode);
-        void createChat({
-          ...(intent ? { intent } : {}),
-          ...(payload.title ? { title: payload.title } : {}),
-          initialArtifact: payload.initialArtifact,
-        })
-          .then(conversation => {
-            if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
-          })
+        void createChat({ intent, title: payload.title, initialArtifact: payload.initialArtifact })
+          .then(chat => { if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, chat.id); })
           .catch(() => { /* keep draft seed only */ });
       }
       if (payload.prompt.trim() || handoffAttachments.length > 0 || payload.initialArtifact) {
