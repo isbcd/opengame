@@ -407,10 +407,10 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     assert(shared.includes(`npm run test:studio -- --maxWorkers=3 --shard=${shard}/\${{ needs.policy.outputs.studio_shards }}`));
     assert(lane.indexOf('Install locked dependencies') < lane.indexOf('Studio regression on the shared install'));
   }
-  const runtimeShard3 = stepBody(distribution, 'Studio regression shard 3 on runtime lane');
-  assert(runtimeShard3.includes("if: github.event_name == 'pull_request' && matrix.suite == 'runtime' && github.base_ref != 'main' && github.base_ref != 'cloud/main' && github.base_ref != 'pilot/mfe'\n"));
-  assert(runtimeShard3.includes('npm run test:studio -- --maxWorkers=3 --shard=3/${{ needs.policy.outputs.studio_shards }}'));
-  assert(distribution.indexOf('Install locked dependencies') < distribution.indexOf('Studio regression shard 3 on runtime lane'));
+  const checksShard3 = stepBody(checks, 'Studio regression shard 3 on Source checks');
+  assert(checksShard3.includes("if: github.event_name == 'pull_request' && needs.policy.outputs.full == 'true' && needs.policy.outputs.opengame_runtime == 'true' && github.base_ref != 'main' && github.base_ref != 'cloud/main' && github.base_ref != 'pilot/mfe'\n"));
+  assert(checksShard3.includes('npm run test:studio -- --maxWorkers=3 --shard=3/${{ needs.policy.outputs.studio_shards }}'));
+  assert(checks.indexOf('Install locked dependencies') < checks.indexOf('Studio regression shard 3 on Source checks'));
 
   const windowsShimJob = jobBody(ci, 'windows-shim');
   assert.match(windowsShimJob, /^    needs: policy$/m);
