@@ -153,14 +153,6 @@ describe('gatewayRequest timeouts and recovery (OPEND-6700)', () => {
   });
 });
 
-it.each(['account/summary', 'account/summary?refresh=true'])('rejects an interrupted %s body instead of reporting an empty account', async path => {
-  const interrupted = new TypeError('Failed to fetch');
-  vi.stubGlobal('fetch', vi.fn(async () => ({
-    ok: true, status: 200, json: async () => { throw interrupted; },
-  })));
-  await expect(gatewayRequest(path)).rejects.toBe(interrupted);
-});
-
 it('preserves a sign-out response even if the account error body is unreadable', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => ({
     ok: false, status: 401, json: async () => { throw new SyntaxError(); },
@@ -168,26 +160,51 @@ it('preserves a sign-out response even if the account error body is unreadable',
   await expect(gatewayRequest('account/summary')).rejects.toMatchObject({ status: 401 });
 });
 
-it('keeps the non-JSON fallback for a complete HTML page at the summary endpoint', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response('<!doctype html><html></html>', {
-    headers: { 'Content-Type': 'text/html; charset=utf-8' },
-  })));
-  await expect(gatewayRequest('account/summary')).resolves.toEqual({});
-});
+describe.each(['account/summary', 'account/summary?refresh=true'])('%s', path => {
+  const htmlBodies = [
+    '<!doctype html><html></html>',
+    '<html></html><!-- footer -->',
+    '<!-- header --><!doctype html><html></html>',
+    '<html><script>const closing = "</html>',
+    '<html><!-- unfinished </html>',
+    '<!doctype html><html><body',
+    '<html><body>Loading</body>',
+    'broken</html>',
+    '',
+  ];
 
-it('rejects an incomplete JSON summary even when the response status was successful', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response('{"authenticated":', {
-    headers: { 'Content-Type': 'application/json' },
-  })));
-  await expect(gatewayRequest('account/summary')).rejects.toBeInstanceOf(SyntaxError);
-});
-
-it.each(['<!doctype html><html><body', '<html><body>Loading</body>', 'broken</html>'])(
-  'rejects an incomplete HTML summary instead of clearing the account (%s)',
-  async body => {
+  it.each(htmlBodies)('treats static HTML as a guest response (%s)', async body => {
+    setCachedCloudDisklessMode(false);
     vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
       headers: { 'Content-Type': 'text/html; charset=utf-8' },
     })));
-    await expect(gatewayRequest('account/summary?refresh=true')).rejects.toThrow(SyntaxError);
-  },
-);
+    await expect(gatewayRequest(path)).resolves.toEqual({});
+  });
+
+  it.each(htmlBodies)('rejects cloud HTML without reporting a guest (%s)', async body => {
+    setCachedCloudDisklessMode(true);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
+      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    })));
+    await expect(gatewayRequest(path)).rejects.toThrow(SyntaxError);
+  });
+
+  describe.each([false, true])('cloud mode %s', cloud => {
+    it.each(['', '{"authenticated":'])('rejects an invalid JSON summary (%s)', async body => {
+      setCachedCloudDisklessMode(cloud);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
+        headers: { 'Content-Type': 'application/json' },
+      })));
+      await expect(gatewayRequest(path)).rejects.toThrow(SyntaxError);
+    });
+
+    it('propagates an interrupted body read instead of reporting an empty account', async () => {
+      setCachedCloudDisklessMode(cloud);
+      const interrupted = new TypeError('Failed to fetch');
+      vi.stubGlobal('fetch', vi.fn(async () => ({
+        ok: true, status: 200, json: async () => { throw interrupted; },
+      })));
+      await expect(gatewayRequest(path)).rejects.toBe(interrupted);
+    });
+  });
+});

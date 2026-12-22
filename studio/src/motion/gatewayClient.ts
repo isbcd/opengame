@@ -93,18 +93,16 @@ export async function gatewayRequest<T>(
     let data: Record<string, unknown> = {};
     const summary = response.ok && path.split('?')[0] === 'account/summary';
     const html = summary && response.headers?.get?.('Content-Type')?.split(';')[0]?.trim().toLowerCase() === 'text/html';
+    // Only static hosts serve the app shell for missing API routes. An empty
+    // cloud summary would signal sign-out and discard the account's drafts.
     if (html) {
-      // Static hosts can serve their complete app shell here. A partial body must not signal sign-out.
-      const body = await response.text();
-      if (!/^\s*(?:<!doctype\s+html\s*>\s*)?<html(?:\s[^>]*)?>[\s\S]*<\/html>\s*$/i.test(body)) {
-        data = JSON.parse(body);
-      }
-    } else {
-      try {
-        data = await response.json();
-      } catch (error) {
-        if (summary) throw error;
-      }
+      if (getCachedCloudDisklessMode()) throw new SyntaxError('Expected a JSON account summary');
+      return { response, data };
+    }
+    try {
+      data = await response.json();
+    } catch (error) {
+      if (summary) throw error;
     }
     return { response, data };
   };
