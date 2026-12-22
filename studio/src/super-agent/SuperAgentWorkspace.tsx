@@ -866,7 +866,8 @@ export function SuperAgentWorkspace({
   const modelRevision = useRef(0);
   const onComposerEdit = useCallback(() => { editRevision.current++; }, []);
   const [claim, setClaim] = useState<{
-    link: SuperAgentHandoffPayload | string;
+    link: SuperAgentHandoffPayload | PromptDraft;
+    restore?: () => void;
     scope: number;
     owner: number;
     edit: number;
@@ -879,11 +880,12 @@ export function SuperAgentWorkspace({
     }
     setLinkedDraft(draft && { ...draft, scope: composerScopeKey, studio });
   }, [composerScopeKey, studio, linkedDraft]);
-  const restorePromptDraft = useCallback((draft: PromptDraft | null) => {
-    if (draft) setClaim({ link: draft.id, scope: composerScopeKey, owner: getPrivateAccountLeaveEpoch(),
-      edit: editRevision.current, pick: modelRevision.current });
-    changePromptDraft(draft);
-  }, [changePromptDraft, composerScopeKey]);
+  const beginPromptClaim = useCallback((link: SuperAgentHandoffPayload | PromptDraft, restore?: () => void) => {
+    setClaim({
+      link, restore, scope: composerScopeKey, owner: getPrivateAccountLeaveEpoch(),
+      edit: editRevision.current, pick: modelRevision.current,
+    });
+  }, [composerScopeKey]);
   const pilotDirectory = availableRuntimes.find(runtime => runtime.id === PILOT_RUNTIME_ID && runtime.status === 'online');
   const linkedModel = useMemo(() => resolvePromptModel(promptDraft?.model, pilotDirectory, cloudGuest),
     [promptDraft?.model, pilotDirectory, cloudGuest]);
@@ -1964,7 +1966,7 @@ export function SuperAgentWorkspace({
   }, [linkedDraft, chatId, reset, changePromptDraft]);
 
   const finishPromptClaim = useEffectEvent((request: NonNullable<typeof claim>, id: string | null) => {
-    if (request !== claim || typeof request.link === 'string') return;
+    if (request !== claim) return;
     if (!id || !active || composerScopeKey !== request.scope || getPrivateAccountLeaveEpoch() !== request.owner
       || editRevision.current !== request.edit) {
       setClaim(null);
@@ -1972,6 +1974,13 @@ export function SuperAgentWorkspace({
     }
     const model = request.pick === modelRevision.current ? request.link.model
       : selection.runtimeId === PILOT_RUNTIME_ID && selection.model !== 'default' ? selection.model : undefined;
+    if ('id' in request.link) {
+      // A duplicated tab can inherit sessionStorage. Only its live owner may
+      // apply the saved editor snapshot, including attachments and examples.
+      changePromptDraft({ ...request.link, model });
+      request.restore?.();
+      return;
+    }
     const payload = { ...request.link, model, promptLinkId: id };
     queueSuperAgentHandoff(payload, { announce: false });
     if (chatId) onChatIdChange(null, true, payload.mode ?? null);
@@ -1980,7 +1989,8 @@ export function SuperAgentWorkspace({
   useEffect(() => {
     if (!claim) return;
     const controller = new AbortController();
-    void claimPromptLink(claim.link, controller.signal).then(id => {
+    const key = 'id' in claim.link ? claim.link.id : claim.link;
+    void claimPromptLink(key, controller.signal).then(id => {
       if (!controller.signal.aborted) finishPromptClaim(claim, id);
     });
     return () => controller.abort();
@@ -1997,9 +2007,8 @@ export function SuperAgentWorkspace({
     // Supersede a staged internal action synchronously, before the subscription
     // below can dispatch it while the cross-tab claim is pending.
     consumeSuperAgentHandoffEntry();
-    setClaim({ link, scope: composerScopeKey, owner: getPrivateAccountLeaveEpoch(),
-      edit: editRevision.current, pick: modelRevision.current });
-  }, [active, chatId, composerScopeKey, homeVisit, requestedMode]);
+    beginPromptClaim(link);
+  }, [active, chatId, beginPromptClaim, homeVisit, requestedMode]);
   useEffect(() => {
     applyPendingHandoff();
     return subscribeSuperAgentHandoff(applyPendingHandoff);
@@ -4236,7 +4245,8 @@ export function SuperAgentWorkspace({
             promptDraft={promptDraft}
             onComposerEdit={onComposerEdit}
             waitingForPromptModel={Boolean(promptDraft?.model && !linkedModel)}
-            onPromptDraftChange={chatId ? undefined : restorePromptDraft}
+            onRestorePromptDraft={chatId ? undefined : beginPromptClaim}
+            onClearPromptDraft={changePromptDraft}
             gameTemplateSeed={gameTemplateSeed}
             agents={agents}
             agentsLoaded={agentsLoaded}

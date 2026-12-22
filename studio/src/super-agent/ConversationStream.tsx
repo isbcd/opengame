@@ -413,7 +413,8 @@ export function ConversationStream({
   draftSeed = null,
   promptDraft,
   waitingForPromptModel,
-  onPromptDraftChange,
+  onRestorePromptDraft,
+  onClearPromptDraft,
   onComposerEdit,
   gameTemplateSeed = null,
   agents,
@@ -515,7 +516,8 @@ export function ConversationStream({
   attachments: SuperAgentResourceAttachment[];
   promptDraft?: PromptDraft | null;
   waitingForPromptModel?: boolean;
-  onPromptDraftChange?: (draft: PromptDraft | null) => void;
+  onRestorePromptDraft?: (draft: PromptDraft, restore: () => void) => void;
+  onClearPromptDraft?: (draft: null) => void;
   onComposerEdit?: () => void;
   draftSeed?: {
     id: number;
@@ -1461,15 +1463,15 @@ export function ConversationStream({
   guestDraftIdentityRef.current = guestDraftIdentity;
   const pickerStudioId = resolvePickerStudioId(requestedMode, chat);
   const snapshotGuestDraft = useCallback((): GuestSendDraft => ({
-      ...(promptDraft ? { promptLink: { id: promptDraft.id, model: promptDraft.model, source: promptDraft.source, owner: getPrivateSwrIdentity() } } : {}),
-      text,
-      example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
-      gameTemplate,
-      attachments: guestAttachments(attachments),
-      projectStarterId: homeProjectStarter?.id,
-      modeId: activeMode?.id ?? null,
-      ...(activeMode || gameTemplate ? { modeOptions } : {}),
-      ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
+    ...(promptDraft ? { promptLink: { id: promptDraft.id, model: promptDraft.model, source: promptDraft.source, owner: getPrivateSwrIdentity() } } : {}),
+    text,
+    example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
+    gameTemplate,
+    attachments: guestAttachments(attachments),
+    projectStarterId: homeProjectStarter?.id,
+    modeId: activeMode?.id ?? null,
+    ...(activeMode || gameTemplate ? { modeOptions } : {}),
+    ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
   }), [promptDraft, text, gameTemplate, attachments, homeProjectStarter?.id, activeMode, modeOptions]);
   async function startSignInToSend(pickerEntryId?: string) {
     const hookId = pickerEntryId ? 'model_picker_upgrade' : 'studio_generate';
@@ -1732,45 +1734,15 @@ export function ConversationStream({
   useEffect(() => {
     if (!promptDraft || !active || chat || seededThisCommitRef.current || restoredStudioRef.current) return;
     if (text.trim()) saveGuestSendDraft(snapshotGuestDraft());
-    else onPromptDraftChange?.(null);
-  }, [promptDraft, active, chat, text, snapshotGuestDraft, cloudGuest, draftOwner, onPromptDraftChange]);
+    else onClearPromptDraft?.(null);
+  }, [promptDraft, active, chat, text, snapshotGuestDraft, cloudGuest, draftOwner, onClearPromptDraft]);
 
   useEffect(() => {
     seededThisCommitRef.current = false;
     restoredStudioRef.current = false;
   });
 
-  // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
-  // with its picked template and, for a prefilled "make a game based on …", the same replaceable example.
-  // Authentication only restores the draft. The next Send must be an explicit user action.
-  // A hosted redirect can mount before the account summary arrives. Wait for the owner
-  // reset before consuming the draft. A confirmed guest can also return after cancellation.
-  const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
-  useEffect(() => {
-    if (!active || awaitingCloudIdentity || promptDraft) return;
-    const saved = takeGuestSendDraft() as GuestSendDraft | null;
-    if (!saved) return;
-    // A prompt or template handed to this composer now is newer than the one saved before signing in.
-    // On in-place sign-in, preserve the live editor (including inline mentions and undo history) rather than
-    // overwriting it with the plain-text redirect backup.
-    const liveSnap = composerRef.current?.getSnapshot();
-    const hasLiveDraft = Boolean(
-      liveSnap?.text.trim()
-      || liveSnap?.mentions.length
-      || attachmentsRef.current.length
-      || modeOptionsRef.current.gameTemplate
-      || selectedStarterId
-      || (activeMode?.id === 'design' && designReferenceUrl(modeOptionsRef.current)),
-    );
-    if (chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft || (gameDraftReady && hasDraft)) return;
-    const link = saved.promptLink;
-    if (link) {
-      if (!onPromptDraftChange || typeof link.id !== 'string' || (link.owner !== null && link.owner !== getPrivateSwrIdentity())) return;
-      onPromptDraftChange({
-        id: link.id, model: typeof link.model === 'string' ? link.model : undefined,
-        source: link.source === 'landing_home' ? link.source : undefined,
-      });
-    }
+  const restoreGuestDraft = (saved: GuestSendDraft) => {
     if (saved.modeOptions) {
       replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
       appliedMoneyDefaultPortraitRef.current = saved.appliedMoneyDefaultPortrait === true;
@@ -1809,6 +1781,41 @@ export function ConversationStream({
         ...(restoredWorkId ? { work_id: restoredWorkId } : {}),
       }, { viewKey: `guest_draft_resumed:${restoredWorkId ?? saved.modeId ?? 'default'}`, studio: picked ? 'game' : routeCtx.studio });
     }
+  };
+
+  // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
+  // with its picked template and, for a prefilled "make a game based on …", the same replaceable example.
+  // Authentication only restores the draft. The next Send must be an explicit user action.
+  // A hosted redirect can mount before the account summary arrives. Wait for the owner
+  // reset before consuming the draft. A confirmed guest can also return after cancellation.
+  const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
+  useEffect(() => {
+    if (!active || awaitingCloudIdentity || promptDraft) return;
+    const saved = takeGuestSendDraft() as GuestSendDraft | null;
+    if (!saved) return;
+    // A prompt or template handed to this composer now is newer than the one saved before signing in.
+    // On in-place sign-in, preserve the live editor (including inline mentions and undo history) rather than
+    // overwriting it with the plain-text redirect backup.
+    const liveSnap = composerRef.current?.getSnapshot();
+    const hasLiveDraft = Boolean(
+      liveSnap?.text.trim()
+      || liveSnap?.mentions.length
+      || attachmentsRef.current.length
+      || modeOptionsRef.current.gameTemplate
+      || selectedStarterId
+      || (activeMode?.id === 'design' && designReferenceUrl(modeOptionsRef.current)),
+    );
+    if (chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft || (gameDraftReady && hasDraft)) return;
+    const link = saved.promptLink;
+    if (link) {
+      if (!onRestorePromptDraft || typeof link.id !== 'string' || (link.owner !== null && link.owner !== getPrivateSwrIdentity())) return;
+      onRestorePromptDraft({
+        id: link.id, model: typeof link.model === 'string' ? link.model : undefined,
+        source: link.source === 'landing_home' ? link.source : undefined,
+      }, () => restoreGuestDraft(saved));
+    } else {
+      restoreGuestDraft(saved);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- embedded sign-in changes guest state without remounting
   }, [active, cloudGuest, awaitingCloudIdentity, gameDraftReady]);
 
@@ -1846,7 +1853,8 @@ export function ConversationStream({
         exampleDraftRef.current = null;
       }
       if (handoff && !handoff.consumed && handoff.submit !== snap.text) handoff.submit = null;
-      onComposerEdit?.();
+      // Lexical publishes an empty snapshot on mount, before a link claim can settle.
+      if (snap.text || snap.mentions.length) onComposerEdit?.();
       setText(snap.text);
       setSegments(snap.segments);
       setInlineMentions(snap.mentions);

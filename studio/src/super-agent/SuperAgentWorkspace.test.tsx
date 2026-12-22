@@ -13593,6 +13593,26 @@ it('resolves a followed building placeholder through the collapse map when retur
   expect(readBuildWait()).toBeNull();
 });
 
+it('does not restore a copied linked backup while another tab owns it', async () => {
+  const { claimPromptLink } = await import('./promptDraft');
+  const { saveGuestSendDraft } = await import('../utils/guestSendDraftSession');
+  const owner = new AbortController();
+  onTestFinished(() => {
+    owner.abort();
+    setCloudAuthHint(null);
+    setCachedCloudDisklessMode(null);
+    writeStorage('session', linkBackupKey, null);
+  });
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('guest');
+  const id = await claimPromptLink({ prompt: 'Already open' }, owner.signal);
+  saveGuestSendDraft({ text: 'Already open', promptLink: { id, owner: null, model: 'provider/c' } });
+  await renderCloudModelPicker(undefined, { gameMode: false });
+  await flush();
+  expect(getComposerEditor().textContent).toBe('');
+  expect(readStorage('session', linkBackupKey)).toBeNull();
+});
+
 it('holds one linked claim only while the original tab is alive', async () => {
   const { claimPromptLink } = await import('./promptDraft');
   const link = { prompt: 'A long prompt'.repeat(250), mode: 'motion' as const, model: 'cloud/chat' };
