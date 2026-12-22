@@ -7902,7 +7902,7 @@ it('keeps one Design Studio template selected and uses only the latest pick on S
     expect(draft.textContent).toBe('Make an editorial site.');
     await typeInComposer(draft, 'Keep my logo.', { clear: true });
     await pick('Soft');
-    expect(draft.textContent).toContain('Adapt the "Soft" template for my project.');
+    expect(draft.textContent).toBe('Keep my logo.');
     expect(selected()).toHaveLength(1);
     expect(selected()[0].textContent).toContain('Soft');
     expect(chips()).toEqual(['Soft']);

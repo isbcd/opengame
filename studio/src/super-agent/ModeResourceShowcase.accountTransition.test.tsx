@@ -7,6 +7,9 @@ import { installPublicBaseRouting } from '../utils/publicBase';
 import { designRoutes } from '../../../shared/design-project';
 import { SUPER_AGENT_API } from '../../../shared/super-agent-shell';
 import type { SuperAgentResourceCatalog } from '../../../shared/super-agent';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
+import { subscribeEntitlementModal } from '../motion/entitlementModalBus';
+import { SuperAgentWorkspace } from './SuperAgentWorkspace';
 import { I18nProvider } from '../i18n/I18n';
 import { clearSuperAgentCache } from './superAgentClient';
 import { clearDesignCatalogCache } from '../design/designClient';
@@ -99,16 +102,16 @@ async function flush(ms = 30) {
   });
 }
 
-async function renderShowcase(attach = vi.fn(() => true), pick = vi.fn()) {
+async function renderShowcase() {
   await act(async () => root.render(
     <I18nProvider initialLocale="en">
       <ModeResourceShowcase
         mode={SUPER_AGENT_MODES.find(mode => mode.id === 'design')!}
         attachments={[]}
         composer={null}
-        onToggleAttachment={attach}
+        onToggleAttachment={vi.fn()}
         onApplyTemplate={vi.fn()}
-        onPickPrompt={pick}
+        onPickPrompt={vi.fn()}
         onOpenAllResources={vi.fn()}
         onClose={vi.fn()}
       />
@@ -122,59 +125,6 @@ function filterButton(label: string) {
   return [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
     .find(button => button.textContent?.trim().startsWith(label));
 }
-
-it.each([
-  { prefix: '', auth: 'guest' },
-  { prefix: '', auth: 'authenticated' },
-  { prefix: '/studio', auth: 'guest' },
-  { prefix: '/studio', auth: 'authenticated' },
-] as const)('attaches and prefills a template on $prefix/design as $auth', async ({ prefix, auth }) => {
-  setCloudFeatureOverridesForTest({ designStudio: true });
-  setCloudAuthHint(auth);
-  const originalUrl = location.href;
-  history.replaceState(null, '', prefix + '/design');
-  if (prefix) {
-    document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta(createPublicBase({
-      origin: location.origin, pagePrefix: prefix, apiPrefix: '/studio/_api/site',
-      authPrefix: '/studio/_api/game', assetPrefix: '/studio-assets/game/test',
-    })!));
-    resetPublicBaseCache();
-  }
-  const template = {
-    id: 'proto', title: 'Landing', scenario: 'prototype', category: 'Web', tags: [],
-    description: '', entry: 'index.html', previewUrl: '/media/proto', examplePrompt: 'Design a landing page.',
-  };
-  const paths: string[] = [];
-  globalThis.fetch = vi.fn(async input => {
-    const url = new URL(String(input), location.origin);
-    if (url.pathname.endsWith('/design/catalog/templates')) {
-      paths.push(url.pathname);
-      return Response.json({ items: [template], nextCursor: null });
-    }
-    if (url.pathname.endsWith('/super-agent/resources') && url.searchParams.get('kind') === 'design-template') {
-      paths.push(url.pathname);
-      return Response.json(resourceCatalog([{ ...template, kind: 'design-template' }], url.searchParams));
-    }
-    return Response.json({ items: [], skills: [], entries: [] });
-  });
-  const restore = installPublicBaseRouting();
-  try {
-    const attach = vi.fn(() => true);
-    const pick = vi.fn();
-    await renderShowcase(attach, pick);
-    const api = prefix ? '/studio/_api/site' : '';
-    expect(paths).toContain(api + (auth === 'guest' ? designRoutes.catalogTemplates : `${SUPER_AGENT_API}/resources`));
-    const card = container.querySelector<HTMLButtonElement>('.om-sa-showcase-card')!;
-    await act(async () => card.click());
-    expect(attach).toHaveBeenCalledWith(expect.objectContaining({ kind: 'design-template', id: template.id }));
-    expect(pick).toHaveBeenCalledWith(template.examplePrompt);
-  } finally {
-    restore();
-    document.head.querySelector('meta[name="od-public-base"]')?.remove();
-    resetPublicBaseCache();
-    history.replaceState(null, '', originalUrl);
-  }
-});
 
 it('loads real design resources after in-place sign-in and clears them on sign-out', async () => {
   // Guest landing: the mounted workspace keeps an empty catalog without any auth-only request.
@@ -429,4 +379,97 @@ it('shows the Design Skills tab count immediately on initial Design Studio load 
   await flush(80);
 
   expect(filterButton('Design Skills')?.textContent).toContain('2');
+});
+
+it.each([
+  { prefix: '', text: 'Keep my logo.' },
+  { prefix: '/studio', text: 'Keep my logo.' },
+  { prefix: '', text: '' },
+  { prefix: '/studio', text: '' },
+])('restores the template and draft "$text" through hosted sign-in on $prefix/design', async ({ prefix, text }) => {
+  setCloudFeatureOverridesForTest({ designStudio: true });
+  setCloudAuthHint('guest');
+  const originalUrl = location.href;
+  history.replaceState(null, '', prefix + '/design');
+  if (prefix) {
+    document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta(createPublicBase({
+      origin: location.origin, pagePrefix: prefix, apiPrefix: '/studio/_api/site',
+      authPrefix: '/studio/_api/game', assetPrefix: '/studio-assets/game/test',
+    })!));
+    resetPublicBaseCache();
+  }
+  const templates = [
+    { id: 'soft', title: 'Soft', examplePrompt: 'Build a soft landing page.' },
+    { id: 'editorial', title: 'Editorial', examplePrompt: 'Build an editorial site.' },
+    { id: 'clean', title: 'Clean', examplePrompt: null },
+  ].map(item => ({
+    ...item, kind: 'design-template' as const, scenario: 'prototype', category: 'Web', tags: [],
+    description: '', entry: 'index.html', previewUrl: 'about:blank',
+  }));
+  globalThis.fetch = vi.fn(async input => {
+    const url = new URL(String(input), location.origin);
+    resourceRequests.push(url.pathname);
+    if (url.pathname.endsWith('/design/catalog/templates')) return Response.json({ items: templates });
+    if (url.pathname.endsWith('/super-agent/resources') && url.searchParams.get('kind') === 'design-template') {
+      return Response.json(resourceCatalog(templates, url.searchParams));
+    }
+    return Response.json({ items: [], skills: [], entries: [], runtimes: [], conversations: [], agents: [], models: [] });
+  });
+  const restore = installPublicBaseRouting();
+  const modal = vi.fn();
+  const unsubscribe = subscribeEntitlementModal(modal);
+  const render = async () => {
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <SuperAgentWorkspace active chatId={null} requestedMode="design" requestedDesignModule="prototype"
+          onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
+          onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
+      </I18nProvider>,
+    ));
+    await flush();
+  };
+  const editor = () => container.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+  const chip = () => container.querySelector('.om-sa-attachment-chip')?.textContent;
+  const pick = async (title: string) => {
+    const card = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card')]
+      .find(button => button.textContent?.includes(title));
+    expect(card).toBeDefined();
+    await act(async () => card!.click());
+  };
+  try {
+    await render();
+    const api = prefix ? '/studio/_api/site' : '';
+    expect(resourceRequests).toContain(api + designRoutes.catalogTemplates);
+    if (text) await act(async () => {
+      editor().focus();
+      editor().dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: text, bubbles: true }));
+    });
+    expect(editor().textContent).toBe(text);
+    await pick('Soft');
+    expect(chip()).toBe('Soft');
+    const before = text || templates[0].examplePrompt;
+    expect(editor().textContent).toBe(before);
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+    modal.mock.calls[0][0].onBeforeAuthRedirect();
+    await act(async () => root.render(null));
+    setCloudAuthHint('authenticated');
+    setPrivateSwrIdentity({ userId: 'first', workspaceId: 'workspace' });
+    await render();
+    expect(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
+    expect(resourceRequests).toContain(api + SUPER_AGENT_API + '/resources');
+    expect(chip()).toBe('Soft');
+    expect(editor().textContent).toBe(before);
+    await pick('Editorial');
+    expect(chip()).toBe('Editorial');
+    expect(editor().textContent).toBe(text || templates[1].examplePrompt);
+    await pick('Clean');
+    expect(editor().textContent).toBe(text || 'Adapt the "Clean" template for my project.');
+  } finally {
+    unsubscribe();
+    restore();
+    writeStorage('session', 'om:sa-guest-send-draft', null);
+    document.head.querySelector('meta[name="od-public-base"]')?.remove();
+    resetPublicBaseCache();
+    history.replaceState(null, '', originalUrl);
+  }
 });

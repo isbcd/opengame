@@ -173,21 +173,8 @@ import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
+import { GUEST_SEND_DRAFT_KEY, guestDesignTemplate, type GuestSendDraft } from './guestSendDraft';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
-
-// A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
-const GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
-type GuestSendDraft = {
-  text: string;
-  example: boolean;
-  gameTemplate: GameCard | null;
-  projectStarterId?: string;
-  modeId?: SuperAgentCreationModeId | null;
-  modeOptions?: ModeComposerOptions;
-  appliedMoneyDefaultPortrait?: boolean;
-  returnTo?: string;
-  savedAt?: number;
-};
 
 const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifact['kind']>([
   'game-project',
@@ -1040,7 +1027,7 @@ export function ConversationStream({
     fillExampleDraft(next, 'game');
   }, [fillExampleDraft, text]);
 
-  const applyDraftExample = useCallback((next: string, action: 'append' | 'remix' = 'append') => {
+  const applyDraftExample = useCallback((next: string, action: 'append' | 'remix' | 'template' = 'append') => {
     const editor = composerRef.current;
     if (!editor) return '';
     const draft = editor.getSnapshot();
@@ -1049,7 +1036,7 @@ export function ConversationStream({
       fillExampleDraft(next, action === 'remix' ? 'game' : 'suggestion');
       return next;
     }
-    // A normal game remix keeps the user's draft as-is. Home and studio examples add a line.
+    if (action === 'template') return draft.text;
     const append = action === 'append';
     if (!append && manual === draft) return draft.text;
     const addedBreak = !manual.text.endsWith('\n');
@@ -1458,7 +1445,8 @@ export function ConversationStream({
   const canSubmit = !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !effectivePendingSubmission && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const guestSignInIntentRef = useRef<string | null>(null);
-  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, homeProjectStarter?.id, cloneUrl]);
+  const designTemplate = activeMode?.id === 'design' ? attachments.find(item => item.kind === 'design-template') : undefined;
+  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, designTemplate?.id, modeOptions.gameTemplate?.id, homeProjectStarter?.id, cloneUrl]);
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
   const pickerStudioId = resolvePickerStudioId(requestedMode, chat);
@@ -1487,6 +1475,7 @@ export function ConversationStream({
       text,
       example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
       gameTemplate,
+      designTemplate: guestDesignTemplate(designTemplate),
       projectStarterId: homeProjectStarter?.id,
       modeId: activeMode?.id ?? null,
       ...(activeMode || gameTemplate ? { modeOptions } : {}),
@@ -1782,6 +1771,8 @@ export function ConversationStream({
     } else if (isHomeComposer && saved.projectStarterId) {
       setSelectedStarterId(saved.projectStarterId);
     }
+    const template = saved.modeId === 'design' && guestDesignTemplate(saved.designTemplate);
+    if (template) updatePickedResources([template]);
     if (saved.example) {
       // Still the prefilled example (template or genre): restore it as one, so a later pick replaces it.
       fillExampleDraft(
@@ -1918,6 +1909,10 @@ export function ConversationStream({
     }
     if (!updatePickedResources([...current, item]).includes(item)) return false;
     clearHomeStarterForTemplate([item]);
+    if (activeModeId === 'design' && item.kind === 'design-template') {
+      const prompt = item.examplePrompt?.trim() || t('Adapt the "{title}" template for my project.', { title: item.title });
+      applyDraftExample(prompt, 'template');
+    }
     if (item.kind === 'motion-template') {
       if (activeModeId === 'motion') updateModeOptions({ motionEngine: 'motion' });
       else if (activeModeId === 'media') updateModeOptions({ mediaSubMode: 'motion' });
