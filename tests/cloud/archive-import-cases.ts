@@ -101,6 +101,59 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
     assert.equal(h.storage.objects.size, 0);
   });
 
+  for (const interrupted of [false, true]) {
+    it(`isolates separate team tickets sharing a request ID after ${interrupted ? 'failure' : 'success'}`, async (t) => {
+      const h = createHarness();
+      const uploads = new ArchiveUploads(uploadRegistry(), h.storage);
+      const projects = [{ folder: 'a', title: 'A' }, { folder: 'b', title: 'B' }];
+      const zip = buildProjectZip(new Map([
+        [ARCHIVE_MANIFEST_NAME, Buffer.from(JSON.stringify({ projects }))],
+        ['a/index.html', Buffer.from('first')], ['b/index.html', Buffer.from('second')],
+      ]));
+      const requestId = randomUUID();
+      const ticketFor = async (userId: string) => {
+        const app = createArchivesRouter({
+          archives: h.archives, uploads,
+          resolveAuth: () => ({
+            ...h.authA, workspaceType: 'team', userId, appUserId: userId, role: 'editor',
+            scopes: ['projects:write'], effectiveWriteAccess: 'writable',
+          }),
+        });
+        const post = (route: string, body: object) => app.request(apiUrl('project-archives/' + route), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        const { id, url } = await (await post('uploads', { bytes: zip.length, requestId })).json();
+        await h.storage.putObject(new URL(url).pathname.slice(1), zip, 'application/zip');
+        return () => post('complete', { id });
+      };
+      const first = await ticketFor(h.authA.userId);
+      const second = await ticketFor(h.authB.userId);
+      if (interrupted) {
+        const original = h.workspace.createProject.bind(h.workspace);
+        t.mock.method(h.workspace, 'createProject', async (...args: Parameters<typeof original>) => {
+          if (args[1]?.title === 'B') throw new Error('Interrupted second project');
+          return original(...args);
+        });
+      }
+      assert.equal((await first()).status, interrupted ? 500 : 201);
+      t.mock.restoreAll();
+      const firstId = h.pgClient.rows('projects')[0].id;
+      const before = structuredClone(h.pgClient.rows('idempotency_receipts')[0]);
+      const created = await second();
+      assert.equal(created.status, 201);
+      assert.deepEqual(h.pgClient.rows('idempotency_receipts')[0], before);
+      const other = await created.json();
+      const retry = await first();
+      assert.equal(retry.status, interrupted ? 201 : 200);
+      const own = await retry.json();
+      assert.equal(own.imported[0].projectId, firstId);
+      assert.equal(new Set([...own.imported, ...other.imported].map(project => project.projectId)).size, 4);
+      assert.deepEqual(await (await first()).json(), { ...own, replayed: true });
+      assert.deepEqual(await (await second()).json(), { ...other, replayed: true });
+      assert.deepEqual(h.pgClient.rows('projects').map(row => row.title).sort(), ['A', 'A', 'B', 'B']);
+    });
+  }
+
   it('resumes the same ticket after the second project fails without creating the first twice', async (t) => {
     const h = createHarness();
     const redis = uploadRegistry();
