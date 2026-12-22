@@ -1,3 +1,5 @@
+import { useAccountReturn } from './useAccountReturn';
+export { workspaceAccountOptions } from './useAccountReturn';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
@@ -704,7 +706,7 @@ export async function probeHostedAccountAfterSignIn(): Promise<CloudAccountSumma
   return syncHostedAccountAfterSignIn();
 }
 
-export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean }) {
+export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean; recheckOnReturn?: boolean }) {
   const cloud = useCloudDisklessMode();
   const cloudGuest = useIsKnownCloudGuest();
   const enabled = options?.enabled ?? true;
@@ -843,26 +845,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       window.removeEventListener('motion:account-changed', update);
     };
   }, [enabled, eager, cloud, refresh]);
-  useEffect(() => {
-    if (!enabled || account?.state !== 'authorizing') return;
-    let reading = false;
-    const readStatus = async () => {
-      if (reading) return;
-      reading = true;
-      try { await refresh(); } finally { reading = false; }
-    };
-    const onReturn = () => {
-      if (document.visibilityState === 'visible') void readStatus();
-    };
-    const timer = setInterval(readStatus, 1500);
-    window.addEventListener('focus', onReturn);
-    document.addEventListener('visibilitychange', onReturn);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener('focus', onReturn);
-      document.removeEventListener('visibilitychange', onReturn);
-    };
-  }, [enabled, account?.state, refresh]);
+  useAccountReturn(enabled, account?.state, cloud, options?.recheckOnReturn, refresh);
   return { account, error, refresh, setAccount };
 }
 type AccountAction = 'login' | 'logout' | 'cancel';
