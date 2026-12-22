@@ -5086,7 +5086,7 @@
       "count": 1
     },
     "od/no-swallowed-catch": {
-      "count": 23
+      "count": 22
     }
   },
   "src/workers/render-env.ts": {
@@ -13473,9 +13473,6 @@
     }
   },
   "tests/cloud/worker-media.test.ts": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-api-path-literal": {
       "count": 6
     },

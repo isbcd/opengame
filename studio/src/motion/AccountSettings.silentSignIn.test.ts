@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { simulateBrowserEvent } from '../utils/motionLaneTestUtils';
 import { act, createElement, Fragment } from 'react';
 import { flushSync } from 'react-dom';
 import { resetPublicBaseCache } from '../../../shared/public-base';
@@ -17,7 +16,7 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
 import { getCloudAuthHint, setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { markHostedAccountSignedOut, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { isOdSilentSignInPending, odSilentSignInFrame, optOutOfOdSilentSignIn, resetOdSilentSignInForTest } from './odSilentSignIn';
-import { setPrivateSwrIdentity } from './swrCache';
+import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache';
 import { resetAgentRuntimesCacheForTest, useAgentRuntimes } from './useAgentRuntimes';
 
 const originalRun = odSilentSignInFrame.run;
@@ -222,7 +221,7 @@ it.each([unauthorized(), Object.assign(new Error('Unavailable'), { status: 503 }
     await withGuestShell(async (_, host) => {
       expect(getCloudAuthHint()).toBe('guest');
       expect(host.textContent).toBe('signed-out');
-      await act(async () => { simulateBrowserEvent(window, new Event('motion:account-changed')); });
+      await act(async () => { dispatchPrivateAccountChanged(false); });
       expect(host.textContent).toBe('signed-in');
     });
   },
@@ -263,7 +262,7 @@ for (const path of ['/', '/studio']) {
       if (outcome !== 'success') {
         expect(host.textContent).toBe('signed-outsigned-out');
         expect(getCloudAuthHint()).toBe('guest');
-        await act(async () => { simulateBrowserEvent(window, new Event('motion:account-changed')); });
+        await act(async () => { dispatchPrivateAccountChanged(false); });
       }
       expect(host.textContent).toBe('signed-insigned-in');
     }, path);
