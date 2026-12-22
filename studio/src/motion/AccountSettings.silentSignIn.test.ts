@@ -13,7 +13,6 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
   isCloudWebMode: () => true,
 }));
 
-import { resetPublicBaseCache } from '../../../shared/public-base';
 import * as motionLane from '../utils/motionLane';
 import { resetOdSessionChannelForTest } from './odSessionChannel';
 import { getCloudAuthHint, setCachedCloudDisklessMode } from '../utils/cloudRuntime';

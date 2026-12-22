@@ -2,6 +2,7 @@
  * Merged-site sign-in hand-off from the application host: the three routes, their security checks, the sign-in
  * lineage the handed-off session joins, and the server-side capabilities (billing proof, sign-out id_token) it carries.
  */
+import { registerConsoleLogoutCases } from './console-logout-cases.ts';
 import assert from 'node:assert/strict';
 import { readFile, rm } from 'node:fs/promises';
 import { after, before, describe, it } from 'node:test';
@@ -99,7 +100,7 @@ function proof(expMs: number, authUserId = 'ba_usr_1', appUserId = 'usr_app_1'):
   return `otsp_${payload}.c2ln`;
 }
 
-interface Fixture {
+export interface Fixture {
   readonly store: InMemoryAuthStore;
   readonly cache: InMemoryAuthCache;
   readonly app: Hono<AuthEnv>;
@@ -990,56 +991,14 @@ for (const fromLegacy of [true, false]) {
 }
 
 describe('console logout account binding', () => {
-  it('ODSM-071 refuses a logout pinned to A after Studio switches to B', async () => {
-    const gateway = 'gateway.example.test';
-    const f = await fixture({ config: makeConfig({
+  const gateway = 'gateway.example.test';
+  registerConsoleLogoutCases(
+    () => fixture({ config: makeConfig({
       APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: gateway,
-    }) });
-    const userA = await f.user('A');
-    const userB = await f.user('B');
-    const a = await createBrowserSession(f.store, userA);
-    const b = await createBrowserSession(f.store, userB);
-    const response = await f.app.request('/studio/auth/logout', {
-      method: 'POST',
-      headers: {
-        ...GATEWAY, host: gateway, origin: SITE,
-        cookie: SESSION_COOKIE_NAME + '=' + b.token,
-        'X-Expected-App-User-Id': 'app_A',
-      },
-    });
-    assert.equal(response.status, 409);
-    assert.deepEqual(await response.json(), { ok: false, code: 'ACCOUNT_MISMATCH' });
-    assert.equal(response.headers.has('set-cookie'), false);
-    assert.equal(await signedIn(f, a.token), userA.userId);
-    assert.equal(await signedIn(f, b.token), userB.userId);
-    assert.deepEqual(f.stoppedPilotSessions, []);
-  });
-
-  it('ODSM-073 returns 200 no_session without repeating revocation when the logout response is lost', async () => {
-    const gateway = 'gateway.example.test';
-    const f = await fixture({ config: makeConfig({
-      APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: gateway,
-    }) });
-    const session = await createBrowserSession(f.store, await f.user());
-    const logout = () => f.app.request('/studio/auth/logout', {
-      method: 'POST',
-      headers: {
-        ...GATEWAY, host: gateway, origin: SITE,
-        cookie: SESSION_COOKIE_NAME + '=' + session.token,
-        'X-Expected-App-User-Id': 'usr_app_1',
-      },
-    });
-    // The server committed the first request, but the browser never received Set-Cookie.
-    assert.equal((await logout()).status, 200);
-    assert.equal(await signedIn(f, session.token), null);
-    assert.deepEqual(f.stoppedPilotSessions, [session.tokenHash]);
-    const retry = await logout();
-    assert.equal(retry.status, 200);
-    assert.deepEqual(await retry.json(), { ok: true, status: 'no_session' });
-    assert.equal(retry.headers.has('set-cookie'), false);
-    assert.equal(await signedIn(f, session.token), null);
-    assert.deepEqual(f.stoppedPilotSessions, [session.tokenHash]);
-  });
+    }) }),
+    signedIn,
+    { ...GATEWAY, host: gateway, origin: SITE },
+  );
 
   for (const prefix of ['', '/studio']) {
     it('checks the expected account before any logout side effects at ' + prefix + '/auth/logout', async () => {
