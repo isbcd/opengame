@@ -75,7 +75,15 @@ test('durable turn port deduplicates submissions, consumes jobs, and enforces co
     turnJobs: livePort,
     routerDeps: {
       store: {
-        upsertSession: async (input) => {
+        upsertSession: async (input: {
+          channelId: string;
+          externalThreadKey: string;
+          externalChatId: string;
+          externalSenderId: string;
+          externalSenderName?: string | null;
+          superAgentChatId: string;
+          contextMeta?: Record<string, unknown> | null;
+        }) => {
           upsertedSessions.push(input.superAgentChatId);
           return {
             id: 'sess-rec-1',
@@ -115,23 +123,20 @@ test('durable turn port deduplicates submissions, consumes jobs, and enforces co
     },
     deploy: {
       publishProject: async () => ({
-        ok: true,
-        projectKind: 'game',
+        targetKind: 'game',
         projectId: 'proj-1',
         status: 'published',
-        publicUrl: 'https://play.example.test/proj-1',
+        url: 'https://play.example.test/proj-1',
         message: 'Published',
       }),
       getPublicationStatus: async () => ({
-        ok: true,
-        projectKind: 'game',
+        targetKind: 'game',
         projectId: 'proj-1',
         status: 'published',
         message: 'Live',
       }),
       stopPublication: async () => ({
-        ok: true,
-        projectKind: 'game',
+        targetKind: 'game',
         projectId: 'proj-1',
         status: 'stopped',
         message: 'Stopped',
@@ -200,10 +205,10 @@ test('durable turn port deduplicates submissions, consumes jobs, and enforces co
     // 2. Deploy & Odi session tools round-trip synchronously through the consumer
     const pub = await bridge.deploy.publishProject(
       { workspaceId: 'ws-1', ownerId: 'owner-1' },
-      { projectId: 'proj-1', projectKind: 'game' },
+      { targetKind: 'game', projectId: 'proj-1', requireApproval: false, channelPlatform: 'feishu' },
     );
-    assert.equal(pub.ok, true);
-    assert.equal(pub.publicUrl, 'https://play.example.test/proj-1');
+    assert.equal(pub.status, 'published');
+    assert.equal(pub.url, 'https://play.example.test/proj-1');
 
     const listed = await bridge.sessions.listSessions({ workspaceId: 'ws-1', ownerId: 'owner-1' });
     assert.equal(listed.length, 1);
