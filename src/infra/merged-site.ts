@@ -73,6 +73,8 @@ export interface MergedSiteConfig {
   readonly APP_MERGED_SITE_AUTH_PREFIX: string;
   readonly APP_MERGED_SITE_ASSET_PREFIX: string;
   readonly APP_MERGED_SITE_SESSION_PATH: string;
+  readonly OPENDESIGN_CONSOLE_URL?: string;
+  readonly OPENDESIGN_API_URL?: string;
   readonly APP_MERGED_SITE_AMR_SIGNOUT?: boolean;
 }
 
@@ -148,12 +150,23 @@ export function resolveMergedSiteBase(config: MergedSiteConfig, request: Request
   return announced ? configuredMergedSiteBase(config, announced) : null;
 }
 
-/** Resolve the browser-facing AMR API origin for a trusted merged-site document. */
-export function mergedSiteAmrSignoutMeta(config: MergedSiteConfig & { OPENDESIGN_API_URL?: string }, request: Request): string {
-  const base = resolveMergedSiteBase(config, request);
-  if (!config.APP_MERGED_SITE_PASSTHROUGH || !config.APP_MERGED_SITE_AMR_SIGNOUT || !base || !config.OPENDESIGN_API_URL) return '';
+/** A legacy page can target only the configured site or an explicitly mapped console. */
+export function legacyLogoutBase(config: MergedSiteConfig): PublicBase | null {
+  if (!config.APP_MERGED_SITE_PASSTHROUGH || !config.APP_MERGED_SITE_AMR_SIGNOUT || !config.OPENDESIGN_API_URL) return null;
+  return configuredMergedSiteBase(config) ?? (config.OPENDESIGN_CONSOLE_URL
+    ? configuredMergedSiteBase(config, new URL(config.OPENDESIGN_CONSOLE_URL).origin) : null);
+}
+
+export function mergedSiteAmrSignoutMeta(config: MergedSiteConfig, request: Request): string {
+  if (!config.APP_MERGED_SITE_PASSTHROUGH || !config.APP_MERGED_SITE_AMR_SIGNOUT || !config.OPENDESIGN_API_URL) return '';
   const origin = new URL(config.OPENDESIGN_API_URL).origin;
-  return ` data-amr-signout-origin="${origin}" data-amr-signout-enabled="1"`;
+  const meta = ` data-amr-signout-origin="${origin}" data-amr-signout-enabled="1"`;
+  if (resolveMergedSiteBase(config, request)) return meta;
+  const app = new URL(config.APP_PUBLIC_ORIGIN);
+  const base = legacyLogoutBase(config);
+  const host = resolveIncomingRequestHost(request, config.TRUST_PROXY_HOPS);
+  if (!base || normalizeHostForOrigin(host, app) !== app.host) return '';
+  return meta + ` data-legacy-studio-origin="${app.origin}" data-merged-studio-logout="${base.origin}${publicServerPath('/auth/logout', base)}"`;
 }
 
 /** Never infer a default destination when the old host serves several merged sites. */
