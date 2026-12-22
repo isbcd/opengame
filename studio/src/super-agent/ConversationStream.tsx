@@ -10,7 +10,7 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
-import { designRoutes, findDesignScenario, isDesignScenario } from '../../../shared/design-project';
+import { designRoutes, findDesignScenario } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
 import { isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-contract';
 import type { GatewayStatus, Model } from '../../../shared/gateway';
@@ -166,6 +166,7 @@ import {
   type ModeComposerOptions,
 } from './ModeComposerControls';
 import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
+import { resolveCreationModeEntry } from './creationModeEntry';
 import { CreationHome } from './CreationHome';
 import { saveGuestSendDraft, takeGuestSendDraft } from '../utils/guestSendDraftSession';
 import type { PromptDraft } from './promptDraft';
@@ -177,6 +178,8 @@ import { currentReturnToPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
+
+export { resolveCreationModeEntry };
 
 const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifact['kind']>([
   'game-project',
@@ -204,49 +207,6 @@ export function selectPrimaryDeliverableArtifact(
     }
   }
   return undefined;
-}
-
-export function resolveCreationModeEntry(
-  mode: SuperAgentCreationModeId | null,
-  designModule?: SuperAgentDesignModuleId | null,
-): { modeId: SuperAgentCreationModeId | null; optionsPatch?: Partial<ModeComposerOptions> } {
-  if (mode === 'design') {
-    if (designModule && isDesignScenario(designModule)) {
-      return { modeId: 'design', optionsPatch: designScenarioOptionsPatch(designModule) };
-    }
-    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };
-  }
-  if (mode === 'website') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('prototype') };
-  }
-  if (mode === 'deck') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('deck') };
-  }
-  if (mode === 'document') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('document') };
-  }
-  if ((mode as string) === 'poster') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('poster') };
-  }
-  if (mode === 'image') {
-    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };
-  }
-  if (mode === 'motion') {
-    return { modeId: 'motion', optionsPatch: { motionEngine: DEFAULT_MODE_COMPOSER_OPTIONS.motionEngine } };
-  }
-  if (mode === 'media') {
-    return { modeId: 'media', optionsPatch: { mediaSubMode: DEFAULT_MODE_COMPOSER_OPTIONS.mediaSubMode } };
-  }
-  if (mode === 'audio') {
-    return {
-      modeId: 'audio',
-      optionsPatch: {
-        audioType: DEFAULT_MODE_COMPOSER_OPTIONS.audioType,
-        audioModelId: DEFAULT_MODE_COMPOSER_OPTIONS.audioModelId,
-      },
-    };
-  }
-  return { modeId: mode };
 }
 
 // A Design project starts from one template. Keep independent files and references in order.
