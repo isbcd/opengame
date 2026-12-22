@@ -10,17 +10,36 @@ import type {
   InternalDesignSnapshotResponse,
 } from '../../packages/opendesign-contracts/src/index.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
+import {
+  buildCloudIntegrationInfo,
+  cloudMcpPostAuthorizationInstructions,
+  integrationConfig,
+  manualConnection,
+} from '../../shared/integration.ts';
 import { validateInput } from '../../shared/phase1-tools.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { DesignReceipt } from '../../src/contracts/design-store.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
+import { createMcpBearerAuthMiddleware } from '../../src/auth/middleware.ts';
 import { applyOAuthConsentSecurityHeaders } from '../../src/auth/oauth-consent-security.ts';
 import { renderOAuthConsentHtml } from '../../src/auth/oauth21.ts';
+import { parseConfig } from '../../src/infra/config.ts';
+import {
+  InMemoryMcpSessionStore,
+  McpStreamableHttpHandler,
+  McpToolDispatcher,
+} from '../../src/mcp/index.ts';
 import {
   createExternalDesignTool,
   type ExternalDesignClientPort,
 } from '../../src/services/external-design-projects.ts';
-import { createExternalGameTool } from '../../src/services/external-game-projects.ts';
+import {
+  createExternalGameTool,
+  requireExternalGameAccess,
+} from '../../src/services/external-game-projects.ts';
+import { DesignWebPublishService } from '../../src/services/design-web-publish.ts';
+import type { GamePublication, GamePublicationStore } from '../../src/services/game-publication-store.ts';
+import type { MotionShareStorage } from '../../src/services/motion-share-storage.ts';
 import { OpenDesignHttpClient } from '../../src/services/opendesign-http-client.ts';
 
 function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
@@ -370,7 +389,7 @@ describe('External Design Streamable HTTP MCP (OPEND-8205)', () => {
         scope: 'mcp:tools projects:read',
       });
       return c.html(renderOAuthConsentHtml({
-        productName: 'OpenGame',
+        productName: 'OpenDesign',
         clientName: 'Codex',
         redirectUri: 'http://127.0.0.1:4000/callback',
         workspaceName: 'Personal workspace',
@@ -384,9 +403,14 @@ describe('External Design Streamable HTTP MCP (OPEND-8205)', () => {
     const res = await app.request('http://localhost/consent');
     const html = await res.text();
     assert.equal(res.headers.get('cache-control'), 'no-store, no-transform');
+    assert.ok(html.includes('<title>授权 Codex — OpenDesign</title>'));
+    assert.ok(html.includes('<h1>授权 Codex 连接 OpenDesign</h1>'));
+    assert.ok(!html.includes('OpenGame'));
     assert.ok(html.includes('<!--email_off-->elian@example.com<!--/email_off-->'));
     assert.ok(html.includes('读取我的游戏与设计项目'));
     assert.ok(html.includes('创建和修改我的游戏与设计项目'));
+    assert.ok(html.includes('通过 MCP 连接 OpenDesign'));
+    assert.ok(html.includes('OpenDesign · Cloud MCP OAuth 2.1'));
     assert.ok(!html.includes('已有项目需单独授权'));
   });
 
@@ -420,5 +444,195 @@ describe('External Design Streamable HTTP MCP (OPEND-8205)', () => {
       ),
       { code: 'VERSION_CONFLICT', status: 409, message: 'Project revision changed' },
     );
+  });
+
+  it('blocks non-owner publish, viewer/read-only writes, reports exact Design schema errors, and preserves trashed share status (OPEND-8291, OPEND-8292, OPEND-8293)', async () => {
+    const auth = makeAuth();
+    const { client, projects } = makeFakeDesignClient();
+    const readOnlyTeamPid = '77777777-8888-4999-a000-111111111111';
+    projects.set(readOnlyTeamPid, {
+      id: readOnlyTeamPid,
+      title: 'Teammate Shared Deck',
+      scenario: 'deck',
+      entry: 'index.html',
+      createdAt: 1000,
+      updatedAt: 1000,
+      trashedAt: null,
+      headRevision: '1',
+      currentVersionId: 'v-team-1',
+      writable: false,
+    });
+
+    const designTool = createExternalDesignTool({
+      client,
+      appOrigin: 'https://open-design-all-in-one.example.test',
+    });
+    await assert.rejects(
+      designTool.verifyPublishVersion(auth, readOnlyTeamPid, '1'),
+      { code: 'FORBIDDEN', status: 403 },
+    );
+
+    // Viewer / read-only workspace members cannot create, write, or publish Design projects.
+    const viewerAuth = makeAuth({ role: 'viewer', effectiveWriteAccess: 'read_only' });
+    assert.doesNotThrow(() => requireExternalGameAccess(viewerAuth, 'opendesign_project_read', { studio: 'design', action: 'list' }));
+    assert.throws(
+      () => requireExternalGameAccess(viewerAuth, 'opendesign_project_write', { studio: 'design', action: 'create', title: 'X', requestId: 'r1' }),
+      { code: 'FORBIDDEN' },
+    );
+    assert.throws(
+      () => requireExternalGameAccess(viewerAuth, 'opendesign_file_write', { studio: 'design', action: 'write', projectId: readOnlyTeamPid, expectedVersionId: '1', requestId: 'r2', files: [] }),
+      { code: 'FORBIDDEN' },
+    );
+    assert.throws(
+      () => requireExternalGameAccess(viewerAuth, 'opendesign_present', { studio: 'design', target: 'share', action: 'publish', projectId: readOnlyTeamPid, versionId: '1' }),
+      { code: 'FORBIDDEN' },
+    );
+
+    // target="artifact" hint echoes studio="design" when called for Design.
+    assert.throws(
+      () => requireExternalGameAccess(auth, 'opendesign_present', { studio: 'design', target: 'artifact', projectId: readOnlyTeamPid }),
+      (err: unknown) => err instanceof CloudError && err.message.includes('studio="design"'),
+    );
+
+    // Invalid Design scenario fails against the design oneOf branch rather than blaming studio="game".
+    const writeSchema = externalGameTools.find(t => t.name === 'opendesign_project_write')!.inputSchema;
+    assert.throws(
+      () => validateInput(writeSchema, {
+        studio: 'design',
+        action: 'create',
+        title: 'Bad Scenario',
+        scenario: 'nonexistent_xyz',
+        requestId: 'req-bad-scen',
+      }),
+      (err: unknown) => err instanceof Error && err.message.includes('scenario') && !err.message.includes('must be one of [game]'),
+    );
+
+    // Trashed Design project with an active publication remains visible via status() so it can be inspected & stopped (OPEND-8292).
+    const rows = new Map<string, GamePublication>();
+    const pubStore: GamePublicationStore = {
+      async byGame(id, owner) {
+        const key = owner ? `${owner.workspaceId}:${owner.ownerId}:${id}` : id;
+        return rows.get(key) ?? null;
+      },
+      async bySlug(slug) {
+        return [...rows.values()].find(r => r.slug === slug) ?? null;
+      },
+      async mutate(id, update, owner) {
+        const key = owner ? `${owner.workspaceId}:${owner.ownerId}:${id}` : id;
+        const next = await update(rows.get(key) ?? null);
+        rows.set(key, next);
+        return next;
+      },
+    };
+    const sharedPid = '88888888-9999-4aaa-b000-222222222222';
+    let trashed = false;
+    const storageStub = {
+      async save() {},
+      async read() { throw new CloudError('NOT_FOUND', 'none'); },
+      async readMeta() { return { entryPath: 'index.html', workType: 'design' as const }; },
+    } as unknown as MotionShareStorage;
+    const publishSvc = new DesignWebPublishService({
+      origin: 'https://preview.example.test',
+      store: pubStore,
+      storage: storageStub,
+      source: async () => {
+        if (trashed) throw new CloudError('PROJECT_NOT_FOUND', 'Design project was not found.');
+        return {
+          title: 'Trashed After Share',
+          entryPath: 'index.html',
+          workType: 'design',
+          files: async () => [{
+            path: 'index.html',
+            size: 26,
+            read: async () => Buffer.from('<!doctype html><h1>Hi</h1>', 'utf8'),
+          }],
+          resolveAsset: async () => { throw new CloudError('NOT_FOUND', 'none'); },
+        };
+      },
+    });
+    const pubRes = await publishSvc.change(auth, sharedPid, 'publish');
+    assert.equal(pubRes.publication.status, 'published');
+    trashed = true;
+    const trashedStatus = await publishSvc.status(auth, sharedPid);
+    assert.equal(trashedStatus.active?.status, 'published');
+    assert.equal(trashedStatus.active?.url, pubRes.publication.url);
+    assert.equal(trashedStatus.freshness, 'unknown');
+    // Unshared trashed project still returns PROJECT_NOT_FOUND.
+    await assert.rejects(
+      publishSvc.status(auth, '99999999-aaaa-4bbb-c000-333333333333'),
+      { code: 'PROJECT_NOT_FOUND' },
+    );
+  });
+
+  it('uses OpenDesign branding consistently across hosted MCP serverInfo, 401 authGuidance, and integration config (OPEND-8294)', async () => {
+    const origin = 'https://design.example.test';
+    const config = parseConfig({
+      APP_PRODUCT: 'opengame',
+      AUTH_MODE: 'oidc',
+      MODEL_GATEWAY_MODE: 'mock',
+      OIDC_ISSUER: 'https://issuer.example.test',
+      OIDC_CLIENT_ID: 'opendesign-test',
+      OIDC_CLIENT_SECRET: 'opendesign-test-secret',
+      APP_PUBLIC_ORIGIN: origin,
+      SESSION_SECRET: 'test-session-secret-32-chars-minimum-000',
+      DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:5432/opendesign_test',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+    });
+
+    // 1. Hosted MCP initialize serverInfo
+    const handler = new McpStreamableHttpHandler({
+      config,
+      sessionStore: new InMemoryMcpSessionStore(),
+      dispatcher: new McpToolDispatcher(config, {}),
+    });
+    const initRes = await handler.handle(
+      new Request(`${origin}/mcp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'codex', version: '1.0' } },
+        }),
+      }),
+      makeAuth(),
+    );
+    assert.equal(initRes.status, 200);
+    const initPayload = await initRes.json() as { result: { serverInfo: { name: string; title: string } } };
+    assert.equal(initPayload.result.serverInfo.name, 'opendesign');
+    assert.equal(initPayload.result.serverInfo.title, 'OpenDesign');
+
+    // 2. Unauthenticated /mcp 401 authGuidance
+    const app = new Hono();
+    app.use('/mcp', createMcpBearerAuthMiddleware({ config, store: {} as never }));
+    app.post('/mcp', (c) => c.json({ ok: true }));
+    const unauthRes = await app.request(`${origin}/mcp`, { method: 'POST' });
+    assert.equal(unauthRes.status, 401);
+    const unauthBody = await unauthRes.json() as {
+      authGuidance: {
+        cli: { codex: string; claude: string };
+        postAuthorizationInstructions: string;
+      };
+    };
+    assert.match(unauthBody.authGuidance.cli.codex, /codex mcp add opendesign --url 'https:\/\/design\.example\.test\/mcp' && codex mcp login opendesign/);
+    assert.match(unauthBody.authGuidance.cli.claude, /claude mcp add --transport http --scope user opendesign 'https:\/\/design\.example\.test\/mcp' && claude mcp login opendesign/);
+    assert.match(unauthBody.authGuidance.postAuthorizationInstructions, /OpenDesign tools/);
+    assert.doesNotMatch(unauthBody.authGuidance.postAuthorizationInstructions, /OpenMotion tools/);
+
+    // 3. Shared integration discovery & manual configs match /install.md
+    const info = buildCloudIntegrationInfo({
+      product: 'opengame',
+      publicOrigin: origin,
+      version: '1.0.0',
+      authMode: 'oidc',
+      tools: [],
+    });
+    assert.equal(info.name, 'OpenDesign');
+    assert.match(manualConnection(info, 'codex', 'en'), /codex mcp add opendesign --url/);
+    assert.match(manualConnection(info, 'claude', 'en'), /claude mcp add --transport http --scope user opendesign/);
+    assert.equal(integrationConfig(info, 'codex').filename, 'opendesign-codex.toml');
+    assert.match(integrationConfig(info, 'codex').text, /\[mcp_servers\.opendesign\]/);
+    assert.match(cloudMcpPostAuthorizationInstructions(origin, 'codex', 'zh-CN', 'opengame'), /OpenDesign 工具/);
   });
 });

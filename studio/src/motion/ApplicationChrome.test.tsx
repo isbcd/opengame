@@ -680,9 +680,10 @@ it.each([
   ['free', 'Free plan', true],
   ['plus', 'Plus plan', true],
   ['max', 'Max plan', false],
-  ['go_max', 'Go_max plan', false],
-  ['go max', 'Go max plan', false],
-  ['go_plus', 'Go_plus plan', true],
+  ['go_max', 'Go Max plan', false],
+  ['go max', 'Go Max plan', false],
+  ['go_plus', 'Go Plus plan', true],
+  ['ultra_400', 'Ultra 400 plan', false],
 ])('keeps the header avatar bare on the %s plan and offers an upgrade in the menu only below the top plan outside campaign', async (plan, label, upgrade) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(BLACK_FRIDAY_ENDS_AT + 60_000);
@@ -810,5 +811,68 @@ it('follows the Year-End account row checkout as a hosted checkout under Cloud W
   } finally {
     setCachedCloudDisklessMode(null);
     vi.useRealTimers();
+  }
+});
+
+it('switches workspaces via /motion-api/account/workspaces/switch, awaits /api/design/workspaces/select before dispatching account-changed, and renders a registered workspace icon (OPEND-8285)', async () => {
+  const events: string[] = [];
+  let resolveDesignSelect!: () => void;
+  const designSelectBarrier = new Promise<void>(resolve => { resolveDesignSelect = resolve; });
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    events.push(url);
+    if (url === '/motion-api/account/workspaces/switch') {
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url === '/api/design/workspaces/select') {
+      await designSelectBarrier;
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('Not Found', { status: 404 });
+  });
+  const onAccountChanged = () => events.push('event:motion:account-changed');
+  window.addEventListener('motion:account-changed', onAccountChanged);
+  try {
+    accountHook.account = {
+      state: 'signed-in',
+      userId: 'u-1',
+      authMode: 'oidc',
+      plan: 'ultra_400',
+      billingUnavailable: false,
+      user: { name: 'qa1', email: 'qa1@example.test' },
+      activeWorkspace: { id: 'ws-1', slug: 'personal', name: 'Personal workspace', role: 'member', externalWorkspaceId: 'ext-ws-1' },
+      workspaces: [
+        { id: 'ws-1', slug: 'personal', name: 'Personal workspace', role: 'member', externalWorkspaceId: 'ext-ws-1' },
+        { id: 'ws-2', slug: 'qa1', name: "qa1's workspace", role: 'owner', externalWorkspaceId: 'ext-ws-2' },
+      ],
+    };
+    mountHost(<I18nProvider initialLocale="zh-CN"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    await click(document.querySelector('[aria-label="账户菜单"]') ?? document.querySelector('[aria-label="Account menu"]'));
+    const menu = document.querySelector('[role="menu"]')!;
+    expect(menu.querySelector('[data-remix-icon="building-line"]')).toBeNull();
+    const wsIcon = menu.querySelector('[data-remix-icon="stack-line"]');
+    expect(wsIcon).not.toBeNull();
+    const wsTrigger = wsIcon!.closest<HTMLElement>('[role="menuitem"], button')!;
+    expect(wsTrigger).toBeTruthy();
+    expect(wsTrigger.textContent).toMatch(/工作空间|工作区/);
+    await click(wsTrigger);
+    const secondWs = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(el => el.textContent?.includes("qa1's workspace"))!;
+    expect(secondWs).toBeTruthy();
+    const clickPromise = click(secondWs);
+    await vi.waitFor(() => expect(events).toContain('/api/design/workspaces/select'));
+    expect(events).not.toContain('/api/account/workspaces/switch');
+    expect(events).not.toContain('event:motion:account-changed');
+    resolveDesignSelect();
+    await clickPromise;
+    await vi.waitFor(() => expect(events).toContain('event:motion:account-changed'));
+    expect(events).toEqual([
+      '/motion-api/account/workspaces/switch',
+      '/api/design/workspaces/select',
+      'event:motion:account-changed',
+    ]);
+  } finally {
+    window.removeEventListener('motion:account-changed', onAccountChanged);
+    fetchSpy.mockRestore();
   }
 });

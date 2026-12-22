@@ -468,10 +468,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
 
   const historyList = history ?? [];
   const activeVersionIndex = historyList.findIndex(row => row.version_id === versionId);
-  const versionNumber = historyList.length > 0
-    ? (activeVersionIndex >= 0 ? historyList.length - activeVersionIndex : historyList.length)
-    : (typeof headRevision === 'number' && headRevision > 0 ? headRevision : 1);
-  const versionBadge = `V${versionNumber}`;
+  const versionBadge = `V${historyList.length > 0 ? (activeVersionIndex >= 0 ? historyList.length - activeVersionIndex : historyList.length) : (typeof headRevision === 'number' && headRevision > 0 ? headRevision : 1)}`;
 
   return (
     <CloudStudio
@@ -481,9 +478,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
       companion={companion}
       theme={host?.theme ?? (companion ? snapshotTheme : undefined)}
       onToggleFullscreen={companion ? toggleFullscreen : undefined}
-      onReload={() => {
-        if (!controller.mutating) onReload();
-      }}
+      onReload={() => { if (!controller.mutating) onReload(); }}
       path={path}
       manifest={manifest}
       panel={panel}
@@ -523,11 +518,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
           {revoked && (
             <div role="alert" className={editorStyles.notice} data-testid="cloud-access-revoked-banner">
               {accessRevokedDraft}
-              {onLeaveRevoked && (
-                <StudioButton size="xs" variant="secondary" type="button" onClick={onLeaveRevoked}>
-                  {t('project.backToProjects')}
-                </StudioButton>
-              )}
+              {onLeaveRevoked && <StudioButton size="xs" variant="secondary" type="button" onClick={onLeaveRevoked}>{t('project.backToProjects')}</StudioButton>}
             </div>
           )}
           {!revoked && !archived && (props.cloud.showWorkspaceReadOnlyBanner ?? props.cloud.workspaceReadOnly) && (
@@ -635,13 +626,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
                       : t('common.share')}
               </strong>
               <CloudTooltip label={t('common.close')}>
-                <StudioButton
-                  variant="ghost"
-                  size="xs"
-                  icon={<RiCloseLine />}
-                  aria-label={t('common.close')}
-                  onClick={() => toggle(panel)}
-                />
+                <StudioButton variant="ghost" size="xs" icon={<RiCloseLine />} aria-label={t('common.close')} onClick={() => toggle(panel)} />
               </CloudTooltip>
             </div>
           )}

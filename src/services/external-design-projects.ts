@@ -370,6 +370,9 @@ export function createExternalDesignTool(options: ExternalDesignToolOptions): Ex
     if (!project || project.trashedAt) {
       throw new CloudError('PROJECT_NOT_FOUND', 'Design project not found.', { status: 404, applied: false });
     }
+    if (project.writable === false) {
+      throw new CloudError('FORBIDDEN', 'Only the project owner can publish this Design project.', { status: 403, applied: false });
+    }
     const currentHead = project.headRevision !== undefined && project.headRevision !== null
       ? String(project.headRevision)
       : undefined;

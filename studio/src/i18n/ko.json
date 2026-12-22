@@ -1824,5 +1824,7 @@
   "Zoom out": "축소",
   "Zoom timeline to selected clips": "타임라인을 선택한 클립으로 확대",
   "Zoom to selected clips": "선택한 클립 확대",
-  "Zoom to selected clips ({value0})": "선택한 클립 확대({value0})"
+  "Zoom to selected clips ({value0})": "선택한 클립 확대({value0})",
+  "Workspace": "워크스페이스",
+  "Invite members": "멤버 초대"
 }

@@ -231,18 +231,24 @@ function disabled(setting: string) {
 }
 
 function externalMcp(env: NodeJS.ProcessEnv, db: TransactionalDb, shelf: ShelfClient,
-  integration: DesignRuntime['integration'], baseUrl: string) {
+  integration: DesignRuntime['integration'], baseUrl: string, resolver: DesignRuntime['identityResolver']) {
   if (env.DESIGN_EXTERNAL_MCP_ENABLED !== 'true') return;
-  if (env.APP_PUBLIC_ORIGIN !== deploymentOrigin('cloud')) return disabled('APP_PUBLIC_ORIGIN');
   if (env.AUTH_MODE !== 'oidc') return disabled('AUTH_MODE');
-  // Match authRoutes' prerequisites without starting a second OIDC or Redis client.
-  if (!env.OIDC_CLIENT_ID?.trim() || !env.OIDC_CLIENT_SECRET?.trim() ||
-      (!env.REDIS_URL?.trim() && !env.REDIS_HOST?.trim() && env.NODE_ENV !== 'test')) return disabled('OIDC');
-  try {
-    httpUrl(env.OIDC_ISSUER ?? '');
-    httpUrl(env.OIDC_CALLBACK_URL ?? '');
-  } catch {
-    return disabled('OIDC');
+  // OpenGame owns OIDC on unified deployments. Pin the public authority independently of the request.
+  const pin = resolver ? env.DESIGN_EXTERNAL_MCP_PUBLIC_ORIGIN : deploymentOrigin('cloud');
+  const origin = URL.parse(pin ?? '');
+  if (!origin || origin.protocol !== 'https:' || origin.origin !== pin || pin !== env.APP_PUBLIC_ORIGIN) {
+    return disabled('APP_PUBLIC_ORIGIN');
+  }
+  if (!resolver) {
+    if (!env.OIDC_CLIENT_ID?.trim() || !env.OIDC_CLIENT_SECRET?.trim() ||
+        (!env.REDIS_URL?.trim() && !env.REDIS_HOST?.trim() && env.NODE_ENV !== 'test')) return disabled('OIDC');
+    try {
+      httpUrl(env.OIDC_ISSUER ?? '');
+      httpUrl(env.OIDC_CALLBACK_URL ?? '');
+    } catch {
+      return disabled('OIDC');
+    }
   }
   const projects = (env.DESIGN_EXTERNAL_MCP_PROJECT_IDS ?? '').split(',').map(value => value.trim());
   if (projects.some(id => !validId(id) || /[\\/*]/.test(id))) return disabled('DESIGN_EXTERNAL_MCP_PROJECT_IDS');
@@ -361,7 +367,7 @@ export function createRuntimeFromEnv(
       )
     : undefined;
   const designDb = integration?.mcpCredentials ? withMcpRevocations(db) : db;
-  const mcp = externalMcp(env, designDb, shelf, integration, baseUrl);
+  const mcp = externalMcp(env, designDb, shelf, integration, baseUrl, identityResolver);
   if (integration?.mcpCredentials) {
     // Retain revocation and lookup even when endpoint configuration prevents new issuance.
     const { create } = integration.mcpCredentials;

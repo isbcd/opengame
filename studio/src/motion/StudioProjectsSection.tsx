@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DesignProject } from '../../../shared/design-project';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { designClient } from '../design/designClient';
-import { useI18n } from '../i18n/I18n';
+import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
 import { isKnownCloudGuest } from '../utils/cloudRuntime';
@@ -35,44 +35,43 @@ export type AssetTypeFilter =
 export const DESIGN_SCENARIO_FILTERS: ReadonlyArray<{
   value: Exclude<AssetTypeFilter, 'all' | 'motion' | 'game' | 'image' | 'video' | 'audio'>;
   scenario: string;
-  zh: string;
-  en: string;
+  labelKey: string;
 }> = [
-  { value: 'prototype', scenario: 'prototype', zh: '原型', en: 'Prototype' },
-  { value: 'deck', scenario: 'deck', zh: '幻灯片', en: 'Deck' },
-  { value: 'document', scenario: 'document', zh: '文档', en: 'Document' },
-  { value: 'website', scenario: 'web-clone', zh: '网站复刻', en: 'Website clone' },
-  { value: 'artifact', scenario: 'live-artifact', zh: '实时产物', en: 'Live artifact' },
-  { value: 'webgl', scenario: 'webgl', zh: 'WebGL', en: 'WebGL' },
-  { value: 'design-system', scenario: 'design-system', zh: '设计体系', en: 'Design system' },
+  { value: 'prototype', scenario: 'prototype', labelKey: 'Prototype' },
+  { value: 'deck', scenario: 'deck', labelKey: 'Slide deck' },
+  { value: 'document', scenario: 'document', labelKey: 'Document' },
+  { value: 'website', scenario: 'web-clone', labelKey: 'Website clone' },
+  { value: 'artifact', scenario: 'live-artifact', labelKey: 'Live artifact' },
+  { value: 'webgl', scenario: 'webgl', labelKey: 'WebGL' },
+  { value: 'design-system', scenario: 'design-system', labelKey: 'Design system' },
 ];
 
-export function designScenarioLabel(scenario: string | undefined, isZh: boolean): string {
+function designScenarioLabel(scenario: string | undefined, t: Translate): string {
   const match = DESIGN_SCENARIO_FILTERS.find(item => item.scenario === scenario || item.value === scenario);
-  if (match) return isZh ? match.zh : match.en;
-  if (scenario === 'mobile') return isZh ? '移动应用' : 'Mobile app';
-  if (scenario === 'image') return isZh ? '图像设计' : 'Image design';
-  if (scenario === 'dashboard') return isZh ? '数据看板' : 'Dashboard';
-  return isZh ? '设计' : 'Design';
+  if (match) return t(match.labelKey);
+  if (scenario === 'mobile') return t('Mobile App');
+  if (scenario === 'image') return t('Image design');
+  if (scenario === 'dashboard') return t('Dashboard');
+  return t('Design', undefined, 'asset library');
 }
 
-export function formatRelativeTime(timestamp: number | string | undefined, isZh: boolean): string {
+export function formatRelativeTime(timestamp: number | string | undefined, t: Translate): string {
   if (timestamp == null) return '';
   const ms = typeof timestamp === 'number' ? timestamp : Date.parse(timestamp);
   // Ignore non-wall-clock / sentinel timestamps before 2000-01-01.
   if (!Number.isFinite(ms) || ms < 946684800000) return '';
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (diffSec < 60) return isZh ? '刚刚' : 'Just now';
+  if (diffSec < 60) return t('Just now');
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return isZh ? `${diffMin}分钟前` : `${diffMin}m ago`;
+  if (diffMin < 60) return t('{count}m ago', { count: diffMin });
   const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return isZh ? `${diffHour}小时前` : `${diffHour}h ago`;
+  if (diffHour < 24) return t('{count}h ago', { count: diffHour });
   const diffDay = Math.floor(diffHour / 24);
-  if (diffDay < 30) return isZh ? `${diffDay}天前` : `${diffDay}d ago`;
+  if (diffDay < 30) return t('{count}d ago', { count: diffDay });
   const diffMonth = Math.floor(diffDay / 30);
-  if (diffMonth < 12) return isZh ? `${diffMonth}个月前` : `${diffMonth}mo ago`;
+  if (diffMonth < 12) return t('{count}mo ago', { count: diffMonth });
   const diffYear = Math.floor(diffDay / 365);
-  return isZh ? `${diffYear}年前` : `${diffYear}y ago`;
+  return t('{count}y ago', { count: diffYear });
 }
 
 export function openDesignProject(id: string) {
@@ -82,7 +81,7 @@ export function openDesignProject(id: string) {
   writeWorkspaceHistory(target, false, { page: index === null ? null : { href: location.href, index }, settings: null });
 }
 
-export function openMotionProject(id: string) {
+function navigateToMotionProject(id: string) {
   const target = new URL(projectHref(id), location.href);
   initializeWorkspaceHistory();
   const index = workspaceHistoryIndex();
@@ -91,22 +90,22 @@ export function openMotionProject(id: string) {
 
 export type MyDesignProjects = { projects: DesignProject[] | null; error: boolean; retry: () => void };
 
-export function openDesignStudioHome() {
+function openDesignStudioHome() {
   const target = new URL('/design', location.href);
   initializeWorkspaceHistory();
   const index = workspaceHistoryIndex();
   writeWorkspaceHistory(target, false, { page: index === null ? null : { href: location.href, index }, settings: null });
 }
 
-export function openMotionStudioHome() {
+function navigateToMotionStudioHome() {
   const target = new URL('/studios/motion', location.href);
   initializeWorkspaceHistory();
   const index = workspaceHistoryIndex();
   writeWorkspaceHistory(target, false, { page: index === null ? null : { href: location.href, index }, settings: null });
 }
 
-export function useMyDesignProjects(active: boolean): MyDesignProjects {
-  const [projects, setProjects] = useState<DesignProject[] | null>(null);
+function useCloudProjectList<T>(active: boolean, load: () => Promise<T[]>): { projects: T[] | null; error: boolean; retry: () => void } {
+  const [projects, setProjects] = useState<T[] | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -117,39 +116,9 @@ export function useMyDesignProjects(active: boolean): MyDesignProjects {
       return;
     }
     let cancelled = false;
-    void designClient.listProjects()
-      .then(res => {
+    void load()
+      .then(list => {
         if (cancelled) return;
-        setProjects(Array.isArray(res.projects) ? res.projects : []);
-        setError(false);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setError(true);
-      });
-    return () => { cancelled = true; };
-  }, [active, attempt]);
-  return { projects, error, retry: useCallback(() => { setError(false); setAttempt(v => v + 1); }, []) };
-}
-
-export type MyMotionProjects = { projects: SavedProject[] | null; error: boolean; retry: () => void };
-
-export function useMyMotionProjects(active: boolean): MyMotionProjects {
-  const [projects, setProjects] = useState<SavedProject[] | null>(null);
-  const [error, setError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (!active) return;
-    if (isKnownCloudGuest()) {
-      setProjects([]);
-      setError(false);
-      return;
-    }
-    let cancelled = false;
-    void motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true })
-      .then(data => {
-        if (cancelled) return;
-        const list = (Array.isArray(data?.projects) ? data.projects : []).filter(item => !item.trashedAt);
         setProjects(list);
         setError(false);
       })
@@ -158,8 +127,25 @@ export function useMyMotionProjects(active: boolean): MyMotionProjects {
         setError(true);
       });
     return () => { cancelled = true; };
-  }, [active, attempt]);
+  }, [active, attempt, load]);
   return { projects, error, retry: useCallback(() => { setError(false); setAttempt(v => v + 1); }, []) };
+}
+
+const loadMyDesignProjects = () =>
+  designClient.listProjects().then(res => (Array.isArray(res.projects) ? res.projects : []));
+
+export function useMyDesignProjects(active: boolean): MyDesignProjects {
+  return useCloudProjectList(active, loadMyDesignProjects);
+}
+
+export type MyMotionProjects = { projects: SavedProject[] | null; error: boolean; retry: () => void };
+
+const loadMyMotionProjects = () =>
+  motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true })
+    .then(data => (Array.isArray(data?.projects) ? data.projects : []).filter(item => !item.trashedAt));
+
+export function useMyMotionProjects(active: boolean): MyMotionProjects {
+  return useCloudProjectList(active, loadMyMotionProjects);
 }
 
 function ProjectSkeletonGrid() {
@@ -199,8 +185,7 @@ export function DesignProjectsGrid({
   sort: string;
   viewMode: AssetLibraryViewMode;
 }) {
-  const { locale } = useI18n();
-  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  const { t } = useI18n();
   const shown = useMemo(() => {
     const base = (data.projects ?? []).filter(project => {
       const scenarioOk = !scenarioFilter
@@ -216,7 +201,7 @@ export function DesignProjectsGrid({
       ? rankSearchResults(base, query, project => ({
           id: project.id,
           title: project.title,
-          subtitle: designScenarioLabel(project.scenario, isZh),
+          subtitle: designScenarioLabel(project.scenario, t),
           tags: [project.scenario],
         })).map(entry => entry.item)
       : base;
@@ -225,13 +210,13 @@ export function DesignProjectsGrid({
       if (sort === 'oldest') return (a.updatedAt ?? a.createdAt ?? 0) - (b.updatedAt ?? b.createdAt ?? 0);
       return (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0);
     });
-  }, [data.projects, scenarioFilter, visibilityFilter, query, sort, isZh]);
+  }, [data.projects, scenarioFilter, visibilityFilter, query, sort, t]);
 
   if (data.error && !data.projects) {
     return (
       <div className="om-asset-empty">
-        <p>{isZh ? '加载设计项目失败' : 'Could not load design projects'}</p>
-        <Button variant="secondary" onClick={data.retry}>{isZh ? '重试' : 'Retry'}</Button>
+        <p>{t('Could not load design projects')}</p>
+        <Button variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
       </div>
     );
   }
@@ -240,10 +225,10 @@ export function DesignProjectsGrid({
     return (
       <div className="om-empty om-asset-empty">
         <RemixIcon name="layout-2-line" size={36} />
-        <h2 className="om-subtitle">{query.trim() ? (isZh ? '未找到匹配的设计项目' : 'No matching design projects') : (isZh ? '还没有设计项目' : 'No design projects yet')}</h2>
+        <h2 className="om-subtitle">{query.trim() ? t('No matching design projects') : t('No design projects yet')}</h2>
         {!query.trim() && (
           <Button variant="primary" onClick={openDesignStudioHome}>
-            {isZh ? '去设计工作室创作' : 'Create in Design Studio'}
+            {t('Create in Design Studio')}
           </Button>
         )}
       </div>
@@ -252,10 +237,10 @@ export function DesignProjectsGrid({
 
   if (viewMode === 'list') {
     return (
-      <div className="om-asset-list" role="list" aria-label={isZh ? '设计项目列表' : 'Design projects'}>
+      <div className="om-asset-list" role="list" aria-label={t('Design projects')}>
         {shown.map(project => {
-          const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, isZh);
-          const typeLabel = designScenarioLabel(project.scenario, isZh);
+          const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
+          const typeLabel = designScenarioLabel(project.scenario, t);
           const isTeamItem = (project as DesignProject & { visibility?: string }).visibility === 'team';
           return (
             <div key={project.id} className="om-asset-list-row om-card" role="listitem">
@@ -265,12 +250,12 @@ export function DesignProjectsGrid({
                 </span>
                 <span className="om-asset-list-main">
                   <strong title={project.title}>{project.title}</strong>
-                  <span className="om-muted">{timeLabel || (isZh ? '设计项目' : 'Design project')}</span>
+                  <span className="om-muted">{timeLabel || t('Design project')}</span>
                 </span>
                 {isTeamWorkspace && (
                   <span className="om-asset-visibility-pill">
                     <RemixIcon name={isTeamItem ? 'group-line' : 'lock-line'} size={12} />
-                    {isTeamItem ? (isZh ? '团队' : 'Team') : (isZh ? '私有' : 'Private')}
+                    {isTeamItem ? t('Team') : t('Private')}
                   </span>
                 )}
                 <span className="om-asset-type-pill">{`# ${typeLabel}`}</span>
@@ -283,10 +268,10 @@ export function DesignProjectsGrid({
   }
 
   return (
-    <div className="om-asset-grid" aria-label={isZh ? '设计项目' : 'Design projects'}>
+    <div className="om-asset-grid" aria-label={t('Design projects')}>
       {shown.map(project => {
-        const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, isZh);
-        const typeLabel = designScenarioLabel(project.scenario, isZh);
+        const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
+        const typeLabel = designScenarioLabel(project.scenario, t);
         const isTeamItem = (project as DesignProject & { visibility?: string }).visibility === 'team';
         return (
           <div key={project.id} className="om-asset-tile om-card">
@@ -296,13 +281,13 @@ export function DesignProjectsGrid({
               </span>
               <span className="om-asset-tile-caption">
                 <strong title={project.title}>{project.title}</strong>
-                <span className="om-muted">{`${isZh ? '设计工作室' : 'Design Studio'}${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
+                <span className="om-muted">{`${t('Design Studio')}${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
                 <span className="om-asset-tile-meta">
                   <span className="om-asset-type-pill">{`# ${typeLabel}`}</span>
                   {isTeamWorkspace && (
                     <span className="om-asset-visibility-pill">
                       <RemixIcon name={isTeamItem ? 'group-line' : 'lock-line'} size={11} />
-                      {isTeamItem ? (isZh ? '团队' : 'Team') : (isZh ? '私有' : 'Private')}
+                      {isTeamItem ? t('Team') : t('Private')}
                     </span>
                   )}
                 </span>
@@ -329,7 +314,6 @@ export function useTrashedDesignProjects(active: boolean) {
         if (!cancelled) setProjects(Array.isArray(res.projects) ? res.projects : []);
       })
       .catch(() => {
-        // Silent fallback so Design trash errors never block the main Assets trash list.
         if (!cancelled) setProjects([]);
       });
     return () => { cancelled = true; };
@@ -351,7 +335,7 @@ export function TrashedDesignProjectsSection({
   onRestore: (project: DesignProject) => void;
   onDeletePermanently: (project: DesignProject) => void;
 }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   if (!projects.length) return null;
   return (
@@ -359,8 +343,8 @@ export function TrashedDesignProjectsSection({
       <h2 className="om-subtitle">{isZh ? `已删除的设计项目 (${projects.length})` : `Deleted design projects (${projects.length})`}</h2>
       <div className="om-asset-list" role="list">
         {projects.map(project => {
-          const timeLabel = formatRelativeTime(project.trashedAt ?? project.updatedAt ?? project.createdAt, isZh);
-          const typeLabel = designScenarioLabel(project.scenario, isZh);
+          const timeLabel = formatRelativeTime(project.trashedAt ?? project.updatedAt ?? project.createdAt, t);
+          const typeLabel = designScenarioLabel(project.scenario, t);
           return (
             <div key={project.id} className="om-asset-list-row om-card" role="listitem">
               <div className="om-asset-list-open">
@@ -369,7 +353,7 @@ export function TrashedDesignProjectsSection({
                 </span>
                 <span className="om-asset-list-main">
                   <strong title={project.title}>{project.title}</strong>
-                  <span className="om-muted">{`${isZh ? '设计工作室' : 'Design Studio'}${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
+                  <span className="om-muted">{`${t('Design Studio')}${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
                 </span>
                 <span className="om-asset-type-pill">{`# ${typeLabel}`}</span>
               </div>
@@ -377,11 +361,11 @@ export function TrashedDesignProjectsSection({
                 <div className="om-trashed-design-actions">
                   <Button size="sm" variant="secondary" onClick={() => onRestore(project)}>
                     <RemixIcon name="arrow-go-back-line" size={14} />
-                    {isZh ? '恢复' : 'Restore'}
+                    {t('Restore')}
                   </Button>
                   <Button size="sm" variant="danger" onClick={() => onDeletePermanently(project)}>
                     <RemixIcon name="delete-bin-line" size={14} />
-                    {isZh ? '彻底删除' : 'Delete permanently'}
+                    {t('Delete permanently')}
                   </Button>
                 </div>
               )}
@@ -422,10 +406,10 @@ export function MotionProjectsRow({
       </header>
       <div className="om-asset-grid">
         {items.map(project => {
-          const timeLabel = formatRelativeTime(project.openedAt ?? project.createdAt, isZh);
+          const timeLabel = formatRelativeTime(project.openedAt ?? project.createdAt, t);
           return (
             <div key={project.id} className="om-asset-tile om-card">
-              <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => openMotionProject(project.id)}>
+              <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => navigateToMotionProject(project.id)}>
                 <span className="om-asset-preview om-media-surface" data-kind="motion">
                   <RemixIcon name="film-line" size={30} />
                 </span>
@@ -475,8 +459,8 @@ export function DesignProjectsRow({
       </header>
       <div className="om-asset-grid">
         {items.map(project => {
-          const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, isZh);
-          const typeLabel = designScenarioLabel(project.scenario, isZh);
+          const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
+          const typeLabel = designScenarioLabel(project.scenario, t);
           const isTeamItem = (project as DesignProject & { visibility?: string }).visibility === 'team';
           return (
             <div key={project.id} className="om-asset-tile om-card">
@@ -486,13 +470,13 @@ export function DesignProjectsRow({
                 </span>
                 <span className="om-asset-tile-caption">
                   <strong title={project.title}>{project.title}</strong>
-                  <span className="om-muted">{`${isZh ? '设计工作室' : 'Design Studio'}${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
+                  <span className="om-muted">{`${t('Design Studio')}${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
                   <span className="om-asset-tile-meta">
                     <span className="om-asset-type-pill">{`# ${typeLabel}`}</span>
                     {isTeamWorkspace && (
                       <span className="om-asset-visibility-pill">
                         <RemixIcon name={isTeamItem ? 'group-line' : 'lock-line'} size={11} />
-                        {isTeamItem ? (isZh ? '团队' : 'Team') : (isZh ? '私有' : 'Private')}
+                        {isTeamItem ? t('Team') : t('Private')}
                       </span>
                     )}
                   </span>
@@ -517,15 +501,14 @@ export function MotionProjectsGrid({
   sort: string;
   viewMode: AssetLibraryViewMode;
 }) {
-  const { locale } = useI18n();
-  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  const { t } = useI18n();
   const shown = useMemo(() => {
     const base = data.projects ?? [];
     const filtered: SavedProject[] = query.trim()
       ? rankSearchResults(base, query, project => ({
           id: project.id,
           title: project.title,
-          subtitle: isZh ? 'Motion 动效' : 'Motion',
+          subtitle: 'Motion',
         })).map(entry => entry.item)
       : base;
     return [...filtered].sort((a, b) => {
@@ -533,13 +516,13 @@ export function MotionProjectsGrid({
       if (sort === 'oldest') return (a.openedAt ?? a.createdAt ?? 0) - (b.openedAt ?? b.createdAt ?? 0);
       return (b.openedAt ?? b.createdAt ?? 0) - (a.openedAt ?? a.createdAt ?? 0);
     });
-  }, [data.projects, query, sort, isZh]);
+  }, [data.projects, query, sort]);
 
   if (data.error && !data.projects) {
     return (
       <div className="om-asset-empty">
-        <p>{isZh ? '加载 Motion 项目失败' : 'Could not load Motion projects'}</p>
-        <Button variant="secondary" onClick={data.retry}>{isZh ? '重试' : 'Retry'}</Button>
+        <p>{t('Could not load Motion projects')}</p>
+        <Button variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
       </div>
     );
   }
@@ -548,31 +531,31 @@ export function MotionProjectsGrid({
     return (
       <div className="om-empty om-asset-empty">
         <RemixIcon name="film-line" size={36} />
-        <h2 className="om-subtitle">{query.trim() ? (isZh ? '未找到匹配的 Motion 项目' : 'No matching Motion projects') : (isZh ? '还没有 Motion 项目' : 'No Motion projects yet')}</h2>
+        <h2 className="om-subtitle">{query.trim() ? t('No matching Motion projects') : t('No Motion projects yet')}</h2>
         {!query.trim() && (
-          <Button variant="primary" onClick={openMotionStudioHome}>
-            {isZh ? '去 Motion 工作室创作' : 'Create in Motion Studio'}
+          <Button variant="primary" onClick={navigateToMotionStudioHome}>
+            {t('Create in Motion Studio')}
           </Button>
         )}
       </div>
     );
   }
 
-  const badge = isZh ? '# Motion 动效' : '# Motion';
+  const badge = '# Motion';
   if (viewMode === 'list') {
     return (
-      <div className="om-asset-list" role="list" aria-label={isZh ? 'Motion 项目列表' : 'Motion projects'}>
+      <div className="om-asset-list" role="list" aria-label={t('Motion projects')}>
         {shown.map(project => {
-          const timeLabel = formatRelativeTime(project.openedAt ?? project.createdAt, isZh);
+          const timeLabel = formatRelativeTime(project.openedAt ?? project.createdAt, t);
           return (
             <div key={project.id} className="om-asset-list-row om-card" role="listitem">
-              <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => openMotionProject(project.id)}>
+              <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => navigateToMotionProject(project.id)}>
                 <span className="om-asset-list-thumb om-media-surface">
                   <RemixIcon name="film-line" size={18} />
                 </span>
                 <span className="om-asset-list-main">
                   <strong title={project.title}>{project.title}</strong>
-                  <span className="om-muted">{timeLabel || (isZh ? 'Motion 项目' : 'Motion project')}</span>
+                  <span className="om-muted">{timeLabel || t('Motion project')}</span>
                 </span>
                 <span className="om-asset-type-pill">{badge}</span>
               </Button>
@@ -584,12 +567,12 @@ export function MotionProjectsGrid({
   }
 
   return (
-    <div className="om-asset-grid" aria-label={isZh ? 'Motion 项目' : 'Motion projects'}>
+    <div className="om-asset-grid" aria-label={t('Motion projects')}>
       {shown.map(project => {
-        const timeLabel = formatRelativeTime(project.openedAt ?? project.createdAt, isZh);
+        const timeLabel = formatRelativeTime(project.openedAt ?? project.createdAt, t);
         return (
           <div key={project.id} className="om-asset-tile om-card">
-            <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => openMotionProject(project.id)}>
+            <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => navigateToMotionProject(project.id)}>
               <span className="om-asset-preview om-media-surface" data-kind="motion">
                 <RemixIcon name="film-line" size={30} />
               </span>

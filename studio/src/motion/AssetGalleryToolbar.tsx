@@ -13,7 +13,7 @@ import { DESIGN_SCENARIO_FILTERS, type AssetLibraryViewMode, type AssetVisibilit
  * 2. Right (Context-aware secondary filter ONLY):
  *    - Design tab: Design sub-type dropdown (+ visibility scope in team workspace)
  *    - Image / Video / Audio tabs: Source dropdown (All / AI generated / Local upload / Rendered export)
- *    - All / Motion / Games tabs: no redundant dropdown (visibility scope only in team workspace)
+ *    - All / Motion / Games tabs: no redundant dropdown
  * 3. Far Right: Fixed 3 utility controls (Select, Sort+View menu, Trash)
  */
 export function AssetGalleryToolbar({
@@ -59,26 +59,26 @@ export function AssetGalleryToolbar({
   selecting?: boolean;
   onToggleSelecting?: () => void;
 }) {
-  const { t, locale } = useI18n();
-  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  const { t } = useI18n();
   const { kind, query, setQuery, submitQuery, source, setSource, sort, setSort } = browser;
   const sources = useAssetSourceOptions().filter(item => item.value !== 'game');
   const sorts = [
-    { value: 'newest', label: isZh ? '最近更新' : t('Newest') },
-    { value: 'oldest', label: isZh ? '最早更新' : t('Oldest first') },
-    { value: 'name', label: isZh ? '名称' : t('Name') },
+    { value: 'newest', label: t('Newest') },
+    { value: 'oldest', label: t('Oldest first') },
+    { value: 'name', label: t('Name') },
   ];
   const inExternalSection = design || motion || games || brandKits;
   const isMediaKindTab = !inExternalSection && (kind === 'image' || kind === 'video' || kind === 'audio');
   const allKindItem = assetKinds.find(item => item.id === 'all');
   const mediaKindItems = assetKinds.filter(item => item.id !== 'all');
-  const activeDesignSubLabel = designScenarioFilter
-    ? (DESIGN_SCENARIO_FILTERS.find(item => item.scenario === designScenarioFilter)?.[isZh ? 'zh' : 'en'] ?? (isZh ? '全部设计' : 'All design'))
-    : (isZh ? '全部设计' : 'All design');
+  const matchedDesignScenario = designScenarioFilter
+    ? DESIGN_SCENARIO_FILTERS.find(item => item.scenario === designScenarioFilter)
+    : undefined;
+  const activeDesignSubLabel = matchedDesignScenario ? t(matchedDesignScenario.labelKey) : t('All design');
   const searchPlaceholder = design
-    ? (isZh ? '搜索设计项目' : 'Search design projects')
+    ? t('Search design projects')
     : motion
-      ? (isZh ? '搜索 Motion 项目' : 'Search Motion projects')
+      ? t('Search Motion projects')
       : games
         ? t('Search games')
         : t('Search library assets');
@@ -104,7 +104,7 @@ export function AssetGalleryToolbar({
             aria-current={design ? 'page' : undefined}
             onClick={onDesign}
           >
-            {isZh ? '设计' : 'Design'}
+            {t('Design', undefined, 'asset library')}
           </Button>
         )}
         {onMotion && (
@@ -174,7 +174,7 @@ export function AssetGalleryToolbar({
         <Menu
           modal={false}
           align="end"
-          aria-label={isZh ? '设计子类型' : 'Design type'}
+          aria-label={t('Design type')}
           trigger={
             <Button variant="secondary" size="md" className="om-asset-type-filter-btn">
               {activeDesignSubLabel}
@@ -186,10 +186,10 @@ export function AssetGalleryToolbar({
             value={designScenarioFilter ?? 'all'}
             onValueChange={value => onDesignScenarioFilterChange(value === 'all' ? null : String(value))}
           >
-            <MenuRadioItem value="all" closeOnClick>{isZh ? '全部设计' : 'All design'}</MenuRadioItem>
+            <MenuRadioItem value="all" closeOnClick>{t('All design')}</MenuRadioItem>
             {DESIGN_SCENARIO_FILTERS.map(item => (
               <MenuRadioItem key={item.value} value={item.scenario} closeOnClick>
-                {isZh ? item.zh : item.en}
+                {t(item.labelKey)}
               </MenuRadioItem>
             ))}
           </MenuRadioGroup>
@@ -212,26 +212,26 @@ export function AssetGalleryToolbar({
           </MenuRadioGroup>
         </Menu>
       )}
-      {onVisibilityFilterChange && !brandKits && (
+      {design && onVisibilityFilterChange && (
         <Menu
           modal={false}
           align="end"
-          aria-label={isZh ? '可见范围' : 'Visibility'}
+          aria-label={t('Visibility')}
           trigger={
-            <Button variant="ghost" size="md" className="om-asset-type-filter-btn">
+            <Button variant="ghost" size="md" className="om-asset-type-filter-btn" aria-label={t('Visibility')}>
               {visibilityFilter === 'team'
-                ? (isZh ? '团队共享' : 'Team')
+                ? t('Team shared')
                 : visibilityFilter === 'private'
-                  ? (isZh ? '个人私有' : 'Private')
-                  : (isZh ? '全部范围' : 'All scope')}
+                  ? t('Private')
+                  : t('All scope')}
               <RemixIcon name="arrow-down-s-line" size={14} />
             </Button>
           }
         >
           <MenuRadioGroup value={visibilityFilter} onValueChange={value => onVisibilityFilterChange(value as AssetVisibilityFilter)}>
-            <MenuRadioItem value="all" closeOnClick>{isZh ? '全部范围' : 'All'}</MenuRadioItem>
-            <MenuRadioItem value="private" closeOnClick>{isZh ? '个人私有' : 'Private'}</MenuRadioItem>
-            <MenuRadioItem value="team" closeOnClick>{isZh ? '团队共享' : 'Team shared'}</MenuRadioItem>
+            <MenuRadioItem value="all" closeOnClick>{t('All scope')}</MenuRadioItem>
+            <MenuRadioItem value="private" closeOnClick>{t('Private')}</MenuRadioItem>
+            <MenuRadioItem value="team" closeOnClick>{t('Team shared')}</MenuRadioItem>
           </MenuRadioGroup>
         </Menu>
       )}
@@ -244,7 +244,7 @@ export function AssetGalleryToolbar({
           icon={<RemixIcon name="checkbox-circle-line" size={15} />}
           onClick={onToggleSelecting}
         >
-          {isZh ? '多选' : 'Select'}
+          {t('Select')}
         </Button>
       )}
       {!brandKits && (
@@ -263,7 +263,7 @@ export function AssetGalleryToolbar({
           }
         >
           <MenuGroup>
-            <MenuGroupLabel>{isZh ? '项目排序' : t('Sort')}</MenuGroupLabel>
+            <MenuGroupLabel>{t('Sort')}</MenuGroupLabel>
             <MenuRadioGroup value={sort} onValueChange={value => setSort(String(value))}>
               {sorts.map(item => (
                 <MenuRadioItem key={item.value} value={item.value} closeOnClick>
@@ -276,13 +276,13 @@ export function AssetGalleryToolbar({
             <>
               <MenuSeparator />
               <MenuGroup>
-                <MenuGroupLabel>{isZh ? '视图模式' : 'View'}</MenuGroupLabel>
+                <MenuGroupLabel>{t('View')}</MenuGroupLabel>
                 <MenuRadioGroup value={viewMode} onValueChange={value => onViewModeChange(value as AssetLibraryViewMode)}>
                   <MenuRadioItem value="grid" closeOnClick>
-                    <span className="om-menu-label"><RemixIcon name="layout-grid-line" size={15} />{isZh ? '网格视图' : 'Grid view'}</span>
+                    <span className="om-menu-label"><RemixIcon name="layout-grid-line" size={15} />{t('Grid view')}</span>
                   </MenuRadioItem>
                   <MenuRadioItem value="list" closeOnClick>
-                    <span className="om-menu-label"><RemixIcon name="menu-line" size={15} />{isZh ? '列表视图' : 'List view'}</span>
+                    <span className="om-menu-label"><RemixIcon name="menu-line" size={15} />{t('List view')}</span>
                   </MenuRadioItem>
                 </MenuRadioGroup>
               </MenuGroup>

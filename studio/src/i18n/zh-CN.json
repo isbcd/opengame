@@ -1824,5 +1824,7 @@
   "Trim left to playhead": "向左裁剪至播放头",
   "Trim right to playhead": "向右裁剪至播放头",
   "Screen too small to expand this panel": "屏幕过小，无法展开面板",
-  "Generating video — export unlocks once the first version is ready": "正在生成视频，首个版本就绪后即可导出"
+  "Generating video — export unlocks once the first version is ready": "正在生成视频，首个版本就绪后即可导出",
+  "Workspace": "工作空间",
+  "Invite members": "添加成员"
 }

@@ -64,3 +64,42 @@ it('lists cloud exports saved to the library from the source filter and distingu
   expect(lists.at(-1)).toMatchObject({ source: 'render', trash: false });
   expect(sourceButton().textContent).toBe('Rendered export');
 });
+
+it('exposes the Visibility filter only on the Design tab where visibility filtering is applied', async () => {
+  const onVisibilityChange = vi.fn();
+  function VisibilityHarness({ design, motion, games, kind = 'all' }: { design?: boolean; motion?: boolean; games?: boolean; kind?: 'all' | 'image' }) {
+    const browser = useAssetBrowser({ kind });
+    return (
+      <AssetGalleryToolbar
+        browser={browser}
+        onKindChange={() => {}}
+        design={design}
+        motion={motion}
+        games={games}
+        visibilityFilter="all"
+        onVisibilityFilterChange={onVisibilityChange}
+      />
+    );
+  }
+  const visibilityButton = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.getAttribute('aria-label') === 'Visibility');
+
+  await act(async () => { await root.render(<VisibilityHarness kind="all" />); });
+  expect(visibilityButton()).toBeUndefined();
+
+  await act(async () => { await root.render(<VisibilityHarness kind="image" />); });
+  expect(visibilityButton()).toBeUndefined();
+
+  await act(async () => { await root.render(<VisibilityHarness motion />); });
+  expect(visibilityButton()).toBeUndefined();
+
+  await act(async () => { await root.render(<VisibilityHarness games />); });
+  expect(visibilityButton()).toBeUndefined();
+
+  await act(async () => { await root.render(<VisibilityHarness design />); });
+  expect(visibilityButton()).toBeDefined();
+  await act(async () => visibilityButton()!.click());
+  const teamOption = [...document.querySelectorAll<HTMLElement>('[role=menuitemradio]')].find(node => node.textContent === 'Team shared');
+  expect(teamOption).toBeDefined();
+  await act(async () => teamOption!.click());
+  expect(onVisibilityChange).toHaveBeenCalledWith('team');
+});

@@ -289,6 +289,40 @@ export const pilotGrantTokensTotal = new Counter({
   registers: [metricsRegistry],
 });
 
+const UPGRADE_HANDOFF_FAILURE_STAGES = new Set([
+  'session_resolve',
+  'identity_enrich',
+  'session_proof_read',
+  'workspace_missing',
+  'workspace_not_found',
+  'handoff_ticket',
+  'unsafe_handoff_url',
+  'not_configured',
+  'unavailable_redisplay',
+] as const);
+
+export type UpgradeHandoffFailureStage =
+  | 'session_resolve'
+  | 'identity_enrich'
+  | 'session_proof_read'
+  | 'workspace_missing'
+  | 'workspace_not_found'
+  | 'handoff_ticket'
+  | 'unsafe_handoff_url'
+  | 'not_configured'
+  | 'unavailable_redisplay';
+
+export type UpgradeHandoffFailureKind = 'raw_error' | 'error_page_redisplay';
+
+const UPGRADE_HANDOFF_STATUSES = new Set(['400', '401', '403', '404', '409', '503']);
+
+export const upgradeHandoffFailuresTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}upgrade_handoff_failures_total`,
+  help: 'First-stage failures and error-page redisplays on /auth/upgrade-handoff.',
+  labelNames: ['stage', 'kind', 'status'] as const,
+  registers: [metricsRegistry],
+});
+
 const superAgentTurnsTotal = new Counter({
   name: 'opengame_super_agent_turns_total',
   help: 'Total Super Agent turns ended by studio, outcome and reason.',
@@ -461,6 +495,19 @@ export function recordPilotRequest(op: PilotRequestOp | string, outcome: BinaryO
 
 export function recordPilotGrantToken(op: PilotGrantTokenOp, outcome: BinaryOutcome): void {
   pilotGrantTokensTotal.inc({ op: normalizePilotGrantOp(op), outcome });
+}
+
+export function recordUpgradeHandoffFailure(params: {
+  stage: UpgradeHandoffFailureStage;
+  kind: UpgradeHandoffFailureKind;
+  status: number;
+}): void {
+  const stage = UPGRADE_HANDOFF_FAILURE_STAGES.has(params.stage) ? params.stage : 'handoff_ticket';
+  const kind: UpgradeHandoffFailureKind =
+    params.kind === 'error_page_redisplay' ? 'error_page_redisplay' : 'raw_error';
+  const rawStatus = String(params.status);
+  const status = UPGRADE_HANDOFF_STATUSES.has(rawStatus) ? rawStatus : '503';
+  upgradeHandoffFailuresTotal.inc({ stage, kind, status });
 }
 
 export function recordSuperAgentTurn(studio: string, result: string | undefined): void {

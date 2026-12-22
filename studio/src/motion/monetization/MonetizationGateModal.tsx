@@ -38,8 +38,31 @@ import {
 } from './monetizationGateBus';
 import './monetizationGate.css';
 
-const POLL_INTERVAL_MS = 5000;
-const MAX_POLL_ATTEMPTS = 36; // 3 minutes
+const FAST_POLL_INTERVAL_MS = 5000;
+const SLOW_POLL_INTERVAL_MS = 15000;
+const FAST_POLL_ATTEMPTS = 36; // 3 minutes at 5s while tab is visible
+const MAX_VISIBLE_POLL_ATTEMPTS = FAST_POLL_ATTEMPTS + 108; // ~30 minutes bounded while visible; focus/visibility always re-arms
+const RETURN_CHECK_DEBOUNCE_MS = 1500;
+const MAX_TRACKED_RESUMED_ENTRIES = 64;
+
+// Checkout-scoped idempotency set keyed by caller-provided `entryId` (or per-opening token)
+// so concurrent return events or modal remounts for the same recharge cannot auto-resume twice,
+// while a later distinct recharge in the same session always resumes normally.
+const resumedCheckoutKeys = new Set<string>();
+let nextGateOpeningSeq = 0;
+
+function rememberResumedCheckout(key: string): void {
+  if (!key) return;
+  resumedCheckoutKeys.add(key);
+  if (resumedCheckoutKeys.size > MAX_TRACKED_RESUMED_ENTRIES) {
+    const oldest = resumedCheckoutKeys.values().next().value;
+    if (oldest !== undefined) resumedCheckoutKeys.delete(oldest);
+  }
+}
+
+export function resetResumedCheckoutsForTests(): void {
+  resumedCheckoutKeys.clear();
+}
 
 function parseBalanceNumber(balance: string | null | undefined): number | null {
   if (typeof balance !== 'string' || balance.trim() === '') return null;
@@ -191,7 +214,9 @@ export function MonetizationGateModal() {
   const resolvedEntryId = gate && adoptedEntry?.gate === gate ? adoptedEntry.entryId : initialEntryId;
   const resolvedEntryIdRef = useRef(resolvedEntryId);
   resolvedEntryIdRef.current = resolvedEntryId;
+  const [checkoutOpened, setCheckoutOpened] = useState(false);
   const [polling, setPolling] = useState(false);
+  const [pollCycle, setPollCycle] = useState(0);
   const [pollTimedOut, setPollTimedOut] = useState(false);
   const [checking, setChecking] = useState(false);
   const [recovered, setRecovered] = useState(false);
@@ -199,6 +224,8 @@ export function MonetizationGateModal() {
   const [retryingResume, setRetryingResume] = useState(false);
 
   const baselineRef = useRef<{ plan: string | undefined; balance: number | null; quota: number | null }>({ plan: undefined, balance: null, quota: null });
+  const checkoutOpenedRef = useRef(false);
+  const checkoutKeyRef = useRef('');
   const pollAttemptsRef = useRef(0);
   const checkInFlightRef = useRef(false);
   const lastReturnCheckAtRef = useRef(0);
@@ -227,6 +254,8 @@ export function MonetizationGateModal() {
   useEffect(() => {
     if (!gate) {
       reportedGateRef.current = null;
+      checkoutOpenedRef.current = false;
+      setCheckoutOpened(false);
       setPolling(false);
       setPollTimedOut(false);
       setChecking(false);
@@ -238,6 +267,10 @@ export function MonetizationGateModal() {
     }
     if (reportedGateRef.current === gate) return;
     reportedGateRef.current = gate;
+    nextGateOpeningSeq += 1;
+    checkoutKeyRef.current = gate.entryId ? `entry:${gate.entryId}` : `opening:${nextGateOpeningSeq}`;
+    checkoutOpenedRef.current = false;
+    setCheckoutOpened(false);
     setPolling(false);
     setPollTimedOut(false);
     setRecovered(false);
@@ -245,6 +278,14 @@ export function MonetizationGateModal() {
     setRetryingResume(false);
     recoveredNotifiedRef.current = false;
     pollAttemptsRef.current = 0;
+    lastReturnCheckAtRef.current = 0;
+    baselineRef.current = account && account.state === 'signed-in' && !account.billingUnavailable
+      ? {
+          plan: readAccountPlan(account),
+          balance: parseBalanceNumber(account.balance),
+          quota: quotaShare(account.quota),
+        }
+      : { plan: undefined, balance: null, quota: null };
 
     const hookId = gate.hookId ?? (gate.reason === 'plan_not_included' ? 'studio_free_gate' : defaultGateHookId(gate.kind));
     const currentRoute = routeCtxRef.current;
@@ -277,11 +318,33 @@ export function MonetizationGateModal() {
     });
 
     void refresh(true).then(summary => {
-      if (activeGateRef.current !== gate) return;
+      if (activeGateRef.current !== gate || recoveredNotifiedRef.current) return;
+      if (!summary || summary.state !== 'signed-in' || summary.billingUnavailable) return;
+      const nextPlan = readAccountPlan(summary);
+      const nextBalance = parseBalanceNumber(summary.balance);
+      const nextQuota = quotaShare(summary.quota);
+      if (!checkoutOpenedRef.current) {
+        baselineRef.current = { plan: nextPlan, balance: nextBalance, quota: nextQuota };
+        return;
+      }
+      // If the user clicked checkout before this pre-checkout refresh returned, still populate
+      // missing baseline fields or adopt a lower real server balance/quota, without ever raising
+      // an already-known baseline with a post-payment balance.
+      const prev = baselineRef.current;
       baselineRef.current = {
-        plan: readAccountPlan(summary),
-        balance: parseBalanceNumber(summary?.balance),
-        quota: quotaShare(summary?.quota),
+        plan: prev.plan ?? nextPlan,
+        balance:
+          prev.balance === null
+            ? nextBalance
+            : nextBalance !== null
+              ? Math.min(prev.balance, nextBalance)
+              : prev.balance,
+        quota:
+          prev.quota === null
+            ? nextQuota
+            : nextQuota !== null
+              ? Math.min(prev.quota, nextQuota)
+              : prev.quota,
       };
     });
   }, [gate, campaign, initialEntryId, refresh]);
@@ -354,9 +417,22 @@ export function MonetizationGateModal() {
         setPolling(false);
         setPollTimedOut(false);
         setRecovered(true);
-        if (!recoveredNotifiedRef.current) {
-          recoveredNotifiedRef.current = true;
-          void runOnRecovered(current);
+        const alreadyRecoveredHere = recoveredNotifiedRef.current;
+        recoveredNotifiedRef.current = true;
+        const checkoutKey = checkoutKeyRef.current;
+        if (!alreadyRecoveredHere) {
+          if (!resumedCheckoutKeys.has(checkoutKey)) {
+            rememberResumedCheckout(checkoutKey);
+            void runOnRecovered(current);
+          } else {
+            // Another instance already executed onRecovered for this exact checkout entryId;
+            // close cleanly without duplicating the generation resume.
+            if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+            closeTimerRef.current = window.setTimeout(() => {
+              closeTimerRef.current = null;
+              if (activeGateRef.current === current) closeMonetizationGate();
+            }, 900);
+          }
         }
       }
     } catch {
@@ -372,34 +448,78 @@ export function MonetizationGateModal() {
     }
   }, [cloudWeb, refresh, runOnRecovered]);
 
-  // 5s background polling after user opens checkout.
+  // Always re-check when returning to the tab after opening checkout (even after >3 minutes away),
+  // and re-arm a fresh fast 5s polling cycle so post-return Stripe webhook settlement resumes once.
   useEffect(() => {
-    if (!gate || !polling) return;
-    const timer = window.setInterval(() => {
-      pollAttemptsRef.current += 1;
-      if (pollAttemptsRef.current > MAX_POLL_ATTEMPTS) {
-        setPolling(false);
-        setPollTimedOut(true);
-        return;
-      }
-      void checkEntitlementNow(true);
-    }, POLL_INTERVAL_MS);
-
+    if (!gate || !checkoutOpened || recovered) return;
     const onReturn = () => {
       if (document.visibilityState !== 'visible') return;
       const now = Date.now();
-      if (now - lastReturnCheckAtRef.current < 1500) return;
+      if (now - lastReturnCheckAtRef.current < RETURN_CHECK_DEBOUNCE_MS) return;
       lastReturnCheckAtRef.current = now;
+      pollAttemptsRef.current = 0;
+      setPollTimedOut(false);
+      setPolling(true);
+      setPollCycle(cycle => cycle + 1);
       void checkEntitlementNow(false);
     };
     window.addEventListener('focus', onReturn);
     document.addEventListener('visibilitychange', onReturn);
     return () => {
-      window.clearInterval(timer);
       window.removeEventListener('focus', onReturn);
       document.removeEventListener('visibilitychange', onReturn);
     };
-  }, [gate, polling, checkEntitlementNow]);
+  }, [gate, checkoutOpened, recovered, checkEntitlementNow]);
+
+  // Adaptive visible-tab polling after checkout opens: 5s for the first 3 minutes visible, then
+  // 15s backoff up to ~30 minutes visible. Truly pauses timers while hidden (no background spin or race).
+  useEffect(() => {
+    if (!gate || !polling || recovered) return;
+    let cancelled = false;
+    let timer: number | null = null;
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const scheduleNext = () => {
+      if (cancelled || recoveredNotifiedRef.current || document.visibilityState !== 'visible') return;
+      clearTimer();
+      const delayMs = pollAttemptsRef.current < FAST_POLL_ATTEMPTS ? FAST_POLL_INTERVAL_MS : SLOW_POLL_INTERVAL_MS;
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (cancelled || recoveredNotifiedRef.current || document.visibilityState !== 'visible') return;
+        pollAttemptsRef.current += 1;
+        if (pollAttemptsRef.current > MAX_VISIBLE_POLL_ATTEMPTS) {
+          setPolling(false);
+          setPollTimedOut(true);
+          return;
+        }
+        void checkEntitlementNow(true).finally(() => {
+          if (!cancelled && !recoveredNotifiedRef.current && document.visibilityState === 'visible') {
+            scheduleNext();
+          }
+        });
+      }, delayMs);
+    };
+
+    const onVisibilityPause = () => {
+      if (document.visibilityState !== 'visible') {
+        clearTimer();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityPause);
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityPause);
+      clearTimer();
+    };
+  }, [gate, polling, pollCycle, recovered, checkEntitlementNow]);
 
   if (!gate) return null;
 
@@ -495,8 +615,19 @@ export function MonetizationGateModal() {
       },
       { studio: gate?.studioId },
     );
+    checkoutOpenedRef.current = false;
+    setCheckoutOpened(false);
     setPolling(false);
     closeMonetizationGate();
+  }
+
+  function startCheckoutTracking() {
+    checkoutOpenedRef.current = true;
+    pollAttemptsRef.current = 0;
+    setCheckoutOpened(true);
+    setPollTimedOut(false);
+    setPolling(true);
+    setPollCycle(cycle => cycle + 1);
   }
 
   function handleOpenPricing(event: MouseEvent<HTMLAnchorElement>) {
@@ -525,8 +656,7 @@ export function MonetizationGateModal() {
         event.preventDefault();
         void openExternalUrl(pricingHref).catch(() => {});
       }
-      setPollTimedOut(false);
-      setPolling(true);
+      startCheckoutTracking();
       return;
     }
     if (useCloudNativeHandoff) {
@@ -550,8 +680,7 @@ export function MonetizationGateModal() {
         destination: 'amr_plans',
         ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
       });
-      setPollTimedOut(false);
-      setPolling(true);
+      startCheckoutTracking();
       return;
     }
     event.currentTarget.href = campaignPricingUrl(locale, source, activeEntryId, {
@@ -580,8 +709,7 @@ export function MonetizationGateModal() {
         ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
       }),
     });
-    setPollTimedOut(false);
-    setPolling(true);
+    startCheckoutTracking();
   }
 
   function handleManualCheck() {

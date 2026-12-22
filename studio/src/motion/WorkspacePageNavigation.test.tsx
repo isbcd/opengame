@@ -3048,7 +3048,7 @@ it('keeps local search actions in the workspace when leaving and returning to th
   expect(container.querySelector('.om-app-sidebar')).toBe(rail);
   await click('Close template library');
   expect(location.href).toBe(origin);
-  await openMcp();
+  await chooseSidebarResult('MCP', 'Quick actions', 'Connect MCP Agent');
   expect(page()).toMatchObject({ settings: 'mcp', workspaceRail: true });
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   await traverse(-1);

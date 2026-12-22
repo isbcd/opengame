@@ -2,7 +2,10 @@ import { createHmac } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
+import type { CanvasEdge, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
+import { orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
+import { advance, type Transport } from '../workers/gen/queue.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
 import { graphSchema, type Media } from './media.ts';
 
@@ -65,7 +68,10 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
   const costs = new Map<string, bigint>();
   let baseline = 0n;
   for (const item of selected) {
-    const cost = await media.estimate(actor, item.data);
+    const cost = await media.estimate(actor, {
+      ...item.data,
+      ...(item.type ? { nodeType: item.type } : {}),
+    });
     costs.set(item.id, cost);
     baseline += cost;
   }
@@ -104,7 +110,48 @@ async function queue(
   return Boolean(created.rowCount);
 }
 
-export function quotes(db: Pool, amr: Amr, media: Media, secret: string) {
+async function stageOrders(
+  client: PoolClient,
+  actor: WorkspaceActor,
+  project: string,
+  input: Batch,
+  quote: string,
+  runId: string,
+  steps: Step[],
+) {
+  const { rows: jobRows } = await client.query<{ job_id: string; node_id: string }>(
+    `SELECT job_id, node_id FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2`,
+    [actor.workspaceId, runId],
+  );
+  if (!jobRows.length) return false;
+  const byNode = new Map(jobRows.map(r => [r.node_id, r.job_id]));
+  const latest = await client.query<{ seq: string }>(
+    `SELECT COALESCE(max(order_seq), 0)::text AS seq FROM tv_video_orders
+     WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3`,
+    [actor.workspaceId, project, input.canvasId],
+  );
+  let seq = BigInt(latest.rows[0]?.seq ?? '0');
+  let inserted = false;
+  for (const step of steps) {
+    const jobId = byNode.get(step.nodeId);
+    if (!jobId) continue;
+    const orderSeq = String(++seq);
+    const res = await client.query(
+      `INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
+         idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,status,inspect_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'queued',now())
+       ON CONFLICT DO NOTHING`,
+      [
+        actor.workspaceId, project, input.canvasId, step.nodeId, jobId, orderSeq,
+        orderKey(actor.workspaceId, jobId, orderSeq), digest(step.body), quote, runId, input.batchId,
+      ],
+    );
+    if (res.rowCount) inserted = true;
+  }
+  return inserted;
+}
+
+export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?: () => Transport | null) {
   return router()
     .post(quotePath, async (c) => {
       cookieHash(c);
@@ -130,6 +177,8 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string) {
       );
       if (!session.rowCount) throw new Denied(403, 'SESSION_REVOKED');
       await verifyWriter(amr, session.rows[0].auth_user_id, actor);
+      const parsedGraph = JSON.parse(graphText) as { nodes: CanvasNode[]; edges?: CanvasEdge[] };
+      const dispatchRef: { current: { runId: string; steps: Step[] } | null } = { current: null };
       const result = await transaction(db, async (client) => {
         // No network calls under row locks. Recheck the snapshot after pricing.
         const current = await client.query(
@@ -143,17 +192,22 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string) {
         const scope = [workspaceId, quote, project, memberId];
         if (order) {
           const cost = costs.get(order.targetNodeId);
-          if (!cost) throw new Denied(400, 'INVALID_RETAKE');
+          if (cost === undefined) throw new Denied(400, 'INVALID_RETAKE');
           const runId = digest(JSON.stringify(['retake', quote, order.requestId]));
           // Insert and reserve in one transaction. A replay never consumes budget twice.
           if (await queue(client, actor, project, input, runId, [order.targetNodeId])) {
             const reserved = await client.query(
               `UPDATE tv_quote_confirmations SET reserved_cost=reserved_cost+$5
               WHERE workspace_id=$1 AND quote_id=$2 AND project_id=$3 AND member_id=$4
-                AND revoked_at IS NULL AND expires_at>clock_timestamp() AND $5::bigint>0 AND $5<=baseline_cost/5-reserved_cost`,
+                AND revoked_at IS NULL AND expires_at>clock_timestamp()
+                AND $5::bigint>=0 AND ($5::bigint=0 OR $5<=baseline_cost/5-reserved_cost)`,
               [...scope, cost],
             );
             if (!reserved.rowCount) throw new Denied(409, 'RETAKE_BUDGET_EXCEEDED');
+            const retakeSteps = planSteps(parsedGraph, order.targetNodeId);
+            if (await stageOrders(client, actor, project, input, quote, runId, retakeSteps)) {
+              dispatchRef.current = { runId, steps: retakeSteps };
+            }
           } else {
             const prior = await client.query(
               'SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2 AND node_id=$3',
@@ -181,8 +235,23 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string) {
         ) {
           throw new Denied(409, 'BATCH_ALREADY_CONFIRMED');
         }
+        if (inserted.rowCount && getBus) {
+          const allSteps = planSteps(parsedGraph, input.nodeId);
+          const quotedSteps = allSteps.filter(s => costs.has(s.nodeId));
+          if (quotedSteps.length > 0 && await stageOrders(client, actor, project, input, quote, card.inputFingerprint, quotedSteps)) {
+            dispatchRef.current = { runId: card.inputFingerprint, steps: quotedSteps };
+          }
+        }
         return { executedRunId: card.inputFingerprint };
       });
+      const dispatchPlan = dispatchRef.current;
+      if (dispatchPlan && getBus) {
+        const bus = getBus();
+        if (bus) {
+          await bus.save(workspaceId, dispatchPlan.runId, { sessionHash, steps: dispatchPlan.steps });
+          await advance(db, bus, workspaceId, dispatchPlan.runId);
+        }
+      }
       return c.json(result);
     });
 }

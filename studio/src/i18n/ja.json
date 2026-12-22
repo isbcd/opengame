@@ -1824,5 +1824,7 @@
   "Zoom out": "ズームアウト",
   "Zoom timeline to selected clips": "タイムラインを選択したクリップにズームします",
   "Zoom to selected clips": "選択したクリップにズームします",
-  "Zoom to selected clips ({value0})": "選択したクリップにズーム ({value0})"
+  "Zoom to selected clips ({value0})": "選択したクリップにズーム ({value0})",
+  "Workspace": "ワークスペース",
+  "Invite members": "メンバーを招待"
 }
