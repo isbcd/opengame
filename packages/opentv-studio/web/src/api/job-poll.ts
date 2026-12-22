@@ -1,3 +1,4 @@
+import { extractApiErrorCode } from './apiError.ts';
 import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
 
 export class ApiError extends Error {
@@ -8,7 +9,7 @@ export class ApiError extends Error {
   constructor(message: string, status: number, body?: unknown) {
     super(message);
     this.name = 'ApiError';
-    this.code = message;
+    this.code = extractApiErrorCode(body) ?? message;
     this.status = status;
     this.body = body;
   }

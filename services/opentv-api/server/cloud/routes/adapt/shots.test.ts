@@ -115,3 +115,11 @@ it('accepts array resolution capabilities in Adapt without losing the catalog de
   ]);
   assert.deepEqual(options.map(option => option.resolution), ['480p', '1080p']);
 });
+
+it('honors the snake_case catalog default for adaptation quotes and orders', () => {
+  const [choice] = videoOptions([{ ...model, capabilities: {
+    ...model.capabilities, resolutions: ['1080p', '480p'], default_resolution: '1080p',
+  } }]);
+  assert.equal(choice.resolution, '1080p');
+  assert.equal(JSON.parse(planMissing(orderedShots(script, { nodes }), choice, true)[0].body).resolution, '1080p');
+});

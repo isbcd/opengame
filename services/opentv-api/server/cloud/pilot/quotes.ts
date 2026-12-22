@@ -1,4 +1,4 @@
-import { quoteInputs } from './estimate-inputs.ts';
+import { quoteInputs, validateQuoteGraph } from './estimate-inputs.ts';
 import { createHmac } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
@@ -123,38 +123,7 @@ export function planQuotedSteps(
   quotedNodeIds: ReadonlySet<string>,
   catalog: readonly CloudCatalogModelEntry[] = [],
 ): Step[] {
-  if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) {
-    throw new InvalidGraph();
-  }
-  const nodeIds = new Set<string>();
-  const incoming = new Map<string, string[]>();
-  for (const node of graph.nodes) {
-    if (typeof node?.id !== 'string' || !node.id || nodeIds.has(node.id) || !node.data) {
-      throw new InvalidGraph();
-    }
-    nodeIds.add(node.id);
-    incoming.set(node.id, []);
-  }
-  for (const edge of graph.edges ?? []) {
-    if (!nodeIds.has(edge?.source) || !nodeIds.has(edge?.target)) {
-      throw new InvalidGraph();
-    }
-    incoming.get(edge.target)!.push(edge.source);
-  }
-
-  // Verify the full graph is acyclic before computing transitive dependencies.
-  const perm = new Set<string>();
-  const temp = new Set<string>();
-  const checkAcyclic = (curr: string) => {
-    if (perm.has(curr)) return;
-    if (temp.has(curr)) throw new InvalidGraph();
-    temp.add(curr);
-    for (const prev of incoming.get(curr) ?? []) checkAcyclic(prev);
-    temp.delete(curr);
-    perm.add(curr);
-  };
-  for (const curr of nodeIds) checkAcyclic(curr);
-
+  validateQuoteGraph(graph);
   const stepById = new Map<string, Step>();
   for (const node of graph.nodes) {
     if (!quotedNodeIds.has(node.id)) continue;

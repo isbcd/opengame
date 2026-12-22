@@ -1163,6 +1163,18 @@ describe('OPEND-8361 generation recovery', () => {
     }
   });
 
+  it('keeps ambiguous video submissions recoverable and stops on definitive pricing or resolution rejections', async () => {
+    for (const [status, code, expected] of [
+      [500, 'model_unpriced', 'submitting'], [402, 'insufficient_balance', 'failed'], [400, 'invalid_resolution', 'failed'],
+    ] as const) {
+      const f = fixture('video');
+      await f.send(() => Response.json({ error: { code } }, { status }));
+      assert.equal(f.job.status, expected);
+      assert.equal(f.job.errorCode, code);
+      assert.equal(f.calls.length, 1);
+    }
+  });
+
   it('records sanitized rejection details on all modalities and handles invalid chat JSON, network and timeout errors', async () => {
     for (const modality of ['audio', 'image', 'text', 'video'] as const) {
       const f = fixture(modality);

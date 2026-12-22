@@ -34,6 +34,7 @@ function cloudRunError(error: unknown, copy: ReturnType<typeof getTranslations>[
     case 'MODEL_UNPRICED': return copy.film.unpriced;
     case 'INVALID_RESOLUTION': return copy.invalidResolution;
     case 'MISSING_UPSTREAM_ASSET': return copy.missingUpstreamAsset;
+    case 'INSUFFICIENT_BALANCE': return copy.insufficientBalance;
     case 'INVALID_GRAPH': return copy.invalidGraph;
     case 'QUOTE_CHANGED':
     case 'REVISION_CONFLICT': return copy.changed;

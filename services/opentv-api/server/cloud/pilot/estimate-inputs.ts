@@ -1,5 +1,5 @@
 import type { TvCanvasGraphDocument, TvCanvasGraphNode } from '../../../../../packages/opentv-contracts/index.ts';
-import { planSteps } from '../workers/gen/plan.ts';
+import { InvalidGraph, planSteps } from '../workers/gen/plan.ts';
 import { mediaReferences } from '../workers/gen/references.ts';
 import { catalogResolution, normalizeCloudMediaModel, type CloudCatalogModelEntry } from './media.ts';
 import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
@@ -40,6 +40,43 @@ export async function estimateInputs(
   return data;
 }
 
+export function validateQuoteGraph(graph: {
+  nodes: { id: string; data: unknown }[];
+  edges?: { source: string; target: string }[];
+}) {
+  if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) {
+    throw new InvalidGraph();
+  }
+  const nodeIds = new Set<string>();
+  const incoming = new Map<string, string[]>();
+  for (const node of graph.nodes) {
+    if (typeof node?.id !== 'string' || !node.id || nodeIds.has(node.id) || !node.data) {
+      throw new InvalidGraph();
+    }
+    nodeIds.add(node.id);
+    incoming.set(node.id, []);
+  }
+  for (const edge of graph.edges ?? []) {
+    if (!nodeIds.has(edge?.source) || !nodeIds.has(edge?.target)) {
+      throw new InvalidGraph();
+    }
+    incoming.get(edge.target)!.push(edge.source);
+  }
+
+  // Verify the full graph is acyclic before computing transitive dependencies.
+  const perm = new Set<string>();
+  const temp = new Set<string>();
+  const checkAcyclic = (curr: string) => {
+    if (perm.has(curr)) return;
+    if (temp.has(curr)) throw new InvalidGraph();
+    temp.add(curr);
+    for (const prev of incoming.get(curr) ?? []) checkAcyclic(prev);
+    temp.delete(curr);
+    perm.add(curr);
+  };
+  for (const curr of nodeIds) checkAcyclic(curr);
+}
+
 // Resolve every node before grouping prices so identical specs share a lookup but retain their own tier.
 export async function quoteInputs(
   selected: TvCanvasGraphNode[],
@@ -47,6 +84,7 @@ export async function quoteInputs(
   resolutions: Map<string, string>,
   loadCatalog: () => Promise<readonly CloudCatalogModelEntry[] | undefined> | undefined,
 ) {
+  validateQuoteGraph(graph);
   const planned = new Set(selected.map(node => node.id));
   const hasVideo = selected.some(node => String(node.type ?? node.data.nodeType).trim().toLowerCase() === 'video');
   const hasLegacy = selected.some(node =>

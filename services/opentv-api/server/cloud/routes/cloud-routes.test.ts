@@ -1058,3 +1058,40 @@ it('rejects a missing upstream image or malformed graph during preview before ca
   assert.equal(invalid.status, 422);
   assert.match((await invalid.json() as { message: string }).message, /canvas connections/);
 });
+
+it('returns the same actionable media errors for Studio preview and confirmation before any write', async () => {
+  for (const [code, status] of [
+    ['INVALID_GRAPH', 422], ['MISSING_UPSTREAM_ASSET', 400], ['INVALID_RESOLUTION', 400],
+    ['MODEL_UNPRICED', 409], ['INSUFFICIENT_BALANCE', 402], ['MEDIA_UNAVAILABLE', 503],
+  ] as const) {
+    const graph = {
+      nodes: [
+        { id: 'image', type: 'image', data: { model: 'nano-banana-3' } },
+        { id: 'shot', type: 'video', data: {
+          model: 'kling-4.5-preview', durationSec: 5, prompt: 'rain',
+          ...(code === 'INVALID_RESOLUTION' ? { resolution: '720p' } : {}),
+        } },
+      ],
+      edges: code === 'INVALID_GRAPH' ? [{ source: 'shot', target: 'image' }, { source: 'image', target: 'shot' }]
+        : code === 'MISSING_UPSTREAM_ASSET' ? [{ source: 'image', target: 'shot' }] : [],
+    };
+    const db = { query: async () => ({ rows: [{ graph: JSON.stringify(graph), revision: '1' }] }) } as unknown as Pool;
+    const pricing = pilotMedia({ AMR_API_INTERNAL_URL: 'https://media.invalid', AMR_INTERNAL_TOKEN: 'test' }, async (_, init) => {
+      if (code === 'MEDIA_UNAVAILABLE') return Response.json({}, { status: 503 });
+      if (!init?.body) return Response.json({ models: [
+        { model: 'kling-4.5-preview', kind: 'video', capabilities: { resolutions: ['1080p', '480p'] } },
+      ] });
+      return Response.json({ error: { code: code.toLowerCase(), message: 'Provider detail' } }, { status: status === 409 ? 500 : status });
+    });
+    const app = withActor(new Hono<CloudEnv>());
+    app.route('/', quotes(db, {} as Amr, pricing, 'fixture'));
+    for (const suffix of ['', '/previous/confirm']) {
+      const res = await app.request('/projects/p1/quote-confirmations' + suffix, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'batch', nodeId: 'shot' }),
+      });
+      assert.equal(res.status, status, code);
+      assert.equal((await res.json() as { error: string }).error, code);
+    }
+  }
+});

@@ -412,7 +412,7 @@ export interface InternalSuperAgentRoutesOptions {
     node: { id: string; type?: string; data: Record<string, unknown> },
     actor: { workspaceId: string; memberId: string; role: string },
   ) => Promise<bigint>;
-  /** Optional live cloud model catalog loader for validating authored media node models. */
+  /** Best effort for authoring. Required for pricing and production. */
   readonly listCloudModels?: (
     actor: { workspaceId: string; memberId: string; role: string },
   ) => Promise<readonly CloudCatalogModelEntry[] | undefined>;
@@ -449,6 +449,17 @@ export function internalSuperAgentRoutes(
     ?? (async () => {
       throw new Denied(503, 'PRICING_UNAVAILABLE');
     });
+  // Authoring tolerates a catalog outage. Paid paths must never resolve aliases from fallback defaults.
+  async function paidCatalog(actor: Parameters<NonNullable<InternalSuperAgentRoutesOptions['listCloudModels']>>[0]) {
+    if (!options.listCloudModels) throw new Denied(503, 'PRICING_UNAVAILABLE', 'Pricing is unavailable. Please retry.');
+    const models = await options.listCloudModels(actor).catch(() => undefined);
+    // The catalog also includes locally configured text models when AMR returns no media rows.
+    if (!models?.some(model => model.modality !== 'text')) {
+      throw new Denied(503, 'MEDIA_UNAVAILABLE', 'Model catalog is unavailable. Please retry.');
+    }
+    return models;
+  }
+
   let sharedBus: Transport | undefined = options.bus;
   const getBus = (): Transport | null => {
     if (sharedBus) return sharedBus;
@@ -1367,7 +1378,8 @@ export function internalSuperAgentRoutes(
     let baseline: bigint;
     try {
       const actor = { workspaceId: input.workspaceId, memberId: input.memberId, role };
-      const { items } = await quoteInputs(selected, graph, resolutions, () => options.listCloudModels?.(actor));
+      const catalog = await paidCatalog(actor);
+      const { items } = await quoteInputs(selected, graph, resolutions, async () => catalog);
       const pricing = await priceNodesWithDedup(items, {
         getCacheKey: (node) => {
           const prepared = prepareMediaEstimateSpec({
@@ -1534,7 +1546,14 @@ export function internalSuperAgentRoutes(
 
     // Resolve historical model aliases before locking the canvas, using the same catalog as retake pricing.
     const productionActor = { workspaceId: input.workspaceId, memberId: input.memberId, role: input.role ?? 'editor' };
-    const productionCatalog = await options.listCloudModels?.(productionActor);
+    let productionCatalog: readonly CloudCatalogModelEntry[];
+    try {
+      productionCatalog = await paidCatalog(productionActor);
+    } catch (error) {
+      const mapped = mapRouteError(error);
+      if (mapped) return c.json(mapped.body, mapped.status);
+      throw error;
+    }
     // Compute server-side retake cost OUTSIDE PostgreSQL row locks so pricing network calls never hold locks.
     let preSnapshotGraphText: string | undefined;
     const retakeResolutions = new Map<string, string>();

@@ -13,12 +13,20 @@ import {
   fingerprint as pilotQuoteFingerprint,
   signQuoteCard,
 } from '../pilot/quotes.ts';
-import { media as pilotMedia } from '../pilot/media.ts';
+import { Denied } from '../pilot/access.ts';
+import { media as pilotMedia, resolveCloudTextModels, type CloudCatalogModelEntry } from '../pilot/media.ts';
 import { pilot as openTvPilotRouter } from '../pilot/index.ts';
 import { storySchema } from './interactive/schema.ts';
 import type { Transport } from '../workers/gen/queue.ts';
 import { dispatch as dispatchVideoOrder } from '../workers/gen/orders.ts';
 import type { Amr } from '../auth/amr.ts';
+
+const catalog = async () => [{
+  id: 'opendesign:kling-4.5-preview', name: 'Kling', displayName: 'Kling', modality: 'video' as const,
+  providerId: 'opendesign-account' as const, providerKind: 'opendesign-account' as const,
+  categories: ['VIDEO'], description: '', supportedModes: ['text-to-video'], source: 'live' as const,
+  capabilities: { resolutions: ['480p', '1080p'] },
+}];
 
 describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
   it('enforces auth, single-write canvas create, author normalization, quote/retake parity with 0 jobs on failure, honest sculta/adapt, canonical interactive stories, and legacy deprecation', async () => {
@@ -333,6 +341,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     } as unknown as Pool;
 
     const app = internalSuperAgentRoutes(mockPool, token, {
+      listCloudModels: catalog,
       bus: mockBus,
       estimateNodeCredits: defaultEstimateNodeCredits,
     });
@@ -1398,6 +1407,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       throw new Error('offline');
     };
     const app = internalSuperAgentRoutes(mockPool, token, {
+      listCloudModels: catalog,
       estimateNodeCredits: defaultEstimateNodeCredits,
       fetchTemplates: offlineTemplateFetch,
     });
@@ -1610,6 +1620,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
         ),
     );
     const appWithAmr402 = internalSuperAgentRoutes(mockPool, token, {
+      listCloudModels: catalog,
       estimateNodeCredits: async (node, actor) =>
         amr402Pricing.estimate(
           { workspaceId: actor.workspaceId, memberId: actor.memberId, role: actor.role, appUserId: actor.memberId, writable: true },
@@ -1920,6 +1931,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       client: { async publish() {} },
     } as unknown as Transport;
     const workerApp = internalSuperAgentRoutes(workerPool, token, {
+      listCloudModels: catalog,
       bus: workerBus,
     });
 
@@ -2224,5 +2236,93 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     });
     assert.equal(okRes.status, 200);
     assert.equal(updateCount, 2);
+  });
+});
+
+describe('SuperAgent paid media guardrails', () => {
+  const token = 't'.repeat(32);
+  const input = { workspaceId: 'ws-1', memberId: 'm-1', projectId: 'p1', canvasId: 'c1', expectedRevision: '1', batchId: 'b1' };
+  const shot = { id: 'shot', type: 'video', data: { model: 'kling-video-o3', durationSec: 5, prompt: 'rain' } };
+  function fixture(
+    graph: TvCanvasGraphDocument,
+    listCloudModels: () => Promise<CloudCatalogModelEntry[] | undefined>,
+    pricingError?: Denied,
+  ) {
+    let calls = 0;
+    const db = {
+      async query(sql: string) {
+        if (sql.includes('FROM tv_projects')) return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }] };
+        if (sql.includes('FROM tv_canvases')) return { rows: [{ graph, revision: '1' }] };
+        throw new Error('Unexpected write');
+      },
+      async connect() { calls++; throw new Error('Unexpected dispatch transaction'); },
+    } as unknown as Pool;
+    const app = internalSuperAgentRoutes(db, token, {
+      listCloudModels,
+      estimateNodeCredits: async () => {
+        if (pricingError) throw pricingError;
+        calls++;
+        return 10n;
+      },
+    });
+    return async (path: string, extra = {}) => {
+      const res = await app.request('/projects/p1/' + path, {
+        method: 'POST', headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+        body: JSON.stringify({ ...input, ...extra }),
+      });
+      const body = await res.json() as { code?: string; message?: string };
+      assert.equal(calls, 0);
+      return { status: res.status, ...body };
+    };
+  }
+
+  for (const path of ['quotes/preview', 'produce']) {
+    for (const failure of ['missing', 'empty', 'text-only', 'thrown']) {
+      it(`blocks ${path} before pricing or dispatch when the legacy video catalog is ${failure}`, async () => {
+        const request = fixture({ nodes: [shot], edges: [] }, async () => {
+          if (failure === 'thrown') throw new Denied(503, 'MEDIA_UNAVAILABLE', 'Private detail');
+          if (failure === 'text-only') return resolveCloudTextModels({});
+          return failure === 'empty' ? [] : undefined;
+        });
+        const result = await request(path, path === 'produce' ? { requestId: 'r1', quoteId: 'a'.repeat(64) } : {});
+        assert.equal(result.status, 503);
+        assert.equal(result.code, 'MEDIA_UNAVAILABLE');
+        assert.match(result.message ?? '', /retry/i);
+      });
+    }
+  }
+
+  it('preserves pricing errors on preview and retake without opening a dispatch transaction', async () => {
+    for (const [status, code] of [[409, 'MODEL_UNPRICED'], [402, 'INSUFFICIENT_BALANCE']] as const) {
+      const request = fixture({ nodes: [shot], edges: [] }, catalog, new Denied(status, code, 'Pricing detail'));
+      for (const result of [await request('quotes/preview'), await request('produce', {
+        requestId: 'r1', quoteId: 'a'.repeat(64), stage: 'retake', targetNodeId: 'shot',
+      })]) {
+        assert.equal(result.status, status);
+        assert.equal(result.code, code);
+      }
+    }
+  });
+
+  it('checks the mapped legacy model tier and missing references before estimating', async () => {
+    const invalid = fixture({ nodes: [{ ...shot, data: { ...shot.data, resolution: '720p' } }], edges: [] }, catalog);
+    assert.equal((await invalid('quotes/preview')).code, 'INVALID_RESOLUTION');
+    const missing = fixture({
+      nodes: [{ id: 'image', type: 'image', data: { model: 'nano-banana-3' } }, shot],
+      edges: [{ id: 'ref', source: 'image', target: 'shot', targetHandle: 'first_frame' }],
+    }, catalog);
+    assert.equal((await missing('quotes/preview', { nodeId: 'shot' })).code, 'MISSING_UPSTREAM_ASSET');
+  });
+
+  it('rejects cyclic full and subset previews before estimating', async () => {
+    const request = fixture({
+      nodes: ['a', 'b'].map(id => ({ id, type: 'image', data: { model: 'nano-banana-3', prompt: 'rain' } })),
+      edges: [{ id: 'ab', source: 'a', target: 'b' }, { id: 'ba', source: 'b', target: 'a' }],
+    }, catalog);
+    for (const scope of [{}, { nodeIds: ['a'] }]) {
+      const result = await request('quotes/preview', scope);
+      assert.equal(result.status, 422);
+      assert.equal(result.code, 'INVALID_GRAPH');
+    }
   });
 });
