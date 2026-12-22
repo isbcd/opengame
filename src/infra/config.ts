@@ -175,6 +175,12 @@ const rawConfigSchema = z.object({
   MODEL_GATEWAY_MODE: z.enum(['opendesign', 'mock']).default('opendesign'),
   PILOT_URLS: optionalNonEmptyString,
   AMR_API_INTERNAL_URL: optionalUrl,
+  AMR_IDENTITY_INTERNAL_URL: optionalUrl.refine((value) => {
+    if (!value) return true;
+    const url = URL.parse(value);
+    return url != null && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password &&
+      url.href === url.origin + '/';
+  }, 'Expected an HTTP(S) origin without credentials, path, query or fragment.'),
   OPENGAME_INTERNAL_API_TOKEN: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   // Pilot's confidential OAuth client: it refreshes each turn's OpenGame MCP tokens at `POST /oauth/token` (OPEND-6188).
   PILOT_OAUTH_CLIENT_ID: optionalNonEmptyString.pipe(z.string().max(128).optional()),

@@ -180,6 +180,7 @@ export function amrIdentityCacheKey(authUserId: string, externalWorkspaceId?: st
 
 export interface AmrIdentityClientOptions {
   apiUrl: string;
+  identityInternalUrl?: string;
   internalToken: string;
   /** Dedicated internal-only AMR base URL for One Tap S2S endpoints (required for One Tap; never falls back to apiUrl). */
   oneTapApiUrl?: string;
@@ -200,6 +201,7 @@ export function amrIdentityClientFromAppConfig(
     | 'OPENDESIGN_S2S_API_KEY'
     | 'OPENDESIGN_ONE_TAP_INTERNAL_URL'
     | 'OPENDESIGN_ONE_TAP_INTERNAL_TOKEN'
+    | 'AMR_IDENTITY_INTERNAL_URL'
     | 'AMR_IDENTITY_CACHE_TTL_SEC'
   >,
   cache?: AuthKeyValueCache,
@@ -210,6 +212,7 @@ export function amrIdentityClientFromAppConfig(
   if (!token) return undefined;
   return new AmrIdentityClient({
     apiUrl: config.OPENDESIGN_API_URL,
+    identityInternalUrl: config.AMR_IDENTITY_INTERNAL_URL,
     internalToken: token,
     oneTapApiUrl: config.OPENDESIGN_ONE_TAP_INTERNAL_URL,
     oneTapInternalToken: config.OPENDESIGN_ONE_TAP_INTERNAL_TOKEN,
@@ -230,6 +233,7 @@ export function amrIdentityClientFromAppConfig(
  */
 export class AmrIdentityClient {
   private readonly apiUrl: string;
+  private readonly internalOrigin: boolean;
   private readonly internalToken: string;
   private readonly oneTapApiUrl: string | undefined;
   private readonly oneTapInternalToken: string | undefined;
@@ -240,7 +244,8 @@ export class AmrIdentityClient {
   private readonly logger: Pick<Logger, 'warn'>;
 
   constructor(options: AmrIdentityClientOptions) {
-    this.apiUrl = options.apiUrl.replace(/\/$/, '');
+    this.internalOrigin = Boolean(options.identityInternalUrl);
+    this.apiUrl = (options.identityInternalUrl ?? options.apiUrl).replace(/\/$/, '');
     this.internalToken = options.internalToken;
     const rawOneTapUrl = options.oneTapApiUrl?.trim();
     const rawOneTapToken = options.oneTapInternalToken?.trim();
@@ -304,7 +309,7 @@ export class AmrIdentityClient {
     try {
       response = await this.fetcher(url.toString(), {
         method: 'GET',
-        ...(options.strictGame && { redirect: 'error' }),
+        ...((this.internalOrigin || options.strictGame) && { redirect: 'error' }),
         headers: {
           'x-internal-token': this.internalToken,
           Accept: 'application/json',
@@ -761,6 +766,7 @@ export class AmrIdentityClient {
     try {
       response = await this.fetcher(url, {
         method: 'GET',
+        ...(this.internalOrigin && { redirect: 'error' }),
         headers: {
           'x-internal-token': this.internalToken,
           Accept: 'application/json',
