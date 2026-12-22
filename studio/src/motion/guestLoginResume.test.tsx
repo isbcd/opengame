@@ -6,6 +6,7 @@ import { I18nProvider } from '../i18n/I18n';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
+import { safeSessionStorage } from '../utils/safeStorage';
 import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import { SUPER_AGENT_API } from '../../../shared/super-agent';
@@ -84,6 +85,10 @@ function stubGuestApi() {
   }));
 }
 
+function openedProjectId(path: string) {
+  return /^\/motion-api\/projects\/([^/]+)\/open$/.exec(path)?.[1];
+}
+
 /** Signed-in API for an existing account that owns only the sample project; the first `failures` creation calls answer 503. */
 function stubSignedInApi({ failures = 1 } = {}) {
   const calls: Call[] = [];
@@ -141,7 +146,7 @@ function stubSignedInApi({ failures = 1 } = {}) {
     const session = /^\/motion-api\/sessions\/([^/]+)$/.exec(parsed.pathname);
     if (session) return Response.json(sessionsById.get(session[1]!) ?? { id: session[1], artifacts: [] });
     if (parsed.pathname.endsWith('/open')) {
-      const projectId = /^\/motion-api\/projects\/([^/]+)\/open$/.exec(parsed.pathname)?.[1]
+      const projectId = openedProjectId(parsed.pathname)
         ?? parsed.searchParams.get('projectId') ?? CREATED;
       return Response.json({ projectId, revision: 'r2' });
     }
@@ -357,10 +362,14 @@ it('creates exactly one template project after a guest signs in from Open and ed
   expect(location.pathname).toBe(`/editor/${CREATED}`);
 });
 
+function seedPreparedTemplate() {
+  const prepared = { templateId: TEMPLATE.id, projectId: SAMPLE, sessionId: SAMPLE_SESSION, requestId: SAMPLE_SESSION, title: TEMPLATE.title };
+  safeSessionStorage()!.setItem('motion.template-handoff.results', JSON.stringify([prepared]));
+}
+
 it('signs in from the prepared template recovery button and opens the same project without creating another', async () => {
   history.replaceState(null, '', '/explore?template=custom-agents');
-  const prepared = { templateId: TEMPLATE.id, projectId: SAMPLE, sessionId: SAMPLE_SESSION, requestId: SAMPLE_SESSION, title: TEMPLATE.title };
-  sessionStorage.setItem('motion.template-handoff.results', JSON.stringify([prepared]));
+  seedPreparedTemplate();
   stubGuestApi();
   await mountApp();
   const guestApi = vi.mocked(fetch);
@@ -377,7 +386,7 @@ it('signs in from the prepared template recovery button and opens the same proje
   await settle(() => location.pathname === `/editor/${SAMPLE}`);
   expect(location.pathname).toBe(`/editor/${SAMPLE}`);
   const projectActions = api.calls.filter(call => call.method === 'POST' && /^\/motion-api\/(projects|sessions)(\/|$)/.test(call.path));
-  expect(projectActions.map(call => call.path)).toEqual([`/motion-api/projects/${SAMPLE}/open`]);
+  expect(projectActions.map(call => openedProjectId(call.path))).toEqual([SAMPLE]);
   expect(api.createdProjects()).toEqual([]);
   expect(readAuthPendingDraft()).toBeNull();
 });
@@ -501,15 +510,19 @@ it('resumes again when a later sign-in in the same page re-saves the same intent
   expect(readAuthPendingDraft()).toBeNull();
 });
 
-it('treats dismissing the guest sign-in prompt as cancel, so a later sign-in creates nothing', async () => {
+it.each([
+  ['Open and edit', 'use_template'],
+  ['Continue editing this project', 'open_template_project'],
+] as const)('cancels guest sign-in from %s without replaying the action on a later login', async (label, action) => {
   history.replaceState(null, '', '/explore?template=custom-agents');
+  if (action === 'open_template_project') seedPreparedTemplate();
   stubGuestApi();
   await mountApp();
 
-  const entry = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Open and edit'));
+  const entry = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes(label));
   await act(async () => entry!.click());
   await settle();
-  expect(readAuthPendingDraft()).toMatchObject({ action: 'use_template', autoResume: true });
+  expect(readAuthPendingDraft()).toMatchObject({ action, autoResume: true });
   const close = document.querySelector<HTMLButtonElement>('.om-epm-close');
   expect(close).not.toBeNull();
   await act(async () => close!.click());
