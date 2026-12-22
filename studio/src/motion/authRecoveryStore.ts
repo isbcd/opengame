@@ -131,6 +131,7 @@ export function savePersistedStudioDraft(key: string, draft: unknown): void {
       delete current[key];
     } else {
       const record = draft as Record<string, unknown>;
+      if (record.owner && record.owner !== draftOwner()) return;
       // Persist only serializable creation fields (drop heavy Asset objects in `target`).
       const serializable: Record<string, unknown> = {
         owner: draftOwner(), modality: record.modality,
@@ -311,7 +312,7 @@ export function saveAuthPendingDraft(
       if (previous && !existing) storage?.setItem(AUTH_PENDING_DRAFT_KEY + ':legacy', previous);
       storage?.setItem(AUTH_PENDING_DRAFT_KEY, JSON.stringify(draft));
     } catch {
-      // fail-open: a quota error must not prevent sign-in.
+      // Ignore storage quota / private mode failures.
     }
     notifyAuthPendingDraftChanged();
   }
@@ -385,6 +386,7 @@ export function clearAuthPendingDraft(): void {
 }
 
 interface GuestStudioAutoSubmitEntry {
+  owner?: string;
   model?: string;
   draftKey: string;
   savedAt: number;
@@ -394,7 +396,7 @@ export function armGuestStudioAutoSubmit(draftKey: string, model?: string): void
   if (typeof window === 'undefined' || !draftKey) return;
   try {
     const savedModel = model ?? readPersistedStudioDrafts<{ model?: string }>()[draftKey]?.model;
-    const entry: GuestStudioAutoSubmitEntry = { draftKey, model: savedModel, savedAt: Date.now() };
+    const entry: GuestStudioAutoSubmitEntry = { owner: draftOwner(), draftKey, model: savedModel, savedAt: Date.now() };
     studioSessionStorage()?.setItem(GUEST_STUDIO_AUTOSUBMIT_KEY, JSON.stringify(entry));
   } catch {
     // Ignore storage quota / private mode failures.
@@ -443,7 +445,7 @@ export function hasPendingGuestStudioAutoSubmit(draftKey: string, nowMs = Date.n
     const raw = studioSessionStorage()?.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
     if (!raw) return false;
     const parsed = JSON.parse(raw) as Partial<GuestStudioAutoSubmitEntry>;
-    if (parsed.draftKey !== draftKey) return false;
+    if (!parsed.owner || parsed.owner !== draftOwner() || parsed.draftKey !== draftKey) return false;
     if (selectedModel && parsed.model !== selectedModel) {
       clearGuestStudioAutoSubmit(draftKey);
       return false;

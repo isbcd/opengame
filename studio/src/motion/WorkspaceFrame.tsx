@@ -1535,7 +1535,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         visibleSettings={visibleSettings}
         showStudioBackToExplore={Boolean(showStudioBackToExplore)}
         connectionEntry={connectionEntry.current}
-        {...draftBoundary}
+        {...draftBoundary} studioDrafts={owner ? draftBoundary.studioDrafts : { current: new Map() }}
         communityHubArrival={communityHubArrival}
         agentHomeVisit={agentHomeVisit}
         selectedAgentMode={selectedAgentMode}

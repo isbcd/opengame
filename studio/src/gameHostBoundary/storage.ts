@@ -1,4 +1,4 @@
-import { captureDraftOwner } from '../motion/studioDraftSession';
+import { captureDraftOwner, draftOwner, studioSessionStorage } from '../motion/studioDraftSession';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 
 export type Area = 'local' | 'session';
@@ -15,12 +15,15 @@ function browserStorage(area: Area): Storage {
 }
 
 export function readStorage(area: Area, key: string): string | null {
-  const raw = browserStorage(area).getItem(key);
-  if (raw && key === 'om:sa-guest-send-draft' && JSON.parse(raw)?.owner !== 'guest') return null;
-  return raw;
+  if (key === 'om:sa-guest-send-draft') {
+    const raw = studioSessionStorage()?.getItem(key);
+    return raw && JSON.parse(raw)?.owner === (draftOwner() === 'local' ? 'guest' : draftOwner()) ? raw : null;
+  }
+  return browserStorage(area).getItem(key);
 }
 
 export function writeStorage(area: Area, key: string, value: string | null): void {
+  if (value && key === 'om:sa-guest-send-draft' && (!studioSessionStorage() || !['guest', 'local'].includes(draftOwner()!))) return;
   const storage = browserStorage(area);
   if (value === null) storage.removeItem(key);
   else storage.setItem(key, value);

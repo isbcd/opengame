@@ -26,14 +26,10 @@ const privateStorageListeners = new Set<(leavingAccount: boolean) => void>();
 let privateStorageEpoch = 0;
 let privateAccountLeaveEpoch = 0;
 let scopeVerifiedInTab = false;
-let draftIdentity: string | null | undefined;
-
-export function verifiedDraftIdentity() {
-  return draftIdentity;
-}
+export let verifiedDraftIdentity: string | null | undefined;
 
 export function suspendDraftIdentity() {
-  draftIdentity = undefined;
+  verifiedDraftIdentity = undefined;
   notifyPrivateIdentityChanged();
 }
 type RemoteAccountChange = 'account-changed' | 'signed-out' | 'scope-cleared' | 'scope-changed';
@@ -207,13 +203,13 @@ export function setPrivateSwrIdentity(
   const nextScope = userPart || workspacePart ? `${userPart}:${workspacePart}` : null;
   const currentScope = getPrivateSwrIdentity();
   const wasVerified = scopeVerifiedInTab;
-  const previous = draftIdentity;
-  draftIdentity = !identity ? null : userPart && workspacePart && identity.verified !== false ? nextScope : undefined;
+  const previous = verifiedDraftIdentity;
+  verifiedDraftIdentity = !identity ? null : userPart && workspacePart && identity.verified !== false ? nextScope : undefined;
   // Mark verified before the no-op early return so a returning tab whose persisted
   // scope already matches the live account still retires drafts on a later sign-out.
   if (nextScope !== null) scopeVerifiedInTab = true;
   if (currentScope === nextScope) {
-    if (previous !== draftIdentity) notifyPrivateIdentityChanged();
+    if (previous !== verifiedDraftIdentity) notifyPrivateIdentityChanged();
     return false;
   }
   if (nextScope === null) scopeVerifiedInTab = false;
@@ -343,7 +339,7 @@ export function clearPrivateSwrCache(): void {
   const previousScope = getPrivateSwrIdentity();
   const wasVerified = scopeVerifiedInTab;
   scopeVerifiedInTab = false;
-  draftIdentity = undefined;
+  verifiedDraftIdentity = undefined;
   activePrivateScope = null;
   const storage = getStorage();
   if (storage) {

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { afterEach, expect, it, vi } from 'vitest';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -49,4 +50,42 @@ it('does not label a legacy draft as guest or adopt it during login', () => {
   signIn('a');
   expect(readAuthPendingDraft()).toBeNull();
   expect(safeSessionStorage()!.getItem(AUTH_PENDING_DRAFT_KEY)).toBe(legacy);
+});
+
+it('transfers a guest send only to the first confirmed account, even when it is not consumed', () => {
+  const key = 'om:sa-guest-send-draft';
+  setCachedCloudDisklessMode(true);
+  setPrivateSwrIdentity(null);
+  writeStorage('session', key, JSON.stringify({ owner: 'guest', text: 'guest input' }));
+  signIn('a');
+  expect(JSON.parse(readStorage('session', key)!)).toMatchObject({ owner: 'a:w', text: 'guest input' });
+  signIn('b');
+  expect(readStorage('session', key)).toBeNull();
+  signIn('a');
+  expect(JSON.parse(readStorage('session', key)!)).toMatchObject({ owner: 'a:w', text: 'guest input' });
+});
+
+it('refuses a late media save and a stale redirect while the current owner is different', () => {
+  signIn('a');
+  savePersistedStudioDraft('image', { prompt: 'A' });
+  const stale = readPersistedStudioDrafts().image;
+  signIn('b');
+  savePersistedStudioDraft('image', stale);
+  expect(readPersistedStudioDrafts()).toEqual({});
+  writeStorage('session', 'om:sa-guest-send-draft', JSON.stringify({ owner: 'guest', text: 'late' }));
+  expect(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
+  signIn('a');
+  expect(readPersistedStudioDrafts().image?.prompt).toBe('A');
+});
+
+it('blocks before a queued storage notification and never promotes an unknown draft owner', () => {
+  signIn('a');
+  save('A');
+  safeLocalStorage()!.setItem('om:swr:v1:private-scope', 'b:w');
+  expect(readAuthPendingDraft()).toBeNull();
+  save('late');
+  signIn('b');
+  expect(readAuthPendingDraft()).toBeNull();
+  signIn('a');
+  expect(readAuthPendingDraft()?.instruction).toBe('A');
 });
