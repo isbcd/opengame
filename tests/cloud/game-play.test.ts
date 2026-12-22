@@ -1310,7 +1310,7 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
   });
 });
 
-it('keeps public card lists scoped to locale, publication and live visibility without mutating details', async () => {
+it('keeps public card lists scoped to locale, publication and live visibility without mutating details', async t => {
   const summary = {
     id: 'space-race', title: 'Race', source: 'template', status: 'published', genre: 'racing',
     style: null, setting: null, multiplayer: false, maxPlayers: 1, cover: null, playUrl: '/play/space-race',
@@ -1319,14 +1319,18 @@ it('keeps public card lists scoped to locale, publication and live visibility wi
   } as const;
   const card: GameCard = {
     ...summary, description: 'Speed', controls: 'Tap',
-    i18n: { fr: { title: 'Course', description: 'Vitesse' }, de: { title: 'Rennen' } },
+    i18n: { en: { title: 'Race' }, fr: { title: 'Course', description: 'Vitesse' }, de: { title: 'Rennen' } },
   };
   const gameIds = new Set([card.id]);
   const root = { dir: '', fromPrism: true, publicationId: 'first', gameIds, cards: new Map([[card.id, card]]) };
   const source = new BuiltinTemplateGameSource({ cacheDir: null, resolveTemplatesRoot: async () => root });
   const catalog = new PublicGameCatalog(source);
   const original = JSON.stringify(await source.catalog());
-  const french = await catalog.cardList('fr');
+  const reads = t.mock.method(source, 'catalog');
+  const [french, alias] = await Promise.all([catalog.cardList('fr'), catalog.cardList(' FR ')]);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(alias, french);
+  assert.deepEqual(JSON.parse(await catalog.cardList('unsupported')).games, JSON.parse(await catalog.cardList('en')).games);
   assert.deepEqual(JSON.parse(french).games, [{
     ...summary, i18n: { fr: { title: 'Course' } },
   }]);
@@ -1339,4 +1343,12 @@ it('keeps public card lists scoped to locale, publication and live visibility wi
   gameIds.add(card.id);
   root.cards.set(card.id, { ...card, title: 'New race' });
   assert.equal(JSON.parse(await catalog.cardList('fr')).games[0].title, 'New race');
+
+  // Oversized projections are served but never retained.
+  root.publicationId = 'third';
+  const large = { ...card, title: '跑'.repeat(200_000) };
+  root.cards.set(card.id, large);
+  assert.equal(JSON.parse(await catalog.cardList('fr')).games[0].title, large.title);
+  large.title = 'Smaller';
+  assert.equal(JSON.parse(await catalog.cardList('fr')).games[0].title, large.title);
 });

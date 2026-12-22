@@ -1,7 +1,12 @@
 import type { Context } from 'hono';
 import { communityGames } from '../../../shared/community-games.ts';
 import { gameGalleryPage, slimGameCardsForLocale } from '../../../shared/game-gallery.ts';
+import { GAME_TAG_EXTRA_LOCALES } from '../../../shared/game-tags.ts';
 import type { BuiltinTemplateGameSource } from '../../services/game-play-service.ts';
+
+const cardLocales = new Set(['en', 'zh-cn', ...GAME_TAG_EXTRA_LOCALES]);
+// At most one retained projection per supported language, including its visibility key.
+const maxEntryBytes = 512 * 1024;
 
 /** Per-server public template projections. Workspace catalogs always bypass this handler. */
 export class PublicGameCatalog {
@@ -13,8 +18,20 @@ export class PublicGameCatalog {
 
   private readonly cardLists = new Map<string, { expires: number; visibility: string; body: string }>();
 
+  private readonly pending = new Map<string, Promise<string>>();
+
+  cardList(requested: string): Promise<string> {
+    const normalized = requested.trim().toLowerCase();
+    const locale = cardLocales.has(normalized) ? normalized : 'en';
+    const existing = this.pending.get(locale);
+    if (existing) return existing;
+    const request = this.project(locale).finally(() => this.pending.delete(locale));
+    this.pending.set(locale, request);
+    return request;
+  }
+
   /** Only public templates enter this cache. Recheck the active visibility index even on a hit. */
-  async cardList(locale: string): Promise<string> {
+  private async project(locale: string): Promise<string> {
     const { games, publicationId, templateSource, issues } = await this.source.catalog();
     const visibility = publicationId && !issues?.length
       ? JSON.stringify([publicationId, templateSource, games.map(game => game.id)])
@@ -27,9 +44,8 @@ export class PublicGameCatalog {
       i18n: i18n && Object.fromEntries(Object.entries(i18n).map(([key, value]) => [key, { title: value?.title }])),
     }));
     const body = JSON.stringify({ games: cards, templateSource, issues });
-    // Bound arbitrary locale keys. Never cache responses with publication issues.
-    if (visibility && locale.length <= 32) {
-      if (this.cardLists.size >= 12) this.cardLists.delete(this.cardLists.keys().next().value!);
+    this.cardLists.delete(locale);
+    if (visibility && Buffer.byteLength(body) + Buffer.byteLength(visibility) <= maxEntryBytes) {
       this.cardLists.set(locale, { expires: Date.now() + 15_000, visibility, body });
     }
     return body;
