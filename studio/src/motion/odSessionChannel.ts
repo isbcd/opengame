@@ -120,6 +120,12 @@ function readAmrSignoutConfig(doc?: MetaDocument): { origin: string; logout?: st
   }
 }
 
+/** A bare changed notice can also follow a failed logout. Require a live session before re-arming automatic sign-in. */
+export async function hasMergedAmrSession(): Promise<boolean> {
+  const config = readAmrSignoutConfig();
+  return !!config && !!(await resolveAmrSession(fetch, config.origin)).target;
+}
+
 export type AmrAuthSessionMessage =
   | { readonly type: 'signed_out'; readonly confirmedAtMs: number }
   | { readonly type: 'signing_out' }

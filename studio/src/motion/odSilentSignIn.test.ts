@@ -21,6 +21,7 @@ import {
   OD_SILENT_SIGNIN_PAGE_FALLBACK_WINDOW_MS,
   optOutOfOdSilentSignIn,
   resetOdSilentSignInAfterSignIn,
+  retryOdSilentSignInAfterLogin,
   resetOdSilentSignInForTest,
   silentSignInFrameUrl,
   startOdSilentSignInIfEligible,
@@ -225,6 +226,86 @@ describe('merged host page fallback', () => {
       document.cookie = 'om_handoff_failed_' + attempt + '=1; Path=/studio';
       await signedOutVisit();
     }
+
+    it('shares a single retry when login arrives during a guest probe', async () => {
+      let finish!: (value: boolean) => void;
+      const probe = new Promise<boolean>(resolve => { finish = resolve; });
+      odSilentSignInFrame.run = vi.fn().mockReturnValueOnce(probe).mockResolvedValue(false);
+      const first = startOdSilentSignInIfEligible();
+      retryOdSilentSignInAfterLogin();
+      const readers = [startOdSilentSignInIfEligible(), startOdSilentSignInIfEligible()];
+      for (const reader of readers) expect(reader).toBe(first);
+      finish(false);
+      await Promise.all([first, ...readers]);
+      expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(2);
+      expect(navigations).toHaveLength(1);
+      expect(startOdSilentSignInIfEligible()).toBeNull();
+    });
+
+    it.each([true, false])('consumes a login arriving during the retry exactly once (result %s)', async success => {
+      let finishRetry!: (value: boolean) => void;
+      const retry = new Promise<boolean>(resolve => { finishRetry = resolve; });
+      odSilentSignInFrame.run = vi.fn().mockResolvedValueOnce(false)
+        .mockReturnValueOnce(retry).mockResolvedValueOnce(success);
+      const first = startOdSilentSignInIfEligible();
+      retryOdSilentSignInAfterLogin();
+      await Promise.resolve();
+      expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(2);
+      retryOdSilentSignInAfterLogin();
+      expect(startOdSilentSignInIfEligible()).toBe(first);
+      finishRetry(false);
+      expect(await first).toBe(success);
+      expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(3);
+      expect(navigations).toHaveLength(success ? 0 : 1);
+      expect(startOdSilentSignInIfEligible()).toBeNull();
+    });
+
+    it('discards a late retry result on logout and releases the shared promise', async () => {
+      let finish!: (value: boolean) => void;
+      const retry = new Promise<boolean>(resolve => { finish = resolve; });
+      odSilentSignInFrame.run = vi.fn().mockResolvedValueOnce(false).mockReturnValueOnce(retry);
+      const first = startOdSilentSignInIfEligible();
+      retryOdSilentSignInAfterLogin();
+      await Promise.resolve();
+      expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(2);
+      expect(startOdSilentSignInIfEligible()).toBe(first);
+      optOutOfOdSilentSignIn();
+      finish(true);
+      expect(await first).toBe(false);
+      expect(isOdSilentSignInOptedOut()).toBe(true);
+      expect(isOdSilentSignInPending()).toBe(false);
+      expect(startOdSilentSignInIfEligible()).toBeNull();
+      expect(navigations).toHaveLength(0);
+    });
+
+    it('releases a rejected retry and accepts a later confirmed login', async () => {
+      odSilentSignInFrame.run = vi.fn().mockResolvedValueOnce(false)
+        .mockRejectedValueOnce(new Error('frame unavailable')).mockResolvedValueOnce(true);
+      const first = startOdSilentSignInIfEligible();
+      retryOdSilentSignInAfterLogin();
+      expect(startOdSilentSignInIfEligible()).toBe(first);
+      await expect(first).rejects.toThrow('frame unavailable');
+      expect(isOdSilentSignInPending()).toBe(false);
+      expect(startOdSilentSignInIfEligible()).toBeNull();
+      retryOdSilentSignInAfterLogin();
+      expect(await startOdSilentSignInIfEligible()).toBe(true);
+      expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(3);
+    });
+
+    it('retries a cooled destination once after login and cools it again on login_required', async () => {
+      await signedOutVisit();
+      await failedReturn();
+      await signedOutVisit();
+      expect(navigations).toHaveLength(1);
+      retryOdSilentSignInAfterLogin();
+      await startOdSilentSignInIfEligible();
+      expect(navigations).toHaveLength(2);
+      expect(navigations[1]).toContain('/legacy-handoff/start');
+      await failedReturn();
+      expect(startOdSilentSignInIfEligible()).toBeNull();
+      await signedOutVisit();
+      expect(navigations).toHaveLength(2);
+    });
 
     it('skips only the landing when another tab abandoned authorization', async () => {
       await signedOutVisit();
