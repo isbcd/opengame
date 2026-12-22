@@ -1,6 +1,6 @@
 import { readPublicBase } from '../../../shared/public-base';
 import { safeLocalStorage } from '../utils/safeStorage';
-import { postMergedStudioLogout, postAmrSessionAction, resolveAmrSession, type StudioSignoutOwner } from '../api/amrSession';
+import { AMR_RESOLVE_TIMEOUT_MS, type AmrSessionTarget, postMergedStudioLogout, postAmrSessionAction, resolveAmrSession, type StudioSignoutOwner } from '../api/amrSession';
 
 interface MetaDocument {
   querySelector(selectors: string): { getAttribute(name: string): string | null } | null;
@@ -14,7 +14,7 @@ interface MetaDocument {
  */
 export const OD_SESSION_CHANNEL_NAME = 'od:session' as const;
 export const OD_AUTH_SESSION_CHANNEL_NAME = 'od-auth-session' as const;
-const AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS = 3_000;
+export const AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS = 3_000;
 const OD_SESSION_CHANGED_TYPE = 'od-session-changed' as const;
 
 export type OdSessionChangeReason = 'logout' | 'login' | 'switch';
@@ -86,7 +86,7 @@ export function noteOdSessionAccount(userId: string | undefined): void {
 /** Calls `onChange` for every session notice from another same-origin page; returns the unsubscribe function. */
 export function subscribeOdSessionChanges(onChange: (message: OdSessionChangedMessage) => void): () => void {
   const target = openChannel();
-  if (!target) return () => {};
+  if (!target?.addEventListener) return () => {};
   const listener = (event: MessageEvent) => {
     if (!isOdSessionChangedMessage(event.data)) return;
     // A sign-out elsewhere ends this browser's account record too, so the next account is announced as a sign-in.
@@ -153,7 +153,7 @@ export function subscribeAmrAuthSessionChanges(
   onChange: (message: Exclude<AmrAuthSessionMessage, { readonly type: 'signing_out' }>) => void,
 ): () => void {
   const target = openAmrAuthSessionChannel();
-  if (!target) return () => {};
+  if (!target?.addEventListener) return () => {};
   const listener = (event: MessageEvent) => {
     if (!isAmrAuthSessionMessage(event.data)
       || (event.data !== 'changed' && event.data.type === 'signing_out')) {
@@ -185,28 +185,72 @@ function broadcastAmrAuthSession(message: Exclude<AmrAuthSessionMessage, { type:
   }
 }
 
-// Keep only the first matching AMR session observed for this signed-in Studio account.
-// A later console login must not replace this tab's binding during a summary refresh.
-let binding: StudioSignoutOwner | null = null;
+// A pending lookup belongs to one signed-in Studio account. Never replace a
+// verified binding during a summary refresh, even after another console login.
+interface SignoutBinding {
+  appUserId: string;
+  sessionId?: string;
+  pending?: Promise<AmrSessionTarget | null>;
+  cancel?: () => void;
+}
+let binding: SignoutBinding | null = null;
+
+export function mergedSignoutEnabled(): boolean {
+  return Boolean(readPublicBase() && readAmrSignoutConfig());
+}
+
+function startBinding(entry: SignoutBinding, origin: string, fetcher: typeof fetch, retry: boolean): void {
+  let timer: ReturnType<typeof setTimeout>;
+  const interrupted = new Promise<null | { target: null }>(resolve => {
+    entry.cancel = () => resolve(null);
+    // Bound even a stalled response body or a fetch implementation ignoring abort.
+    timer = setTimeout(() => resolve({ target: null }), AMR_RESOLVE_TIMEOUT_MS);
+  });
+  const unsubscribe = subscribeMergedSessionChanges(() => entry.cancel?.());
+  entry.pending = Promise.race([resolveAmrSession(fetcher, origin), interrupted]).then(result => {
+    clearTimeout(timer);
+    unsubscribe();
+    if (binding !== entry) return null;
+    entry.pending = undefined;
+    entry.cancel = undefined;
+    if (result?.target?.appUserId === entry.appUserId) {
+      entry.sessionId = result.target.sessionId;
+      return result.target;
+    }
+    // A retry owns a separate promise. A click waiting on this one cannot
+    // follow it into a login that happened after the click.
+    if (retry && result && !result.target) startBinding(entry, origin, fetcher, false);
+    return null;
+  });
+}
 
 export function bindStudioSignoutOwner(appUserId: string | null | undefined, fetcher: typeof fetch = fetch): void {
-  if (!appUserId) {
-    binding = null;
-    return;
-  }
-  const config = readAmrSignoutConfig();
-  if (!config || binding?.appUserId === appUserId) return;
-  const entry: StudioSignoutOwner = { appUserId };
-  binding = entry;
-  void resolveAmrSession(fetcher, config.origin).then(({ target }) => {
-    if (binding === entry && target?.appUserId === appUserId) binding = { appUserId, sessionId: target.sessionId };
-  });
+  if (appUserId && binding?.appUserId === appUserId) return;
+  binding?.cancel?.();
+  binding = null;
+  const config = appUserId && readAmrSignoutConfig();
+  if (!appUserId || !config) return;
+  binding = { appUserId };
+  startBinding(binding, config.origin, fetcher, Boolean(readPublicBase()));
 }
 
 /** Snapshot Studio's verified owner before local logout clears the account store. */
 export function studioSignoutOwner(appUserId?: string | null): StudioSignoutOwner | null {
   if (!appUserId) return null;
-  return binding?.appUserId === appUserId ? { ...binding } : { appUserId };
+  const sessionId = binding?.appUserId === appUserId && binding.sessionId;
+  return sessionId ? { appUserId, sessionId } : { appUserId };
+}
+
+/** Only the request already running at click time may authorize this logout. */
+export function pendingStudioSignoutOwner(appUserId: string): Promise<AmrSessionTarget | null> {
+  const entry = binding;
+  if (entry?.appUserId === appUserId && entry.pending) return entry.pending;
+  const config = readAmrSignoutConfig();
+  if (config && (!entry || entry.appUserId === appUserId && !entry.sessionId)) {
+    binding = { appUserId };
+    startBinding(binding, config.origin, fetch, false);
+  }
+  return Promise.resolve(null);
 }
 
 /** Ends the AMR browser session after local Studio logout, when enabled for a trusted merged-site page. */
@@ -324,6 +368,7 @@ export function subscribeMergedSessionChanges(
 
 /** Test hook: close the channel between isolated tests. */
 export function resetOdSessionChannelForTest(): void {
+  binding?.cancel?.();
   binding = null;
   channel?.close();
   channel = null;

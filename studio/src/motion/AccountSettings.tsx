@@ -19,7 +19,7 @@ import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
-import { announceOdSessionChange, bindStudioSignoutOwner, studioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
+import { AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS, mergedSignoutEnabled, pendingStudioSignoutOwner, announceOdSessionChange, bindStudioSignoutOwner, studioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -613,10 +613,22 @@ subscribeRemoteAccountChange(change => {
 
 export async function signOutHostedAccount(options?: { skipProviderRefresh?: boolean; account?: CloudAccountSummary | null }): Promise<CloudAccountSummary> {
   const account = options?.account ?? hostedAccountSummary;
-  const owner = studioSignoutOwner(account?.appUserId);
+  let owner = studioSignoutOwner(account?.appUserId);
+  let deadline: number | undefined;
+  // Preserve the existing guarded conflict path for an already switched Studio account.
+  const switched = hostedAccountSummary?.appUserId && hostedAccountSummary.appUserId !== account?.appUserId;
+  if (!switched && !owner?.sessionId && mergedSignoutEnabled()) {
+    if (!owner?.appUserId) throw new Error('Could not sign out');
+    deadline = Date.now() + AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS;
+    const change = hostedAccountChange;
+    owner = await pendingStudioSignoutOwner(owner.appUserId);
+    if (!owner || change !== hostedAccountChange || Date.now() >= deadline) throw new Error('Could not sign out');
+  }
+  const remaining = () => deadline === undefined ? undefined : Math.max(0, deadline - Date.now());
+  const signal = deadline === undefined ? undefined : AbortSignal.timeout(remaining()!);
   const pending = beginLaneLogout(account?.userId);
   const headers = owner ? { 'x-expected-app-user-id': encodeURIComponent(owner.appUserId) } : undefined;
-  const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', ...(headers && { headers }) });
+  const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', ...(headers && { headers }), ...(signal && { signal }) });
   if (owner && response.status === 409) {
     finishLaneLogout(pending);
     rereadHostedAccount();
@@ -633,7 +645,7 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
     confirmHostedLogout();
     if (!options?.skipProviderRefresh) notifyProvidersChanged();
     dispatchCloudSignOutAccountChanged();
-    return signOutMergedSiteAmrSessionBeforeNavigation(owner).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
+    return signOutMergedSiteAmrSessionBeforeNavigation(owner, fetch, remaining()).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
   });
   if (notice === 'logout') announceOdSessionChange('logout');
   // Replace the private page only after retiring local account state.

@@ -1,0 +1,206 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { resetPublicBaseCache } from '../../../shared/public-base';
+import { installMotionLane } from '../utils/motionLaneTestUtils';
+import { getHostedAccountState, resetAccountSummaryCacheForTest, signOutHostedAccount, syncHostedAccountAfterSignIn } from './AccountSettings';
+import { OD_AUTH_SESSION_CHANNEL_NAME, OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest, studioSignoutOwner } from './odSessionChannel';
+
+const request = vi.hoisted(() => vi.fn());
+vi.mock('./gatewayClient', () => ({ gatewayRequest: request }));
+vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
+vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued'), isBrowserTrackingSuppressed: () => true }));
+
+const owner = { appUserId: 'first', sessionId: 'original' };
+const replacement = { ...owner, sessionId: 'next' };
+const resolve = (current = owner) => Response.json({ current });
+const fetcher = vi.fn<typeof fetch>();
+const posts = () => fetcher.mock.calls.filter(([, init]) => init?.method === 'POST');
+const sent = vi.fn();
+const replace = vi.fn();
+const channels = new Map<string, EventTarget>();
+const flush = () => vi.advanceTimersByTimeAsync(0);
+async function signIn(appUserId = owner.appUserId) {
+  request.mockResolvedValueOnce({ authenticated: true, user: { id: 'local', appUserId } });
+  expect((await syncHostedAccountAfterSignIn())?.appUserId).toBe(appUserId);
+  sent.mockClear();
+}
+function expectRetained() {
+  expect(posts()).toEqual([]);
+  expect(getHostedAccountState()).toBe('signed-in');
+  expect(localStorage.getItem('ogsd.logoutPending.v1')).toBeNull();
+  expect(replace).not.toHaveBeenCalled();
+  expect(sent).not.toHaveBeenCalled();
+}
+
+beforeEach(() => {
+  installMotionLane();
+  vi.useFakeTimers();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.stubGlobal('location', Object.assign(new URL('https://site.example/studio/settings'), { replace }));
+  vi.stubGlobal('BroadcastChannel', class extends EventTarget {
+    constructor(name: string) { super(); channels.set(name, this); }
+    postMessage(data: unknown) {
+      if (channels.get(OD_SESSION_CHANNEL_NAME) === this || channels.get(OD_AUTH_SESSION_CHANNEL_NAME) === this) sent(data);
+    }
+    close() {}
+  });
+  const meta = document.createElement('meta');
+  meta.name = 'od-public-base';
+  meta.content = '/studio';
+  Object.assign(meta.dataset, {
+    origin: window.location.origin, api: '/studio/_api/site', auth: '/studio/_api/game', assets: '/studio-assets/game/build',
+    amrSignoutEnabled: '1', amrSignoutOrigin: 'https://accounts.example.test',
+  });
+  document.head.append(meta);
+  resetPublicBaseCache();
+  resetOdSessionChannelForTest();
+  fetcher.mockReset().mockImplementation(async (_, init) => init?.method === 'GET' ? resolve() : Response.json({ ok: true }));
+  vi.stubGlobal('fetch', fetcher);
+});
+
+afterEach(() => {
+  resetAccountSummaryCacheForTest();
+  resetOdSessionChannelForTest();
+  document.head.querySelector('meta[name="od-public-base"]')?.remove();
+  resetPublicBaseCache();
+  localStorage.clear();
+  channels.clear();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it.each(['initial', 'automatic retry'])('waits for the pending %s before either sign-out', async phase => {
+  const lookup = Promise.withResolvers<Response>();
+  if (phase === 'automatic retry') fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  fetcher.mockReturnValueOnce(lookup.promise);
+  await signIn();
+  await flush();
+  const logout = signOutHostedAccount();
+  await flush();
+  expectRetained();
+  lookup.resolve(resolve());
+  expect((await logout).state).toBe('signed-out');
+  expect(posts().map(([url]) => url)).toEqual(['/auth/logout', 'https://accounts.example.test/api/auth/sign-out']);
+  expect(JSON.parse(String(posts()[1][1]?.body))).toEqual({ expectedAppUserId: owner.appUserId, expectedSessionId: owner.sessionId });
+});
+
+it('reserves a fresh lookup after two failures exclusively for a later click', async () => {
+  fetcher.mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await signIn();
+  await flush();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await expect(signOutHostedAccount()).rejects.toThrow('Could not sign out');
+  await flush();
+  expectRetained();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect((await signOutHostedAccount()).state).toBe('signed-out');
+  expect(posts()).toHaveLength(2);
+});
+
+it.each(['login', 'switch', 'changed', 'signed_out'])('discards a pending result after another tab announces %s', async reason => {
+  const lookup = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(lookup.promise);
+  await signIn();
+  const logout = expect(signOutHostedAccount()).rejects.toThrow('Could not sign out');
+  const amr = reason === 'changed' || reason === 'signed_out';
+  const data = amr ? reason === 'changed' ? reason : { type: reason, confirmedAtMs: 1 }
+    : { type: 'od-session-changed', source: 'cloud', reason };
+  channels.get(amr ? OD_AUTH_SESSION_CHANNEL_NAME : OD_SESSION_CHANNEL_NAME)?.dispatchEvent(new MessageEvent('message', { data }));
+  lookup.resolve(resolve(replacement));
+  await Promise.all([logout, flush()]);
+  expectRetained();
+  expect(studioSignoutOwner(owner.appUserId)?.sessionId).toBeUndefined();
+});
+
+it('rejects a pending result from a different console account', async () => {
+  const lookup = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(lookup.promise);
+  await signIn();
+  const logout = signOutHostedAccount();
+  lookup.resolve(resolve({ appUserId: 'other', sessionId: 'different' }));
+  await expect(logout).rejects.toThrow('Could not sign out');
+  expectRetained();
+});
+
+it('does not follow a later same-account login in this tab', async () => {
+  const lookup = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(lookup.promise);
+  await signIn();
+  const logout = expect(signOutHostedAccount()).rejects.toThrow('Could not sign out');
+  await signIn();
+  lookup.resolve(resolve(replacement));
+  await logout;
+  expectRetained();
+});
+
+it('finishes a stalled lookup within the navigation budget and ignores late success', async () => {
+  const lookup = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(lookup.promise);
+  await signIn();
+  const logout = expect(signOutHostedAccount()).rejects.toThrow('Could not sign out');
+  await Promise.all([logout, vi.advanceTimersByTimeAsync(3000)]);
+  lookup.resolve(resolve());
+  await flush();
+  expectRetained();
+});
+
+it('never adopts a post-click retry when a pending lookup fails', async () => {
+  const lookup = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(lookup.promise).mockResolvedValueOnce(resolve(replacement));
+  await signIn();
+  const logout = signOutHostedAccount();
+  lookup.resolve(new Response(null, { status: 503 }));
+  await expect(logout).rejects.toThrow('Could not sign out');
+  expectRetained();
+});
+
+it('shares the three-second budget between the lookup and navigation', async () => {
+  const lookup = Promise.withResolvers<Response>();
+  const confirmation = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(lookup.promise).mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockReturnValueOnce(confirmation.promise);
+  await signIn();
+  const logout = signOutHostedAccount();
+  await vi.advanceTimersByTimeAsync(1500);
+  expectRetained();
+  lookup.resolve(resolve());
+  await vi.advanceTimersByTimeAsync(1499);
+  expect(replace).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(replace).toHaveBeenCalledOnce();
+  await logout;
+  confirmation.resolve(resolve());
+  await flush();
+  expect(posts()).toHaveLength(1);
+  expect(sent).toHaveBeenCalledExactlyOnceWith('changed');
+});
+
+it('retries a stalled background lookup only once and ignores the old result', async () => {
+  const stalled = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(stalled.promise);
+  await signIn();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(studioSignoutOwner(owner.appUserId)).toEqual(owner);
+  stalled.resolve(resolve(replacement));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(studioSignoutOwner(owner.appUserId)).toEqual(owner);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a later same-account session when the original request finishes after the click', async () => {
+  const lookup = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(lookup.promise).mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(resolve(replacement));
+  await signIn();
+  const logout = signOutHostedAccount();
+  await flush();
+  expectRetained();
+  lookup.resolve(resolve());
+  await logout;
+  expect(posts().map(([url]) => url)).toEqual(['/auth/logout']);
+  expect(sent).toHaveBeenCalledExactlyOnceWith('changed');
+});

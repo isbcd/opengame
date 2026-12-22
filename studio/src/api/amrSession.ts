@@ -11,7 +11,7 @@ interface AmrSessionResponse {
   readonly sessionId?: unknown;
 }
 
-const AMR_RESOLVE_TIMEOUT_MS = 2_000;
+export const AMR_RESOLVE_TIMEOUT_MS = 2_000;
 const AMR_SIGNOUT_TIMEOUT_MS = 5_000;
 
 async function fetchWithTimeout(fetcher: typeof fetch, input: string, init: RequestInit, timeoutMs: number): Promise<Response> {
@@ -33,7 +33,7 @@ function parseAmrSession(raw: unknown): AmrSessionTarget | null {
 export async function resolveAmrSession(fetcher: typeof fetch, origin: string): Promise<{ target: AmrSessionTarget | null; failed: boolean }> {
   try {
     const response = await fetchWithTimeout(fetcher, `${origin}/api/auth/account/resolve`, {
-      method: 'GET', credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' },
+      method: 'GET', credentials: 'include', cache: 'no-store', redirect: 'error', headers: { Accept: 'application/json' },
     }, AMR_RESOLVE_TIMEOUT_MS);
     if (response.status === 401 || response.status === 404) return { target: null, failed: false };
     if (!response.ok) throw new Error(`AMR account resolve failed (${response.status})`);
