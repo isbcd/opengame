@@ -299,7 +299,7 @@
 .om-ads-showcase-crumb-right .om-sume-history-trigger:hover,
 .om-ads-showcase-crumb-right .om-sume-history-trigger[aria-expanded="true"] {
   color: var(--motion-strong) !important;
-  background: color-mix(in srgb, var(--motion-panel, var(--motion-entitlement-surface-card)) 92%, transparent) !important;
+  background: var(--motion-panel) !important;
   border: 0 !important;
 }
 
@@ -307,7 +307,7 @@
   .om-ads-showcase-crumb-right .om-sume-history-trigger:hover,
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"]))
   .om-ads-showcase-crumb-right .om-sume-history-trigger[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--motion-entitlement-surface-card) 92%, transparent) !important;
+  background: var(--motion-entitlement-surface-card) !important;
 }
 
 .om-ads-showcase-crumb-right .om-sume-history-count {

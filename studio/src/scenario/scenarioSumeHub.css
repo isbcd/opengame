@@ -313,7 +313,7 @@
 .om-sume-topbar-float .om-sume-history-trigger:hover,
 .om-sume-topbar-float .om-sume-history-trigger[aria-expanded="true"] {
   color: var(--motion-strong) !important;
-  background: var(--motion-panel, var(--motion-entitlement-surface-card)) !important;
+  background: var(--motion-panel) !important;
   border: 0 !important;
 }
 
@@ -354,7 +354,7 @@
   opacity: 0.85;
 }
 
-/* Lightweight Borderless Frosted-Glass Campaign Switcher Popover */
+/* Lightweight Borderless Campaign Switcher Popover */
 @keyframes om-sume-campaign-row-in {
   from {
     opacity: 0;
@@ -372,8 +372,8 @@
   max-width: calc(100vw - 32px) !important;
   padding: 6px !important;
   border-radius: 16px !important;
-  background: var(--motion-panel, var(--motion-mcp-gallery-panel)) !important;
-  border: 1px solid var(--motion-border) !important;
+  background: var(--motion-panel) !important;
+  border: 0 !important;
   outline: none !important;
   box-shadow: 0 14px 36px -10px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 42%, transparent) !important;
   overflow: hidden !important;
@@ -448,7 +448,7 @@
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-ads-campaign-menu--sume,
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) [data-menu-panel].om-ads-campaign-menu--sume {
   background: var(--motion-entitlement-surface-card) !important;
-  border: 1px solid var(--motion-border) !important;
+  border: 0 !important;
   box-shadow: 0 16px 40px -12px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 56%, transparent) !important;
 }
 
