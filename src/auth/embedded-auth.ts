@@ -206,8 +206,7 @@ export function createEmbeddedAuthRoutes(options: {
     }
     if (c.res.status >= 200 && c.res.status < 300) return;
     let code: string | undefined;
-    try { const body = (await c.res.clone().json()) as { code?: unknown }; if (typeof body?.code === 'string') code = body.code; }
-    catch { /* fail-open: non-JSON error responses fall back to HTTP status classification. */ }
+    try { const body = (await c.res.clone().json()) as { code?: unknown }; if (typeof body?.code === 'string') code = body.code; } catch { /* fail-open: non-JSON errors fall back to status. */ }
     recordAuthLoginAttempt({ flow: 'embedded', outcome: 'error', failureCode: code, httpStatus: c.res.status, synthetic });
   });
   app.use('*', async (c, next) => {
