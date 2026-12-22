@@ -1187,6 +1187,7 @@ function createCloudMediaJobsPort(deps: {
         modality,
         entrySurface,
         host: context?.hostContext?.mcp_client_name,
+        consoleUrl: deps.consoleUrl,
       });
       throw new CloudError('FORBIDDEN', guidance.message, {
         status: 402,
