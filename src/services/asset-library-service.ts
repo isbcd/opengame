@@ -930,7 +930,7 @@ export class AssetLibraryService {
 
     await reserve(mimeType, false);
     let multipartId: string | undefined;
-    const issue = async (): Promise<UploadTicketResponse> => {
+    try {
       // S3 Multipart upload mode for large files (resumable via ListParts + concurrent chunk upload).
       const useMultipart =
         input.multipart === true &&
@@ -1069,14 +1069,14 @@ export class AssetLibraryService {
             }
           : {}),
       };
-    };
-    return issue().catch(async error => {
+    } catch (error) {
       await release();
       if (multipartId && this.libraryQuota.settings.hardBlockEnabled) {
+        // fail-open: orphan cleanup must not mask the ticket creation failure.
         await this.storage.abortMultipartUpload?.(s3StagingKey, multipartId).catch(() => {});
       }
       throw error;
-    });
+    }
   }
 
   private transition(ctx: AuthContext, id: string, action: UploadAction) {
@@ -1242,7 +1242,15 @@ export class AssetLibraryService {
       .sort((a, b) => a[0] - b[0])
       .map(([partNumber, etag]) => ({ partNumber, etag }));
 
-    await this.storage.completeMultipartUpload(ticket.s3StagingKey, mp.s3UploadId, ordered);
+    try {
+      await this.storage.completeMultipartUpload(ticket.s3StagingKey, mp.s3UploadId, ordered);
+    } catch (error) {
+      if (this.libraryQuota.settings.hardBlockEnabled) {
+        const { ticket: latest } = await this.transition(ctx, uploadId, { kind: 'inspect' });
+        if (latest.resultPayload?.multipartCompleted) return { uploadId, completed: true, partsCount: ordered.length };
+      }
+      throw error;
+    }
 
     await this.transition(ctx, uploadId, { kind: 'complete' });
 
@@ -1294,6 +1302,10 @@ export class AssetLibraryService {
     assertTenantScopedKey(ctx.workspaceId, ticket.s3StagingKey);
     const stagedHead = await this.storage.headObject(ticket.s3StagingKey);
     if (!stagedHead || stagedHead.contentLength <= 0) {
+      if (this.libraryQuota.settings.hardBlockEnabled) {
+        const { ticket: latest } = await this.transition(ctx, uploadId, { kind: 'checkConfirm' });
+        if (latest.state !== 'issued') return replay(latest);
+      }
       throw new CloudError('INVALID_ARGUMENT', 'Staged upload object was not found in storage', {
         status: 400,
         applied: false,

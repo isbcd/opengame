@@ -1,21 +1,45 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import test, { type TestContext } from 'node:test';
+import test, { after, before, type TestContext } from 'node:test';
 import type { AuthContext } from '../../src/contracts/auth.ts';
-import { createDbHandle } from '../../src/db/client.ts';
+import { createDbHandle, createDbPool } from '../../src/db/client.ts';
 import { runMigrations } from '../../src/db/migrate.ts';
+import type { PoolClient } from 'pg';
+import { createLogger } from '../../src/infra/logger.ts';
+import { sweepExpiredUploads } from '../../src/workers/blob-gc.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createAssetRoutes } from '../../src/routes/assets.ts';
 import { AssetLibraryService } from '../../src/services/asset-library-service.ts';
 import { createLibraryQuotaGuard } from '../../src/services/library-quota-ledger.ts';
 import { MemoryStorage } from './asset-cas-storage-fixture.ts';
 
-const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL;
-const options = { skip: !connectionString };
+const { env: testEnv } = await import('node:process');
+const base = testEnv.OPENMOTION_TEST_DATABASE_URL;
+const options = { skip: !base };
+let connectionString: string;
 
-async function fixture(t: TestContext) {
-  await runMigrations({ connectionString });
-  const handle = createDbHandle({ connectionString: connectionString! });
+// The real sweeper scans every workspace. Isolate these races from other test processes.
+if (base) {
+  const name = 'routes_' + randomUUID().replaceAll('-', '');
+  const admin = createDbPool({ connectionString: base, max: 1 });
+  before(async () => {
+    await admin.query(`CREATE DATABASE "${name}"`);
+    const url = new URL(base);
+    url.pathname = '/' + name;
+    connectionString = url.toString();
+    await runMigrations({ connectionString });
+  });
+  after(async () => {
+    try {
+      await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    } finally {
+      await admin.end();
+    }
+  });
+}
+
+async function fixture(t: TestContext, enforce = true) {
+  const handle = createDbHandle({ connectionString });
   const { db, pool } = handle;
   const workspaceId = randomUUID();
   const userId = randomUUID();
@@ -30,14 +54,14 @@ async function fixture(t: TestContext) {
   const config = parseConfig({
     APP_PRODUCT: 'opengame', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock',
     DATABASE_URL: connectionString, REDIS_URL: 'redis://localhost',
-    LIBRARY_QUOTA_HARD_BLOCK_ENABLED: 'true', LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY: 'fail_closed',
+    LIBRARY_QUOTA_HARD_BLOCK_ENABLED: String(enforce), LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY: 'fail_closed',
     LIBRARY_QUOTA_TIERS_GIB_JSON: JSON.stringify({ free: 100 / 1024 ** 3 }),
   } as NodeJS.ProcessEnv);
   const storage = new MemoryStorage();
   const queues = { enqueueMediaIngest: async () => ({} as never) };
   const assetService = new AssetLibraryService({ db, storage, queues, libraryQuota: createLibraryQuotaGuard({ db, config }) });
   const routes = createAssetRoutes({ assetService, getAuth: () => auth });
-  const post = (path: string, body: object = {}) => routes.request('/uploads/' + path, {
+  const post = async (path: string, body: object = {}) => routes.request('/uploads/' + path, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   const issue = () => post('tickets', { filename: 'a.png', mimeType: 'image/png', sizeBytes: 100, multipart: true });
@@ -50,7 +74,20 @@ async function fixture(t: TestContext) {
     CASE WHEN r.state='active' THEN r.reserved_bytes::int ELSE 0 END AS bytes
     FROM upload_tickets t JOIN library_quota_reservations r ON r.workspace_id=t.workspace_id
     AND r.request_id='upload:'||t.id WHERE t.id=$1`, [id])).rows[0];
-  return { pool, storage, id, key, complete, confirm, issue, state };
+  const cancel = () => routes.request('/uploads/' + id, { method: 'DELETE' });
+  const prepare = () => post(id + '/parts');
+  const sweep = () => sweepExpiredUploads({ db, storage, libraryQuotaHardBlockEnabled: enforce, logger: createLogger() }, { batchSize: 100 });
+  return { pool, storage, queues, id, key, complete, confirm, issue, state, cancel, prepare, sweep };
+}
+
+function waiting(t: TestContext, writer: PoolClient, count: number) {
+  return t.waitFor(async () => {
+    const result = await writer.query(`SELECT DISTINCT pid FROM pg_locks WHERE NOT granted AND (
+        pg_backend_pid()=ANY(pg_blocking_pids(pid)) OR EXISTS (
+          SELECT 1 FROM unnest(pg_blocking_pids(pid)) blocker WHERE pg_backend_pid()=ANY(pg_blocking_pids(blocker))
+        ))`);
+    assert.equal(result.rowCount, count);
+  }, { timeout: 5000, interval: 5 });
 }
 
 const released = { state: 'expired', hold: 'released', bytes: 0 };
@@ -68,20 +105,13 @@ test('completion queued behind confirmation across expiry returns 410 and frees 
   try {
     await pool.query("UPDATE upload_tickets SET expires_at=clock_timestamp()+interval '1 second' WHERE id=$1", [id]);
     const first = complete();
-    await assembled.promise;
+    await Promise.race([assembled.promise, first.then(response => assert.fail('Assembly skipped with HTTP ' + response.status))]);
     await writer.query('BEGIN');
     await writer.query('SELECT id FROM upload_tickets WHERE id=$1 FOR UPDATE', [id]);
-    const waiting = (count: number) => t.waitFor(async () => {
-      const result = await writer.query(`SELECT DISTINCT pid FROM pg_locks WHERE NOT granted AND (
-        pg_backend_pid()=ANY(pg_blocking_pids(pid)) OR EXISTS (
-          SELECT 1 FROM unnest(pg_blocking_pids(pid)) blocker WHERE pg_backend_pid()=ANY(pg_blocking_pids(blocker))
-        ))`);
-      assert.equal(result.rowCount, count);
-    }, { timeout: 5000 });
     const confirming = confirm();
-    await waiting(1);
+    await waiting(t, writer, 1);
     resume.resolve();
-    await waiting(2);
+    await waiting(t, writer, 2);
     const deadline = await writer.query('SELECT extract(epoch FROM expires_at-clock_timestamp()) AS seconds FROM upload_tickets WHERE id=$1', [id]);
     assert.ok(Number(deadline.rows[0].seconds) > 0);
     await writer.query('SELECT pg_sleep($1)', [Number(deadline.rows[0].seconds) + 0.02]);
@@ -111,4 +141,117 @@ test('a 250 ms slow application clock cannot retain capacity after a database ex
   t.mock.timers.reset();
   const ticket = await state();
   assert.deepEqual({ status, ticket, next: (await issue()).status }, { status: 410, ticket: released, next: 201 });
+});
+
+// Both operations wait on the same row before either is allowed to decide. The two orders
+// exercise the initial read as well as the second lock after HEAD, assembly or signing.
+const actions = ['complete', 'confirm', 'cancel', 'sweep', 'prepare'] as const;
+for (const first of actions) {
+  for (const second of actions) {
+    if (first === second) continue;
+    test(`concurrent ticket operations: ${first} then ${second}`, options, async t => {
+      const f = await fixture(t);
+      const pair = [first, second];
+      if (pair.includes('confirm')) await f.storage.putObject(f.key, 'assembled', 'image/png');
+      if (pair.includes('sweep')) {
+        await f.pool.query("UPDATE upload_tickets SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [f.id]);
+      }
+      const writer = await f.pool.connect();
+      try {
+        await writer.query('BEGIN');
+        await writer.query('SELECT id FROM upload_tickets WHERE id=$1 FOR UPDATE', [f.id]);
+        const a = f[first]();
+        await waiting(t, writer, 1);
+        const b = f[second]();
+        await waiting(t, writer, 2);
+        await writer.query('COMMIT');
+        const results = await Promise.all([a, b]);
+        const current = await f.state();
+        const jobs = await f.pool.query("SELECT id FROM jobs WHERE input_payload->>'uploadId'=$1", [f.id]);
+        assert.equal(jobs.rowCount, current.state === 'uploaded' ? 1 : 0);
+        if (pair.includes('sweep') || pair.includes('cancel')) {
+          assert.deepEqual(current, released);
+          assert.equal(f.storage.objects.has(f.key), false);
+          assert.equal(f.storage.abortedMultiparts.length, 1);
+        } else {
+          assert.deepEqual(current, { state: pair.includes('confirm') ? 'uploaded' : 'issued', hold: 'active', bytes: 100 });
+          assert.equal(f.storage.objects.has(f.key), true);
+        }
+        for (const [index, result] of results.entries()) {
+          const action = pair[index];
+          if (!('status' in result)) {
+            assert.equal(result.failed, 0);
+          } else if (action === 'cancel') {
+            assert.equal(result.status, 200);
+            assert.equal((await result.json()).aborted, first !== 'sweep');
+          } else if (current.state === 'expired') {
+            assert.equal(result.status, 410);
+          } else if (action === 'prepare' && current.state === 'uploaded') {
+            assert.ok([200, 410].includes(result.status));
+          } else {
+            assert.equal(result.status, action === 'confirm' ? 202 : 200);
+          }
+        }
+      } finally {
+        await writer.query('ROLLBACK');
+        writer.release();
+      }
+    });
+  }
+}
+
+test('a rejected dispatch fails the job and ticket together and frees the full hold', options, async t => {
+  const f = await fixture(t);
+  assert.equal((await f.complete()).status, 200);
+  f.queues.enqueueMediaIngest = async () => { throw new Error('Queue unavailable'); };
+  assert.equal((await f.confirm()).status, 500);
+  assert.deepEqual(await f.state(), { state: 'failed', hold: 'released', bytes: 0 });
+  assert.equal(f.storage.objects.has(f.key), false);
+  assert.equal((await f.issue()).status, 201);
+  const jobs = await f.pool.query("SELECT state FROM jobs WHERE input_payload->>'uploadId'=$1", [f.id]);
+  assert.deepEqual(jobs.rows, [{ state: 'failed' }]);
+});
+
+test('observe-only cancellation still removes staging before the ticket write', options, async t => {
+  const f = await fixture(t, false);
+  const states: string[] = [];
+  f.storage.deleteObject = async () => {
+    states.push((await f.pool.query('SELECT state FROM upload_tickets WHERE id=$1 FOR UPDATE NOWAIT', [f.id])).rows[0].state);
+  };
+  assert.equal((await f.cancel()).status, 200);
+  assert.deepEqual(states, ['issued']);
+  assert.equal((await f.pool.query('SELECT state FROM upload_tickets WHERE id=$1', [f.id])).rows[0].state, 'expired');
+  assert.equal(await f.state(), undefined);
+});
+
+test('cancellation sees the committed expiry before deleting staging, including a late assembly', options, async t => {
+  const f = await fixture(t);
+  const observed: string[] = [];
+  const remove = f.storage.deleteObject.bind(f.storage);
+  f.storage.deleteObject = async key => {
+    const result = await f.pool.query('SELECT state FROM upload_tickets WHERE id=$1 FOR UPDATE NOWAIT', [f.id]);
+    observed.push(result.rows[0].state);
+    await remove(key);
+  };
+  f.storage.completeMultipartUpload = async () => {
+    assert.equal((await f.cancel()).status, 200);
+    await f.storage.putObject(f.key, 'late', 'image/png');
+  };
+  assert.equal((await f.complete()).status, 410);
+  assert.deepEqual(observed, ['expired', 'expired']);
+  assert.deepEqual(await f.state(), released);
+  assert.equal(f.storage.objects.has(f.key), false);
+});
+
+test('concurrent confirmations transfer the hold and staging to one job', options, async t => {
+  const f = await fixture(t);
+  assert.equal((await f.complete()).status, 200);
+  const results = await Promise.all([f.confirm(), f.confirm()]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 202]);
+  const ids = await Promise.all(results.map(async r => (await r.json()).jobId));
+  assert.ok(ids[0]);
+  assert.equal(ids[0], ids[1]);
+  assert.equal((await (await f.cancel()).json()).aborted, false);
+  assert.deepEqual(await f.state(), { state: 'uploaded', hold: 'active', bytes: 100 });
+  assert.equal(f.storage.objects.has(f.key), true);
 });

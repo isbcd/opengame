@@ -2103,15 +2103,15 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     const mp2 = await storage.createMultipartUpload(uploadStagingKey(WID_A, JID_A), 'video/mp4');
     const { db: abortDb } = createScriptedDb({
       selectQueue: Array.from({ length: 2 }, () => [
-          {
-            id: JID_A,
-            workspaceId: WID_A,
-            userId: UID_A,
-            s3StagingKey: uploadStagingKey(WID_A, JID_A),
-            state: 'issued',
-            resultPayload: { mode: 'multipart', s3UploadId: mp2.uploadId, partSize: 8 * 1024 * 1024, totalParts: 2 },
-            expiresAt: new Date(Date.now() + 600_000),
-          },
+        {
+          id: JID_A,
+          workspaceId: WID_A,
+          userId: UID_A,
+          s3StagingKey: uploadStagingKey(WID_A, JID_A),
+          state: 'issued',
+          resultPayload: { mode: 'multipart', s3UploadId: mp2.uploadId, partSize: 8 * 1024 * 1024, totalParts: 2 },
+          expiresAt: new Date(Date.now() + 600_000),
+        },
       ]),
     });
     const abortSvc = new AssetLibraryService({

@@ -3,10 +3,13 @@ import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { Database } from '../db/client.ts';
-import { asInsert, asUpdate } from '../db/helpers.ts';
+import { asInsert, asUpdate, type TypedUpdateValues } from '../db/helpers.ts';
 import { uploadTickets } from '../db/schema/blobs-assets.ts';
 import { jobs } from '../db/schema/jobs.ts';
+import { createLogger } from '../infra/logger.ts';
 import { assertTenantScopedKey } from '../infra/storage.ts';
+
+const logger = createLogger();
 
 type Ticket = typeof uploadTickets.$inferSelect;
 type Storage = Pick<StoragePort, 'deleteObject' | 'abortMultipartUpload'>;
@@ -25,15 +28,18 @@ function authorize(ticket: Ticket | undefined, ctx: AuthContext) {
 
 async function cleanup(storage: Storage, ticket: Ticket, mode: 'cancel' | 'sweep' | 'settled' | 'assembled') {
   assertTenantScopedKey(ticket.workspaceId, ticket.s3StagingKey);
+  const cleanupFailed = () => {
+    if (mode === 'settled' || mode === 'assembled') logger.warn('Upload staging cleanup failed', { uploadId: ticket.id });
+  };
   const mp = ticket.resultPayload;
   if ((mode === 'cancel' || (mode === 'settled' && !mp?.multipartCompleted)) &&
       mp?.mode === 'multipart' && typeof mp.s3UploadId === 'string') {
-    await storage.abortMultipartUpload?.(ticket.s3StagingKey, mp.s3UploadId).catch(() => {});
+    await storage.abortMultipartUpload?.(ticket.s3StagingKey, mp.s3UploadId).catch(cleanupFailed);
   }
-  await storage.deleteObject(ticket.s3StagingKey).catch(() => {});
+  await storage.deleteObject(ticket.s3StagingKey).catch(cleanupFailed);
   if (mode !== 'cancel' && ticket.licenseS3StagingKey) {
     assertTenantScopedKey(ticket.workspaceId, ticket.licenseS3StagingKey);
-    await storage.deleteObject(ticket.licenseS3StagingKey).catch(() => {});
+    await storage.deleteObject(ticket.licenseS3StagingKey).catch(cleanupFailed);
   }
 }
 
@@ -63,7 +69,7 @@ export async function transitionUpload(
     const unchanged = { ticket, changed: false, expired: false, remainingMs: 0 };
     if (!ticket) return unchanged;
 
-    const write = async (values: Parameters<typeof asUpdate<typeof uploadTickets>>[1]) => {
+    const write = async (values: TypedUpdateValues<typeof uploadTickets>) => {
       await tx.update(uploadTickets).set(asUpdate(uploadTickets, { ...values, updatedAt: sql`clock_timestamp()` })).where(match);
       return { ...unchanged, changed: true };
     };
@@ -90,8 +96,9 @@ export async function transitionUpload(
       FROM upload_tickets WHERE id = ${id} AND workspace_id = ${workspaceId}
     `);
     const remainingMs = rows[0].remaining;
-    if (remainingMs <= 0) {
-      if (!enforce && action.kind === 'complete') return write({ resultPayload: { ...ticket.resultPayload, multipartCompleted: true } });
+    // Observe-only mode checks multipart validity at admission, as before. With a hold,
+    // the post-storage decision must independently pass the locked deadline check.
+    if (remainingMs <= 0 && (enforce || action.kind !== 'complete')) {
       const settle = enforce || action.kind === 'sweep' || action.kind === 'checkConfirm';
       return { ...(settle ? await write({ state: 'expired' }) : unchanged), expired: true };
     }
@@ -109,13 +116,18 @@ export async function transitionUpload(
         targetProjectId: ticket.targetProjectId, targetPath: ticket.targetPath,
       },
     }));
-    return write({ state: 'uploaded', resultPayload: { ...ticket.resultPayload, jobId } });
+    // A successful HEAD may precede the assembler's return from storage. Preserve the
+    // completion receipt when confirmation wins that race, along with the ingest job ID.
+    const assembled = enforce && ticket.resultPayload?.mode === 'multipart';
+    return write({ state: 'uploaded', resultPayload: {
+      ...ticket.resultPayload, ...(assembled ? { multipartCompleted: true } : {}), jobId,
+    } });
   });
 
   const { ticket, changed, expired } = outcome;
   if (enforce && changed && (expired || action.kind === 'cancel' || action.kind === 'queueFailed')) {
     await cleanup(storage, ticket, 'settled');
-  } else if (enforce && expired && action.kind === 'complete') {
+  } else if (enforce && (expired || ticket.state === 'failed') && action.kind === 'complete') {
     // A cancellation may have deleted staging before the in-flight assembly created the object.
     await cleanup(storage, ticket, 'assembled');
   }
