@@ -34,12 +34,11 @@ import {
 import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } from '../utils/platformHost';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
-import { SidebarDownloadDesktopLink, TopBarRouterLink } from './AppsCornerEntries';
+import { TopBarRouterLink } from './AppsCornerEntries';
 import { PricingEntry } from './PricingEntry';
 import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { BetaBadge } from './BetaBadge';
-import { CommunityLink } from './CommunityLink';
 import {
   mediaLabels,
   mediaNavDestination,
@@ -55,7 +54,6 @@ import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
-import { GitHubLink } from './GitHubLink';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
 import type { SoundTabId } from './soundTabs';
@@ -1897,8 +1895,8 @@ export function AppSidebar({
       <div className="om-app-sidebar-upgrade" data-monetization-safe-zone="sidebar" onPointerEnter={() => scheduleCloseFlyout(70)}>
         <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} visible={visible} isCreatePage={isNewTaskActive} />
       </div>
-      <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
-        {showFooterAccount && (
+      {showFooterAccount && (
+        <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
           <div className="om-app-sidebar-foot-account">
             <ApplicationAccountMenu
               variant="sidebar"
@@ -1907,13 +1905,8 @@ export function AppSidebar({
               trackingPage={trackingPage}
             />
           </div>
-        )}
-        <SidebarDownloadDesktopLink trackingPage={trackingPage} />
-        <div className="om-app-sidebar-links">
-          <CommunityLink />
-          <GitHubLink />
         </div>
-      </div>
+      )}
       {flyoutPortal}
     </aside>
   );

@@ -311,7 +311,7 @@ it('shows the workspace without a separate rail on direct editor links', async (
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(container.querySelector('.om-project-navigation')?.hasAttribute('inert')).toBe(true);
   expect(container.querySelector('.om-app-sidebar button[aria-label="账户菜单"]')).not.toBeNull();
-  expect(container.querySelector('.om-app-sidebar .om-app-sidebar-links')).not.toBeNull();
+  expect(container.querySelector('.om-app-sidebar .om-app-sidebar-links')).toBeNull();
 });
 
 it.each([1440, 600])('leaves project navigation to the Super Agent host at %ipx', width => {
