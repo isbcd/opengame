@@ -1,3 +1,5 @@
+import { defaultVideoResolution } from '../../../../../packages/opentv-shared/video-resolutions.ts';
+import { normalizeCloudMediaModel, type QuoteContext } from '../pilot/media.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
@@ -410,6 +412,8 @@ export interface InternalSuperAgentRoutesOptions {
   readonly estimateNodeCredits?: (
     node: { id: string; type?: string; data: Record<string, unknown> },
     actor: { workspaceId: string; memberId: string; role: string },
+    graph: TvCanvasGraphDocument,
+    context: QuoteContext,
   ) => Promise<bigint>;
   /** Optional live cloud model catalog loader for validating authored media node models. */
   readonly listCloudModels?: (
@@ -1435,6 +1439,7 @@ export function internalSuperAgentRoutes(
       { workspaceId: input.workspaceId, memberId: input.memberId },
       inputFingerprint,
       costs,
+      context.resolutions,
     );
 
     const previewScopedIds = parseQuoteNodeScope(effectiveNodeScope);
@@ -1529,6 +1534,7 @@ export function internalSuperAgentRoutes(
 
     // Compute server-side retake cost OUTSIDE PostgreSQL row locks so pricing network calls never hold locks.
     let preSnapshotGraphText: string | undefined;
+    const context: QuoteContext = { resolutions: new Map() };
     let serverRetakeCost: bigint | undefined;
     if (isRetake) {
       const { rows: [preCanvas] } = await db.query<{
@@ -1555,7 +1561,7 @@ export function internalSuperAgentRoutes(
           workspaceId: input.workspaceId,
           memberId: input.memberId,
           role: input.role ?? 'editor',
-        });
+        }, preCanvas.graph, context);
         if (serverRetakeCost < 0n) {
           throw new Denied(409, 'EXACT_PRICE_REQUIRED');
         }
@@ -1604,9 +1610,10 @@ export function internalSuperAgentRoutes(
         execution_id: string;
         auth_user_id?: string | null;
         session_sha256?: string | null;
+        video_resolutions?: Record<string, string>;
       }>(
         `SELECT quote_id, node_id, input_fingerprint, baseline_cost::text, reserved_cost::text, execution_id,
-                auth_user_id, session_sha256
+                auth_user_id, session_sha256, video_resolutions
          FROM tv_quote_confirmations
          WHERE workspace_id = $1 AND project_id = $2 AND (quote_id = $3 OR quote_id = $5) AND member_id = $4
            AND revoked_at IS NULL AND expires_at > clock_timestamp()
@@ -1699,7 +1706,11 @@ export function internalSuperAgentRoutes(
           model: String(node.data?.model ?? ''),
           prompt: String(node.data?.prompt ?? ''),
           ...(typeof node.data?.aspectRatio === 'string' ? { aspectRatio: node.data.aspectRatio } : {}),
-          ...(typeof node.data?.resolution === 'string' ? { resolution: node.data.resolution } : {}),
+          resolution: (node.type ?? node.data?.nodeType) === 'video'
+            ? context.resolutions.get(node.id) ?? quoteRow.video_resolutions?.[node.id]
+              ?? defaultVideoResolution(normalizeCloudMediaModel(String(node.data?.model ?? '')),
+                typeof node.data?.resolution === 'string' ? node.data.resolution : undefined)
+            : node.data?.resolution,
           ...(typeof node.data?.durationSec === 'number' ? { durationSec: node.data.durationSec } : {}),
         });
 

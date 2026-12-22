@@ -1,3 +1,4 @@
+import { estimateInputs } from './estimate-inputs.ts';
 import { createHmac } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
@@ -337,6 +338,7 @@ export function signQuoteCard(
   actor: Pick<WorkspaceActor, 'workspaceId' | 'memberId'>,
   inputFingerprint: string,
   costs: ReadonlyMap<string, bigint>,
+  resolutions?: ReadonlyMap<string, string>,
 ): string {
   return createHmac('sha256', secret)
     .update(
@@ -345,7 +347,7 @@ export function signQuoteCard(
         actor.workspaceId,
         actor.memberId,
         inputFingerprint,
-        [...costs].map(([key, v]) => [key, String(v)]),
+        [...costs].map(([key, v]) => [key, String(v), ...(resolutions?.has(key) ? [resolutions.get(key)] : [])]),
       ]),
     )
     .digest('hex');
@@ -453,7 +455,7 @@ async function price(
     },
     canvas.graph,
   );
-  const signature = signQuoteCard(secret, actor, inputFingerprint, costs);
+  const signature = signQuoteCard(secret, actor, inputFingerprint, costs, context.resolutions);
   const scopedIds = parseQuoteNodeScope(nodeScope);
   const card = {
     quoteId: inputFingerprint + signature,
@@ -467,7 +469,7 @@ async function price(
     ...(scopedIds && scopedIds.length > 1 ? { nodeIds: scopedIds } : {}),
     pricedNodeIds: [...costs.keys()],
   };
-  return { card, costs, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
+  return { card, costs, resolutions: context.resolutions, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
 }
 
 async function queue(
@@ -571,7 +573,7 @@ export function quotes(
       const body = await c.req.json();
       const order = action === 'retakes' ? retake.parse(body) : undefined;
       const input = order ?? batch.parse(body);
-      const { card, costs, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
+      const { card, costs, resolutions, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
       if (!sameSecret(quote, card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
       const { workspaceId, memberId } = actor;
       const session = await db.query(
@@ -586,6 +588,10 @@ export function quotes(
       const needsVoices = parsedGraph.nodes.some(node =>
         (order ? node.id === order.targetNodeId : costs.has(node.id)) && isSpeechNode(node));
       const catalog = needsVoices && media.catalog ? await media.catalog(actor) : [];
+      for (const node of parsedGraph.nodes) {
+        const resolution = resolutions.get(node.id);
+        if (resolution) node.data.resolution = resolution;
+      }
       const dispatchRef: { current: { runId: string; steps: Step[] } | null } = { current: null };
       const result = await transaction(db, async (client) => {
         // No network calls under row locks. Recheck the snapshot and project write access after pricing.
@@ -631,9 +637,9 @@ export function quotes(
         }
         const inserted = await client.query(
           `INSERT INTO tv_quote_confirmations
-          (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id,session_sha256)
-          VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
-          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, nodeScope ?? null, sessionHash],
+          (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id,session_sha256,video_resolutions)
+          VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`,
+          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, nodeScope ?? null, sessionHash, Object.fromEntries(resolutions)],
         );
         const confirmed = await client.query(
           `SELECT 1 FROM tv_quote_confirmations WHERE workspace_id=$1

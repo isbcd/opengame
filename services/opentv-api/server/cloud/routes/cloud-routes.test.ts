@@ -901,9 +901,9 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
       () => media500.estimate(TEST_ACTOR, { model: 'happywan-i2v' }),
       (err: unknown) =>
         err instanceof Denied
-        && err.status === 503
-        && err.message === 'MEDIA_UNAVAILABLE'
-        && String(err.detail ?? '').includes('MODEL_UNPRICED')
+        && err.status === 409
+        && err.message === 'MODEL_UNPRICED'
+        && String(err.detail ?? '').includes('Pricing is temporarily unavailable')
         && !String(err.detail ?? '').includes('amr.internal'),
     );
 

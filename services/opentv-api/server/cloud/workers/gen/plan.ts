@@ -1,3 +1,4 @@
+import { defaultVideoResolution } from '../../../../../../packages/opentv-shared/video-resolutions.ts';
 import type { Pool, PoolClient } from 'pg';
 import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-shared/types.ts';
 import { TV_MAX_BATCH_COUNT } from '../../../../../../packages/opentv-contracts/quote-scope.ts';
@@ -15,6 +16,7 @@ export interface StepMediaInput {
 }
 
 export interface StepStaticAsset {
+  durationSec?: number;
   assetId: string;
   role: StepMediaRole;
 }
@@ -201,12 +203,12 @@ function extractStaticAssets(targetKind: string, data: Record<string, unknown>):
   if (targetKind !== 'image' && targetKind !== 'video') return [];
   const out: StepStaticAsset[] = [];
   const seen = new Set<string>();
-  const push = (assetId: string | null, role: StepMediaRole) => {
+  const push = (assetId: string | null, role: StepMediaRole, durationSec?: unknown) => {
     if (!assetId) return;
     const key = `${role}:${assetId}`;
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ assetId, role });
+    out.push({ assetId, role, ...(typeof durationSec === 'number' ? { durationSec } : {}) });
   };
   if (Array.isArray(data.inputAssets)) {
     for (const item of data.inputAssets) {
@@ -216,7 +218,7 @@ function extractStaticAssets(targetKind: string, data: Record<string, unknown>):
       const assetId = extractStaticAssetId(rec);
       if (!assetId) continue;
       if (kind === 'video' && targetKind === 'video') {
-        push(assetId, 'video_ref');
+        push(assetId, 'video_ref', rec.durationSec);
         continue;
       }
       if (kind && kind !== 'image') continue;

@@ -111,7 +111,7 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
       generateAudio: false,
     });
     assert.equal(vidCredits, 250n);
-    const vidEstimateBody = calls[1].body!;
+    const vidEstimateBody = calls.at(-1)!.body!;
     assert.equal(vidEstimateBody.model, 'happywan');
     assert.equal('operation' in vidEstimateBody, false, 'must NOT hardcode operation="generations" on video pricing');
     assert.equal(vidEstimateBody.duration, 5);
@@ -124,7 +124,7 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
       aspectRatio: '9:16',
     });
     assert.equal(imgCredits, 250n);
-    const imgEstimateBody = calls[2].body!;
+    const imgEstimateBody = calls.at(-1)!.body!;
     assert.equal(imgEstimateBody.size, '1K');
     assert.equal(imgEstimateBody.resolution, '1K');
     assert.equal('operation' in imgEstimateBody, false);

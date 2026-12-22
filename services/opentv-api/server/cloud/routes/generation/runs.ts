@@ -23,7 +23,7 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
   // The merged schema has no executed_run_id. A confirmation maps to exactly one run.
   const run = digest(JSON.stringify([ws, quoteId]));
   const stage = (catalog?: CloudCatalogModelEntry[]) => transaction(db, async cx => {
-    const quote = await cx.query(`SELECT 1 FROM tv_quote_confirmations WHERE workspace_id=$1
+    const quote = await cx.query(`SELECT video_resolutions FROM tv_quote_confirmations WHERE workspace_id=$1
       AND project_id=$2 AND quote_id=$3 AND member_id=$4 AND revoked_at IS NULL
       AND confirmed_at<=now() AND expires_at>now()
       FOR UPDATE`, [ws, project, quoteId, memberId]);
@@ -41,6 +41,10 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
     const { rows: [row] } = await cx.query(`SELECT graph, revision::text FROM tv_canvases
       WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 FOR UPDATE`, [ws, project, canvas]);
     if (!row) return { error: 'Canvas not found', code: 404 } as const;
+    const resolutions = quote.rows[0]?.video_resolutions;
+    for (const item of row.graph.nodes) {
+      if (typeof resolutions?.[item.id] === 'string') item.data.resolution = resolutions[item.id];
+    }
     if (!catalog && input.media && Array.isArray(row.graph?.nodes) && row.graph.nodes.some((n: CanvasNode) =>
       (!node || n?.id === node) && isSpeechNode(n))) return null;
     const steps = planSteps(row.graph, node, catalog);

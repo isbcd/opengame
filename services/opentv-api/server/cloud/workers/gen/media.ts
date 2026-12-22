@@ -25,9 +25,9 @@ export interface Media {
   readAsset?(db: Pool, workspaceId: string, projectId: string, assetId: string): Promise<{ bytes: Uint8Array; contentType: string } | null>;
 }
 
-export function resolveNodeOutputAssetId(nodeData: Record<string, unknown> | undefined): { assetId: string; kind?: string; contentType: string } | null {
+export function resolveNodeOutputAssetId(nodeData: Record<string, unknown> | undefined): { assetId: string; kind?: string; contentType: string; durationSec?: number } | null {
   if (!nodeData) return null;
-  const pickFromAssets = (list: unknown): { assetId: string; kind?: string; contentType: string } | null => {
+  const pickFromAssets = (list: unknown): { assetId: string; kind?: string; contentType: string; durationSec?: number } | null => {
     if (!Array.isArray(list)) return null;
     for (const item of list) {
       if (!item || typeof item !== 'object') continue;
@@ -55,7 +55,7 @@ export function resolveNodeOutputAssetId(nodeData: Record<string, unknown> | und
         : kind === 'video' ? 'video/mp4'
         : kind === 'audio' ? 'audio/mpeg'
         : 'image/png';
-      return { assetId, kind, contentType };
+      return { assetId, kind, contentType, ...(typeof rec.durationSec === 'number' ? { durationSec: rec.durationSec } : {}) };
     }
     return null;
   };

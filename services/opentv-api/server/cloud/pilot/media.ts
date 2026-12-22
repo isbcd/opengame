@@ -1,3 +1,4 @@
+import { cloudVideoResolutions, defaultVideoResolution } from '../../../../../packages/opentv-shared/video-resolutions.ts';
 import { z } from 'zod';
 import { TV_MAX_BATCH_COUNT } from '../../../../../packages/opentv-contracts/quote-scope.ts';
 import { sanitizeSafeText } from '../../../../../packages/opentv-contracts/text-sanitize.ts';
@@ -155,6 +156,9 @@ async function parseUpstreamClientError(response: Response): Promise<Denied> {
 async function parseUpstreamServerError(response: Response): Promise<Denied> {
   const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
   const safeCode = normalizeUpstreamCode(rawCode, '');
+  if (response.status === 500 && safeCode === 'MODEL_UNPRICED') {
+    return new Denied(409, 'MODEL_UNPRICED', 'Pricing is temporarily unavailable for this model.');
+  }
   const safeMessage = sanitizeSafeText(rawMessage);
   const detail = safeCode && safeMessage && !safeMessage.toUpperCase().includes(safeCode)
     ? sanitizeSafeText(`${safeCode}: ${safeMessage}`)
@@ -367,6 +371,7 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.Proc
           : ['text-to-image', 'image-to-image'];
   const caps = (row.capabilities && typeof row.capabilities === 'object' ? row.capabilities : {}) as Record<string, unknown>;
   const speechVoices = audioSubKind === 'tts' ? catalogSpeechVoices(row, caps) : undefined;
+  const resolutions = modality === 'video' ? cloudVideoResolutions(bare, caps.resolutions) : caps.resolutions;
   return {
     id: modality === 'text' ? textId : `opendesign:${bare}`,
     name: String(row.display_name ?? row.name ?? bare),
@@ -380,7 +385,7 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.Proc
     description: typeof row.description === 'string' ? row.description : '',
     supportedModes,
     capabilities: {
-      ...(Array.isArray(caps.resolutions) ? { resolutions: caps.resolutions } : {}),
+      ...(Array.isArray(resolutions) && resolutions.length ? { resolutions } : {}),
       ...(Array.isArray(caps.durations) ? { durations: caps.durations } : {}),
       ...(Array.isArray(caps.ratios) ? { aspectRatios: caps.ratios } : {}),
     },
