@@ -1765,6 +1765,8 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(followUp, /Fast follow-up edits/);
   assert.match(followUp, /do NOT call `prototype_verify` or launch headless Chromium/);
   assert.match(followUp, /never call `write`\/`read`\/`edit` on `\/tmp\/\*`/);
+  assert.match(followUp, /batch independent `write` calls for distinct files/);
+  assert.doesNotMatch(followUp, /沙箱工作区正忙/);
   assert.match(followUp, /strictly mutually exclusive/);
   assert.match(followUp, /at most ONCE/);
 
@@ -1782,9 +1784,11 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(deckWithTpl, /designSystemId="vercel"/);
   assert.match(deckWithTpl, /16:9 split-pane/);
   assert.match(deckWithTpl, /\/workspace\/refs\/_attachments\//);
-  assert.match(deckWithTpl, /沙箱工作区正忙/);
+  assert.match(deckWithTpl, /Pilot executes concurrent sandbox calls in strict FIFO order/);
+  assert.match(deckWithTpl, /batch independent `write` calls for distinct files/);
+  assert.doesNotMatch(deckWithTpl, /沙箱工作区正忙/);
   assert.match(deckWithTpl, /≤ 55 KB total/);
-  assert.match(deckWithTpl, /cap post-write fixes to at most 2–3 targeted `edit` calls/);
+  assert.match(deckWithTpl, /cap post-write fixes to at most 0–2 targeted `edit` calls/);
   assert.match(deckWithTpl, /NEVER run `mkdir` on `\/workspace\/projects\/_outputs`/);
   assert.match(deckWithTpl, /INSIDE `parameters: \{ \.\.\. \}` \(NEVER as top-level fields/);
   assert.match(deckWithTpl, /save it directly inside `\/workspace\/projects\/_outputs\/`/);
@@ -1802,6 +1806,8 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   });
   assert.ok(mediaOnly);
   assert.match(mediaOnly, /Cloud sandbox path & tools rule/);
+  assert.match(mediaOnly, /batch independent `write` calls for distinct files/);
+  assert.doesNotMatch(mediaOnly, /沙箱工作区正忙/);
   assert.match(mediaOnly, /INSIDE `parameters: \{ \.\.\. \}` \(NEVER as top-level fields/);
   assert.match(mediaOnly, /save it directly inside `\/workspace\/projects\/_outputs\/`/);
 
@@ -1834,6 +1840,8 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   });
   assert.ok(readOnlyActive);
   assert.match(readOnlyActive, /Read-only Design project \(HARD GUARDRAIL\)/);
+  assert.match(readOnlyActive, /batch independent `read` calls in one turn/);
+  assert.doesNotMatch(readOnlyActive, /沙箱工作区正忙/);
   assert.match(readOnlyActive, /Archived Spec/);
   assert.match(readOnlyActive, /NEVER fall back to editing a different writable project/);
   assert.doesNotMatch(readOnlyActive, /Fast follow-up edits/);
