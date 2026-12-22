@@ -138,12 +138,16 @@ function notifyAccountListeners(): void {
   }
 }
 
-export function dispatchPrivateAccountChanged(signedOut: boolean, remote = false): void {
-  if (remote && !signedOut && getPrivateSwrIdentity()) {
+export function beginPrivateOwnerVerification(): void {
+  if (getPrivateSwrIdentity()) {
     verifyingOwner = true;
     privateCacheEpoch++;
     notifyPrivateIdentityChanged();
   }
+}
+
+export function dispatchPrivateAccountChanged(signedOut: boolean, remote = false): void {
+  if (remote && !signedOut) beginPrivateOwnerVerification();
   emitAccountChange(signedOut, remote);
 }
 

@@ -21,6 +21,10 @@ vi.mock('./trackingIdentity', async original => ({ ...await original<typeof impo
 vi.mock('./odSilentSignIn', async original => ({
   ...await original<typeof import('./odSilentSignIn')>(), startOdSilentSignInIfEligible: hooks.silentLogin,
 }));
+vi.mock('../api/amrSession', async original => ({
+  ...await original<typeof import('../api/amrSession')>(),
+  resolveAmrSession: async () => ({ target: null, failed: false }),
+}));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
 vi.mock('./entitlementModalBus', async importOriginal => ({

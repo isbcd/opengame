@@ -9,9 +9,13 @@ import { AUTH_PENDING_DRAFT_KEY, readAuthPendingDraft, saveAuthPendingDraft } fr
 import { resetOdSessionChannelForTest } from './odSessionChannel';
 import { useOwnerVerification } from './useStudioDraftBoundary';
 import { activeWorkspaceInterval } from './workspaceRefresh';
-import { dispatchPrivateAccountChanged, getPrivateSwrIdentity, isVerifyingPrivateOwner, setPrivateSwrIdentity } from './swrCache';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, dispatchPrivateAccountChanged, getPrivateSwrIdentity, isVerifyingPrivateOwner, setPrivateSwrIdentity } from './swrCache';
 
 const request = vi.hoisted(() => {
+  const scope = crypto.randomUUID();
+  vi.stubGlobal('BroadcastChannel', class extends BroadcastChannel {
+    constructor(name: string) { super(scope + ':' + name); }
+  });
   const meta = document.createElement('meta');
   meta.name = 'od-public-base';
   meta.content = '/studio';
@@ -24,7 +28,10 @@ const request = vi.hoisted(() => {
 });
 vi.mock('./gatewayClient', () => ({ gatewayRequest: request }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
-afterAll(() => resetOdSessionChannelForTest());
+afterAll(() => {
+  resetOdSessionChannelForTest();
+  vi.unstubAllGlobals();
+});
 
 it.each(['a', 'b'])('protects private drafts while the console account reread is pending, then verifies %s', async userId => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -41,8 +48,27 @@ it.each(['a', 'b'])('protects private drafts while the console account reread is
   }
   try {
     act(() => root.render(createElement(Consumer)));
+    const amr = Promise.withResolvers<Response>();
+    const resolve = vi.spyOn(globalThis, 'fetch').mockReturnValue(amr.promise);
+    const submission = Promise.withResolvers<void>();
+    const epoch = getPrivateStorageEpoch();
+    const commit = vi.fn();
+    const completion = submission.promise.then(() => {
+      if (isCurrentPrivateStorageEpoch(epoch)) commit();
+    });
     await act(async () => {
       consolePage.postMessage('changed');
+      await vi.waitFor(() => expect(resolve).toHaveBeenCalled());
+    });
+    expect(isVerifyingPrivateOwner()).toBe(true);
+    expect(readAuthPendingDraft()).toBeNull();
+    saveAuthPendingDraft({ action: 'create_project', instruction: 'late write' });
+    expect(JSON.parse(safeSessionStorage()!.getItem(AUTH_PENDING_DRAFT_KEY)!)).toEqual(saved);
+    submission.resolve();
+    await completion;
+    expect(commit).not.toHaveBeenCalled();
+    await act(async () => {
+      amr.resolve(Response.json({ current: { appUserId: userId, sessionId: 'test' } }));
       await vi.waitFor(() => expect(request).toHaveBeenCalled());
     });
     expect(isVerifyingPrivateOwner()).toBe(true);
@@ -59,6 +85,7 @@ it.each(['a', 'b'])('protects private drafts while the console account reread is
       expect(safeSessionStorage()?.getItem(AUTH_PENDING_DRAFT_KEY)).toBeNull();
     }
   } finally {
+    vi.restoreAllMocks();
     consolePage.close();
     act(() => root.unmount());
     setPrivateSwrIdentity(null);
