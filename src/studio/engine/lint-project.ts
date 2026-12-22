@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { readCompositionTree } from './composition-error.ts';
+import { CloudError } from '../../contracts/errors.ts';
+import { checkCompositionDepth } from './composition-error.ts';
 import {
   CSS_URL_RE,
   checkSubCompositionUsability,
@@ -466,6 +467,9 @@ function lintDuplicateAudioTracksVirtual(
             const subHtml = project.readText(normalized);
             if (subHtml) {
               const subDoc = parseHTMLContent(subHtml);
+              if (!subDoc.documentElement) {
+                throw new CloudError('INVALID_ARGUMENT', 'Cannot read composition HTML. Check the root element in index.html and its linked compositions.');
+              }
               const subRoot = subDoc.querySelector('[data-composition-id]') ?? subDoc.body;
               if (subRoot) {
                 visit(subRoot, subDoc, new Map(), nextOrigin, nextSlots, [...mounting, normalized]);
@@ -481,7 +485,7 @@ function lintDuplicateAudioTracksVirtual(
   };
 
   const rootDoc = parseHTMLContent(rootHtml);
-  readCompositionTree(() => visit(rootDoc, rootDoc, new Map(), 0, [], [entryFile]));
+  visit(rootDoc, rootDoc, new Map(), 0, [], [entryFile]);
 
   const findings: HyperframeLintFinding[] = [];
   for (let i = 0; i < spans.length; i++) {
@@ -572,7 +576,7 @@ export interface DisklessLintSummary extends ProjectLintResult {
  */
 export async function lintProjectInMemory(
   project: VirtualProjectReader,
-  options: { entryFile?: string; host?: 'studio' | 'cli'; distributed?: boolean } = {},
+  options: { entryFile?: string; host?: 'studio' | 'cli'; distributed?: boolean; entry?: 'lint' | 'export' } = {},
 ): Promise<DisklessLintSummary> {
   const entryFile = normalizeVirtualPath(options.entryFile ?? 'index.html');
   const rootHtml = project.readText(entryFile);
@@ -628,7 +632,7 @@ export async function lintProjectInMemory(
     }
   }
 
-  // Run the existing recursive walk before costly script analysis. Keep diagnostic order below.
+  checkCompositionDepth(project, [entryFile, ...subCompEntries.map((sub) => sub.path)], options.entry ?? 'lint');
   const duplicateAudio = lintDuplicateAudioTracksVirtual(project, rootHtml, entryFile);
   const projectFontFamilies = extractDeclaredFontFamilies(project, allHtmlSources);
   const results: ProjectLintResult['results'] = [];

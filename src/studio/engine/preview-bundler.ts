@@ -1,3 +1,4 @@
+import { checkCompositionDepth } from './composition-error.ts';
 import { withRootPathsRelative } from './preview-root-paths.ts';
 import { formatFileVersion } from '../etag.ts';
 import { standaloneHtmlSources } from './standalone-html-sources.ts';
@@ -105,6 +106,7 @@ export interface FontCssCachePort {
 }
 
 export interface BundlePreviewOptions {
+  readonly depthLogEntry?: 'preview';
   readonly entryFile?: string;
   /** Origin serving Studio's static bridge, only for a token-enabled document. */
   readonly bridgeOrigin?: string;
@@ -801,7 +803,7 @@ export async function bundlePreviewInMemory(
   options: BundlePreviewOptions = {},
 ): Promise<string | null> {
   const entryFile = normalizeVirtualPath(options.entryFile ?? 'index.html');
-  const rawEntry = project.readText(entryFile);
+  const rawEntry = checkCompositionDepth(project, [entryFile], options.depthLogEntry);
   if (rawEntry === null) return null;
 
   const runtimeUrl = options.runtimeUrl ?? '/api/runtime.js';
@@ -812,13 +814,11 @@ export async function bundlePreviewInMemory(
   let entryHtml = rawEntry;
   let sourceDir = virtualDirname(entryFile);
   if (isTemplateEntry(rawEntry) && entryFile !== 'index.html') {
-    const indexHtml = project.readText('index.html');
-    if (indexHtml !== null) {
-      const shell = extractStandaloneEntryFromIndex(indexHtml, entryFile, rawEntry);
-      if (shell) {
-        entryHtml = shell;
-        sourceDir = '';
-      }
+    const indexHtml = checkCompositionDepth(project, ['index.html'], options.depthLogEntry);
+    const shell = indexHtml === null ? null : extractStandaloneEntryFromIndex(indexHtml, entryFile, rawEntry);
+    if (shell) {
+      entryHtml = shell;
+      sourceDir = '';
     }
   }
 
@@ -1091,7 +1091,7 @@ export async function buildSubCompositionHtmlInMemory(
   options: BundlePreviewOptions = {},
 ): Promise<string | null> {
   const compPath = normalizeVirtualPath(compPathInput);
-  const rawComp = project.readText(compPath);
+  const rawComp = checkCompositionDepth(project, [compPath, 'index.html'], options.depthLogEntry);
   if (rawComp === null) return null;
 
   const runtimeUrl = options.runtimeUrl ?? '/api/runtime.js';
