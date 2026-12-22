@@ -19,7 +19,7 @@ import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
-import { requestStudioLogout } from './hostedSignout';
+import { isSigningOut, requestStudioLogout, shareHostedSignout, useSigningOut } from './hostedSignout';
 import { mergedSignoutEnabled, announceOdSessionChange, bindStudioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
@@ -612,10 +612,12 @@ subscribeRemoteAccountChange(change => {
   }
 });
 
-export async function signOutHostedAccount(options?: { skipProviderRefresh?: boolean; account?: CloudAccountSummary | null }): Promise<CloudAccountSummary> {
+type SignoutOptions = { skipProviderRefresh?: boolean; account?: CloudAccountSummary | null };
+export const signOutHostedAccount = (options?: SignoutOptions) => shareHostedSignout(() => performHostedSignout(options));
+async function performHostedSignout(options?: SignoutOptions): Promise<CloudAccountSummary> {
   const account = options?.account ?? hostedAccountSummary;
   const change = hostedAccountChange;
-  const { owner, pending, outcome, remaining } = await requestStudioLogout(account, hostedAccountSummary?.appUserId, () => change === hostedAccountChange);
+  const { owner, pending, outcome, remaining, mode } = await requestStudioLogout(account, hostedAccountSummary?.appUserId, () => change === hostedAccountChange);
   if (outcome === 'conflict') {
     finishLaneLogout(pending);
     rereadHostedAccount();
@@ -627,7 +629,7 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
     confirmHostedLogout();
     if (!options?.skipProviderRefresh) notifyProvidersChanged();
     dispatchCloudSignOutAccountChanged();
-    return signOutMergedSiteAmrSessionBeforeNavigation(owner, fetch, remaining()).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
+    return signOutMergedSiteAmrSessionBeforeNavigation(owner, fetch, remaining(), mode).catch(error => console.warn('[auth] Merged-site AMR sign-out failed', error));
   });
   if (notice === 'logout') announceOdSessionChange('logout');
   // Replace the private page only after retiring local account state.
@@ -936,6 +938,7 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
     if (inGenerator) void billing.then(notifyProvidersChanged);
   }, [accountState, inGenerator, refresh]);
   async function action(name: AccountAction, cardAttribution?: EntryAttribution, fallbackEntryId?: string, options?: { v2Area?: V2Area }) {
+    if (name === 'logout' && isSigningOut()) return;
     const fallbackSignInHook = accountState === 'reauth-required'
       ? 'session_expired_401'
       : inGenerator
@@ -979,11 +982,12 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
 }
 
 /** Signed out: the multimodal sign-in guide. Otherwise the sign-in status card: browser authorization, expiry, failure, connected. */
-export function AccountStatus({ account, busy, action, showToast, renderSignIn, onOpenBrowserSignIn, v2Page = 'account' }: {
+export function AccountStatus({ account, busy: localBusy, action, showToast, renderSignIn, onOpenBrowserSignIn, v2Page = 'account' }: {
   account: AccountSummary; busy: boolean; action: (name: AccountAction, cardAttribution?: EntryAttribution, fallbackEntryId?: string, options?: { v2Area?: V2Area }) => void | Promise<void>; showToast: ShowToast;
   renderSignIn?: () => ReactNode; onOpenBrowserSignIn?: () => void; v2Page?: V2Page;
 }) {
   const { t } = useI18n();
+  const signingOut = useSigningOut(), busy = localBusy || signingOut;
   const [linkCopied, setLinkCopied] = useState(false);
   const copyTimerRef = useRef<number | undefined>(undefined);
   const signInGuideEntryIdRef = useRef<string | undefined>(undefined);
@@ -1013,6 +1017,7 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
   const signInIcon = expired || failure
     ? <RemixIcon name={retry ? 'refresh-line' : 'login-box-line'} size={17} />
     : <span className="om-opendesign-mark" aria-hidden="true" />;
+  const signOut = <Button variant="ghost" className="om-button h-auto" onClick={() => void action('logout')} disabled={busy} aria-busy={signingOut}>{signingOut ? t('Signing out…') : t('Sign out')}</Button>;
   const signIn = <Button variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void action('login', undefined, signInGuideEntryIdRef.current ?? signInGuideEntryId, showSignInGuide ? { v2Area: 'entitlement_gate' } : undefined)}>{signInIcon}{t(retry ? 'Retry' : expired || failure ? 'Sign in again' : 'Sign in with OpenDesign')}</Button>;
   // When the service cannot install the sign-in component itself, this command installs it where the service looks,
   // independent of the terminal's PATH; Retry then finds it without a restart.
@@ -1050,7 +1055,7 @@ export function AccountStatus({ account, busy, action, showToast, renderSignIn, 
     {authUrl && <><p className="om-muted">{t('Or copy this link to open it in another browser:')}</p><pre className="om-code-block" data-account-auth-url>{authUrl}</pre></>}
     {account.error && <p className="om-muted" role="alert">{t(account.error)}</p>}
     {command && <pre className="om-code-block">{command}</pre>}</div>
-    <div className="om-settings-actions">{signedIn ? <Button variant="ghost" className="om-button h-auto" onClick={() => void action('logout')} disabled={busy}>{busy && mergedSignoutEnabled() ? t('Signing out…') : t('Sign out')}</Button> : pending ? <>{browserLink}{copyAuthLinkButton}<Button variant="ghost" className="om-button h-auto" disabled={busy || syncing} onClick={() => void action('cancel')}>{t('Cancel')}</Button></> : expired ? <>{signIn}<Button variant="ghost" className="om-button h-auto" onClick={() => void action('logout')} disabled={busy}>{busy && mergedSignoutEnabled() ? t('Signing out…') : t('Sign out')}</Button></> : <>{signIn}{command && <Button variant="ghost" className="om-button h-auto" onClick={() => void copyCommand()}>{t('Copy command')}</Button>}{failure === 'credentials_rejected' && <a className="om-button" href={`${GITHUB_REPOSITORY}/issues/new/choose`} target="_blank" rel="noreferrer">{t('Report an issue')}<RemixIcon name="external-link-line" size={15} /></a>}</>}</div>
+    <div className="om-settings-actions">{signedIn ? signOut : pending ? <>{browserLink}{copyAuthLinkButton}<Button variant="ghost" className="om-button h-auto" disabled={busy || syncing} onClick={() => void action('cancel')}>{t('Cancel')}</Button></> : expired ? <>{signIn}{signOut}</> : <>{signIn}{command && <Button variant="ghost" className="om-button h-auto" onClick={() => void copyCommand()}>{t('Copy command')}</Button>}{failure === 'credentials_rejected' && <a className="om-button" href={`${GITHUB_REPOSITORY}/issues/new/choose`} target="_blank" rel="noreferrer">{t('Report an issue')}<RemixIcon name="external-link-line" size={15} /></a>}</>}</div>
   </section>;
 }
 

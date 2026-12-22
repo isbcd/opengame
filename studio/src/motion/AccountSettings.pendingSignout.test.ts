@@ -83,6 +83,7 @@ it.each(['initial', 'automatic retry'])('waits for the pending %s before either 
   expectRetained();
   lookup.resolve(resolve());
   expect((await logout).state).toBe('signed-out');
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'GET')).toHaveLength(phase === 'initial' ? 1 : 2);
   expect(posts().map(([url]) => url)).toEqual(['/auth/logout', 'https://accounts.example.test/api/auth/sign-out']);
   expect(JSON.parse(String(posts()[1][1]?.body))).toEqual({ expectedAppUserId: owner.appUserId, expectedSessionId: owner.sessionId });
 });
@@ -116,13 +117,69 @@ it.each(['login', 'switch', 'changed', 'signed_out'])('discards a pending result
   expect(studioSignoutOwner(owner.appUserId)?.sessionId).toBeUndefined();
 });
 
-it('rejects a pending result from a different console account', async () => {
+const localCases = [
+  ['expired', () => new Response(null, { status: 401 })],
+  ['empty', () => Response.json({ current: null, candidates: [] })],
+  ['different account', () => resolve({ appUserId: 'other', sessionId: 'different' })],
+] as const;
+
+function expectStudioOnly() {
+  expect(posts().map(([url]) => url)).toEqual(['/auth/logout']);
+  expect(getHostedAccountState()).toBe('signed-out');
+  expect(replace).toHaveBeenCalledOnce();
+  expect(sent).toHaveBeenCalledExactlyOnceWith('changed');
+}
+
+it.each(localCases)('signs out only Studio when the pending lookup confirms %s', async (_, reply) => {
   const lookup = Promise.withResolvers<Response>();
   fetcher.mockReturnValueOnce(lookup.promise);
   await signIn();
   const logout = signOutHostedAccount();
-  lookup.resolve(resolve({ appUserId: 'other', sessionId: 'different' }));
+  await flush();
+  expectRetained();
+  lookup.resolve(reply());
+  await logout;
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expectStudioOnly();
+});
+
+it.each(localCases)('remembers %s before the click without retrying or adopting a new session', async (_, reply) => {
+  fetcher.mockResolvedValueOnce(reply());
+  await signIn();
+  await flush();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await signOutHostedAccount();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expectStudioOnly();
+});
+
+it.each(['signed-in', 'reauth-required'] as const)('allows local logout without an app account ID (%s)', async state => {
+  request.mockResolvedValueOnce({ authenticated: true, user: { id: 'local' } });
+  const account = await syncHostedAccountAfterSignIn();
+  if (!account) throw new Error('Missing Studio summary');
+  expect(account.appUserId).toBeNull();
+  sent.mockClear();
+  await signOutHostedAccount({ account: { ...account, state } });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expectStudioOnly();
+});
+
+it.each([
+  ['404', () => new Response(null, { status: 404 })],
+  ['invalid JSON', () => new Response('{')],
+  ['missing current', () => Response.json({})],
+  ['missing session ID', () => Response.json({ current: { appUserId: 'other' } })],
+  ['invalid envelope', () => Response.json({ ...owner, current: false })],
+  ['conflicting envelope', () => Response.json({ ...owner, current: null })],
+] as const)('keeps both sessions after an inconclusive response (%s)', async (_, reply) => {
+  const lookup = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(lookup.promise).mockResolvedValueOnce(reply());
+  await signIn();
+  const logout = signOutHostedAccount();
+  lookup.resolve(reply());
   await expect(logout).rejects.toThrow('Could not sign out');
+  await flush();
+  expect(fetcher).toHaveBeenCalledTimes(2);
   expectRetained();
 });
 
@@ -173,9 +230,9 @@ it('shares the three-second budget between the lookup and navigation', async () 
   await vi.advanceTimersByTimeAsync(1);
   expect(replace).toHaveBeenCalledOnce();
   await logout;
-  confirmation.resolve(resolve());
+  confirmation.resolve(new Response(null, { status: 204 }));
   await flush();
-  expect(posts()).toHaveLength(1);
+  expect(posts()).toHaveLength(2);
   expect(sent).toHaveBeenCalledExactlyOnceWith('changed');
 });
 
@@ -195,14 +252,15 @@ it('retries a stalled background lookup only once and ignores the old result', a
 it('keeps a later same-account session when the original request finishes after the click', async () => {
   const lookup = Promise.withResolvers<Response>();
   fetcher.mockReturnValueOnce(lookup.promise).mockResolvedValueOnce(Response.json({ ok: true }))
-    .mockResolvedValueOnce(resolve(replacement));
+    .mockResolvedValueOnce(new Response(null, { status: 409 })).mockResolvedValueOnce(resolve(replacement));
   await signIn();
   const logout = signOutHostedAccount();
   await flush();
   expectRetained();
   lookup.resolve(resolve());
   await logout;
-  expect(posts().map(([url]) => url)).toEqual(['/auth/logout']);
+  expect(fetcher.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'POST', 'POST', 'GET']);
+  expect(JSON.parse(String(posts()[1][1]?.body))).toEqual({ expectedAppUserId: owner.appUserId, expectedSessionId: owner.sessionId });
   expect(sent).toHaveBeenCalledExactlyOnceWith('changed');
 });
 
@@ -237,4 +295,31 @@ it('bounds the local request too and ignores a late response', async () => {
   expect(posts()).toHaveLength(1);
   expect(sent).not.toHaveBeenCalled();
   expect(replace).not.toHaveBeenCalled();
+});
+
+it('shares a pending sign-out between Settings and the account menu', async () => {
+  const lookup = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(lookup.promise);
+  await signIn();
+  const settings = signOutHostedAccount({ skipProviderRefresh: true });
+  const menu = signOutHostedAccount();
+  lookup.resolve(resolve());
+  await Promise.all([settings, menu]);
+  expect(posts().map(([url]) => url)).toEqual(['/auth/logout', 'https://accounts.example.test/api/auth/sign-out']);
+  expect(menu).toBe(settings);
+  expect(replace).toHaveBeenCalledOnce();
+});
+
+it('releases the shared sign-out after failure so either entry point can retry', async () => {
+  const lookup = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(lookup.promise);
+  await signIn();
+  const menu = signOutHostedAccount();
+  const settings = signOutHostedAccount({ skipProviderRefresh: true });
+  lookup.resolve(new Response(null, { status: 503 }));
+  await Promise.all([expect(menu).rejects.toThrow(), expect(settings).rejects.toThrow(), flush()]);
+  expectRetained();
+  expect(menu).toBe(settings);
+  await signOutHostedAccount({ skipProviderRefresh: true });
+  expect(posts()).toHaveLength(2);
 });

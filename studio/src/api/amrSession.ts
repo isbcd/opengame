@@ -19,9 +19,11 @@ async function fetchWithTimeout(fetcher: typeof fetch, input: string, init: Requ
   return fetcher(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
 }
 
-function parseAmrSession(raw: unknown): AmrSessionTarget | null {
+function parseAmrSession(raw: unknown, binding: boolean): AmrSessionTarget | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const payload = raw as AmrSessionResponse;
+  // A malformed envelope cannot supply a binding through unrelated top-level fields.
+  if (binding && 'current' in payload && (!payload.current || typeof payload.current !== 'object' || Array.isArray(payload.current))) return null;
   const nested = payload.current && typeof payload.current === 'object' && !Array.isArray(payload.current)
     ? payload.current as AmrSessionResponse
     : payload;
@@ -30,17 +32,27 @@ function parseAmrSession(raw: unknown): AmrSessionTarget | null {
     : null;
 }
 
-export async function resolveAmrSession(fetcher: typeof fetch, origin: string, redirect?: RequestRedirect): Promise<{ target: AmrSessionTarget | null; failed: boolean }> {
+export async function resolveAmrSession(
+  fetcher: typeof fetch, origin: string, mode: 'binding' | 'recheck' = 'recheck',
+): Promise<{ target: AmrSessionTarget | null; failed: boolean; absent?: boolean }> {
+  const binding = mode === 'binding';
   try {
     const response = await fetchWithTimeout(fetcher, `${origin}/api/auth/account/resolve`, {
-      method: 'GET', credentials: 'include', cache: 'no-store', ...(redirect && { redirect }), headers: { Accept: 'application/json' },
+      method: 'GET', credentials: 'include', cache: 'no-store', ...(binding && { redirect: 'error' }), headers: { Accept: 'application/json' },
     }, AMR_RESOLVE_TIMEOUT_MS);
-    if (response.status === 401 || response.status === 404) return { target: null, failed: false };
+    if (response.status === 401) return { target: null, failed: false, ...(binding && { absent: true }) };
+    if (response.status === 404) return { target: null, failed: binding };
     if (!response.ok) throw new Error(`AMR account resolve failed (${response.status})`);
-    return { target: parseAmrSession(await response.json().catch(() => {
-      // fail-open: malformed account data is treated as no current session.
+    const raw: unknown = await response.json().catch(() => {
+      // fail-open: preserve legacy rechecks. A binding treats this as a failed lookup below.
       return null;
-    })), failed: false };
+    });
+    if (binding && raw && typeof raw === 'object' && 'current' in raw && raw.current === null
+      && !('appUserId' in raw) && !('sessionId' in raw)) {
+      return { target: null, failed: false, absent: true };
+    }
+    const target = parseAmrSession(raw, binding);
+    return { target, failed: binding && !target };
   } catch (error) {
     console.warn('[auth] Failed to resolve AMR session during merged-site logout', error);
     return { target: null, failed: true };

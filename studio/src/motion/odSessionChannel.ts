@@ -187,10 +187,14 @@ function broadcastAmrAuthSession(message: Exclude<AmrAuthSessionMessage, { type:
 
 // A pending lookup belongs to one signed-in Studio account. Never replace a
 // verified binding during a summary refresh, even after another console login.
+type BindingResult = AmrSessionTarget | 'studio-only' | null;
+export type SignoutMode = 'recheck' | 'direct' | 'studio-only';
+
 interface SignoutBinding {
   appUserId: string;
   sessionId?: string;
-  pending?: Promise<AmrSessionTarget | null>;
+  studioOnly?: boolean;
+  pending?: Promise<BindingResult>;
   cancel?: () => void;
   requested?: boolean;
 }
@@ -203,13 +207,13 @@ export function mergedSignoutEnabled(): boolean {
 function startBinding(entry: SignoutBinding, origin: string, fetcher: typeof fetch, retry: boolean): void {
   entry.requested = false;
   let timer: ReturnType<typeof setTimeout>;
-  const interrupted = new Promise<null | { target: null }>(resolve => {
+  const interrupted = new Promise<null | { target: null; absent?: false }>(resolve => {
     entry.cancel = () => resolve(null);
     // Bound even a stalled response body or a fetch implementation ignoring abort.
     timer = setTimeout(() => resolve({ target: null }), AMR_RESOLVE_TIMEOUT_MS);
   });
   const unsubscribe = subscribeMergedSessionChanges(() => entry.cancel?.());
-  entry.pending = Promise.race([resolveAmrSession(fetcher, origin, readPublicBase() ? 'error' : undefined), interrupted]).then(result => {
+  entry.pending = Promise.race([resolveAmrSession(fetcher, origin, readPublicBase() ? 'binding' : 'recheck'), interrupted]).then(result => {
     clearTimeout(timer);
     unsubscribe();
     if (binding !== entry) return null;
@@ -218,6 +222,10 @@ function startBinding(entry: SignoutBinding, origin: string, fetcher: typeof fet
     if (result?.target?.appUserId === entry.appUserId) {
       entry.sessionId = result.target.sessionId;
       return result.target;
+    }
+    if (result?.absent || result?.target) {
+      entry.studioOnly = true;
+      return 'studio-only';
     }
     // A retry owns a separate promise. A click waiting on this one cannot
     // follow it into a login that happened after the click.
@@ -244,8 +252,9 @@ export function studioSignoutOwner(appUserId?: string | null): StudioSignoutOwne
 }
 
 /** Only the request already running at click time may authorize this logout. */
-export function pendingStudioSignoutOwner(appUserId: string): Promise<AmrSessionTarget | null> {
+export function pendingStudioSignoutOwner(appUserId: string): Promise<BindingResult> {
   const entry = binding;
+  if (entry?.appUserId === appUserId && entry.studioOnly) return Promise.resolve('studio-only');
   if (entry?.appUserId === appUserId && entry.pending) {
     // If this attempt fails, prepare one fresh binding for the next click.
     entry.requested = true;
@@ -264,18 +273,24 @@ async function signOutMergedSiteAmrSessionInternal(
   owner: StudioSignoutOwner | null,
   fetcher: typeof fetch,
   state?: AmrSignoutNotificationState,
+  direct = false,
 ): Promise<void> {
   const config = readAmrSignoutConfig();
   if (!config || !owner?.appUserId) return;
-  const resolved = await resolveAmrSession(fetcher, config.origin);
-  if (resolved.failed) {
-    broadcastAmrAuthSession('changed', state);
-    return;
+  if (!direct) {
+    const resolved = await resolveAmrSession(fetcher, config.origin);
+    if (resolved.failed) {
+      broadcastAmrAuthSession('changed', state);
+      return;
+    }
+    if (!resolved.target || state?.timedOut) return;
+    // A post-click read may only confirm the previously verified binding.
+    if (resolved.target.appUserId !== owner.appUserId || resolved.target.sessionId !== owner.sessionId) {
+      broadcastAmrAuthSession('changed', state);
+      return;
+    }
   }
-  if (!resolved.target || state?.timedOut) return;
-  // A resolve after the click can only confirm the original binding. A newer
-  // login for the same account may already own the browser cookie.
-  if (!owner.sessionId?.trim() || resolved.target.appUserId !== owner.appUserId || resolved.target.sessionId !== owner.sessionId) {
+  if (!owner.sessionId?.trim()) {
     broadcastAmrAuthSession('changed', state);
     return;
   }
@@ -318,8 +333,13 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
   owner: StudioSignoutOwner | null,
   fetcher: typeof fetch = fetch,
   timeoutMs = AMR_SIGNOUT_NAVIGATION_TIMEOUT_MS,
+  mode: SignoutMode = 'recheck',
 ): Promise<'logout' | 'changed'> {
   const config = readAmrSignoutConfig();
+  if (mode === 'studio-only' || timeoutMs <= 0) {
+    broadcastAmrAuthSession('changed');
+    return 'changed';
+  }
   if (!owner?.appUserId || !config) return 'logout';
   const state: AmrSignoutNotificationState = { timedOut: false };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -333,7 +353,7 @@ export async function signOutMergedSiteAmrSessionBeforeNavigation(
   });
   try {
     await Promise.race([Promise.all([
-      signOutMergedSiteAmrSessionInternal(owner, fetcher, state),
+      signOutMergedSiteAmrSessionInternal(owner, fetcher, state, mode === 'direct'),
       config.logout && postMergedStudioLogout(fetcher, config.logout, owner),
     ]), timeout]);
     // A recheck notice must not be followed by a logout on the other channel.

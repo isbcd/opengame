@@ -21,9 +21,10 @@ import { send } from './reporting';
 import { repositorySupportLinks } from './githubRepository';
 import { openDesignLocalizedUrl, siteOrigin } from './navigationUrls';
 import type { SettingsSection } from './workspacePageRouting';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
+import { isSigningOut, useSigningOut } from './hostedSignout';
 import { mergedSignoutEnabled } from './odSessionChannel';
 import { StartEntry } from './StartEntry';
 import { AccountAvatar, BalanceMenuItem, YearEndAccountMenuItem, planLabel, quotaShare } from './BalanceEntry';
@@ -114,18 +115,15 @@ export function ApplicationAccountMenu({
   const userName = account?.user?.name?.trim() || account?.user?.email?.trim() || t('Account');
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
   const merged = mergedSignoutEnabled();
-  const [signingOut, setSigningOut] = useState(false);
+  const signingOut = useSigningOut();
   const toast = useToast();
   async function signOut() {
-    if (signingOut) return;
-    if (merged) setSigningOut(true);
+    if (isSigningOut()) return;
     try {
       await signOutHostedAccount({ account });
     } catch {
       if (merged) toast.showToast(t('Sign-out failed. Please try again.'), 'error');
       else openSettings('account');
-    } finally {
-      if (merged) setSigningOut(false);
     }
   }
 
