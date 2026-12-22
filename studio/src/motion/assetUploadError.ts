@@ -17,7 +17,7 @@ const mediaTicketFailures = new Map<string, AssetUploadReason>([
   ['Media file failed decode validation', 'unreadable'],
 ]);
 
-export function uploadConfirmationError(status: number, data: { error?: string; applied?: boolean }) {
+export function uploadPollError(status: number, data: { error?: string; applied?: boolean }) {
   const reason = status === 400 && data.applied === false && data.error
     ? mediaTicketFailures.get(data.error) : undefined;
   return reason ? new AssetUploadError('rejected', reason) : new AssetUploadError('unknown');

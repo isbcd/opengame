@@ -186,9 +186,16 @@ describe('cloud library upload', () => {
     await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'unknown' });
   });
 
-  it('recognizes the worker format error on the initial confirmation', async () => {
-    pollingUpload(() => Response.json({ error: formatError, applied: false }, { status: 400 }));
-    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'rejected', reason: 'unsupported' });
+  it.each([
+    [400, formatError, 'unsupported'],
+    [413, 'Staged upload object exceeds declared byte limit', 'size'],
+    [410, 'Upload ticket has expired', undefined],
+    [403, 'Upload ticket belongs to another workspace member', undefined],
+    [404, 'Upload ticket not found', undefined],
+    [400, 'Companion font license upload was not found in storage', undefined],
+  ] as const)('preserves initial confirmation refusals (%s, %s)', async (status, error, reason) => {
+    pollingUpload(() => Response.json({ error, applied: false }, { status }));
+    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'rejected', reason });
   });
 
   it('keeps a commit that outlasts polling uncertain without uploading again', async () => {
