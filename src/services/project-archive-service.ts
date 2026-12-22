@@ -766,9 +766,7 @@ export class ProjectArchiveService {
       requireArchiveEntry(proj.title, proj.files);
     }
 
-    // Claim the idempotency receipt atomically with a unique lease token before creating any
-    // projects so overlapping upload retries cannot create duplicate projects while an active
-    // import periodically refreshes its lease, whereas a genuinely quiet/crashed claim can be reclaimed.
+    // A unique lease fences overlapping retries while allowing recovery after a crash.
     input.signal?.throwIfAborted();
     phase('create');
     const leaseToken = randomUUID();

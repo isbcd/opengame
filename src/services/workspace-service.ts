@@ -449,7 +449,6 @@ export class WorkspaceService {
       if (archive) await uploadArchiveBlob(this.storage, upload.s3Key, upload.buffer, upload.mimeType);
       else await this.storage.putBlobIfAbsent(upload.s3Key, upload.buffer, upload.mimeType);
     }
-
     observeArchiveImport(() => archive?.onPhase?.('create'));
     const result = await this.db.transaction(async (tx) => {
       if (input.requestId && inputHash) {
