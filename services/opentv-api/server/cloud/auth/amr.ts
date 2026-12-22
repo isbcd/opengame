@@ -108,6 +108,7 @@ const audioSpeechPath = standaloneApiPrefix + '/v1/media/audio/speech';
 const audioMusicPath = standaloneApiPrefix + '/v1/media/audio/music';
 const audioSoundEffectsPath = standaloneApiPrefix + '/v1/media/audio/sound-effects';
 const audioTaskPath = standaloneApiPrefix + '/v1/media/audio/tasks';
+export const chatTimeoutMs = 120_000;
 const chatCompletionsPath = '/v1/chat/completions';
 
 export function amr(
@@ -135,6 +136,7 @@ export function amr(
     body?: string,
     origin: URL = base,
     timeoutMs = 30_000,
+    includeRole = true,
   ) {
     return request(new URL(path, origin), {
       method: body ? 'POST' : 'GET', body, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
@@ -142,7 +144,7 @@ export function amr(
         'x-internal-token': token!,
         'x-workspace-team-id': actor.workspaceId,
         'x-workspace-member-id': actor.memberId,
-        'x-workspace-role': actor.role,
+        ...(includeRole && { 'x-workspace-role': actor.role }),
         ...(key && { 'Idempotency-Key': key }),
         ...(body && { 'Content-Type': 'application/json' }),
       },
@@ -206,6 +208,7 @@ export function amr(
       let targetPath = videoPath;
       let targetOrigin = base;
       let timeoutMs = 30_000;
+      let includeRole = true;
       if (modality === 'image') {
         let hasReferenceImages = false;
         try {
@@ -219,7 +222,8 @@ export function amr(
       } else if (modality === 'text') {
         targetPath = chatCompletionsPath;
         targetOrigin = linkBase;
-        timeoutMs = 120_000;
+        timeoutMs = chatTimeoutMs;
+        includeRole = false;
       } else if (modality === 'audio') {
         targetPath = audioSpeechPath;
         timeoutMs = 120_000;
@@ -241,7 +245,7 @@ export function amr(
         }
       }
       try {
-        const response = await video(actor, targetPath, key, body, targetOrigin, timeoutMs);
+        const response = await video(actor, targetPath, key, body, targetOrigin, timeoutMs, includeRole);
         if (!response.ok) {
           monitor?.recordMultimodal({
             modality,
@@ -364,10 +368,12 @@ export function amr(
     },
     receipt(actor: Attribution, key: string, fingerprint: string, modality: AmrMediaModality = 'video') {
       if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error('Invalid fingerprint');
+      if (modality === 'text') throw new Error('Synchronous chat completions have no media task endpoint');
       const basePath = modality === 'image' ? imageTaskPath : modality === 'audio' ? audioTaskPath : videoPath;
       return video(actor, basePath + '?fingerprint=' + fingerprint, key);
     },
     inspect(actor: Attribution, taskId: string, modality: AmrMediaModality = 'video') {
+      if (modality === 'text') throw new Error('Synchronous chat completions have no media task endpoint');
       const basePath = modality === 'image' ? imageTaskPath : modality === 'audio' ? audioTaskPath : videoPath;
       return video(actor, basePath + '/' + encodeURIComponent(taskId));
     },

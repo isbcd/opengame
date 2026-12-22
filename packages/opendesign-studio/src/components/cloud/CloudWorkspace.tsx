@@ -24,6 +24,12 @@ import {
   type DesignProjectSummary, type DesignSystemSummary, type DesignTemplate, type DesignTemplateProjectInput,
   type DesignTrashedProjectSummary,
 } from '../../providers/design-cloud-client';
+import {
+  peekCachedDesignSystems,
+  peekCachedDesignTemplates,
+  peekCachedWorkspaceProjects,
+  setCachedWorkspaceProjects,
+} from '../../providers/design-cloud-cache';
 import { CloudDesignLanding } from './CloudDesignLanding';
 import {
   createDesignCloudProjectController, type DesignCloudProjectController, type DesignCloudSessionState,
@@ -162,13 +168,15 @@ function Projects({
   const [revision, refresh] = useState(0);
   const [catalogAttempt, retryCatalog] = useState(0);
   const reload = () => refresh(n => n + 1);
-  const [projects, setProjects] = useState<DesignProjectSummary[]>();
+  const [projects, setProjects] = useState<DesignProjectSummary[] | undefined>(() =>
+    client.workspaceId === 'guest' ? [] : peekCachedWorkspaceProjects(client.workspaceId, client.workspaceMemberId),
+  );
   const [trashedProjects, setTrashedProjects] = useState<DesignTrashedProjectSummary[]>();
   const [trashBusyId, setTrashBusyId] = useState<string | null>(null);
   const [trashErrorMessage, setTrashErrorMessage] = useState('');
   const [pendingPermanentDelete, setPendingPermanentDelete] = useState<DesignTrashedProjectSummary | null>(null);
-  const [templates, setTemplates] = useState<DesignTemplate[]>([]);
-  const [designSystems, setDesignSystems] = useState<DesignSystemSummary[]>([]);
+  const [templates, setTemplates] = useState<DesignTemplate[]>(() => peekCachedDesignTemplates() ?? []);
+  const [designSystems, setDesignSystems] = useState<DesignSystemSummary[]>(() => peekCachedDesignSystems() ?? []);
   const [creating, setCreating] = useState<string>();
   const [error, setError] = useState(false);
   const [listError, setListError] = useState(false);
@@ -178,11 +186,14 @@ function Projects({
 
   useEffect(() => {
     let current = true;
-    void client.listTemplates().then(catalog => {
+    const force = catalogAttempt > 0;
+    // Fetch static templates and bundled design systems in parallel, backed by the SWR cache so
+    // switching left-sidebar tabs back to Design Studio renders instantaneously without flicker (OPEND-8490).
+    void client.listTemplates({ force }).then(catalog => {
       if (!current) return;
       setTemplates(catalog);
       if (catalog.some(item => item.builtIn)) {
-        void client.listDesignSystems().then(list => {
+        void client.listDesignSystems({ force }).then(list => {
           if (current && Array.isArray(list)) setDesignSystems(list);
         }).catch(() => {
           // Hosts without bundled design-systems remain usable.
@@ -205,11 +216,14 @@ function Projects({
       setListError(false);
       return;
     }
+    const cached = peekCachedWorkspaceProjects(client.workspaceId, client.workspaceMemberId);
+    if (cached) setProjects(cached);
     let current = true;
     void client.listProjects().then(list => {
       if (!current) return;
       recheckingAccess.current = false;
       setListError(false);
+      setCachedWorkspaceProjects(client.workspaceId, client.workspaceMemberId, list);
       setProjects(list);
     }, cause => {
       if (!current) return;
@@ -582,6 +596,7 @@ function ProjectSession({
     denialRechecked.current = false;
     const session = createDesignCloudProjectController({
       client, projectId,
+      adaptivePolling: context.workspaceType === 'personal',
       onStateChange: next => {
         if (!next.hasUnsavedChanges && !unsavedNotesRef.current) lostReported = false;
         onUnsavedDraftChange?.(next.hasUnsavedChanges || unsavedNotesRef.current);

@@ -88,7 +88,7 @@ async function readBoundedErrorBody(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function parseUpstreamErrorBody(response: Response): Promise<{ rawCode: unknown; rawMessage: string }> {
+export async function parseUpstreamErrorBody(response: Response): Promise<{ rawCode: unknown; rawMessage: string }> {
   const rawText = await readBoundedErrorBody(response);
   let parsed: Record<string, unknown> | null = null;
   if (rawText.trim().startsWith('{')) {
@@ -116,6 +116,7 @@ async function parseUpstreamErrorBody(response: Response): Promise<{ rawCode: un
     (typeof nestedError?.message === 'string' && nestedError.message)
     || (typeof parsed?.message === 'string' && parsed.message)
     || (typeof parsed?.detail === 'string' && parsed.detail)
+    || (Array.isArray(parsed?.issues) && typeof parsed.issues[0]?.message === 'string' && parsed.issues[0].message)
     || (typeof parsed?.error === 'string' && parsed.error)
     || (!parsed && rawText && !isRawStructuredOrHtml ? rawText : '');
   return { rawCode, rawMessage };
@@ -153,6 +154,8 @@ const AUDIO_MODEL_RE = /tts|elevenlabs|music|speech|sfx|audio/i;
 const TEXT_MODEL_RE = /gemini|deepseek|gpt-4|gpt-5|claude|qwen/i;
 
 const DEFAULT_CLOUD_MODEL_ALIASES: Record<string, string> = {
+  'google/gemini-3.8-flash': 'gemini-3.8-flash',
+  'deepseek-ai/deepseek-v4.1-flash': 'deepseek-v4.1-flash',
   'happywan-i2v': 'happywan',
   'happywan-t2v': 'happywan',
   'happywan-flf': 'happywan',
@@ -185,6 +188,8 @@ export interface CloudCatalogModelEntry {
   providerKind: 'opendesign-account';
   modality: 'image' | 'video' | 'audio' | 'text';
   audioSubKind?: 'tts' | 'music' | 'sfx';
+  voices?: string[];
+  defaultVoice?: string;
   categories: string[];
   description: string;
   supportedModes: string[];
@@ -232,7 +237,7 @@ export function resolveCloudTextModels(env: NodeJS.ProcessEnv = process.env): Cl
     const parsed = cloudTextModelConfigSchema.safeParse(JSON.parse(raw));
     if (!parsed.success || parsed.data.length === 0) return DEFAULT_CLOUD_TEXT_MODELS;
     return parsed.data.map(item => ({
-      id: item.id,
+      id: normalizeCloudMediaModel(item.id, env),
       name: item.name,
       displayName: item.displayName ?? item.name,
       providerId: 'opendesign-account',
@@ -273,18 +278,54 @@ function inferModality(spec: z.infer<typeof mediaInput>, bareModel: string): 'im
 const NON_GENERATION_AUDIO_MODEL_RE =
   /(?:^|[-_/])(?:whisper|transcrib|transcription|recognition|asr|stt|realtime)(?:[-_/]|$)|seed-audio|gpt-(?:4o-)?audio/i;
 
-function normalizeCloudCatalogRow(row: Record<string, unknown>): CloudCatalogModelEntry | null {
+function catalogSpeechVoices(
+  row: Record<string, unknown>,
+  caps: Record<string, unknown>,
+): { voices: string[]; defaultVoice?: string } {
+  const schema = row.input_schema as { properties?: { voice?: { enum?: unknown; default?: unknown } } } | undefined;
+  const parameters = row.parameters as { voice?: { enum?: unknown; default?: unknown } } | undefined;
+  const capGroup = caps.voices && typeof caps.voices === 'object' && !Array.isArray(caps.voices)
+    ? (caps.voices as { values?: unknown; default?: unknown })
+    : undefined;
+  let voices: string[] = [];
+  for (const values of [
+    schema?.properties?.voice?.enum,
+    row.voices,
+    Array.isArray(caps.voices) ? caps.voices : capGroup?.values,
+    parameters?.voice?.enum,
+  ]) {
+    if (!Array.isArray(values)) continue;
+    const ids = values.map(value => typeof value === 'string' ? value : value?.id ?? value?.voice_id)
+      .filter((id): id is string => typeof id === 'string' && !!id.trim()).map(id => id.trim());
+    if (ids.length) {
+      voices = [...new Set(ids)];
+      break;
+    }
+  }
+  const preferred = schema?.properties?.voice?.default
+    ?? caps.default_voice
+    ?? capGroup?.default
+    ?? parameters?.voice?.default;
+  const declaredDefault = typeof preferred === 'string' ? preferred.trim() : '';
+  const defaultVoice = declaredDefault && (!voices.length || voices.includes(declaredDefault))
+    ? declaredDefault
+    : undefined;
+  return { voices, ...(defaultVoice ? { defaultVoice } : {}) };
+}
+
+function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.ProcessEnv): CloudCatalogModelEntry | null {
   const rawCandidate = typeof row.model === 'string' ? row.model : typeof row.id === 'string' ? row.id : '';
   const rawModel = rawCandidate.trim();
   if (!rawModel) return null;
   const bare = rawModel.replace(/^opendesign:/, '');
   const kind = String(row.kind ?? row.modality ?? '').toLowerCase();
+  const textId = normalizeCloudMediaModel(rawModel, env);
   const modality: 'image' | 'video' | 'audio' | 'text' =
     kind.includes('video')
       ? 'video'
       : kind.includes('audio') || kind.includes('speech') || kind.includes('music')
         ? 'audio'
-        : kind.includes('text') || kind.includes('chat')
+        : kind.includes('text') || kind.includes('chat') || DEFAULT_CLOUD_TEXT_MODELS.some(model => model.id === textId)
           ? 'text'
           : 'image';
   // Exclude ASR / multimodal audio-understanding models (e.g. seed-audio-1.5) from audio generation catalog entries.
@@ -312,14 +353,16 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>): CloudCatalogMod
           ? ['chat', 'director']
           : ['text-to-image', 'image-to-image'];
   const caps = (row.capabilities && typeof row.capabilities === 'object' ? row.capabilities : {}) as Record<string, unknown>;
+  const speechVoices = audioSubKind === 'tts' ? catalogSpeechVoices(row, caps) : undefined;
   return {
-    id: `opendesign:${bare}`,
+    id: modality === 'text' ? textId : `opendesign:${bare}`,
     name: String(row.display_name ?? row.name ?? bare),
     displayName: String(row.display_name ?? row.name ?? bare),
     providerId: 'opendesign-account',
     providerKind: 'opendesign-account' as const,
     modality,
     ...(audioSubKind ? { audioSubKind } : {}),
+    ...(speechVoices ? { voices: speechVoices.voices, ...(speechVoices.defaultVoice ? { defaultVoice: speechVoices.defaultVoice } : {}) } : {}),
     categories: [modality.toUpperCase()],
     description: typeof row.description === 'string' ? row.description : '',
     supportedModes,
@@ -334,7 +377,7 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>): CloudCatalogMod
 
 const DEFAULT_CLOUD_TEXT_MODELS: CloudCatalogModelEntry[] = [
   {
-    id: 'google/gemini-3.8-flash',
+    id: 'gemini-3.8-flash',
     name: 'Gemini 3.8 Flash',
     displayName: 'Gemini 3.8 Flash',
     providerId: 'opendesign-account',
@@ -346,7 +389,7 @@ const DEFAULT_CLOUD_TEXT_MODELS: CloudCatalogModelEntry[] = [
     source: 'live',
   },
   {
-    id: 'deepseek-ai/deepseek-v4.1-flash',
+    id: 'deepseek-v4.1-flash',
     name: 'DeepSeek V4.1 Flash',
     displayName: 'DeepSeek V4.1 Flash',
     providerId: 'opendesign-account',
@@ -633,12 +676,13 @@ export function media(
       });
     },
     async catalog(actor: WorkspaceActor) {
-      return call(actor, 'models?include_audio=true', undefined, 'catalog', (raw) => {
+      // AMR resolves dynamic speech voices into input_schema.properties.voice.enum only with expand=schema.
+      return call(actor, 'models?include_audio=true&expand=schema', undefined, 'catalog', (raw) => {
         const record = (raw && typeof raw === 'object' ? raw : null) as { models?: unknown } | null;
         if (!record || !Array.isArray(record.models)) {
           throw new Error('Malformed AMR catalog payload');
         }
-        const mediaModels: CloudCatalogModelEntry[] = [];
+        const models = new Map(resolveCloudTextModels(env).map(model => [model.id, model]));
         for (const item of record.models) {
           if (!item || typeof item !== 'object' || Array.isArray(item)) {
             throw new Error('Malformed AMR catalog row');
@@ -648,10 +692,10 @@ export function media(
           if (!rawCandidate.trim()) {
             throw new Error('Malformed AMR catalog row');
           }
-          const normalized = normalizeCloudCatalogRow(row);
-          if (normalized) mediaModels.push(normalized);
+          const model = normalizeCloudCatalogRow(row, env);
+          if (model && !models.has(model.id)) models.set(model.id, model);
         }
-        return [...resolveCloudTextModels(env), ...mediaModels];
+        return [...models.values()];
       });
     },
     prepareEstimate(data: unknown) {
