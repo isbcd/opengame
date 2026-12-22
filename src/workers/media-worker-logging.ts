@@ -1,4 +1,3 @@
-import { isCloudError } from '../contracts/errors.ts';
 import type { NodeLensClient } from '@powerformer/lens/node';
 import { DelayedError, type Job, type Worker } from 'bullmq';
 import { sanitizeV2UpstreamErrorCode } from '../../tracking/v2/contract.ts';
@@ -12,12 +11,6 @@ import { instrumentBullMqWorker } from '../observability/metrics.ts';
 import { finalizeStalledMediaGenerateRow } from '../services/media-job-telemetry.ts';
 import { GatewayError } from '../services/model-gateway.ts';
 import { TerminalMediaJobError } from './media-job-failure.ts';
-
-export function generationFailureCode(error: unknown): string {
-  if (isCloudError(error)) return error.code;
-  const code = error instanceof Error && 'code' in error ? error.code : undefined;
-  return typeof code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(code) ? code : 'MEDIA_GENERATE_FAILED';
-}
 
 type FailedJob = Pick<Job, 'id' | 'name'> & { data?: unknown };
 

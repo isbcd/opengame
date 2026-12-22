@@ -1,5 +1,4 @@
-import { isBillingRefusal, isLibraryLimit, TerminalMediaJobError } from './media-job-failure.ts';
-import { generationFailureCode } from './media-worker-logging.ts';
+import { generationFailureCode, persistedGenerationRejection, type TerminalMediaJobError } from './media-job-failure.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -724,21 +723,19 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           }
           currentStage = 'upstream';
           await publishProgress('running', 'submitting', 20);
-          const submitted = await deps.gateway
-            .submitTask(callCtx, {
-              jobId,
-              modality: spec.modality,
-              mode: spec.mode,
-              modelId: spec.modelId,
-              prompt: spec.prompt,
-              parameters: spec.parameters,
-              ...(spec.requireSignupGrant ? { requireSignupGrant: true } : {}),
-              inputs: uploadedInputs,
-            })
-            .catch((error: unknown) => {
-              submitRefused = error instanceof GatewayError && !error.outcomeUnknown;
-              throw error;
-            });
+          const submitted = await deps.gateway.submitTask(callCtx, {
+            jobId,
+            modality: spec.modality,
+            mode: spec.mode,
+            modelId: spec.modelId,
+            prompt: spec.prompt,
+            parameters: spec.parameters,
+            ...(spec.requireSignupGrant ? { requireSignupGrant: true } : {}),
+            inputs: uploadedInputs,
+          }).catch((error: unknown) => {
+            submitRefused = error instanceof GatewayError && !error.outcomeUnknown;
+            throw error;
+          });
           remoteId = submitted.remoteTaskId;
           await deps.coordination?.clearConcurrencyProbe?.(workspaceId, spec.modality);
         } catch (submitErr) {
@@ -749,6 +746,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             && spec.references.length > 0
             && isExpiredCachedReferenceSubmitError(submitErr)
           ) {
+            submitRefused = false;
             retriedExpiredUploads = true;
             uploadGeneration += 1;
             uploadedInputsSnapshot = [];
@@ -1429,9 +1427,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           return { jobId, state: 'cancelled' };
         }
         if (finalizedState === 'failed') {
-          if ((name === 'generate_media' && submitRefused && isBillingRefusal(error)) || isLibraryLimit(error)) {
-            persistedRejection = new TerminalMediaJobError(errorMessage, error, true);
-          }
+          persistedRejection = persistedGenerationRejection(error, name === 'generate_media' && submitRefused);
           await publishProgress('failed', 'failed', 0, {
             errorCode,
             errorMessage,

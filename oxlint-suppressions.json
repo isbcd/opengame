@@ -13473,9 +13473,6 @@
     }
   },
   "tests/cloud/worker-media.test.ts": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-api-path-literal": {
       "count": 6
     },

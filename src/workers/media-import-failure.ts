@@ -100,7 +100,8 @@ export async function failMediaImport(
       )
       .where(jobScope),
   ]);
-  await Promise.all([
+  // A notification outage must not retry a job whose terminal state is already committed.
+  await Promise.allSettled([
     deps.eventBus.publish(jobChannel(payload.jobId), {
       jobId: payload.jobId,
       workspaceId: payload.workspaceId,

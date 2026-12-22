@@ -30,7 +30,7 @@ export function isLibraryLimit(error: unknown): error is CloudError & { code: 'L
 }
 
 // A status-only 402 gets the same default message as an explicit refusal.
-export function isBillingRefusal(error: unknown): error is GatewayError {
+function isBillingRefusal(error: unknown): error is GatewayError {
   return error instanceof GatewayError && error.status === 402
     && (error.code === 'insufficient_balance' || error.code === 'billing_past_due')
     && normalizeGatewayErrorCode(error.upstreamCode ?? '') === error.code
@@ -50,4 +50,25 @@ export function rejectInvalidMedia(error: unknown): never {
     throw new TerminalMediaJobError(error.message, error, true, 'INVALID_ARGUMENT');
   }
   throw error;
+}
+
+export function generationFailureCode(error: unknown): string {
+  if (isCloudError(error)) return error.code;
+  const code = error instanceof Error && 'code' in error ? error.code : undefined;
+  return typeof code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(code) ? code : 'MEDIA_GENERATE_FAILED';
+}
+
+export function persistedGenerationRejection(error: unknown, submitRefused: boolean): TerminalMediaJobError | undefined {
+  if (isLibraryLimit(error) || (submitRefused && isBillingRefusal(error))) {
+    return new TerminalMediaJobError(error.message, error, true);
+  }
+  return undefined;
+}
+
+export function isPermanentArchiveFailure(error: unknown): boolean {
+  return isCloudError(error) && !error.retryable && (
+    isLibraryLimit(error) ||
+    (error.code === 'ASSET_TOO_LARGE' && error.status === 413) ||
+    ((error.code === 'EXPORT_NOT_FOUND' || error.code === 'NOT_FOUND') && error.status === 404)
+  );
 }

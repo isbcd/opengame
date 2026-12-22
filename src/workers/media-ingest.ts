@@ -110,7 +110,8 @@ import {
   type LibraryFileLocation,
   type LibraryFileStore,
 } from '../services/shelf-asset-store.ts';
-import { isInvalidMedia, isLibraryLimit, rejectInvalidMedia, TerminalMediaJobError } from './media-job-failure.ts';
+import { runMediaDecoder } from './media-decoder.ts';
+import { isInvalidMedia, isLibraryLimit, isPermanentArchiveFailure, rejectInvalidMedia, TerminalMediaJobError } from './media-job-failure.ts';
 import { failMediaImport, isTransientStatus } from './media-import-failure.ts';
 export { TerminalMediaImportError } from './media-import-failure.ts';
 export const DEFAULT_MAX_REDIRECTS = 3;
@@ -502,12 +503,6 @@ async function defaultRunFfmpegCommand(
   const bins = verificationBinaries();
   return execute(binary === 'ffmpeg' ? bins.ffmpeg : bins.ffprobe, args, cwd, timeoutMs, {}, signal);
 }
-function checkDecoderProcess(binary: 'ffprobe' | 'ffmpeg', result: CommandResult): void {
-  if (result.signal || result.code === 126 || result.code === 127 ||
-      /Permission denied|Cannot allocate memory|No space left on device|Input\/output error|Too many open files/i.test(result.stderr)) {
-    throw new CloudError('SERVICE_UNAVAILABLE', `${binary} process failed (${result.signal ?? result.code})`, { status: 503 });
-  }
-}
 
 /**
  * Inspect media bytes using `ffprobe` + 1-frame `ffmpeg` decode check (matching `gateway/asset-probe.ts`
@@ -523,16 +518,12 @@ export async function probeMediaFile(
       status: 400,
     });
   }
-  const probe = await runCmd(
+  const probe = await runMediaDecoder(
+    runCmd,
     'ffprobe',
     ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', filePath],
     path.dirname(filePath),
-    60_000,
   );
-  if (probe.code !== 0) {
-    checkDecoderProcess('ffprobe', probe);
-    throw new CloudError('INVALID_ARGUMENT', 'File is not readable image, video, or audio media', { status: 400 });
-  }
   const parsed = JSON.parse(probe.stdout) as {
     streams?: Array<Record<string, unknown>>;
     format?: {
@@ -591,7 +582,8 @@ export async function probeMediaFile(
   }
   // Verify at least 1 frame/packet decodes cleanly (guards against spoofed headers).
   const streamIndex = Number(primary.index ?? 0);
-  const decodeCheck = await runCmd(
+  await runMediaDecoder(
+    runCmd,
     'ffmpeg',
     [
       '-v',
@@ -610,12 +602,7 @@ export async function probeMediaFile(
       '-',
     ],
     path.dirname(filePath),
-    60_000,
   );
-  if (decodeCheck.code !== 0) {
-    checkDecoderProcess('ffmpeg', decodeCheck);
-    throw new CloudError('INVALID_ARGUMENT', 'Media file failed decode validation', { status: 400 });
-  }
   const sideData = Array.isArray(primary.side_data_list)
     ? (primary.side_data_list as Array<Record<string, unknown>>)
     : [];
@@ -2073,11 +2060,7 @@ export async function handleExportArchiveJob(
     const errorCode = isCloudError(error) ? error.code : 'EXPORT_ARCHIVE_FAILED';
     // A Shelf storage limit rejects every queue retry the same way (OPEND-6960); the user saves again from the export
     // once the limit changes, and that save reuses the same asset and version IDs.
-    const isPermanent = isCloudError(error) && !error.retryable && (
-      isLibraryLimit(error) ||
-      (errorCode === 'ASSET_TOO_LARGE' && error.status === 413) ||
-      ((errorCode === 'EXPORT_NOT_FOUND' || errorCode === 'NOT_FOUND') && error.status === 404)
-    );
+    const isPermanent = isPermanentArchiveFailure(error);
     const willRetry = !isPermanent && deps.isFinalAttempt === false;
     const now = new Date();
     await deps.db

@@ -73,9 +73,11 @@ describe('worker-media: import failures', () => {
       assert.equal(updates.at(-1)?.state, 'failed');
       assert.equal(updates.at(-1)?.failureStage, name);
       assert.ok(updates.at(-1)?.terminalAt instanceof Date);
-      assert.equal(failed.length, 2);
-      assert.equal(failed[0].errorCode, updates.at(-1)?.errorCode);
-      assert.equal(failed[1].type, 'media-ingest-status');
+      if (!overrides.eventBus) {
+        assert.equal(failed.length, 2);
+        assert.equal(failed[0].errorCode, updates.at(-1)?.errorCode);
+        assert.equal(failed[1].type, 'media-ingest-status');
+      }
       if (name === 'upload_commit') assert.equal(tickets.at(-1)?.state, 'failed');
     } else {
       assert.equal(updates.at(-1)?.state, 'queued');
@@ -113,6 +115,39 @@ describe('worker-media: import failures', () => {
       assert.equal(unavailable.log.level, 'error');
       assert.equal(unavailable.error instanceof UnrecoverableError, false);
     }
+  });
+
+  it('retries rejected decoder commands and retains their original cause', async () => {
+    for (const [binary, code] of [['ffprobe', 'COMMAND_TIMEOUT'], ['ffmpeg', 'ENOENT']]) {
+      const cause = Object.assign(new Error('decoder unavailable'), { code });
+      const { error, log, job } = await runFailure('upload_commit', {
+        runFfmpegCommand: async command => {
+          if (command === binary) throw cause;
+          const stdout = JSON.stringify({ streams: [{ codec_type: 'audio' }], format: { format_name: 'wav' } });
+          return { code: 0, stdout, stderr: '' };
+        },
+      });
+      assert.ok(error instanceof CloudError);
+      assert.equal(error.code, 'SERVICE_UNAVAILABLE');
+      assert.equal(error.cause, cause);
+      assert.equal(error.retryable, true);
+      assert.equal(job.state, 'queued');
+      assert.equal(log.level, 'error');
+    }
+  });
+
+  it('keeps a persisted rejection terminal when Redis notifications fail', async () => {
+    const published: string[] = [];
+    const { error, log, job } = await runFailure('url_fetch', {
+      eventBus: { async publish(channel) {
+        published.push(channel);
+        throw new Error('Redis unavailable');
+      } },
+    }, 'https://127.0.0.1/clip.mp4');
+    assert.equal(new Set(published).size, 2);
+    assert.ok(error instanceof UnrecoverableError);
+    assert.equal(job.errorCode, 'SSRF_BLOCKED');
+    assert.equal(log.level, 'warn');
   });
 
   it('distinguishes a missing URL host from infrastructure DNS failures and temporary DNS errors', async () => {
