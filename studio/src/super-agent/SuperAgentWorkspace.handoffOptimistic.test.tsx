@@ -5,6 +5,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import type { SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { consumeSuperAgentHandoff, queueSuperAgentHandoff } from '../motion/superAgentHandoff';
+import { readWorkspacePage, shouldDeferSuperAgentHandoffAnnounce } from '../motion/workspacePageRouting';
 import { resetAgentRuntimesCacheForTest } from '../motion/useAgentRuntimes';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { clearSuperAgentCache } from './superAgentClient';
@@ -432,4 +433,61 @@ it('shows loading instead of CreationHome when switching between two uncached co
   await harness.render({ active: true, chatId: 'chat-b' });
   expect(harness.container.querySelector('.om-sa-home')).toBeNull();
   await vi.waitFor(() => expect(harness.container.querySelector('.om-sa-stream-title')?.textContent).toContain('Conversation B'));
+});
+
+it('defers announce and preserves new-chat auto-send across active mode-landing navigation', async () => {
+  await loadExecutionTimelineComponent();
+  const motionPage = readWorkspacePage('?mode=motion', '', '/agent');
+  const designPage = readWorkspacePage('?mode=design&scene=poster', '', '/agent');
+  const gameModePage = readWorkspacePage('?mode=game', '', '/agent');
+  const gameStudioPage = readWorkspacePage('', '', '/studios/game');
+  const chatPage = readWorkspacePage('?chat=chat-old', '', '/agent');
+  const createHomePage = readWorkspacePage('', '', '/agent');
+  const codingModePage = readWorkspacePage('?mode=coding', '', '/agent');
+  const adsPage = readWorkspacePage('', '', '/studios/ads');
+
+  expect(shouldDeferSuperAgentHandoffAnnounce({ page: motionPage, templatesPage: false, gameStudioEnabled: true, targetChatId: null })).toBe(true);
+  expect(shouldDeferSuperAgentHandoffAnnounce({ page: designPage, templatesPage: false, gameStudioEnabled: true, targetChatId: null })).toBe(true);
+  expect(shouldDeferSuperAgentHandoffAnnounce({ page: gameModePage, templatesPage: false, gameStudioEnabled: true, targetChatId: null })).toBe(true);
+  expect(shouldDeferSuperAgentHandoffAnnounce({ page: gameStudioPage, templatesPage: false, gameStudioEnabled: true, targetChatId: null })).toBe(true);
+  expect(shouldDeferSuperAgentHandoffAnnounce({ page: chatPage, templatesPage: false, gameStudioEnabled: true, targetChatId: null })).toBe(true);
+  expect(shouldDeferSuperAgentHandoffAnnounce({ page: chatPage, templatesPage: false, gameStudioEnabled: true, targetChatId: 'chat-old' })).toBe(false);
+  expect(shouldDeferSuperAgentHandoffAnnounce({ page: createHomePage, templatesPage: false, gameStudioEnabled: true, targetChatId: null })).toBe(false);
+  expect(shouldDeferSuperAgentHandoffAnnounce({ page: codingModePage, templatesPage: false, gameStudioEnabled: true, targetChatId: null })).toBe(false);
+  expect(shouldDeferSuperAgentHandoffAnnounce({ page: motionPage, templatesPage: true, gameStudioEnabled: true, targetChatId: null })).toBe(false);
+  expect(shouldDeferSuperAgentHandoffAnnounce({ page: { ...motionPage, settings: 'providers' }, templatesPage: false, gameStudioEnabled: true, targetChatId: null })).toBe(false);
+  expect(shouldDeferSuperAgentHandoffAnnounce({ page: adsPage, templatesPage: false, gameStudioEnabled: true, targetChatId: null })).toBe(false);
+
+  const harness = createHarness({ delayCreate: true });
+  await harness.render({ active: true, chatId: null, requestedMode: 'motion' });
+
+  // Simulate WorkspaceFrame.openInSuperAgent while active on /agent?mode=motion:
+  // stage without announcing before navigatePage clears superAgentMode to /agent.
+  queueSuperAgentHandoff(
+    {
+      prompt: 'Launch campaign from motion mode search',
+      title: 'Motion search campaign',
+      newChat: true,
+      autoSend: true,
+    },
+    { announce: false },
+  );
+  expect(harness.createBodies.length).toBe(0);
+
+  // Route transition commits /agent (requestedMode: null -> studio 'motion' -> 'create', bumping composerScopeKey).
+  await harness.render({ active: true, chatId: null, requestedMode: null });
+  expect(harness.container.querySelector('.om-sa-home')).toBeNull();
+  expect(harness.container.textContent).toContain('Launch campaign from motion mode search');
+  expect(harness.container.querySelector('.om-sa-stream-title[data-pending="true"]')?.textContent).toContain('Motion search campaign');
+
+  await vi.waitFor(() => expect(harness.createBodies.length).toBe(1));
+  const serverChat = harness.createdChat(harness.createBodies[0] as Record<string, unknown>);
+  await act(async () => {
+    harness.createDeferred!.resolve(Response.json({ conversation: serverChat, turnStarted: true }));
+  });
+  await vi.waitFor(() => expect(harness.onChatIdChange).toHaveBeenCalledWith(serverChat.id, true));
+
+  await harness.render({ active: true, chatId: serverChat.id, requestedMode: null });
+  expect(harness.container.querySelector('.om-sa-home')).toBeNull();
+  expect(harness.container.querySelector('.om-sa-stream-title')?.textContent).toContain('Motion search campaign');
 });

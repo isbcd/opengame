@@ -1858,7 +1858,7 @@ export function SuperAgentWorkspace({
       if (payload.autoSend) {
         setPendingAutoSends(current => [
           ...current,
-          { id: seq, submissionId: entry.id, queuedAt: entry.queuedAt, scopeKey: composerScopeRef.current.key, inFlight: false, payload },
+          { id: seq, submissionId: entry.id, queuedAt: entry.queuedAt, scopeKey: composerScopeKey, inFlight: false, payload },
         ]);
       }
       return;
@@ -1883,7 +1883,7 @@ export function SuperAgentWorkspace({
       }
       setPendingAutoSends(current => [
         ...current.filter(item => item.inFlight || Boolean(item.payload.existingChatId)),
-        { id: seq, submissionId: entry.id, queuedAt: entry.queuedAt, scopeKey: composerScopeRef.current.key, inFlight: false, payload: { ...payload, attachments: mergedAttachments } },
+        { id: seq, submissionId: entry.id, queuedAt: entry.queuedAt, scopeKey: composerScopeKey, inFlight: false, payload: { ...payload, attachments: mergedAttachments } },
       ]);
       return;
     }
@@ -1911,7 +1911,7 @@ export function SuperAgentWorkspace({
     if (!payload.gameBriefRequestId && (payload.prompt.trim() || payload.mode || mergedAttachments.length > 0 || payload.initialArtifact)) {
       showToast(t('Loaded into Super Agent'), 'info', 'feedback');
     }
-  }, [active, chatId, attachments, createChat, onChatIdChange, showToast, t]);
+  }, [active, chatId, composerScopeKey, attachments, createChat, onChatIdChange, showToast, t]);
 
   // `/agent?prompt=…` (from an external Agent or a share page): queue it as a
   // new-chat handoff, prefilled but not sent, and drop it from the address bar.

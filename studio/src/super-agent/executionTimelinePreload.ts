@@ -3,15 +3,23 @@ import { warmModule } from '../utils/chunkLoadRecovery';
 
 let pendingTimelineModule: Promise<typeof import('./ExecutionTimeline')> | null = null;
 
-function loadExecutionTimelineModule(): Promise<typeof import('./ExecutionTimeline')> {
-  const localePromise = warmModule(() => ensureActiveLocaleNamespaces(['assets']));
+function importExecutionTimelineChunk(): Promise<typeof import('./ExecutionTimeline')> {
   if (!pendingTimelineModule) {
     pendingTimelineModule = import('./ExecutionTimeline').catch(error => {
       pendingTimelineModule = null;
       throw error;
     });
   }
-  return Promise.all([pendingTimelineModule, localePromise]).then(([module]) => module);
+  return pendingTimelineModule;
+}
+
+function loadExecutionTimelineModule(): Promise<typeof import('./ExecutionTimeline')> {
+  return Promise.all([
+    importExecutionTimelineChunk(),
+    ensureActiveLocaleNamespaces(['assets']).catch(() => {
+      // fail-open: fall back to bundled English strings if the optional locale chunk fails to load.
+    }),
+  ]).then(([module]) => module);
 }
 
 export function loadExecutionTimelineComponent() {
@@ -23,5 +31,6 @@ export function loadApprovalCardComponent() {
 }
 
 export function preloadExecutionTimeline(): void {
-  void warmModule(loadExecutionTimelineModule);
+  void warmModule(importExecutionTimelineChunk);
+  void warmModule(() => ensureActiveLocaleNamespaces(['assets']));
 }

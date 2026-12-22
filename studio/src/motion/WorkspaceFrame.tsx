@@ -78,7 +78,7 @@ import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { reportSignInClick, type McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
 import { Skeleton } from '../components/ui/Skeleton';
-import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
+import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, shouldDeferSuperAgentHandoffAnnounce, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
 import { peekCachedGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
 import type { SoundTabId } from './soundTabs';
@@ -190,8 +190,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   if (page.explore) lastExplore.current = { community: page.community, medium: page.medium };
   const lastAgentChat = useRef<string | null>(page.superAgentChat);
   if (page.superAgent) lastAgentChat.current = page.superAgentChat ?? null;
-  const activeAgentChatOpen = useRef(false);
-  activeAgentChatOpen.current = Boolean(page.superAgent && !templatesPage && !settings && page.superAgentChat);
+  const agentRouteSnapshot = useRef({ page, templatesPage, gameStudioEnabled });
+  agentRouteSnapshot.current = { page, templatesPage, gameStudioEnabled };
   const skillBriefs = useRef(new Map<string, SkillParameters>());
   const studioDrafts = useRef(new Map<string, AssetDraft>());
   const [studioVisit, setStudioVisit] = useState(0);
@@ -785,10 +785,12 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (narrow) setSidebarOpen(false);
   }, [openLibrary, narrow]);
   const openInSuperAgent = useCallback((payload: SuperAgentHandoffPayload) => {
-    queueSuperAgentHandoff(payload, activeAgentChatOpen.current && payload.newChat !== false ? { announce: false } : undefined);
+    const targetChatId = payload.newChat === false ? lastAgentChat.current : null;
+    const deferAnnounce = shouldDeferSuperAgentHandoffAnnounce({ ...agentRouteSnapshot.current, targetChatId });
+    queueSuperAgentHandoff(payload, deferAnnounce ? { announce: false } : undefined);
     preloadWorkspaceSurface('agent');
     navigatePage({
-      superAgent: true, superAgentChat: payload.newChat === false ? lastAgentChat.current : null,
+      superAgent: true, superAgentChat: targetChatId,
       settings: null, assets: false, skills: false, templates: false, template: null,
     });
   }, [navigatePage]);
