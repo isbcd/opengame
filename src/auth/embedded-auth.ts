@@ -39,7 +39,7 @@ export function embeddedAuthConfigured(config: AppConfig): boolean {
 export function embeddedAuthOrigin(config: AppConfig, request: Request): string | null {
   if (!config.APP_MERGED_SITE_ORIGIN) return new URL(config.APP_PUBLIC_ORIGIN).origin;
   const base = resolveMergedSiteBase(config, request);
-  if (!base || new URL(base.origin).hostname === new URL(config.APP_PUBLIC_ORIGIN).hostname) return null;
+  if (!base || base.origin !== config.AMR_EMBEDDED_AUTH_ORIGIN || new URL(base.origin).hostname === new URL(config.APP_PUBLIC_ORIGIN).hostname) return null;
   return hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: base.origin }) ? base.origin : null;
 }
 
@@ -126,14 +126,16 @@ type UpstreamAction = 'providers' | 'start' | 'verify' | 'status' | 'complete' |
 
 /** Fixed, authenticated AMR protocol client; no arbitrary proxying or cookie forwarding. */
 export class AmrEmbeddedAuthClient {
-  private readonly config: Pick<AppConfig, 'AMR_EMBEDDED_AUTH_ORIGIN' | 'AMR_EMBEDDED_AUTH_CLIENT_ID' | 'AMR_EMBEDDED_AUTH_CLIENT_SECRET'>;
+  private readonly config: Pick<AppConfig, 'APP_MERGED_SITE_ORIGIN' | 'AMR_API_INTERNAL_URL' | 'AMR_EMBEDDED_AUTH_ORIGIN' | 'AMR_EMBEDDED_AUTH_CLIENT_ID' | 'AMR_EMBEDDED_AUTH_CLIENT_SECRET'>;
   private readonly fetcher: typeof fetch;
   constructor(config: AmrEmbeddedAuthClient['config'], fetcher: typeof fetch = fetch) { this.config = config; this.fetcher = fetcher; }
 
   async request<T>(action: UpstreamAction, common: Common, fields: object, schema: z.ZodType<T>): Promise<T> {
     let response: Response;
     try {
-      response = await this.fetcher(new URL(`/api/internal/auth/embedded/v1/${action}`, this.config.AMR_EMBEDDED_AUTH_ORIGIN), {
+      // On merged sites the enrollment origin is browser-facing. Never send service credentials there.
+      const service = this.config.APP_MERGED_SITE_ORIGIN ? this.config.AMR_API_INTERNAL_URL : this.config.AMR_EMBEDDED_AUTH_ORIGIN;
+      response = await this.fetcher(new URL(`/api/internal/auth/embedded/v1/${action}`, service), {
         method: 'POST',
         headers: {
           'content-type': 'application/json',

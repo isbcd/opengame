@@ -382,7 +382,7 @@ import {
 import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
-import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioAuthCspOptions } from './studio-document-headers.ts';
+import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, studioDocumentPolicies, normalizeCspOrigin, studioAuthCspOptions } from './studio-document-headers.ts';
 import { missingStudioBuildAssetResponse } from './studio-build-assets.ts';
 export { buildStudioDocumentSecurityHeaders };
 import {
@@ -3707,15 +3707,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     amrSessionSyncOrigin: amrSessionSyncFrameOrigin(config),
     clarityEnabled: Boolean(cloudTracking.browserConfig().clarityProjectId),
   };
-  const documentPolicies = (embeddedAuth: boolean) => {
-    const options = { ...studioDocumentSecurityHeaderOptions, embeddedAuth };
-    return {
-      standard: buildStudioDocumentSecurityHeaders(options),
-      framed: buildStudioDocumentSecurityHeaders({ ...options, allowSameOriginEmbed: true }),
-    };
-  };
-  const hostedPolicies = documentPolicies(false);
-  const embeddedPolicies = studioDocumentSecurityHeaderOptions.embeddedAuth ? documentPolicies(true) : hostedPolicies;
+  const { hostedPolicies, embeddedPolicies } = studioDocumentPolicies(studioDocumentSecurityHeaderOptions);
   const corsAllowedOrigins = resolveApiCorsAllowedOrigins(config);
   const corsAllowedOriginSet = new Set(corsAllowedOrigins);
   const previewHostRequests = new WeakSet<Request>();

@@ -178,3 +178,12 @@ export function applyIsolatedPreviewHeaders(
     });
   }
 }
+
+export function studioDocumentPolicies(options: NonNullable<Parameters<typeof buildStudioDocumentSecurityHeaders>[0]>) {
+  const policies = (embeddedAuth: boolean) => ({
+    standard: buildStudioDocumentSecurityHeaders({ ...options, embeddedAuth }),
+    framed: buildStudioDocumentSecurityHeaders({ ...options, embeddedAuth, allowSameOriginEmbed: true }),
+  });
+  const hostedPolicies = policies(false);
+  return { hostedPolicies, embeddedPolicies: options.embeddedAuth ? policies(true) : hostedPolicies };
+}

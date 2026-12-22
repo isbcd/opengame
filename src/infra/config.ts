@@ -22,7 +22,7 @@ import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../trackin
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
 import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
 import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
-import { mergedSiteEnvSchema, validateMergedSiteConfig } from './merged-site.ts';
+import { mergedSiteEnvSchema, mergedSiteOrigins, validateMergedSiteConfig } from './merged-site.ts';
 
 const booleanEnv = z.preprocess((value) => {
   if (typeof value === 'boolean') return value;
@@ -370,7 +370,25 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
     );
   const gameTestVerifier = gameTestConfig(env, config, isProductionCloud);
-  config.APP_MERGED_SITE_ORIGIN = validateMergedSiteConfig(config, isProductionCloud);
+  const mergedOrigin = validateMergedSiteConfig(config, isProductionCloud);
+  if (config.AMR_EMBEDDED_AUTH_ENABLED && config.APP_MERGED_SITE_ORIGIN) {
+    const sites = mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN);
+    const enrolled = config.AMR_EMBEDDED_AUTH_ORIGIN;
+    if (!enrolled || !sites.includes(enrolled)) {
+      throw new Error('INVALID_CONFIG: AMR_EMBEDDED_AUTH_ORIGIN must exactly match one origin in APP_MERGED_SITE_ORIGIN.');
+    }
+    if (!mergedOrigin) {
+      throw new Error('INVALID_CONFIG: Multiple embedded login sites require APP_MERGED_SITE_PASSTHROUGH.');
+    }
+    const service = normalizeStrictHttpsCspOrigin(config.AMR_API_INTERNAL_URL);
+    if (!service || sites.includes(service) || service === new URL(config.APP_PUBLIC_ORIGIN).origin) {
+      throw new Error('INVALID_CONFIG: Merged embedded authentication requires a separate HTTPS AMR_API_INTERNAL_URL service origin.');
+    }
+    if (!hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: enrolled })) {
+      throw new Error('INVALID_CONFIG: AMR_EMBEDDED_AUTH_ORIGIN must be isolated from preview and publication hosts.');
+    }
+  }
+  config.APP_MERGED_SITE_ORIGIN = mergedOrigin;
   if (isProductionCloud) {
     if (config.ALLOW_INSECURE_DEV_AUTH === true) {
       throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');

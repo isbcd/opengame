@@ -644,18 +644,17 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     return localEpoch > startedEpoch;
   };
 
+  async function cancelPendingLogins(cookies: Record<string, string>) {
+    await cancelPendingSilentSignIns(cookies);
+    for (const [name, value] of Object.entries(cookies)) {
+      if (name === ONETAP_CTX_COOKIE_NAME || name.startsWith(ONETAP_CTX_COOKIE_PREFIX)) await revokeOneTapBinding(sha256Hex(value));
+    }
+  }
   const embeddedEnabled = (request: Request) => embeddedAuthConfigured(deps.config) && embeddedAuthOrigin(deps.config, request) !== null;
   if (embeddedAuthConfigured(deps.config) && deps.cache?.getdel && deps.amrIdentity && amrPilotAuth) {
     app.route('/auth/embedded', createEmbeddedAuthRoutes({
       config: deps.config, cache: deps.cache, store: deps.store, identity: deps.amrIdentity, pilot: amrPilotAuth, limiter: deps.authRateLimiter,
-      cancelSilent: async cookies => {
-        await cancelPendingSilentSignIns(cookies);
-        for (const [name, value] of Object.entries(cookies)) {
-          if (name === ONETAP_CTX_COOKIE_NAME || name.startsWith(ONETAP_CTX_COOKIE_PREFIX)) {
-            await revokeOneTapBinding(sha256Hex(value));
-          }
-        }
-      }, rotateIntent: rotateSignInIntent,
+      cancelSilent: cancelPendingLogins, rotateIntent: rotateSignInIntent,
       nextEpoch: nextBarrierEpoch, loggedOut: hasUserLoggedOutSince,
       saveSessionProof: (tokenHash, proof, expiresAt) => saveSessionProof(tokenHash, proof, resolveSessionProofTtlSec(expiresAt)),
     }));
@@ -778,12 +777,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     }
     if (!silent) {
       await revokeEmbeddedAttempt(deps.cache, cookies);
-      await cancelPendingSilentSignIns(cookies);
-      if (embeddedEnabled(c.req.raw)) {
-        for (const [name, value] of Object.entries(cookies)) {
-          if (name === ONETAP_CTX_COOKIE_NAME || name.startsWith(ONETAP_CTX_COOKIE_PREFIX)) await revokeOneTapBinding(sha256Hex(value));
-        }
-      }
+      if (embeddedEnabled(c.req.raw)) await cancelPendingLogins(cookies);
+      else await cancelPendingSilentSignIns(cookies);
     }
     let login;
     try {
@@ -1196,7 +1191,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       'cache-control': 'no-store',
     });
     headers.append('Set-Cookie', clearCookie(SESSION_COOKIE_NAME, secureCookie, '/'));
-    if (cookies[EMBEDDED_AUTH_COOKIE]) {
+    if (cookies[EMBEDDED_AUTH_COOKIE] && embeddedEnabled(c.req.raw)) {
       headers.append('Set-Cookie', clearCookie(EMBEDDED_AUTH_COOKIE, secureCookie, EMBEDDED_COOKIE_PATH));
     }
     if (deps.config.AUTH_MODE === 'oidc') {

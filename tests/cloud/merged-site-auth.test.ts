@@ -373,16 +373,18 @@ it('offers embedded sign-in and its challenge policy only on the trusted merged 
   const root = await createMergedSiteTestRuntime();
   t.after(() => rm(root, { recursive: true, force: true }));
   const host = 'gateway.example.test';
+  const other = 'https://second.example.test';
   const app = createMergedSiteTestApp(root, {
-    APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN, APP_MERGED_SITE_GATEWAY_HOST: host, APP_MERGED_SITE_PASSTHROUGH: 'true',
+    APP_MERGED_SITE_ORIGIN: [other, MERGED_ORIGIN].join(','), APP_MERGED_SITE_GATEWAY_HOST: host, APP_MERGED_SITE_PASSTHROUGH: 'true',
     STUDIO_CSP_ENFORCE: 'true', PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test',
-    AMR_EMBEDDED_AUTH_ENABLED: 'true', AMR_EMBEDDED_AUTH_ORIGIN: 'https://idp.example.test',
+    AMR_EMBEDDED_AUTH_ENABLED: 'true', AMR_EMBEDDED_AUTH_ORIGIN: MERGED_ORIGIN,
     AMR_EMBEDDED_AUTH_CLIENT_ID: 'fixture-client', AMR_EMBEDDED_AUTH_CLIENT_SECRET: 'x'.repeat(32),
     OPENGAME_INTERNAL_API_TOKEN: 'p'.repeat(32), OPENDESIGN_INTERNAL_API_TOKEN: 'i'.repeat(32),
   }, new InMemoryAuthStore(), new InMemoryAuthCache());
   const legacy = await app.request('/motion', { headers: { host: new URL(PUBLIC_ORIGIN).host } });
   const merged = await app.request('/studio/motion', { headers: { host, ...GATEWAY } });
-  for (const [response, enabled] of [[legacy, false], [merged, true]] as const) {
+  const second = await app.request('/studio/motion', { headers: { host, [MERGED_SITE_ORIGIN_HEADER]: other } });
+  for (const [response, enabled] of [[legacy, false], [second, false], [merged, true]] as const) {
     assert.equal(response.status, 200);
     assert.ok((await response.text()).includes(`data-embedded-auth="${enabled ? '1' : '0'}"`));
     assert.equal(response.headers.get('content-security-policy')?.includes('https://challenges.cloudflare.com'), enabled);

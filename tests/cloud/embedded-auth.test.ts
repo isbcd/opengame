@@ -8,7 +8,8 @@ import { InMemoryAuthCache, InMemoryAuthStore, sha256Hex } from '../../src/auth/
 import { parseConfig } from '../../src/infra/config.ts';
 import { amrPilotSessionCacheKey, oneTapSessionProofCacheKey, resolveBrowserSession } from '../../src/auth/session.ts';
 import { createAuthRoutes } from '../../src/auth/routes.ts';
-import type { AmrIdentityClient } from '../../src/auth/amr-identity.ts';
+import { AmrIdentityClient, SESSION_COOKIE_NAME, oneTapChallengeCookieName } from '../../src/auth/index.ts';
+import { AmrPilotAuthClient } from '../../src/auth/amr-pilot-auth.ts';
 import type { OidcService } from '../../src/auth/oidc.ts';
 
 const origin = 'https://app.example.test';
@@ -21,7 +22,7 @@ function config(overrides: Record<string, string | undefined> = {}) {
     NODE_ENV: 'test', AUTH_MODE: 'oidc', APP_PUBLIC_ORIGIN: origin,
     OIDC_ISSUER: 'https://idp.example.test', OIDC_CLIENT_ID: 'fixture', SESSION_SECRET: 's'.repeat(32),
     PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test', STUDIO_CSP_ENFORCE: 'true',
-    AMR_EMBEDDED_AUTH_ENABLED: 'true', AMR_EMBEDDED_AUTH_ORIGIN: 'https://idp.example.test',
+    AMR_EMBEDDED_AUTH_ENABLED: 'true', AMR_EMBEDDED_AUTH_ORIGIN: 'https://idp.example.test', AMR_API_INTERNAL_URL: 'https://service.example.test',
     AMR_EMBEDDED_AUTH_CLIENT_ID: 'fixture-client', AMR_EMBEDDED_AUTH_CLIENT_SECRET: 'x'.repeat(32),
     OPENGAME_INTERNAL_API_TOKEN: 'p'.repeat(32), OPENDESIGN_INTERNAL_API_TOKEN: 'i'.repeat(32),
     MODEL_GATEWAY_MODE: 'mock', DATABASE_URL: 'postgres://localhost/fixture', REDIS_URL: 'redis://localhost:6379',
@@ -326,15 +327,58 @@ describe('First-party embedded authentication BFF', () => {
     return app.route('/', routes);
   }
 
+  it('rejects an enrollment outside the merged origin list or a browser-facing service target', () => {
+    const mounted = {
+      APP_MERGED_SITE_ORIGIN: 'https://one.example.test,https://two.example.test',
+      APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test', APP_MERGED_SITE_PASSTHROUGH: 'true',
+    };
+    assert.throws(() => config(mounted), /AMR_EMBEDDED_AUTH_ORIGIN must exactly match one origin in APP_MERGED_SITE_ORIGIN/);
+    assert.throws(() => config({ ...mounted, AMR_EMBEDDED_AUTH_ORIGIN: 'https://one.example.test',
+      AMR_API_INTERNAL_URL: 'https://two.example.test' }), /separate HTTPS AMR_API_INTERNAL_URL/);
+  });
+
+  for (const prefix of ['', '/studio']) {
+    it(`preserves every disabled logout cookie at ${prefix || '/'} with a stale attempt`, async () => {
+      const site = 'https://merged.example.test';
+      const host = 'gateway.example.test';
+      const settings = config({
+        APP_MERGED_SITE_ORIGIN: site, APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: host,
+        AMR_EMBEDDED_AUTH_ENABLED: 'false',
+      });
+      const app = mountedAuth(settings, new InMemoryAuthStore(), new InMemoryAuthCache());
+      const headers = new Headers({ host: prefix ? host : new URL(origin).host, origin: prefix ? site : origin });
+      if (prefix) headers.set(MERGED_SITE_ORIGIN_HEADER, site);
+      const logout = async () => {
+        const response = await app.request(prefix + '/auth/logout', { method: 'POST', headers });
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { ok: true });
+        return response.headers.getSetCookie().map(value =>
+          value.replace(/^om_oidc_intent=[a-zA-Z0-9_-]{24};/, 'om_oidc_intent=<nonce>;'));
+      };
+      const expired = 'Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax; Secure';
+      const expected = [
+        `om_session=; Path=${prefix || '/'}; ${expired}`,
+        `om_oidc_intent=<nonce>; Path=${prefix || '/'}; Max-Age=604920; HttpOnly; SameSite=Lax; Secure`,
+        `om_onetap_ctx=; Path=${prefix}/auth/one-tap; ${expired}`,
+        `om_onetap_ctx=; Path=${prefix}/auth; ${expired}`,
+      ];
+      assert.deepEqual(await logout(), expected);
+      headers.set('cookie', 'om_embedded_attempt=' + 'a'.repeat(43));
+      assert.deepEqual(await logout(), expected);
+    });
+  }
+
   for (const prefix of ['', '/studio', '/workspace']) {
     it(`scopes embedded sign-in, session reload and logout to ${prefix || '/'}`, async t => {
       const site = prefix ? 'https://merged.example.test' : origin;
       const host = prefix ? 'gateway.example.test' : new URL(origin).host;
       const settings = config(prefix ? {
-        APP_MERGED_SITE_ORIGIN: site, APP_MERGED_SITE_PAGE_PREFIX: prefix, APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: host,
+        APP_MERGED_SITE_ORIGIN: `https://second.example.test,${site}`, AMR_EMBEDDED_AUTH_ORIGIN: site,
+        APP_MERGED_SITE_PAGE_PREFIX: prefix, APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: host,
       } : {});
       const forwarded: string[] = [];
       t.mock.method(globalThis, 'fetch', async (input: string | URL, init: RequestInit) => {
+        assert.equal(new URL(input).origin, prefix ? 'https://service.example.test' : 'https://idp.example.test');
         const path = new URL(input).pathname;
         forwarded.push(JSON.parse(String(init.body)).expectedOrigin);
         if (path.endsWith('/providers')) return Response.json({ providers: ['email'], turnstile: { enabled: false } });
@@ -353,6 +397,27 @@ describe('First-party embedded authentication BFF', () => {
       headers.set('origin', 'https://other.example.test');
       assert.equal((await post('embedded/begin')).status, 403);
       if (prefix) {
+        const other = 'https://second.example.test';
+        for (const [announced, browser, forwardedHost] of [
+          [other, other, host], [site, other, host], [other, site, host],
+          [site, site, new URL(other).host], [site, site, host + ', ' + host],
+        ] as const) {
+          headers.set('x-forwarded-host', forwardedHost);
+          headers.set(MERGED_SITE_ORIGIN_HEADER, announced);
+          headers.set('origin', browser);
+          const rejected = await post('embedded/begin');
+          assert.ok([403, 404].includes(rejected.status));
+          assert.deepEqual(rejected.headers.getSetCookie(), []);
+        }
+        const legacyHeaders = new Headers(headers);
+        legacyHeaders.set('host', new URL(origin).host);
+        legacyHeaders.set('x-forwarded-host', host);
+        legacyHeaders.set('origin', site);
+        legacyHeaders.set(MERGED_SITE_ORIGIN_HEADER, site);
+        const legacy = await app.request(origin + '/auth/embedded/begin', { method: 'POST', headers: legacyHeaders });
+        assert.equal(legacy.status, 403);
+        headers.delete('x-forwarded-host');
+        headers.set(MERGED_SITE_ORIGIN_HEADER, site);
         headers.set('origin', origin);
         assert.equal((await post('embedded/begin')).status, 403);
         assert.equal((await app.request(origin + '/auth/embedded/begin', {
@@ -488,3 +553,85 @@ describe('First-party embedded authentication BFF', () => {
   });
 
 });
+
+it('retains the explicit GIS context until confirmation, cancels an unconfirmed session and preserves a confirmed one', () => checkExplicitGoogle(''));
+it('uses the merged origin for explicit Google challenge and exchange under Studio', () => checkExplicitGoogle('/studio'));
+
+async function checkExplicitGoogle(prefix: string) {
+  const service = 'https://idp.example.test';
+  const site = prefix ? 'https://site.example.test' : origin;
+  const gateway: Record<string, string> = prefix ? { host: 'gateway.example.test', [MERGED_SITE_ORIGIN_HEADER]: site } : { host: new URL(site).host };
+  const settings = config({
+    ...(prefix ? { APP_MERGED_SITE_ORIGIN: site, APP_MERGED_SITE_GATEWAY_HOST: gateway.host, APP_MERGED_SITE_PASSTHROUGH: 'true' } : {}),
+    STUDIO_CSP_ENFORCE: 'true', PREVIEW_origin: 'https://preview.example.test',
+    AMR_EMBEDDED_AUTH_ENABLED: 'true', AMR_EMBEDDED_AUTH_ORIGIN: prefix ? site : service,
+    AMR_EMBEDDED_AUTH_CLIENT_ID: 'fixture-client', AMR_EMBEDDED_AUTH_CLIENT_SECRET: 'a'.repeat(32),
+    OPENGAME_INTERNAL_API_TOKEN: 'p'.repeat(32),
+  });
+  const store = new InMemoryAuthStore();
+  const cache = new InMemoryAuthCache();
+  let attempt = 0;
+  const amrIdentity = new AmrIdentityClient({
+    apiUrl: service, internalToken: 'identity-fixture',
+    oneTapApiUrl: service, oneTapInternalToken: 'onetap-fixture',
+    cache,
+    fetcher: async (input, init) => {
+      const pathname = new URL(String(input)).pathname;
+      if (pathname.endsWith('/challenge') || pathname.endsWith('/exchange')) {
+        assert.equal(JSON.parse(String(init?.body)).expectedOrigin, site);
+      }
+      if (pathname.endsWith('/challenge')) return Response.json({
+        challengeId: `fixture-${++attempt}`, nonce: 'fixture-nonce', clientId: 'fixture-client', expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      });
+      if (pathname.endsWith('/exchange')) return Response.json({
+        ok: true, authUserId: 'ba_fixture', appUserId: 'app_fixture', email: 'fixture@example.test',
+        name: 'Fixture', image: null, isNewUser: false, planTier: 'free',
+      });
+      if (pathname.endsWith('/identity/ba_fixture')) return Response.json({
+        active: true, status: 'active', authUserId: 'ba_fixture', appUserId: 'app_fixture', email: 'fixture@example.test',
+        name: 'Fixture', image: null, workspace: { workspaceId: 'ws_fixture', workspaceName: 'Fixture', workspaceType: 'personal', workspaceMemberId: 'wm_fixture', role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable' },
+      });
+      return new Response(null, { status: 404 });
+    },
+  });
+  const pilot = new AmrPilotAuthClient({
+    baseUrl: service, serviceToken: 'fixture-service',
+    fetch: async () => Response.json({ actor: 'actor_fixture', workspace: 'ws_fixture', status: 'active' }),
+  });
+  const app = new Hono();
+  installMergedSite(app, settings);
+  app.route('/', createAuthRoutes({ config: settings, store, cache, amrIdentity, amrPilotAuth: pilot }));
+  const post = (path: string, body: object, cookie = '', challengeId?: string) =>
+    app.request(prefix + path, { method: 'POST', headers: {
+      ...gateway, Origin: site, 'content-type': 'application/json', Cookie: cookie,
+      ...(challengeId ? { 'x-one-tap-challenge': challengeId } : {}),
+    }, body: JSON.stringify(body) });
+
+  function cookieValue(response: Response, name: string) {
+    const header = response.headers.getSetCookie().find(value => value.startsWith(name + '='));
+    assert.ok(header);
+    return decodeURIComponent(header.split(';')[0]!.slice(name.length + 1));
+  }
+
+  for (const terminal of ['cancel', 'finish'] as const) {
+    const challenge = await post('/auth/one-tap/challenge', { explicit: true });
+    assert.equal(challenge.status, 200);
+    const { challengeId } = await challenge.json() as { challengeId: string };
+    const name = oneTapChallengeCookieName(challengeId);
+    const value = cookieValue(challenge, name);
+    const exchange = await post('/auth/one-tap', { challengeId, idToken: 'fixture-token' }, `${name}=${value}`);
+    assert.equal(exchange.status, 200);
+    const issuedContext = exchange.headers.getSetCookie().find(header => header.startsWith(name + '='));
+    assert.ok(issuedContext && !issuedContext.includes('Max-Age=0'), 'Explicit context survives exchange until account confirmation');
+    const session = cookieValue(exchange, SESSION_COOKIE_NAME);
+    const cookie = `${name}=${value}; ${SESSION_COOKIE_NAME}=${session}`;
+    assert.equal((await post(`/auth/one-tap/${terminal}`, {}, cookie, challengeId)).status, 204);
+    if (terminal === 'finish') {
+      // Stale modal cleanup must not revoke a session whose confirmation completed.
+      assert.equal((await post('/auth/one-tap/cancel', {}, cookie, challengeId)).status, 204);
+    }
+    const probe = await app.request(prefix + '/auth/session', { headers: { ...gateway, Cookie: `${SESSION_COOKIE_NAME}=${session}` } });
+    const status = await probe.json() as { authenticated: boolean };
+    assert.equal(status.authenticated, terminal === 'finish');
+  }
+}
