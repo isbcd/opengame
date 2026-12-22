@@ -122,7 +122,7 @@ import { clearUploadPreviewUrl } from '../utils/uploadPreviewCache';
 import { sanitizeUserErrorMessage } from '@shared/media-limit';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
 import type { WorkflowErrors } from './runPreflight';
-import { cloudFailures, failureMessage, nodeKey } from './cloudFailures';
+import { cloudFailures, failureMessage, latestNodeJobs, nodeKey } from './cloudFailures';
 import { cloudEn, cloudZh } from '../i18n/cloud';
 import type { WorkflowActionContext } from './workflowActions';
 
@@ -1672,10 +1672,8 @@ function createAppStore(
     const state = store.getState();
     const outcomes = new Map(state.cloudOutcomes);
     let changed = false;
-    // The list is newest first. A superseded failure must not cover a successful retry.
-    for (const job of jobs) {
-      if (!job.nodeId || job.projectId !== state.activeProjectId) continue;
-      const key = nodeKey(job.projectId, job.canvasId, job.nodeId);
+    for (const [key, job] of latestNodeJobs(jobs)) {
+      if (job.projectId !== state.activeProjectId) continue;
       if (receive(outcomes.get(key), job, live)) {
         outcomes.set(key, job);
         changed = true;

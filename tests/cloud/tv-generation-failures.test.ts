@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { workflowJob, type JobRow } from '../../packages/opentv-studio/web/src/api/cloudJobs.ts';
-import { cloudFailures, failureMessage } from '../../packages/opentv-studio/web/src/store/cloudFailures.ts';
+import { cloudFailures, failureMessage, latestNodeJobs } from '../../packages/opentv-studio/web/src/store/cloudFailures.ts';
 
 function job(fields: Partial<JobRow> = {}) {
   return workflowJob({
@@ -94,4 +94,11 @@ test('a second page load restores the strip but only a different workspace can a
     t.mock.timers.tick(300);
   }
   assert.deepEqual(notices, ['first', 'second']);
+});
+
+test('newest-first snapshots from older servers keep a successful retry and isolate canvases', () => {
+  const retry = job({ id: 'retry', status: 'succeeded', runCreatedAt: undefined });
+  const other = job({ canvasId: 'other', runCreatedAt: undefined });
+  const snapshot = latestNodeJobs([retry, other, job({ runCreatedAt: undefined })]);
+  assert.deepEqual([...snapshot.values()], [retry, other]);
 });

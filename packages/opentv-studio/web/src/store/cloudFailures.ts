@@ -10,6 +10,17 @@ type CloudJob = WorkflowJob & Omit<JobRow, 'status'>;
 export const nodeKey = (project: string | null, canvas: string | null, node: string) =>
   JSON.stringify([project, canvas, node]);
 
+// The list is newest first, including on servers that omit runCreatedAt.
+export function latestNodeJobs(jobs: WorkflowJob[]) {
+  const latest = new Map<string, WorkflowJob>();
+  for (const job of jobs) {
+    if (!job.nodeId) continue;
+    const key = nodeKey(job.projectId, job.canvasId, job.nodeId);
+    if (!latest.has(key)) latest.set(key, job);
+  }
+  return latest;
+}
+
 export function failureMessage(job: CloudJob, locale: Locale) {
   const zh = locale === 'zh-CN';
   const copy = zh ? cloudZh : cloudEn;
