@@ -1,7 +1,9 @@
-import { ChevronDown, Plus } from '../../shims/lucide-icons';
+import { RiUserLine } from 'open-design-ui-tabs/icons';
+import { useCloudMemberConsole } from './useCloudMemberConsole';
+import { ChevronDown, Plus, Users, UserPlus } from '../../shims/lucide-icons';
 import {
   Button, Dropdown, DropdownContent, DropdownItem, DropdownRadioGroup, DropdownRadioItem,
-  DropdownSeparator, DropdownTrigger,
+  DropdownSeparator, DropdownSub, DropdownSubTrigger, DropdownTrigger,
 } from 'open-design-ui-tabs';
 import styles from './CloudProjectsHome.module.css';
 import type { WorkspaceCollabContext, WorkspaceDirectoryItem } from '../../shims/contracts';
@@ -11,12 +13,21 @@ import { useI18n } from '../../i18n';
 import { teamConsoleUrl } from '../EntryNavRail';
 import { cloudDirectory, type useCloudWorkspaceSession } from './useCloudWorkspaceSession';
 
+function WorkspaceAvatar({ workspace }: { workspace: WorkspaceDirectoryItem }) {
+  const initial = Array.from(workspaceLabel(workspace.workspaceName).trim())[0]?.toUpperCase();
+  const tone = Array.from(workspace.workspaceId).reduce((sum, char) => sum + char.charCodeAt(0), 0) % 4;
+  return <span className={styles.avatar} data-tone={tone} aria-hidden="true">
+    {workspace.workspaceType === 'personal' ? <RiUserLine size={16} /> : initial}
+  </span>;
+}
+
 export function CloudWorkspaceSwitcher({ context, select, disabled }: {
   context: WorkspaceCollabContext;
   select: ReturnType<typeof useCloudWorkspaceSession>['select'];
   disabled: boolean;
 }) {
   const { t } = useI18n();
+  const memberConsole = useCloudMemberConsole(context);
   const [items, setItems] = useState<WorkspaceDirectoryItem[]>([]);
   const [attempt, retry] = useState(0);
   const [pending, setPending] = useState(false);
@@ -55,31 +66,48 @@ export function CloudWorkspaceSwitcher({ context, select, disabled }: {
   }
 
   return <>
-    <Dropdown onOpenChangeComplete={open => {
-      if (!open || !currentItem.current) return;
-      currentItem.current.focus({ preventScroll: true });
-      currentItem.current.scrollIntoView({ block: 'nearest' });
-    }}>
+    <Dropdown>
       <DropdownTrigger className={styles.switcher} aria-label={t('workspaceSwitcher.title') + ' · ' + name}
         disabled={pending || disabled || !current}>
-        <bdi>{name}</bdi><ChevronDown size={14} />
+        <WorkspaceAvatar workspace={current ?? context} /><bdi>{name}</bdi><ChevronDown size={14} />
       </DropdownTrigger>
-      <DropdownContent className={styles.directory}>
-        <DropdownRadioGroup value={context.workspaceId} onValueChange={switchTo}>
-          {items.map(row => <DropdownRadioItem key={row.workspaceId} value={row.workspaceId}
-            ref={row.workspaceId === context.workspaceId ? currentItem : undefined}>
-            <bdi>{workspaceLabel(row.workspaceName)}</bdi>
-          </DropdownRadioItem>)}
-        </DropdownRadioGroup>
+      <DropdownContent className={styles.workspaceMenu}>
+        <div className={styles.caption}>{t('workspaceSwitcher.current')}</div>
+        <DropdownSub onOpenChangeComplete={open => {
+          if (!open || !currentItem.current) return;
+          currentItem.current.focus({ preventScroll: true });
+          currentItem.current.scrollIntoView({ block: 'nearest' });
+        }}>
+          <DropdownSubTrigger className={styles.current}>
+            <WorkspaceAvatar workspace={current ?? context} />
+            <span className={styles.currentDetails}><bdi>{name}</bdi><small>{t(`workspaceSwitcher.${context.role}` as const)}</small></span>
+          </DropdownSubTrigger>
+          <DropdownContent className={styles.directory} alignOffset={-43} sideOffset={12}>
+            <div className={styles.heading}>{t('workspaceSwitcher.switch')}</div>
+            <DropdownRadioGroup value={context.workspaceId} onValueChange={switchTo}>
+              {items.map(row => <DropdownRadioItem key={row.workspaceId} value={row.workspaceId}
+                ref={row.workspaceId === context.workspaceId ? currentItem : undefined}>
+                <span className={styles.workspaceRow}>
+                  <WorkspaceAvatar workspace={row} /><bdi>{workspaceLabel(row.workspaceName)}</bdi>
+                </span>
+              </DropdownRadioItem>)}
+            </DropdownRadioGroup>
+          </DropdownContent>
+        </DropdownSub>
         {base && /^https?:\/\//.test(base) && <>
-          <DropdownSeparator />
           {items.length >= 50 ? <DropdownItem disabled>{t('workspaceSwitcher.limitReached')}</DropdownItem>
-            : <DropdownItem icon={<Plus />} render={<a href={teamConsoleUrl(base, 'create-team') ?? undefined} target="_blank" rel="noopener noreferrer" />}>
+            : <DropdownItem className={styles.create} icon={<Plus />} render={<a href={teamConsoleUrl(base, 'create-team') ?? undefined} target="_blank" rel="noopener noreferrer" />}>
               {t('workspaceSwitcher.createTeam')}
             </DropdownItem>}
         </>}
+        {(memberConsole.members || memberConsole.invite) && <DropdownSeparator />}
+        {memberConsole.members && <DropdownItem icon={<Users />} disabled={memberConsole.pending}
+          onClick={() => void memberConsole.open('members')}>{t('workspaceSwitcher.manage')}</DropdownItem>}
+        {memberConsole.invite && <DropdownItem icon={<UserPlus />} disabled={memberConsole.pending}
+          onClick={() => void memberConsole.open('invite')}>{t('workspaceSwitcher.inviteMembers')}</DropdownItem>}
       </DropdownContent>
     </Dropdown>
+    {memberConsole.failed && <span role="alert">{t('account.openFailed')}</span>}
     {failed && <span role="alert">{t('designs.statusRefreshFailed')} <Button variant="secondary" size="sm"
       onClick={() => retry(value => value + 1)}>{t('preview.retry')}</Button></span>}
   </>;

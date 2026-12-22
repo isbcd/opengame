@@ -300,7 +300,7 @@ it('distinguishes an empty history from a load failure and retries when reopened
   expect(listVersions).toHaveBeenCalledTimes(2);
 });
 
-it('separates design systems from template filters and restores the selected category', async () => {
+it('places design systems after my designs and keeps categories available while searching systems', async () => {
   const { container } = mount(
     <OpenDesignLocaleProvider locale="zh-CN">
       <CloudDesignLanding
@@ -312,16 +312,20 @@ it('separates design systems from template filters and restores the selected cat
       />
     </OpenDesignLocaleProvider>,
   );
-  const tabs = container.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]');
-  expect(Array.from(tabs, tab => tab.textContent?.trim())).toEqual(['探索模板', '设计体系 1']);
+  expect(container.querySelector('h2')?.textContent).toBe('探索模板');
+  const filters = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'));
+  const systems = filters.at(-1)!;
+  expect(systems.textContent?.trim()).toBe('设计体系 1');
+  expect(systems.previousElementSibling?.textContent?.trim()).toBe('我的设计 0');
   const category = () => Array.from(container.querySelectorAll('button[aria-pressed]'))
     .find(item => item.textContent?.startsWith('移动应用')) as HTMLButtonElement;
   const search = () => container.querySelector<HTMLInputElement>('input[type="search"]')!;
   await act(async () => category().click());
   expect(container.textContent).toContain('Mobile demo');
-  await act(async () => tabs[1]!.click());
-  expect(tabs[1]!.getAttribute('aria-selected')).toBe('true');
-  expect(category()).toBeUndefined();
+  await act(async () => systems.click());
+  expect(systems.getAttribute('aria-pressed')).toBe('true');
+  expect(category().getAttribute('aria-pressed')).toBe('false');
+  expect(container.textContent).not.toContain('Mobile demo');
   expect(container.textContent).toContain('Sample system');
   expect(search().placeholder).toContain('品牌');
   act(() => {
@@ -329,7 +333,8 @@ it('separates design systems from template filters and restores the selected cat
     search().dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(container.textContent).not.toContain('Sample system');
-  await act(async () => tabs[0]!.click());
+  await act(async () => category().click());
+  expect(systems.getAttribute('aria-pressed')).toBe('false');
   expect(search().value).toBe('');
   expect(category().getAttribute('aria-pressed')).toBe('true');
   expect(container.textContent).toContain('Mobile demo');
@@ -356,6 +361,8 @@ describe('OPEND-7960 workspace switcher & single-project move entry points', () 
     const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView');
     try {
       await act(async () => container.querySelector('button')!.click());
+      expect(document.querySelector('[role="menuitemradio"]')).toBeNull();
+      await act(async () => document.querySelector<HTMLElement>('[data-slot="dropdown-sub-trigger"]')!.click());
       const rows = document.querySelectorAll('[role="menuitemradio"]');
       expect(rows).toHaveLength(28);
       expect(rows[27]!.getAttribute('aria-checked')).toBe('true');
@@ -906,6 +913,36 @@ describe('OPEND-7910 last visible element delete guard in visual edit mode', () 
 });
 
 describe('OPEND-7722 invite teammates & members console handoff in dual-service mode', () => {
+  it.each([
+    ['ws_team', 'admin', '成员管理', 'members'],
+    ['ws_team', 'admin', '邀请成员', 'invite'],
+    ['ws_personal', 'owner', '邀请成员', 'invite'],
+    ['ws_team', 'member', '', ''],
+  ])('shows permitted console actions for %s as %s', async (workspace, role, label, intent) => {
+    const session = makeDualSessionResponse(workspace);
+    const workspaces = session.workspaces.map(ws => ws.workspaceId === workspace ? { ...ws, role } : ws);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/api/design/session')) return Response.json({ ...session, workspaces });
+      return new Response('{}', { status: 403 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    function Probe() {
+      const { runtime } = useCloudWorkspaceSession();
+      return runtime?.context && <CloudWorkspaceSwitcher context={runtime.context} select={vi.fn()} disabled={false} />;
+    }
+    const { container } = mount(<OpenDesignLocaleProvider locale="zh-CN"><Probe /></OpenDesignLocaleProvider>);
+    await flushUi();
+    await act(async () => container.querySelector('button')!.click());
+    const actions = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    const action = (name: string) => actions.find(item => item.textContent === name);
+    expect(!!action('成员管理')).toBe(role === 'admin');
+    expect(!!action('邀请成员')).toBe(role !== 'member');
+    if (!intent) return;
+    await act(async () => { action(label)!.click(); });
+    expect(container.querySelector('[role="alert"]')).toBeTruthy();
+    expect(new Headers(fetchMock.mock.calls.at(-1)?.[1]?.headers).get('x-od-console-intent')).toBe(intent);
+  });
+
   it('formats workspaceSettingsUrl with /settings?workspaceId=... and calls /api/design/workspace/members/console', async () => {
     const requests: Array<{ url: string; headers: HeadersInit | undefined }> = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

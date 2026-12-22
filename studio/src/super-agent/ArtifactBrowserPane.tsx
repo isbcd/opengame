@@ -3833,6 +3833,22 @@ export function ArtifactBrowserPane({
   );
   const displaySubtitle = (item: SuperAgentArtifact | SuperAgentResourceAttachment) =>
     isPlayableAdArtifact(item) ? t('Ad-revenue game') : item.subtitle;
+  const fallbackArtifactSubtitle = (item: SuperAgentArtifact) => {
+    switch (item.kind) {
+      case 'design-project':
+        return item.entry || t('Design Studio');
+      case 'motion-project':
+        return t('Motion Studio');
+      case 'game-project':
+        return t('Game Studio');
+      case 'brand-kit':
+        return t('Brand Kit');
+      case 'web':
+        return item.url || artifactCanonicalAddress(item);
+      default:
+        return item.filePath || artifactCanonicalAddress(item);
+    }
+  };
   const searchableSubtitle = (item: SuperAgentArtifact | SuperAgentResourceAttachment) =>
     `${item.subtitle ?? ''} ${displaySubtitle(item) ?? ''}`;
 
@@ -5510,7 +5526,7 @@ export function ArtifactBrowserPane({
                       <RemixIcon name={artifactTabIcon(item.kind, item.filePath || item.title, item.mimeType)} size={16} />
                       <span>
                         <strong>{item.title}</strong>
-                        <small>{displaySubtitle(item) || artifactCanonicalAddress(item)}</small>
+                        <small>{displaySubtitle(item) || fallbackArtifactSubtitle(item)}</small>
                       </span>
                     </Button>
                   ))}

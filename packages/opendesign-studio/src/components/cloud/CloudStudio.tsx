@@ -44,6 +44,7 @@ type StudioProps = Pick<CloudEditorProps, 'cloud' | 'state' | 'comments' | 'sour
   pending: boolean;
   revoked: boolean;
   historical: boolean;
+  versionBadge?: string;
   notices: ReactNode;
   children: ReactNode;
 };
@@ -52,7 +53,7 @@ const compact = '(max-width: 900px)';
 
 export function CloudStudio({
   editorRef, onFilesOpenChange, companion, embedded, theme, onToggleFullscreen, onReload, cloud, state, comments, source, onSourceChange, onSelectFile, manifest, path, panel, toggle,
-  dirty, pending, revoked, historical, notices, children, exportMenu, versionMenu,
+  dirty, pending, revoked, historical, versionBadge, notices, children, exportMenu, versionMenu,
 }: StudioProps) {
   const { t, locale } = useI18n();
   const { project, client, onForkSuccess } = cloud;
@@ -119,7 +120,7 @@ export function CloudStudio({
         {!revoked && <CloudProjectActions {...cloud} header comments={comments}
           commentsOpen={panel === 'comments'} onOpenComments={() => toggle('comments')} />}
         <CloudToolbarMenu label={versionsLabel} className={styles.versionsMenu} trigger={
-          <Button size="xs" variant="ghost" icon={<RiHistoryLine />} aria-label={versionsLabel} disabled={revoked} />
+          <Button size="xs" variant="ghost" icon={<RiHistoryLine />} aria-label={versionsLabel} disabled={revoked} className={styles.versionTrigger}>{versionBadge}</Button>
         }>
           <CloudVersionList {...versionMenu} headRevision={project.headRevision} disabled={pending || revoked}
             memberId={client.workspaceMemberId} authors={comments.comments} />

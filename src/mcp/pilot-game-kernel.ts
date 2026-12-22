@@ -105,11 +105,11 @@ const gameScopedTools = [
 
 const gameToolsByName = new Map(gameScopedTools.map(tool => [tool.name, tool]));
 
-// Design read supports both listing mounted design projects and inspecting one by projectId.
+// Design read supports both listing mounted design projects (with optional pagination) and inspecting one by projectId.
 export const pilotDesignReadSchema = buildScopedKernelTool(
   'opendesign_project_read',
   'List mounted design projects or read the mount of a design project in this conversation.',
-  [],
+  ['limit', 'cursor'],
   { action: ['get', 'list'] },
   { studios: ['design'], projectIdRequired: false },
 ).inputSchema;
@@ -133,14 +133,14 @@ export const PILOT_RESERVED_MEDIA_TOOL_NAMES: ReadonlySet<string> = new Set([
 export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   buildScopedKernelTool(
     'opendesign_catalog',
-    'Search or read templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, and Motion studios. Filter by studio, query, scenario, or category; action=get returns compact metadata/summaries by default (pass referencePath to inspect a specific file, or referencePath="original" for original-game evidence).',
+    'Search or read templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, Motion, and TV studios. Filter by studio, query, scenario, or category; action=get returns compact metadata/summaries by default (pass referencePath to inspect a specific file, or referencePath="original" for original-game evidence).',
     ['id', 'query', 'scenario', 'category', 'referencePath', 'limit', 'cursor'],
     {
       kind: ['templates', 'skills', 'design_systems', 'scenarios', 'craft', 'models_2d', 'models_3d', 'textures', 'audio'],
       action: ['list', 'search', 'get'],
     },
     {
-      studios: ['game', 'design', 'motion'],
+      studios: ['game', 'design', 'motion', 'tv'],
       includeProjectId: false,
       requiredExtra: ['studio_optional'],
     },

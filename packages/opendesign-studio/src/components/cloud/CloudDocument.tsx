@@ -831,45 +831,6 @@ export function CloudDocument(props: Props) {
     <>
       <div className={styles.surface}>
         {error && <div role="alert" className={styles.notice}>{error}</div>}
-        {showAnnotateControls && (
-          <div className={styles.annotateBar} data-testid="cloud-annotate-toolbar">
-            <div className={styles.row} role="group" aria-label={commentCopy.annotate}>
-              {([
-                ['element', commentCopy.modeElement, RiCursorLine],
-                ['region', commentCopy.modeRegion, RiRectangleLine],
-                ['pen', commentCopy.modePen, RiMarkupLine],
-              ] as const).map(([tool, label, Icon]) => (
-                <Button size="xs" variant="ghost"
-                  key={tool} icon={<Icon />}
-                  type="button"
-                  disabled={submittingAnnotation}
-                  aria-pressed={annotateTool === tool}
-                  onClick={() => {
-                    onDismissComment?.();
-                    setAnnotateTool(tool);
-                    setSelected(null);
-                    setDraftRegionNorm(null);
-                    setDraftMarks([]);
-                    setIsDrawing(false);
-                  }}
-                >
-                  {label}
-                </Button>
-              ))}
-              {(draftRegionNorm || draftMarks.length > 0) && (
-                <Button size="xs" variant="ghost"
-                  type="button"
-                  onClick={() => {
-                    setDraftRegionNorm(null);
-                    setDraftMarks([]);
-                  }}
-                >
-                  {commentCopy.clearDrawing}
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
         {sketch && writable && !source ? (
           <SketchEditor
             fileName={path}
@@ -882,6 +843,45 @@ export function CloudDocument(props: Props) {
           />
         ) : preview && !source ? (
           <div ref={stageRef} className={styles.stage}>
+            {showAnnotateControls && (
+              <div className={styles.annotateBar} data-testid="cloud-annotate-toolbar">
+                <div className={styles.row} role="group" aria-label={commentCopy.annotate}>
+                  {([
+                    ['element', commentCopy.modeElement, RiCursorLine],
+                    ['region', commentCopy.modeRegion, RiRectangleLine],
+                    ['pen', commentCopy.modePen, RiMarkupLine],
+                  ] as const).map(([tool, label, Icon]) => (
+                    <Button size="xs" variant="ghost"
+                      key={tool} icon={<Icon />}
+                      type="button"
+                      disabled={submittingAnnotation}
+                      aria-pressed={annotateTool === tool}
+                      onClick={() => {
+                        onDismissComment?.();
+                        setAnnotateTool(tool);
+                        setSelected(null);
+                        setDraftRegionNorm(null);
+                        setDraftMarks([]);
+                        setIsDrawing(false);
+                      }}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                  {(draftRegionNorm || draftMarks.length > 0) && (
+                    <Button size="xs" variant="ghost"
+                      type="button"
+                      onClick={() => {
+                        setDraftRegionNorm(null);
+                        setDraftMarks([]);
+                      }}
+                    >
+                      {commentCopy.clearDrawing}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
             <CloudPreview
               ref={previewRef}
               {...props}

@@ -1366,7 +1366,7 @@ it('shows Chinese image controls and keeps the design draft while docking the co
   const example = container.querySelector<HTMLButtonElement>('.om-sa-showcase-card')!;
   expect(example.textContent).toContain('GPT Image 2.6 · 图片');
   const composer = getComposerEditor(container);
-  expect(composer.getAttribute('data-placeholder')).toBe('描述你想生成的海报、插画、产品视觉图或参考修图需求…');
+  expect(composer.getAttribute('data-placeholder')).toBe('极简包豪斯几何品牌主视觉海报，红黄蓝撞色块、粗黑无衬线大字与细腻纸张纹理。');
   await act(async () => example.click());
   expect(composer.textContent).toMatch(/[\u3400-\u9fff]/u);
   // Generic image/design template cards trigger the light sweep only, not the game Remix border glow.
@@ -1376,9 +1376,9 @@ it('shows Chinese image controls and keeps the design draft while docking the co
   const group = container.querySelector('.om-sa-mode-composer-group')!;
   const slot = group.querySelector<HTMLElement>('.om-sa-dock-slot')!;
   expect(slot.contains(composer)).toBe(true);
-  const exampleRow = slot.nextElementSibling!;
+  const exampleRow = group.querySelector('.om-sa-prompt-starters')!;
   expect(exampleRow.querySelectorAll('.om-sa-prompt-starter-card')).toHaveLength(3);
-  expect(exampleRow.lastElementChild?.textContent).toBe('随机灵感');
+  expect(container.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')?.textContent).toBe('随机灵感');
   expect(group.nextElementSibling?.querySelector('h3')?.textContent).toBe('探索模板');
   const scroll = container.querySelector<HTMLElement>('.om-sa-messages')!;
   Object.defineProperty(scroll, 'clientHeight', { value: 600 });
@@ -4449,7 +4449,7 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     expect(genrePicker.querySelector('img')?.getAttribute('src')).toBe(shooterFigure);
     expect(composerSlot.dataset.position).toBe('inline');
     expect(composer.textContent).toBe('A wave shooter where you defend a space station');
-    expect(composer.getAttribute('data-placeholder')).toBe('Describe the game you want to make');
+    expect(composer.getAttribute('data-placeholder')).toBe('Build a snappy top-down dungeon roguelike with 3-choice skill cards after every wave and punchy 2-minute runs.');
 
     const adTab = [...filters.querySelectorAll<HTMLButtonElement>('button')]
       .find(tab => tab.textContent?.startsWith('Playable ad'))!;
@@ -7975,10 +7975,10 @@ it('keeps one Design Studio template selected and uses only the latest pick on S
   }
 });
 
-function expectDesignLandingModule(label: string) {
+function expectDesignLandingModule(label: string | null) {
   const selected = container.querySelectorAll('.om-sa-design-deck-card[aria-pressed="true"]');
-  expect(selected).toHaveLength(1);
-  expect(selected[0].textContent?.trim()).toBe(label);
+  expect(selected).toHaveLength(label ? 1 : 0);
+  if (label) expect(selected[0].textContent?.trim()).toBe(label);
   expect(container.querySelector('.om-sa-composer .om-sa-design-inner-head')).toBeNull();
   expect(container.querySelector('.om-sa-showcase-bar input[aria-label="Filter templates…"]')).toBeTruthy();
   expect(container.querySelector('.om-sa-showcase-bar .om-sa-showcase-more')).toBeNull();
@@ -8042,8 +8042,8 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
       'WebGL',
     ]);
 
-    // Default active module is Image design with integrated in-composer controls
-    expectDesignLandingModule('Image design');
+    // Bare Design Studio entry starts neutral (no deck card highlighted) with integrated image controls
+    expectDesignLandingModule(null);
     const agentPicker = container.querySelector<HTMLButtonElement>('.om-sa-composer-send .om-sa-model-trigger')!;
     expect(agentPicker.title).toBe('Codex · GPT-5');
     expect(agentPicker.hasAttribute('data-compact')).toBe(true);
@@ -8137,7 +8137,7 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
 
     expectDesignLandingModule('WebGL');
     expect(container.querySelector('.om-sa-composer .om-sa-design-footer-controls')?.textContent).toContain('Particle field · Pointer');
-    expect(getComposerEditor(container).getAttribute('data-placeholder')).toContain('WebGL');
+    expect(getComposerEditor(container).getAttribute('data-placeholder')).toBe('Build an interactive 3D particle nebula canvas that responds to cursor movement with click ripples and palette toggles.');
     expect(container.textContent).toContain('Reactive particle hero');
     expect(container.textContent).toContain('3D Shader Stage');
     expect(container.textContent).not.toContain('Fintech Interactive Landing');
@@ -8423,9 +8423,9 @@ it('configures rich Image design scene/style/lighting/background options and sen
   });
   await flushMore();
 
-  // Default Design Studio entry opens on Image design with integrated composer controls
+  // Default Design Studio entry opens neutral (no card pre-highlighted) with integrated image controls
   const footerControls = container.querySelector('.om-sa-composer .om-sa-design-footer-controls')!;
-  expectDesignLandingModule('Image design');
+  expectDesignLandingModule(null);
   expect(footerControls.textContent).toContain('Text to image');
   expect(footerControls.textContent).toContain('GPT Image 1.5');
   expect(footerControls.textContent).toContain('Standard · x1');
@@ -8786,7 +8786,7 @@ it('opens Image design from the Design Studio shortcut', async () => {
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="design"]')!.click());
   await flushMore();
 
-  expectDesignLandingModule('Image design');
+  expectDesignLandingModule(null);
   expect(container.querySelector('.om-sa-showcase-tabs')?.textContent).toContain('All image scenes');
 });
 

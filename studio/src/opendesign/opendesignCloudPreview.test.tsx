@@ -1451,3 +1451,41 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(cssFetchCount).toBe(1);
   });
 });
+
+describe('OPEND-8284 fitFixedDeckStageInDoc scales <deck-stage> decks cleanly in narrow speaker-notes split panes', () => {
+  it('applies uniform zoom scale when viewport width is narrower than <deck-stage> authored width and resets when wide', async () => {
+    const { fitFixedDeckStageInDoc } = await import('../../../packages/opendesign-studio/src/components/cloud/preview-stylesheets');
+    const doc = document.implementation.createHTMLDocument('deck');
+    doc.body.innerHTML = '<deck-stage width="1920" height="1080"><section>Slide 1</section><section>Slide 2</section></deck-stage>';
+    Object.defineProperty(doc.documentElement, 'clientWidth', { configurable: true, value: 420 });
+    Object.defineProperty(doc.documentElement, 'clientHeight', { configurable: true, value: 640 });
+
+    expect(fitFixedDeckStageInDoc(doc)).toBe(true);
+    const stage = doc.querySelector('deck-stage')!;
+    expect(stage.getAttribute('data-od-preview-fit-deck-stage')).toBe('1');
+    expect(doc.documentElement.style.getPropertyValue('--od-deck-design-w')).toBe('1920px');
+    expect(doc.documentElement.style.getPropertyValue('--od-deck-design-h')).toBe('1080px');
+    expect(Number(doc.documentElement.style.getPropertyValue('--od-deck-scale'))).toBeCloseTo(420 / 1920, 4);
+
+    Object.defineProperty(doc.documentElement, 'clientWidth', { configurable: true, value: 1920 });
+    expect(fitFixedDeckStageInDoc(doc)).toBe(false);
+    expect(stage.getAttribute('data-od-preview-fit-deck-stage')).toBeNull();
+  });
+
+  it('scales responsive stacked .deck > .slide 16:9 decks when narrow split pane width < 960px and resets when wide', async () => {
+    const { fitFixedDeckStageInDoc } = await import('../../../packages/opendesign-studio/src/components/cloud/preview-stylesheets');
+    const doc = document.implementation.createHTMLDocument('stacked-deck');
+    doc.body.innerHTML = '<div class="deck" style="padding:24px"><section class="slide" style="max-width:1280px;aspect-ratio:16/9;overflow:hidden">S1</section><section class="slide" style="max-width:1280px;aspect-ratio:16/9;overflow:hidden">S2</section></div>';
+    Object.defineProperty(doc.documentElement, 'clientWidth', { configurable: true, value: 412 });
+    Object.defineProperty(doc.documentElement, 'clientHeight', { configurable: true, value: 640 });
+
+    expect(fitFixedDeckStageInDoc(doc)).toBe(true);
+    const deck = doc.querySelector('.deck')!;
+    expect(deck.getAttribute('data-od-preview-fit-stacked-deck')).toBe('1');
+    expect(Number(doc.documentElement.style.getPropertyValue('--od-stacked-deck-scale'))).toBeLessThan(0.5);
+
+    Object.defineProperty(doc.documentElement, 'clientWidth', { configurable: true, value: 1280 });
+    expect(fitFixedDeckStageInDoc(doc)).toBe(false);
+    expect(deck.getAttribute('data-od-preview-fit-stacked-deck')).toBeNull();
+  });
+});

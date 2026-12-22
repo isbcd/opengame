@@ -441,9 +441,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
       companion={companion}
       theme={host?.theme ?? (companion ? snapshotTheme : undefined)}
       onToggleFullscreen={companion ? toggleFullscreen : undefined}
-      onReload={() => {
-        if (!controller.mutating) onReload();
-      }}
+      onReload={() => { if (!controller.mutating) onReload(); }}
       path={path}
       manifest={manifest}
       panel={panel}
@@ -473,6 +471,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
       pending={pending}
       revoked={revoked}
       historical={!!version}
+      versionBadge={`V${version?.shelf_revision ?? headRevision ?? 1}`}
       onSelectFile={selectFile}
       notices={
         <>
@@ -525,11 +524,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
           {revoked && (
             <div role="alert" className={editorStyles.notice} data-testid="cloud-access-revoked-banner">
               {accessRevokedDraft}
-              {onLeaveRevoked && (
-                <StudioButton size="xs" variant="secondary" type="button" onClick={onLeaveRevoked}>
-                  {t('project.backToProjects')}
-                </StudioButton>
-              )}
+              {onLeaveRevoked && <StudioButton size="xs" variant="secondary" type="button" onClick={onLeaveRevoked}>{t('project.backToProjects')}</StudioButton>}
             </div>
           )}
           {!revoked && !archived && (props.cloud.showWorkspaceReadOnlyBanner ?? props.cloud.workspaceReadOnly) && (

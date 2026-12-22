@@ -1,6 +1,5 @@
 import { ArrowUp, Brush, ChevronDown, ChevronLeft, ChevronRight, Plus, Search, Sparkles, X } from '../../shims/lucide-icons';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui-tabs';
-import { Tabs, TabsList, TabsPanel, TabsTrigger } from 'open-design-ui-tabs/tabs';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n';
 import { workbenchHost } from '../../platform/hosted-runtime';
@@ -13,9 +12,8 @@ import { categories, category, sceneCopy, scenes, type Scene } from './design-la
 import { DesignDeckArtwork } from './DesignDeckArtwork';
 import styles from './CloudDesignLanding.module.css';
 
-type Tab = typeof categories[number] | 'all' | 'projects';
-type CatalogSection = 'templates' | 'systems';
-type Gallery = { kind: CatalogSection; id?: string };
+type Tab = typeof categories[number] | 'all' | 'projects' | 'systems';
+type Gallery = { kind: 'templates' | 'systems'; id?: string };
 
 interface Props {
   client: DesignCloudClient;
@@ -135,27 +133,74 @@ function Preview({
   </span>;
 }
 
+const ZH_SUBTITLE_MAP: Record<string, string> = {
+  marketing: '营销推广',
+  presentation: '演示文稿',
+  'design-craft': '精研设计',
+  design: '视觉设计',
+  general: '通用',
+  'themed & unique': '主题风格',
+  'themed and unique': '主题风格',
+  saas: 'SaaS 产品',
+  editorial: '编辑排版',
+  portfolio: '作品集',
+  ecommerce: '电商零售',
+  'e-commerce': '电商零售',
+  finance: '金融数据',
+  developer: '开发者工具',
+  education: '教育培训',
+  healthcare: '医疗健康',
+  lifestyle: '生活方式',
+  agency: '创意机构',
+  creative: '创意视觉',
+  minimal: '极简风',
+  corporate: '企业商务',
+  enterprise: '企业级',
+  brand: '品牌视觉',
+  product: '产品展示',
+  dashboard: '数据看板',
+  prototype: '交互原型',
+  document: '排印文档',
+  poster: '海报平面',
+  deck: '演示文稿',
+  webgl: 'WebGL',
+  'mobile-app': '移动应用',
+  'live-artifact': '数据看板',
+  'web-clone': '网页复刻',
+};
+
+function localizeMetaTag(raw: string | undefined, zh: boolean): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  if (!zh) return trimmed;
+  return ZH_SUBTITLE_MAP[trimmed.toLowerCase()] ?? trimmed;
+}
+
 function TemplateTile({
-  item, fallbackSrc, categoryLabel, attachLabel, useLabel, attachDisabled, useDisabled, onOpen, onAttach, onUse,
+  item, fallbackSrc, categoryLabel, subtitleTag, attachLabel, useLabel, attachDisabled, useDisabled, isCreating, onOpen, onAttach, onUse,
 }: {
   item: DesignTemplate;
   fallbackSrc: string;
   categoryLabel: string;
+  subtitleTag?: string;
   attachLabel: string;
   useLabel: string;
   attachDisabled: boolean;
   useDisabled: boolean;
+  isCreating?: boolean;
   onOpen(): void;
   onAttach(): void;
   onUse(): void;
 }) {
   const [hovering, setHovering] = useState(false);
+  const meta = subtitleTag && subtitleTag !== categoryLabel ? `${categoryLabel} · ${subtitleTag}` : categoryLabel;
   return <article className={styles.tile}
+    data-creating={isCreating ? 'true' : undefined}
     onMouseEnter={() => setHovering(true)}
     onMouseLeave={() => setHovering(false)}>
     <button className={styles.view} onClick={onOpen}>
       <Preview template={item} fallbackSrc={fallbackSrc} hovering={hovering} />
-      <strong>{item.title}</strong><small>{categoryLabel} · {item.scenario ?? item.category ?? 'HTML'}</small>
+      <strong>{item.title}</strong><small>{meta}</small>
     </button>
     <div className={styles.actions}>
       <button disabled={attachDisabled} onClick={onAttach}>{attachLabel}</button>
@@ -225,7 +270,6 @@ export function CloudDesignLanding({
   const copy = catalogCopy(locale);
   const labels = sceneCopy(zh);
   const [scene, setScene] = useState<Scene>('prototype');
-  const [section, setSection] = useState<CatalogSection>('templates');
   const [tab, setTab] = useState<Tab>(activeScenario === 'all' ? 'all' : 'prototype');
   const [query, setQuery] = useState('');
   const [gallery, setGallery] = useState<Gallery>();
@@ -269,7 +313,6 @@ export function CloudDesignLanding({
     if ((categories as readonly string[]).includes(activeScenario)) {
       const next = activeScenario as typeof categories[number];
       setScene(next);
-      setSection('templates');
       setTab(next);
       setQuery('');
     }
@@ -335,8 +378,8 @@ export function CloudDesignLanding({
   const blank = zh ? '空白页' : 'Blank page';
   const useLabel = t('pluginCard.use');
   const remixLabel = t('pluginCard.duplicate');
-  const filter = section === 'systems' ? copy.searchSystems
-    : tab === 'projects' ? t('chat.referenceProject.search') : copy.searchTemplates;
+  const filter = tab === 'projects' ? t('chat.referenceProject.search')
+    : tab === 'systems' ? copy.searchSystems : copy.searchTemplates;
   const needle = query.toLowerCase().trim();
   const matches = (...values: (string | undefined)[]) => !needle || values.join(' ').toLowerCase().includes(needle);
   const catalog = useMemo(() => {
@@ -347,12 +390,12 @@ export function CloudDesignLanding({
   }, [templates]);
   const visibleProjects = projects?.filter(item => matches(item.title));
   const visibleSystems = systems.filter(item => matches(item.name, item.category, item.description));
-  const visibleTemplates = tab === 'projects' ? [] : (catalog[tab] ?? []).filter(item =>
+  const visibleTemplates = tab === 'projects' || tab === 'systems' ? [] : (catalog[tab] ?? []).filter(item =>
     matches(item.title, item.category, item.scenario, item.templateId, item.description, ...(item.tags ?? [])));
   function select(next: Tab) {
     setTab(next);
     setQuery('');
-    if (next !== 'all' && next !== 'projects') setScene(next);
+    if (next !== 'all' && next !== 'projects' && next !== 'systems') setScene(next);
   }
   function tabButton(id: Tab, name: string, count: number) {
     return <button key={id} aria-pressed={tab === id} onClick={() => select(id)}>{name} <small>{count}</small></button>;
@@ -392,7 +435,6 @@ export function CloudDesignLanding({
       <div className={styles.dock} role="group" aria-label={zh ? '设计场景' : 'Design scenarios'}>
         {scenes.map(id => <button key={id} aria-pressed={scene === id} onClick={() => {
           setScene(id);
-          setSection('templates');
           setTab(id === 'image' ? 'poster' : id);
           setQuery('');
         }}><DesignDeckArtwork id={id} /><span>{labels[id][0]}</span></button>)}
@@ -445,71 +487,75 @@ export function CloudDesignLanding({
         </button>)}
       </div>
     </section>}
-    <Tabs render={<section />} className={styles.panel} variant="text" size="large" value={section}
-      onValueChange={next => {
-        if (next !== 'templates' && next !== 'systems') return;
-        setSection(next);
-        setQuery('');
-      }}>
+    <section className={styles.panel}>
       <div className={styles.panelHeader}>
-        <TabsList className={styles.sections} aria-label={zh ? '设计资源' : 'Design resources'} activateOnFocus>
-          <TabsTrigger value="templates">{zh ? '探索模板' : 'Discover templates'}</TabsTrigger>
-          <TabsTrigger value="systems">{t('entry.tabDesignSystems')} <small>{systems.length}</small></TabsTrigger>
-        </TabsList>
+        <h2>{zh ? '探索模板' : 'Discover templates'}</h2>
         <label className={styles.search}><Search size={14} /><input type="search" placeholder={filter} aria-label={filter}
           value={query} onChange={e => setQuery(e.target.value)} /></label>
         {headerTools && <div className={styles.panelHeaderTools}>{headerTools}</div>}
       </div>
-      <TabsPanel value="templates" className={styles.panelBody}>
-        <div className={styles.bar}>
-          <CategoryRail active={tab}>
-            {tabButton('all', t('pluginsHome.allCategory', { label: t('entry.tabTemplates') }), templates.length)}
-            {categories.map(id => tabButton(id, labels[id][0]!, catalog[id]?.length ?? 0))}
-          </CategoryRail>
-          {tabButton('projects', t('entry.tabDesigns'), projects?.length ?? 0)}
-        </div>
-        <div className={styles.grid}>
-          {tab === 'projects' ? visibleProjects?.map(renderProject) : visibleTemplates.map(item =>
-            <TemplateTile
-              key={item.templateId}
-              item={item}
-              fallbackSrc={client.buildTemplatePreviewUrl(item.templateId)}
-              categoryLabel={labels[category(item)][0]!}
-              attachLabel={useLabel}
-              useLabel={remixLabel}
-                attachDisabled={!!creating || (writeBlocked && !onAttachTemplate)}
-                useDisabled={disabled}
-                onOpen={() => {
-                  trackClick('template_library', 'open_template', { work_id: item.templateId });
-                  setGallery({ kind: 'templates', id: item.templateId });
-                }}
-                onAttach={() => handleAttachTemplate(item, 'template_library')}
-                onUse={() => handleCreateOrSignIn({ templateId: item.templateId }, 'template_library', 'create', item.templateId)}
-              />)}
-        </div>
-        {tab === 'projects' && !projects && <p role="status">{t('common.loading')}</p>}
-        {tab === 'projects' && !projects?.length && projects ? <div className={styles.empty}>
-          <span>{t('designs.emptyNoProjects')}</span>
-          <button disabled={disabled} onClick={() => handleCreateOrSignIn({ templateId: 'blank' }, 'design_studio', 'create', 'blank')}><Plus size={16} />{blank}</button>
-        </div> : (tab === 'projects' ? visibleProjects : visibleTemplates)?.length === 0 &&
-          <p className={styles.empty}>{copy.noMatches}</p>}
-      </TabsPanel>
-      <TabsPanel value="systems" className={styles.panelBody}>
-        <div className={styles.grid}>
-          {visibleSystems.map(item =>
-            <button key={item.id} className={styles.tile} onClick={() => setGallery({ kind: 'systems', id: item.id })}>
-              <span className={styles.thumb}>{item.swatches.map((color, i) => <i key={i} style={{ backgroundColor: color }} />)}</span>
-              <strong>{item.name}</strong><small>{item.category} · {copy.readOnlyBadge}</small>
-            </button>)}
-        </div>
-        {!visibleSystems.length && <p className={styles.empty}>{copy.noMatches}</p>}
-      </TabsPanel>
-    </Tabs>
+      <div className={styles.bar}>
+        <CategoryRail active={tab}>
+          {tabButton('all', t('pluginsHome.allCategory', { label: t('entry.tabTemplates') }), templates.length)}
+          {categories
+            .filter(id => (catalog[id]?.length ?? 0) > 0 || tab === id)
+            .map(id => tabButton(id, labels[id][0]!, catalog[id]?.length ?? 0))}
+        </CategoryRail>
+        {tabButton('projects', t('entry.tabDesigns'), projects?.length ?? 0)}
+        {tabButton('systems', t('entry.tabDesignSystems'), systems.length)}
+      </div>
+      <div className={styles.grid}>
+        {tab === 'projects' ? visibleProjects?.map(renderProject) : tab === 'systems' ? visibleSystems.map(item =>
+          <button key={item.id} className={styles.tile} onClick={() => setGallery({ kind: 'systems', id: item.id })}>
+            <span className={styles.thumb}>{item.swatches.map((color, i) => <i key={i} style={{ backgroundColor: color }} />)}</span>
+            <strong>{item.name}</strong><small>{[localizeMetaTag(item.category, zh), copy.readOnlyBadge].filter(Boolean).join(' · ')}</small>
+          </button>) : visibleTemplates.map(item =>
+          <TemplateTile
+            key={item.templateId}
+            item={item}
+            fallbackSrc={client.buildTemplatePreviewUrl(item.templateId)}
+            categoryLabel={labels[category(item)][0]!}
+            subtitleTag={localizeMetaTag(item.scenario ?? item.category ?? 'HTML', zh)}
+            attachLabel={useLabel}
+            useLabel={creating === item.templateId ? (zh ? '创建中…' : 'Creating…') : remixLabel}
+            attachDisabled={!!creating || (writeBlocked && !onAttachTemplate)}
+            useDisabled={disabled}
+            isCreating={creating === item.templateId}
+            onOpen={() => {
+              trackClick('template_library', 'open_template', { work_id: item.templateId });
+              setGallery({ kind: 'templates', id: item.templateId });
+            }}
+            onAttach={() => handleAttachTemplate(item, 'template_library')}
+            onUse={() => handleCreateOrSignIn({ templateId: item.templateId }, 'template_library', 'create', item.templateId)}
+          />)}
+      </div>
+      {tab === 'projects' && !projects && <p role="status">{t('common.loading')}</p>}
+      {tab === 'projects' && !projects?.length && projects ? <div className={styles.empty}>
+        <span>{t('designs.emptyNoProjects')}</span>
+        <button disabled={disabled} onClick={() => handleCreateOrSignIn({ templateId: 'blank' }, 'design_studio', 'create', 'blank')}><Plus size={16} />{blank}</button>
+      </div> : (tab === 'projects' ? visibleProjects : tab === 'systems' ? visibleSystems : visibleTemplates)?.length === 0 &&
+        <p className={styles.empty}>{copy.noMatches}</p>}
+    </section>
     {gallery?.kind === 'templates' && <CloudTemplateGalleryModal {...modal} templates={templates} initialTemplateId={gallery.id}
       onAttachTemplate={item => handleAttachTemplate(item, 'template_detail')}
       onSelectTemplate={templateId => handleCreateOrSignIn({ templateId }, 'template_detail', 'create', templateId)} />}
     {gallery?.kind === 'systems' && <CloudDesignSystemsModal {...modal} systems={systems} initialSystemId={gallery.id}
       onAttachSystem={item => handleAttachSystem(item, 'template_detail')}
       onCreateWithSystem={item => handleCreateOrSignIn({ templateId: 'blank', title: item.name, designSystemId: item.id }, 'template_detail', 'create', item.id)} />}
+    {creating && (
+      <div className={styles.creatingOverlay} role="status" aria-live="polite">
+        <div className={styles.creatingCard}>
+          <span className={styles.creatingSpinner} aria-hidden="true" />
+          <div className={styles.creatingCopy}>
+            <strong>
+              {creating === 'blank'
+                ? (zh ? '正在创建空白设计项目…' : 'Creating blank design project…')
+                : (zh ? '正在复制模板并创建项目…' : 'Creating project from template…')}
+            </strong>
+            <span>{zh ? '完成后自动打开编辑器' : 'Opening the editor automatically once ready'}</span>
+          </div>
+        </div>
+      </div>
+    )}
   </div>;
 }

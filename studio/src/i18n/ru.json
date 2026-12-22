@@ -1884,5 +1884,7 @@
   "Zoom out": "Уменьшить масштаб",
   "Zoom timeline to selected clips": "Приблизить временную шкалу к выбранному клипу",
   "Zoom to selected clips": "Приблизить выбранный клип",
-  "Zoom to selected clips ({value0})": "Масштабирование выбранного клипа ({value0})"
+  "Zoom to selected clips ({value0})": "Масштабирование выбранного клипа ({value0})",
+  "Workspace": "Рабочее пространство",
+  "Invite members": "Пригласить участников"
 }

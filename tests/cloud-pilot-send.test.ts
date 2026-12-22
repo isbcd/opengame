@@ -32,7 +32,8 @@ import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
-import { pilotDesignCreation } from '../src/mcp/pilot-game-kernel.ts';
+import { pilotDesignCreation, pilotDesignReadSchema } from '../src/mcp/pilot-game-kernel.ts';
+import { validateInput } from '../shared/phase1-tools.ts';
 import {
   inferSuperAgentIntent,
   resolveSuperAgentTurnTrack,
@@ -1749,6 +1750,9 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.ok(followUp);
   assert.match(followUp, /Fast follow-up edits/);
   assert.match(followUp, /do NOT call `prototype_verify` or launch headless Chromium/);
+  assert.match(followUp, /never call `write`\/`read`\/`edit` on `\/tmp\/\*`/);
+  assert.match(followUp, /strictly mutually exclusive/);
+  assert.match(followUp, /at most ONCE/);
 
   const deckWithTpl = pilotDesignRuntimeGuidance({
     entryMode: 'slides',
@@ -1768,6 +1772,40 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(deckWithTpl, /≤ 55 KB total/);
   assert.match(deckWithTpl, /cap post-write fixes to at most 2–3 targeted `edit` calls/);
   assert.match(deckWithTpl, /NEVER run `mkdir` on `\/workspace\/projects\/_outputs`/);
+  assert.match(deckWithTpl, /INSIDE `parameters: \{ \.\.\. \}` \(NEVER as top-level fields/);
+  assert.match(deckWithTpl, /save it directly inside `\/workspace\/projects\/_outputs\/`/);
+  assert.match(deckWithTpl, /NEVER place the main deliverable in a sibling `poster\.html`/);
+  assert.match(deckWithTpl, /save `assets\/cover\.png` inside the mounted project BEFORE/);
+  assert.match(deckWithTpl, /no `time`/);
+
+  const mediaOnly = pilotDesignRuntimeGuidance({
+    entryMode: 'image',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(mediaOnly);
+  assert.match(mediaOnly, /Cloud sandbox path & tools rule/);
+  assert.match(mediaOnly, /INSIDE `parameters: \{ \.\.\. \}` \(NEVER as top-level fields/);
+  assert.match(mediaOnly, /save it directly inside `\/workspace\/projects\/_outputs\/`/);
+
+  const motionOnly = pilotDesignRuntimeGuidance({
+    entryMode: 'motion',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(motionOnly);
+  assert.match(motionOnly, /Cloud sandbox path & tools rule/);
+  assert.match(motionOnly, /at most 3–4 hero\/key images/);
+  assert.match(motionOnly, /NO `_outputs\/assets\/` subdirectory/);
+  assert.match(motionOnly, /opendesign_project_write\(action="create"\)` requires `requestId`, `title`, and `requirements` and forbids `projectId`/);
+  assert.match(motionOnly, /`aspect_ratio` MUST be one of/);
+  assert.match(motionOnly, /never run 2–4 sequential 65s cloud MP4 re-exports/);
 
   const readOnlyActive = pilotDesignRuntimeGuidance({
     entryMode: 'design',
@@ -1893,4 +1931,29 @@ test('pilotDesignCreation accepts optional prompt alongside title or as title fa
     title: 'Product launch landing page',
     scenario: 'prototype',
   });
+});
+
+test('pilotDesignReadSchema accepts pagination limit and cursor for list action (OPEND-8313)', () => {
+  assert.doesNotThrow(() => {
+    validateInput(pilotDesignReadSchema, {
+      studio: 'design',
+      action: 'list',
+      limit: 20,
+      cursor: 'cursor-1',
+    });
+  });
+  assert.doesNotThrow(() => {
+    validateInput(pilotDesignReadSchema, {
+      studio: 'design',
+      action: 'get',
+      projectId: 'proj-1',
+    });
+  });
+  assert.throws(() => {
+    validateInput(pilotDesignReadSchema, {
+      studio: 'design',
+      action: 'list',
+      unknownKey: true,
+    });
+  }, /unknown arguments\.unknownKey/);
 });

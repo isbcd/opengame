@@ -1,7 +1,6 @@
 import type { WorkspaceCollabContext } from '../../shims/contracts';
 import { isCompanion, workbenchHost } from '../../platform/hosted-runtime';
 import { isBrowserWorkspace } from '../../collab/workspace-identity';
-import { CloudMemberConsole } from './CloudMemberConsole';
 import { CloudWorkspaceSwitcher } from './CloudWorkspaceSwitcher';
 import { CommentAvatarProvider } from '../../comments/CommentAvatar';
 import { cloudDirectory, type useCloudWorkspaceSession } from './useCloudWorkspaceSession';
@@ -223,7 +222,6 @@ function Projects({
   const catalogHeaderTools = catalogOnly ? (
     <>
       {oidc && !hideWorkspaceControls && <CloudWorkspaceSwitcher context={context} select={select} disabled={!!creating} />}
-      {oidc && !hideWorkspaceControls && <CloudMemberConsole context={context} />}
       <Button
         size="sm"
         variant="secondary"
@@ -254,7 +252,6 @@ function Projects({
         {oidc && !hideWorkspaceControls && <CloudWorkspaceSwitcher context={context} select={select} disabled={!!creating} />}
       </div>
       <div className={styles.tools}>
-        {oidc && !hideWorkspaceControls && <CloudMemberConsole context={context} />}
         <Button size="sm" variant="secondary" icon={<ArrowUpFromLine />} data-testid="open-desktop-migration-button"
           disabled={!!creating || workspaceReadOnly} onClick={() => setMigrating(true)}>{copy.start}</Button>
         {!hosted && <Button size="sm" variant="ghost" icon={<LogOut />} aria-label={t('settings.amrLogout')}
@@ -297,9 +294,7 @@ function Projects({
             <Button variant="plain" className={styles.open} onClick={() => openProject(project)}>
               <span className={styles.cover} data-template={project.templateId}>
                 {posterUrl ? <img src={posterUrl} alt="" loading="lazy" /> : (
-                  <span aria-hidden="true" className={styles.sheet}>
-                    {Array.from(project.title.trim())[0] || <File />}
-                  </span>
+                  <File className={styles.fileIcon} aria-hidden="true" />
                 )}
                 <span className={styles.badges}>
                   {context.workspaceType === 'team' && (project.visibility === 'team' || project.visibility === 'private') && (

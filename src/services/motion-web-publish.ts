@@ -104,18 +104,29 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
     _revision?: string,
     options?: { allowPilotTurn?: boolean },
   ): Promise<WebPublishStatusResponse> {
-    const project = await this.project(auth, id, false, options?.allowPilotTurn === true);
+    this.assertAccess(auth, false, options?.allowPilotTurn === true);
     const normalizedId = isUuid(id) ? id.toLowerCase() : id;
+    let project: TSource | null = null;
+    try {
+      project = await this.deps.source(auth, normalizedId);
+    } catch (error) {
+      if (!(error instanceof CloudError && (error.code === 'PROJECT_NOT_FOUND' || error.code === 'NOT_FOUND'))) {
+        throw error;
+      }
+    }
     const row = await this.deps.store.byGame(this.spec.publicationKey(auth, id), this.ownerScope(auth));
     this.checkOwner(row, auth);
+    if (!project && !row) {
+      throw new CloudError('PROJECT_NOT_FOUND', `${this.spec.label} project was not found.`);
+    }
     const savedMeta = await this.frozenMeta(row);
-    const liveEntryPath = this.spec.entryPath?.(project) ?? 'index.html';
+    const liveEntryPath = project ? (this.spec.entryPath?.(project) ?? 'index.html') : 'index.html';
     const activeEntryPath = row ? (savedMeta.entryPath ?? liveEntryPath) : liveEntryPath;
     const active = row && publicationRecord(row, this.spec.kind, this.origin, id, activeEntryPath);
     const publications = active ? [active] : [];
     let freshness: WebPublishStatusResponse['freshness'] = 'unknown';
     let refreshFailed = false;
-    if (row) {
+    if (row && project) {
       try {
         const bundle = await this.spec.buildSnapshot(normalizedId, project);
         freshness = bundle.contentFingerprint === row.frozenRevision ? 'current' : 'outdated';
@@ -127,7 +138,7 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
       }
     }
     return {
-      targetKind: this.spec.kind, targetId: id, projectId: id, title: project.title, entryPath: activeEntryPath,
+      targetKind: this.spec.kind, targetId: id, projectId: id, title: project?.title ?? id, entryPath: activeEntryPath,
       accountState: 'signed-in', accountSignedIn: true, active, publications, deployments: publications,
       freshness, fileCount: row?.fileCount, totalBytes: row?.totalBytes,
       ...(refreshFailed && { refreshFailed, refreshError: `Could not check the current ${this.spec.label} preview.` }),
