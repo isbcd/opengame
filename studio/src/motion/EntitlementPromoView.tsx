@@ -218,7 +218,7 @@ export function EntitlementPromoView({
                       </div>
                     </div>
                     <div className="om-epm-mlist">
-                      <h4><em>46</em> {t('top AI models')}</h4>
+                      <h4><em>70+</em> {t('top AI models')}</h4>
                       <div className="om-epm-mrow"><span>{t('Flagship')}</span><div>Claude Fable 5.2, GPT-6.2 Astra</div><span className="om-epm-st is-pro">Pro</span></div>
                       <div className="om-epm-mrow"><span>{t('Chat & Code')}</span><div>{t('Claude Opus 5.5 & 29 more')}</div><span className="om-epm-st is-plus">Plus</span></div>
                       <div className="om-epm-mrow"><span>{t('Image')}</span><div>{t('Seedream 5.5, GPT Image 2.6 & 6 more')}</div><span className="om-epm-st is-plus">Plus</span></div>
@@ -229,7 +229,7 @@ export function EntitlementPromoView({
 
                   <div className="om-epm-card is-res">
                     <div className="om-epm-vis">{renderClip('themes-animated-gallery.webm', 'auto', 'themes-animated-gallery.webm', 'auto')}</div>
-                    <h4><span className="om-epm-num">291</span> {t('Motion templates')}</h4>
+                    <h4><span className="om-epm-num">340+</span> {t('Motion templates')}</h4>
                     <p>{t('Ready to edit & export')}</p>
                   </div>
                   <div className="om-epm-card is-res">
