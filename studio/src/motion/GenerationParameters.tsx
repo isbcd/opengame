@@ -13,6 +13,7 @@ import { Popover } from '../components/ui/Popover';
 import { Select } from '../components/ui/Select';
 import { SelectArrow } from '../components/ui/SelectArrow';
 import { RemixIcon } from '../icons/RemixIcons';
+import { defaultProfileResolution, LockedTierBadge } from './ResolutionLockBadge';
 import { useI18n } from '../i18n/I18n';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import { peekCachedGateway } from './gatewayCache';
@@ -22,10 +23,6 @@ export type ParameterDraft = { values: Record<string, unknown>; advanced: string
 export const emptyParameters: ParameterDraft = { values: {}, advanced: '{}' };
 
 export const durationUnitsPerSecond = (field: GenerationOption) => field.key === 'music_length_ms' ? 1000 : 1;
-
-function defaultProfileResolution(allowed: string[], preferred: unknown) {
-  return typeof preferred === 'string' && allowed.includes(preferred) ? preferred : allowed[0];
-}
 
 /** Fill the visible output profile before validation. Explicit output and size use separate provider contracts. */
 function applyImageProfileDefaults(model: Model, parameters: Record<string, unknown>, hasInputImage: boolean) {
@@ -491,7 +488,7 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
                 onClick={() => set(field, option.value, true)}
               >
                 <span className="om-vertical-option-label">{displayLabel}</span>
-                {locked ? <RemixIcon name="lock-line" size={13} /> : active ? <RemixIcon name="check-line" size={14} /> : null}
+                {locked ? <LockedTierBadge fieldKey={field.key} value={option.value} iconSize={12} /> : active ? <RemixIcon name="check-line" size={14} /> : null}
               </Button>
             );
           })}
@@ -523,7 +520,7 @@ export function GenerationParameters({ isLockedParameter, onLockedParameterClick
                 onClick={() => set(field, option.value, closeOnPick)}
               >
                 {t(combined && field.key === 'background' && option.value === 'auto' ? 'Smart' : field.key === 'resolution' ? formatResolutionLabel(option.label) : option.label)}
-                {locked && <RemixIcon name="lock-line" size={12} />}
+                {locked && <LockedTierBadge fieldKey={field.key} value={option.value} iconSize={11} />}
               </Button>
             );
           })}

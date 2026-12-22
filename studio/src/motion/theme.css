@@ -195,6 +195,11 @@ button, input, select, textarea { font-family: inherit; }
 .motion-history-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .motion-history-detail .motion-button { flex: 1; height: 29px; padding-inline: 8px; font-size: var(--motion-text-xs); }
 .motion-history-detail p { margin: 10px 0 0; color: var(--motion-dim); font-size: var(--motion-text-step-10); line-height: 1.7; }
+.motion-history-peek { margin-top: 12px; padding: 10px; border-radius: var(--motion-radius-md); background: var(--motion-inset); border: 1px solid var(--motion-border-subtle); display: grid; gap: 8px; }
+.motion-history-peek-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: var(--motion-radius-sm); background: var(--motion-raised); border: 1px solid var(--motion-border); color: var(--motion-strong); font-size: var(--motion-text-step-10); font-weight: var(--motion-weight-medium); }
+.motion-history-peek-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--motion-text-step-10); color: var(--motion-muted); }
+.motion-history-peek-files { max-height: 110px; overflow: auto; margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.motion-history-peek-code { max-height: 180px; overflow: auto; margin: 0; padding: 8px; border-radius: var(--motion-radius-sm); background: var(--motion-panel); border: 1px solid var(--motion-border-subtle); font: 11px/1.5 var(--motion-font-mono); color: var(--motion-text); white-space: pre-wrap; word-break: break-word; }
 .motion-history-message { padding: 8px 16px; font-size: var(--motion-text-xs); line-height: 1.7; }
 @media(max-width: 1300px) {
   .motion-studio-header { gap: 10px; }

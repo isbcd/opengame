@@ -145,18 +145,18 @@ const DEFAULT_CLOUD_TEXT_MODELS = [
   },
 ];
 
-export function media(
+export function mediaRequest(
   env: NodeJS.ProcessEnv,
   request = fetch,
   monitor?: Pick<CloudMonitor, 'recordMultimodal'>,
   callerSource: OpenTvCallerSource = 'web',
 ) {
-  async function call<T>(
+  async function call<T = any>(
     actor: WorkspaceActor,
     path: string,
-    body: object | undefined,
-    modality: OpenTvModality,
-    parse: (raw: unknown) => T,
+    body?: object,
+    modality?: OpenTvModality,
+    parse?: (raw: unknown) => T,
   ): Promise<T> {
     const origin = new URL(env.AMR_API_INTERNAL_URL!);
     if (
@@ -182,15 +182,31 @@ export function media(
       });
     } catch (error) {
       const isTimeout = error instanceof Error && error.name === 'TimeoutError';
-      monitor?.recordMultimodal({
-        callerSource,
-        modality,
-        outcome: 'error',
-        failureCode: isTimeout ? 'timeout' : 'upstream_error',
-      });
+      if (modality) {
+        monitor?.recordMultimodal({
+          callerSource,
+          modality,
+          outcome: 'error',
+          failureCode: isTimeout ? 'timeout' : 'upstream_error',
+        });
+      }
       throw error;
     }
     if (response.status !== 200) {
+      if (response.status === 402 && path === 'pricing/estimate') {
+        const details = await response.json().catch(() => null);
+        const code = details?.error?.code ?? details?.error;
+        if (modality) {
+          monitor?.recordMultimodal({
+            callerSource,
+            modality,
+            outcome: 'error',
+            failureCode: code === 'insufficient_balance' ? 'insufficient_balance' : 'service_unavailable',
+          });
+        }
+        if (code === 'insufficient_balance') throw new Denied(402, 'INSUFFICIENT_BALANCE');
+        throw new Denied(503, 'MEDIA_UNAVAILABLE');
+      }
       let detail: string | undefined;
       try {
         const rawText = await response.text();
@@ -212,12 +228,14 @@ export function media(
       } catch {
         // ignore body read failures
       }
-      monitor?.recordMultimodal({
-        callerSource,
-        modality,
-        outcome: 'error',
-        failureCode: mapStatusToFailureCode(response.status),
-      });
+      if (modality) {
+        monitor?.recordMultimodal({
+          callerSource,
+          modality,
+          outcome: 'error',
+          failureCode: mapStatusToFailureCode(response.status),
+        });
+      }
       if (response.status === 400) throw new Denied(400, 'MEDIA_REQUEST_INVALID', detail);
       if (response.status === 401) throw new Denied(401, 'MEDIA_UNAUTHORIZED', detail);
       if (response.status === 402) throw new Denied(402, 'INSUFFICIENT_BALANCE', detail);
@@ -231,38 +249,62 @@ export function media(
     try {
       raw = await response.json();
     } catch {
-      monitor?.recordMultimodal({
-        callerSource,
-        modality,
-        outcome: 'error',
-        failureCode: 'upstream_error',
-      });
+      if (modality) {
+        monitor?.recordMultimodal({
+          callerSource,
+          modality,
+          outcome: 'error',
+          failureCode: 'upstream_error',
+        });
+      }
       throw new Denied(503, 'MEDIA_UPSTREAM_INVALID');
+    }
+    if (!parse) {
+      if (modality) {
+        monitor?.recordMultimodal({ callerSource, modality, outcome: 'ok', failureCode: 'none' });
+      }
+      return raw as T;
     }
     let parsed: T;
     try {
       parsed = parse(raw);
     } catch (error) {
       if (error instanceof Denied) {
+        if (modality) {
+          monitor?.recordMultimodal({
+            callerSource,
+            modality,
+            outcome: 'error',
+            failureCode: mapStatusToFailureCode(error.status, error.message),
+          });
+        }
+        throw error;
+      }
+      if (modality) {
         monitor?.recordMultimodal({
           callerSource,
           modality,
           outcome: 'error',
-          failureCode: mapStatusToFailureCode(error.status, error.message),
+          failureCode: 'upstream_error',
         });
-        throw error;
       }
-      monitor?.recordMultimodal({
-        callerSource,
-        modality,
-        outcome: 'error',
-        failureCode: 'upstream_error',
-      });
       throw new Denied(503, 'MEDIA_UPSTREAM_INVALID');
     }
-    monitor?.recordMultimodal({ callerSource, modality, outcome: 'ok', failureCode: 'none' });
+    if (modality) {
+      monitor?.recordMultimodal({ callerSource, modality, outcome: 'ok', failureCode: 'none' });
+    }
     return parsed;
   }
+  return call;
+}
+
+export function media(
+  env: NodeJS.ProcessEnv,
+  request = fetch,
+  monitor?: Pick<CloudMonitor, 'recordMultimodal'>,
+  callerSource: OpenTvCallerSource = 'web',
+) {
+  const call = mediaRequest(env, request, monitor, callerSource);
   return {
     async models(actor: WorkspaceActor) {
       return call(actor, 'models?include_audio=true', undefined, 'catalog', (raw) => {

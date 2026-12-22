@@ -95,11 +95,30 @@ export interface GatewayBillingSummary {
   readonly mediaEntitlement: 'included' | 'not-included' | 'unknown';
   readonly hasBalance?: boolean;
   readonly balanceUsd?: string | null;
+  /** Spendable wallet-pool balance after subtracting debt/arrears (excludes signup-grant-only credits). */
+  readonly walletBalanceUsd?: string | null;
+  readonly hasWalletBalance?: boolean;
   readonly billingInterval?: 'month' | 'year';
   readonly signupGrant?: SignupGrant | null;
   readonly signupGrantUsage?: SignupGrantUsage;
   readonly unavailable?: boolean;
   readonly errorStatus?: number;
+}
+
+/** True only when the workspace is entitled to platform media billing and has positive post-debt wallet balance. */
+export function hasSpendableWalletBalance(billing: GatewayBillingSummary | null | undefined): boolean {
+  if (!billing || billing.unavailable) return false;
+  if (billing.mediaEntitlement === 'not-included') return false;
+  if (billing.hasWalletBalance !== undefined) return billing.hasWalletBalance;
+  return billing.hasBalance === true;
+}
+
+/** True only when the workspace is entitled to platform media billing and confirmed to have <= 0 post-debt wallet balance. */
+export function isWalletBalanceDepleted(billing: GatewayBillingSummary | null | undefined): boolean {
+  if (!billing || billing.unavailable) return false;
+  if (billing.mediaEntitlement === 'not-included') return false;
+  if (billing.hasWalletBalance !== undefined) return billing.hasWalletBalance === false;
+  return billing.hasBalance === false;
 }
 
 export interface LinkModelEntry {

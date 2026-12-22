@@ -29,6 +29,7 @@ import { ShareTab } from './share/CloudSharePanel';
 import { CloudDocument, type CloudLocateRequest, type CloudSlideRequest } from './cloud/CloudDocument';
 import { CloudSpeakerNotes, type DirtySpeakerNotesMap } from './cloud/CloudSpeakerNotes';
 import { CloudStudio, type CloudPanel } from './cloud/CloudStudio';
+import { CloudTooltip } from './cloud/CloudTooltip';
 import { CloudVersionList } from './cloud/CloudVersionList';
 import { DeleteImportedCopy } from './cloud/DeleteImportedCopy';
 import { editorCopy } from './cloud/editor-copy';
@@ -465,6 +466,10 @@ export function CloudFileViewer(props: CloudEditorProps) {
     panel && panel !== 'inspect' && !revoked && !(archived && (panel === 'comments' || panel === 'share')),
   );
 
+  const historyList = history ?? [];
+  const activeVersionIndex = historyList.findIndex(row => row.version_id === versionId);
+  const versionBadge = `V${historyList.length > 0 ? (activeVersionIndex >= 0 ? historyList.length - activeVersionIndex : historyList.length) : (typeof headRevision === 'number' && headRevision > 0 ? headRevision : 1)}`;
+
   return (
     <CloudStudio
       {...props}
@@ -473,9 +478,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
       companion={companion}
       theme={host?.theme ?? (companion ? snapshotTheme : undefined)}
       onToggleFullscreen={companion ? toggleFullscreen : undefined}
-      onReload={() => {
-        if (!controller.mutating) onReload();
-      }}
+      onReload={() => { if (!controller.mutating) onReload(); }}
       path={path}
       manifest={manifest}
       panel={panel}
@@ -486,6 +489,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
       pending={pending}
       revoked={revoked}
       historical={!!version}
+      versionBadge={versionBadge}
       onSelectFile={selectFile}
       notices={
         <>
@@ -514,11 +518,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
           {revoked && (
             <div role="alert" className={editorStyles.notice} data-testid="cloud-access-revoked-banner">
               {accessRevokedDraft}
-              {onLeaveRevoked && (
-                <StudioButton size="xs" variant="secondary" type="button" onClick={onLeaveRevoked}>
-                  {t('project.backToProjects')}
-                </StudioButton>
-              )}
+              {onLeaveRevoked && <StudioButton size="xs" variant="secondary" type="button" onClick={onLeaveRevoked}>{t('project.backToProjects')}</StudioButton>}
             </div>
           )}
           {!revoked && !archived && (props.cloud.showWorkspaceReadOnlyBanner ?? props.cloud.workspaceReadOnly) && (
@@ -625,13 +625,9 @@ export function CloudFileViewer(props: CloudEditorProps) {
                       ? t('pluginsHome.facet.export')
                       : t('common.share')}
               </strong>
-              <StudioButton
-                variant="ghost"
-                size="xs"
-                icon={<RiCloseLine />}
-                aria-label={t('common.close')}
-                onClick={() => toggle(panel)}
-              />
+              <CloudTooltip label={t('common.close')}>
+                <StudioButton variant="ghost" size="xs" icon={<RiCloseLine />} aria-label={t('common.close')} onClick={() => toggle(panel)} />
+              </CloudTooltip>
             </div>
           )}
           {panel === 'comments' && !archived && (

@@ -995,6 +995,13 @@ export async function handlePilotProjectReadExtra(
         throw mapGameError(error);
       }
     }
+    if (input.limit !== undefined || input.cursor !== undefined) {
+      throw new ToolInputError(
+        'limit and cursor are only supported for action="list".',
+        input.limit !== undefined ? 'limit' : 'cursor',
+        'invalid_combination',
+      );
+    }
     const id = typeof input.projectId === 'string' ? input.projectId.trim() : '';
     if (!id) throw new ToolInputError('A mounted design projectId is required.', 'projectId', 'missing');
     const getDesign = ports.pilotGames?.getDesign;

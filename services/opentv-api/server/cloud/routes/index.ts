@@ -1,3 +1,5 @@
+import { production } from './adapt/production.ts';
+import { directorAvailable } from './adapt/worker.ts';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -263,7 +265,8 @@ export function cloudApp(
     });
   });
 
-  const adaptRoutes = adapt(db);
+  const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
+    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
   app.route(cloudPrefix + '/projects', projects(db));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db));
