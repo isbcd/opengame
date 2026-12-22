@@ -3693,7 +3693,7 @@
   },
   "shared/preview-bridge.ts": {
     "no-useless-escape": {
-      "count": 17
+      "count": 3
     },
     "od/no-swallowed-catch": {
       "count": 1
@@ -4346,7 +4346,7 @@
       "count": 1
     },
     "od/no-swallowed-catch": {
-      "count": 27
+      "count": 26
     }
   },
   "src/entrypoints/worker.ts": {
@@ -4758,7 +4758,7 @@
       "count": 2
     },
     "od/no-swallowed-catch": {
-      "count": 6
+      "count": 5
     }
   },
   "src/services/project-archive-service.ts": {
@@ -5074,11 +5074,8 @@
     }
   },
   "src/workers/media-generate.ts": {
-    "od/no-error-message-match": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
-      "count": 9
+      "count": 2
     }
   },
   "src/workers/media-ingest.ts": {
@@ -8720,7 +8717,7 @@
       "count": 2
     },
     "react-hooks/exhaustive-deps": {
-      "count": 10
+      "count": 9
     },
     "unicorn/no-useless-spread": {
       "count": 1
@@ -10817,9 +10814,6 @@
   "studio/src/super-agent/AccountHandoffCard.tsx": {
     "od/no-product-token": {
       "count": 6
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 1
     }
   },
   "studio/src/super-agent/AgentModelPicker.test.tsx": {
@@ -11021,9 +11015,6 @@
     }
   },
   "studio/src/super-agent/ExecutionTimeline.tsx": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-product-token": {
       "count": 61
     },

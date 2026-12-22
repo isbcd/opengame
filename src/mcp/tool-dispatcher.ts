@@ -1,3 +1,5 @@
+import { requireToolScopes } from './tool-scopes.ts';
+import { balanceStopResult, isBalanceRefusal, isFailedBalanceJob } from './media-balance-result.ts';
 import { pilotGameToolError } from './tool-errors.ts';
 import {
   classifyMcpToolError,
@@ -59,28 +61,13 @@ import { identifyHost, type HostContext } from '../../tracking/host.ts';
 import type { MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
 import type { MediaJobSubmissionContext } from '../routes/models.ts';
 import { elapsedSecondsSince, recordMcpToolCall } from '../observability/metrics.ts';
-import {
-  canonicalV2TurnId,
-  normalizeToolName,
-  normalizeClientApp,
-  sanitizeV2EntityId,
-} from '../../tracking/v2/contract.ts';
-import type {
-  V2Caller,
-  V2FailureCategory,
-  V2Studio,
-  V2ToolFailureCode,
-  V2WorkType,
-} from '../../tracking/v2/enums.ts';
+import { canonicalV2TurnId, normalizeToolName, normalizeClientApp, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
+import type { V2Caller, V2FailureCategory, V2Studio, V2ToolFailureCode, V2WorkType } from '../../tracking/v2/enums.ts';
 import { mapGameChannelExportFormat } from '../routes/games/publication.ts';
 import {
-  assertWorkspaceWritable,
   hasMinRole,
-  hasScope,
-  isWriteScope,
   resolveAuthClientAppRaw,
   type AuthContext,
-  type PatScope,
 } from '../contracts/auth.ts';
 import {
   CloudError,
@@ -88,12 +75,8 @@ import {
   isCloudError,
 } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
-import {
-  GatewayError,
-  buildGatewayStatus,
-  gatewayCallContextFromAuth,
-  type PlatformModelGateway,
-} from '../services/model-gateway.ts';
+import { GatewayError, buildGatewayStatus, gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
+import { clearMediaBalanceCircuit } from '../services/media-balance-circuit.ts';
 import type { CloudImportAssetsService } from './import-assets.ts';
 import {
   TEMPLATE_PRESENTATION_TOOL_NAME,
@@ -268,35 +251,6 @@ const DEFERRED_P2_DESIGN_TOOLS = new Set([
   'openmotion_design_edit',
   'openmotion_design_comments',
 ]);
-
-function requireToolScopes(auth: AuthContext, scopes: readonly PatScope[]): void {
-  if (scopes.some(isWriteScope)) {
-    assertWorkspaceWritable(auth);
-    if (!hasMinRole(auth, 'editor')) {
-      throw new CloudError('FORBIDDEN', 'Workspace access is read-only for this role and does not permit write operations.', {
-        status: 403,
-        applied: false,
-        details: { requiredRole: 'editor', actualRole: auth.role },
-      });
-    }
-  }
-  if (!hasScope(auth, 'mcp:tools')) {
-    throw new CloudError('INSUFFICIENT_SCOPE', "Missing required scope 'mcp:tools'", {
-      status: 403,
-      applied: false,
-      details: { requiredScope: 'mcp:tools' },
-    });
-  }
-  for (const scope of scopes) {
-    if (!hasScope(auth, scope)) {
-      throw new CloudError('INSUFFICIENT_SCOPE', `Missing required scope '${scope}'`, {
-        status: 403,
-        applied: false,
-        details: { requiredScope: scope },
-      });
-    }
-  }
-}
 
 export function formatErrorResult(error: unknown): McpToolCallResponse {
   if (error instanceof ToolInputError) {
@@ -541,6 +495,14 @@ export class McpToolDispatcher {
           duration_ms: Math.max(0, Date.now() - startedAt),
         },
       );
+    };
+    const isAssetsUseTool = name === 'openmotion_assets_use' || name === 'openmotion_assets';
+    const externalMediaCall = ctx.auth.entry === 'mcp' && ctx.auth.authMethod !== 'pilot_turn'
+      && isAssetsUseTool && (argsObj.action === 'generate' || argsObj.action === 'status');
+    const stopMediaBatch = (result?: Record<string, unknown>, error?: unknown): McpToolCallResponse => {
+      // A successful status lookup can still report a terminal funding refusal.
+      emitToolFinished('failure', { failureCode: 'insufficient_balance', failureCategory: 'user', metricOutcome: 'ok' });
+      return balanceStopResult(result, error);
     };
     const execute = async (): Promise<McpToolCallResponse> => {
       // Cloud Pilot turns run strictly against the unified OpenDesign Kernel v2 surface (`opendesign_*`):
@@ -911,7 +873,6 @@ export class McpToolDispatcher {
         requireToolScopes(ctx.auth, ['projects:read']);
         throw featureDeferredP2('openmotion_manage_project.comments');
       }
-      const isAssetsUseTool = name === 'openmotion_assets_use' || name === 'openmotion_assets';
       if (isAssetsUseTool && argsObj.action === 'brand_kit') {
         const brandKit = (argsObj.brandKit ?? {}) as Record<string, unknown>;
         const operation = String(brandKit.operation ?? brandKit.command ?? '');
@@ -984,6 +945,9 @@ export class McpToolDispatcher {
       }
 
       const normalized = publicToolResult(result) as Record<string, unknown>;
+      if (externalMediaCall && isFailedBalanceJob(normalized.job)) {
+        return stopMediaBatch(normalized);
+      }
       emitToolFinished('success', {
         replayed,
         workId: typeof result.projectId === 'string' ? result.projectId : undefined,
@@ -1003,6 +967,7 @@ export class McpToolDispatcher {
         execute,
       );
     } catch (error) {
+      if (externalMediaCall && isBalanceRefusal(error)) return stopMediaBatch(undefined, error);
       emitToolFinished('failure', { error });
       if (inputSchema && error instanceof ToolInputError && !accepted) {
         return formatErrorResult(argumentHint(name, argsObj, error));
@@ -1310,6 +1275,9 @@ export class McpToolDispatcher {
           ? this.ports.gateway.getBillingSummary(callCtx)
           : Promise.resolve(null),
       ]);
+      if (billing && !billing.unavailable && billing.hasBalance === true) {
+        await clearMediaBalanceCircuit(auth.workspaceId);
+      }
       // The status builder evaluates the scoped gift, but exposes only advisory eligibility, never its amount.
       const safeBilling = billing
         ? {
@@ -1639,7 +1607,16 @@ export class McpToolDispatcher {
       ...(hostContext ? { hostContext } : {}),
     });
 
-    const job = action === 'status' ? result.job as GenerationJob | undefined : undefined;
+    const job = action === 'status' ? result.job as (GenerationJob & Record<string, unknown>) | undefined : undefined;
+    if (action === 'status' && job?.state === 'failed' && job.topup) {
+      return {
+        ...result,
+        retryable: false,
+        topupUrl: job.topupUrl,
+        topup: job.topup,
+        ...(typeof job.guidance === 'string' ? { guidance: job.guidance } : {}),
+      };
+    }
     if (!isMcp || job?.state !== 'completed' || job.modality !== 'image' || job.model?.provider !== 'opendesign') return result;
 
     const billing = await this.ports.gateway?.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });

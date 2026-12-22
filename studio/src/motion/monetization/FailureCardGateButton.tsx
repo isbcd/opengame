@@ -5,6 +5,7 @@ import { useI18n } from '../../i18n/I18n';
 import { isDesktopApp, openExternalUrl } from '../../utils/platformHost';
 import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount } from '../accountOffer';
 import { useCloudWebMode } from '../entitlementModalBus';
+import { isExternalBalanceFailure } from '../assetTasks';
 import { jobErrorCode } from '../jobErrors';
 import { newTrackingId, reportEntitlementGateClick } from '../pageTracking';
 import type { Fields } from '../reporting';
@@ -106,7 +107,8 @@ export function FailureCardGateButton({
           entryId,
           hookId,
           mediaFailure: true,
-          ...(onRetryJob ? { onRecovered: () => onRetryJob(job) } : {}),
+          // The external host owns resumption. A web retry could create a second paid job.
+          ...(onRetryJob && !isExternalBalanceFailure(job) ? { onRecovered: () => onRetryJob(job) } : {}),
         });
       }}
     >
