@@ -19,7 +19,6 @@ import {
   mapAmrRoleToMotionRole,
   type AmrIdentityClient,
 } from './amr-identity.ts';
-import { syncAmrPilotSessionWorkspaceCache } from './amr-pilot-auth.ts';
 import { createDevTenantProvisioner, verifyDevPat } from './dev-auth.ts';
 import {
   buildOAuth21Config,
@@ -37,7 +36,6 @@ import {
   isMutatingMethod,
   parseCookies,
   resolveBrowserSession,
-  sessionCacheKey,
   verifyCsrfOrigin,
 } from './session.ts';
 import {

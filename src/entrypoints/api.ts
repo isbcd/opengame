@@ -5965,7 +5965,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
           authPassed = true;
         });
         if (!authPassed) {
-          const canDegradeStatus = authRes?.status === 401 || authRes?.status === 404;
+          const authStatus = authRes ? authRes.status : undefined;
+          const canDegradeStatus = authStatus === 401 || authStatus === 404;
           if (authRes && (!isGuestFallbackRoute || !canDegradeStatus)) {
             return authRes;
           }
