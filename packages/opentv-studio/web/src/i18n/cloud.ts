@@ -1,4 +1,5 @@
 export const cloudEn = {
+  inputPolicy: 'Content review failed. Edit the prompt or replace the reference image.',
   missingAsset: 'Check that the input media is available and try again.',
   missingCanvas: 'The source canvas is unavailable. Reopen the project and try again.',
   quoteExpired: 'Review the latest quote and confirm it again.',
@@ -75,6 +76,7 @@ export const cloudEn = {
   mcpExpires: 'Expires: ',
 };
 export const cloudZh = {
+  inputPolicy: '内容未通过审核，请修改提示词或更换参考图。',
   missingAsset: '请检查输入素材是否可用后重试。',
   missingCanvas: '源画布不可用，请重新打开项目后重试。',
   quoteExpired: '请查看最新报价并重新确认。',

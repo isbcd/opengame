@@ -2,6 +2,7 @@ import type { WorkflowJob } from '@shared/types';
 import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-limit.ts';
 import type { CloudJob } from '../api/cloudJobs.ts';
 import { cloudEn, cloudZh } from '../i18n/cloud.ts';
+import { outputPolicyNotice } from '../i18n/content-policy.ts';
 import type { Locale } from '../i18n/locale.ts';
 
 export const nodeKey = (project: string | null, canvas: string | null, node: string) =>
@@ -18,28 +19,56 @@ export function latestNodeJobs(jobs: WorkflowJob[]) {
   return latest;
 }
 
+export function cloudErrorCode(job: CloudJob) {
+  const code = typeof job.errorCode === 'string' ? job.errorCode.toLowerCase() : undefined;
+  switch (code) {
+    case 'session_expired': return 'auth_expired';
+    case 'upstream_http_429': return 'rate_limited';
+    case 'input_policy':
+    case 'input_policy_rejected':
+    case 'inputimagesensitivecontentdetected':
+    case 'inputimagesensitivecontentdetected.privacyinformation':
+    case 'inputtextsensitivecontentdetected':
+    case 'content_policy': return 'input_policy_rejected';
+    case 'output_policy':
+    case 'output_policy_rejected':
+    case 'outputimagesensitivecontentdetected':
+    case 'outputvideosensitivecontentdetected': return 'output_policy_rejected';
+    default: return code;
+  }
+}
+
+export function nodeActionCode(job: CloudJob) {
+  const code = cloudErrorCode(job);
+  switch (code) {
+    case 'insufficient_balance':
+    case 'tier_limit_exceeded':
+    case 'auth_expired': return code;
+  }
+}
+
 export function failureMessage(job: CloudJob, locale: Locale) {
   const zh = locale === 'zh-CN';
   const copy = zh ? cloudZh : cloudEn;
-  const code = typeof job.errorCode === 'string' ? job.errorCode.toUpperCase() : undefined;
-  const limit = mediaLimitMessage(code?.toLowerCase(), zh);
+  const code = cloudErrorCode(job);
+  const limit = mediaLimitMessage(code, zh);
   if (limit) return copy.failureReason(limit);
   switch (code) {
-    case 'MISSING_UPSTREAM_CANVAS':
-    case 'EDITOR_CANVAS_NOT_FOUND': return copy.failureReason(copy.missingCanvas);
-    case 'MISSING_UPSTREAM_ASSET':
-    case 'UPSTREAM_ASSET_NOT_FOUND':
-    case 'EDITOR_NO_VIDEO_CLIPS':
-    case 'EDITOR_MISSING_UPSTREAM_MEDIA': return copy.failureReason(copy.missingAsset);
-    case 'QUOTE_INVALID': return copy.failureReason(copy.quoteExpired);
-    case 'MEMBERSHIP_REVOKED': return copy.failureReason(copy.accessLost);
-    case 'AUTH_EXPIRED':
-    case 'SESSION_EXPIRED': return copy.failureReason(copy.sessionExpired);
-    case 'MEDIA_WORKER_UNAVAILABLE':
-    case 'MEDIA_STITCH_ENQUEUE_FAILED':
-    case 'MEDIA_STITCH_FAILED': return copy.failureReason(copy.stitchFailed);
-    case 'UPSTREAM_MEDIA_UPLOAD_FAILED': return copy.failureReason(copy.uploadFailed);
-    case 'UPSTREAM_HTTP_429': return copy.failureReason(mediaLimitMessage('rate_limited', zh)!);
+    case 'input_policy_rejected': return copy.inputPolicy;
+    case 'output_policy_rejected': return outputPolicyNotice[locale];
+    case 'missing_upstream_canvas':
+    case 'editor_canvas_not_found': return copy.failureReason(copy.missingCanvas);
+    case 'missing_upstream_asset':
+    case 'upstream_asset_not_found':
+    case 'editor_no_video_clips':
+    case 'editor_missing_upstream_media': return copy.failureReason(copy.missingAsset);
+    case 'quote_invalid': return copy.failureReason(copy.quoteExpired);
+    case 'membership_revoked': return copy.failureReason(copy.accessLost);
+    case 'auth_expired': return copy.failureReason(copy.sessionExpired);
+    case 'media_worker_unavailable':
+    case 'media_stitch_enqueue_failed':
+    case 'media_stitch_failed': return copy.failureReason(copy.stitchFailed);
+    case 'upstream_media_upload_failed': return copy.failureReason(copy.uploadFailed);
     default: return copy.generationFailed;
   }
 }

@@ -119,3 +119,26 @@ test('closing the active tab reads jobs for the cached project', async t => {
   assert.match(result.strip, /Generation failed/);
   assert.deepEqual(result.messages, [result.strip]);
 });
+
+test('preserve structured recovery actions and distinguish input from output policy', async t => {
+  const page = await fixture(t);
+  for (const [code, selector] of [
+    ['INSUFFICIENT_BALANCE', 'node-error-cta-insufficient_balance'],
+    ['SESSION_EXPIRED', 'node-error-cta-auth_expired'],
+    ['INPUT_POLICY_REJECTED', 'node-edit-rejected-input'],
+    ['OUTPUT_POLICY_REJECTED', null],
+  ]) {
+    await page.evaluate(code => {
+      window.store.getState().clearToasts();
+      window.send({ id: code, runId: code, errorCode: code, runCreatedAt: new Date().toISOString() });
+    }, code);
+    const result = await feedback(page);
+    assert.equal(result.messages.length, 1);
+    if (selector) assert.equal(await page.getByTestId(selector).count(), 1);
+    else {
+      assert.equal(await page.getByTestId('node-edit-rejected-input').count(), 0);
+      assert.match(result.strip, /generated content did not pass/);
+      assert.equal(result.strip, result.messages[0]);
+    }
+  }
+});

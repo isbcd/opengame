@@ -1,4 +1,4 @@
-import { failureMessage, nodeKey } from '@/store/cloudFailures';
+import { cloudErrorCode, failureMessage, nodeActionCode, nodeKey } from '@/store/cloudFailures';
 import { cloudNodeBusy, isCloud } from '@/api/cloud';
 import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
@@ -69,8 +69,8 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const outcome = useAppStore(s => s.cloudOutcomes.get(nodeKey(s.activeProjectId, s.activeCanvasId, id)));
   const locale = useAppStore((s) => s.locale);
   const cloudError = outcome?.status === 'error' ? failureMessage(outcome, locale) : undefined;
-  data = cloudError
-    ? { ...safeData, status: 'error', errorCode: undefined, errorMessage: cloudError }
+  data = cloudError && outcome
+    ? { ...safeData, status: 'error', errorCode: nodeActionCode(outcome), errorMessage: cloudError }
     : safeData;
   const displayLabel = displayNodeLabel(data);
   const errorNumber = useAppStore(s => s.workflowErrors?.numbers.get(id));
@@ -161,7 +161,8 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     ? membership[locale].tierFailure
     : mediaLimitMessage(data.errorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh));
   const rejectedInput = isError && !data.errorCode && (nodeType === 'video' || nodeType === 'image') &&
-    !!errorMessage && isContentSafetyError(errorMessage);
+    (cloudError && outcome ? cloudErrorCode(outcome) === 'input_policy_rejected'
+      : !!errorMessage && isContentSafetyError(errorMessage));
   const hasOpenOrder = useAppStore(s => rejectedInput && nodeType === 'video' &&
     s.getActiveProject()?.videoOrders?.some(order => order.canvasId === s.activeCanvasId &&
       order.nodeId === id && (order.status === 'pending' || order.status === 'succeeded')));
