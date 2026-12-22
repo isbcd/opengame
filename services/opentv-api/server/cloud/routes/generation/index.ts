@@ -20,6 +20,31 @@ export interface GenerationRoutesOptions {
   readonly sseHeartbeatMs?: number;
 }
 
+async function isTeamEventReadable(
+  db: Pool,
+  actor: CloudEnv['Variables']['actor'],
+  eventProjectId: string,
+  message: string,
+): Promise<boolean> {
+  if (eventProjectId === 'adapt-studio') {
+    let jobId: string | undefined;
+    try {
+      const parsed = JSON.parse(message) as { jobId?: unknown; payload?: { job?: { id?: unknown } } };
+      if (typeof parsed.jobId === 'string' && parsed.jobId) jobId = parsed.jobId;
+      else if (typeof parsed.payload?.job?.id === 'string' && parsed.payload.job.id) jobId = parsed.payload.job.id;
+    } catch {
+      return false;
+    }
+    if (!jobId) return false;
+    const { rows } = await db.query(
+      `SELECT 1 FROM tv_jobs WHERE workspace_id = $1 AND job_id = $2 AND amr_workspace_member_id = $3`,
+      [actor.workspaceId, jobId, actor.memberId],
+    );
+    return rows.length > 0;
+  }
+  return (await checkTvProjectAccess(db, actor, eventProjectId)) !== 'hidden';
+}
+
 export function generation(db: Pool, connection?: Transport, options: GenerationRoutesOptions = {}) {
   const sseMaxLifetimeMs = options.sseMaxLifetimeMs ?? 60000;
   const sseHeartbeatMs = options.sseHeartbeatMs ?? 15000;
@@ -74,21 +99,36 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     const actor = c.get('actor');
     const prefix = channel(actor.workspaceId);
     const project = c.req.query('projectId');
-    if (project && await checkTvProjectAccess(db, actor, project) === 'hidden') return c.notFound();
+    if (project && project !== 'adapt-studio' && await checkTvProjectAccess(db, actor, project) === 'hidden') {
+      return c.notFound();
+    }
     const subscriber = bus().client.duplicate();
     return streamSSE(c, async stream => {
       const { promise, resolve } = Promise.withResolvers<void>();
       let expired = false;
       let aborted = false;
+      let pending = Promise.resolve();
       stream.onAbort(() => {
         aborted = true;
         resolve();
       });
       subscriber.on('error', resolve);
       subscriber.on('pmessage', (_pattern, topic, message) => {
-        if (topic.startsWith(prefix) && (!project || topic === prefix + 'proj:' + project)) {
-          void stream.writeSSE({ data: message });
-        }
+        if (!topic.startsWith(prefix)) return;
+        const suffix = topic.slice(prefix.length);
+        const eventProjectId = suffix.startsWith('proj:') ? suffix.slice('proj:'.length) : null;
+        if (project && eventProjectId !== project) return;
+        pending = pending.then(async () => {
+          if (aborted || expired) return;
+          if (actor.workspaceType === 'team') {
+            if (!eventProjectId) return;
+            const readable = await isTeamEventReadable(db, actor, eventProjectId, message);
+            if (!readable || aborted || expired) return;
+          }
+          await stream.writeSSE({ data: message });
+        }).catch(() => {
+          // Fail closed on DB/stream errors without leaking unauthorized events.
+        });
       });
       // Bound membership lifetime even on idle streams. Emit a graceful reconnect event
       // before closing so clients refresh the OIDC session without reporting a network drop.
@@ -101,6 +141,7 @@ export function generation(db: Pool, connection?: Transport, options: Generation
         await subscriber.psubscribe(prefix + '*');
         await stream.write(': connected\n\n');
         await promise;
+        await pending;
         if (expired && !aborted) {
           await stream.writeSSE({
             event: 'reconnect',

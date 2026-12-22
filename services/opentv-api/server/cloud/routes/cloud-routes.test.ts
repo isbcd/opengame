@@ -745,6 +745,107 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.match(sseText, /retry: 1000/);
   });
 
+  it('T1-08b: team workspace SSE /events filters out private project, unowned adapt-studio, unscoped, and downgraded events', async () => {
+    const teamActor = {
+      ...TEST_ACTOR,
+      workspaceId: 'ws-team-sse',
+      workspaceType: 'team' as const,
+      memberId: 'mem-teammate',
+      appUserId: 'usr-teammate',
+      role: 'editor' as const,
+      writable: true,
+    };
+    const projectMeta = new Map<string, { owner_member_id: string; visibility: 'private' | 'team' }>([
+      ['priv-other', { owner_member_id: 'mem-owner', visibility: 'private' }],
+      ['team-shared', { owner_member_id: 'mem-owner', visibility: 'team' }],
+      ['priv-mine', { owner_member_id: 'mem-teammate', visibility: 'private' }],
+    ]);
+    const jobOwners = new Map<string, string>([
+      ['job-other-adapt', 'mem-owner'],
+      ['job-my-adapt', 'mem-teammate'],
+    ]);
+    const sseDb = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          const row = projectMeta.get(String(params[1]));
+          const wsType = String(params[2]);
+          const memberId = String(params[3]);
+          const readable = row && (wsType !== 'team' || row.owner_member_id === memberId || row.visibility === 'team');
+          return { rows: readable ? [row] : [], rowCount: readable ? 1 : 0 };
+        }
+        if (sql.includes('FROM tv_jobs WHERE workspace_id = $1 AND job_id = $2 AND amr_workspace_member_id = $3')) {
+          const ok = jobOwners.get(String(params[1])) === String(params[2]);
+          return { rows: ok ? [{ '?column?': 1 }] : [], rowCount: ok ? 1 : 0 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+    } as unknown as Pool;
+
+    let activeSubscriber: EventEmitter | null = null;
+    class ControlledSubscriber extends EventEmitter {
+      async psubscribe() {
+        activeSubscriber = this;
+        const prefix = `tv:events:ws:${teamActor.workspaceId}:`;
+        setTimeout(() => {
+          this.emit('pmessage', prefix + '*', prefix + 'proj:priv-other', JSON.stringify({ type: 'job:progress', projectId: 'priv-other', jobId: 'j-secret' }));
+          this.emit('pmessage', prefix + '*', prefix + 'proj:team-shared', JSON.stringify({ type: 'job:progress', projectId: 'team-shared', jobId: 'j-team' }));
+          this.emit('pmessage', prefix + '*', prefix + 'proj:priv-mine', JSON.stringify({ type: 'canvas:updated', projectId: 'priv-mine' }));
+          this.emit('pmessage', prefix + '*', prefix + 'proj:adapt-studio', JSON.stringify({ type: 'job:progress', projectId: 'adapt-studio', jobId: 'job-other-adapt' }));
+          this.emit('pmessage', prefix + '*', prefix + 'proj:adapt-studio', JSON.stringify({ type: 'job:progress', projectId: 'adapt-studio', jobId: 'job-my-adapt' }));
+          this.emit('pmessage', prefix + '*', prefix + 'unscoped:topic', JSON.stringify({ type: 'internal', secret: true }));
+        }, 5);
+      }
+      disconnect() {}
+    }
+
+    const fakeBus = { client: { duplicate: () => new ControlledSubscriber() } } as unknown as Transport;
+    const genApp = new Hono<CloudEnv>();
+    genApp.use('*', async (c, next) => {
+      c.set('actor', teamActor);
+      await next();
+    });
+    genApp.route('/generation', generation(sseDb, fakeBus, { sseMaxLifetimeMs: 60, sseHeartbeatMs: 1000 }));
+
+    // 1. Workspace-wide /events stream (no projectId, as opened by CloudStudio.tsx)
+    const wsRes = await genApp.request('/generation/events');
+    assert.equal(wsRes.status, 200);
+    const wsText = await wsRes.text();
+    assert.ok(activeSubscriber);
+    assert.doesNotMatch(wsText, /priv-other/);
+    assert.doesNotMatch(wsText, /j-secret/);
+    assert.doesNotMatch(wsText, /job-other-adapt/);
+    assert.doesNotMatch(wsText, /"secret":true/);
+    assert.match(wsText, /"projectId":"team-shared"/);
+    assert.match(wsText, /"projectId":"priv-mine"/);
+    assert.match(wsText, /"jobId":"job-my-adapt"/);
+
+    // 2. Project-scoped /events stream blocks mid-stream team -> private visibility downgrade
+    class DowngradeSubscriber extends EventEmitter {
+      async psubscribe() {
+        const prefix = `tv:events:ws:${teamActor.workspaceId}:`;
+        setTimeout(() => {
+          this.emit('pmessage', prefix + '*', prefix + 'proj:team-shared', JSON.stringify({ type: 'job:progress', projectId: 'team-shared', seq: 1 }));
+        }, 5);
+        setTimeout(() => {
+          projectMeta.set('team-shared', { owner_member_id: 'mem-owner', visibility: 'private' });
+          this.emit('pmessage', prefix + '*', prefix + 'proj:team-shared', JSON.stringify({ type: 'job:progress', projectId: 'team-shared', seq: 2 }));
+        }, 25);
+      }
+      disconnect() {}
+    }
+    const downgradeApp = new Hono<CloudEnv>();
+    downgradeApp.use('*', async (c, next) => {
+      c.set('actor', teamActor);
+      await next();
+    });
+    downgradeApp.route('/generation', generation(sseDb, { client: { duplicate: () => new DowngradeSubscriber() } } as unknown as Transport, { sseMaxLifetimeMs: 70, sseHeartbeatMs: 1000 }));
+    const scopedRes = await downgradeApp.request('/generation/events?projectId=team-shared');
+    assert.equal(scopedRes.status, 200);
+    const scopedText = await scopedRes.text();
+    assert.match(scopedText, /"seq":1/);
+    assert.doesNotMatch(scopedText, /"seq":2/);
+  });
+
   it('hardening: sanitizes URIs/401/5xx/truncated JSON, preserves quote reference & transitive dependencies, and validates 4:3/3:4 project aspect ratios', async () => {
     // 1. Shared sanitizeSafeText redacts postgres/redis/s3 URIs, Basic/Bearer/API keys, and internal env var names
     const cleanText = sanitizeSafeText('connect postgres://user:pass@db.internal:5432/tv redis://:pw@cache:6379 s3://bucket/k Basic abc123 sk-secret123456789 AMR_INTERNAL_TOKEN');
