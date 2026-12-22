@@ -7,10 +7,6 @@ import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { translate } from '../i18n/I18n';
 import { observeStudioSavedAt } from '../utils/studioSaveState';
-import englishReadme from '../../../README.md?raw';
-import chineseReadme from '../../../README.zh-CN.md?raw';
-import discordLogo from './community-discord.svg';
-import feishuLogo from '../../../packages/design-system/brand/community-feishu.svg';
 import { OPENDESIGN_GITHUB_REPOSITORY } from './githubRepository';
 import { StudioHeader } from '../components/StudioHeader';
 import { useMotionHistoryOperation } from './MotionHistoryState';
@@ -632,25 +628,16 @@ it('keeps error details and the write guard for real write-blocking errors', () 
 });
 
 
-it.each(['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const)('keeps localized community and repository links in the application sidebar (%s)', locale => {
+it('keeps only the monetization card in the application sidebar footer', () => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
-  localStorage.setItem('motion.studio.locale', locale);
   render();
-  const link = container.querySelector<HTMLAnchorElement>('.motion-community-link')!;
-  const readme = locale === 'zh-CN' ? chineseReadme : englishReadme;
-  const channel = locale === 'zh-CN' ? '飞书群' : 'Discord';
-  expect(readme).toContain(`href="${link.href}"`);
-  expect(link.target).toBe('_blank');
-  expect(link.rel).toContain('noopener');
-  expect(container.querySelector<HTMLAnchorElement>(`a[href="${OPENDESIGN_GITHUB_REPOSITORY}"]`)?.target).toBe('_blank');
-  expect(link.querySelector('img')?.getAttribute('src')).toBe(locale === 'zh-CN' ? feishuLogo : discordLogo);
-  expect(link.getAttribute('aria-label')).toContain(channel);
-  expect(link.getAttribute('aria-label')).toContain('OpenMotion');
   const appChrome = container.querySelector('.om-app-sidebar');
-  expect(appChrome?.contains(link)).toBe(true);
-  expect(appChrome?.contains(container.querySelector(`a[href="${OPENDESIGN_GITHUB_REPOSITORY}"]`))).toBe(true);
-  expect(appChrome?.querySelector(`button[aria-label="${translate(locale, 'Select model')}"]`)).toBeNull();
-  expect(container.querySelector('.motion-studio-header')?.contains(link)).toBe(false);
+  expect(appChrome?.querySelector('.om-app-sidebar-upgrade')).not.toBeNull();
+  expect(appChrome?.querySelector('[data-testid="sidebar-download-desktop"]')).toBeNull();
+  expect(appChrome?.querySelector('.motion-community-link')).toBeNull();
+  expect(appChrome?.querySelector(`a[href="${OPENDESIGN_GITHUB_REPOSITORY}"]`)).toBeNull();
+  expect(appChrome?.querySelector('.om-app-sidebar-links')).toBeNull();
+  expect(container.querySelector('.motion-studio-header .motion-community-link')).toBeNull();
 });
 
 

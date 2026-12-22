@@ -2610,7 +2610,7 @@ it.each([
   ['/agent/review-chat', 'creative_studio', 1280, false],
   ['/studios/game', 'skills', 1280, false],
   ['/studios/game?game=community-omw-castle-valley', 'skills', 700, true],
-] as const)('keeps top-right pricing, sidebar upgrade and download on %s with source %s at %d px', async (url, trackingPage, width, drawer) => {
+] as const)('keeps top-right pricing and sidebar upgrade on %s with source %s at %d px', async (url, trackingPage, width, drawer) => {
   vi.stubGlobal('innerWidth', width);
   const { trackMotion } = await import('./tracking');
   const baseFetcher = fetcher.getMockImplementation()!;
@@ -2625,10 +2625,10 @@ it.each([
   if (drawer) {
     expect(document.querySelector(pricingEntry)).toBeNull();
     await click('Open sidebar');
-    expect(document.querySelector('[data-testid="sidebar-download-desktop"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="sidebar-download-desktop"]')).toBeNull();
     expect(sidebarPricing()?.closest(pricingDrawer)).not.toBeNull();
   } else {
-    expect(container.querySelector('.om-app-sidebar-slot [data-testid="sidebar-download-desktop"]')).not.toBeNull();
+    expect(container.querySelector('.om-app-sidebar-slot [data-testid="sidebar-download-desktop"]')).toBeNull();
     expect(sidebarPricing()?.closest('.om-app-sidebar-slot')).not.toBeNull();
   }
   expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
