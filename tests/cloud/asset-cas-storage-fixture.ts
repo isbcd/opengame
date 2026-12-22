@@ -69,7 +69,7 @@ export class MemoryStorage implements StoragePort {
     // Same contract as StorageService.deletePrefix: only a scoped folder ending in '/'.
     if (!prefix.endsWith('/')) throw new Error('deletePrefix requires a safe scoped trailing-slash prefix');
     let deleted = 0;
-    for (const key of [...this.objects.keys()]) {
+    for (const key of this.objects.keys()) {
       if (key.startsWith(prefix)) {
         this.objects.delete(key);
         deleted += 1;
@@ -80,7 +80,7 @@ export class MemoryStorage implements StoragePort {
 
   async presignPut(key: string, options: { contentType: string; contentLength?: number }): Promise<string> {
     this.presignedPuts.push({ key, contentType: options.contentType, contentLength: options.contentLength });
-    return `https://s3.example.test/openmotion/${encodeURI(key)}?X-Amz-Signature=put-mock`;
+    return `https://s3.example.test/bucket/${encodeURI(key)}?X-Amz-Signature=put-mock`;
   }
 
   async presignGet(
@@ -96,7 +96,7 @@ export class MemoryStorage implements StoragePort {
       ? `&response-content-disposition=${encodeURIComponent(options.responseContentDisposition)}`
       : '';
     const windowPart = options.cacheWindowSec !== undefined ? `&window=${options.cacheWindowSec}` : '';
-    return `https://s3.example.test/openmotion/${encodeURI(key)}?X-Amz-Signature=get-mock${disp}${windowPart}`;
+    return `https://s3.example.test/bucket/${encodeURI(key)}?X-Amz-Signature=get-mock${disp}${windowPart}`;
   }
 
   readonly multiparts = new Map<
@@ -112,7 +112,7 @@ export class MemoryStorage implements StoragePort {
   }
 
   async presignUploadPart(key: string, uploadId: string, partNumber: number): Promise<string> {
-    return `https://s3.example.test/openmotion/${encodeURI(key)}?uploadId=${uploadId}&partNumber=${partNumber}`;
+    return `https://s3.example.test/bucket/${encodeURI(key)}?uploadId=${uploadId}&partNumber=${partNumber}`;
   }
 
   async listMultipartParts(_key: string, uploadId: string) {
