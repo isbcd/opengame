@@ -199,6 +199,13 @@ it.each([
       expect(submit.textContent).toContain('Upgrade to Plus');
       expect(container.textContent).not.toContain('Configure a provider or sign in to use media models.');
       expect(container.textContent).toContain(status === 'expired' || expiresAt ? 'Your signup gift has expired.' : 'No active signup gift remains.');
+      // ODC-145: Free $0 / exhausted grant must expose both Upgrade and Wallet Top-up exits while preserving draft.
+      const topUpBtn = container.querySelector<HTMLButtonElement>('[data-testid="grant-exhausted-topup"]');
+      expect(topUpBtn).not.toBeNull();
+      open.mockClear();
+      await act(async () => topUpBtn!.click());
+      expect(open).toHaveBeenCalledWith(expect.stringContaining('billing=recharge'), '_blank', 'noopener,noreferrer');
+      expect(container.querySelector('textarea')?.value).toBe(draft.prompt);
     }
   } finally {
     resetAccountSummaryCacheForTest();

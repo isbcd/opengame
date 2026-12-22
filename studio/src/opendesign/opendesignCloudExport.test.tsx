@@ -175,6 +175,30 @@ describe('Deck detection, print PDF sandbox hardening, and export menu gating', 
     expect(mdHtml).toContain('<h1');
     expect(mdHtml).toContain('World');
   });
+
+  it('renders GFM tables with alignment while strictly escaping XSS payloads in markdown preview (ODC-67)', () => {
+    const md = [
+      '# Markdown Security Test',
+      '',
+      '| Col A | Col B | Col C |',
+      '| :--- | :---: | ---: |',
+      '| SafeCell | **BoldVal** | `a\\|b` |',
+      '| <script>alert(1)</script> | <img src=x onerror=alert(2)> | [click](javascript:alert(3)) |',
+    ].join('\n');
+    const html = wrapMarkdownForExport(md, 'README.md');
+    expect(html).toContain('<table><thead><tr>');
+    expect(html).toContain('<th style="text-align:left">Col A</th>');
+    expect(html).toContain('<th style="text-align:center">Col B</th>');
+    expect(html).toContain('<th style="text-align:right">Col C</th>');
+    expect(html).toContain('<td style="text-align:left">SafeCell</td>');
+    expect(html).toContain('<td style="text-align:center"><strong>BoldVal</strong></td>');
+    expect(html).toContain('<td style="text-align:right"><code>a|b</code></td>');
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('<img src=x onerror=alert(2)>');
+    expect(html).toContain('&lt;img src=x onerror=alert(2)&gt;');
+    expect(html).not.toContain('javascript:alert(3)');
+  });
 });
 
 describe('OPEND-7997 deck export stall prevention, external font stripping, and abort safety', () => {
