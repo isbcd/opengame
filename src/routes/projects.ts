@@ -142,7 +142,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
       sourceWorkId?: string;
     };
 
-    const { projectType } = body;
+    const projectType = body.projectType ?? undefined;
     if (
       projectType !== undefined &&
       projectType !== 'natural_language' &&
