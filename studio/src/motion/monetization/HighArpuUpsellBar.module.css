@@ -207,8 +207,11 @@
   color: var(--motion-strong);
 }
 
-/* Keep the compact /settings/subscription bar clear of the fixed bottom-right Help FAB (right: 18px, bottom: 18px, 36x36). */
-@container app-stage (max-width: 780px) {
+/* Keep the /settings/subscription bar clear of the fixed bottom-right Help FAB (right: 18px, bottom: 18px, 36x36).
+ * The 816px settings page has 24px horizontal padding, so once the settings-main pane narrows to
+ * 816px + 2 * (54px FAB footprint - 24px padding) = 876px, its right-aligned actions enter the FAB.
+ * Query the content pane directly so a 1280px viewport (~818px pane after both sidebars) is covered. */
+@container settings-main (max-width: 876px) {
   .bar[data-surface="account"] {
     flex-direction: column;
     align-items: flex-start;

@@ -204,7 +204,7 @@
 .om-settings-sections { display: flex; flex-direction: column; gap: var(--motion-space-4); overflow: auto; min-height: 0; }
 .om-settings-sections .om-eyebrow { padding: var(--motion-space-12) var(--motion-space-10) var(--motion-space-8); margin: 0; }
 .om-settings-sections .om-nav-item { width: 100%; }
-.om-settings-main { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
+.om-settings-main { flex: 1; min-width: 0; min-height: 0; overflow: auto; container-type: inline-size; container-name: settings-main; }
 .om-settings-page { width: min(816px, 100%); margin-inline: auto; display: grid; align-content: start; gap: var(--motion-space-24); padding: var(--motion-space-24); }
 .om-settings-page > .om-muted { margin: calc(-1 * var(--motion-space-8)) 0 0; }
 .om-settings-row { display: flex; align-items: center; justify-content: space-between; gap: var(--motion-space-16); min-width: 0; }
