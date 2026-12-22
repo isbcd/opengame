@@ -140,6 +140,7 @@ import { designSkillToAttachment, loadPublicDesignTemplates } from './composerCa
 import { PAGE_BATCH_SIZE, useWorkspaceResourceList } from './useWorkspaceResourceList';
 import { PublishTargets } from './PublishTargets';
 import { useGameCoverLookahead } from './useGameCoverLookahead';
+import { collectSelectedFreeGameAssetIds, toggleFreeGameAssetSelection, type FreeGameAssetSummary } from './freeAssetPrompt';
 
 export type SuperAgentCreationModeId = SuperAgentModeId;
 
@@ -155,6 +156,8 @@ export type PickPromptMeta = {
   referenceImage?: CuratedReferenceImage | null;
   autoSend?: boolean;
   clearGameAttachments?: boolean;
+  promptMode?: 'append' | 'remove';
+  assetId?: string;
 };
 
 export type SuperAgentModeSpec = {
@@ -1459,6 +1462,7 @@ export function ModeResourceShowcase({
   const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
   const opendesignCloudEnabled = cloud && useCloudFeatureEnabled('opendesignCloud');
+  const [catalogToolsHost, setCatalogToolsHost] = useState<HTMLDivElement | null>(null);
   const useOpenDesignCloudCatalog = mode.id === 'design' && opendesignCloudEnabled && modeOptions?.designFormat !== 'image';
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const [gameCatalog, setGameCatalog] = useState<GameCard[]>(() => cloud ? communityGames : [...communityGames, ...bundledGames]);
@@ -1739,6 +1743,8 @@ export function ModeResourceShowcase({
           { id: 'asset', label: 'Workspace Audio' },
         ];
       }
+      case 'tv':
+        return [];
     }
   }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, libraryCount, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionPurposes, isZh, locale]);
 
@@ -2368,26 +2374,13 @@ export function ModeResourceShowcase({
       selectedTemplatePubId,
     ],
   );
-  const renderMainGameCard = useCallback(
-    (game: GameCard, coverAspectRatio: number, preview: ReactNode) =>
-      buildShowcaseGameCard(game, coverAspectRatio, preview, handlePlayMainTile),
-    [buildShowcaseGameCard, handlePlayMainTile],
-  );
-  const renderFallbackGameCard = useCallback(
-    (game: GameCard, coverAspectRatio: number, preview: ReactNode) =>
-      buildShowcaseGameCard(game, coverAspectRatio, preview, handlePlayFallbackTile),
-    [buildShowcaseGameCard, handlePlayFallbackTile],
-  );
+  const renderMainGameCard = useCallback((game: GameCard, coverAspectRatio: number, preview: ReactNode) => buildShowcaseGameCard(game, coverAspectRatio, preview, handlePlayMainTile), [buildShowcaseGameCard, handlePlayMainTile]);
+  const renderFallbackGameCard = useCallback((game: GameCard, coverAspectRatio: number, preview: ReactNode) => buildShowcaseGameCard(game, coverAspectRatio, preview, handlePlayFallbackTile), [buildShowcaseGameCard, handlePlayFallbackTile]);
   const visibleCurated = !showGameCards && curatedCards ? curatedCards.slice(0, visibleCount) : null;
-  const visibleResources = !showGameCards && !curatedCards
-    ? assetPage ? resourceItems : resourceItems.slice(0, visibleCount)
-    : [];
-
-  function prefillGameBrief(prompt: string) {
-    onPickPrompt(prompt, { optionsPatch: { gameTemplate: null }, clearGameAttachments: true });
-    onApplyTemplate();
-    onFocusComposer?.();
-  }
+  const visibleResources = !showGameCards && !curatedCards ? (assetPage ? resourceItems : resourceItems.slice(0, visibleCount)) : [];
+  const prefillGameBrief = (prompt: string) => { onPickPrompt(prompt, { optionsPatch: { gameTemplate: null }, clearGameAttachments: true }); onApplyTemplate(); onFocusComposer?.(); };
+  const selectedFreeGameAssetIds = useMemo(() => collectSelectedFreeGameAssetIds(attachments), [attachments]);
+  const handleToggleFreeGameAsset = (prompt: string, asset: FreeGameAssetSummary) => toggleFreeGameAssetSelection({ prompt, asset, composerText, onToggleAttachment, onPickPrompt, onApplyTemplate, onFocusComposer });
 
   const routeCtx = useV2RouteContext({ page: 'studio', studio: normalizeStudio(mode.id) });
 
@@ -2525,7 +2518,7 @@ export function ModeResourceShowcase({
         </TabPanel>
         <TabPanel value="templates" className="om-sa-game-template-panel">{templates}</TabPanel>
         {gameDiscoveryAvailable && <>
-          <TabPanel value="assets"><GameAssets3D onUse={prefillGameBrief} /></TabPanel>
+          <TabPanel value="assets"><GameAssets3D onUse={handleToggleFreeGameAsset} selectedIds={selectedFreeGameAssetIds} /></TabPanel>
           <TabPanel value="news">{renderGameNews()}</TabPanel>
         </>}
       </Tabs>
@@ -2546,6 +2539,7 @@ export function ModeResourceShowcase({
 
   return (
     <div className="om-sa-mode-showcase">
+      {useOpenDesignCloudCatalog && <div className="om-sa-design-tools-slot" ref={setCatalogToolsHost} />}
       {(mode.id !== 'game' || !playingGameId) && <div
         className="om-sa-mode-hero"
         data-game-theme={mode.id === 'game' ? gameTheme : undefined}
@@ -2787,6 +2781,7 @@ export function ModeResourceShowcase({
                 scene="prototype"
                 projectId={null}
                 catalogOnly
+                catalogToolsHost={catalogToolsHost}
                 activeScenario={modeOptions?.designSceneExplicit ? (modeOptions.designScenario ?? 'prototype') : 'all'}
                 onNavigateDesign={handleCloudNavigateDesign}
                 onAttachResource={handleCloudAttachResource}

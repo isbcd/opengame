@@ -1,3 +1,5 @@
+import { production } from './adapt/production.ts';
+import { directorAvailable } from './adapt/worker.ts';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +24,7 @@ import { assets } from './assets/index.ts';
 import { generation } from './generation/index.ts';
 import { materials } from './materials/index.ts';
 import { adapt } from './adapt/index.ts';
-import { interactive, preview } from './interactive/index.ts';
+import { interactive, preview, projectInteractive } from './interactive/index.ts';
 import { internalSuperAgentRoutes } from './internal.ts';
 import { mcp } from './mcp/index.ts';
 import { quotes as quoteStatus } from './pilot/index.ts';
@@ -205,8 +207,10 @@ export function cloudApp(
     });
   });
 
-  const adaptRoutes = adapt(db);
-  app.route(cloudPrefix + '/projects', projects(db));
+  const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
+    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
+  app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
+  app.route(cloudPrefix + '/projects', projects(db, undefined, cloudMedia, { storage, env }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db));
   app.route(cloudPrefix + '/materials', materials(db));

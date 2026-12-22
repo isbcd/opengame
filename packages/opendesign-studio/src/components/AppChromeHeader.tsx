@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button } from 'open-design-ui-tabs/button';
+import { CloudToolbarButton } from './cloud/CloudToolbarButton';
 import { RiGitForkLine } from 'open-design-ui-tabs/icons';
 import { cloudLabels } from '../collab/cloud-labels';
 import { useI18n } from '../i18n';
@@ -59,13 +59,11 @@ export function CloudForkAction({
 
   return (
     <>
-      <Button
+      <CloudToolbarButton
         type="button"
-        size="xs"
         variant={canWrite ? 'ghost' : 'primary'}
         icon={<RiGitForkLine />}
-        title={cloudLabels[locale][0]}
-        aria-label={cloudLabels[locale][0]}
+        label={cloudLabels[locale][0]}
         data-testid="cloud-fork-project-cta"
         data-prominent={!canWrite}
         disabled={pending}
@@ -74,7 +72,7 @@ export function CloudForkAction({
         loading={pending}
       >
         {!canWrite && 'Fork'}
-      </Button>
+      </CloudToolbarButton>
       {error && (
         <span className={styles.error} role="alert">
           {error}

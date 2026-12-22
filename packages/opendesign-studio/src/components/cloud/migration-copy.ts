@@ -43,7 +43,7 @@ export const migrationCopy: Record<Locale, ReturnType<typeof labels>> = {
     'Accounts match',
   ),
   'zh-CN': labels(
-    '导入桌面项目',
+    '导入项目',
     '桌面导入',
     '只读归档',
     '只读归档项目',

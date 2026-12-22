@@ -15,6 +15,9 @@ export const enRemakeInput = {
   previewBusy: 'Reading video…',
   previewHint: 'Download and preview before AI analysis. Up to 500 MB.',
   linkErrors: {
+    MODEL_TIMEOUT: 'The model took too long to respond. Your input is saved. Try again later.',
+    INSUFFICIENT_BALANCE: 'Not enough credits for this step. Your input is saved. Check your balance or plan before retrying.',
+    EXTERNAL_SITE_UNSUPPORTED: 'This video page is not supported. Choose a local file or a direct video link.',
     PREVIEW_UNAVAILABLE: 'This hosted workspace does not support link previews. Upload a local video instead.',
     VIDEO_TOO_LONG: 'Choose a video that is no longer than four hours.',
     YT_DLP_REQUIRED: 'Could not prepare the video importer. Retry, use a direct video link or upload the file.',
@@ -49,6 +52,9 @@ export const zhRemakeInput = {
   previewBusy: '正在读取视频…',
   previewHint: '先下载并预览视频，确认后再用 AI 拆解。最大 500 MB。',
   linkErrors: {
+    MODEL_TIMEOUT: '模型响应超时，已保留输入，请稍后重试。',
+    INSUFFICIENT_BALANCE: '当前账号余额或套餐额度不足，已保留输入。请确认额度后重试。',
+    EXTERNAL_SITE_UNSUPPORTED: '暂不支持此视频页面，请选择本地视频或粘贴视频直链。',
     PREVIEW_UNAVAILABLE: '当前托管环境不支持链接预览，请上传本地视频。',
     VIDEO_TOO_LONG: '请选择时长不超过 4 小时的视频。',
     YT_DLP_REQUIRED: '视频解析工具准备失败，请重试，也可以使用视频直链或上传本地文件。',

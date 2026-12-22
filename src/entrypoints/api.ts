@@ -116,6 +116,19 @@ import { buildCapabilityParameters, checkCapabilityGenerateInput, findCapability
 import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-archive.ts';
 import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
 import { loadCaptionSourceOperations } from '../../shared/transcript-captions.ts';
+import {
+  buildCloudBalanceLowGuidance,
+  clearMediaBalanceCircuit,
+  isMediaBalanceCircuitOpen,
+  setMediaBalanceCircuitRedis,
+  tripMediaBalanceCircuit,
+  type MediaBalanceCircuitRedis,
+} from '../services/media-balance-circuit.ts';
+import {
+  mcpRecoveryReporterFromConfig,
+  type McpRecoveryRedis,
+  type McpRecoveryReporter,
+} from '../services/mcp-recovery-reporter.ts';
 import { VERSION } from '../../shared/version.ts';
 import { readGithubStars } from '../../shared/github-stars.ts';
 import { injectLocalizedModelHubSeo, parseLocalizedModelHubPath } from '../../shared/localized-model-hub.ts';
@@ -426,7 +439,13 @@ import { AssetLibraryService } from '../services/asset-library-service.ts';
 import { AssetNamesService } from '../services/asset-names-service.ts';
 import { CatalogService } from '../services/catalog-service.ts';
 import { ExportService, type ExportJobRecord, type StartExportOptions } from '../services/export-service.ts';
-import { createPlatformModelGateway, gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
+import {
+  createPlatformModelGateway,
+  gatewayCallContextFromAuth,
+  hasSpendableWalletBalance,
+  isWalletBalanceDepleted,
+  type PlatformModelGateway,
+} from '../services/model-gateway.ts';
 import { ProjectArchiveService } from '../services/project-archive-service.ts';
 import { createOrCloneProject } from '../services/project-creation.ts';
 import {
@@ -904,6 +923,8 @@ export interface CreateApiAppDeps {
   readonly authStore?: AuthStore;
   readonly chatTickets?: Pick<Redis, 'set' | 'getdel'>;
   readonly gameReplayStore?: Redis;
+  readonly balanceCircuitRedis?: MediaBalanceCircuitRedis & Partial<McpRecoveryRedis>;
+  readonly mcpRecovery?: McpRecoveryReporter;
   readonly authCache?: AuthKeyValueCache;
   readonly oidc?: OidcService;
   readonly amrIdentity?: AmrIdentityClient;
@@ -1150,6 +1171,8 @@ function createCloudMediaJobsPort(deps: {
   eventBus: Pick<RedisEventBus, 'publish'>;
   assets: AssetLibraryService;
   cloudTracking?: CloudTrackingHandle;
+  balanceCircuitRedis?: MediaBalanceCircuitRedis;
+  mcpRecovery?: McpRecoveryReporter;
 }): MediaJobPort & {
   handleMediaAction(
     auth: AuthContext,
@@ -1169,7 +1192,69 @@ function createCloudMediaJobsPort(deps: {
         applied: false,
       });
     }
+    const hasRequestId = typeof input.requestId === 'string' && input.requestId.trim() !== '';
+    const requestId = hasRequestId ? validateStableRequestId(input.requestId) : randomUUID();
+    const findExisting = async () => {
+      const [row] = await deps.db
+        .select()
+        .from(jobs)
+        .where(
+          and(
+            eq(jobs.workspaceId, auth.workspaceId),
+            eq(jobs.kind, 'media_generate'),
+            eq(jobs.idempotencyKey, requestId),
+          ),
+        )
+        .limit(1);
+      return row;
+    };
+    const throwBalanceLow = (entrySurface: string): never => {
+      const guidance = buildCloudBalanceLowGuidance({
+        modality,
+        entrySurface,
+        host: context?.hostContext?.mcp_client_name,
+      });
+      throw new CloudError('FORBIDDEN', guidance.message, {
+        status: 402,
+        applied: false,
+        retryable: false,
+        details: {
+          retryable: false,
+          reason: guidance.reason,
+          instruction: guidance.instruction,
+          topupUrl: guidance.topupUrl,
+          topupLink: guidance.topupLink,
+          topup: guidance.topup,
+        },
+      });
+    };
+    const isExternalMcp = auth.entry === 'mcp' && auth.authMethod !== 'pilot_turn';
+    const isExplicitSignupGrant = input.requireSignupGrant === true;
+    const circuitOpen = !isExplicitSignupGrant
+      && (await isMediaBalanceCircuitOpen(auth.workspaceId, { redis: deps.balanceCircuitRedis }));
+    const prior = circuitOpen && hasRequestId ? await findExisting() : undefined;
     const actorUserId = auth.appUserId ?? auth.userId;
+    if (circuitOpen && prior?.idempotencyKey !== requestId) {
+      // Non-charging admission probe while circuit is open: if spendable wallet balance recovered,
+      // atomically claim `cleared` before lifting the circuit (external MCP only; never auto-resubmit).
+      const probe = deps.gateway.getBillingSummary
+        ? await deps.gateway.getBillingSummary(gatewayCallContextFromAuth(auth), { refresh: true }).catch(() => null)
+        : null;
+      const probeAtMs = Date.now();
+      if (hasSpendableWalletBalance(probe)) {
+        if (isExternalMcp && auth.externalWorkspaceId && deps.mcpRecovery) {
+          await deps.mcpRecovery.reportCleared(auth.externalWorkspaceId, probeAtMs, { detachDelivery: true }).catch(() => {});
+        }
+        await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
+      } else if (probe && !probe.unavailable && probe.mediaEntitlement === 'not-included') {
+        // Free-plan / signup-grant users must follow the entitlement/signup-grant path below, never wallet 402.
+      } else {
+        if (isExternalMcp && auth.externalWorkspaceId && deps.mcpRecovery && isWalletBalanceDepleted(probe)) {
+          await deps.mcpRecovery.reportBlocked(auth.externalWorkspaceId, probeAtMs, { detachDelivery: true }).catch(() => {});
+        }
+        throwBalanceLow(context?.entrySurface ?? (auth.entry === 'mcp' ? 'mcp_assets_use' : 'studio'));
+      }
+    }
     const requestedMode =
       input.mode === 'text-to-image' ||
       input.mode === 'text-to-video' ||
@@ -1202,10 +1287,6 @@ function createCloudMediaJobsPort(deps: {
     const { modelProvider, modelId: telemetryModelId } = splitCloudModelIdentity(rawModel);
     const mode = requestedMode;
 
-    const requestId =
-      typeof input.requestId === 'string' && input.requestId.trim()
-        ? validateStableRequestId(input.requestId)
-        : randomUUID();
     const chatId =
       sanitizeV2EntityId(typeof input.chatId === 'string' ? input.chatId : undefined) ??
       auth.pilotTurn?.chatId;
@@ -1314,17 +1395,7 @@ function createCloudMediaJobsPort(deps: {
       .digest('hex');
 
     // Check existing idempotency key first
-    const [existing] = await deps.db
-      .select()
-      .from(jobs)
-      .where(
-        and(
-          eq(jobs.workspaceId, auth.workspaceId),
-          eq(jobs.kind, 'media_generate'),
-          eq(jobs.idempotencyKey, requestId),
-        ),
-      )
-      .limit(1);
+    const existing = prior ?? (await findExisting());
 
     if (existing) {
       if (existing.requestHash && existing.requestHash !== requestHash) {
@@ -1396,14 +1467,15 @@ function createCloudMediaJobsPort(deps: {
     };
     // Only caller-supplied restrictions belong in the request hash. Freeze
     // automatic funding on the new job, after replaying any accepted request.
+    let preflightBilling: Awaited<ReturnType<NonNullable<PlatformModelGateway['getBillingSummary']>>> | undefined;
     if (auth.entry === 'mcp' && modality === 'image' && !rawRefs.length && !editTarget) {
-      const billing = await deps.gateway.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
-      const grant = billing?.signupGrantUsage;
+      preflightBilling = await deps.gateway.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
+      const grant = preflightBilling?.signupGrantUsage;
       const rule = signupGrantImageModel(grant, modelId);
       if (grant && rule) {
         const state = signupUsageState(grant);
-        const useSignupCredit = grantOnly || (billing?.plan === 'free' && !billing.unavailable
-          && billing.mediaEntitlement === 'not-included');
+        const useSignupCredit = grantOnly || (preflightBilling?.plan === 'free' && !preflightBilling.unavailable
+          && preflightBilling.mediaEntitlement === 'not-included');
         if (state === 'active' && useSignupCredit) {
           const options = modelForValidation.generationOptions ?? generationOptions(modelForValidation);
           const resolution = options?.fields.find(field => field.key === 'resolution');
@@ -1417,12 +1489,34 @@ function createCloudMediaJobsPort(deps: {
             });
           }
         }
-        if (billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
+        if (preflightBilling?.plan === 'free' && !preflightBilling.unavailable && preflightBilling.hasBalance === false
           && (state === 'exhausted' || state === 'expired')) {
           throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
             status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
           });
         }
+      }
+    }
+    // External MCP non-charging balance admission: fail fast with a clickable top-up URL when wallet
+    // balance is exhausted (excluding signup-grant or free-plan entitlement restrictions), or emit
+    // a single-winner `cleared` event when spendable wallet balance has recovered.
+    if (isExternalMcp && !grantOnly) {
+      const billing = preflightBilling
+        ?? (deps.gateway.getBillingSummary
+          ? await deps.gateway.getBillingSummary(gatewayCallContextFromAuth(auth), { refresh: true }).catch(() => undefined)
+          : undefined);
+      const probeAtMs = Date.now();
+      if (hasSpendableWalletBalance(billing)) {
+        if (auth.externalWorkspaceId && deps.mcpRecovery) {
+          await deps.mcpRecovery.reportClearedIfBlocked(auth.externalWorkspaceId, probeAtMs, { detachDelivery: true }).catch(() => {});
+        }
+        await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
+      } else if (isWalletBalanceDepleted(billing)) {
+        await tripMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
+        if (auth.externalWorkspaceId && deps.mcpRecovery) {
+          await deps.mcpRecovery.reportBlocked(auth.externalWorkspaceId, probeAtMs, { detachDelivery: true }).catch(() => {});
+        }
+        throwBalanceLow(context?.entrySurface ?? 'mcp_assets_use');
       }
     }
     const hasInputRefs = resolvedRefs.length > 0;
@@ -3840,7 +3934,27 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     config,
   });
-  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, consoleUrl: config.OPENDESIGN_CONSOLE_URL });
+  const balanceCircuitRedis = deps.balanceCircuitRedis;
+  if (balanceCircuitRedis) {
+    setMediaBalanceCircuitRedis(balanceCircuitRedis);
+  }
+  const mcpRecoveryRedis: McpRecoveryRedis | undefined =
+    balanceCircuitRedis && typeof balanceCircuitRedis.eval === 'function'
+      ? (balanceCircuitRedis as McpRecoveryRedis)
+      : undefined;
+  const mcpRecovery =
+    deps.mcpRecovery ?? mcpRecoveryReporterFromConfig(config, { redis: mcpRecoveryRedis, logger });
+  const mediaJobs = createCloudMediaJobsPort({
+    db,
+    queues,
+    eventBus,
+    assets,
+    gateway,
+    cloudTracking,
+    consoleUrl: config.OPENDESIGN_CONSOLE_URL,
+    balanceCircuitRedis,
+    mcpRecovery,
+  });
 
   const previewTokenSecret = resolvePreviewTokenSecret(config);
   const defaultGameTemplatesRoot = path.join(runtimeRoot, 'templates', 'games');
@@ -3985,7 +4099,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         ? async (owner) => (await loadCloudBridge(config, authStore, authCache, db)).designProjectsFor?.(owner) ?? null
         : undefined,
       mediaJobs,
-    }), gamePublication: publication, motionPublication, designPublication, wechatPublish, publishApprovals,
+    }), gamePublication: publication, motionPublication, designPublication, wechatPublish, publishApprovals, balanceCircuitRedis, mcpRecovery,
     ...(config.OPENTV_INTERNAL_BASE_URL && config.OPENTV_SUPERAGENT_SERVICE_TOKEN
       ? {
           pilotTv: createHttpPilotTvPort({
@@ -5727,6 +5841,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       gateway,
       cache: authCache,
       upgradeHandoffEnabled: oneTapEnabled,
+      balanceCircuitRedis,
     }),
   );
 
@@ -6749,11 +6864,17 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;
+  const mcpRecovery = mcpRecoveryReporterFromConfig(config, { redis: redisCmd, eventBus, logger });
+  const stopMcpRecoveryOutbox = mcpRecovery
+    ? await mcpRecovery.startOutboxDrainer({ eventBus })
+    : undefined;
   const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge } = createApiApp({
     trailerRuntime,
     config,
     db: dbHandle.db,
     gameReplayStore,
+    balanceCircuitRedis: redisCmd,
+    mcpRecovery,
     chatTickets: redisCmd,
     storage,
     queues,
@@ -6777,6 +6898,12 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     await lens.shutdown(3000);
   });
   shutdown.register('cloud-tracking', () => cloudTracking.shutdown({ timeoutMs: 3000 }));
+  if (mcpRecovery) {
+    shutdown.register('mcp-recovery-reporter', async () => {
+      await stopMcpRecoveryOutbox?.();
+      await mcpRecovery.drain(3000);
+    });
+  }
 
   // In AUTH_MODE=dev, eagerly provision the dev tenant & welcome project (non-fatal if catalog isn't synced yet).
   if (config.AUTH_MODE === 'dev') {

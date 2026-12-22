@@ -3,10 +3,12 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import { downloadCode } from '../../adapt-errors.ts';
+import { downloadAdaptSource } from './adapt-source.ts';
 import { projectAssets } from './assets.ts';
 import { claim, finish, publish, type Output } from './db.ts';
 import { download } from './fetch.ts';
-import { extractFrames, probe, stitch } from './ffmpeg.ts';
+import { encodeWindow, readerWindows, extractFrames, probe, stitch } from './ffmpeg.ts';
 import type { MediaObjects } from './objects.ts';
 import { withSandbox, type MediaConfig } from './runtime.ts';
 import { build, render, sculta } from './sculta.ts';
@@ -23,10 +25,17 @@ const cue = z.object({
 const schema = z.discriminatedUnion('kind', [
   z.object({ ...scope, kind: z.literal('probe'), assetId: id }),
   z.object({ ...scope, kind: z.enum(['stitch', 'export']),
+    adaptFilm: z.boolean().optional(),
+    writeToCanvas: z.boolean().optional(),
+    canvasId: id.optional(),
+    nodeId: id.optional(),
+    runId: id.optional(),
+    orderSeq: id.optional(),
     clips: z.array(id).min(1), audio: z.array(id).max(16).default([]), subtitles: z.array(cue).max(5000).default([]) }),
   build.extend(scope),
   render.extend(scope),
-  z.object({ kind: z.literal('adapt_analyze'), workspaceId, sourceId: id,
+  z.object({ kind: z.literal('adapt_analyze'), readVideo: z.boolean().optional(), workspaceId,
+    startSec: z.number().nonnegative().optional(), endSec: z.number().positive().optional(), sourceId: id,
     jobId: id.optional(), projectId: id.optional(),
     videoUrl: z.string().min(1).max(8192).optional(), blobSha256: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
 ]);
@@ -36,7 +45,10 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
   retry = false, fetchFile = download) {
   const { workspaceId: ws, projectId, jobId } = envelope.parse(input);
   if (!!projectId !== !!jobId) throw new Error('Incomplete project job');
-  const binding = projectId && jobId ? { workspaceId: ws, projectId, jobId } : undefined;
+  const stitchMeta = input.kind === 'stitch' || input.kind === 'export'
+    ? { orderSeq: input.orderSeq, runId: input.runId, writeToCanvas: input.writeToCanvas }
+    : {};
+  const binding = projectId && jobId ? { workspaceId: ws, projectId, jobId, ...stitchMeta } : undefined;
   if (binding) await claim(db, binding);
   try {
     const job = schema.parse(input);
@@ -56,10 +68,25 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
           if (!source.rowCount) throw new Error('Unknown Adapt source');
           file = await store.get(s, ws, job.blobSha256, 'source');
         } else {
-          file = await fetchFile(s, job.videoUrl!, 'source', true);
+          file = await downloadAdaptSource(s, job.videoUrl!, fetchFile).catch(error => {
+            throw new Error(downloadCode(error, s.signal));
+          });
         }
-        metadata = await probe(s, file);
-        const { sheet, frames } = await extractFrames(s, file, metadata);
+        metadata = await probe(s, file).catch(error => {
+          if (error instanceof Error && error.message === 'Invalid media') throw new Error('INVALID_MEDIA');
+          throw error;
+        });
+        const offset = job.startSec ?? 0;
+        const until = Math.min(job.endSec ?? metadata.duration, metadata.duration);
+        if (offset >= until) throw new Error('Invalid source range');
+        const { sheet, frames } = await extractFrames(s, file, metadata, offset, until);
+        if (job.readVideo) {
+          for (const [i, { start, end }] of readerWindows(until - offset).entries()) {
+            const clip = await encodeWindow(s, file, offset + start, offset + end);
+            if ((await stat(clip)).size > 6 * 1024 ** 2) throw new Error('Reader clip too large');
+            await output('reader-' + i + '.mp4', clip, 'video/mp4');
+          }
+        }
         const type = metadata.format.startsWith('matroska') ? 'video/webm' : 'video/mp4';
         if (!job.blobSha256) await output('source', file, type);
         else outputs.source = { blobSha256: job.blobSha256, contentType: type, sizeBytes: (await stat(file)).size };
@@ -90,17 +117,20 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
           const result = await stitch(s, clips, audio, job.subtitles);
           metadata = result.info;
           await output('video', result.file, 'video/mp4');
+          // Make the film addressable after BullMQ expires its result.
+          if (job.kind === 'stitch' && (job.adaptFilm || job.writeToCanvas)) outputs.video.assetId = job.jobId;
           await output('cover', result.cover, 'image/jpeg');
         }
       }
       s.signal.throwIfAborted();
       const sourceId = job.kind === 'adapt_analyze' ? job.sourceId : undefined;
-      await publish(db, ws, outputs, binding, sourceId);
+      const updatedCanvas = await publish(db, ws, outputs, binding, sourceId);
       // Migration 0003 stores status only. BullMQ carries the result manifest to consumers.
-      return { workspaceId: ws, jobId, sourceId, outputs, metadata };
+      return { workspaceId: ws, jobId, sourceId, outputs, metadata, ...(updatedCanvas ? { updatedCanvas } : {}) };
     });
   } catch (error) {
-    if (binding) await finish(db, binding, retry ? 'queued' : 'failed');
+    const message = error instanceof Error ? error.message : 'Media processing failed';
+    if (binding) await finish(db, binding, retry ? 'queued' : 'failed', { code: 'MEDIA_STITCH_FAILED', message });
     throw error;
   }
 }

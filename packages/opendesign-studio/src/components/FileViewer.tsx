@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button as StudioButton } from 'open-design-ui-tabs/button';
-import { RiCloseLine, RiDownloadLine } from 'open-design-ui-tabs/icons';
 import { type CloudProjectContext } from '../collab/cloud-project';
 import { readCloudCommentAnchorMeta, type CloudCommentBatchSendHandler } from '../comments/cloud-comment-handoff';
 import { CloudCommentStream } from '../comments/CloudCommentStream';
@@ -25,11 +24,9 @@ import {
   type CloudBrowserExportProgress,
 } from '../runtime/cloud-export';
 import { sourceLooksLikeExportableDeck } from '../runtime/speaker-notes';
-import { ShareTab } from './share/CloudSharePanel';
-import { CloudDocument, type CloudLocateRequest, type CloudSlideRequest } from './cloud/CloudDocument';
-import { CloudSpeakerNotes, type DirtySpeakerNotesMap } from './cloud/CloudSpeakerNotes';
+import { CloudDocument, type CloudLocateRequest } from './cloud/CloudDocument';
+import type { DirtySpeakerNotesMap } from './cloud/CloudSpeakerNotes';
 import { CloudStudio, type CloudPanel } from './cloud/CloudStudio';
-import { CloudVersionList } from './cloud/CloudVersionList';
 import { DeleteImportedCopy } from './cloud/DeleteImportedCopy';
 import { editorCopy } from './cloud/editor-copy';
 import { migrationCopy } from './cloud/migration-copy';
@@ -154,20 +151,18 @@ export function CloudFileViewer(props: CloudEditorProps) {
   }, [companion, host]);
   const [fullscreen, setFullscreen] = useState(false);
   const embedded = companion && !fullscreen;
+  const editorRef = useRef<HTMLElement>(null);
   const [panel, setPanel] = useState<CloudPanel | undefined>(commentsOpen ? 'comments' : undefined);
-  const [annotateMode, setAnnotateMode] = useState(false);
   const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null);
   const [brokenAnchorIds, setBrokenAnchorIds] = useState<Set<string>>(() => new Set());
   const [locateRequest, setLocateRequest] = useState<CloudLocateRequest | null>(null);
-  const [slideRequest, setSlideRequest] = useState<CloudSlideRequest | null>(null);
-  const slideSeqRef = useRef(0);
   const [speakerNotesByKey, setSpeakerNotesByKey] = useState<
     Record<string, { slideIndex: number; dirtyDrafts: DirtySpeakerNotesMap }>
   >({});
-  const [history, setHistory] = useState<DesignVersionRecord[]>();
   const [version, setVersion] = useState<DesignVersionRecord>();
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportProgress, setExportProgress] = useState<CloudBrowserExportProgress | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
   const [detectedDeck, setDetectedDeck] = useState<boolean | null>(null);
@@ -218,34 +213,19 @@ export function CloudFileViewer(props: CloudEditorProps) {
       setPanel('comments');
     } else {
       setPanel(prev => (prev === 'comments' ? undefined : prev));
-      setAnnotateMode(false);
     }
   }, [commentsOpen]);
 
   useEffect(() => {
-    if (source || !canAnnotateHtml) setAnnotateMode(false);
-  }, [source, canAnnotateHtml]);
-
-  useEffect(() => {
-    if (panel !== 'notes') {
-      setSlideRequest(null);
-      return;
+    if (panel !== 'comments') {
+      setLocateRequest(null);
+      setFocusedCommentId(null);
     }
-    if (path && activeNotesState.slideIndex > 0) {
-      setSlideRequest({
-        filePath: path,
-        slideIndex: activeNotesState.slideIndex,
-        seq: ++slideSeqRef.current,
-      });
-    }
-  }, [panel, path]);
+  }, [panel]);
 
   useEffect(() => {
-    setSlideRequest(null);
-  }, [path]);
-
-  useEffect(() => {
-    if (panel !== 'export' || !exportIsHtml || !activeExportPath) return;
+    if (!exportMenuOpen || revoked || archived || !capabilities.canExport || !exportIsHtml || !activeExportPath) return;
+    setDetectedDeck(null);
     const abort = new AbortController();
     void client.readProjectFileText(projectId, activeExportPath, { versionId, signal: abort.signal }).then(
       html => {
@@ -258,25 +238,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
       },
     );
     return () => abort.abort();
-  }, [panel, exportIsHtml, activeExportPath, client, projectId, versionId, headRevision]);
-
-  useEffect(() => {
-    if (panel !== 'versions') return;
-    const abort = new AbortController();
-    setHistory(undefined);
-    void controller.listVersions({ signal: abort.signal }).then(
-      rows => {
-        if (!abort.signal.aborted) setHistory(rows);
-      },
-      () => {
-        if (!abort.signal.aborted) {
-          setError(t('fileViewer.versions.loadFailed'));
-          setHistory([]);
-        }
-      },
-    );
-    return () => abort.abort();
-  }, [controller, panel, headRevision, t]);
+  }, [exportMenuOpen, revoked, archived, capabilities.canExport, exportIsHtml, activeExportPath, client, projectId, versionId, headRevision]);
 
   function canLeaveDocument() {
     if (revoked || pending || controller.mutating) return false;
@@ -301,25 +263,37 @@ export function CloudFileViewer(props: CloudEditorProps) {
     return true;
   }
 
-  function toggle(next: CloudPanel) {
+  const toggle = useCallback((next: CloudPanel) => {
     const resolved = panel === next ? undefined : next;
     setPanel(resolved);
-    if (resolved !== 'comments') setAnnotateMode(false);
+    if (resolved === 'comments' && canAnnotateHtml) setSource(false);
     onCommentsOpenChange?.(resolved === 'comments');
     setError('');
-  }
+  }, [panel, canAnnotateHtml, setSource, onCommentsOpenChange]);
 
-  function toggleAnnotate() {
-    if (annotateMode) {
-      setAnnotateMode(false);
-      return;
+  const onModeEscape = useCallback((event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || !panel || event.defaultPrevented || event.isComposing || event.repeat) return;
+    if (panel === 'inspect' && source) return;
+    const editor = editorRef.current;
+    if (!editor) return;
+    if (event.target instanceof Element && event.target !== document.body && !editor.contains(event.target)) return;
+    if (editor.querySelector('[aria-haspopup][aria-expanded="true"], [role="dialog"], [role="listbox"], [role="menu"]')) return;
+    event.preventDefault();
+    if (panel === 'comments') {
+      const drafts = editor.querySelectorAll<HTMLTextAreaElement>(
+        `.${editorStyles.annotateComposer} textarea, .${editorStyles.commentComposer} textarea`,
+      );
+      if (Array.from(drafts).some(field => field.value.trim()) && !window.confirm(discard)) return;
     }
-    setSource(false);
-    setPanel('comments');
-    onCommentsOpenChange?.(true);
-    setAnnotateMode(true);
-    setError('');
-  }
+    toggle(panel);
+  }, [panel, source, discard, toggle]);
+
+  useEffect(() => {
+    if (!panel) return;
+    // Tooltips consume Escape during bubbling. Leave interactive popups to their own handlers.
+    window.addEventListener('keydown', onModeEscape, true);
+    return () => window.removeEventListener('keydown', onModeEscape, true);
+  }, [onModeEscape, panel]);
 
   async function run(action: () => Promise<unknown>, fallback: string, opts?: { includeErrorDetail?: boolean }) {
     setPending(true);
@@ -417,16 +391,13 @@ export function CloudFileViewer(props: CloudEditorProps) {
 
   useEffect(() => {
     if (!revoked) return;
-    setAnnotateMode(false);
     setPanel(prev => (prev === 'inspect' ? prev : undefined));
     onCommentsOpenChange?.(false);
   }, [revoked, onCommentsOpenChange]);
 
   const inspectable = !archived && !source && !!path && /\.html?$/i.test(path);
   function toggleFullscreen() {
-    if (!fullscreen && !revoked && (!panel || (panel === 'inspect' && !inspectable))) {
-      toggle(inspectable ? 'inspect' : 'versions');
-    }
+    if (!fullscreen && !revoked && !panel && inspectable) toggle('inspect');
     setFullscreen(value => !value);
   }
 
@@ -440,7 +411,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
     host.registerFullscreenToggle(() => fullscreenToggle.current());
     return () => host.registerFullscreenToggle?.(null);
   }, [companion, host]);
-  const collapseNavigation = fullscreen || fileDrawer || (!!panel && (panel !== 'inspect' || inspectable));
+  const collapseNavigation = fullscreen || fileDrawer || (!!panel && panel !== 'inspect');
   useEffect(() => {
     if (companion) host?.onCompanionEvent?.({ type: 'layout', fullscreen, collapseNavigation });
   }, [companion, host, fullscreen, collapseNavigation]);
@@ -461,34 +432,73 @@ export function CloudFileViewer(props: CloudEditorProps) {
     return () => host?.onToggleFullscreen?.(false);
   }, [companion, host, fullscreen]);
 
-  const showSidePanel = Boolean(
-    panel && panel !== 'inspect' && !revoked && !(archived && (panel === 'comments' || panel === 'share')),
-  );
-
   return (
     <CloudStudio
       {...props}
+      editorRef={editorRef}
       onFilesOpenChange={setFileDrawer}
       embedded={embedded}
       companion={companion}
       theme={host?.theme ?? (companion ? snapshotTheme : undefined)}
       onToggleFullscreen={companion ? toggleFullscreen : undefined}
-      onReload={() => {
-        if (!controller.mutating) onReload();
-      }}
+      onReload={() => { if (!controller.mutating) onReload(); }}
       path={path}
       manifest={manifest}
       panel={panel}
       toggle={toggle}
-      annotate={annotateMode}
-      onAnnotate={canAnnotateHtml ? toggleAnnotate : undefined}
+      versionMenu={{
+        controller,
+        versionId,
+        onSelect: row => {
+          if (versionId === row.version_id || !canLeaveDocument()) return;
+          if (panel) toggle(panel);
+          setError('');
+          setVersion(row.version_id === currentVersionId ? undefined : row);
+        },
+      }}
+      exportMenu={{
+        items: cloudExportMenuItems(capabilities, {
+          isHtml: exportIsHtml,
+          isMarkdown: exportIsMarkdown,
+          isDeck: exportIsDeck,
+        }).filter(({ visible, format }) => visible && (
+          !archived || format === 'zip' || (format === 'html' && /\.html?$/i.test(project.entryPath))
+        )),
+        onOpenChange: setExportMenuOpen,
+        onExport: download,
+      }}
       dirty={dirty}
       pending={pending}
       revoked={revoked}
       historical={!!version}
+      versionBadge={`V${version?.shelf_revision ?? headRevision ?? 1}`}
       onSelectFile={selectFile}
       notices={
         <>
+          {exportProgress && (
+            <div role="status" className={`${editorStyles.row} ${editorStyles.version}`} data-testid="cloud-export-progress">
+              <span>
+                {exportProgress.phase === 'loading'
+                  ? (isZh ? '正在准备页面资源…' : 'Preparing export assets…')
+                  : exportProgress.phase === 'packaging'
+                    ? (isZh ? '正在打包导出文件…' : 'Packaging export file…')
+                    : exportProgress.total > 1
+                      ? (isZh
+                        ? `正在渲染第 ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total} 页…`
+                        : `Rendering page ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total}…`)
+                      : (isZh ? '正在渲染页面…' : 'Rendering page…')}
+              </span>
+              <StudioButton
+                size="xs"
+                variant="ghost"
+                type="button"
+                data-testid="cloud-export-cancel"
+                onClick={cancelBrowserExport}
+              >
+                {isZh ? '取消' : 'Cancel'}
+              </StudioButton>
+            </div>
+          )}
           {archived && (
             <div className={`${editorStyles.row} ${editorStyles.notice}`} data-testid="archived-project-banner">
               <strong>{copy.banner}</strong>
@@ -514,11 +524,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
           {revoked && (
             <div role="alert" className={editorStyles.notice} data-testid="cloud-access-revoked-banner">
               {accessRevokedDraft}
-              {onLeaveRevoked && (
-                <StudioButton size="xs" variant="secondary" type="button" onClick={onLeaveRevoked}>
-                  {t('project.backToProjects')}
-                </StudioButton>
-              )}
+              {onLeaveRevoked && <StudioButton size="xs" variant="secondary" type="button" onClick={onLeaveRevoked}>{t('project.backToProjects')}</StudioButton>}
             </div>
           )}
           {!revoked && !archived && (props.cloud.showWorkspaceReadOnlyBanner ?? props.cloud.workspaceReadOnly) && (
@@ -599,229 +605,85 @@ export function CloudFileViewer(props: CloudEditorProps) {
           versionId={versionId}
           historical={!!version}
           inspect={!archived && panel === 'inspect'}
-          staticPreview={panel === 'notes' || panel === 'comments' || Boolean(locateRequest)}
-          annotate={canAnnotateHtml && annotateMode}
+          onModeEscape={onModeEscape}
+          staticPreview={panel === 'comments'}
+          annotate={panel === 'comments' && canAnnotateHtml && !revoked}
           focusedCommentId={focusedCommentId}
           locateRequest={locateRequest}
-          slideRequest={panel === 'notes' ? slideRequest : null}
+          speakerNotes={!archived && !revoked ? {
+            ...activeNotesState,
+            deckTemplate: path === project.entryPath && templateHintIsDeck,
+            onSlideIndexChange: slideIndex => {
+              setSpeakerNotesByKey(prev => {
+                const cur = prev[notesStateKey] ?? activeNotesState;
+                if (cur.slideIndex === slideIndex) return prev;
+                return { ...prev, [notesStateKey]: { ...cur, slideIndex } };
+              });
+            },
+            onDirtyDraftsChange: update => {
+              setSpeakerNotesByKey(prev => {
+                const cur = prev[notesStateKey] ?? activeNotesState;
+                const dirtyDrafts = update(cur.dirtyDrafts);
+                return { ...prev, [notesStateKey]: { ...cur, dirtyDrafts } };
+              });
+            },
+          } : undefined}
           onBrokenAnchorsChange={setBrokenAnchorIds}
+          onDismissComment={() => {
+            setFocusedCommentId(null);
+            setLocateRequest(null);
+          }}
           onPinClick={commentId => {
+            setLocateRequest(null);
             setFocusedCommentId(commentId);
             setPanel('comments');
             onCommentsOpenChange?.(true);
           }}
         />
       )}
-      {showSidePanel && (
+      {panel === 'comments' && !revoked && !archived && (
         <aside className={editorStyles.panel}>
-          {panel && panel !== 'comments' && (
-            <div className={editorStyles.visualHeader}>
-              <strong>
-                {panel === 'versions'
-                  ? t('fileViewer.versions.title')
-                  : panel === 'notes'
-                    ? t('fileViewer.speakerNotes')
-                    : panel === 'export'
-                      ? t('pluginsHome.facet.export')
-                      : t('common.share')}
-              </strong>
-              <StudioButton
-                variant="ghost"
-                size="xs"
-                icon={<RiCloseLine />}
-                aria-label={t('common.close')}
-                onClick={() => toggle(panel)}
-              />
-            </div>
-          )}
-          {panel === 'comments' && !archived && (
-            <CloudCommentStream
-              comments={props.comments}
-              workspaceId={workspaceId}
-              projectId={projectId}
-              headRevision={headRevision}
-              currentFilePath={path}
-              canLocateFile={target => manifest.some((file: DesignManifestFile) => file.path === target && /\.html?$/i.test(target))}
-              canWrite={capabilities.canWrite}
-              agentBusy={agentBusy}
-              focusedCommentId={focusedCommentId}
-              brokenAnchorIds={brokenAnchorIds}
-              onFocusComment={setFocusedCommentId}
-              annotateMode={canAnnotateHtml && annotateMode && !source}
-              onStartAnnotate={
-                canAnnotateHtml
-                  ? () => {
-                      setSource(false);
-                      setAnnotateMode(true);
-                    }
-                  : undefined
-              }
-              onClose={() => {
-                setPanel(undefined);
-                setAnnotateMode(false);
-                onCommentsOpenChange?.(false);
-              }}
-              onSendBatchToAi={
-                host?.onSendToSuperAgent
-                  ? batch => {
-                      const attachments = designAttachments(batch, host.apiPrefix);
-                      const handled = host.onSendToSuperAgent?.(attachments) !== false;
-                      return { handled };
-                    }
-                  : onSendBatchToAi
-              }
-              onLocateComment={row => {
-                const targetFilePath = row.filePath || path || '';
-                if (!selectFile(targetFilePath)) return;
-                setFocusedCommentId(row.commentId);
-                setSource(false);
-                const meta = readCloudCommentAnchorMeta(row);
-                if (meta.selector && meta.selector !== 'body' && targetFilePath) {
-                  setLocateRequest({
-                    commentId: row.commentId,
-                    filePath: targetFilePath,
-                    selector: meta.selector,
-                    elementId: meta.elementId,
-                    seq: Date.now(),
-                  });
-                }
-              }}
-            />
-          )}
-          {panel === 'notes' && !archived && path && (
-            <CloudSpeakerNotes
-              client={client}
-              controller={controller}
-              projectId={projectId}
-              filePath={path}
-              headRevision={headRevision}
-              versionId={versionId}
-              historical={!!version}
-              readOnly={revoked || !!version || !capabilities.canWrite || Boolean(props.cloud.workspaceReadOnly)}
-              slideIndex={activeNotesState.slideIndex}
-              onSlideIndexChange={nextIndex => {
-                if (!notesStateKey) return;
-                setSpeakerNotesByKey(prev => {
-                  const cur = prev[notesStateKey] ?? { slideIndex: 0, dirtyDrafts: {} };
-                  if (cur.slideIndex === nextIndex) return prev;
-                  return { ...prev, [notesStateKey]: { ...cur, slideIndex: nextIndex } };
-                });
-              }}
-              dirtyDrafts={activeNotesState.dirtyDrafts}
-              onDirtyDraftsChange={updater => {
-                if (!notesStateKey) return;
-                setSpeakerNotesByKey(prev => {
-                  const cur = prev[notesStateKey] ?? { slideIndex: 0, dirtyDrafts: {} };
-                  const nextDrafts = typeof updater === 'function' ? updater(cur.dirtyDrafts) : updater;
-                  return { ...prev, [notesStateKey]: { ...cur, dirtyDrafts: nextDrafts } };
-                });
-              }}
-              onSlideChange={slideIndex => {
-                setSlideRequest({
-                  filePath: path,
-                  slideIndex,
-                  seq: ++slideSeqRef.current,
-                });
-              }}
-            />
-          )}
-          {panel === 'versions' && (
-            <CloudVersionList
-              history={history}
-              versionId={versionId}
-              disabled={pending}
-              memberId={client.workspaceMemberId}
-              authors={props.comments.comments}
-              onSelect={row => {
-                if (versionId === row.version_id || !canLeaveDocument()) return;
-                setError('');
-                setVersion(row.version_id === currentVersionId ? undefined : row);
-              }}
-            />
-          )}
-          {panel === 'export' && (
-            <div className={editorStyles.exportList} data-testid="cloud-export-panel">
-              {exportProgress && (
-                <div role="status" className={`${editorStyles.row} ${editorStyles.exportHint}`} data-testid="cloud-export-progress">
-                  <span>
-                    {exportProgress.phase === 'loading'
-                      ? (isZh ? '正在准备页面资源…' : 'Preparing export assets…')
-                      : exportProgress.phase === 'packaging'
-                        ? (isZh ? '正在打包导出文件…' : 'Packaging export file…')
-                        : exportProgress.total > 1
-                          ? (isZh
-                            ? `正在渲染第 ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total} 页…`
-                            : `Rendering page ${Math.min(exportProgress.done + 1, exportProgress.total)} / ${exportProgress.total}…`)
-                          : (isZh ? '正在渲染页面…' : 'Rendering page…')}
-                  </span>
-                  <StudioButton
-                    size="xs"
-                    variant="ghost"
-                    type="button"
-                    data-testid="cloud-export-cancel"
-                    onClick={cancelBrowserExport}
-                  >
-                    {isZh ? '取消' : 'Cancel'}
-                  </StudioButton>
-                </div>
-              )}
-              {cloudExportMenuItems(capabilities, {
-                isHtml: exportIsHtml,
-                isMarkdown: exportIsMarkdown,
-                isDeck: exportIsDeck,
-              }).map(({ format, visible, enabled, disabledReason }) => {
-                if (
-                  !visible ||
-                  (archived && !((format === 'html' && /\.html?$/i.test(project.entryPath)) || format === 'zip'))
-                ) {
-                  return null;
-                }
-                const label = format === 'print-pdf'
-                  ? (isZh ? '打印 / 矢量 PDF' : 'Print / Vector PDF')
-                  : format.toUpperCase();
-                const hint = disabledReason === 'deck-only'
-                  ? (isZh ? '仅演示文稿 (PPT) 支持导出 PPTX' : 'Available for slide decks only')
-                  : disabledReason === 'html-only'
-                    ? (isZh ? '仅 HTML / Markdown 页面支持导出 PDF' : 'Available for HTML and Markdown files only')
-                    : format === 'print-pdf'
-                      ? (isZh ? '文字可选中，支持外链字体与复杂样式' : 'Selectable text, external fonts & full CSS')
-                      : undefined;
-                return (
-                  <div key={format} className={editorStyles.exportItem}>
-                    <StudioButton
-                      size="sm"
-                      variant="ghost"
-                      icon={<RiDownloadLine />}
-                      data-testid={`cloud-export-${format}`}
-                      disabled={!enabled || pending}
-                      title={hint}
-                      onClick={() => download(format)}
-                    >
-                      {label}
-                    </StudioButton>
-                    {hint && <span className={editorStyles.exportHint}>{hint}</span>}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          {!archived && panel === 'share' && (
-            <ShareTab
-              t={t}
-              cloudShare={{
-                client,
-                projectId,
-                capabilities,
-                currentRevision: headRevision,
-                currentVersionId,
-                workspaceReadOnly: props.cloud.workspaceReadOnly,
-              }}
-              copyShareLink={async url => {
-                await navigator.clipboard.writeText(url);
-                return true;
-              }}
-            />
-          )}
+          <CloudCommentStream
+            comments={props.comments}
+            workspaceId={workspaceId}
+            projectId={projectId}
+            headRevision={headRevision}
+            currentFilePath={path}
+            canLocateFile={target => manifest.some((file: DesignManifestFile) => file.path === target && /\.html?$/i.test(target))}
+            canWrite={capabilities.canWrite}
+            agentBusy={agentBusy}
+            focusedCommentId={focusedCommentId}
+            brokenAnchorIds={brokenAnchorIds}
+            onFocusComment={setFocusedCommentId}
+            onClose={() => {
+              setPanel(undefined);
+              onCommentsOpenChange?.(false);
+            }}
+            onSendBatchToAi={
+              host?.onSendToSuperAgent
+                ? batch => {
+                    const attachments = designAttachments(batch, host.apiPrefix);
+                    const handled = host.onSendToSuperAgent?.(attachments) !== false;
+                    return { handled };
+                  }
+                : onSendBatchToAi
+            }
+            onLocateComment={row => {
+              const targetFilePath = row.filePath || path;
+              if (targetFilePath && !selectFile(targetFilePath)) return;
+              setFocusedCommentId(row.commentId);
+              setSource(false);
+              const meta = readCloudCommentAnchorMeta(row);
+              const drawing = meta.region || (meta.hasMarks && meta.position);
+              setLocateRequest(targetFilePath && (drawing || (meta.selector && meta.selector !== 'body')) ? {
+                commentId: row.commentId,
+                filePath: targetFilePath,
+                selector: meta.selector ?? 'body',
+                elementId: meta.elementId,
+                seq: Date.now(),
+              } : null);
+            }}
+          />
         </aside>
       )}
     </CloudStudio>

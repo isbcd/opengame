@@ -1079,17 +1079,32 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           headers: this.buildHeaders(ctx),
           signal: upstreamSignal,
         });
-        const rawBalance =
-          body.totalAvailableCreditsUsd ??
-          body.balanceUsd ??
-          (body.wallet && typeof body.wallet === 'object'
-            ? (body.wallet as Record<string, unknown>).balanceUsd
-            : undefined);
+        const walletObj =
+          body.wallet && typeof body.wallet === 'object'
+            ? (body.wallet as Record<string, unknown>)
+            : null;
+        const rawWalletBalance = walletObj?.balanceUsd ?? body.balanceUsd;
+        const rawBalance = body.totalAvailableCreditsUsd ?? rawWalletBalance;
         const balanceStr =
           typeof rawBalance === 'number' || typeof rawBalance === 'string'
             ? String(rawBalance)
             : null;
         const numericBalance = balanceStr !== null ? Number(balanceStr) : NaN;
+        const walletBalanceStr =
+          typeof rawWalletBalance === 'number' || typeof rawWalletBalance === 'string'
+            ? String(rawWalletBalance)
+            : balanceStr;
+        const rawDebt =
+          walletObj?.debtUsd ??
+          body.debtUsd ??
+          walletObj?.arrearsUsd ??
+          body.arrearsUsd;
+        const debtNum =
+          typeof rawDebt === 'number' || typeof rawDebt === 'string' ? Number(rawDebt) : 0;
+        const numericWallet = walletBalanceStr !== null ? Number(walletBalanceStr) : NaN;
+        const postDebtWallet = Number.isFinite(numericWallet)
+          ? numericWallet - (Number.isFinite(debtNum) && debtNum > 0 ? debtNum : 0)
+          : NaN;
         const tier = normalizePlanTier(body.membershipTier ?? body.plan, {
           hasKnownBalance: balanceStr !== null,
           subscriptionEntitlementStatus: body.subscriptionEntitlementStatus,
@@ -1117,6 +1132,8 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           mediaEntitlement: tier.mediaEntitlement,
           hasBalance: Number.isFinite(numericBalance) ? numericBalance > 0 : undefined,
           balanceUsd: balanceStr,
+          walletBalanceUsd: walletBalanceStr,
+          hasWalletBalance: Number.isFinite(postDebtWallet) ? postDebtWallet > 0 : undefined,
           ...(billingInterval ? { billingInterval } : {}),
           ...(signupGrant !== undefined ? { signupGrant } : {}),
           ...(signupGrantUsage ? { signupGrantUsage } : {}),

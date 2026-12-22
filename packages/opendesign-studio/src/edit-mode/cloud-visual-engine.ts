@@ -15,13 +15,6 @@ export const VISUAL_COALESCE_WINDOW_MS = 1500;
 export const MAX_STAGED_VISUAL_IMAGE_BYTES = 5 * 1024 * 1024;
 export const VISUAL_OUTLINE_ATTR = 'data-od-visual-outline';
 
-export interface CloudVisualAncestor {
-  selector: string;
-  elementId?: string;
-  tagName: string;
-  label: string;
-}
-
 export interface CloudVisualStyles {
   color: string;
   backgroundColor: string;
@@ -52,7 +45,6 @@ export interface CloudVisualSelectedElement {
   href?: string;
   /** False when deleting this element would leave `<body>` with no remaining visible elements. */
   canDelete?: boolean;
-  ancestors: CloudVisualAncestor[];
   styles: CloudVisualStyles;
   rect: { x: number; y: number; width: number; height: number };
 }
@@ -494,20 +486,6 @@ export function describeVisualElement(
   const compactText = (text || el.textContent || '').replace(/\s+/g, ' ').trim();
   const label = el.getAttribute('aria-label')?.trim() || (compactText ? compactText.slice(0, 48) : tagName);
 
-  const ancestors: CloudVisualAncestor[] = [];
-  let parent = el.parentElement;
-  while (parent && parent !== doc.body && parent !== doc.documentElement && ancestors.length < 4) {
-    const pTag = parent.tagName.toLowerCase();
-    const pUniqueId = hasUniqueElementId(parent, doc) ? parent.id : undefined;
-    ancestors.unshift({
-      selector: buildVisualCssPath(parent, doc),
-      elementId: pUniqueId,
-      tagName: pTag,
-      label: parent.id ? `${pTag}#${parent.id}` : pTag,
-    });
-    parent = parent.parentElement;
-  }
-
   const htmlEl = el as HTMLElement;
   const win = doc.defaultView;
   const cs = win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(htmlEl) : null;
@@ -530,7 +508,6 @@ export function describeVisualElement(
       ? { href: closestLink ? (closestLink.getAttribute('href') ?? '') : (el.getAttribute('data-href') ?? '') }
       : {}),
     canDelete: canDeleteVisualElement(el, doc),
-    ancestors,
     styles: {
       color: htmlEl.style.color || cs?.color || '',
       backgroundColor: htmlEl.style.backgroundColor || cs?.backgroundColor || '',

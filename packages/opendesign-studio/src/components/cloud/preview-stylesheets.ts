@@ -1,5 +1,6 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import { findRealTagOffset, HTML_TAG_PATTERNS } from '../../runtime/html-injection-points';
+import { PREVIEW_SLIDE_SELECTORS } from '../../runtime/speaker-notes';
 import { resolveRelativeAssetPath, rootRelativeProjectAssetPath } from '../file-viewer-preview-assets';
 import type { PreviewDataFile } from './usePreviewAssets';
 
@@ -554,11 +555,58 @@ function buildInlinedAssetMapScript(
   return `<script data-od-preview-asset-map="1">(function(){var cfg=${safePayload};var map=Object.create(null);for(var k in cfg.entries){if(Object.prototype.hasOwnProperty.call(cfg.entries,k))map[k]=cfg.entries[k];}function resolve(raw){if(typeof raw!=='string')return null;var s=raw.trim();if(!s||/^(?:data:|blob:|javascript:|mailto:|#)/i.test(s))return null;if(/^[a-z][a-z0-9+.-]*:/i.test(s)){try{var u=new URL(s);if(u.protocol==='http:'||u.protocol==='https:')return null;s=u.pathname;}catch(e){return null;}}var p=s.split(/[?#]/,1)[0];try{p=decodeURIComponent(p);}catch(e){}p=p.replace(/\\\\/g,'/');var rooted=p.charAt(0)==='/';var parts=(rooted?p.slice(1):(cfg.baseDir+p)).split('/');var out=[];for(var i=0;i<parts.length;i++){var seg=parts[i];if(!seg||seg==='.')continue;if(seg==='..'){if(!out.length)return null;out.pop();}else out.push(seg);}var key=out.join('/');return map[key]||null;}function rewriteHtml(h){if(typeof h!=='string'||h.indexOf('=')===-1)return h;return h.replace(/(\\b(?:src|poster|href|xlink:href)\\s*=\\s*)(["'])([^"']+)\\2/gi,function(all,pre,q,val){var hit=resolve(val);return hit?pre+q+hit+q:all;});}function rewriteCssUrl(val){if(typeof val!=='string'||val.indexOf('url(')===-1)return val;return val.replace(/url\\(\\s*(["']?)([^"')]+)\\1\\s*\\)/gi,function(all,q,raw){var hit=resolve(raw);return hit?'url("'+hit+'")':all;});}function patchProp(proto,prop,fn){if(!proto)return;var d=Object.getOwnPropertyDescriptor(proto,prop);if(!d||typeof d.set!=='function'||!d.configurable)return;Object.defineProperty(proto,prop,{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){return d.set.call(this,fn(v));}});}function patchUrlProp(proto,prop){patchProp(proto,prop,function(v){var hit=resolve(v);return hit!==null?hit:v;});}if(typeof HTMLImageElement==='function')patchUrlProp(HTMLImageElement.prototype,'src');if(typeof HTMLSourceElement==='function')patchUrlProp(HTMLSourceElement.prototype,'src');if(typeof HTMLMediaElement==='function')patchUrlProp(HTMLMediaElement.prototype,'src');if(typeof HTMLVideoElement==='function')patchUrlProp(HTMLVideoElement.prototype,'poster');if(typeof Element==='function'){var origSetAttr=Element.prototype.setAttribute;if(typeof origSetAttr==='function'){Element.prototype.setAttribute=function(name,value){var n=typeof name==='string'?name.toLowerCase():'';if(n==='src'||n==='poster'||n==='href'||n==='xlink:href'){var hit=resolve(String(value));if(hit!==null)return origSetAttr.call(this,name,hit);}return origSetAttr.call(this,name,value);};}patchProp(Element.prototype,'innerHTML',rewriteHtml);patchProp(Element.prototype,'outerHTML',rewriteHtml);var origAdj=Element.prototype.insertAdjacentHTML;if(typeof origAdj==='function'){Element.prototype.insertAdjacentHTML=function(pos,h){return origAdj.call(this,pos,rewriteHtml(h));};}}if(typeof CSSStyleDeclaration==='function'){var origSetProp=CSSStyleDeclaration.prototype.setProperty;if(typeof origSetProp==='function'){CSSStyleDeclaration.prototype.setProperty=function(prop,value,prio){if(typeof value==='string'&&value.indexOf('url(')!==-1){return origSetProp.call(this,prop,rewriteCssUrl(value),prio);}return origSetProp.call(this,prop,value,prio);};}patchProp(CSSStyleDeclaration.prototype,'backgroundImage',rewriteCssUrl);patchProp(CSSStyleDeclaration.prototype,'background',rewriteCssUrl);}})();</script>`;
 }
 
+// The interactive frame has an opaque origin. Report only the visible page, without
+// exposing project markup or granting the host direct DOM access to a scripted frame.
+const SLIDE_REPORTER = `<script data-od-preview-slides>(function () {
+  const selectors = ${JSON.stringify(PREVIEW_SLIDE_SELECTORS)};
+  let slides = [];
+  for (const selector of selectors) {
+    slides = Array.from(document.querySelectorAll(selector)).filter(el => !el.parentElement?.closest(selector));
+    if (slides.length) break;
+  }
+  if (slides.length < 2) return;
+  let last = -1, pending = false;
+  function report() {
+    pending = false;
+    let index = -1, best = 0;
+    slides.forEach((el, i) => {
+      if (el.hidden || el.getAttribute('aria-hidden') === 'true') return;
+      const rect = el.getBoundingClientRect();
+      const width = Math.min(innerWidth, rect.right) - Math.max(0, rect.left);
+      const height = Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top);
+      if (width <= 0 || height <= 0) return;
+      const css = getComputedStyle(el);
+      if (css.visibility === 'hidden') return;
+      const active = el.matches('.active,.is-active,.current,[aria-current="true"],[data-active="true"]');
+      const score = width * height * Number(css.opacity) * (active ? 2 : 1);
+      if (score > best) { best = score; index = i; }
+    });
+    if (index >= 0 && index !== last) {
+      last = index;
+      parent.postMessage({ type: 'od:preview-slide', index }, '*');
+    }
+  }
+  function schedule() {
+    if (!pending) { pending = true; requestAnimationFrame(report); }
+  }
+  const changes = new MutationObserver(schedule);
+  const visibility = new IntersectionObserver(schedule, {threshold:[0, .5, 1]});
+  slides.forEach(el => {
+    changes.observe(el, {attributes:true, attributeFilter:['class','style','hidden','aria-hidden','aria-current','data-active']});
+    visibility.observe(el);
+  });
+  addEventListener('transitionend', schedule, true);
+  addEventListener('animationend', schedule, true);
+  addEventListener('resize', schedule);
+  schedule();
+})();</script>`;
+
 function injectPreviewStyleAndSingleCsp(
   body: string,
   policy: string,
   includeFallbackCss: boolean,
   options?: {
+    reportSlides?: boolean;
     dataFiles?: ReadonlyMap<string, PreviewDataFile>;
     jsByPath?: ReadonlyMap<string, string>;
     assetUrls?: ReadonlyMap<string, string>;
@@ -590,6 +638,7 @@ function injectPreviewStyleAndSingleCsp(
         ? injectIntoHeadStart(modResult.html, modResult.bootstrapScript)
         : modResult.html;
     }
+    if (options?.reportSlides) patchedBody = injectBeforeClose(patchedBody, SLIDE_REPORTER);
     if (looksLikeFixedDimensionDeck(patchedBody)) {
       patchedBody = injectBeforeClose(patchedBody, INTERACTIVE_FIXED_DECK_STAGE_FIT_SCRIPT);
     }
@@ -610,6 +659,7 @@ export function buildInteractivePreviewSrcDoc(
   body: string,
   policy: string,
   options?: {
+    reportSlides?: boolean;
     dataFiles?: ReadonlyMap<string, PreviewDataFile>;
     jsByPath?: ReadonlyMap<string, string>;
     assetUrls?: ReadonlyMap<string, string>;
