@@ -1,4 +1,11 @@
 import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { Queue, Worker } from 'bullmq';
+import { Redis } from 'ioredis';
+import { QueueService } from '../../src/infra/queues.ts';
+import { handleUploadCommitJob } from '../../src/workers/media-ingest.ts';
+import { FakeLibraryFileStore } from './fake-library-store.ts';
 import { randomUUID } from 'node:crypto';
 import test, { after, before, type TestContext } from 'node:test';
 import type { AuthContext } from '../../src/contracts/auth.ts';
@@ -58,7 +65,9 @@ async function fixture(t: TestContext, enforce = true) {
     LIBRARY_QUOTA_TIERS_GIB_JSON: JSON.stringify({ free: 100 / 1024 ** 3 }),
   } as NodeJS.ProcessEnv);
   const storage = new MemoryStorage();
-  const queues = { enqueueMediaIngest: async () => ({} as never) };
+  const queues: Pick<QueueService, 'enqueueMediaIngest'> & Partial<Pick<QueueService, 'mediaIngest'>> = {
+    enqueueMediaIngest: async () => ({} as never),
+  };
   const assetService = new AssetLibraryService({ db, storage, queues, libraryQuota: createLibraryQuotaGuard({ db, config }) });
   const routes = createAssetRoutes({ assetService, getAuth: () => auth });
   const post = async (path: string, body: object = {}) => routes.request('/uploads/' + path, {
@@ -76,8 +85,9 @@ async function fixture(t: TestContext, enforce = true) {
     AND r.request_id='upload:'||t.id WHERE t.id=$1`, [id])).rows[0];
   const cancel = () => routes.request('/uploads/' + id, { method: 'DELETE' });
   const prepare = () => post(id + '/parts');
-  const sweep = () => sweepExpiredUploads({ db, storage, libraryQuotaHardBlockEnabled: enforce, logger: createLogger() }, { batchSize: 100 });
-  return { pool, storage, queues, id, key, complete, confirm, issue, state, cancel, prepare, sweep };
+  const sweepDeps = { db, storage, queues, libraryQuotaHardBlockEnabled: enforce, logger: createLogger() };
+  const sweep = () => sweepExpiredUploads(sweepDeps, { batchSize: 100 });
+  return { auth, db, pool, storage, queues, id, key, complete, confirm, issue, state, cancel, prepare, sweep };
 }
 
 function waiting(t: TestContext, writer: PoolClient, count: number) {
@@ -200,18 +210,6 @@ for (const first of actions) {
   }
 }
 
-test('a rejected dispatch fails the job and ticket together and frees the full hold', options, async t => {
-  const f = await fixture(t);
-  assert.equal((await f.complete()).status, 200);
-  f.queues.enqueueMediaIngest = async () => { throw new Error('Queue unavailable'); };
-  assert.equal((await f.confirm()).status, 500);
-  assert.deepEqual(await f.state(), { state: 'failed', hold: 'released', bytes: 0 });
-  assert.equal(f.storage.objects.has(f.key), false);
-  assert.equal((await f.issue()).status, 201);
-  const jobs = await f.pool.query("SELECT state FROM jobs WHERE input_payload->>'uploadId'=$1", [f.id]);
-  assert.deepEqual(jobs.rows, [{ state: 'failed' }]);
-});
-
 test('observe-only cancellation still removes staging before the ticket write', options, async t => {
   const f = await fixture(t, false);
   const states: string[] = [];
@@ -254,4 +252,98 @@ test('concurrent confirmations transfer the hold and staging to one job', option
   assert.equal((await (await f.cancel()).json()).aborted, false);
   assert.deepEqual(await f.state(), { state: 'uploaded', hold: 'active', bytes: 100 });
   assert.equal(f.storage.objects.has(f.key), true);
+});
+
+const redisUrl = testEnv.OPENMOTION_TEST_REDIS_URL;
+const withQueue = { skip: !base || !redisUrl, timeout: 30_000 };
+const uploaded = { state: 'uploaded', hold: 'active', bytes: 100 };
+
+async function queueFixture(t: TestContext) {
+  const f = await fixture(t);
+  const connection = new Redis(redisUrl!, { maxRetriesPerRequest: null });
+  const queue = new Queue('upload-' + randomUUID(), { connection });
+  const enqueue = QueueService.prototype.enqueueMediaIngest.bind({ mediaIngest: queue });
+  Object.assign(f.queues, { mediaIngest: queue, enqueueMediaIngest: enqueue });
+  t.after(async () => {
+    await queue.obliterate({ force: true });
+    await queue.close();
+    await connection.quit();
+  });
+  assert.equal((await f.complete()).status, 200);
+  const job = async () => {
+    const { rows } = await f.pool.query("SELECT id, state FROM jobs WHERE input_payload->>'uploadId'=$1", [f.id]);
+    assert.equal(rows.length, 1);
+    return rows[0] as { id: string; state: string };
+  };
+  const expire = () => f.pool.query("UPDATE upload_tickets SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [f.id]);
+  const crash = async (input = {}) => {
+    const child = fork(new URL('./upload-confirm-crash.ts', import.meta.url), [], { execArgv: [] });
+    try {
+      const ready = once(child, 'message', { signal: AbortSignal.timeout(10_000) });
+      child.send({ connectionString, auth: f.auth, id: f.id, key: f.key, input });
+      assert.equal((await ready)[0], 'before-add');
+    } finally {
+      if (child.exitCode === null && !child.signalCode) {
+        const exit = once(child, 'exit');
+        child.kill();
+        await exit;
+      }
+    }
+    assert.deepEqual(await f.state(), uploaded);
+    const { id } = await job();
+    assert.equal(await queue.getJob(id), undefined);
+    return id;
+  };
+  return { ...f, queue, connection, enqueue, job, expire, crash };
+}
+
+test('a lost BullMQ receipt preserves the uploaded ticket, job and staging', withQueue, async t => {
+  const f = await queueFixture(t);
+  f.queues.enqueueMediaIngest = async (...args) => {
+    await f.enqueue(...args);
+    throw new Error('Lost response after Redis accepted the job');
+  };
+  assert.equal((await f.confirm()).status, 500);
+  const job = await f.job();
+  assert.ok(await f.queue.getJob(job.id));
+  assert.deepEqual({ ticket: await f.state(), job: job.state, staged: f.storage.objects.has(f.key) },
+    { ticket: uploaded, job: 'queued', staged: true });
+  await f.expire();
+  await f.sweep();
+  assert.deepEqual(await f.state(), uploaded);
+  assert.equal(f.storage.objects.has(f.key), true);
+});
+
+test('retry after process exit restores the original BullMQ job and confirmation inputs', withQueue, async t => {
+  const f = await queueFixture(t);
+  const input = { name: 'Original', parentVersionId: randomUUID(), requestId: randomUUID(), expectedSha256: 'a'.repeat(64) };
+  const id = await f.crash(input);
+  const responses = await Promise.all([f.confirm(), f.confirm()]);
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).jobId, id);
+  }
+  const queued = await f.queue.getJob(id);
+  assert.ok(queued);
+  assert.equal(await f.queue.count(), 1);
+  for (const [key, value] of Object.entries(input)) assert.equal(queued.data[key], value);
+  assert.equal(queued.data.userId, f.auth.userId);
+  assert.equal(queued.data.uploadId, f.id);
+});
+
+test('sweep after process exit frees the hold only after a definitive queue miss', withQueue, async t => {
+  const f = await queueFixture(t);
+  await f.crash();
+  await f.expire();
+  const getJob = f.queue.getJob.bind(f.queue);
+  f.queue.getJob = async () => { throw new Error('Redis unavailable'); };
+  await f.sweep();
+  assert.deepEqual(await f.state(), uploaded);
+  assert.equal(f.storage.objects.has(f.key), true);
+  f.queue.getJob = getJob;
+  await f.sweep();
+  assert.deepEqual({ ticket: await f.state(), staged: f.storage.objects.has(f.key), next: (await f.issue()).status },
+    { ticket: released, staged: false, next: 201 });
+  assert.equal((await f.job()).state, 'failed');
+  assert.equal((await f.confirm()).status, 410);
 });
