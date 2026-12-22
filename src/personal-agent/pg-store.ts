@@ -6,7 +6,6 @@
  * 90-day TTL purge live in `pg-store-messages.ts`.
  */
 import { randomUUID } from 'node:crypto';
-import type pg from 'pg';
 import {
   and,
   asc,
@@ -44,13 +43,16 @@ import {
   personalAgentProfiles,
   personalAgentSchedules,
 } from '../db/schema/personal-agent.ts';
+import {
+  createPgAdvisoryLockRunner,
+  type PgAdvisoryLockOptions,
+} from './pg-advisory-lock.ts';
 import { createPgPersonalAgentMessageOps } from './pg-store-messages.ts';
 import {
   applyBriefFeedbackToPrefs,
   assertScheduleCapacity,
   buildNormalizedProfilePatch,
   createDefaultPersonalAgentProfile,
-  derivePgAdvisoryLockKeys,
   validateAndCheckMemoryBudget,
 } from './store-helpers.ts';
 import {
@@ -163,79 +165,34 @@ function toAuditEvent(row: typeof personalAgentAuditLogs.$inferSelect): Personal
   };
 }
 
-export function createPgPersonalAgentStore(db: Database): PersonalAgentStorePort {
+export type { PgAdvisoryLockOptions };
+
+export type CreatePgPersonalAgentStoreOptions = {
+  lockOptions?: PgAdvisoryLockOptions;
+};
+
+export function createPgPersonalAgentStore(
+  db: Database,
+  options?: CreatePgPersonalAgentStoreOptions,
+): PersonalAgentStorePort {
+  const advisoryLocks = createPgAdvisoryLockRunner(db.$client, options?.lockOptions);
+
   const ownerWhere = (table: { workspaceId: any; ownerId: any }, owner: PersonalAgentOwner) =>
     and(eq(table.workspaceId, owner.workspaceId), eq(table.ownerId, owner.ownerId));
 
-  async function withPgAdvisoryLock<T>(
-    namespace: string,
-    resourceKey: string,
-    fn: () => Promise<T>,
-  ): Promise<T> {
-    const [key1, key2] = derivePgAdvisoryLockKeys(namespace, resourceKey);
-    const client = await db.$client.connect();
-    let acquired = false;
-    let destroyClient = false;
-    try {
-      await client.query('SELECT pg_advisory_lock($1::int4, $2::int4)', [key1, key2]);
-      acquired = true;
-      return await fn();
-    } finally {
-      if (acquired) {
-        try {
-          await client.query('SELECT pg_advisory_unlock($1::int4, $2::int4)', [key1, key2]);
-        } catch {
-          destroyClient = true;
-        }
-      }
-      client.release(destroyClient);
-    }
-  }
-
-  async function tryWithPgAdvisoryLock<T>(
-    namespace: string,
-    resourceKey: string,
-    fn: (client: pg.PoolClient) => Promise<T>,
-  ): Promise<{ acquired: true; value: T } | { acquired: false }> {
-    const [key1, key2] = derivePgAdvisoryLockKeys(namespace, resourceKey);
-    const client = await db.$client.connect();
-    let acquired = false;
-    let destroyClient = false;
-    try {
-      const lockRes = await client.query<{ acquired: boolean }>(
-        'SELECT pg_try_advisory_lock($1::int4, $2::int4) AS acquired',
-        [key1, key2],
-      );
-      acquired = Boolean(lockRes.rows[0]?.acquired);
-      if (!acquired) {
-        return { acquired: false };
-      }
-      const value = await fn(client);
-      return { acquired: true, value };
-    } finally {
-      if (acquired) {
-        try {
-          await client.query('SELECT pg_advisory_unlock($1::int4, $2::int4)', [key1, key2]);
-        } catch {
-          destroyClient = true;
-        }
-      }
-      client.release(destroyClient);
-    }
-  }
-
   function withOwnerLock<T>(owner: PersonalAgentOwner, fn: () => Promise<T>): Promise<T> {
-    return withPgAdvisoryLock('pa:owner-turn', `${owner.workspaceId}::${owner.ownerId}`, fn);
+    return advisoryLocks.withLock('pa:owner-turn', `${owner.workspaceId}::${owner.ownerId}`, fn);
   }
 
   async function tryWithCompactionLock(
     owner: PersonalAgentOwner,
     fn: () => Promise<void>,
   ): Promise<boolean> {
-    const res = await tryWithPgAdvisoryLock(
+    const res = await advisoryLocks.tryWithLock(
       'pa:auto-compact',
       `${owner.workspaceId}::${owner.ownerId}`,
       () => fn(),
+      { reservePoolSlot: true },
     );
     return res.acquired;
   }
@@ -658,7 +615,7 @@ export function createPgPersonalAgentStore(db: Database): PersonalAgentStorePort
     db,
     getProfile,
     updateProfile,
-    tryWithPgAdvisoryLock,
+    tryWithPgAdvisoryLock: advisoryLocks.tryWithLock,
   });
 
   return {

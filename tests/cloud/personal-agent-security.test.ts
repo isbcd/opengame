@@ -13,6 +13,13 @@ import type { MiddlewareHandler } from 'hono';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { PersonalAgentExportResult } from '../../shared/personal-agent.ts';
 import { createMemoryPersonalAgentStore } from '../../src/personal-agent/memory-store.ts';
+import {
+  createAmrGatedBrainPort,
+  preflightWorkspaceBilling,
+  resolveBillingErrorCode,
+  type BillingPreflightBlockedEvent,
+} from '../../src/personal-agent/amr-billing.ts';
+import { isCloudError } from '../../src/contracts/errors.ts';
 import { createPersonalAgentRoutes } from '../../src/personal-agent/routes.ts';
 import { createPersonalAgentRuntime } from '../../src/personal-agent/runtime.ts';
 import {
@@ -421,4 +428,162 @@ test('POST /archive/purge requires valid internal maintenance token, rejects use
   assert.ok(await store.getMessageById(OWNER_A, freshA.id));
   assert.equal(await store.getMessageById(OWNER_B, oldB.id), null);
   runtime.stop();
+});
+
+test('AMR billing preflight emits normalized structured errorCode while preserving legacy fields', async () => {
+  assert.equal(resolveBillingErrorCode(422), 'BILLING_DAILY_LIMIT_EXCEEDED');
+  assert.equal(resolveBillingErrorCode(402), 'BILLING_INSUFFICIENT_CREDITS');
+  assert.equal(resolveBillingErrorCode(403), 'BILLING_WORKSPACE_FORBIDDEN');
+  assert.equal(resolveBillingErrorCode(429), 'BILLING_RATE_LIMITED');
+  assert.equal(resolveBillingErrorCode(500), 'BILLING_SERVICE_UNAVAILABLE');
+  assert.equal(resolveBillingErrorCode(503, 'billing_preflight_unavailable'), 'BILLING_SERVICE_UNAVAILABLE');
+
+  const blockedEvents: BillingPreflightBlockedEvent[] = [];
+  let nextResponse: () => Promise<Response> = async () => new Response(JSON.stringify({ code: 'usage_limit_exceeded' }), {
+    status: 422,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  let fetchCalls = 0;
+
+  const gatedBrain = createAmrGatedBrainPort({
+    inner: {
+      async runTurn() {
+        return { text: 'should not run' };
+      },
+    },
+    amrBaseUrl: 'http://amr.internal:8080',
+    internalToken: 'internal-tok',
+    preflightTimeoutMs: 25,
+    fetchImpl: (async () => {
+      fetchCalls += 1;
+      return nextResponse();
+    }) as typeof fetch,
+    onPreflightBlocked: (ev) => { blockedEvents.push(ev); },
+  });
+
+  const turnReq = (requestId: string) => ({
+    owner: OWNER_A,
+    instructions: 'Odi',
+    contextBlock: '',
+    history: [],
+    userText: 'hi',
+    requestId,
+    tools: [],
+    async executeTool() { return { ok: true, output: {} }; },
+  });
+
+  // 422 -> BILLING_DAILY_LIMIT_EXCEEDED
+  await assert.rejects(
+    () => gatedBrain.runTurn(turnReq('req-err-422')),
+    (err: unknown) => isCloudError(err)
+      && err.code === 'QUOTA_EXCEEDED'
+      && err.status === 422
+      && err.details?.billingCode === 'usage_limit_exceeded'
+      && err.details?.errorCode === 'BILLING_DAILY_LIMIT_EXCEEDED',
+  );
+  assert.equal(blockedEvents.at(-1)?.errorCode, 'BILLING_DAILY_LIMIT_EXCEEDED');
+  assert.equal(blockedEvents.at(-1)?.reason, 'daily_limit_exceeded');
+
+  // 402 -> BILLING_INSUFFICIENT_CREDITS
+  nextResponse = async () => new Response(JSON.stringify({ code: 'insufficient_balance' }), {
+    status: 402,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  await assert.rejects(
+    () => gatedBrain.runTurn(turnReq('req-err-402')),
+    (err: unknown) => isCloudError(err)
+      && err.code === 'QUOTA_EXCEEDED'
+      && err.status === 402
+      && err.details?.billingCode === 'insufficient_balance'
+      && err.details?.errorCode === 'BILLING_INSUFFICIENT_CREDITS',
+  );
+  assert.equal(blockedEvents.at(-1)?.errorCode, 'BILLING_INSUFFICIENT_CREDITS');
+  assert.equal(blockedEvents.at(-1)?.reason, 'insufficient_balance');
+
+  // 403 -> BILLING_WORKSPACE_FORBIDDEN
+  nextResponse = async () => new Response(JSON.stringify({ code: 'free_tier_not_allowed' }), {
+    status: 403,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  await assert.rejects(
+    () => gatedBrain.runTurn(turnReq('req-err-403')),
+    (err: unknown) => isCloudError(err)
+      && err.code === 'FORBIDDEN'
+      && err.status === 403
+      && err.details?.billingCode === 'free_tier_not_allowed'
+      && err.details?.errorCode === 'BILLING_WORKSPACE_FORBIDDEN',
+  );
+  assert.equal(blockedEvents.at(-1)?.errorCode, 'BILLING_WORKSPACE_FORBIDDEN');
+  assert.equal(blockedEvents.at(-1)?.reason, 'free_tier_blocked');
+
+  // 502 -> BILLING_SERVICE_UNAVAILABLE (0 retries)
+  const callsBefore502 = fetchCalls;
+  nextResponse = async () => new Response(JSON.stringify({ error: 'bad gateway' }), {
+    status: 502,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  await assert.rejects(
+    () => gatedBrain.runTurn(turnReq('req-err-502')),
+    (err: unknown) => isCloudError(err)
+      && err.code === 'SERVICE_UNAVAILABLE'
+      && err.status === 502
+      && err.retryable === false
+      && err.details?.errorCode === 'BILLING_SERVICE_UNAVAILABLE'
+      && err.details?.requestId === 'req-err-502',
+  );
+  assert.equal(fetchCalls, callsBefore502 + 1);
+  assert.equal(blockedEvents.at(-1)?.errorCode, 'BILLING_SERVICE_UNAVAILABLE');
+
+  // Timeout -> BILLING_SERVICE_UNAVAILABLE (0 retries)
+  let timeoutCalls = 0;
+  const timeoutBrain = createAmrGatedBrainPort({
+    inner: { async runTurn() { return { text: 'should not run' }; } },
+    amrBaseUrl: 'http://amr.internal:8080',
+    internalToken: 'internal-tok',
+    preflightTimeoutMs: 20,
+    fetchImpl: (async (_u, init) => {
+      timeoutCalls += 1;
+      return new Promise<Response>((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => rej(init.signal?.reason ?? new Error('aborted')), { once: true });
+      });
+    }) as typeof fetch,
+  });
+  await assert.rejects(
+    () => timeoutBrain.runTurn(turnReq('req-err-timeout')),
+    (err: unknown) => isCloudError(err)
+      && err.code === 'SERVICE_UNAVAILABLE'
+      && err.status === 503
+      && err.retryable === false
+      && err.details?.billingCode === 'billing_preflight_unavailable'
+      && err.details?.errorCode === 'BILLING_SERVICE_UNAVAILABLE'
+      && err.details?.requestId === 'req-err-timeout',
+  );
+  assert.equal(timeoutCalls, 1);
+
+  // HTTP 200 soft-deny daily quota & funding check expose structured errorCode too
+  const softLimit = await preflightWorkspaceBilling({
+    baseUrl: 'http://amr.internal:8080',
+    workspaceId: OWNER_A.workspaceId,
+    internalToken: 'internal-tok',
+    fetchImpl: (async () => new Response(JSON.stringify({
+      allowed: true,
+      dailyQuota: { enforced: true, remainingTokens: 0 },
+    }), { status: 200 })) as typeof fetch,
+  });
+  assert.equal(softLimit.status, 422);
+  assert.equal(softLimit.code, 'usage_limit_exceeded');
+  assert.equal(softLimit.errorCode, 'BILLING_DAILY_LIMIT_EXCEEDED');
+
+  const softCredits = await preflightWorkspaceBilling({
+    baseUrl: 'http://amr.internal:8080',
+    workspaceId: OWNER_A.workspaceId,
+    internalToken: 'internal-tok',
+    fetchImpl: (async () => new Response(JSON.stringify({
+      allowed: true,
+      fundingCheck: 'insufficient',
+    }), { status: 200 })) as typeof fetch,
+  });
+  assert.equal(softCredits.status, 402);
+  assert.equal(softCredits.code, 'insufficient_balance');
+  assert.equal(softCredits.errorCode, 'BILLING_INSUFFICIENT_CREDITS');
 });
