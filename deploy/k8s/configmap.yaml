@@ -65,6 +65,8 @@ data:
   # Dedicated cluster-internal AMR service URL for One Tap S2S (challenge / exchange / handoff-ticket).
   # Never falls back to public OPENDESIGN_API_URL. Matches AMR API Service in `nexu` namespace on port 18080.
   OPENDESIGN_ONE_TAP_INTERNAL_URL: "http://amr-api.nexu.svc.cluster.local:18080"
+  # Cluster-internal AMR service URL for server-to-server internal APIs (Pilot auth & MCP 402 recovery).
+  AMR_API_INTERNAL_URL: "http://amr-api.nexu.svc.cluster.local:18080"
   OPENDESIGN_ASR_URL: ""
   OPENDESIGN_BILLING_RETURN_ENABLED: "false"
   OPENDESIGN_BILLING_SYNC_ENABLED: "true"

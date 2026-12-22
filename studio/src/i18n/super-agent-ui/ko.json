@@ -1530,5 +1530,18 @@
   "Generate scenario media": "시나리오 미디어 생성 승인",
   "Submit transcription": "전사 제출 승인",
   "Run content batch (may generate paid media)": "콘텐츠 배치 실행 승인(유료 생성이 발생할 수 있음)",
-  "Run or enable automation (may generate paid media)": "자동화 실행 또는 활성화 승인(유료 생성이 발생할 수 있음)"
+  "Run or enable automation (may generate paid media)": "자동화 실행 또는 활성화 승인(유료 생성이 발생할 수 있음)",
+  "Find reference visuals or color palettes for this design…": "이 디자인에 어울리는 레퍼런스 이미지나 배색 찾기…",
+  "Switch this page to dark mode…": "이 페이지를 다크 모드로 전환…",
+  "Add mobile responsiveness and micro-interactions…": "모바일 반응형과 마이크로 인터랙션 추가…",
+  "Refine typography hierarchy and button contrast…": "타이포그래피 위계와 버튼 대비 다듬기…",
+  "Speed up the intro transition with snappier easing…": "인트로 전환 속도를 높이고 탄력 있는 이징 적용…",
+  "Swap the soundtrack and adjust caption timing…": "배경음악을 교체하고 자막 타이밍 조정…",
+  "Adapt the ending scene to vertical 9:16…": "엔딩 장면을 세로 9:16 비율로 변환…",
+  "Add level difficulty progression and combo effects…": "스테이지 난이도 곡선과 콤보 효과 추가…",
+  "Tighten player controls and collision feedback…": "플레이어 조작감과 충돌 피드백 개선…",
+  "Add sound effects and a victory summary modal…": "효과음과 승리 결과 요약 모달 추가…",
+  "Describe your next refinement or iteration…": "다음 수정 사항이나 개선 아이디어를 입력해 주세요…",
+  "Try a different visual style or palette…": "다른 비주얼 스타일이나 배색으로 바꿔 보기…",
+  "Polish copy, layout details, or export format…": "문구, 레이아웃 디테일 또는 내보내기 형식 다듬기…"
 }

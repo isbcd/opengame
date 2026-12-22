@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { Pool } from 'pg';
+import { adaptErrorCode, adaptErrorKey, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
 import { resolveSessionSecret, type CloudEnv } from '../../auth/session.ts';
 import { runtime } from '../../runtime.ts';
@@ -81,8 +82,15 @@ export function generation(db: Pool, connection?: Transport) {
     return job ? c.json(job) : c.notFound();
   });
   app.get('/jobs/:id', async c => {
-    const { rows } = await db.query<JobView>(jobView + ' AND j.job_id=$2', [c.get('actor').workspaceId, c.req.param('id')]);
-    return rows.length ? c.json(rows[0]) : c.notFound();
+    const ws = c.get('actor').workspaceId;
+    const { rows: [job] } = await db.query<JobView>(jobView + ' AND j.job_id=$2', [ws, c.req.param('id')]);
+    if (!job) return c.notFound();
+    c.header('Cache-Control', 'private, no-store');
+    if (job.status === 'failed' && job.projectId === 'adapt-studio' && job.nodeId.startsWith('adapt_')) {
+      const code = await tryHint(() => bus().client.get(adaptErrorKey(ws, job.id)));
+      return c.json({ ...job, errorCode: adaptErrorCode(code) });
+    }
+    return c.json(job);
   });
   return app.get('/:id', async c => {
     const { rows } = await db.query(
