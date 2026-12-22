@@ -33,7 +33,7 @@ async function retry<T>(run: () => Promise<T>, log: (event: object) => void): Pr
   }
 }
 
-export async function reconcileLibraryQuota(db: Database, args: string[], log: (event: object) => void) {
+async function reconcileLibraryQuota(db: Database, args: string[], log: (event: object) => void) {
   const { values } = parseArgs({ args, options: {
     repair: { type: 'boolean' }, workspace: { type: 'string' }, resume: { type: 'string' },
     'batch-size': { type: 'string' }, 'delay-ms': { type: 'string' }, 'max-batches': { type: 'string' },
@@ -44,6 +44,10 @@ export async function reconcileLibraryQuota(db: Database, args: string[], log: (
     ? z.tuple([z.uuid(), z.union([z.uuid(), z.literal('done')])]).parse(config.resume.split(':'))
     : [workspace, undefined];
   if (workspace && workspace !== start) throw new Error('Resume workspace mismatch');
+  if (workspace) {
+    const result = await retry(() => db.execute(sql`SELECT id FROM workspaces WHERE id = ${workspace}`), log);
+    if (!result.rowCount) throw new Error('Workspace not found');
+  }
   let current = cursor === 'done' ? undefined : start;
   let after = cursor === 'done' ? undefined : cursor;
   let previous = cursor === 'done' ? start : undefined;

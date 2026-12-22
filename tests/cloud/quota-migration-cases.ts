@@ -8,7 +8,6 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Hono } from 'hono';
-import { reconcileLibraryQuota } from '../../scripts/reconcile-library-quota.ts';
 import { createLibraryUsageRoutes } from '../../src/routes/library-usage.ts';
 import { createLibraryQuotaGuard, reconcileWorkspaceLibraryLedger } from '../../src/services/library-quota-ledger.ts';
 import { createDb, createDbPool } from '../../src/db/client.ts';
@@ -111,7 +110,7 @@ export function registerQuotaMigrationTests(base: string | undefined) {
     `, [count]);
     await runMigrations({ connectionString });
     const workspaceId = String((await pool.query('SELECT id FROM workspaces')).rows[0].id);
-    return { pool, db: createDb(pool), workspaceId };
+    return { pool, db: createDb(pool), workspaceId, connectionString };
   }
 
   test('usage reports recorded bytes while historical versions await backfill', { skip: !base }, async t => {
@@ -175,12 +174,14 @@ export function registerQuotaMigrationTests(base: string | undefined) {
   }
 
   test('quota audit is read-only and repair resumes within a workspace without double billing', { skip: !base }, async t => {
-    const { db, pool, workspaceId } = await historical(t, 7);
+    const { connectionString, pool, workspaceId } = await historical(t, 7);
     const run = async (...args: string[]) => {
-      const events: object[] = [];
-      await reconcileLibraryQuota(db, ['--batch-size', '2', '--delay-ms', '0', ...args], e => events.push(e));
-      return events.at(-1) as { differences: number; batches: number; resume: string };
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        'scripts/reconcile-library-quota.ts', '--batch-size', '2', '--delay-ms', '0', ...args,
+      ], { env: { DATABASE_URL: connectionString, TMPDIR: tmpdir() } });
+      return JSON.parse(stdout.trim().split('\n').at(-1)!) as { differences: number; batches: number; resume: string };
     };
+    await assert.rejects(run('--workspace', randomUUID()));
     assert.equal((await run()).differences, 7);
     assert.equal((await pool.query('SELECT * FROM library_quota_ledger')).rowCount, 0);
     const part = await run('--repair', '--max-batches', '1');
