@@ -206,7 +206,13 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
     async (c, next) => {
       if (!deps.uploads) return next();
       const auth = await requireAuth(c, deps, WRITE_REQ);
-      return deps.uploads.admit(auth, c.req.raw.signal, next);
+      return deps.uploads.admit(auth, c.req.raw.signal, async (signal) => {
+        const request = c.req.raw;
+        const init: RequestInit & { duplex: 'half' } = { signal, duplex: 'half' };
+        if (request.body) init.body = request.body.pipeThrough(new TransformStream(), { signal });
+        c.req.raw = new Request(request, init);
+        await next();
+      });
     },
     bodyLimit({
       maxSize: PROJECT_ARCHIVE_LIMITS.bytes,

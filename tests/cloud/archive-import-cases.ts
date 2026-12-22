@@ -7,7 +7,7 @@ import type { NodeLensClient, NodeSpanHandle } from '@powerformer/lens/node';
 import { Context } from 'hono';
 import type { CloudTrackingHandle } from '../../src/cloud-tracking.ts';
 import type { WorkUsableMilestoneService } from '../../src/services/work-usable-milestones.ts';
-import { isCloudError } from '../../src/contracts/errors.ts';
+import { CloudError, isCloudError } from '../../src/contracts/errors.ts';
 import { PROJECT_ARCHIVE_LIMITS } from '../../shared/project-archive.ts';
 import { readProjectZip } from '../../shared/project-zip.ts';
 import { apiUrl } from '../../shared/api-paths.ts';
@@ -37,6 +37,46 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
     gate.resolve();
     await Promise.all([first, second, last]);
     assert.deepEqual(order, [2, 5]);
+  });
+
+  it('stops an active raw upload when the account lease is lost', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const h = createHarness();
+    const redis = { set: async () => 'OK', eval: async () => null } as unknown as Redis;
+    const uploads = new ArchiveUploads(redis, h.storage);
+    const app = createArchivesRouter({
+      archives: h.archives, uploads,
+      resolveAuth: () => ({ ...h.authA, scopes: ['projects:write'], effectiveWriteAccess: 'writable' }),
+    });
+    const zip = buildProjectZip(new Map([['index.html', Buffer.from('ok')]]));
+    const original = h.archives.importProjects.bind(h.archives);
+    t.mock.method(h.archives, 'importProjects', async (...args: Parameters<typeof original>) => {
+      t.mock.timers.tick(30_000);
+      await Promise.resolve();
+      return original(...args);
+    });
+    const response = await app.request(apiUrl('project-archives/import'), {
+      method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: new Uint8Array(zip),
+    });
+    assert.equal(response.status, 429);
+    assert.equal((await response.json()).code, 'RATE_LIMITED');
+    assert.equal(h.pgClient.rows('idempotency_receipts').length, 0);
+    assert.equal(h.storage.objects.size, 0);
+  });
+
+  it('preserves the operational abort reason during asynchronous unzip', async () => {
+    const h = createHarness();
+    const controller = new AbortController();
+    const reason = new CloudError('RATE_LIMITED', 'Lease lost.', { status: 429, applied: false });
+    const zipBytes = buildProjectZip(new Map([['index.html', Buffer.alloc(2_000_001)]]));
+    await assert.rejects(h.archives.importProjects(h.authA, {
+      requestId: randomUUID(), zipBytes, signal: controller.signal,
+      onPhase(phase) {
+        if (phase === 'unzip') queueMicrotask(() => controller.abort(reason));
+      },
+    }), (error: unknown) => error === reason);
+    assert.equal(h.pgClient.rows('idempotency_receipts').length, 0);
+    assert.equal(h.storage.objects.size, 0);
   });
 
   it('binds uploads across replicas, rejects interrupted reads, replays completed imports and sweeps expiry',

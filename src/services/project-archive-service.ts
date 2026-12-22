@@ -683,7 +683,7 @@ export class ProjectArchiveService {
       });
     }
 
-    const zipSha = await archiveDigest(input.zipBytes);
+    const zipSha = await archiveDigest(input.zipBytes, input.signal);
     const scope = 'archive:import';
     const inputHash = canonicalInputHash({ zipSha, bytes: input.zipBytes.byteLength });
     const phase = (name: ArchiveImportPhase) => observeArchiveImport(() => input.onPhase?.(name));
@@ -724,11 +724,9 @@ export class ProjectArchiveService {
     try {
       rawFiles = await readProjectZip(input.zipBytes, input);
     } catch (error) {
-      throw new CloudError(
-        'INVALID_ARGUMENT',
-        error instanceof Error ? error.message : 'Invalid or unsupported project archive ZIP.',
-        { status: 400, applied: false },
-      );
+      input.signal?.throwIfAborted();
+      const message = error instanceof Error ? error.message : 'Invalid or unsupported project archive ZIP.';
+      throw new CloudError('INVALID_ARGUMENT', message, { status: 400, applied: false });
     }
 
     phase('validate');
