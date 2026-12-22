@@ -8,7 +8,7 @@ import { studioPathname } from './utils/publicBase';
 import { parseLocalizedModelHubPath } from '../../shared/localized-model-hub';
 import { readInitialLocaleChoice } from './i18n/initialLocale';
 import { importLocaleChunk } from './i18n/importLocaleChunk';
-import { attemptChunkReload, bindVitePreloadErrorReload, isChunkLoadError, warmModule } from './utils/chunkLoadRecovery';
+import { afterLegacyHandoff, attemptChunkReload, bindVitePreloadErrorReload, isChunkLoadError, warmModule } from './utils/chunkLoadRecovery';
 import { showStartupFailure } from './utils/startupFailure';
 import { initialLandingPage } from './router/initialExplore';
 import { loadExplorePage, loadSuperAgentPage } from './router/pageImports';
@@ -36,7 +36,7 @@ void import('./main').catch(error => {
   // the required main chunk still failed without triggering a reload (for
   // example a native dynamic import failure), attempt a single bounded chunk
   // reload before exposing manual recovery (OPEND-6657).
-  setTimeout(() => {
+  setTimeout(() => afterLegacyHandoff(() => {
     if (reloadInitiated) return;
     if (isChunkLoadError(error) && attemptChunkReload()) {
       reloadInitiated = true;
@@ -44,7 +44,7 @@ void import('./main').catch(error => {
     }
     showStartupFailure(initialShell, locale);
     console.error('[Studio] Startup failed:', error);
-  }, 0);
+  }), 0);
 });
 if (locale !== 'en') void importLocaleChunk(locale).catch(() => {});
 const landing = initialLandingPage({ pathname: studioPathname(), search: location.search, hash: location.hash });

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { bindVitePreloadErrorReload, preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -207,6 +208,58 @@ describe('merged host page fallback', () => {
     odSilentSignInFrame.run = vi.fn(async () => false);
     return await startOdSilentSignInIfEligible();
   }
+
+  describe('chunk recovery during handoff', () => {
+    const reload = vi.fn();
+    let dispose: () => void;
+    const raise = () => window.dispatchEvent(new Event('vite:preloadError', { cancelable: true }));
+    const restore = () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+
+    beforeEach(() => {
+      useMergedSite();
+      vi.useFakeTimers();
+      reload.mockClear();
+      dispose = bindVitePreloadErrorReload(window, { reload });
+    });
+
+    afterEach(() => {
+      dispose();
+      restore();
+    });
+
+    it.each(['restore', 'timeout'])('defers repeated preload failures until %s and recovers once', async reason => {
+      await signedOutVisit();
+      expect(navigations).toHaveLength(1);
+      for (let i = 0; i < 4; i++) raise();
+      expect(reload).not.toHaveBeenCalled();
+      if (reason === 'restore') restore();
+      await vi.advanceTimersByTimeAsync(reason === 'restore' ? 0 : 6000);
+      expect(reload).toHaveBeenCalledOnce();
+      raise();
+      expect(reload).toHaveBeenCalledOnce();
+    });
+
+    it('defers a lazy chunk failure until the abandoned handoff times out', async () => {
+      await signedOutVisit();
+      const component = preloadableLazyWithChunkReload(async () => { throw new Error('ChunkLoadError'); }, { reload });
+      void component.preload();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(reload).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(reload).toHaveBeenCalledOnce();
+    });
+
+    it.each(['restore', 'timeout', 'throw'])('allows new reloads after %s', async reason => {
+      if (reason === 'throw') odSilentSignInPage.navigate = () => { throw new Error('blocked'); };
+      if (reason === 'throw') await expect(signedOutVisit()).rejects.toThrow('blocked');
+      else await signedOutVisit();
+      if (reason === 'restore') restore();
+      if (reason === 'timeout') await vi.advanceTimersByTimeAsync(6000);
+      raise();
+      raise();
+      expect(reload).toHaveBeenCalledOnce();
+    });
+  });
 
   describe('single-prefix passthrough', () => {
     let now = 1_800_000_000_000;
