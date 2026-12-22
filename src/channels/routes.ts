@@ -1,7 +1,8 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { isUuid } from '../../shared/project-validation.ts';
-import type { ChannelCreateInput, ChannelSimulateInput, ChannelUpdateInput } from '../../shared/channels.ts';
+import { CHANNEL_PLATFORMS, type ChannelCreateInput, type ChannelPlatform, type ChannelSimulateInput, type ChannelUpdateInput } from '../../shared/channels.ts';
+import { loadPrismChannelSetupGuide } from '../../shared/prism-channel-guides.ts';
 import { hasMinRole, hasScope } from '../contracts/auth.ts';
 import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
@@ -66,6 +67,21 @@ export function createChannelRoutes(deps: ChannelRoutesDeps): Hono<AuthEnv> {
       { code: 'INTERNAL_ERROR', error: 'Channel request failed.' },
       500,
     );
+  });
+
+  // Setup guide reads work even before credential encryption (deps.service) is configured.
+  app.get('/setup-guide', deps.auth, async (c) => {
+    requireChannelRead(c);
+    const platformParam = (c.req.query('platform') ?? 'feishu').trim().toLowerCase();
+    if (!(CHANNEL_PLATFORMS as readonly string[]).includes(platformParam)) {
+      throw new CloudError('INVALID_ARGUMENT', 'platform must be one of feishu, discord, or slack.', { status: 400 });
+    }
+    const locale = (c.req.query('locale') ?? 'en-US').trim() || 'en-US';
+    c.header('Cache-Control', 'private, max-age=300');
+    return c.json(await loadPrismChannelSetupGuide({
+      platform: platformParam as ChannelPlatform,
+      locale,
+    }));
   });
 
   // Authenticated management API

@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+import { Hono } from 'hono';
+import { apiUrl } from '../../shared/api-paths.ts';
+import {
+  CHANNEL_SETUP_GUIDES_RESOURCE_ID,
+  loadPrismChannelSetupGuide,
+  resetPrismChannelGuidesCacheForTests,
+} from '../../shared/prism-channel-guides.ts';
+import { prismPublicOrigin } from '../../shared/prism-publication.ts';
+import type { AuthEnv } from '../../src/auth/middleware.ts';
+import { createChannelRoutes } from '../../src/channels/routes.ts';
+
+const VALID_PUB_ID = '11111111-2222-3333-4444-555555555555';
+const TRUSTED_IMG_PROD = `${prismPublicOrigin('prod')}/files/0bdf787f236410f4b0e6fb122f86f1e96632808797b44c9117726a35b11d1d67`;
+const TRUSTED_IMG_DEV = `${prismPublicOrigin('dev')}/files/fe36de0febd2c8a78422a72eba56f52b440ed491ae0ea82817c3f6ca10601a69`;
+
+afterEach(() => {
+  resetPrismChannelGuidesCacheForTests();
+});
+
+function makeLivePublication(overrides: Record<string, unknown> = {}) {
+  return {
+    resourceId: CHANNEL_SETUP_GUIDES_RESOURCE_ID,
+    environment: 'prod',
+    channel: 'default',
+    publicationId: VALID_PUB_ID,
+    defaultLocale: 'en-US',
+    content: {
+      'en-US': {
+        platforms: {
+          feishu: {
+            title: 'Live Prism Feishu Guide',
+            summary: 'Served from live Prism CMS publication.',
+            pitfallCallout: 'Enable Bot capability first.',
+            modes: [
+              {
+                id: 'console',
+                label: 'Web Console',
+                steps: [
+                  {
+                    stepNumber: 1,
+                    title: 'Step with trusted prod image',
+                    description: 'Prod CDN screenshot should be retained.',
+                    imageUrl: TRUSTED_IMG_PROD,
+                    imageAlt: 'Trusted prod screenshot',
+                  },
+                  {
+                    stepNumber: 2,
+                    title: 'Step with trusted dev image',
+                    description: 'Dev CDN screenshot should be retained.',
+                    imageUrl: TRUSTED_IMG_DEV,
+                    imageAlt: 'Trusted dev screenshot',
+                  },
+                  {
+                    stepNumber: 3,
+                    title: 'Step with untrusted image',
+                    description: 'Untrusted screenshot URL must be stripped.',
+                    imageUrl: 'https://evil.example.test/files/pwn.png',
+                    imageAlt: 'Should be stripped',
+                  },
+                  {
+                    stepNumber: 4,
+                    title: 'Step with http downgrade',
+                    description: 'Non-HTTPS screenshot URL must be stripped.',
+                    imageUrl: 'http://r.open-design.ai/files/downgrade.png',
+                  },
+                  {
+                    stepNumber: 5,
+                    title: 'Step with non-files path',
+                    description: 'Path outside /files/ must be stripped.',
+                    imageUrl: 'https://r.open-design.ai/resources/other.json',
+                  },
+                ],
+              },
+              {
+                id: 'cli',
+                label: 'CLI',
+                steps: [
+                  {
+                    stepNumber: 1,
+                    title: 'Run CLI init',
+                    description: 'Initialize bot profile.',
+                    commands: [{ label: 'Init', command: 'lark-cli config init --new --brand feishu --name odi-bot' }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    },
+    ...overrides,
+  };
+}
+
+test('loadPrismChannelSetupGuide parses live Prism publication, caches within TTL, and allowlists image URLs', async () => {
+  let fetchCount = 0;
+  const mockFetch: typeof fetch = async (input, init) => {
+    fetchCount += 1;
+    assert.equal(init?.redirect, 'error');
+    assert.ok(String(input).includes(CHANNEL_SETUP_GUIDES_RESOURCE_ID));
+    return Response.json(makeLivePublication());
+  };
+
+  const first = await loadPrismChannelSetupGuide({
+    platform: 'feishu',
+    locale: 'en-US',
+    environment: 'prod',
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(first.source, 'prism');
+  assert.equal(first.publicationId, VALID_PUB_ID);
+  assert.equal(first.resourceId, CHANNEL_SETUP_GUIDES_RESOURCE_ID);
+  assert.ok(first.guide);
+  assert.equal(first.guide.title, 'Live Prism Feishu Guide');
+
+  const steps = first.guide.modes[0].steps;
+  assert.equal(steps[0].imageUrl, TRUSTED_IMG_PROD);
+  assert.equal(steps[0].imageAlt, 'Trusted prod screenshot');
+  assert.equal(steps[1].imageUrl, TRUSTED_IMG_DEV);
+  assert.equal(steps[2].imageUrl, undefined);
+  assert.equal(steps[2].imageAlt, undefined);
+  assert.equal(steps[3].imageUrl, undefined);
+  assert.equal(steps[4].imageUrl, undefined);
+
+  // Second call within 5-minute TTL must reuse cache without another fetch.
+  const second = await loadPrismChannelSetupGuide({
+    platform: 'feishu',
+    locale: 'en',
+    environment: 'prod',
+    fetchImpl: mockFetch,
+  });
+  assert.equal(second.source, 'prism');
+  assert.equal(second.publicationId, VALID_PUB_ID);
+  assert.equal(fetchCount, 1);
+
+  // Missing platform inside a valid live publication returns guide: null with source: 'prism'.
+  const discord = await loadPrismChannelSetupGuide({
+    platform: 'discord',
+    locale: 'en-US',
+    environment: 'prod',
+    fetchImpl: mockFetch,
+  });
+  assert.equal(discord.source, 'prism');
+  assert.equal(discord.guide, null);
+  assert.equal(fetchCount, 1);
+});
+
+test('loadPrismChannelSetupGuide falls back to seed guides on 404 or network errors', async () => {
+  const notFoundFetch: typeof fetch = async () => new Response('Not Found', { status: 404 });
+
+  const zhFeishu = await loadPrismChannelSetupGuide({
+    platform: 'feishu',
+    locale: 'zh-CN',
+    environment: 'prod',
+    fetchImpl: notFoundFetch,
+  });
+  assert.equal(zhFeishu.source, 'seed-fallback');
+  assert.equal(zhFeishu.locale, 'zh-CN');
+  assert.equal(zhFeishu.publicationId, undefined);
+  assert.ok(zhFeishu.guide);
+  assert.deepEqual(zhFeishu.guide.modes.map((m) => m.id), ['console', 'cli']);
+  assert.equal(zhFeishu.guide.modes[0].steps.length, 5);
+  assert.equal(zhFeishu.guide.modes[1].steps.length, 4);
+  for (const step of zhFeishu.guide.modes[0].steps) {
+    assert.ok(step.imageUrl?.startsWith('https://r.open-design.ai/files/'), `Expected Prism CDN URL on step ${step.stepNumber}`);
+  }
+
+  resetPrismChannelGuidesCacheForTests();
+  const networkErrorFetch: typeof fetch = async () => {
+    throw new TypeError('fetch failed');
+  };
+
+  const enFeishu = await loadPrismChannelSetupGuide({
+    platform: 'feishu',
+    locale: 'en-GB',
+    environment: 'prod',
+    fetchImpl: networkErrorFetch,
+  });
+  assert.equal(enFeishu.source, 'seed-fallback');
+  assert.equal(enFeishu.locale, 'en-US');
+  assert.ok(enFeishu.guide);
+  assert.deepEqual(enFeishu.guide.modes.map((m) => m.id), ['console', 'cli']);
+
+  const discordFallback = await loadPrismChannelSetupGuide({
+    platform: 'discord',
+    locale: 'en-US',
+    environment: 'prod',
+    fetchImpl: networkErrorFetch,
+  });
+  assert.equal(discordFallback.source, 'seed-fallback');
+  assert.equal(discordFallback.guide, null);
+});
+
+test('GET /setup-guide works without deps.service and validates platform', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('Not Found', { status: 404 });
+  try {
+    const app = new Hono<AuthEnv>();
+    const channelRoutes = createChannelRoutes({
+      service: undefined,
+      auth: async (c, next) => {
+        c.set('auth', {
+          userId: 'user-1',
+          workspaceId: 'ws-1',
+          role: 'owner',
+          scopes: ['projects:read', 'projects:write'],
+          authType: 'session',
+        } as never);
+        await next();
+      },
+    });
+    app.route(apiUrl('channels'), channelRoutes);
+
+    const okRes = await app.request(apiUrl('channels/setup-guide?platform=feishu&locale=zh-CN'));
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get('cache-control'), 'private, max-age=300');
+    const body = await okRes.json() as { platform: string; locale: string; source: string; guide: { modes: unknown[] } | null };
+    assert.equal(body.platform, 'feishu');
+    assert.equal(body.locale, 'zh-CN');
+    assert.equal(body.source, 'seed-fallback');
+    assert.equal(body.guide?.modes.length, 2);
+
+    const badRes = await app.request(apiUrl('channels/setup-guide?platform=wechat&locale=en-US'));
+    assert.equal(badRes.status, 400);
+
+    // Other management routes still fail closed with 503 when deps.service is missing.
+    const listRes = await app.request(apiUrl('channels'));
+    assert.equal(listRes.status, 503);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

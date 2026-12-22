@@ -1,0 +1,282 @@
+import { useEffect, useState } from 'react';
+import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
+import type { ChannelPlatform } from '../../../../shared/channels';
+import type {
+  ChannelSetupGuideResponse,
+  PrismChannelGuideMode,
+  PrismPlatformSetupGuide,
+} from '../../../../shared/prism-channel-guides';
+import { useI18n } from '../../i18n/I18n';
+import { RemixIcon } from '../../icons/RemixIcons';
+import { gatewayRequest } from '../gatewayClient';
+
+export type ChannelSetupGuideProps = {
+  platform: ChannelPlatform;
+  defaultExpanded: boolean;
+  fallbackSteps: readonly string[];
+  onCopyText: (text: string, feedback: string) => Promise<void>;
+};
+
+const guideCache = new Map<string, ChannelSetupGuideResponse>();
+
+function modeIconName(mode: PrismChannelGuideMode): string {
+  return mode.id === 'cli' ? 'code-s-slash-line' : 'layout-2-line';
+}
+
+export function resetChannelSetupGuideCacheForTests(): void {
+  guideCache.clear();
+}
+
+export function ChannelSetupGuide({
+  platform,
+  defaultExpanded,
+  fallbackSteps,
+  onCopyText,
+}: ChannelSetupGuideProps) {
+  const { t, locale } = useI18n();
+  const cacheKey = `${platform}:${locale}`;
+
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [guideState, setGuideState] = useState<{
+    key: string;
+    guide: PrismPlatformSetupGuide | null;
+  } | null>(() => {
+    const cached = guideCache.get(cacheKey);
+    return cached ? { key: cacheKey, guide: cached.guide } : null;
+  });
+  const [activeModeId, setActiveModeId] = useState<string>('');
+  const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
+
+  useEffect(() => {
+    setExpanded(defaultExpanded);
+  }, [defaultExpanded, platform]);
+
+  useEffect(() => {
+    const cached = guideCache.get(cacheKey);
+    if (cached) {
+      setGuideState({ key: cacheKey, guide: cached.guide });
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+    const path = `channels/setup-guide?platform=${encodeURIComponent(platform)}&locale=${encodeURIComponent(locale)}`;
+
+    void gatewayRequest<ChannelSetupGuideResponse>(path, 'GET', undefined, { signal: controller.signal })
+      .then((response) => {
+        if (!active || controller.signal.aborted) return;
+        const normalized: ChannelSetupGuideResponse = {
+          ...response,
+          guide: response?.guide ?? null,
+        };
+        guideCache.set(cacheKey, normalized);
+        setGuideState({ key: cacheKey, guide: normalized.guide });
+      })
+      .catch(() => {
+        // fail-open: fall back to static setupSteps when setup guide endpoint fails or is aborted
+        if (!active || controller.signal.aborted) return;
+        setGuideState({ key: cacheKey, guide: null });
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [cacheKey, locale, platform]);
+
+  const guide = guideState?.key === cacheKey ? guideState.guide : null;
+  const modes = guide?.modes ?? [];
+  const activeMode = modes.find((item) => item.id === activeModeId) ?? modes[0] ?? null;
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setLightbox(null);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [lightbox]);
+
+  if (!guide || !activeMode) {
+    return (
+      <ol className="om-channel-steps">
+        {fallbackSteps.map((step) => (
+          <li key={step}>{t(step)}</li>
+        ))}
+      </ol>
+    );
+  }
+
+  return (
+    <div className="om-channel-guide" data-platform={platform}>
+      <div className="om-channel-guide-header">
+        <Button
+          variant="plain"
+          type="button"
+          className="om-channel-guide-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+        >
+          <RemixIcon name={expanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={15} />
+          <span className="om-channel-guide-title">{guide.title}</span>
+          <span className="om-channel-guide-badge">{t('Prism CMS')}</span>
+        </Button>
+        <span className="om-channel-guide-toggle-hint">
+          {expanded ? t('Hide guide') : t('Show guide')}
+        </span>
+      </div>
+
+      {expanded && (
+        <div className="om-channel-guide-body">
+          <p className="om-channel-guide-summary">{guide.summary}</p>
+
+          {guide.pitfallCallout && (
+            <div className="om-channel-guide-callout" role="note">
+              <RemixIcon name="alert-line" size={15} className="om-channel-guide-callout-icon" />
+              <p>{guide.pitfallCallout}</p>
+            </div>
+          )}
+
+          {modes.length > 1 && (
+            <div className="om-channel-guide-tabs" role="tablist" aria-label={t('Guide modes')}>
+              {modes.map((mode) => {
+                const selected = mode.id === activeMode.id;
+                return (
+                  <Button
+                    key={mode.id}
+                    variant="plain"
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    data-active={selected ? 'true' : 'false'}
+                    className="om-channel-guide-tab"
+                    onClick={() => setActiveModeId(mode.id)}
+                  >
+                    <RemixIcon name={modeIconName(mode)} size={14} />
+                    <span>{mode.label}</span>
+                    {mode.badge && <span className="om-channel-guide-tab-badge">{mode.badge}</span>}
+                  </Button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="om-channel-guide-panel" role="tabpanel">
+            {activeMode.intro && <p className="om-channel-guide-intro">{activeMode.intro}</p>}
+
+            <ol className="om-channel-guide-step-list">
+              {activeMode.steps.map((step) => (
+                <li key={`${activeMode.id}-${step.stepNumber}`} className="om-channel-guide-step">
+                  <div className="om-channel-guide-step-head">
+                    <span className="om-channel-guide-step-num" aria-hidden="true">
+                      {step.stepNumber}
+                    </span>
+                    <div className="om-channel-guide-step-copy">
+                      <strong>{step.title}</strong>
+                      <p>{step.description}</p>
+                    </div>
+                  </div>
+
+                  {step.note && (
+                    <p className="om-channel-guide-step-note">{step.note}</p>
+                  )}
+
+                  {step.checklist && step.checklist.length > 0 && (
+                    <ul className="om-channel-guide-checklist">
+                      {step.checklist.map((item) => (
+                        <li key={item}>
+                          <RemixIcon name="check-line" size={13} className="om-channel-guide-check-icon" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {step.commands && step.commands.length > 0 && (
+                    <div className="om-channel-guide-commands">
+                      {step.commands.map((cmd) => (
+                        <div key={`${cmd.label ?? 'cmd'}-${cmd.command}`} className="om-channel-guide-cmd">
+                          {cmd.label && <span className="om-channel-guide-cmd-label">{cmd.label}</span>}
+                          <div className="om-channel-guide-cmd-row">
+                            <code className="om-channel-guide-cmd-code">{cmd.command}</code>
+                            <Button
+                              variant="plain"
+                              type="button"
+                              className="om-channels-tonal-btn om-channel-guide-copy-btn"
+                              onClick={() => void onCopyText(cmd.command, t('Command copied'))}
+                            >
+                              <RemixIcon name="file-copy-line" size={13} />
+                              <span>{t('Copy')}</span>
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {step.imageUrl && (
+                    <Button
+                      variant="plain"
+                      type="button"
+                      className="om-channel-guide-thumb"
+                      aria-label={step.imageAlt ? `${t('View full screenshot')}: ${step.imageAlt}` : t('View full screenshot')}
+                      onClick={() => setLightbox({
+                        url: step.imageUrl!,
+                        alt: step.imageAlt || t('Step {number}', { number: step.stepNumber }),
+                      })}
+                    >
+                      <img
+                        src={step.imageUrl}
+                        alt={step.imageAlt || t('Step {number}', { number: step.stepNumber })}
+                        loading="lazy"
+                        className="om-channel-guide-thumb-img"
+                      />
+                      <span className="om-channel-guide-thumb-zoom" aria-hidden="true">
+                        <RemixIcon name="zoom-in-line" size={14} />
+                      </span>
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+      )}
+
+      {lightbox && (
+        <div
+          className="om-channel-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightbox.alt}
+          tabIndex={-1}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              setLightbox(null);
+            }
+          }}
+          onClick={() => setLightbox(null)}
+        >
+          <div className="om-channel-lightbox-surface" onClick={(event) => event.stopPropagation()}>
+            <div className="om-channel-lightbox-head">
+              <span className="om-channel-lightbox-caption">{lightbox.alt}</span>
+              <IconButton
+                type="button"
+                size="sm"
+                aria-label={t('Close preview')}
+                icon={<RemixIcon name="close-line" size={16} />}
+                onClick={() => setLightbox(null)}
+              />
+            </div>
+            <img src={lightbox.url} alt={lightbox.alt} className="om-channel-lightbox-img" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,270 @@
+{
+  "zh-CN": {
+    "feishu": {
+      "title": "飞书 / Lark 机器人接入指南",
+      "summary": "通过云端 WebSocket 长连接接入飞书自建应用，无需公网 IP 或 Webhook 回调地址。支持 Web 控制台图文步骤与 lark-cli 命令行两种方式。",
+      "pitfallCallout": "必看避坑顺序：先添加「机器人」能力（否则连接测试会报 app do not have bot）并开通权限、发布 1.0.0 版本；再回到本页「测试连接 → 保存配置」，让云端 worker-channels 先建立长连接；最后才去飞书开启「使用长连接接收事件」并发布 1.0.1 版本。",
+      "modes": [
+        {
+          "id": "console",
+          "label": "Web 控制台（图文）",
+          "badge": "推荐",
+          "intro": "按以下 5 步在飞书开放平台完成自建应用创建、权限导入与长连接握手。",
+          "steps": [
+            {
+              "stepNumber": 1,
+              "title": "创建企业自建应用并复制凭证",
+              "description": "在飞书开放平台创建企业自建应用，进入「凭证与基础信息」，复制 App ID 与 App Secret 准备填入下方表单。",
+              "note": "App Secret 请勿粘贴到群聊或提交到代码仓库；保存后将通过云端密钥加密存储。",
+              "imageUrl": "https://r.open-design.ai/files/0bdf787f236410f4b0e6fb122f86f1e96632808797b44c9117726a35b11d1d67",
+              "imageAlt": "飞书开放平台凭证与基础信息页面截图",
+              "checklist": [
+                "应用类型为「企业自建应用」",
+                "已记录 App ID（cli_ 开头）与 App Secret"
+              ]
+            },
+            {
+              "stepNumber": 2,
+              "title": "添加「机器人」应用能力",
+              "description": "进入「添加应用能力」，开启「机器人」能力。未启用时，测试连接或消息收发会报 app do not have bot。",
+              "imageUrl": "https://r.open-design.ai/files/fe36de0febd2c8a78422a72eba56f52b440ed491ae0ea82817c3f6ca10601a69",
+              "imageAlt": "飞书开放平台添加应用能力并启用机器人截图",
+              "checklist": [
+                "左侧菜单已出现「机器人」配置项"
+              ]
+            },
+            {
+              "stepNumber": 3,
+              "title": "开通 IM 消息与资源权限",
+              "description": "进入「权限管理」，点击上方「复制权限配置 JSON」并使用「批量导入」一次性开通所需租户权限。",
+              "note": "所需最小权限集合：im:message、im:message:send_as_bot、im:message.p2p_msg:readonly、im:message.group_at_msg:readonly、im:resource。",
+              "imageUrl": "https://r.open-design.ai/files/abea18c3650fba5d5f9b1af27cfbf8e723193ce36bfc43366d65991fe16f0299",
+              "imageAlt": "飞书开放平台权限管理批量导入截图",
+              "checklist": [
+                "im:message",
+                "im:message:send_as_bot",
+                "im:message.p2p_msg:readonly",
+                "im:message.group_at_msg:readonly",
+                "im:resource"
+              ]
+            },
+            {
+              "stepNumber": 4,
+              "title": "发布首个版本，再回到本页测试并保存",
+              "description": "进入「版本管理与发布」，创建并发布 1.0.0 版本（确保可用范围包含测试成员）。然后回到本页填写 App ID / App Secret，点击「测试连接 → 保存配置」，让云端 worker-channels 先连上飞书 WS 长连接。",
+              "note": "只有云端长连接在线后，飞书控制台下一步保存「使用长连接接收事件」才会握手成功。",
+              "imageUrl": "https://r.open-design.ai/files/082d880cbd1a3aa7ce0de2e4909c57c73d11d12f68e48c3998319f51e4d7a5e7",
+              "imageAlt": "飞书开放平台版本管理与发布页面截图",
+              "checklist": [
+                "1.0.0 版本已审核通过或企业内自审发布",
+                "本页已完成「测试连接」并点击「保存配置」"
+              ]
+            },
+            {
+              "stepNumber": 5,
+              "title": "开启长连接事件与回调并完成 /claim 配对",
+              "description": "回到飞书「事件与回调」：将事件订阅方式设为「使用长连接接收事件」并添加 im.message.receive_v1；在回调配置中添加 card.action.trigger；再次发布小版本 1.0.1 使其生效，最后私聊机器人发送 /claim 完成配对。",
+              "imageUrl": "https://r.open-design.ai/files/ac541c132c96e2a9bda207d3a8345a93b08fa6f8a951f5c70fe2f39a085b8c89",
+              "imageAlt": "飞书开放平台事件与回调长连接配置截图",
+              "checklist": [
+                "事件订阅方式已选「使用长连接接收事件」",
+                "已添加事件 im.message.receive_v1 与回调 card.action.trigger",
+                "已发布 1.0.1 小版本并在私聊发送 /claim 配对"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "cli",
+          "label": "lark-cli 命令行",
+          "badge": "CLI",
+          "intro": "适合开发者快速初始化飞书应用 profile 并核验本地凭证与长连接状态。",
+          "steps": [
+            {
+              "stepNumber": 1,
+              "title": "初始化 odi-bot 应用配置",
+              "description": "使用 lark-cli 创建一个新的飞书自建应用 profile，并按交互提示完成扫码授权。",
+              "commands": [
+                {
+                  "label": "初始化飞书应用 profile",
+                  "command": "lark-cli config init --new --brand feishu --name odi-bot"
+                }
+              ]
+            },
+            {
+              "stepNumber": 2,
+              "title": "查看凭证并执行健康检查",
+              "description": "读取 App ID / App Secret 填入下方表单，同时验证本地 CLI 身份与配置状态正常。",
+              "commands": [
+                {
+                  "label": "查看 profile 配置",
+                  "command": "lark-cli config show --profile odi-bot"
+                },
+                {
+                  "label": "检查连接与身份状态",
+                  "command": "lark-cli doctor --profile odi-bot && lark-cli whoami --profile odi-bot"
+                }
+              ]
+            },
+            {
+              "stepNumber": 3,
+              "title": "开通机器人能力、导入权限并发布 1.0.0",
+              "description": "在飞书开放平台启用「机器人」能力，点击本页「复制权限配置 JSON」批量导入权限，发布 1.0.0 版本后回到本页点击「测试连接 → 保存配置」。",
+              "checklist": [
+                "已启用机器人能力（避免 app do not have bot）",
+                "已导入 5 项 IM 最小权限并发布 1.0.0",
+                "已在本页完成测试连接并保存配置"
+              ]
+            },
+            {
+              "stepNumber": 4,
+              "title": "启用长连接事件、发布 1.0.1 并检查状态",
+              "description": "在飞书「事件与回调」开启长连接并添加 im.message.receive_v1 与 card.action.trigger，发布 1.0.1 版本后运行状态检查。",
+              "note": "重要警告：切勿与云端 worker-channels 同时运行 lark-cli event consume，否则会抢占同一应用的 WS 长连接导致消息丢包或分流！",
+              "commands": [
+                {
+                  "label": "检查事件订阅状态（只读）",
+                  "command": "lark-cli event status --profile odi-bot"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "en-US": {
+    "feishu": {
+      "title": "Feishu / Lark Bot Setup Guide",
+      "summary": "Connect your Feishu or Lark self-built app via cloud WebSocket long connection—no public IP or webhook URL required. Choose between the visual Web Console steps or lark-cli.",
+      "pitfallCallout": "Critical handshake order: first enable the Bot capability (otherwise connection tests fail with \"app do not have bot\"), import permissions, and publish version 1.0.0. Next, return here and click Test connection -> Save so cloud worker-channels opens the WebSocket first. Only then enable Long Connection under Events & Callbacks and publish version 1.0.1.",
+      "modes": [
+        {
+          "id": "console",
+          "label": "Web Console (Visual)",
+          "badge": "Recommended",
+          "intro": "Follow these 5 steps in the Feishu Open Platform to create your app, import permissions, and complete the long-connection handshake.",
+          "steps": [
+            {
+              "stepNumber": 1,
+              "title": "Create an enterprise self-built app and copy credentials",
+              "description": "Create an enterprise self-built app in the developer console, open Credentials & Basic Info, and copy the App ID and App Secret for the form below.",
+              "note": "Never paste App Secret into group chats or commit it to Git; saved secrets are encrypted at rest.",
+              "imageUrl": "https://r.open-design.ai/files/0bdf787f236410f4b0e6fb122f86f1e96632808797b44c9117726a35b11d1d67",
+              "imageAlt": "Feishu developer console credentials and basic info screenshot",
+              "checklist": [
+                "App type is enterprise self-built app",
+                "Copied App ID (starts with cli_) and App Secret"
+              ]
+            },
+            {
+              "stepNumber": 2,
+              "title": "Add the Bot app capability",
+              "description": "Open Add Features and enable Bot capability. Skipping this causes \"app do not have bot\" errors during testing and delivery.",
+              "imageUrl": "https://r.open-design.ai/files/fe36de0febd2c8a78422a72eba56f52b440ed491ae0ea82817c3f6ca10601a69",
+              "imageAlt": "Feishu developer console add Bot capability screenshot",
+              "checklist": [
+                "Bot appears in the left sidebar navigation"
+              ]
+            },
+            {
+              "stepNumber": 3,
+              "title": "Grant IM message and resource permissions",
+              "description": "Open Permissions & Scopes, click Copy permissions JSON above, and use Batch Import to enable all required tenant scopes at once.",
+              "note": "Minimum scopes: im:message, im:message:send_as_bot, im:message.p2p_msg:readonly, im:message.group_at_msg:readonly, im:resource.",
+              "imageUrl": "https://r.open-design.ai/files/abea18c3650fba5d5f9b1af27cfbf8e723193ce36bfc43366d65991fe16f0299",
+              "imageAlt": "Feishu developer console permissions batch import screenshot",
+              "checklist": [
+                "im:message",
+                "im:message:send_as_bot",
+                "im:message.p2p_msg:readonly",
+                "im:message.group_at_msg:readonly",
+                "im:resource"
+              ]
+            },
+            {
+              "stepNumber": 4,
+              "title": "Publish version 1.0.0, then Test & Save here",
+              "description": "Open Version Management & Release, create and publish version 1.0.0 with test users included in availability. Then return here, paste App ID & App Secret, and click Test connection -> Save so cloud worker-channels connects over WebSocket first.",
+              "note": "Feishu validates that at least one long-connection client is online before letting you save Long Connection mode in the next step.",
+              "imageUrl": "https://r.open-design.ai/files/082d880cbd1a3aa7ce0de2e4909c57c73d11d12f68e48c3998319f51e4d7a5e7",
+              "imageAlt": "Feishu developer console version management and release screenshot",
+              "checklist": [
+                "Version 1.0.0 is published and available to test users",
+                "Test connection passed and channel is saved on this page"
+              ]
+            },
+            {
+              "stepNumber": 5,
+              "title": "Enable Long Connection events & callbacks, then send /claim",
+              "description": "Return to Events & Callbacks, switch to Long Connection mode, add event im.message.receive_v1 and callback card.action.trigger, publish version 1.0.1, then DM the bot /claim to complete pairing.",
+              "imageUrl": "https://r.open-design.ai/files/ac541c132c96e2a9bda207d3a8345a93b08fa6f8a951f5c70fe2f39a085b8c89",
+              "imageAlt": "Feishu developer console events and callbacks long connection screenshot",
+              "checklist": [
+                "Subscription mode set to Long Connection",
+                "Added im.message.receive_v1 event and card.action.trigger callback",
+                "Published version 1.0.1 and sent /claim in DM"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "cli",
+          "label": "lark-cli (CLI)",
+          "badge": "CLI",
+          "intro": "Use lark-cli to bootstrap a new self-built app profile and verify configuration status from your terminal.",
+          "steps": [
+            {
+              "stepNumber": 1,
+              "title": "Initialize the odi-bot app profile",
+              "description": "Create a new Feishu self-built app profile with lark-cli and complete the interactive authorization prompt.",
+              "commands": [
+                {
+                  "label": "Initialize Feishu app profile",
+                  "command": "lark-cli config init --new --brand feishu --name odi-bot"
+                }
+              ]
+            },
+            {
+              "stepNumber": 2,
+              "title": "Inspect credentials and run health checks",
+              "description": "Copy the App ID and App Secret into the form below, and verify that your local CLI profile is healthy.",
+              "commands": [
+                {
+                  "label": "Show profile configuration",
+                  "command": "lark-cli config show --profile odi-bot"
+                },
+                {
+                  "label": "Run diagnostics and check identity",
+                  "command": "lark-cli doctor --profile odi-bot && lark-cli whoami --profile odi-bot"
+                }
+              ]
+            },
+            {
+              "stepNumber": 3,
+              "title": "Enable Bot capability, import permissions, and publish 1.0.0",
+              "description": "Enable Bot capability in the developer console, paste the JSON from Copy permissions JSON into Batch Import, publish version 1.0.0, then return here and click Test connection -> Save.",
+              "checklist": [
+                "Bot capability enabled (prevents app do not have bot)",
+                "Imported 5 IM scopes and published version 1.0.0",
+                "Tested and saved the channel on this page"
+              ]
+            },
+            {
+              "stepNumber": 4,
+              "title": "Enable Long Connection events, publish 1.0.1, and check status",
+              "description": "Turn on Long Connection under Events & Callbacks, subscribe to im.message.receive_v1 and card.action.trigger, publish version 1.0.1, then verify event status.",
+              "note": "Warning: Do NOT run lark-cli event consume concurrently with cloud worker-channels, or both clients will compete for the same WebSocket connection and drop messages.",
+              "commands": [
+                {
+                  "label": "Check event status (read-only)",
+                  "command": "lark-cli event status --profile odi-bot"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

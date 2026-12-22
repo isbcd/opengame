@@ -11,6 +11,7 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
 import { Toggle } from '../settingsPrimitives';
+import { ChannelSetupGuide } from './ChannelSetupGuide';
 import {
   extractFeishuCredentials,
   FEISHU_PERMISSIONS_JSON,
@@ -136,11 +137,12 @@ export function ChannelEditorForm({
           )}
         </div>
 
-        <ol className="om-channel-steps">
-          {activeSpec.setupSteps.map((step) => (
-            <li key={step}>{t(step)}</li>
-          ))}
-        </ol>
+        <ChannelSetupGuide
+          platform={form.platform}
+          defaultExpanded={!form.editingId}
+          fallbackSteps={activeSpec.setupSteps}
+          onCopyText={onCopyText}
+        />
 
         <div className="om-channel-fields-stack">
           {activeSpec.fields.map((field) => {

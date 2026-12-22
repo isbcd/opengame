@@ -520,7 +520,14 @@
     "Motion video": "动态视频",
     "Generated image": "生成图片",
     "Refresh now": "立即刷新",
-    "Web studio": "网页工作台"
+    "Web studio": "网页工作台",
+    "Prism CMS": "Prism CMS",
+    "Show guide": "展开指南",
+    "Hide guide": "收起指南",
+    "Guide modes": "配置方式",
+    "Step {number}": "步骤 {number}",
+    "View full screenshot": "查看大图",
+    "Command copied": "命令已复制"
   },
   "ja": {
     "Channels": "チャネル",
@@ -1043,7 +1050,14 @@
     "Motion video": "モーション動画",
     "Generated image": "生成画像",
     "Refresh now": "今すぐ更新",
-    "Web studio": "Web スタジオ"
+    "Web studio": "Web スタジオ",
+    "Prism CMS": "Prism CMS",
+    "Show guide": "ガイドを表示",
+    "Hide guide": "ガイドを隠す",
+    "Guide modes": "設定方式",
+    "Step {number}": "ステップ {number}",
+    "View full screenshot": "スクリーンショットを拡大",
+    "Command copied": "コマンドをコピーしました"
   },
   "ko": {
     "Channels": "채널",
@@ -1566,7 +1580,14 @@
     "Motion video": "모션 비디오",
     "Generated image": "생성된 이미지",
     "Refresh now": "지금 새로고침",
-    "Web studio": "웹 스튜디오"
+    "Web studio": "웹 스튜디오",
+    "Prism CMS": "Prism CMS",
+    "Show guide": "가이드 펼치기",
+    "Hide guide": "가이드 접기",
+    "Guide modes": "설정 방식",
+    "Step {number}": "단계 {number}",
+    "View full screenshot": "전체 스크린샷 보기",
+    "Command copied": "명령어가 복사되었습니다"
   },
   "de": {
     "Channels": "Kanäle",
@@ -2089,7 +2110,14 @@
     "Motion video": "Motion-Video",
     "Generated image": "Generiertes Bild",
     "Refresh now": "Jetzt aktualisieren",
-    "Web studio": "Web-Studio"
+    "Web studio": "Web-Studio",
+    "Prism CMS": "Prism CMS",
+    "Show guide": "Anleitung anzeigen",
+    "Hide guide": "Anleitung ausblenden",
+    "Guide modes": "Einrichtungsmodi",
+    "Step {number}": "Schritt {number}",
+    "View full screenshot": "Vollständigen Screenshot anzeigen",
+    "Command copied": "Befehl kopiert"
   },
   "fr": {
     "Channels": "Canaux",
@@ -2612,7 +2640,14 @@
     "Motion video": "Vidéo animée",
     "Generated image": "Image générée",
     "Refresh now": "Actualiser maintenant",
-    "Web studio": "Studio Web"
+    "Web studio": "Studio Web",
+    "Prism CMS": "Prism CMS",
+    "Show guide": "Afficher le guide",
+    "Hide guide": "Masquer le guide",
+    "Guide modes": "Modes de configuration",
+    "Step {number}": "Étape {number}",
+    "View full screenshot": "Voir la capture en grand",
+    "Command copied": "Commande copiée"
   },
   "ru": {
     "Channels": "Каналы",
@@ -3135,7 +3170,14 @@
     "Motion video": "Моушн-видео",
     "Generated image": "Сгенерированное изображение",
     "Refresh now": "Обновить сейчас",
-    "Web studio": "Веб-студия"
+    "Web studio": "Веб-студия",
+    "Prism CMS": "Prism CMS",
+    "Show guide": "Показать инструкцию",
+    "Hide guide": "Скрыть инструкцию",
+    "Guide modes": "Способы настройки",
+    "Step {number}": "Шаг {number}",
+    "View full screenshot": "Открыть снимок экрана",
+    "Command copied": "Команда скопирована"
   },
   "es": {
     "Channels": "Canales",
@@ -3658,7 +3700,14 @@
     "Motion video": "Video en movimiento",
     "Generated image": "Imagen generada",
     "Refresh now": "Actualizar ahora",
-    "Web studio": "Estudio Web"
+    "Web studio": "Estudio Web",
+    "Prism CMS": "Prism CMS",
+    "Show guide": "Mostrar guía",
+    "Hide guide": "Ocultar guía",
+    "Guide modes": "Modos de configuración",
+    "Step {number}": "Paso {number}",
+    "View full screenshot": "Ver captura completa",
+    "Command copied": "Comando copiado"
   },
   "pt-BR": {
     "Channels": "Canais",
@@ -4181,7 +4230,14 @@
     "Motion video": "Vídeo em movimento",
     "Generated image": "Imagem gerada",
     "Refresh now": "Atualizar agora",
-    "Web studio": "Estúdio Web"
+    "Web studio": "Estúdio Web",
+    "Prism CMS": "Prism CMS",
+    "Show guide": "Mostrar guia",
+    "Hide guide": "Ocultar guia",
+    "Guide modes": "Modos de configuração",
+    "Step {number}": "Passo {number}",
+    "View full screenshot": "Ver captura completa",
+    "Command copied": "Comando copiado"
   },
   "it": {
     "Channels": "Canali",
@@ -4704,7 +4760,14 @@
     "Motion video": "Video animato",
     "Generated image": "Immagine generata",
     "Refresh now": "Aggiorna ora",
-    "Web studio": "Studio Web"
+    "Web studio": "Studio Web",
+    "Prism CMS": "Prism CMS",
+    "Show guide": "Mostra guida",
+    "Hide guide": "Nascondi guida",
+    "Guide modes": "Modalità di configurazione",
+    "Step {number}": "Passaggio {number}",
+    "View full screenshot": "Visualizza schermata completa",
+    "Command copied": "Comando copiato"
   },
   "tr": {
     "Channels": "Kanallar",
@@ -5227,6 +5290,13 @@
     "Motion video": "Hareketli video",
     "Generated image": "Oluşturulan görsel",
     "Refresh now": "Şimdi yenile",
-    "Web studio": "Web Stüdyo"
+    "Web studio": "Web Stüdyo",
+    "Prism CMS": "Prism CMS",
+    "Show guide": "Kılavuzu göster",
+    "Hide guide": "Kılavuzu gizle",
+    "Guide modes": "Kurulum modları",
+    "Step {number}": "Adım {number}",
+    "View full screenshot": "Tam ekran görüntüsünü gör",
+    "Command copied": "Komut kopyalandı"
   }
 }

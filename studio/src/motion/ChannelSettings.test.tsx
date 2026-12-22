@@ -6,6 +6,7 @@ import { apiUrl } from '../../../shared/api-paths';
 import type { ChannelPairingRecord, ChannelSummary } from '../../../shared/channels';
 import { I18nProvider } from '../i18n/I18n';
 import { ChannelSettings } from './ChannelSettings';
+import { resetChannelSetupGuideCacheForTests } from './channels/ChannelSetupGuide';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -89,6 +90,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  resetChannelSetupGuideCacheForTests();
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -577,5 +579,148 @@ describe('ChannelSettings pure-cloud channel management', () => {
       delete (document as { hidden?: boolean }).hidden;
       vi.useRealTimers();
     }
+  });
+
+  it('loads the Prism setup guide, switches to lark-cli commands with copy, and opens/closes the screenshot lightbox', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const screenshotUrl = 'https://r.open-design.ai/files/0bdf787f236410f4b0e6fb122f86f1e96632808797b44c9117726a35b11d1d67';
+    const calls: RecordedFetchCall[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        calls.push({ url, method, body: undefined });
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          return jsonResponse({ channels: [] });
+        }
+        if (url.includes(apiUrl('channels/setup-guide')) && method === 'GET') {
+          return jsonResponse({
+            platform: 'feishu',
+            locale: 'en-US',
+            resourceId: 'ada78771-216b-4f24-b793-d447137a382c',
+            source: 'prism',
+            publicationId: '11111111-2222-3333-4444-555555555555',
+            guide: {
+              title: 'Feishu / Lark Bot Setup Guide',
+              summary: 'Connect over WebSocket long connection.',
+              pitfallCallout: 'Critical handshake order: enable Bot capability first to avoid app do not have bot.',
+              modes: [
+                {
+                  id: 'console',
+                  label: 'Web Console (Visual)',
+                  badge: 'Recommended',
+                  steps: [
+                    {
+                      stepNumber: 1,
+                      title: 'Create self-built app',
+                      description: 'Copy App ID and App Secret.',
+                      imageUrl: screenshotUrl,
+                      imageAlt: 'Feishu credentials screen',
+                    },
+                  ],
+                },
+                {
+                  id: 'cli',
+                  label: 'lark-cli (CLI)',
+                  badge: 'CLI',
+                  steps: [
+                    {
+                      stepNumber: 1,
+                      title: 'Init bot profile',
+                      description: 'Run lark-cli init.',
+                      commands: [
+                        {
+                          label: 'Init profile',
+                          command: 'lark-cli config init --new --brand feishu --name odi-bot',
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]');
+    expect(feishuCard).not.toBeNull();
+    await act(async () => {
+      (feishuCard!.querySelector('button') as HTMLButtonElement).click();
+    });
+    await flushMicrotasks();
+
+    expect(calls.some((call) => call.url.includes(apiUrl('channels/setup-guide?platform=feishu')))).toBe(true);
+    expect(container.textContent).toContain('Critical handshake order: enable Bot capability first');
+    expect(container.textContent).toContain('Prism CMS');
+
+    // Screenshot renders with Prism CDN URL and opens Lightbox modal on click.
+    const thumbImg = container.querySelector<HTMLImageElement>('.om-channel-guide-thumb-img');
+    expect(thumbImg).not.toBeNull();
+    expect(thumbImg!.getAttribute('src')).toBe(screenshotUrl);
+    expect(thumbImg!.getAttribute('loading')).toBe('lazy');
+
+    const thumbBtn = container.querySelector<HTMLButtonElement>('.om-channel-guide-thumb');
+    await act(async () => {
+      thumbBtn!.click();
+    });
+    const dialog = container.querySelector('[role="dialog"].om-channel-lightbox');
+    expect(dialog).not.toBeNull();
+
+    // Dismiss via close button.
+    const closeBtn = dialog!.querySelector<HTMLButtonElement>('button[aria-label="Close preview"]');
+    expect(closeBtn).not.toBeNull();
+    await act(async () => {
+      closeBtn!.click();
+    });
+    expect(container.querySelector('[role="dialog"].om-channel-lightbox')).toBeNull();
+
+    // Re-open and dismiss via Escape key.
+    await act(async () => {
+      thumbBtn!.click();
+    });
+    const reopenedDialog = container.querySelector('[role="dialog"].om-channel-lightbox');
+    expect(reopenedDialog).not.toBeNull();
+    await act(async () => {
+      reopenedDialog!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[role="dialog"].om-channel-lightbox')).toBeNull();
+
+    // Switch to lark-cli tab and copy command.
+    const cliTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((btn) =>
+      btn.textContent?.includes('lark-cli (CLI)'),
+    );
+    expect(cliTab).toBeDefined();
+    await act(async () => {
+      cliTab!.click();
+    });
+    expect(cliTab!.getAttribute('aria-selected')).toBe('true');
+    expect(container.textContent).toContain('lark-cli config init --new --brand feishu --name odi-bot');
+
+    const copyBtn = container.querySelector<HTMLButtonElement>('.om-channel-guide-copy-btn');
+    expect(copyBtn).not.toBeNull();
+    await act(async () => {
+      copyBtn!.click();
+    });
+    await flushMicrotasks();
+    expect(writeText).toHaveBeenCalledWith('lark-cli config init --new --brand feishu --name odi-bot');
   });
 });
