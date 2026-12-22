@@ -2464,6 +2464,7 @@ export function ExecutionTimeline({
   activeViewerArtifactId = null,
   onOpenArtifactId,
   onFocusTvCanvasNodes,
+  onContinueTvWorkflow,
   onOpenChangedFile,
   onPreviewAttachment,
   onOpenFilePath,
@@ -2500,6 +2501,7 @@ export function ExecutionTimeline({
   activeViewerArtifactId?: string | null;
   onOpenArtifactId: (artifactId: string) => void;
   onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
+  onContinueTvWorkflow?: (prompt: string) => void;
   onOpenChangedFile?: (file: SuperAgentFileOperation) => void;
   onPreviewAttachment: (attachment: SuperAgentResourceAttachment) => void;
   onOpenFilePath?: (filePath: string, label?: string) => void;
@@ -2965,8 +2967,10 @@ export function ExecutionTimeline({
                             key={card.id}
                             card={card}
                             isLatest={isLastTurn}
+                            continueDisabled={continueDisabled}
                             onOpenArtifactId={onOpenArtifactId}
                             onFocusTvCanvasNodes={onFocusTvCanvasNodes}
+                            onContinueTvWorkflow={onContinueTvWorkflow}
                             onNotify={onNotify}
                           />
                         ))}

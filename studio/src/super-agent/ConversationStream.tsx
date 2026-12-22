@@ -3711,6 +3711,11 @@ export function ConversationStream({
               activeViewerArtifactId={activeViewerArtifactId}
               onOpenArtifactId={onOpenArtifactId}
               onFocusTvCanvasNodes={onFocusTvCanvasNodes}
+              onContinueTvWorkflow={prompt => void onSend(prompt, {
+                interactionTrack: 'direct',
+                supportsChoiceCard: false,
+                keepDraftAttachments: true,
+              })}
               onOpenChangedFile={onOpenChangedFile}
               onPreviewAttachment={onPreviewAttachment}
               onOpenFilePath={onOpenFilePath}
