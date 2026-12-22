@@ -78,6 +78,8 @@ import {
   normalizeNodeDataFields,
   preprocessAuthorRequestBody,
 } from './internal-canvas-normalize.ts';
+import { bindNodeAssetInputSchema, bindVerifiedWorkspaceAssetToNode } from './projects/bind-asset.ts';
+import { publishCanvasUpdated } from './projects/canvas-mutations.ts';
 import {
   createCloudTemplateCatalog,
   createProject,
@@ -1162,23 +1164,12 @@ export function internalSuperAgentRoutes(
     });
 
     if (authored.status === 200) {
-      const bus = getBus();
-      if (bus) {
-        await bus.client
-          .publish(
-            channel(input.workspaceId) + 'proj:' + input.projectId,
-            JSON.stringify({
-              type: 'canvas:updated',
-              projectId: input.projectId,
-              canvasId: authored.body.canvasId,
-              payload: { revision: authored.body.revision },
-              timestamp: new Date().toISOString(),
-            }),
-          )
-          .catch(() => {
-            // fail-open: SSE notification failure must not roll back an already-committed canvas write
-          });
-      }
+      await publishCanvasUpdated(getBus(), {
+        workspaceId: input.workspaceId,
+        projectId: input.projectId,
+        canvasId: authored.body.canvasId,
+        revision: authored.body.revision,
+      });
     }
 
     return c.json(authored.body, authored.status);
@@ -2629,6 +2620,43 @@ export function internalSuperAgentRoutes(
       nodeId: row.node_id,
       status: row.status,
     } satisfies TvInternalJobRecord);
+  });
+
+  app.post('/projects/:projectId/canvases/:canvasId/nodes/:nodeId/bind-asset', async c => {
+    const projectId = c.req.param('projectId');
+    const canvasId = c.req.param('canvasId');
+    const nodeId = c.req.param('nodeId');
+    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') {
+      return c.json({ error: 'invalid_input', message: 'Expected JSON body' }, 400);
+    }
+    const workspaceId = (typeof raw.workspaceId === 'string' ? raw.workspaceId : c.req.header('x-od-workspace-id')) ?? '';
+    if (!workspaceIdStr.safeParse(workspaceId).success) {
+      return c.json({ error: 'invalid_workspace' }, 400);
+    }
+    const parsed = bindNodeAssetInputSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json(invalidInputBody(parsed.error), 400);
+    }
+    const outcome = await bindVerifiedWorkspaceAssetToNode(
+      db,
+      { workspaceId, projectId, canvasId, nodeId },
+      parsed.data,
+    );
+    if (!outcome.ok) {
+      return c.json(
+        { error: outcome.error, code: outcome.error, ...(outcome.details ?? {}) },
+        outcome.status,
+      );
+    }
+    await publishCanvasUpdated(getBus(), {
+      workspaceId,
+      projectId,
+      canvasId: outcome.body.canvasId,
+      revision: outcome.body.revision,
+      nodeId,
+    });
+    return c.json(outcome.body, 200);
   });
 
   return app;
