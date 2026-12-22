@@ -116,7 +116,7 @@ describe('12/22 site-merge dogfooding Studio frontend fixes', () => {
 
   it('renders same-origin relative legal links in SiteFooter on merged site (OPEND-8440)', async () => {
     document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
-      origin: 'https://open-design.powerformer.net',
+      origin: 'https://studio.example.invalid',
       pagePrefix: '/studio',
       apiPrefix: '/studio/_api/site',
       authPrefix: '/studio/_api/game',
