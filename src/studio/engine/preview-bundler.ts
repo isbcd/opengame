@@ -70,7 +70,7 @@ import {
   rewriteAssetPath,
   splitUrlSuffix,
 } from '@hyperframes/parsers/asset-paths';
-import { ensureHfIds } from '@hyperframes/parsers/hf-ids';
+import { ensureHfIds } from '../../../packages/edit-core/hf-ids.ts';
 import {
   STUDIO_MANUAL_EDITS_PATH,
   createStudioManualEditsRenderBodyScript,
