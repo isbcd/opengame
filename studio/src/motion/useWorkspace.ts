@@ -1,4 +1,4 @@
-import { draftHeaders } from './draftSubmission';
+import { draftHeaders, draftOwner } from './draftSubmission';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { newMotionTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
@@ -122,6 +122,12 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
       // the subscriber that owns this read. Otherwise its immediate refresh can loop on 401.
       if (getCachedCloudDisklessMode()) setCloudAuthHint('guest');
       clearPrivateSwrCache();
+    }
+    if (data.code === 'DRAFT_OWNER_MISMATCH' || data.code === 'DRAFT_WORKSPACE_MISMATCH') {
+      const pending = readAuthPendingDraft();
+      if (pending?.autoResume && pending.owner === draftOwner(Object.fromEntries(new Headers(fetchInit.headers)))) {
+        saveAuthPendingDraft({ ...pending, autoResume: false });
+      }
     }
     const message = typeof data.error === 'string' && data.error.trim() ? data.error : typeof data.message === 'string' && data.message.trim() ? data.message : 'Workspace connection failed';
     const error: MotionApiError = new Error(message);
@@ -521,6 +527,7 @@ export function useWorkspace(
       const apiErr = err as Error & { status?: number; errorCode?: string; code?: string };
       if (apiErr.status === 401 && (apiErr.errorCode === 'auth_required' || apiErr.code === 'UNAUTHORIZED')) {
         const draft = saveAuthPendingDraft({
+          owner: draftOwner(owner),
           action: options?.templateId ? 'use_template' : 'create_project',
           templateId: options?.templateId,
           instruction: options?.instruction,
@@ -597,6 +604,7 @@ export function useWorkspace(
       const apiErr = err as Error & { status?: number; errorCode?: string; code?: string };
       if (apiErr.status === 401 && (apiErr.errorCode === 'auth_required' || apiErr.code === 'UNAUTHORIZED')) {
         const draft = saveAuthPendingDraft({
+          owner: draftOwner(owner),
           action: templateId ? 'use_template' : 'start_session',
           idempotencyKey: pendingSession.current?.id,
           templateId,

@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetPublicBaseCache } from '../../../../shared/public-base';
 import { attributedEntryId, currentProductId } from '../../../../shared/product-identity';
 import { validProperties } from '../../../../tracking/core.ts';
 import { studioEvents } from '../../../../tracking/events.ts';
@@ -280,6 +281,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     meta.content = base;
     Object.assign(meta.dataset, { origin: location.origin, api: '/studio/_api/site', auth: '/studio/_api/game', assets: '/studio-assets/game/build' });
     if (base) document.head.append(meta);
+    resetPublicBaseCache();
     resetAccountSummaryCacheForTest();
     setCachedCloudDisklessMode(true);
     const summary = (balanceUsd: number) => ({
@@ -313,6 +315,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
       if (original) request.mockImplementation(original);
       vi.restoreAllMocks();
       meta.remove();
+      resetPublicBaseCache();
       await act(async () => {
         closeMonetizationGate();
         setCachedCloudDisklessMode(null);

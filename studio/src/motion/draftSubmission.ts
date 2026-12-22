@@ -13,6 +13,11 @@ export function bindDraftAccount(account: CloudAccountSummary | null) {
   }
 }
 
+export function draftOwner(headers = current): string | undefined {
+  const user = headers['x-studio-draft-user-id'];
+  return user ? JSON.stringify([user, headers['x-studio-draft-workspace-id']]) : undefined;
+}
+
 export function draftHeaders(): HeadersSnapshot {
   return current;
 }

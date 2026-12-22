@@ -1,3 +1,4 @@
+import { draftOwner } from './draftSubmission';
 import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
@@ -520,11 +521,13 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [guestMode, onInvalidProject, page.explore, page.motion, page.settings, page.assets, page.studio]);
   const startGuestSignIn = useCallback((intent: GuestSignInIntent) => {
     const returnTo = currentReturnToPath();
+    const owner = draftOwner();
     const draftOnly = isHomeBriefDraftAction(intent.action);
     // Opening existing work is not generation; only creation actions report `studio_generate`.
     const hookId: EntitlementHookId = intent.hookId
       ?? (intent.action === 'use_template' ? 'template_use' : intent.action === 'open_editor' ? 'other_hook' : 'studio_generate');
     const persistDraft = () => saveAuthPendingDraft({
+      owner,
       action: intent.action,
       templateId: intent.templateId,
       instruction: intent.instruction,
@@ -553,6 +556,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
   }, [cloudWeb]);
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
+    if (draft.owner && draft.owner !== draftOwner()) return false;
     // Home drafts are restored by the original composer, never replayed.
     if (isHomeBriefDraftAction(draft.action)) return false;
     if (draft.action === 'game_reaction' || draft.action === 'game_favorite') {
@@ -651,6 +655,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       }
       if (pending.action === 'open_editor' && !workspace.catalogLoaded) return;
     }
+    const owner = draftOwner();
+    if (pending.owner && pending.owner !== owner) return;
+    // A guest's first authenticated attempt owns all subsequent transient retries.
+    if (owner && !pending.owner) saveAuthPendingDraft({ ...pending, owner });
     const previous = autoResumeRef.current?.key === pending.idempotencyKey ? autoResumeRef.current : null;
     if (previous?.waiting) return;
     const attempt = { key: pending.idempotencyKey, failures: previous?.failures ?? 0, waiting: true };
@@ -688,6 +696,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
           ? workspacePageHref(location.href, { template: null })
           : latest.returnTo;
         saveAuthPendingDraft({
+          owner: latest.owner,
           action: latest.action,
           returnTo: retryReturnTo,
           idempotencyKey: latest.idempotencyKey,
@@ -701,7 +710,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         if (retryReturnTo !== latest.returnTo) writeWorkspaceHistory(retryReturnTo, true);
       }
     });
-  }, [workspace.status, workspace.catalogLoaded, hostedAccount?.state, guestMode, workspace.busy, resumePendingDraft, autoResumeRetry, routerLocation.pathname, routerLocation.search, routerLocation.hash]);
+  }, [workspace.status, workspace.catalogLoaded, hostedAccount, guestMode, workspace.busy, resumePendingDraft, autoResumeRetry, routerLocation.pathname, routerLocation.search, routerLocation.hash]);
   const libraryBusy = workspace.busy || blocked || Boolean(editorState?.blocked);
   const switchingDisabled = libraryBusy || (!workspace.status && !guestMode);
   const canReturnToBlockedEditor = Boolean(editorState?.blocked && projectId && !workspace.busy && !blocked);

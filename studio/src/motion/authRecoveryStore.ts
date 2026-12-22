@@ -24,6 +24,7 @@ export type AuthRecoveryKind = 'auth_required' | 'auth_unavailable';
 export type PendingGameInteractionSource = 'template' | 'mine' | 'community';
 
 export interface AuthPendingDraft {
+  readonly owner?: string;
   readonly returnTo: string;
   readonly action:
     | 'create_project'
@@ -285,6 +286,7 @@ export function saveAuthPendingDraft(
     existing.favoriteValue === input.favoriteValue;
 
   const draft: AuthPendingDraft = {
+    ...(input.owner && { owner: input.owner }),
     returnTo: input.returnTo ?? currentReturnToPath(),
     action: input.action,
     idempotencyKey: input.idempotencyKey ?? (sameIntent ? existing.idempotencyKey : crypto.randomUUID()),
@@ -333,6 +335,7 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
       returnTo: typeof parsed.returnTo === 'string' && parsed.returnTo.startsWith('/') ? parsed.returnTo : '/',
       action: parsed.action ?? 'generic',
       idempotencyKey: parsed.idempotencyKey,
+      ...(typeof parsed.owner === 'string' && { owner: parsed.owner }),
       ...(typeof parsed.templateId === 'string' ? { templateId: parsed.templateId } : {}),
       ...(typeof parsed.instruction === 'string' ? { instruction: parsed.instruction } : {}),
       ...(typeof parsed.projectId === 'string' ? { projectId: parsed.projectId } : {}),

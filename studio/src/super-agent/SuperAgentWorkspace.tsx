@@ -3753,7 +3753,7 @@ export function SuperAgentWorkspace({
           ...(intent ? { intent } : {}),
           ...(payload.title ? { title: payload.title } : {}),
           initialArtifact: payload.initialArtifact,
-        })
+        }, payload.submission)
           .then(conversation => {
             if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
           })

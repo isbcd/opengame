@@ -2843,6 +2843,7 @@ function setUpPendingAutoSendHandoffCreate() {
   const chatPath = `${SUPER_AGENT_API}/chats`;
   const onChatIdChange = vi.fn();
   const turns: Record<string, any>[] = [];
+  let submission: Headers | undefined;
   let createStarted = false;
   let settleCreate!: (value: Response) => void;
   let failCreate!: (reason?: unknown) => void;
@@ -2860,6 +2861,7 @@ function setUpPendingAutoSendHandoffCreate() {
       });
     }
     if (url === chatPath && init?.method === 'POST') {
+      submission = new Headers(init.headers);
       createStarted = true;
       return createResponse;
     }
@@ -2885,11 +2887,37 @@ function setUpPendingAutoSendHandoffCreate() {
     turns,
     render,
     title: () => container.querySelector('.om-sa-stream-title')?.textContent,
+    submission: () => submission,
     createStarted: () => createStarted,
     settleCreate: (value: Response) => settleCreate(value),
     failCreate: (reason?: unknown) => failCreate(reason ?? new Error('Super Agent service unavailable')),
   };
 }
+
+it('retains a queued game brief when the session changes before the Agent is ready', async () => {
+  const { bindDraftAccount } = await import('../motion/draftSubmission');
+  const bind = (userId: string) => bindDraftAccount({
+    state: 'signed-in', userId, activeWorkspace: { id: 'shared' },
+  } as Parameters<typeof bindDraftAccount>[0]);
+  clearSuperAgentCache();
+  const harness = setUpPendingAutoSendHandoffCreate();
+  const onAccepted = vi.fn();
+  try {
+    bind('first');
+    queueSuperAgentHandoff({ autoSend: true, mode: 'game', prompt: 'Keep my game brief', onAccepted });
+    bind('second');
+    await harness.render(null);
+    await vi.waitFor(() => expect(harness.createStarted()).toBe(true));
+    expect(harness.submission()?.get('x-studio-draft-user-id')).toBe('first');
+    expect(onAccepted).not.toHaveBeenCalled();
+    await act(async () => harness.settleCreate(Response.json({
+      code: 'DRAFT_OWNER_MISMATCH', error: 'The account changed',
+    }, { status: 409 })));
+    await vi.waitFor(() => expect(getComposerEditor(container).textContent).toContain('Keep my game brief'));
+    expect(onAccepted).not.toHaveBeenCalled();
+    expect(harness.turns).toHaveLength(0);
+  } finally { bindDraftAccount(null); }
+});
 
 const pendingAutoSendArtifact = {
   id: 'handoff-artifact',
