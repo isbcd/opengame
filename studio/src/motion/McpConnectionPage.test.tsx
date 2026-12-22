@@ -329,7 +329,7 @@ describe.each(['en', 'zh-CN'] as const)('cloud setup links in %s', locale => {
     resetPublicBaseCache();
     try {
       await mount(locale, 'project');
-      const endpoint = (apiPrefix ? publicOrigin + apiPrefix : legacyOrigin) + '/mcp';
+      const endpoint = legacyOrigin + '/mcp';
       const help = (apiPrefix ? publicOrigin + '/studio' : legacyOrigin) + '/mcp-setup';
       await act(async () => button(translate(locale, 'Copy setup instructions for {agent}', { agent: 'Codex' })).click());
       const primary = copy.mock.lastCall![0];
@@ -372,7 +372,7 @@ describe('hosted OpenGame MCP onboarding', () => {
   });
   afterEach(() => setCachedCloudDisklessMode(null));
 
-  it.each(['', '/studio', '/studio/_api/site'])('uses the public MCP endpoint and OpenDesign heading with prefix "%s"', async prefix => {
+  it.each(['', '/studio', '/studio/_api/site'])('keeps the advertised MCP endpoint and OpenDesign heading with prefix "%s"', async prefix => {
     const publicOrigin = 'https://design.example.test';
     if (prefix) {
       document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
@@ -383,13 +383,17 @@ describe('hosted OpenGame MCP onboarding', () => {
     try {
       const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
       await mount('en', 'project');
-      const endpoint = prefix ? publicOrigin + prefix + '/mcp' : origin + '/mcp';
+      const endpoint = origin + '/mcp';
       expect(document.querySelector('#mcp-title')?.textContent).toMatch(/OpenDesign\s*MCP/);
       expect(document.querySelector('[data-mcp-endpoint]')?.textContent).toContain('Streamable HTTP · ' + endpoint);
-      await act(async () => tab('Claude Code').click());
-      await act(async () => button('Manual setup').click());
-      await act(async () => button('Copy configuration').click());
-      expect(copy).toHaveBeenLastCalledWith(expect.stringContaining(endpoint));
+      for (const client of ['Codex', 'Claude Code']) {
+        await act(async () => tab(client).click());
+        await act(async () => button('Copy setup instructions for ' + client).click());
+        expect(copy).toHaveBeenLastCalledWith(expect.stringContaining(endpoint));
+        await act(async () => button('Manual setup').click());
+        await act(async () => button('Copy configuration').click());
+        expect(copy).toHaveBeenLastCalledWith(expect.stringContaining(endpoint));
+      }
     } finally {
       document.head.querySelector('meta[name="od-public-base"]')?.remove();
       resetPublicBaseCache();
