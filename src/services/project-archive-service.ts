@@ -683,7 +683,8 @@ export class ProjectArchiveService {
     }
 
     const zipSha = sha256Hex(input.zipBytes);
-    const scope = 'archive:import';
+    // Use the importer in the unique key for every lease and replay. Never claim unscoped legacy receipts.
+    const scope = `archive:import:${ctx.userId}`;
     const inputHash = canonicalInputHash({ zipSha, bytes: input.zipBytes.byteLength });
 
     const phase = (name: ArchiveImportPhase) => observeArchiveImport(() => input.onPhase?.(name));

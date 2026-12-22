@@ -6347,11 +6347,11 @@ describe('Cloud API Entrypoint — OAuth Agent Workspace Access & Cross-User Iso
     const uploadRetry = await app.request(uploadUrl, uploadOptions);
     assert.equal(uploadRetry.status, 200);
     assert.deepEqual((await uploadRetry.json() as typeof imported).imported, imported.imported);
-    const otherImportReplay = await app.request(uploadUrl, {
-      ...uploadOptions,
+    const otherImport = await app.request(uploadUrl, { ...uploadOptions,
       headers: { Authorization: otherOAuthHeaders.Authorization, 'Content-Type': 'application/zip' },
     });
-    assert.equal(otherImportReplay.status, 404);
+    assert.equal(otherImport.status, 201);
+    assert.notEqual((await otherImport.json() as typeof imported).imported[0].projectId, imported.imported[0].projectId);
 
     // Overlapping ZIP upload retries with the same requestId must claim the receipt atomically and never create duplicate projects.
     const projectsBeforeRace = pgClient.rows('projects').length;
@@ -6400,11 +6400,11 @@ describe('Cloud API Entrypoint — OAuth Agent Workspace Access & Cross-User Iso
     // A stale pending import receipt (e.g. left behind after a worker crash/OOM) can be reclaimed on retry with the same requestId.
     const completedRaceReceipt = pgClient
       .rows('idempotency_receipts')
-      .find((row) => row.scope === 'archive:import' && row.request_id === 'archive-upload-race')!;
+      .find((row) => row.scope === `archive:import:${userId}` && row.request_id === 'archive-upload-race')!;
     const staleTimestamp = new Date(Date.now() - 10 * 60 * 1000).toISOString();
     pgClient.seed('idempotency_receipts', {
       workspace_id: workspaceId,
-      scope: 'archive:import',
+      scope: `archive:import:${userId}`,
       request_id: 'archive-upload-stale',
       input_hash: completedRaceReceipt.input_hash,
       state: 'pending',
@@ -6467,7 +6467,7 @@ describe('Cloud API Entrypoint — OAuth Agent Workspace Access & Cross-User Iso
       await slowEntered;
       const initialReceipt = pgClient
         .rows('idempotency_receipts')
-        .find((row) => row.scope === 'archive:import' && row.request_id === slowRequestId)!;
+        .find((row) => row.scope === `archive:import:${userId}` && row.request_id === slowRequestId)!;
       const initialUpdatedMs =
         initialReceipt.updated_at instanceof Date
           ? initialReceipt.updated_at.getTime()
@@ -6476,7 +6476,7 @@ describe('Cloud API Entrypoint — OAuth Agent Workspace Access & Cross-User Iso
       await new Promise((resolve) => setTimeout(resolve, 140));
       const refreshedReceipt = pgClient
         .rows('idempotency_receipts')
-        .find((row) => row.scope === 'archive:import' && row.request_id === slowRequestId)!;
+        .find((row) => row.scope === `archive:import:${userId}` && row.request_id === slowRequestId)!;
       const refreshedUpdatedMs =
         refreshedReceipt.updated_at instanceof Date
           ? refreshedReceipt.updated_at.getTime()

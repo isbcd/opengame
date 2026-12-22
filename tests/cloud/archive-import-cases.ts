@@ -18,6 +18,63 @@ import { InMemoryVirtualProject } from '../../src/studio/virtual-project-store.t
 import type { createHarness as createFixture } from './version-optimistic-lock.test.ts';
 
 export function registerArchiveImportCases(createHarness: typeof createFixture) {
+  for (const state of ['completed', 'failed', 'expired', 'legacy']) {
+    it(`isolates team imports sharing a request ID when the receipt is ${state}`, async (t) => {
+      const h = createHarness();
+      const requestId = randomUUID();
+      const projects = [{ folder: 'a', title: 'A' }, { folder: 'b', title: 'B' }];
+      const zip = buildProjectZip(new Map([
+        [ARCHIVE_MANIFEST_NAME, Buffer.from(JSON.stringify({ projects }))],
+        ['a/index.html', Buffer.from('first')], ['b/index.html', Buffer.from('second')],
+      ]));
+      const submit = (userId: string) => createArchivesRouter({
+        archives: h.archives,
+        resolveAuth: () => ({
+          ...h.authA, workspaceType: 'team', userId, appUserId: userId, role: 'editor',
+          scopes: ['projects:write'], effectiveWriteAccess: 'writable',
+        }),
+      }).request(apiUrl('project-archives/import?requestId=' + requestId), {
+        method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: new Uint8Array(zip),
+      });
+      const partial = state === 'failed' || state === 'expired';
+      if (partial) {
+        const original = h.workspace.createProject.bind(h.workspace);
+        t.mock.method(h.workspace, 'createProject', async (...args: Parameters<typeof original>) => {
+          if (args[1]?.title === 'B') throw new Error('Interrupted second project');
+          return original(...args);
+        });
+      }
+      const first = await submit(h.authA.userId);
+      assert.equal(first.status, partial ? 500 : 201);
+      t.mock.restoreAll();
+      const firstId = h.pgClient.rows('projects')[0].id;
+      const receipt = h.pgClient.rows('idempotency_receipts')[0];
+      if (state === 'expired') Object.assign(receipt, { state: 'pending', updated_at: new Date(0).toISOString() });
+      if (state === 'legacy') {
+        receipt.scope = 'archive:import';
+        receipt.response_payload = JSON.stringify(await first.json());
+      }
+      const before = structuredClone(receipt);
+      const second = await submit(h.authB.userId);
+      assert.equal(second.status, 201);
+      const fresh = await second.json();
+      assert.equal(fresh.replayed, false);
+      assert.deepEqual(receipt, before);
+      assert.ok(!JSON.stringify(fresh).includes(String(firstId)));
+      const replay = await submit(h.authB.userId);
+      assert.equal(replay.status, 200);
+      assert.deepEqual(await replay.json(), { ...fresh, replayed: true });
+      if (state === 'legacy') return;
+      const resumed = await submit(h.authA.userId);
+      assert.equal(resumed.status, partial ? 201 : 200);
+      const own = await resumed.json();
+      assert.equal(own.imported[0].projectId, firstId);
+      assert.deepEqual(h.pgClient.rows('projects').map(row => row.title).sort(), ['A', 'A', 'B', 'B']);
+      assert.equal(new Set([...own.imported, ...fresh.imported].map(project => project.projectId)).size, 4);
+      assert.equal(h.pgClient.rows('idempotency_receipts').length, 2);
+    });
+  }
+
   for (const interruption of ['failure', 'process exit']) {
     it(`resumes raw import after a second-project ${interruption} with the original first project`, async (t) => {
       const h = createHarness();
