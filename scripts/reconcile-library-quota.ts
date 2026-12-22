@@ -1,4 +1,7 @@
 /**
+ * The default audit is read-only. Only --repair writes, in bounded transactions that are safe to repeat.
+ * Stop between batches or interrupt at any time. Restart with the same scope and the last logged --resume token.
+ * Run a fresh audit without a cursor after repair. A clean run reports zero differences and changes no rows.
  * Run with node scripts/reconcile-library-quota.ts [--workspace UUID] [--batch-size 200] [--delay-ms 100]
  * [--max-batches N] [--resume WORKSPACE:VERSION] [--repair]. Resume with the last committed progress token.
  * Keep hard blocking off until a subsequent full audit reports zero differences.
