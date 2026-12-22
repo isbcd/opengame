@@ -4,8 +4,8 @@ import {
   extractHtmlTitle,
   isDesignOutputsRecoveryEligible,
   promoteOutputsHtmlToDesignProject,
-} from '../../gateway/cloud/pilot/outputs-design-recovery.ts';
-import type { ChatProjectRecord } from '../../src/contracts/agent-chat-projects.ts';
+} from '../gateway/cloud/pilot/outputs-design-recovery.ts';
+import type { ChatProjectRecord } from '../src/contracts/agent-chat-projects.ts';
 
 function createFakeShelf(filesByProject: Record<string, Record<string, Buffer>>) {
   const commits: Array<{ projectId: string; requestId: string; baseRevision?: string; puts: Array<{ path: string; body: Buffer }> }> = [];

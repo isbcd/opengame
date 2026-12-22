@@ -72,6 +72,7 @@ export interface TvSuperAgentCanvasSummary {
   name: string;
   embedPath: string;
   revision?: string;
+  aspectRatio?: string;
 }
 
 /** Pure cross-service canvas graph node/edge shapes for Contract ② internal TV APIs. */
