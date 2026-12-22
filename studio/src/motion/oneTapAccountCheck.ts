@@ -33,7 +33,7 @@ export async function probeBrowserSession(signal?: AbortSignal) {
   });
   if (response.status === 401) return 'unauthorized';
   if (!response.ok) return 'unknown';
-  const data = await response.json().catch(() => null);
+  const data = await response.json();
   if (data?.authenticated === true) return 'authenticated';
   return data?.authenticated === false ? 'guest' : 'unknown';
 }

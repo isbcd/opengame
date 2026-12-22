@@ -25,7 +25,7 @@ export async function checkExplicitSessions(
         ok: true, authUserId: 'ba_fixture', appUserId: 'app_fixture', email: 'fixture@example.test',
         name: 'Fixture', image: null, isNewUser: false, planTier: 'free',
       });
-      if (pathname.includes('/api/internal/identity/')) return Response.json({
+      if (pathname.endsWith('/identity/ba_fixture')) return Response.json({
         active: true, status: 'active', authUserId: 'ba_fixture', appUserId: 'app_fixture', email: 'fixture@example.test',
         name: 'Fixture', image: null, workspace: { workspaceId: 'ws_fixture', workspaceName: 'Fixture', workspaceType: 'personal', workspaceMemberId: 'wm_fixture', role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable' },
       });
