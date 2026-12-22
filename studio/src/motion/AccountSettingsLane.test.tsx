@@ -9,7 +9,7 @@ import { guardLaneDraft, redirectAfterLogout } from '../utils/motionLane';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { syncHostedAccountAfterSignIn, probeHostedAccountAfterSignIn, signOutHostedAccount, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { beginLaneLogout, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
-import { OD_AUTH_SESSION_CHANNEL_NAME, OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from './odSessionChannel';
+import { OD_AUTH_SESSION_CHANNEL_NAME, OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest, studioSignoutOwner } from './odSessionChannel';
 import { hadAuthenticatedSession } from './authRecoveryStore';
 import { getPrivateSwrIdentity, setPrivateSwrIdentity, subscribePrivateAccountChanged } from './swrCache';
 
@@ -109,6 +109,7 @@ it('waits for the AMR sign-out before navigating away', async () => {
   vi.stubGlobal('fetch', fetcher);
   try {
     await loadStudioOwner('app-1');
+    await vi.waitFor(() => expect(studioSignoutOwner('app-1')?.sessionId).toBe('sess-1'));
     const logout = signOutHostedAccount();
     await Promise.resolve();
     await Promise.resolve();
@@ -348,6 +349,7 @@ it('ends both matching upstream sessions after a successful legacy Studio sign-o
   vi.stubGlobal('fetch', fetcher);
   try {
     await loadStudioOwner('legacy-a');
+    await vi.waitFor(() => expect(studioSignoutOwner('legacy-a')?.sessionId).toBe('session-a'));
     expect((await signOutHostedAccount()).state).toBe('signed-out');
     const posts = fetcher.mock.calls.filter(([, init]) => init.method === 'POST');
     expect(posts[0][0]).toBe('/auth/logout');
