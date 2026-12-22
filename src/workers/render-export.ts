@@ -1974,6 +1974,8 @@ export async function processExportRenderJob(
       } else {
         const errorMessage = error instanceof Error ? error.message : 'Export render failed';
         let finalizedFail = false;
+        let finalizedCancelOnFailure = false;
+        let persistedCancelResultOnFailure: unknown;
         try {
           const failedRows = await deps.db
             .update(jobs)
@@ -1993,32 +1995,69 @@ export async function processExportRenderJob(
                 eq(jobs.id, jobId),
                 eq(jobs.workspaceId, workspaceId),
                 eq(jobs.claimToken, claimToken),
-                inArray(jobs.state, ['running', 'cancelling']),
+                eq(jobs.state, 'running'),
               ),
             )
             .returning({ id: jobs.id });
           finalizedFail = !Array.isArray(failedRows) || failedRows.length > 0;
+          if (!finalizedFail) {
+            // If the API already persisted `cancelling` while the Redis cancel event was dropped or
+            // delayed, finalize as `cancelled` instead of overwriting the user's cancellation.
+            const cancelledRows = await deps.db
+              .update(jobs)
+              .set(
+                asUpdate(jobs, {
+                  state: 'cancelled',
+                  stage: 'cancelled',
+                  terminalAt: failNow,
+                  updatedAt: failNow,
+                }),
+              )
+              .where(
+                and(
+                  eq(jobs.id, jobId),
+                  eq(jobs.workspaceId, workspaceId),
+                  eq(jobs.claimToken, claimToken),
+                  eq(jobs.state, 'cancelling'),
+                ),
+              )
+              .returning({ id: jobs.id, resultJson: jobs.resultJson });
+            finalizedCancelOnFailure = Array.isArray(cancelledRows) && cancelledRows.length > 0;
+            persistedCancelResultOnFailure = finalizedCancelOnFailure ? cancelledRows[0]?.resultJson : undefined;
+          }
         } catch {
           // Best-effort terminal persistence during error handling.
         }
-        if (finalizedFail) {
-          const terminalOutcome: MotionExportOutcome =
-            errCode === 'COMMAND_TIMEOUT' || failureCode.toUpperCase().includes('TIMEOUT') ? 'timeout' : 'failed';
-          recordTerminalOutcomeOnce(terminalOutcome);
+        if (finalizedCancelOnFailure) {
+          const effectiveReason = resolvePersistedCancelReason(persistedCancelResultOnFailure, cancelReason);
+          recordTerminalOutcomeOnce(motionExportCancelOutcome(effectiveReason));
+          await publishProgress('cancelled', 'cancelled', 0);
+          await emitExportTerminalTelemetry({
+            jobState: 'cancelled',
+            terminalAt: failNow,
+            durationMs: Math.max(0, Date.now() - startedMs),
+            technicalCheck: 'unknown',
+          });
+        } else {
+          if (finalizedFail) {
+            const terminalOutcome: MotionExportOutcome =
+              errCode === 'COMMAND_TIMEOUT' || failureCode.toUpperCase().includes('TIMEOUT') ? 'timeout' : 'failed';
+            recordTerminalOutcomeOnce(terminalOutcome);
+          }
+          await publishProgress('failed', 'failed', 0, {
+            errorCode: failureCode,
+            errorMessage,
+          });
+          await emitExportTerminalTelemetry({
+            jobState: 'failed',
+            terminalAt: failNow,
+            durationMs: Math.max(0, Date.now() - startedMs),
+            technicalCheck: failureStage === 'verification' ? 'failed' : 'unknown',
+            failureStage,
+            errorCode: failureCode,
+            renderFailure,
+          });
         }
-        await publishProgress('failed', 'failed', 0, {
-          errorCode: failureCode,
-          errorMessage,
-        });
-        await emitExportTerminalTelemetry({
-          jobState: 'failed',
-          terminalAt: failNow,
-          durationMs: Math.max(0, Date.now() - startedMs),
-          technicalCheck: failureStage === 'verification' ? 'failed' : 'unknown',
-          failureStage,
-          errorCode: failureCode,
-          renderFailure,
-        });
       }
     }
     throw error;

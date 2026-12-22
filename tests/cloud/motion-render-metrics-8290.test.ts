@@ -559,6 +559,53 @@ describe('OPEND-8290 Motion render queue wait & export active cancellation metri
     assert.equal(await getOutcomeCount('timeout'), 2);
     assert.equal(await getOutcomeCount('user_cancelled'), 1);
 
+    // 5d. Persisted `cancelling` row + throwing render without abort signal (dropped/delayed Redis cancel event)
+    //     must finalize as `cancelled` using persisted `resultJson.cancelReason`, NOT overwrite as `failed`/`timeout`.
+    const jidCancellingThrow = randomUUID();
+    const cancellingThrowBus = new MemoryEventBus();
+    const cancellingThrowStates: Array<string> = [];
+    let renderStartedBeforeCancel = false;
+    const dbCancellingThrow = createFakeRenderDb(snapshotRows, (vals) => {
+      if (typeof vals.state === 'string') cancellingThrowStates.push(vals.state);
+      if (vals.state === 'running') {
+        const startedAt = vals.startedAt as Date;
+        return [{ id: jidCancellingThrow, createdAt: new Date(startedAt.getTime() - 4_000), startedAt, inputPayload: {} }];
+      }
+      // Allow pre-render stage checkpoints (`hydrating`, `rendering`) while job is still `running`.
+      if (vals.state === undefined) return [{ id: jidCancellingThrow }];
+      // Once rendering started, API moved DB row to `cancelling`, so `failed` CAS (`state='running'`) matches 0 rows.
+      if (vals.state === 'failed') return [];
+      // The fallback `state='cancelling'` -> `cancelled` CAS succeeds and returns persisted cancelReason.
+      if (vals.state === 'cancelled') {
+        return [{ id: jidCancellingThrow, resultJson: { cancelReason: 'user_cancelled' } }];
+      }
+      return [];
+    });
+    await assert.rejects(() =>
+      processExportRenderJob(
+        {
+          db: dbCancellingThrow,
+          storage,
+          eventBus: cancellingThrowBus,
+          logger: SILENT_LOGGER,
+          workerId: 'render-1',
+          surface: 'cloud',
+          tmpBaseDir: tmpBase,
+          runRenderCommand: async () => {
+            renderStartedBeforeCancel = true;
+            throw Object.assign(new Error('Chromium exited unexpectedly'), { code: 'COMMAND_TIMEOUT' });
+          },
+        },
+        { ...basePayload, jobId: jidCancellingThrow },
+      ),
+    );
+    assert.equal(renderStartedBeforeCancel, true);
+    assert.deepEqual(cancellingThrowStates.slice(-2), ['failed', 'cancelled']);
+    assert.equal((cancellingThrowBus.published.at(-1)?.payload as { state?: string } | undefined)?.state, 'cancelled');
+    assert.equal(await getOutcomeCount('user_cancelled'), 2);
+    assert.equal(await getOutcomeCount('failed'), 1);
+    assert.equal(await getOutcomeCount('timeout'), 2);
+
     // 6. Synthetic job (payload.isSynthetic=true) -> skipped completely from both queue wait and outcomes.
     const waitCountBeforeSynth = (await getWaitHistogramSummary()).count;
     const jidSynth = randomUUID();
