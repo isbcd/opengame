@@ -16,3 +16,4 @@ export * from './user-feedback.ts';
 export * from './scenario-runs.ts';
 export * from './channels.ts';
 export * from './personal-agent.ts';
+export * from './studio-products.ts';

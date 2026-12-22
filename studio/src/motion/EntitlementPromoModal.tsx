@@ -27,6 +27,7 @@ import { trackV2ElementClicked } from './trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import './EntitlementPromoModal.css';
+import { publicUrl } from '../utils/publicBase';
 
 const MEDIA_BASE = '/editor-assets/epm-';
 const mediaUrl = (name: string) => `${MEDIA_BASE}${name}`;
@@ -94,7 +95,7 @@ function EntitlementMarketingModal({
     // navigation, including when the browser blocks an attempted popup.
     flushSync(() => setRedirecting(true));
     try {
-      window.location.assign(url);
+      window.location.assign(publicUrl(url));
     } catch {
       setRedirecting(false);
       setBusy(false);
@@ -344,7 +345,7 @@ function EntitlementMarketingModal({
         // fail-open: COOP or cross-origin windows can disallow mutating opener; the tab is already open.
       }
     } else if (!pricingLinkTargetProps().target) {
-      window.location.assign(targetUrl);
+      window.location.assign(publicUrl(targetUrl));
     }
     setBusy(false);
     onClose();

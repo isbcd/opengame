@@ -129,6 +129,7 @@ export type RouteViewportProps = {
   showStudioBackToExplore: boolean;
   connectionEntry: McpEntry;
   studioVisit: number;
+  assetLibraryEpoch: number;
   communityHubArrival: number;
   agentHomeVisit: number;
   selectedAgentMode?: string | null;
@@ -177,6 +178,7 @@ export function RouteViewport({
   showStudioBackToExplore,
   connectionEntry,
   studioVisit,
+  assetLibraryEpoch,
   communityHubArrival,
   agentHomeVisit,
   selectedAgentMode,
@@ -652,6 +654,7 @@ export function RouteViewport({
       )}
 
       <KeepAliveSlot
+        key={assetLibraryEpoch}
         routeId="assets"
         active={assetsOpen && !settings && !templatesPage}
         visited={keepAliveVisited}

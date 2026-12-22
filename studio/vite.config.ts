@@ -16,6 +16,7 @@ import {
 } from '../packages/observability/vite.ts';
 import { openmotionI18nPlugin } from './vite-i18n-plugin';
 import { studioPreviewAssets } from '../scripts/studio-preview-assets';
+import { renderStudioBuiltUrl } from './src/utils/builtAssetUrl';
 
 const local = (file: string) => fileURLToPath(new URL(file, import.meta.url));
 const studioPreviews = studioPreviewAssets(local('..'));
@@ -312,6 +313,7 @@ function openmotionTrimBundledGameI18nPlugin() {
 export default defineConfig({
   base: '/',
   root: local('./'),
+  experimental: { renderBuiltUrl: renderStudioBuiltUrl },
   plugins: [openmotionBootLoadingPlugin(), openmotionPreloadMainPlugin(), openmotionLexicalScanFormattingPlugin(), openmotionTrimBundledGameI18nPlugin(), react(), tailwindcss(), openmotionI18nPlugin(), {
     name: 'openmotion-design-system',
     configureServer(server) {
