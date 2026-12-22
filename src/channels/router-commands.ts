@@ -166,13 +166,16 @@ export async function enforceChannelAccessPolicy(params: {
   if (channel.config.accessPolicy === 'pairing') {
     let pairing = await store.findPendingPairingBySender(channel.id, event.senderId);
     if (!pairing || Date.parse(pairing.expiresAt) < Date.now()) {
+      const hasExistingOwner = channel.config.allowedSenders.some(
+        (senderId) => !(channel.config.collaboratorSenders ?? []).includes(senderId),
+      );
       pairing = await store.createPairing({
         channelId: channel.id,
         kind: 'pairing_request',
         code: generatePairingCode(8),
         externalSenderId: event.senderId,
         externalSenderName: event.senderName ?? null,
-        role: 'collaborator',
+        role: hasExistingOwner ? 'collaborator' : 'owner',
         expiresAt: new Date(Date.now() + PAIRING_TTL_MS).toISOString(),
       });
     }

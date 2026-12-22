@@ -16,6 +16,7 @@ import { buildChannelCredentialAad, ChannelCredentialCipher, fetchWithRetryAfter
 import { createChannelGatewayManager } from '../src/channels/gateway-manager.ts';
 import { CHANNEL_STATIC_COPY } from '../src/channels/i18n.ts';
 import { createChannelRouter } from '../src/channels/router.ts';
+import { createChannelService } from '../src/channels/service.ts';
 import {
   createLocalChannelCoordinator,
   createRedisChannelRateLimiter,
@@ -24,6 +25,7 @@ import {
 } from '../src/channels/stores/redis-coord.ts';
 import type {
   ActiveChannelTransport,
+  ChannelPairingRecord,
   ChannelSessionRecord,
   ChannelStorePort,
   ChannelSuperAgentRunner,
@@ -64,6 +66,9 @@ function makeTestChannel(overrides: Partial<DecryptedChannel> = {}): DecryptedCh
 function makeMemoryChannelStore(channels: DecryptedChannel[] = []): ChannelStorePort {
   const map = new Map<string, DecryptedChannel>(channels.map((c) => [c.id, c]));
   const sessions = new Map<string, ChannelSessionRecord>();
+  const pairings = new Map<string, ChannelPairingRecord>();
+  let channelSeq = 0;
+  let pairingSeq = 0;
   return {
     listByOwner: async (owner) => [...map.values()].filter((c) => c.workspaceId === owner.workspaceId && c.ownerId === owner.ownerId),
     getByOwner: async (owner, id) => {
@@ -73,7 +78,8 @@ function makeMemoryChannelStore(channels: DecryptedChannel[] = []): ChannelStore
     getByIdPublic: async (id) => map.get(id) ?? null,
     listEnabledPersistent: async () => [...map.values()].filter((c) => c.enabled),
     create: async (input) => {
-      const ch = makeTestChannel({ ...input });
+      channelSeq += 1;
+      const ch = makeTestChannel({ ...input, id: `ch-mem-${channelSeq}` });
       map.set(ch.id, ch);
       return ch;
     },
@@ -121,23 +127,43 @@ function makeMemoryChannelStore(channels: DecryptedChannel[] = []): ChannelStore
       sessions.delete(`${channelId}:${threadKey}`);
     },
     listSessions: async (channelId) => [...sessions.values()].filter((s) => s.channelId === channelId),
-    listPairings: async () => [],
-    findPendingPairingBySender: async () => null,
-    findPairingByCode: async () => null,
-    findPairingById: async () => null,
-    createPairing: async (input) => ({
-      id: 'pair-1',
-      channelId: input.channelId,
-      kind: input.kind,
-      code: input.code,
-      externalSenderId: input.externalSenderId ?? null,
-      externalSenderName: input.externalSenderName ?? null,
-      role: input.role ?? 'collaborator',
-      status: 'pending',
-      expiresAt: input.expiresAt,
-      createdAt: new Date().toISOString(),
-    }),
-    updatePairingStatus: async () => null,
+    listPairings: async (channelId) => [...pairings.values()].filter((p) => p.channelId === channelId),
+    findPendingPairingBySender: async (channelId, senderId) => (
+      [...pairings.values()].find(
+        (p) => p.channelId === channelId && p.externalSenderId === senderId && p.status === 'pending',
+      ) ?? null
+    ),
+    findPairingByCode: async (channelId, code) => (
+      [...pairings.values()].find((p) => p.channelId === channelId && p.code === code) ?? null
+    ),
+    findPairingById: async (channelId, pairingId) => {
+      const pairing = pairings.get(pairingId);
+      return pairing && pairing.channelId === channelId ? pairing : null;
+    },
+    createPairing: async (input) => {
+      pairingSeq += 1;
+      const pairing: ChannelPairingRecord = {
+        id: `pair-${pairingSeq}`,
+        channelId: input.channelId,
+        kind: input.kind,
+        code: input.code,
+        externalSenderId: input.externalSenderId ?? null,
+        externalSenderName: input.externalSenderName ?? null,
+        role: input.role ?? 'collaborator',
+        status: 'pending',
+        expiresAt: input.expiresAt,
+        createdAt: new Date().toISOString(),
+      };
+      pairings.set(pairing.id, pairing);
+      return pairing;
+    },
+    updatePairingStatus: async (channelId, pairingId, status) => {
+      const prev = pairings.get(pairingId);
+      if (!prev || prev.channelId !== channelId) return null;
+      const next: ChannelPairingRecord = { ...prev, status };
+      pairings.set(pairingId, next);
+      return next;
+    },
     recordMessage: async (input) => ({
       id: 'msg-1',
       channelId: input.channelId,
@@ -821,4 +847,206 @@ test('gateway manager cancels in-flight channel starts on stop or reload without
   } finally {
     adapter.startTransport = origStart;
   }
+});
+
+test('first DM pairing_request assigns owner role and routes approved owner to Odi while later senders stay collaborators', async () => {
+  const owner = { workspaceId: 'ws-test-1', ownerId: 'owner-1' };
+  const channel = makeTestChannel({
+    config: normalizeChannelConfig('feishu', {
+      accessPolicy: 'pairing',
+      allowedSenders: [],
+      collaboratorSenders: [],
+      groupPolicy: 'mention',
+      routingMode: 'personal_agent',
+    }),
+  });
+  const store = makeMemoryChannelStore([channel]);
+  const coordinator = createLocalChannelCoordinator();
+  const personalAgentTurns: string[] = [];
+  const directTurns: string[] = [];
+  const okFeishuFetch: typeof fetch = async () =>
+    new Response(JSON.stringify({ code: 0, tenant_access_token: 'tok-test', expire: 7200, data: { message_id: 'om_pair_1' } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  const router = createChannelRouter({
+    store,
+    coordinator,
+    runner: {
+      ...makeStubRunner(),
+      runTurn: async (_o, input) => {
+        directTurns.push(input.text);
+        return {
+          chatId: 'sa-direct-1',
+          state: 'idle',
+          assistantText: 'Direct reply',
+          artifacts: [],
+          approvals: [],
+        };
+      },
+    },
+    personalAgent: {
+      handleChannelTurn: async (_o, input) => {
+        personalAgentTurns.push(input.text);
+        return {
+          handled: true,
+          replyText: 'Odi reply',
+          command: null,
+        };
+      },
+    },
+    publicOrigin: 'https://cloud.example.test',
+    fetchImpl: okFeishuFetch,
+  });
+
+  const service = createChannelService({
+    store,
+    coordinator,
+    router,
+    publicOrigin: 'https://cloud.example.test',
+  });
+
+  // 1. Fresh channel: first DM creates pending pairing_request with role='owner' (never auto-approved)
+  const firstDm = await router.handleInbound(channel, {
+    channelId: channel.id,
+    platform: 'feishu',
+    eventId: 'ev-owner-1',
+    chatId: 'oc-owner-dm',
+    threadKey: 'oc-owner-dm',
+    senderId: 'ou_owner',
+    chatType: 'dm',
+    isMentioned: true,
+    text: 'hello odi',
+  }, { dryRun: false });
+  assert.equal(firstDm.handled, false);
+  assert.equal(firstDm.ignoredReason, 'pairing_required');
+  assert.equal(personalAgentTurns.length, 0);
+  assert.equal(directTurns.length, 0);
+
+  const pairingsAfterFirst = await store.listPairings(channel.id);
+  assert.equal(pairingsAfterFirst.length, 1);
+  assert.equal(pairingsAfterFirst[0]!.kind, 'pairing_request');
+  assert.equal(pairingsAfterFirst[0]!.status, 'pending');
+  assert.equal(pairingsAfterFirst[0]!.role, 'owner');
+
+  // 2. Owner explicitly approves pairing -> added to allowedSenders ONLY (not collaboratorSenders)
+  const ownerDecision = await service.decidePairing(owner, channel.id, pairingsAfterFirst[0]!.id, true);
+  assert.equal(ownerDecision.pairing.status, 'approved');
+  assert.deepEqual(ownerDecision.channel.config.allowedSenders, ['ou_owner']);
+  assert.deepEqual(ownerDecision.channel.config.collaboratorSenders ?? [], []);
+
+  // 3. Subsequent DM from approved owner routes to Odi (personalAgent), NOT direct Super Agent
+  const afterApproveChannel = (await store.getByIdPublic(channel.id))!;
+  const ownerDm = await router.handleInbound(afterApproveChannel, {
+    channelId: channel.id,
+    platform: 'feishu',
+    eventId: 'ev-owner-2',
+    chatId: 'oc-owner-dm',
+    threadKey: 'oc-owner-dm',
+    senderId: 'ou_owner',
+    chatType: 'dm',
+    isMentioned: true,
+    text: 'status please',
+  }, { dryRun: false });
+  assert.equal(ownerDm.handled, true);
+  assert.deepEqual(personalAgentTurns, ['status please']);
+  assert.deepEqual(directTurns, []);
+
+  // 4. Second sender's pairing_request gets role='collaborator' and does NOT reach Owner's Odi
+  const collabFirstDm = await router.handleInbound(afterApproveChannel, {
+    channelId: channel.id,
+    platform: 'feishu',
+    eventId: 'ev-collab-1',
+    chatId: 'oc-collab-dm',
+    threadKey: 'oc-collab-dm',
+    senderId: 'ou_collab',
+    chatType: 'dm',
+    isMentioned: true,
+    text: 'let me in',
+  }, { dryRun: false });
+  assert.equal(collabFirstDm.handled, false);
+  assert.equal(collabFirstDm.ignoredReason, 'pairing_required');
+
+  const collabPairing = (await store.listPairings(channel.id)).find((p) => p.externalSenderId === 'ou_collab');
+  assert.ok(collabPairing);
+  assert.equal(collabPairing.kind, 'pairing_request');
+  assert.equal(collabPairing.role, 'collaborator');
+
+  const collabDecision = await service.decidePairing(owner, channel.id, collabPairing.id, true);
+  assert.deepEqual(collabDecision.channel.config.allowedSenders, ['ou_owner', 'ou_collab']);
+  assert.deepEqual(collabDecision.channel.config.collaboratorSenders, ['ou_collab']);
+
+  const withCollabChannel = (await store.getByIdPublic(channel.id))!;
+  const collabDm = await router.handleInbound(withCollabChannel, {
+    channelId: channel.id,
+    platform: 'feishu',
+    eventId: 'ev-collab-2',
+    chatId: 'oc-collab-dm',
+    threadKey: 'oc-collab-dm',
+    senderId: 'ou_collab',
+    chatType: 'dm',
+    isMentioned: true,
+    text: 'direct task from collaborator',
+  }, { dryRun: false });
+  assert.equal(collabDm.handled, true);
+  assert.deepEqual(personalAgentTurns, ['status please'], 'Collaborator must never reach owner Odi');
+  assert.deepEqual(directTurns, ['direct task from collaborator']);
+
+  // 5. Legacy pairing_request (role='collaborator') on a channel with no owner still promotes to owner and strips stale collaborator entry; collaborator_invite stays strictly collaborator
+  const legacyChannel = makeTestChannel({
+    id: 'ch-legacy-1',
+    config: normalizeChannelConfig('feishu', {
+      accessPolicy: 'pairing',
+      allowedSenders: [],
+      collaboratorSenders: ['ou_legacy_owner'],
+    }),
+  });
+  await store.create({
+    workspaceId: owner.workspaceId,
+    ownerId: owner.ownerId,
+    platform: 'feishu',
+    name: legacyChannel.name,
+    transport: legacyChannel.transport,
+    credentials: legacyChannel.credentials,
+    config: legacyChannel.config,
+  });
+  const storedLegacy = (await store.listByOwner(owner)).find((c) => c.id !== channel.id)!;
+  const legacyReq = await store.createPairing({
+    channelId: storedLegacy.id,
+    kind: 'pairing_request',
+    code: 'LEGACY01',
+    externalSenderId: 'ou_legacy_owner',
+    role: 'collaborator',
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  const legacyDecision = await service.decidePairing(owner, storedLegacy.id, legacyReq.id, true);
+  assert.deepEqual(legacyDecision.channel.config.allowedSenders, ['ou_legacy_owner']);
+  assert.deepEqual(legacyDecision.channel.config.collaboratorSenders, []);
+
+  // Even on a fresh channel with no owner, collaborator_invite remains strictly collaborator
+  const inviteChannel = await store.create({
+    workspaceId: owner.workspaceId,
+    ownerId: owner.ownerId,
+    platform: 'feishu',
+    name: 'Invite Only',
+    transport: 'feishu_ws',
+    credentials: legacyChannel.credentials,
+    config: normalizeChannelConfig('feishu', {
+      accessPolicy: 'pairing',
+      allowedSenders: [],
+      collaboratorSenders: [],
+    }),
+  });
+  const inviteReq = await store.createPairing({
+    channelId: inviteChannel.id,
+    kind: 'collaborator_invite',
+    code: 'INVITE01',
+    externalSenderId: 'ou_invited',
+    role: 'collaborator',
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  const inviteDecision = await service.decidePairing(owner, inviteChannel.id, inviteReq.id, true);
+  assert.deepEqual(inviteDecision.channel.config.allowedSenders, ['ou_invited']);
+  assert.deepEqual(inviteDecision.channel.config.collaboratorSenders, ['ou_invited']);
 });

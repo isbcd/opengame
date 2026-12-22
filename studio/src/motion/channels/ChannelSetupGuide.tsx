@@ -97,8 +97,8 @@ export function ChannelSetupGuide({
         setLightbox(null);
       }
     };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, [lightbox]);
 
   if (!guide || !activeMode) {

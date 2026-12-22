@@ -324,10 +324,16 @@ export function createChannelService(deps: ChannelServiceDeps) {
       const updatedPairing = await store.updatePairingStatus(id, pairingId, nextStatus);
       let updatedChannel = channel;
       if (approved && pairing.externalSenderId) {
+        const currentCollaborators = channel.config.collaboratorSenders ?? [];
+        const hasExistingOwner = channel.config.allowedSenders.some(
+          (senderId) => !currentCollaborators.includes(senderId),
+        );
+        const promoteToOwner = pairing.role === 'owner'
+          || (pairing.kind === 'pairing_request' && !hasExistingOwner);
         const nextAllowed = [...new Set([...channel.config.allowedSenders, pairing.externalSenderId])];
-        const nextCollaborators = pairing.role === 'owner'
-          ? (channel.config.collaboratorSenders ?? [])
-          : [...new Set([...(channel.config.collaboratorSenders ?? []), pairing.externalSenderId])];
+        const nextCollaborators = promoteToOwner
+          ? currentCollaborators.filter((senderId) => senderId !== pairing.externalSenderId)
+          : [...new Set([...currentCollaborators, pairing.externalSenderId])];
         const saved = await store.update(owner, id, {
           config: {
             ...channel.config,
