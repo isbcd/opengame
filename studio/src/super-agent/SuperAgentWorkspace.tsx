@@ -1,3 +1,4 @@
+import { draftHeaders, captureSubmission } from '../motion/draftSubmission';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
@@ -30,10 +31,7 @@ import {
   NEW_VIEWER_TAB_ID, SUPER_AGENT_API,
   safeBrowserTabId,
   summarizeSuperAgentChat,
-  type SuperAgentActionCard,
-  type SuperAgentArtifact,
-  type SuperAgentChat,
-  type SuperAgentChoiceCardResponse,
+  type SuperAgentActionCard, type SuperAgentArtifact, type SuperAgentChat, type SuperAgentChoiceCardResponse,
   type SuperAgentDesignModuleId,
   type SuperAgentEngine,
   type SuperAgentChatSummary,
@@ -61,8 +59,7 @@ import { handleMonetizationGateError } from '../motion/monetization/monetization
 import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import {
-  getExternalPlayableGameById,
-  isExternalEmbedRemixBlocked,
+  getExternalPlayableGameById, isExternalEmbedRemixBlocked,
 } from '../motion/game/externalPlayableGames';
 import { isTrialGameArtifact } from './gamePublish/gamePublishEntry';
 import { useGameFeedController, useGameFeedPreload } from '../motion/game/gameFeedEngine';
@@ -83,9 +80,7 @@ import { useBackgroundTasksPolling, useOptionalAgentTasks } from './AgentTasksCo
 import { upsertChatSummary } from './chatSummaryHelpers';
 import { ConversationSidebar } from './ConversationSidebar';
 import {
-  bindGamePublishChatIfUnbound,
-  closeGamePublishIfActive,
-  unbindGamePublishChatIfActive,
+  bindGamePublishChatIfUnbound, closeGamePublishIfActive, unbindGamePublishChatIfActive,
 } from './gamePublish/gamePublishLifecycle';
 import { bindWorkflowRunAgentTask, syncWorkflowAgentTaskFromChat } from './workflowAgentTaskSync';
 import { useReadTaskResults } from './useReadTaskResults';
@@ -834,7 +829,7 @@ export function SuperAgentWorkspace({
       game: externalGameRemixSeed.game,
     });
   }, [externalGameRemixSeed]);
-  const [pendingAutoSends, setPendingAutoSends] = useState<{ id: number; payload: SuperAgentHandoffPayload }[]>([]);
+  const [pendingAutoSends, setPendingAutoSends] = useState<{ id: number; current: () => boolean; payload: SuperAgentHandoffPayload }[]>([]);
   const pendingAutoSend = pendingAutoSends[0];
   const dispatchedHandoffIdsRef = useRef<Set<number>>(new Set());
 
@@ -1827,7 +1822,7 @@ export function SuperAgentWorkspace({
         }
         return;
       }
-      if (payload.autoSend) setPendingAutoSends(current => [...current, { id: seq, payload }]);
+      if (payload.autoSend) setPendingAutoSends(current => [...current, { id: seq, current: captureSubmission(), payload }]);
       return;
     }
     const mergedAttachments = (() => {
@@ -1845,7 +1840,7 @@ export function SuperAgentWorkspace({
     if (payload.autoSend && !payload.gameBriefRequestId) {
       setPendingAutoSends(current => [
         ...current.filter(entry => entry.payload.existingChatId),
-        { id: seq, payload: { ...payload, attachments: mergedAttachments } },
+        { id: seq, current: captureSubmission(), payload: { ...payload, attachments: mergedAttachments } },
       ]);
       return;
     }
@@ -1913,7 +1908,10 @@ export function SuperAgentWorkspace({
           applyChatSnapshot(res.conversation, false);
           if (composerScopeRef.current.key === createScopeKey) setViewerOpen(true);
           return res.conversation;
-        } catch { /* fall through and return activeChat */ }
+        } catch (error) {
+          if ((error as { code?: string })?.code === 'DRAFT_OWNER_MISMATCH') throw error;
+          // Other failures can still use the active chat.
+        }
       }
       return activeChat;
     }
@@ -2189,9 +2187,10 @@ export function SuperAgentWorkspace({
         ...(meta?.supportsChoiceCard !== undefined ? { supportsChoiceCard: meta.supportsChoiceCard } : {}),
       };
       if (activeChat) {
+        const draft = draftHeaders();
         const target = await ensureChatCreated(init);
         meta?.onTargetChat?.(target.id);
-        const result = await startSuperAgentTurn(target.id, turnPayload);
+        const result = await startSuperAgentTurn(target.id, turnPayload, draft);
         applyChatSnapshot(result.conversation, false);
       } else {
         // A new conversation and its first message go in one request, so a failed send leaves no empty one.
@@ -3699,6 +3698,7 @@ export function SuperAgentWorkspace({
     setPendingAutoSends(current => current.filter(entry => entry.id !== pendingAutoSend.id));
 
     if (existingChatId && (chatId !== existingChatId || activeChat?.id !== existingChatId)) return;
+    if (!pendingAutoSend.current()) return;
     const handoffAttachments = payload.attachments ?? [];
 
     if (!existingChatId && !agentStatus.ready) {

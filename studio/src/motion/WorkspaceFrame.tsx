@@ -4,8 +4,9 @@ import { motionLaneEnabled } from '../utils/motionLane';
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { submissionOwner } from './draftSubmission';
 import { AuthRecoveryNotice } from './authRecovery';
-import { clearAuthPendingDraft, currentReturnToPath, hasPreservedUnsavedDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import { claimAutoResume, clearAuthPendingDraft, currentReturnToPath, hasPreservedUnsavedDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { ArtifactViewActive } from './ArtifactViewState';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -44,12 +45,7 @@ import { preservePresentation, workspacePresentation, type ProviderSetupEntry } 
 import type { DesktopMenuAction } from '../../../shared/platform-host';
 import { HOST_CAPABILITIES } from '../../../shared/desktop-contract';
 import {
-  exportDesktopDiagnosticBundle,
-  getDesktopHostBridge,
-  isDesktopApp,
-  openExternalUrl,
-  startDesktopBrowserLogin,
-  subscribeDesktopMenuActions,
+  exportDesktopDiagnosticBundle, getDesktopHostBridge, isDesktopApp, openExternalUrl, startDesktopBrowserLogin, subscribeDesktopMenuActions,
 } from '../utils/platformHost';
 import { discord, feishu } from './CommunityLink';
 import { GITHUB_REPOSITORY } from './githubRepository';
@@ -526,7 +522,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     // Opening existing work is not generation; only creation actions report `studio_generate`.
     const hookId: EntitlementHookId = intent.hookId
       ?? (intent.action === 'use_template' ? 'template_use' : intent.action === 'open_editor' ? 'other_hook' : 'studio_generate');
+    const owner = submissionOwner();
     const persistDraft = () => saveAuthPendingDraft({
+      owner,
       action: intent.action,
       templateId: intent.templateId,
       instruction: intent.instruction,
@@ -555,6 +553,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
   }, [cloudWeb]);
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
+    if (draft.owner !== submissionOwner()) return false;
     // Home drafts are restored by the original composer, never replayed.
     if (isHomeBriefDraftAction(draft.action)) return false;
     if (draft.action === 'game_reaction' || draft.action === 'game_favorite') {
@@ -634,8 +633,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const [autoResumeRetry, setAutoResumeRetry] = useState(0);
   useEffect(() => () => window.clearTimeout(autoResumeTimer.current), []);
   useEffect(() => {
-    const pending = readAuthPendingDraft();
-    if (!pending?.autoResume) return;
+    const pending = claimAutoResume();
+    if (!pending) return;
     const isGameDraft = pending.action === 'game_reaction' || pending.action === 'game_favorite';
     const hostedSignedOut =
       hostedAccount?.state === 'signed-out' || hostedAccount?.state === 'reauth-required';
@@ -703,7 +702,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         if (retryReturnTo !== latest.returnTo) writeWorkspaceHistory(retryReturnTo, true);
       }
     });
-  }, [workspace.status, workspace.catalogLoaded, hostedAccount?.state, guestMode, workspace.busy, resumePendingDraft, autoResumeRetry, routerLocation.pathname, routerLocation.search, routerLocation.hash]);
+  }, [workspace.status, workspace.catalogLoaded, hostedAccount, guestMode, workspace.busy, resumePendingDraft, autoResumeRetry, routerLocation.pathname, routerLocation.search, routerLocation.hash]);
   const libraryBusy = workspace.busy || blocked || Boolean(editorState?.blocked);
   const switchingDisabled = libraryBusy || (!workspace.status && !guestMode);
   const canReturnToBlockedEditor = Boolean(editorState?.blocked && projectId && !workspace.busy && !blocked);

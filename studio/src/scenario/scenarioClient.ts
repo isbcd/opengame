@@ -1,3 +1,5 @@
+import { draftHeaders } from '../motion/draftSubmission';
+import { reportAuthFailure } from '../gameHostBoundary/account';
 import type { DesignProjectDetail, DesignVersion } from '../../../shared/design-project';
 import type { EmbedImageTarget } from '../../../shared/scenario-content';
 import {
@@ -70,13 +72,14 @@ export class ScenarioApiError extends Error {
 }
 
 export async function scenarioRequest<T>(command: ScenarioCommand, args: Record<string, unknown> = {}): Promise<T> {
-  if (command !== 'catalog' && command !== 'list' && command !== 'get') {
+  const write = command !== 'catalog' && command !== 'list' && command !== 'get';
+  if (write) {
     clearScenarioListCache();
   }
   const accountEpoch = getPrivateCacheEpoch();
   const response = await fetch(`${MOTION_API_BASE}/phase1/call`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(write ? draftHeaders() : {}) },
     body: JSON.stringify({
       name: 'openmotion_assets_use',
       arguments: {
@@ -105,6 +108,7 @@ export async function scenarioRequest<T>(command: ScenarioCommand, args: Record<
     const applied = payload?.applied === true || payload?.applied === false || payload?.applied === 'unknown'
       ? payload.applied
       : undefined;
+    if (code === 'DRAFT_OWNER_MISMATCH') await reportAuthFailure({ status: response.status, code });
     throw new ScenarioApiError(code, parsed.message, applied, response.status);
   }
   return payload as T;

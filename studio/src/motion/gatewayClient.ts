@@ -1,3 +1,4 @@
+import { draftHeaders } from './draftSubmission';
 import { trackingContextForRequest } from '../utils/trackingContextFetch';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -72,6 +73,14 @@ export async function gatewayRequest<T>(
   const trackingContext = trackingContextForRequest(endpoint);
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (upperMethod === 'POST' && (path === 'models/generate' || path.startsWith('assets/conversations'))) {
+    Object.assign(headers, draftHeaders());
+  }
+  if (path === 'phase1/call' && upperMethod === 'POST') {
+    const tool = body as { name?: string; arguments?: { action?: string } };
+    if (tool?.name?.endsWith('_create_project') ||
+      (tool?.name?.endsWith('_assets_use') && ['generate', 'resume', 'retry_save'].includes(tool.arguments?.action ?? ''))) Object.assign(headers, draftHeaders());
+  }
   if (trackingContext) headers['X-Tracking-Context'] = trackingContext;
   const timeoutMs = options?.timeoutMs ?? (isRead ? DEFAULT_READ_TIMEOUT_MS : 0);
   const executeFetch = async (signal?: AbortSignal) => {

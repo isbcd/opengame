@@ -1,3 +1,4 @@
+import { captureSubmission } from './draftSubmission';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { motionApi, type ProjectCatalog, type WorkspaceStatus } from './useWorkspace';
 import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalog';
@@ -76,7 +77,9 @@ export async function findPreparedTemplate(template: GalleryTemplate, originalPr
 /** Compose existing guarded session/artifact operations into an independent editable project. */
 export async function prepareTemplateProject(template: GalleryTemplate, originalProjectId: string | undefined, requestId: string) {
   if (!isEditableTemplate(template)) throw new Error('此资源只有参考说明，没有可直接打开的工程。');
+  const currentOwner = captureSubmission();
   const catalog = await motionApi<ProjectCatalog>('/projects');
+  if (!currentOwner()) throw new DOMException('The active workspace changed.', 'AbortError');
   const existing = preparedFromCatalog(catalog, template, originalProjectId, requestId);
   if (existing) return existing;
   const session = catalog.sessions!.find(item => item.id === requestId);
@@ -86,6 +89,7 @@ export async function prepareTemplateProject(template: GalleryTemplate, original
   const sessionId = session?.id ?? (await motionApi<{ sessionId: string }>('/sessions', json({ id: requestId, templateId: template.id, mode: 'motion', title: template.title }))).sessionId;
   // Native sessions guard their active file before adding an artifact. The cloud clone only touches the new project.
   const current = getCachedCloudDisklessMode() ? undefined : await motionApi<WorkspaceStatus>('/project/status?view=summary', undefined, originalProjectId);
+  if (!currentOwner()) throw new DOMException('The active workspace changed.', 'AbortError');
   const result = await motionApi<WorkspaceStatus>(`/sessions/${sessionId}/artifacts`, json({
     templateId: template.id, projectType: 'template', requestId,
     ...(current && { expectedRevision: current.revision, expectedProjectId: current.projectId }),

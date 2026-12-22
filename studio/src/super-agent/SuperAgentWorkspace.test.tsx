@@ -3,7 +3,8 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
-import type { SuperAgentArtifact, SuperAgentChat, SuperAgentChatSummary, SuperAgentResourceCatalog } from '../../../shared/super-agent';
+import { verifyChatOwner } from './fixtures/draftAccount';
+import { SUPER_AGENT_API, summarizeSuperAgentChat, type SuperAgentArtifact, type SuperAgentChat, type SuperAgentChatSummary, type SuperAgentResourceCatalog } from '../../../shared/super-agent';
 import { createSampleResources } from './fixtures/workspaceResources';
 import { watchGameHeroCovers } from './fixtures/gameHeroCovers';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
@@ -12,7 +13,6 @@ import { ensureLocaleLoaded, translate } from '../i18n/messages';
 import { AppSidebar } from '../motion/AppSidebar';
 import { communityGames } from '../motion/game/gameCatalog';
 import { WorkspaceChromeContext } from '../motion/WorkspaceChromeContext';
-import { SUPER_AGENT_API, summarizeSuperAgentChat } from '../../../shared/super-agent';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { clampSuperAgentViewerWidth, stackedArtifactViewerHeight, SuperAgentWorkspace } from './SuperAgentWorkspace';
@@ -136,7 +136,7 @@ class MockEventSource {
 
 const CHAT_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const sampleResources = createSampleResources(['#000000', '#ffffff']);
-
+it('keeps the sending account across ensureChatCreated when the session changes in another tab', () => verifyChatOwner(sampleChat, renderNewConversation));
 const sampleChat: SuperAgentChat = {
   id: CHAT_ID,
   title: 'Neon Arcade Build',

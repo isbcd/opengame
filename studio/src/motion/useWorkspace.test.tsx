@@ -35,6 +35,22 @@ async function mount(wait: () => Promise<void>, projectId?: string, sessionId?: 
 }
 const writes = () => fetcher.mock.calls.filter(call => call[1]?.method === 'POST');
 
+it('keeps the pending draft and does not navigate when project creation refuses a changed account', async () => {
+  const { saveAuthPendingDraft, readAuthPendingDraft, clearAuthPendingDraft } = await import('./authRecoveryStore');
+  const saved = saveAuthPendingDraft({ action: 'start_session', instruction: 'Keep this brief' });
+  onTestFinished(clearAuthPendingDraft);
+  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json(url.endsWith('/projects') ? { projects: [] } : status);
+    if (url.endsWith('/sessions')) return Response.json({ sessionId: second, session: { artifacts: [] } });
+    return Response.json({ code: 'DRAFT_OWNER_MISMATCH', error: 'Your session has expired. Sign in again to continue.' }, { status: 409 });
+  });
+  await mount(async () => {});
+  await act(async () => { expect(await workspace.startSession(saved.instruction)).toBe(false); });
+  expect(writes()).toHaveLength(2);
+  expect(readAuthPendingDraft()).toEqual(saved);
+  expect(navigate).not.toHaveBeenCalled();
+});
+
 it('keeps drafts and mixed sessions in recent conversations but hides sessions with only trashed projects', async () => {
   const live = { id: first, title: 'Live' }, removed = { id: second, title: 'Removed', trashedAt: 10 };
   const other = { id: 'third', title: 'Also removed', trashedAt: 20 };

@@ -1,3 +1,4 @@
+import { submissionOwner } from '../draftSubmission';
 import type { GameCard } from '../../../../shared/game-contract';
 import { isDesktopApp, startDesktopBrowserLogin } from '../../utils/platformHost';
 import { buildLoginUrl, getHostedAccountState } from '../AccountSettings';
@@ -38,6 +39,7 @@ export function canPromptGameInteractionSignIn(): boolean {
 export function requestInteractionSignIn(options: GameInteractionSignInOptions): boolean {
   const returnTo = currentReturnToPath();
   const pendingRedirectDraft = {
+    owner: submissionOwner(),
     action: options.action,
     gameId: options.gameId,
     gameSource: options.gameSource,

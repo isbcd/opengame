@@ -1,3 +1,4 @@
+import { captureSubmission } from '../motion/draftSubmission';
 import type { LexicalComposerContextWithEditor } from '@lexical/react/LexicalComposerContext';
 import { createEmptyHistoryState } from '@lexical/react/LexicalHistoryPlugin';
 import { createContext, useEffect, useEffectEvent, useState } from 'react';
@@ -31,6 +32,7 @@ export function useComposerHandoff(
     submit: () => Promise<void>;
   },
 ) {
+  const [currentOwner] = useState(captureSubmission);
   const [awaitingFiles, setAwaitingFiles] = useState(() => Boolean(handoff?.files.length));
   const attach = useEffectEvent(openAttachments);
   const sendFiles = useEffectEvent(upload);
@@ -56,9 +58,9 @@ export function useComposerHandoff(
     }
     if (handoff.submit !== null && handoff.submit === text && game && submitReady) {
       handoff.consumed = true;
-      void send();
+      if (currentOwner()) void send();
     } else if (handoff.submit === null) {
       handoff.consumed = true;
     }
-  }, [active, awaitingFiles, game, handoff, submitReady, text, uploadReady]);
+  }, [active, awaitingFiles, currentOwner, game, handoff, submitReady, text, uploadReady]);
 }

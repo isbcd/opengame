@@ -7,6 +7,7 @@ import { preservePresentation } from '../../../shared/workspace-url';
 import { isNotFoundSpaPath, isStandaloneSpaPath } from '../../../shared/spa-routes';
 import { activeWorkspaceInterval, subscribeProjectActivity, watchWorkspaceRead } from './workspaceRefresh';
 import { getStudioSaveSnapshot, subscribeStudioSaves } from '../utils/studioSaveState';
+import { draftHeaders, captureSubmission, submissionOwner } from './draftSubmission';
 import { diagnosticFetch } from './diagnosticRequests';
 import { initializeWorkspaceHistory, WORKSPACE_LOCATION_CHANGED, workspaceHistoryIndex, workspaceHistorySession, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { readWorkspacePage } from './workspacePageRouting';
@@ -69,6 +70,13 @@ async function readJsonObject(response: Response): Promise<{ ok: true; data: Rec
   return { ok: false };
 }
 
+function stopRejectedResume(error: MotionApiError) {
+  if (error.code !== 'DRAFT_OWNER_MISMATCH') return false;
+  const pending = readAuthPendingDraft();
+  if (pending?.autoResume) saveAuthPendingDraft({ ...pending, autoResume: false });
+  return true;
+}
+
 function hasProjectCatalog(value: unknown): value is ProjectCatalog {
   return Boolean(value && typeof value === 'object' && Array.isArray((value as { projects?: unknown }).projects));
 }
@@ -80,6 +88,12 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
   const url = endpoint + (projectId ? (path.includes('?') ? '&' : '?') + 'projectId=' + encodeURIComponent(projectId) : '');
   const method = (fetchInit.method ?? 'GET').toUpperCase();
   const isMutating = method !== 'GET' && method !== 'HEAD';
+
+  if (method === 'POST' && /^\/(?:sessions(?:\/[^/]+\/(?:messages|artifacts))?|projects|templates\/[^/]+\/open|games(?:\/[^/]+\/(?:remix|trailer))?)(?:\?|$)/.test(path)) {
+    const headers = new Headers(fetchInit.headers);
+    for (const [key, value] of Object.entries(draftHeaders())) headers.set(key, value);
+    fetchInit.headers = headers;
+  }
 
   // The public catalog can finish while the initial account identity is binding.
   const publicCatalog = method === 'GET' && !projectId && /^\/template-catalog(?:\?|$)/.test(path);
@@ -471,9 +485,12 @@ export function useWorkspace(
 
   const transition = useCallback(async (path?: string, options?: { instruction?: string; mode?: string; templateId?: string; projectId?: string; requestId?: string; refShareId?: string }, route: { session?: boolean; revealArtifact?: boolean; existing?: OpenTarget } = {}) => {
     if (acting.current) return false;
+    const owner = submissionOwner();
+    const currentOwner = captureSubmission();
     acting.current = true; setBusy(true); setError('');
     try {
       await waitForSaves();
+      if (!currentOwner()) return false;
       if (!path) { navigate('/'); return true; }
       if (path === '/projects' && !options?.instruction) {
         const target = newMotionTarget();
@@ -499,18 +516,23 @@ export function useWorkspace(
         return true;
       }
       const current = await request<WorkspaceStatus>(workspaceStatusPath);
+      if (!currentOwner()) return false;
       if (effectiveProjectId && current.projectId !== effectiveProjectId) throw new Error('当前项目已切换，请刷新后重试。');
       const next = await request<WorkspaceStatus>(path, {
         method: 'POST', ...jsonBody({ expectedRevision: current.revision, expectedProjectId: current.projectId, ...options }),
       });
+      if (!currentOwner()) return false;
       if (options?.instruction) { try { localStorage.removeItem('motion.home.draft.v1'); } catch {} }
       clearAuthPendingDraft();
       navigate(route.session && next.sessionId ? sessionHref(next.sessionId, next.projectId, route.revealArtifact ?? true) : projectHref(next.projectId));
       return true;
     } catch (err) {
+      if (!currentOwner()) return false;
       const apiErr = err as Error & { status?: number; errorCode?: string; code?: string };
+      if (stopRejectedResume(apiErr)) return false;
       if (apiErr.status === 401 && (apiErr.errorCode === 'auth_required' || apiErr.code === 'UNAUTHORIZED')) {
         const draft = saveAuthPendingDraft({
+          owner,
           action: options?.templateId ? 'use_template' : 'create_project',
           templateId: options?.templateId,
           instruction: options?.instruction,
@@ -541,8 +563,14 @@ export function useWorkspace(
   const home = useCallback(() => transition(), [transition]);
   const startSession = useCallback(async (instruction?: string, templateId?: string, mode: CreationMode = 'motion', requestId?: string) => {
     if (acting.current) return false;
+    const owner = submissionOwner();
+    const currentOwner = captureSubmission();
     acting.current = true; setBusy(true); setError('');
     let createdId: string | undefined;
+    const complete = () => {
+      try { localStorage.removeItem('motion.home.draft.v1'); } catch {}
+      clearAuthPendingDraft();
+    };
     const options = { mode, ...(instruction?.trim() ? { instruction: instruction.trim() } : {}), ...(templateId ? { templateId } : {}) };
     const key = JSON.stringify(options);
     const preserved = readAuthPendingDraft();
@@ -556,18 +584,19 @@ export function useWorkspace(
     }
     try {
       await waitForSaves();
+      if (!currentOwner()) return false;
       if (!options.instruction && !templateId && mode === 'motion') {
         const target = newMotionTarget();
         if (target) { location.assign(publicUrl(target)); return true; }
       }
       const shareReferral = readV2ShareReferral();
       const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }) });
+      if (!currentOwner()) return false;
       createdId = created.sessionId;
-      try { localStorage.removeItem('motion.home.draft.v1'); } catch {}
-      clearAuthPendingDraft();
       const existing = created.session?.artifacts.find(item => item.id === created.session.activeArtifactId) ?? created.session?.artifacts[0];
-      if (existing) { navigate(sessionHref(createdId, existing.projectId, true)); return true; }
+      if (existing) { complete(); navigate(sessionHref(createdId, existing.projectId, true)); return true; }
       const current = await request<WorkspaceStatus>(workspaceStatusPath);
+      if (!currentOwner()) return false;
       const next = await request<WorkspaceStatus>(`/sessions/${createdId}/artifacts`, {
         method: 'POST',
         ...jsonBody({
@@ -578,11 +607,16 @@ export function useWorkspace(
           ...(templateId ? { templateId, projectType: 'template' } : {}),
         }),
       });
+      if (!currentOwner()) return false;
+      complete();
       navigate(sessionHref(createdId, next.projectId, true)); return true;
     } catch (err) {
+      if (!currentOwner()) return false;
       const apiErr = err as Error & { status?: number; errorCode?: string; code?: string };
+      if (stopRejectedResume(apiErr)) return false;
       if (apiErr.status === 401 && (apiErr.errorCode === 'auth_required' || apiErr.code === 'UNAUTHORIZED')) {
         const draft = saveAuthPendingDraft({
+          owner,
           action: templateId ? 'use_template' : 'start_session',
           idempotencyKey: pendingSession.current?.id,
           templateId,
@@ -590,7 +624,8 @@ export function useWorkspace(
         });
         notifyAuthRecovery({ kind: 'auth_required', status: 401, message: apiErr.message, draft });
       }
-      if (createdId) {
+      if (createdId && apiErr.status !== 401) {
+        complete();
         try { sessionStorage.setItem(`opendesign.session-error:${createdId}`, (err as Error).message); } catch {}
         navigate(sessionHref(createdId)); return true;
       }

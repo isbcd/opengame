@@ -204,6 +204,7 @@ describe('Guest creation entry points (OPEND-5648)', () => {
       action: 'use_template',
       templateId: 'custom-agents',
       returnTo: '/explore?template=custom-agents',
+      owner: 'guest',
       autoResume: true,
     });
     expect(readAuthPendingDraft()?.autoResume).toBe(true);
@@ -220,6 +221,7 @@ describe('Guest creation entry points (OPEND-5648)', () => {
     saveAuthPendingDraft({
       action: 'open_editor',
       returnTo: '/motion',
+      owner: 'guest',
       autoResume: true,
     });
 
@@ -233,6 +235,7 @@ describe('Guest creation entry points (OPEND-5648)', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       const method = (init?.method ?? 'GET').toUpperCase();
       requests.push({ url, method });
+      if (url.includes('/account/summary')) return Response.json({ authenticated: true, user: { id: 'test' }, activeWorkspace: { id: 'team' } });
       if (url.includes('/motion-api/project/status')) {
         return new Response(
           JSON.stringify({ projectId: 'proj-existing', projectTitle: 'Existing', revision: 'rev-1', exportJob: null }),
@@ -240,7 +243,7 @@ describe('Guest creation entry points (OPEND-5648)', () => {
         );
       }
       if (url.endsWith('/motion-api/projects') && method === 'GET') {
-        return catalogPromise;
+        return (await catalogPromise).clone();
       }
       if (url.includes('/motion-api/projects/proj-existing/open') && method === 'POST') {
         return new Response(
@@ -296,6 +299,7 @@ describe('Guest creation entry points (OPEND-5648)', () => {
       action: 'use_template',
       templateId: 'custom-agents',
       returnTo: '/editor?session=sess-1',
+      owner: 'guest',
       autoResume: true,
     });
 
@@ -305,6 +309,7 @@ describe('Guest creation entry points (OPEND-5648)', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/account/summary')) return Response.json({ authenticated: true, user: { id: 'test' }, activeWorkspace: { id: 'team' } });
       if (url.includes('/motion-api/project/status')) {
         return new Response(
           JSON.stringify({ projectId: 'proj-1', projectTitle: 'P1', revision: 'rev-1', exportJob: null }),

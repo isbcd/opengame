@@ -150,3 +150,16 @@ it('points cloud streamable-http template handoff instructions to /install.md in
   expect(en).not.toContain('github.com/nexu-io/openmotion');
   expect(en).not.toContain('/mcp-setup');
 });
+
+it('does not build an artifact for a different account after session creation', async () => {
+  const { bindDraftAccount } = await import('./draftSubmission');
+  setCachedCloudDisklessMode(true);
+  api.mockResolvedValueOnce({ projects: [], sessions: [] }).mockImplementationOnce(async () => {
+    bindDraftAccount({ state: 'signed-in', userId: 'other', activeWorkspace: { id: 'team' } } as Parameters<typeof bindDraftAccount>[0]);
+    return { sessionId: 'operation-one' };
+  });
+  try {
+    await expect(prepareTemplateProject(template, undefined, 'operation-one')).rejects.toMatchObject({ name: 'AbortError' });
+    expect(api).toHaveBeenCalledTimes(2);
+  } finally { bindDraftAccount(null); }
+});

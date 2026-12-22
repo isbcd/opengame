@@ -6,6 +6,7 @@
  * synchronizes local provider/account entitlement caches when a server-side
  * plan or balance refusal reveals stale client state.
  */
+import { captureSubmission, submissionOwner } from '../draftSubmission';
 import { useSyncExternalStore } from 'react';
 import {
   classifyMonetizationGateError,
@@ -94,7 +95,12 @@ export function useMonetizationGate(): MonetizationGateRequest | null {
 }
 
 export function openMonetizationGate(request: MonetizationGateRequest) {
-  currentGate = request;
+  const current = captureSubmission();
+  const owner = submissionOwner();
+  const retry = request.onRecovered;
+  currentGate = retry ? { ...request, onRecovered: () => {
+    if (owner !== 'guest' && owner !== 'unknown' && current()) return retry();
+  } } : request;
   emit();
 }
 

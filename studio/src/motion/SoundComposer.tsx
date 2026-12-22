@@ -1,3 +1,4 @@
+import { captureSubmission } from './draftSubmission';
 import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -5,9 +6,7 @@ import { CloudEmptyModelsNotice, isCloudEmptyCatalog, isUnifiedCloudGateway } fr
 import { upgradePlan, useAccountSummary } from './AccountSettings';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import {
-  armGuestStudioAutoSubmit,
-  clearGuestStudioAutoSubmit,
-  currentReturnToPath,
+  armGuestStudioAutoSubmit, clearGuestStudioAutoSubmit, currentReturnToPath,
   hasPendingGuestStudioAutoSubmit,
   savePersistedStudioDraft,
 } from './authRecoveryStore';
@@ -278,6 +277,7 @@ export function SoundComposer({
 
   const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
   const submit = async (autoRetry = false) => {
+    const currentOwner = captureSubmission();
     if (!selected || accountNotIncluded || !promptReady || promptTooLong || !referencesReady || busy) return;
     setBusy(true);
     const studioContext = { studio: studio.destination.studio.id, scene: effectiveTab, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) };
@@ -329,7 +329,7 @@ export function SoundComposer({
           provider: selected.provider,
           onRecovered: () => {
             if (!mounted.current) return;
-            return submitRef.current(true);
+            if (currentOwner()) return submitRef.current(true);
           },
         },
         { openModal: mounted.current },

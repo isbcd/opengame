@@ -4,6 +4,7 @@ import {
   CARRY_GUEST_SEND_DRAFT_KEY,
   CARRY_HOME_DRAFT_KEY,
   CARRY_PENDING_DRAFT_KEY,
+  PENDING_DRAFT_TTL_MS,
   CARRY_PRIVATE_SCOPE_KEY,
   CARRY_STUDIO_DRAFTS_KEY,
   DRAFT_CARRY_EXPECTED_KEY,
@@ -14,7 +15,6 @@ import {
   type DraftCarryArea,
 } from '../../../shared/draft-carry';
 import { bindStudioStorage } from '../motion/studioDraftSession';
-import { PENDING_DRAFT_TTL_MS } from '../motion/authRecoveryStore';
 import { safeLocalStorage, safeSessionStorage } from './safeStorage';
 
 /**

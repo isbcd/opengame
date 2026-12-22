@@ -1,6 +1,7 @@
 import type { HostMapping } from '../../../build/resolve-host.ts';
 
 export default [
+  { from: 'studio/src/motion/draftSubmission.ts', to: './runtime.ts', exports: ['draftHeaders', 'captureSubmission'] },
   { from: 'studio/src/gameHostBoundary/availability.ts', to: './runtime.ts',
     exports: ['modelCatalogAvailable', 'useGameDraftGuard', 'useGameSessionRetry', 'useGameDraftReady', 'useGameBillingAvailable'] },
   { from: 'studio/src/gameHostBoundary/account.ts', to: './boundary.ts',

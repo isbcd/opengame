@@ -3,16 +3,16 @@ import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { deferLogoutNavigation, motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
 import type { CloudAccountSummary, CloudSummaryApiResponse } from './cloudAccountTypes';
-import { openExternalUrl } from '../utils/platformHost';
+import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { newTrackingId } from './reporting';
 import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
 import {
-  dispatchCloudSignOutAccountChanged, hasDocumentCloudAuthMeta, isCloudSignOutDispatch, isKnownCloudGuest, markInitialAccountHydrationEvent,
-  resolvePendingCloudDisklessMode, setCloudAuthHint, useCloudDisklessMode, useIsKnownCloudGuest,
+  dispatchCloudSignOutAccountChanged, hasDocumentCloudAuthMeta, isCloudSignOutDispatch, isKnownCloudGuest, markInitialAccountHydrationEvent, resolvePendingCloudDisklessMode, setCloudAuthHint, useCloudDisklessMode, useIsKnownCloudGuest,
 } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
+import { bindDraftAccount } from './draftSubmission';
 import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
 import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
@@ -20,7 +20,6 @@ import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
 import { announceOdSessionChange, bindStudioSignoutOwner, studioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, subscribeMergedSessionReturn, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
-import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -253,8 +252,11 @@ let hostedAccountChange = 0;
 let pendingMergedSessionSignOut: { source: MergedSessionSource | 'resume' | null; consumed: boolean } | null = null;
 const hostedAccountListeners = new Set<() => void>();
 function publishHostedAccount(value: CloudAccountSummary | null, preserveLoginProtection = false) {
-  if (value !== null) pendingMergedSessionSignOut = null;
-  if (value !== null) bindStudioSignoutOwner(value.state === 'signed-in' ? value.appUserId : null);
+  if (value !== null) {
+    bindDraftAccount(value);
+    pendingMergedSessionSignOut = null;
+    bindStudioSignoutOwner(value.state === 'signed-in' ? value.appUserId : null);
+  }
   if (value?.state === 'signed-in') {
     markOdSilentSignInResolved();
     if (!preserveLoginProtection) {
@@ -335,12 +337,10 @@ function readFreshCloudSummary(billing: boolean): { value: CloudSummaryApiRespon
   if (billingFresh && (!accountFresh || billingFresh.at >= accountFresh.at)) {
     return { value: billingFresh.value, isBilling: true };
   }
-  if (accountFresh) {
-    return { value: accountFresh.value, isBilling: false };
-  }
-  return null;
+  return accountFresh ? { value: accountFresh.value, isBilling: false } : null;
 }
 export function resetAccountSummaryCacheForTest() {
+  bindDraftAccount(null);
   invalidateCloudAccountSummary();
   invalidateCloudBillingSummary();
   pendingMergedSessionSignOut = null;

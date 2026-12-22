@@ -1,3 +1,4 @@
+import { captureSubmission } from '../motion/draftSubmission';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
@@ -16,9 +17,7 @@ import { isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-cont
 import type { GatewayStatus, Model } from '../../../shared/gateway';
 import type { LocalAgent } from '../../../shared/local-agents';
 import {
-  findChoiceCardOriginTurn,
-  modeToSuperAgentIntent,
-  summarizeChoiceCardSelections,
+  findChoiceCardOriginTurn, modeToSuperAgentIntent, summarizeChoiceCardSelections,
   superAgentChatPresentation, superAgentIntentMeta,
   type SuperAgentActionCard,
   type SuperAgentArtifact,
@@ -2191,6 +2190,7 @@ export function ConversationStream({
   const handleSubmit = async (overrideBehavior?: SuperAgentFollowUpMode) => {
     if (!canSubmit || submittingRef.current) return;
     submittingRef.current = true;
+    const currentOwner = captureSubmission();
     const scopeAtStart = effectiveScopeKeyRef.current;
     const submittedDraftRequest = pendingDraftRequestIdRef.current;
     pendingDraftRequestIdRef.current = null;
@@ -2199,7 +2199,7 @@ export function ConversationStream({
     try {
       if (pendingSampleUploadRef.current) {
         await pendingSampleUploadRef.current;
-        if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
+        if (!currentOwner() || !mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       }
       const homeDesign = homeTemplate?.kind === 'design-template' ? homeTemplate : null;
       const homeMotion = homeTemplate?.kind === 'motion-template' ? homeTemplate : null;
@@ -2270,7 +2270,7 @@ export function ConversationStream({
         } catch {
           // Offline handoff lookups fall back to a plain in-place edit; the attachment still names the copy.
         }
-        if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
+        if (!currentOwner() || !mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
         const trimmedInput = snapText.trim();
         const hasCustomInputText = Boolean(trimmedInput) && !matchesDefaultGameDescription(remixCopy, trimmedInput);
         const displayTitle = localizedGameTitle(remixCopy, locale);
@@ -2347,7 +2347,7 @@ export function ConversationStream({
         await briefs;
         if (scope && !scope.current()) return;
       }
-      if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
+      if (!currentOwner() || !mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       const templatePrompt = submitMode?.id === 'game' && selectedGameTemplate ? getGameRemixPrompt(selectedGameTemplate) : '';
       // Only a local template copy is made before the first turn in the cloud: the cloud Agent creates every other
       // game itself, with the composer's options in its turn context. Local agents also scaffold community remixes.
@@ -2447,7 +2447,7 @@ export function ConversationStream({
               );
           createdGameId = created.game.id;
           rememberInstruction(created.game.id, created.agentInstruction);
-          if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
+          if (!currentOwner() || !mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
           const displayTitle = localizedGameTitle(created.game, locale);
           const ready = created.game.status === 'ready' || created.game.status === 'published' || isPlayableRemixDraft(created.game);
           const userVisiblePrompt = snapText.trim() || templatePrompt || buildGameUserPrompt(created.game, locale);
@@ -2557,7 +2557,7 @@ export function ConversationStream({
             return;
           }
           reportGameCreate(createRoute, { error: error instanceof TypeError ? 'service_unavailable' : 'rejected' }, trackedCreate);
-          if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
+          if (!currentOwner() || !mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
           if (selectedTemplate?.templatePublicationId) {
             onError(error instanceof Error ? error.message : t('Could not remix template'));
             return;
@@ -2780,7 +2780,7 @@ export function ConversationStream({
         ? buildModeContextTags(settingsMode, promptModeOptions, mediaModelsRef.current, t, locale, mediaExtra)
         : [];
       const contextTags = mergeSeededOptionTags(pendingContextTagsRef.current, builtTags, editedOptionKeys.current, Boolean(editingQueuedId));
-      if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
+      if (!currentOwner() || !mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       if (editingQueuedId && onUpdateQueued) {
         const targetQueuedId = editingQueuedId;
         const patch = {

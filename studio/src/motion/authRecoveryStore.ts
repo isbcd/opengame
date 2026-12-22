@@ -1,3 +1,5 @@
+import { PENDING_DRAFT_TTL_MS } from '../../../shared/draft-carry';
+import { submissionOwner } from './draftSubmission';
 import { GUEST_STUDIO_AUTOSUBMIT_KEY, STUDIO_DRAFTS_STORAGE_KEY, revokeStudioIntent, studioSessionStorage } from './studioDraftSession';
 import { localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
 import { studioPathname, studioHref } from '../utils/publicBase';
@@ -8,7 +10,7 @@ export { STUDIO_DRAFTS_STORAGE_KEY };
 export const HAD_AUTH_SESSION_KEY = 'openmotion.auth.had-session.v1';
 export const AUTH_RECOVERY_EVENT = 'motion:auth-recovery';
 export const AUTH_PENDING_DRAFT_CHANGED_EVENT = 'motion:auth-pending-draft-changed';
-export const PENDING_DRAFT_TTL_MS = 30 * 60_000;
+export { PENDING_DRAFT_TTL_MS };
 
 function notifyAuthPendingDraftChanged(): void {
   if (typeof window === 'undefined') return;
@@ -24,6 +26,7 @@ export type AuthRecoveryKind = 'auth_required' | 'auth_unavailable';
 export type PendingGameInteractionSource = 'template' | 'mine' | 'community';
 
 export interface AuthPendingDraft {
+  readonly owner?: string;
   readonly returnTo: string;
   readonly action:
     | 'create_project'
@@ -285,6 +288,7 @@ export function saveAuthPendingDraft(
     existing.favoriteValue === input.favoriteValue;
 
   const draft: AuthPendingDraft = {
+    owner: input.owner ?? submissionOwner(),
     returnTo: input.returnTo ?? currentReturnToPath(),
     action: input.action,
     idempotencyKey: input.idempotencyKey ?? (sameIntent ? existing.idempotencyKey : crypto.randomUUID()),
@@ -321,6 +325,8 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
       window.sessionStorage.removeItem(AUTH_PENDING_DRAFT_KEY);
       return null;
     }
+    const current = submissionOwner();
+    if (parsed.owner && !['guest', 'unknown', current].includes(parsed.owner)) return null;
     const validGameSource =
       parsed.gameSource === 'template' || parsed.gameSource === 'mine' || parsed.gameSource === 'community'
         ? parsed.gameSource
@@ -330,6 +336,7 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
         ? parsed.reactionValue
         : undefined;
     return {
+      owner: parsed.owner,
       returnTo: typeof parsed.returnTo === 'string' && parsed.returnTo.startsWith('/') ? parsed.returnTo : '/',
       action: parsed.action ?? 'generic',
       idempotencyKey: parsed.idempotencyKey,
@@ -347,6 +354,15 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
   } catch {
     return null;
   }
+}
+
+export function claimAutoResume() {
+  const pending = readAuthPendingDraft();
+  const owner = submissionOwner();
+  if (!pending?.owner || pending.owner === 'unknown' || owner === 'unknown' || owner === 'guest') return null;
+  // Bind both the manual and the automatic intent to the first account after guest sign-in.
+  const bound = pending.owner === 'guest' ? saveAuthPendingDraft({ ...pending, owner }) : pending;
+  return bound.autoResume ? bound : null;
 }
 
 export function restoreHomeDraftIfMissing(draft: AuthPendingDraft | null): void {
@@ -456,6 +472,9 @@ export function classifyAuthHttpError(
       ? payload.error
       : fallbackMessage || (status === 503 ? 'Temporarily unable to verify login status.' : 'Sign in required.');
 
+  if (status === 409 && code === 'DRAFT_OWNER_MISMATCH') {
+    return { kind: 'auth_required', status, message, sessionExpired: true };
+  }
   if (status === 503 && (errorCode === 'auth_unavailable' || code === 'AUTH_UNAVAILABLE')) {
     return { kind: 'auth_unavailable', status: 503, message };
   }

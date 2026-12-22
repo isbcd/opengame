@@ -4,6 +4,13 @@ import { getGameHost } from '../binding.ts';
 import { draftKey, hasWorkspaceIntent, readDraft } from './draft.ts';
 import type { GameAccount } from './session.ts';
 
+// Mounted Game uses the host session contract and its own account lifetime.
+export const draftHeaders = () => ({});
+export function captureSubmission() {
+  const account = gameAccount(), epoch = account.epoch();
+  return () => account.epoch() === epoch;
+}
+
 // The mounted gateway does not serve model catalog requests.
 export const modelCatalogAvailable = false;
 

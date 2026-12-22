@@ -1,7 +1,9 @@
+import { captureSubmission } from './draftSubmission';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 
 export const SUPER_AGENT_HANDOFF_EVENT = 'motion:super-agent-handoff';
 
+let currentOwner: () => boolean;
 let pendingHandoff: SuperAgentHandoffPayload | null = null;
 
 export function homeBriefHandoff(prompt: string, requestId: string): SuperAgentHandoffPayload {
@@ -21,6 +23,7 @@ export function gameBriefHandoff(prompt: string, requestId: string): SuperAgentH
 }
 
 export function queueSuperAgentHandoff(payload: SuperAgentHandoffPayload): void {
+  currentOwner = captureSubmission();
   pendingHandoff = payload;
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(SUPER_AGENT_HANDOFF_EVENT));
@@ -29,13 +32,16 @@ export function queueSuperAgentHandoff(payload: SuperAgentHandoffPayload): void 
 
 /** Put a consumed handoff back without announcing it, so it applies once its conversation is routed. */
 export function holdSuperAgentHandoff(payload: SuperAgentHandoffPayload): void {
-  if (!pendingHandoff) pendingHandoff = payload;
+  if (!pendingHandoff) {
+    currentOwner = captureSubmission();
+    pendingHandoff = payload;
+  }
 }
 
 export function consumeSuperAgentHandoff(): SuperAgentHandoffPayload | null {
   const next = pendingHandoff;
   pendingHandoff = null;
-  return next;
+  return next?.autoSend && !currentOwner() ? null : next;
 }
 
 export function subscribeSuperAgentHandoff(listener: () => void): () => void {

@@ -6,7 +6,7 @@ import { $createParagraphNode, $createTextNode, $getRoot } from 'lexical';
 import { ComposerHandoff, createComposerHandoff } from './ComposerHandoff';
 import { ComposerPromptEditor } from './ComposerPromptEditor';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, onTestFinished, beforeEach, expect, it, vi } from 'vitest';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
@@ -165,9 +165,15 @@ it('sends a signed-in cold draft once through the normal Game submit path', asyn
   expect(harness.sends).toHaveLength(1);
 });
 
-it.each(['success', 'failed', 'edited'])('waits for retained paste uploads when retrying Send after a cold load failure (%s)', async outcome => {
+it.each(['success', 'failed', 'edited', 'changed account'])('waits for retained paste uploads when retrying Send after a cold load failure (%s)', async outcome => {
   const prompt = 'Build a puzzle game';
   const handoff = await coldDraft(prompt);
+  const { bindDraftAccount } = await import('../motion/draftSubmission');
+  const bind = (userId: string) => bindDraftAccount({ state: 'signed-in', userId, activeWorkspace: { id: 'team' } } as Parameters<typeof bindDraftAccount>[0]);
+  if (outcome === 'changed account') {
+    bind('original');
+    onTestFinished(() => bindDraftAccount(null));
+  }
   // A failed workspace import retains the pasted files. Retrying Send adds the prompt.
   const file = new File(['sprite'], 'sprite.png', { type: 'image/png' });
   handoff.files.push(file);
@@ -181,6 +187,7 @@ it.each(['success', 'failed', 'edited'])('waits for retained paste uploads when 
   await flush();
   expect(uploadFile).toHaveBeenCalledTimes(1);
   expect(harness.sends).toHaveLength(0);
+  if (outcome === 'changed account') bind('other');
   if (outcome === 'edited') {
     await act(async () => {
       handoff.editor![0].update(() => { $getRoot().clear().append($createParagraphNode().append($createTextNode('New draft'))); });

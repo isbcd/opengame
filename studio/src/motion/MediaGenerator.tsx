@@ -1,3 +1,4 @@
+import { captureSubmission } from './draftSubmission';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
@@ -133,6 +134,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const supportsShape = model && (model.provider !== 'fal' || model.modelId.startsWith('fal-ai/flux/') || model.modelId === 'fal-ai/wan/v2.2-a14b/text-to-video');
   const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
   async function submit(autoRetry = false) {
+    const currentOwner = captureSubmission();
     if (cloudGuest) {
       openEntitlementModal({
         mode: 'guest', hookId: 'studio_generate', preferPopup: true,
@@ -150,6 +152,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       const hash = JSON.stringify({ ...input, count });
       if (submission.current?.hash !== hash || autoRetry) submission.current = { hash, id: `${request.id}-${crypto.randomUUID()}` };
       for (let index = 0; index < count; index++) {
+        if (!currentOwner()) return;
         const { job } = await generateAsset({ ...input, idempotencyKey: `${submission.current.id}-${index}` });
         if (mountedRef.current) setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
       }
@@ -167,7 +170,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
           provider: model.provider,
           onRecovered: () => {
             if (!mountedRef.current) return;
-            return submitRef.current(true);
+            if (currentOwner()) return submitRef.current(true);
           },
         },
         { openModal: mountedRef.current },

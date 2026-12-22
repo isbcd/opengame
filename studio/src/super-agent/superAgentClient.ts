@@ -1,18 +1,14 @@
+import { draftHeaders } from '../motion/draftSubmission';
 import type { BrowserScreenshotResult } from '../../../shared/browser';
 import type { PreviewKind } from '../../../shared/game-asset-preview';
 import { assetMediaUrl, assetVersion } from '../../../shared/asset-library';
 import type { Modality } from '../../../shared/gateway';
 import { DEFAULT_SUPER_AGENT_PREFERENCES, SUPER_AGENT_API } from '../../../shared/super-agent-shell';
 import type {
-  SuperAgentArtifact,
-  SuperAgentChat,
-  SuperAgentChatSummary,
-  SuperAgentEngine,
+  SuperAgentArtifact, SuperAgentChat, SuperAgentChatSummary, SuperAgentEngine,
   SuperAgentExternalHandoff,
   SuperAgentExternalTaskSummary,
-  SuperAgentFeedbackReason,
-  SuperAgentFeedbackScene,
-  SuperAgentIntent,
+  SuperAgentFeedbackReason, SuperAgentFeedbackScene, SuperAgentIntent,
   SuperAgentInteractionTrack,
   SuperAgentModeId,
   SuperAgentPermissionMode,
@@ -31,9 +27,7 @@ import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from '../utils/cloudRuntime';
 import { getPrivateCacheEpoch, getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from '../motion/swrCache';
 import {
-  ANNOTATION_PNG_MAX_BYTES,
-  compressAnnotationPngDataUrl,
-  estimateDataUrlDecodedBytes,
+  ANNOTATION_PNG_MAX_BYTES, compressAnnotationPngDataUrl, estimateDataUrlDecodedBytes,
 } from './annotationImageCompression';
 
 const MAX_CACHED_CHATS = 24;
@@ -199,12 +193,13 @@ export function prefetchSuperAgentWorkspace(): void {
   }
 }
 
-async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, draft = draftHeaders()): Promise<T> {
   const owner = synchronizeCacheOwner();
+  const submission = (method === 'POST' || method === 'PATCH') && /^\/chats(?:\/|$)/.test(path) && !path.endsWith('/stop');
   const response = await gameFetch(`${SUPER_AGENT_API}${path}`, {
     method,
     ...(signal ? { signal } : {}),
-    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json', ...(submission ? draft : {}) }, body: JSON.stringify(body) }),
   });
   const text = await response.text();
   if (owner !== superAgentCacheOwner()) throw new DOMException('The active workspace changed.', 'AbortError');
@@ -215,6 +210,10 @@ async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal
     data = { error: text };
   }
   if (!response.ok) {
+    if (data?.code === 'DRAFT_OWNER_MISMATCH') {
+      const { reportAuthFailure } = await import('../gameHostBoundary/account');
+      await reportAuthFailure({ status: response.status, code: data.code });
+    }
     const error = new Error(typeof data?.error === 'string' ? data.error : `Request failed (${response.status})`);
     throw Object.assign(error, { status: response.status, ...(typeof data?.code === 'string' ? { code: data.code } : {}) });
   }
@@ -404,6 +403,7 @@ export async function createSuperAgentChat(body: {
   turn?: SuperAgentTurnInput;
 } = {}) {
   invalidateChatListCache();
+  const draft = draftHeaders();
   let res: { conversation: SuperAgentChat; turnStarted?: boolean };
   try {
     res = await saRequest<{ conversation: SuperAgentChat; turnStarted?: boolean }>('/chats', 'POST', body);
@@ -416,7 +416,7 @@ export async function createSuperAgentChat(body: {
   // A server from before OPEND-6641 (still serving during a rolling deploy) creates the conversation and ignores
   // the message: start it the old way.
   if (body.turn && res?.conversation && !res.turnStarted) {
-    return { conversation: (await startSuperAgentTurn(res.conversation.id, body.turn)).conversation };
+    return { conversation: (await startSuperAgentTurn(res.conversation.id, body.turn, draft)).conversation };
   }
   return { conversation: res.conversation };
 }
@@ -469,9 +469,9 @@ export async function deleteSuperAgentChat(id: string) {
   return saRequest<{ deleted: boolean }>(`/chats/${encodeURIComponent(id)}`, 'DELETE');
 }
 
-export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput) {
+export async function startSuperAgentTurn(id: string, input: SuperAgentTurnInput, draft = draftHeaders()) {
   invalidateChatListCache();
-  const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/turn`, 'POST', input);
+  const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/turn`, 'POST', input, undefined, draft);
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
   return res;
 }

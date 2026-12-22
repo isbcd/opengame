@@ -329,7 +329,21 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
   const provisionDev = createDevTenantProvisioner(deps.store, deps.config);
 
   return async (c, next) => {
+    const draftUser = c.req.header('x-studio-draft-user-id');
+    const draftWorkspace = c.req.header('x-studio-draft-workspace-id');
     const requestedWorkspaceId = c.req.header('x-openmotion-workspace-id') ?? null;
+    const state = c.req.header('x-studio-draft-state');
+    const hasDraft = state !== undefined || draftUser !== undefined || draftWorkspace !== undefined;
+    // A workspace selector must never change the session against which a draft is checked.
+    const workspace = hasDraft ? null : requestedWorkspaceId;
+    const accept = async (auth: AuthContext) => {
+      if (hasDraft && ((state !== 'owned' && state !== 'confirmed') || draftUser !== auth.userId || draftWorkspace !== auth.workspaceId ||
+        (requestedWorkspaceId !== null && requestedWorkspaceId !== auth.workspaceId))) {
+        return c.json({ code: 'DRAFT_OWNER_MISMATCH', error: 'Your session has expired. Sign in again to continue.' }, 409);
+      }
+      c.set('auth', auth);
+      await next();
+    };
 
     // Branch A: Explicit Authorization header (always validated strictly; never falls back on invalid token).
     const authHeader = c.req.header('authorization');
@@ -345,7 +359,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
         // assets_use/read returns a workspace-authorized URL for the selected version.
         const assetDownload = (c.req.method === 'GET' || c.req.method === 'HEAD')
           && /^\/motion-api\/assets\/[a-f0-9-]+\/versions\/[a-f0-9-]+\/file$/.test(c.req.path);
-        const rawAuth = await resolveBearerAuth(deps, oauthCfg, bearer, requestedWorkspaceId, provisionDev, assetDownload);
+        const rawAuth = await resolveBearerAuth(deps, oauthCfg, bearer, workspace, provisionDev, assetDownload);
         if (!rawAuth) {
           return c.json(
             {
@@ -358,9 +372,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
           );
         }
         const auth = await finalizeAuthContext(deps, rawAuth, 'api');
-        c.set('auth', auth);
-        await next();
-        return;
+        return await accept(auth);
       } catch (error) {
         if (isCloudError(error)) {
           return c.json(error.toJSON(), error.status as 400 | 401 | 403 | 404 | 409 | 500 | 501 | 503);
@@ -376,7 +388,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
       try {
         const resolved = await resolveBrowserSession(deps.store, sessionCookie, {
           authMode: deps.config.AUTH_MODE,
-          requestedWorkspaceId,
+          requestedWorkspaceId: workspace,
           cache: deps.cache,
         });
         if (!resolved) {
@@ -397,11 +409,9 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
           );
         }
         const auth = await finalizeAuthContext(deps, resolved.auth, 'web');
-        c.set('auth', auth);
         c.set('csrfTokenHash', resolved.csrfTokenHash);
         c.set('sessionTokenHash', resolved.tokenHash);
-        await next();
-        return;
+        return await accept(auth);
       } catch (error) {
         if (isCloudError(error)) {
           return c.json(error.toJSON(), error.status as 400 | 401 | 403 | 404 | 409 | 500 | 501 | 503);
@@ -413,9 +423,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
     // Branch C: Local `AUTH_MODE=dev` auto-provisioned single tenant.
     if (deps.config.AUTH_MODE === 'dev') {
       const auth = { ...(await provisionDev()), entry: 'web' as const };
-      c.set('auth', auth);
-      await next();
-      return;
+      return accept(auth);
     }
 
     // Branch D: Unauthenticated in OIDC mode.

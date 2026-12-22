@@ -11,6 +11,7 @@ import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { AUTH_PENDING_DRAFT_KEY, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
+import { safeSessionStorage } from '../utils/safeStorage';
 import { MotionApp } from './MotionApp';
 import { setPrivateSwrIdentity } from './swrCache';
 
@@ -380,7 +381,7 @@ it('creates exactly one blank project after a guest signs in from New project, r
 });
 
 it.each(['create_project', 'use_template'] as const)('does not automatically replay a %s intent after sign-in on another route', async action => {
-  const intent = saveAuthPendingDraft({
+  const intent = saveAuthPendingDraft({ owner: 'guest',
     action,
     templateId: action === 'use_template' ? 'custom-agents' : undefined,
     returnTo: action === 'use_template' ? '/explore?template=custom-agents' : '/motion',
@@ -413,7 +414,7 @@ function sessionPosts(calls: Call[]) {
 it('cancels scheduled automatic retries when the user leaves the saved route', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   history.replaceState(null, '', '/explore?template=custom-agents');
-  const intent = saveAuthPendingDraft({ action: 'use_template', templateId: 'custom-agents', returnTo: '/explore?template=custom-agents', autoResume: true });
+  const intent = saveAuthPendingDraft({ owner: 'guest', action: 'use_template', templateId: 'custom-agents', returnTo: '/explore?template=custom-agents', autoResume: true });
   const api = stubSignedInApi({ failures: 4 });
   await mountApp();
   expect(sessionPosts(api.calls)).toHaveLength(1);
@@ -430,7 +431,7 @@ it('cancels scheduled automatic retries when the user leaves the saved route', a
 it('closes the template detail and offers a usable Continue prompt once automatic retries are exhausted', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   history.replaceState(null, '', '/explore?template=custom-agents');
-  const intent = saveAuthPendingDraft({ action: 'use_template', templateId: 'custom-agents', returnTo: '/explore?template=custom-agents', autoResume: true });
+  const intent = saveAuthPendingDraft({ owner: 'guest', action: 'use_template', templateId: 'custom-agents', returnTo: '/explore?template=custom-agents', autoResume: true });
   const api = stubSignedInApi({ failures: 4 });
   await mountApp();
   expect(document.querySelector('dialog[aria-label="Template preview"][open]')).not.toBeNull();
@@ -458,7 +459,7 @@ it('closes the template detail and offers a usable Continue prompt once automati
 it('resumes again when a later sign-in in the same page re-saves the same intent after the retry chain ended', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   history.replaceState(null, '', '/explore?template=custom-agents');
-  const intent = saveAuthPendingDraft({ action: 'use_template', templateId: 'custom-agents', returnTo: '/explore?template=custom-agents', autoResume: true });
+  const intent = saveAuthPendingDraft({ owner: 'guest', action: 'use_template', templateId: 'custom-agents', returnTo: '/explore?template=custom-agents', autoResume: true });
   const api = stubSignedInApi({ failures: 4 });
   await mountApp();
   await exhaustAutomaticRetries();
@@ -508,4 +509,33 @@ it('retains an empty NB3 hub intent across sign-in before a prompt has been ente
   } finally {
     clearPersistedStudioDraft(key);
   }
+});
+
+it.each(['create_project', 'use_template'] as const)('blocks expired account auto-resume for %s after a different login', async action => {
+  history.replaceState(null, '', '/motion');
+  const { bindDraftAccount } = await import('./draftSubmission');
+  bindDraftAccount({ state: 'signed-in', userId: 'original', activeWorkspace: { id: 'ws-1' } } as Parameters<typeof bindDraftAccount>[0]);
+  const saved = saveAuthPendingDraft({ action, templateId: TEMPLATE.id, instruction: 'private', autoResume: true });
+  resetAccountSummaryCacheForTest();
+  setCloudAuthHint('authenticated');
+  const api = stubSignedInApi({ failures: 0 });
+  await mountApp();
+  expect(api.calls.some(call => call.path.endsWith('/account/summary'))).toBe(true);
+  expect(api.calls.filter(call => call.method === 'POST' && /\/(projects|sessions|artifacts)$/.test(call.path))).toEqual([]);
+  expect(api.createdProjects()).toEqual([]);
+  expect(safeSessionStorage()!.getItem(AUTH_PENDING_DRAFT_KEY)).toContain(saved.idempotencyKey);
+});
+
+it('allows one manual Continue after a guest signs in and never replays it on its own', async () => {
+  history.replaceState(null, '', '/motion');
+  const intent = saveAuthPendingDraft({ owner: 'guest', action: 'create_project', instruction: 'Guest request' });
+  const api = stubSignedInApi({ failures: 0 });
+  await mountApp();
+  expect(api.createdProjects()).toEqual([]);
+  const resume = host.querySelector<HTMLButtonElement>('[data-kind="pending_draft"] button[data-primary]');
+  expect(resume).toBeTruthy();
+  await act(async () => resume!.click());
+  await settle(() => api.createdProjects().length === 1);
+  expect(api.calls.filter(call => call.method === 'POST' && call.body.requestId === intent.idempotencyKey)).toHaveLength(1);
+  expect(api.createdProjects()).toEqual([CREATED]);
 });

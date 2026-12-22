@@ -1,3 +1,5 @@
+import { draftHeaders } from '../motion/draftSubmission';
+import { reportAuthFailure } from '../gameHostBoundary/account';
 import {
   designRoutes, isDesignScenario, normalizeDesignScenario,
   type DesignComment, type DesignCommentAnchor, type DesignEditorApp, type DesignExportFormat,
@@ -34,6 +36,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.method === 'POST' && (url === designRoutes.projects || url.endsWith('/duplicate')) ? draftHeaders() : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -48,6 +51,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       else if (typeof payload?.error === 'string') message = payload.error;
       else if (typeof payload?.message === 'string') message = payload.message;
     } catch { /* non-JSON error body */ }
+    if (code === 'DRAFT_OWNER_MISMATCH') await reportAuthFailure({ status: res.status, code });
     throw new DesignApiError(code, message, res.status);
   }
   return res.json() as Promise<T>;
