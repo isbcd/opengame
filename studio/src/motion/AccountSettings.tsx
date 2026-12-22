@@ -33,7 +33,7 @@ import type { StudioDestination } from './creativeStudios';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
 import { Tooltip } from "../components/ui/Tooltip";
 import { Select } from '../components/ui/Select';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
@@ -695,6 +695,8 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const enabled = options?.enabled ?? true;
   const eager = options?.eager ?? true;
   const recheckOnReturn = options?.recheckOnReturn;
+  const verifyOnReturn = useRef(recheckOnReturn);
+  useLayoutEffect(() => { verifyOnReturn.current = recheckOnReturn; }, [recheckOnReturn]);
   const [localAccount, setLocalAccount] = useState<CloudAccountSummary | null>(null), [error, setError] = useState(false);
   const hostedAccount = useSyncExternalStore(
     subscribeHostedAccount,
@@ -728,7 +730,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       if (cloud) {
         const result = await readHostedAccountSummaryWithRaw(billing, coalesce, knownGuest, stamp, pending);
         if (superseded()) return;
-        const verifyLogout = checkingLogout || (recheckOnReturn && hasConfirmedAccount());
+        const verifyLogout = checkingLogout || (verifyOnReturn.current && hasConfirmedAccount());
         if (verifyLogout && result.account.state === 'signed-out') {
           if (!result.confirmedGuest) { setError(true); return; }
           const leavingAccount = hasConfirmedAccount();
@@ -800,7 +802,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
     } finally {
       if (cloud && checkingLogout === pendingMergedSessionSignOut && !superseded()) pendingMergedSessionSignOut = null;
     }
-  }, [cloud, setAccount, recheckOnReturn]);
+  }, [cloud, setAccount]);
   useEffect(() => {
     if (!enabled) return;
     if (eager) {

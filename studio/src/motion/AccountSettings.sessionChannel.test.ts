@@ -34,6 +34,7 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
   isCloudWebMode: () => true,
 }));
 
+import { leavePrivatePageAfterMergedLogout } from './mergedLogoutNavigation';
 import { STUDIO_DRAFTS_STORAGE_KEY } from './studioDraftSession';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { OD_SILENT_SIGNIN_OPT_OUT_KEY } from './odSilentSignIn';
@@ -362,3 +363,29 @@ it.each(['public page', 'same account login', 'account switch', 'private page'])
     }
   },
 );
+
+it.each([
+  ['/studio/agent#project/film', false],
+  ['/studio/explore#project/film', false],
+  ['/studio/?page=explore#project/film', false],
+  ['/studio/editor#project/film', true],
+  ['/studio/editor/film', true],
+  ['/studio/?page=editor#project/film', true],
+  ['/studio/brand-kit', false],
+  ['/studio/brand-kit/official', false],
+  ['/studio/brand-kit/new', false],
+  ['/studio/brand-kit/mine', true],
+  ['/studio/brand-kit/kit-a', true],
+  ['/studio/?page=brand-kit&kit=mine', true],
+] as const)('checks the active route on confirmed logout at %s', async (path, leave) => {
+  setPrivateSwrIdentity(null);
+  hooks.redirect.mockClear();
+  history.replaceState(null, '', path);
+  try {
+    leavePrivatePageAfterMergedLogout(() => 1);
+    await Promise.resolve();
+    expect(hooks.redirect).toHaveBeenCalledTimes(leave ? 1 : 0);
+  } finally {
+    history.replaceState(null, '', '/');
+  }
+});
