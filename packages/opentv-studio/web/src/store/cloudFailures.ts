@@ -1,4 +1,4 @@
-import type { WorkflowJob } from '@shared/types';
+import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
 import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-limit.ts';
 import type { CloudJob } from '../api/cloudJobs.ts';
 import { cloudEn, cloudZh } from '../i18n/cloud.ts';
