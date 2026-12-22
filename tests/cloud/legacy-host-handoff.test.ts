@@ -990,6 +990,57 @@ for (const fromLegacy of [true, false]) {
 }
 
 describe('console logout account binding', () => {
+  it('ODSM-071 refuses a logout pinned to A after Studio switches to B', async () => {
+    const gateway = 'gateway.example.test';
+    const f = await fixture({ config: makeConfig({
+      APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: gateway,
+    }) });
+    const userA = await f.user('A');
+    const userB = await f.user('B');
+    const a = await createBrowserSession(f.store, userA);
+    const b = await createBrowserSession(f.store, userB);
+    const response = await f.app.request('/studio/auth/logout', {
+      method: 'POST',
+      headers: {
+        ...GATEWAY, host: gateway, origin: SITE,
+        cookie: SESSION_COOKIE_NAME + '=' + b.token,
+        'X-Expected-App-User-Id': 'app_A',
+      },
+    });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { ok: false, code: 'ACCOUNT_MISMATCH' });
+    assert.equal(response.headers.has('set-cookie'), false);
+    assert.equal(await signedIn(f, a.token), userA.userId);
+    assert.equal(await signedIn(f, b.token), userB.userId);
+    assert.deepEqual(f.stoppedPilotSessions, []);
+  });
+
+  it('ODSM-073 returns 409 without repeating revocation when the logout response is lost', async () => {
+    const gateway = 'gateway.example.test';
+    const f = await fixture({ config: makeConfig({
+      APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: gateway,
+    }) });
+    const session = await createBrowserSession(f.store, await f.user());
+    const logout = () => f.app.request('/studio/auth/logout', {
+      method: 'POST',
+      headers: {
+        ...GATEWAY, host: gateway, origin: SITE,
+        cookie: SESSION_COOKIE_NAME + '=' + session.token,
+        'X-Expected-App-User-Id': 'usr_app_1',
+      },
+    });
+    // The server committed the first request, but the browser never received Set-Cookie.
+    assert.equal((await logout()).status, 200);
+    assert.equal(await signedIn(f, session.token), null);
+    assert.deepEqual(f.stoppedPilotSessions, [session.tokenHash]);
+    const retry = await logout();
+    assert.equal(retry.status, 409);
+    assert.deepEqual(await retry.json(), { ok: false, code: 'ACCOUNT_MISMATCH' });
+    assert.equal(retry.headers.has('set-cookie'), false);
+    assert.equal(await signedIn(f, session.token), null);
+    assert.deepEqual(f.stoppedPilotSessions, [session.tokenHash]);
+  });
+
   for (const prefix of ['', '/studio']) {
     it('checks the expected account before any logout side effects at ' + prefix + '/auth/logout', async () => {
       const gateway = 'gateway.example.test';
@@ -1218,6 +1269,54 @@ describe('L17 passthrough top-level silent sign-in', () => {
     };
     return { start, step, jar, request, f };
   }
+
+  it('ODSM-064 leaves no partial session after an interrupted legacy hop and signs in once on re-entry', async t => {
+    const { f, step, jar } = await sharedBrowser(false);
+    const account = await f.user();
+    const original = await createBrowserSession(f.store, account);
+    const created = t.mock.method(f.store, 'createSession');
+    const issueTicket = async (id: string) => {
+      const params = new URLSearchParams({ returnTo, attempt: id });
+      const old = await step('/studio/auth/legacy-handoff/start?' + params);
+      assert.equal(old.origin + old.pathname, APP + '/auth/legacy-handoff');
+      const page = await f.app.request(old.pathname + old.search, {
+        headers: { ...NAV, cookie: SESSION_COOKIE_NAME + '=' + original.token },
+      });
+      assert.equal(page.status, 302);
+      assert.equal(await page.text(), '');
+      const next = new URL(page.headers.get('location')!);
+      assert.equal(next.origin + next.pathname, SITE + '/studio/auth/legacy-handoff/complete');
+      assert.ok(next.searchParams.get('code'));
+      assert.ok(next.href.endsWith('#'));
+      return next;
+    };
+
+    // Close the tab after the old host issues the ticket, before requesting complete.
+    const abandoned = await issueTicket(attempt);
+    const probe = await f.app.request('/studio/auth/session', {
+      headers: { ...GATEWAY, cookie: [...jar].map(([key, value]) => key + '=' + value).join('; ') },
+    });
+    assert.equal(probe.status, 200);
+    assert.equal((await probe.json()).authenticated, false);
+    assert.equal(created.mock.callCount(), 0);
+
+    const retry = await issueTicket('b'.repeat(32));
+    assert.ok(retry.searchParams.get('code') !== abandoned.searchParams.get('code'));
+    assert.notEqual(retry.searchParams.get('sh'), abandoned.searchParams.get('sh'));
+    assert.equal((await step(retry.href)).href, SITE + returnTo + '#');
+    const token = jar.get(SESSION_COOKIE_NAME)!;
+    const session = await f.store.findActiveSessionByTokenHash(sha256Hex(token));
+    assert.equal(session?.userId, account.userId);
+    assert.equal(session?.workspaceId, account.workspaceId);
+    assert.equal(await signedIn(f, original.token), account.userId);
+    assert.equal(created.mock.callCount(), 1);
+
+    // Even a delayed delivery from the closed tab must leave the new session intact.
+    assert.equal((await step(abandoned.href)).href, SITE + returnTo + '#');
+    assert.ok(jar.get(SESSION_COOKIE_NAME) === token);
+    assert.equal(await signedIn(f, token), account.userId);
+    assert.equal(created.mock.callCount(), 1);
+  });
 
   for (const dual of [false, true]) {
     it(`reconciles independent starts before overlapping completions (dual=${dual})`, async t => {
