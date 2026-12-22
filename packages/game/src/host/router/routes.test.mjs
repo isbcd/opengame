@@ -5,9 +5,16 @@ import { productApiPrefix } from "@opendesignai/contracts";
 import { currentReturnToPath } from "../account/index.ts";
 import { bindGameHost } from "../binding.ts";
 import { gameArtifactPath, gamePortalRoot, replaceGameUrl, focusRunningTask, notifyGameBuild } from "../chrome/boundary.ts";
-import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from "./handoff.ts";
+import {
+  consumeSuperAgentHandoff,
+  consumeSuperAgentHandoffEntry,
+  holdSuperAgentHandoff,
+  isOptimisticAutoSendHandoff,
+  queueSuperAgentHandoff,
+  subscribeSuperAgentHandoff,
+} from "./handoff.ts";
 import { openWorkspaceLink, resolveWorkspaceLink } from "./workspaceLink.ts";
-import { createGameRoute, gamePage, knownPage, legacyGameRedirect, updateGamePage } from "./routes.ts";
+import { createGameRoute, gamePage, knownPage, legacyGameRedirect, navigateShell, updateGamePage } from "./routes.ts";
 
 function mounted(t, basePath = "/studios/game") {
   const window = new Window({ url: "https://shell.example" + basePath + "?source=feed#stage" });
@@ -58,6 +65,23 @@ test("the router strips only the supplied basename and rejects escaping URLs", a
   await assert.rejects(route.go("/"), { name: "AbortError" });
 });
 
+test("cross-product links hand canonical paths to the shell under any Game mount", async (t) => {
+  // The shell owns the public URL of other products; the Studio site shell rewrites these paths.
+  for (const basePath of ["/studios/game", "/studio/game"]) await t.test(basePath, async (t) => {
+    const host = mounted(t, basePath);
+    await host.route.openProject("design", "d 1");
+    await host.route.openProject("motion", "m/1");
+    for (const to of ["/motion/agent?mode=video", "/motion/editor", "/motion/assets/a?version=v", "/settings/brand-kit?brandKit=k"]) {
+      await navigateShell(host, to);
+    }
+    assert.deepEqual(host.chrome.navigate.mock.calls.map(call => call.arguments[0].to), [
+      "/motion/design/projects/d%201", "/motion/editor/m%2F1",
+      "/motion/agent?mode=video", "/motion/editor", "/motion/assets/a?version=v", "/settings/brand-kit?brandKit=k",
+    ]);
+    await assert.rejects(navigateShell(host, "https://outside.example/motion"), /Invalid shell destination/);
+  });
+});
+
 test("focus, portals and background notices stay inside the active Game", (t) => {
   const { document, root, portalRoot, notifyBuild } = mounted(t);
   const task = '<div class="om-sa-sidebar"><button class="om-sa-chat-row-btn"><span data-state="running"></span></button></div>';
@@ -82,6 +106,15 @@ test("handoffs are consumed once and expire on account change or remount", (t) =
   assert.equal(next.mock.callCount(), 1);
   assert.equal(consumeSuperAgentHandoff(), payload);
   assert.equal(consumeSuperAgentHandoff(), null);
+  queueSuperAgentHandoff({ prompt: "staged", autoSend: true, newChat: true }, { announce: false });
+  assert.equal(next.mock.callCount(), 1);
+  const staged = consumeSuperAgentHandoffEntry();
+  assert.ok(staged);
+  assert.equal(isOptimisticAutoSendHandoff(staged.payload), true);
+  holdSuperAgentHandoff(staged);
+  const restored = consumeSuperAgentHandoffEntry();
+  assert.equal(restored?.id, staged.id);
+  assert.equal(restored?.queuedAt, staged.queuedAt);
   holdSuperAgentHandoff(payload);
   account.subscribe.mock.calls[0].arguments[0]();
   assert.equal(consumeSuperAgentHandoff(), null);

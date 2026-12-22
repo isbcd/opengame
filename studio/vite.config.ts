@@ -3,11 +3,12 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { build as esbuild } from 'esbuild';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveDesignSystemFile } from '../packages/design-system/index.js';
 import { isDisplayableCommunityItem, type CommunityFeedItem } from '../shared/game-community-feed.ts';
+import { isListedGameTemplate } from '../shared/game-contract.ts';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
 import {
   createSentryVitePlugins,
@@ -15,6 +16,7 @@ import {
 } from '../packages/observability/vite.ts';
 import { openmotionI18nPlugin } from './vite-i18n-plugin';
 import { studioPreviewAssets } from '../scripts/studio-preview-assets';
+import { renderStudioBuiltUrl } from './src/utils/builtAssetUrl';
 
 const local = (file: string) => fileURLToPath(new URL(file, import.meta.url));
 const studioPreviews = studioPreviewAssets(local('..'));
@@ -30,6 +32,19 @@ const bundledCommunityItemIds = (
 )
   .filter(isDisplayableCommunityItem)
   .map(item => item.id);
+const bundledGameIds = readdirSync(local('../templates/games'), { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && isListedGameTemplate(entry.name) && existsSync(local(`../templates/games/${entry.name}/game.json`)))
+  .map(entry => entry.name)
+  .sort();
+const hostedGamePreviewUrls = Object.fromEntries(
+  (
+    JSON.parse(readFileSync(local('../repository-media.json'), 'utf8')) as {
+      files: Array<{ path: string; url: string }>;
+    }
+  ).files
+    .filter(file => file.path.startsWith('library/game-previews/'))
+    .map(file => [file.path.slice('library/game-previews/'.length).replace(/\.mp4$/i, ''), file.url]),
+);
 
 function openmotionBootLoadingPlugin() {
   let bootCss = '';
@@ -298,6 +313,7 @@ function openmotionTrimBundledGameI18nPlugin() {
 export default defineConfig({
   base: '/',
   root: local('./'),
+  experimental: { renderBuiltUrl: renderStudioBuiltUrl },
   plugins: [openmotionBootLoadingPlugin(), openmotionPreloadMainPlugin(), openmotionLexicalScanFormattingPlugin(), openmotionTrimBundledGameI18nPlugin(), react(), tailwindcss(), openmotionI18nPlugin(), {
     name: 'openmotion-design-system',
     configureServer(server) {
@@ -330,6 +346,8 @@ export default defineConfig({
     __STUDIO_VERSION__: JSON.stringify('0.9.7'),
     __STUDIO_PREVIEW_URLS__: JSON.stringify(skillPreviewUrls),
     __MODEL_HUB_PREVIEW_URLS__: JSON.stringify(modelHubPreviewUrls),
+    __HOSTED_GAME_PREVIEW_URLS__: JSON.stringify(hostedGamePreviewUrls),
+    __BUNDLED_GAME_IDS__: JSON.stringify(bundledGameIds),
     __GAME_COMMUNITY_ITEM_IDS__: JSON.stringify(bundledCommunityItemIds),
     __OM_BUILD_PRODUCT__: JSON.stringify(resolveNodeProductId()),
     ...(!process.env.VITEST ? { 'import.meta.env.VITE_HYPERFRAMES_NO_TELEMETRY': JSON.stringify('1') } : {}),

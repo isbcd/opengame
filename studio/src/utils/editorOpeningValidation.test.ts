@@ -205,3 +205,12 @@ it("does not turn unrelated changes into repeated tree queries on an active proj
   expect(tree.revision).toBe("r2");
   expect(calls).toBe(2);
 });
+
+it("recognizes the editor preload a merged-site document serves under the API prefix", async () => {
+  document.head.innerHTML = '<meta name="od-public-base" content="/studio" data-origin="' + location.origin
+    + '" data-api="/studio/_api/site" data-auth="/studio/_api/game" data-assets="/studio-assets/game/b1">'
+    + '<link rel="preload" data-editor-bootstrap href="/studio/_api/site/api/projects/project-a?view=editor">';
+  const boot = await import("./editorOpeningValidation");
+  expect(boot.hasEditorOpeningPreload(project)).toBe(true);
+  expect(boot.hasEditorOpeningPreload("project-b")).toBe(false);
+});

@@ -34,8 +34,14 @@ const TOKEN_LIKE_FIELD_PATTERN = /(?:^|[_.-])(?:og_pt[tr]|om_[a-z]{2,4}|sk[-_]|v
 const CREDENTIAL_TOKEN_PATTERN =
   /(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43}|om_(?:pat|oat|ort|gpt|dpt|csec)_[\w.-]+|og_pt[tr]_[\w.-]+|sk-amr-[\w.-]+|sk_(?:live|test)_[\w-]+|vela_[\w.-]{8,}|Bearer\s+[A-Za-z0-9._~+/-]{8,}=*)/gi;
 
+// One-time AMR handoff tickets (`oth_…`) and any `ticket=` query value, e.g. a handoff URL in an error.
+const HANDOFF_TICKET_PATTERN = /([?&]ticket=)[^&#\s"'<>]+|\both_[\w-]{16,}/gi;
+
 export function redactString(input: string): string {
-  return input.replace(URL_CREDENTIALS_PATTERN, '$1[REDACTED]$3').replace(CREDENTIAL_TOKEN_PATTERN, '[REDACTED]');
+  return input
+    .replace(URL_CREDENTIALS_PATTERN, '$1[REDACTED]$3')
+    .replace(CREDENTIAL_TOKEN_PATTERN, '[REDACTED]')
+    .replace(HANDOFF_TICKET_PATTERN, (_match, queryPrefix?: string) => (queryPrefix ? `${queryPrefix}[REDACTED]` : '[REDACTED]'));
 }
 
 export function extractRejectedField(error: unknown): string | undefined {

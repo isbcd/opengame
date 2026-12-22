@@ -37,6 +37,8 @@ let delayedJobs: ReturnType<typeof deferred<{ jobs: GenerationJob[] }>> | undefi
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 beforeEach(() => {
   vi.useFakeTimers(); vi.clearAllMocks(); jobs = []; chats = []; offline = false; delayedJobs = undefined; submitted = job();
+  // Keep page and billing CTA telemetry inside the DOM test.
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}'));
   vi.mocked(assetRequest).mockImplementation(async args => {
     if (args.action === 'jobs') {
       if (delayedJobs) { const pending = delayedJobs; delayedJobs = undefined; return pending.promise; }
@@ -51,7 +53,7 @@ beforeEach(() => {
   vi.mocked(gatewayRequest).mockImplementation(async () => ({ conversations: structuredClone(chats) }));
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.useRealTimers(); });
 async function flush() { await act(async () => { await vi.advanceTimersByTimeAsync(0); }); }
 async function render() { await act(async () => root.render(<AssetsPage active />)); await flush(); }
 async function click(name: string) {
@@ -181,4 +183,117 @@ it('still refreshes on initial hydration when a delayed or retried first jobs po
   offline = false;
   await tick();
   expect(listCalls()).toBe(2);
+});
+
+function mcpVideo(id: string, createdAt: number, own = true) {
+  return {
+    ...job(id, createdAt + 1, 'failed'),
+    createdAt,
+    ownExternalMcpJob: own,
+    library: undefined,
+    saveToLibrary: true,
+    errorCode: 'insufficient_balance',
+    error: 'Your OpenDesign balance is too low for this request.',
+    modality: 'video' as const,
+    model: { ...job().model, provider: 'opendesign' as const, id: 'opendesign:magi-2', modelId: 'magi-2', modality: 'video' as const },
+  };
+}
+
+it('shows one actionable card for fast external balance failures without replaying history or resubmitting', async () => {
+  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+  const cards = () => container.querySelectorAll('[data-monetization-gate="balance"]');
+  jobs = [mcpVideo('history', 10)];
+  await render();
+  expect(cards()).toHaveLength(0);
+  jobs = [{ ...mcpVideo('other-account', 15, false), state: 'running', errorCode: undefined, error: undefined }, ...jobs];
+  await tick();
+  jobs = [mcpVideo('other-account', 15, false), ...jobs.slice(1)];
+  await tick();
+  expect(cards()).toHaveLength(0);
+  jobs = [...[1, 2, 3, 4].map(i => mcpVideo('batch-' + i, 20 + i)), ...jobs];
+  await tick();
+  expect(cards()).toHaveLength(1);
+  expect(container.textContent).toContain('Your OpenDesign balance is too low');
+  await tick();
+  expect(cards()).toHaveLength(1);
+  expect(getMonetizationGateSnapshot()).toBeNull();
+  try {
+    await click('Top up credits');
+    expect(getMonetizationGateSnapshot()?.reason).toBe('insufficient_balance');
+    expect(getMonetizationGateSnapshot()?.onRecovered).toBeUndefined();
+  } finally { closeMonetizationGate(); }
+  await click('Dismiss');
+  jobs = [mcpVideo('next-batch', 28), ...jobs];
+  await tick();
+  expect(cards()).toHaveLength(0);
+  jobs = [{ ...mcpVideo('recovered', 30), state: 'completed', errorCode: undefined, error: undefined }, ...jobs];
+  await tick();
+  expect(cards()).toHaveLength(0);
+  jobs = [mcpVideo('new-failure', 40), ...jobs];
+  await tick();
+  expect(cards()).toHaveLength(1);
+  expect(vi.mocked(assetRequest).mock.calls.some(([args]) => args.action === 'generate')).toBe(false);
+});
+
+it('clears live external failures on account or workspace change and ignores in-flight responses', async () => {
+  const { setPrivateSwrIdentity } = await import('./swrCache');
+  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'one' });
+  try {
+    await render();
+    jobs = [mcpVideo('a-only', 20)];
+    await tick();
+    expect(container.querySelector('[data-monetization-gate="balance"]')).not.toBeNull();
+    const pending = deferred<{ jobs: GenerationJob[] }>();
+    delayedJobs = pending;
+    await tick();
+    jobs = [mcpVideo('historical', 30)];
+    await act(async () => { setPrivateSwrIdentity({ userId: 'b', workspaceId: 'two' }); });
+    await flush();
+    await act(async () => pending.resolve({ jobs: [mcpVideo('delayed-a', 40)] }));
+    await tick();
+    expect(container.querySelector('[data-monetization-gate="balance"]')).toBeNull();
+    jobs = [mcpVideo('b-only', 50), ...jobs];
+    await tick();
+    expect(container.querySelectorAll('[data-monetization-gate="balance"]')).toHaveLength(1);
+  } finally { await act(async () => { setPrivateSwrIdentity(null); }); }
+});
+
+it('groups new external audio failures in Sound Studio even when no running job was observed', async () => {
+  const { sceneDestination } = await import('./creativeStudios');
+  const { studioScenes } = await import('../../../shared/studio-catalog');
+  const { WorkspaceChromeContext } = await import('./WorkspaceChromeContext');
+  const model = {
+    id: 'opendesign:music', provider: 'opendesign', modelId: 'music', label: 'Music',
+    modality: 'audio' as const, mode: 'text-to-audio' as const, source: 'live' as const,
+  };
+  const audio = (id: string, time: number, own = true) => ({
+    ...mcpVideo(id, time, own), prompt: id, modality: 'audio' as const, model,
+  });
+  const studio = {
+    destination: sceneDestination(studioScenes.find(scene => scene.id === 'music')!),
+    soundTab: 'music' as const, draftKey: 'sound/music', chooseModel: vi.fn(), remember: vi.fn(),
+    catalog: {
+      catalog: { models: [model], status: { routes: { audio: model.id }, providers: [{ id: 'opendesign', label: 'OpenDesign', available: true }] } },
+      failed: false, retry: vi.fn(),
+    },
+  };
+  const cards = () => container.querySelectorAll('.om-sound-failed-row [data-monetization-gate="balance"]');
+  jobs = [audio('historical', 1)];
+  await act(async () => root.render(
+    <WorkspaceChromeContext.Provider value={{ openModelSettings: vi.fn() } as never}>
+      <AssetsPage active studio={studio} />
+    </WorkspaceChromeContext.Provider>,
+  ));
+  await flush();
+  expect(cards()).toHaveLength(0);
+  jobs = [audio('other-user', 2, false), ...jobs];
+  await tick();
+  expect(cards()).toHaveLength(0);
+  jobs = [audio('second', 4), audio('first', 3), ...jobs];
+  await tick();
+  expect(cards()).toHaveLength(1);
+  expect(container.querySelector('.om-sound-failed-row')?.textContent).toContain('first');
+  jobs = [{ ...audio('recovered', 5), state: 'completed', errorCode: undefined, error: undefined }, ...jobs];
+  await tick();
+  expect(cards()).toHaveLength(0);
 });

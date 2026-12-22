@@ -269,3 +269,78 @@ test('optional media pulls restore exact bytes, reuse valid files and reject cor
   await symlink(path.join(directory, 'repository-media.json'), path.join(directory, lock.path));
   await assert.rejects(pullMedia(directory, undefined, fetcher), /symlinks/);
 });
+
+test('publishMedia bypasses negative-cached CDN 404s on post-write verification without weakening integrity checks', async () => {
+  const f = fixture(), lock = (await prepareMediaCleanup(f.inputs(), f.read)).media[0];
+  let stored = false, puts = 0;
+  const requested: string[] = [];
+  const staleBareFetcher = (async (url: string | URL | Request, init?: RequestInit) => {
+    const target = new URL(String(url));
+    requested.push(`${init?.method ?? 'GET'} ${target.pathname}${target.search}`);
+    if (init?.method === 'HEAD') return new Response(null, { status: stored ? 200 : 404 });
+    // Simulate a Cloudflare edge cache serving a stale 404 for the bare URL while origin serves 200.
+    if (!target.searchParams.has('verify')) return new Response(null, { status: 404 });
+    return new Response(stored ? new Uint8Array(f.bytes) : null, { status: stored ? 200 : 404 });
+  }) as typeof fetch;
+  const baseOptions = {
+    endpoint: 'https://example.r2.cloudflarestorage.com',
+    bucket: 'test-media',
+    verifyRetryDelaysMs: [0, 0, 0],
+    run: async () => { puts++; stored = true; },
+  };
+  await publishMedia(lock, f.bytes, { ...baseOptions, fetcher: staleBareFetcher });
+  assert.equal(puts, 1);
+  assert(requested.some(entry => entry.includes('?verify=')), 'expected cache-busted verification probe');
+  // Already-uploaded object where HEAD returns 200 but bare GET still hits stale cached 404.
+  requested.length = 0;
+  await publishMedia(lock, f.bytes, { ...baseOptions, fetcher: staleBareFetcher });
+  assert.equal(puts, 1);
+  assert(requested.some(entry => entry.includes('?verify=')), 'expected cache-busted verification probe after HEAD 200');
+  // Propagation lag: bare GET + first cache-busted probe return 404, second probe succeeds.
+  const lagProbes: string[] = [];
+  await publishMedia(lock, f.bytes, {
+    ...baseOptions,
+    fetcher: (async (url: string | URL | Request, init?: RequestInit) => {
+      const target = new URL(String(url));
+      if (init?.method === 'HEAD') return new Response(null, { status: 200 });
+      if (!target.searchParams.has('verify')) return new Response(null, { status: 404 });
+      lagProbes.push(target.href);
+      return lagProbes.length === 1
+        ? new Response(null, { status: 404 })
+        : new Response(new Uint8Array(f.bytes), { status: 200 });
+    }) as typeof fetch,
+  });
+  assert.equal(lagProbes.length, 2);
+  assert.equal(new Set(lagProbes).size, 2, 'each propagation retry must use a distinct cache-busting query');
+  // Truly missing object still fails with HTTP 404 after exhausting all distinct cache-busted probes.
+  const failedProbes: string[] = [];
+  await assert.rejects(
+    publishMedia(lock, f.bytes, {
+      ...baseOptions,
+      run: async () => {},
+      fetcher: (async (url: string | URL | Request, init?: RequestInit) => {
+        const target = new URL(String(url));
+        if (init?.method !== 'HEAD' && target.searchParams.has('verify')) failedProbes.push(target.href);
+        return new Response(null, { status: 404 });
+      }) as typeof fetch,
+    }),
+    /HTTP 404/,
+  );
+  assert.equal(failedProbes.length, 3);
+  assert.equal(new Set(failedProbes).size, 3, 'all three failure probes must use distinct cache-busting URLs');
+  // Corrupted object on the cache-busted probe fails immediately on SHA-256 mismatch.
+  let probeCalls = 0;
+  await assert.rejects(
+    publishMedia(lock, f.bytes, {
+      ...baseOptions,
+      fetcher: (async (url: string | URL | Request, init?: RequestInit) => {
+        if (init?.method === 'HEAD') return new Response(null, { status: 200 });
+        if (!new URL(String(url)).searchParams.has('verify')) return new Response(null, { status: 404 });
+        probeCalls++;
+        return new Response(new Uint8Array(Buffer.alloc(lock.bytes)), { status: 200 });
+      }) as typeof fetch,
+    }),
+    /SHA-256 mismatch/,
+  );
+  assert.equal(probeCalls, 1);
+});

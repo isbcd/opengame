@@ -1,4 +1,4 @@
-import { UnrecoverableError } from 'bullmq';
+import { TerminalMediaJobError } from './media-job-failure.ts';
 import { and, eq } from 'drizzle-orm';
 import { isTransientNetworkError } from '../../gateway/network.ts';
 import { isCloudError } from '../contracts/errors.ts';
@@ -10,6 +10,8 @@ import { jobs } from '../db/schema/jobs.ts';
 import { jobChannel, projectChannel } from '../infra/redis.ts';
 import type { MediaIngestDeps } from './media-ingest.ts';
 
+export { TerminalMediaJobError as TerminalMediaImportError } from './media-job-failure.ts';
+
 export function isTransientStatus(status: number | undefined): boolean {
   return status === 408 || status === 425 || status === 429 || (status !== undefined && status >= 500 && status < 600);
 }
@@ -19,8 +21,8 @@ type ImportFailureKind = 'rejected' | 'transient' | 'internal';
 function classifyImportFailure(error: unknown, downloading: boolean): ImportFailureKind {
   if (isCloudError(error)) {
     if (error.retryable === true) return 'transient';
-    if (error.retryable !== false && (isTransientStatus(error.status) || error.code === 'BLOB_GC_IN_PROGRESS')) {
-      return 'transient';
+    if (isTransientStatus(error.status) || error.code === 'BLOB_GC_IN_PROGRESS') {
+      return error.retryable === false ? 'internal' : 'transient';
     }
     switch (error.code) {
       case 'INVALID_ARGUMENT':
@@ -28,6 +30,7 @@ function classifyImportFailure(error: unknown, downloading: boolean): ImportFail
       case 'SSRF_BLOCKED':
       case 'ASSET_TOO_LARGE':
       case 'LIBRARY_STORAGE_LIMIT':
+      case 'LIBRARY_QUOTA_EXCEEDED':
       case 'NOT_FOUND':
       case 'PROJECT_NOT_FOUND':
       case 'PROJECT_TRASHED':
@@ -47,31 +50,12 @@ function classifyImportFailure(error: unknown, downloading: boolean): ImportFail
     status?: number;
     $metadata?: { httpStatusCode?: number };
   } | undefined;
-  if (downloading && (err?.code ?? err?.cause?.code) === 'ENOTFOUND') return 'rejected';
+  const code = err?.code ?? err?.cause?.code;
+  if (downloading && (code === 'ENOTFOUND' || code === 'ERR_TLS_CERT_ALTNAME_INVALID')) return 'rejected';
   if (isTransientStatus(err?.status ?? err?.$metadata?.httpStatusCode) || isTransientNetworkError(error)) {
     return 'transient';
   }
   return 'internal';
-}
-
-/** BullMQ stops on this error. Keep the original exception for the worker's structured failure log. */
-export class TerminalMediaImportError extends UnrecoverableError {
-  readonly rejected: boolean;
-  readonly code?: string;
-  readonly status?: number;
-
-  constructor(message: string, cause: unknown, rejected: boolean) {
-    super(message);
-    this.name = 'UnrecoverableError';
-    this.cause = cause;
-    this.rejected = rejected;
-    if (isCloudError(cause)) {
-      this.code = cause.code;
-      this.status = cause.status;
-    } else if (cause instanceof Error && 'code' in cause && typeof cause.code === 'string') {
-      this.code = cause.code;
-    }
-  }
 }
 
 export async function failMediaImport(
@@ -94,7 +78,7 @@ export async function failMediaImport(
   const upload = 'uploadId' in payload;
   const message = error instanceof Error ? error.message : upload ? 'Upload commit failed' : 'URL import failed';
   const errorCode = isCloudError(error) ? error.code : upload ? 'UPLOAD_COMMIT_FAILED' : 'URL_FETCH_FAILED';
-  await Promise.allSettled([
+  await Promise.all([
     ...(upload ? [
       deps.db
         .update(uploadTickets)
@@ -115,6 +99,9 @@ export async function failMediaImport(
         }),
       )
       .where(jobScope),
+  ]);
+  // A notification outage must not retry a job whose terminal state is already committed.
+  await Promise.allSettled([
     deps.eventBus.publish(jobChannel(payload.jobId), {
       jobId: payload.jobId,
       workspaceId: payload.workspaceId,
@@ -147,5 +134,5 @@ export async function failMediaImport(
       : []),
   ]);
   if (kind === 'transient') throw error;
-  throw new TerminalMediaImportError(message, error, kind === 'rejected');
+  throw new TerminalMediaJobError(message, error, kind === 'rejected');
 }

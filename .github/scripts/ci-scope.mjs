@@ -105,6 +105,9 @@ export function collectGamePackageClosure(repoRoot = REPO_ROOT) {
         }
       }
     }
+    // `lazyPages.ts` is the Studio-wide lazy route registry (covered by `gamePackageStaticPath`);
+    // do not transitively pull unrelated lazy studio host pages (e.g. TvStudioPage) into the Game closure.
+    if (rel === 'studio/src/router/lazyPages.ts') continue;
     for (const match of source.matchAll(IMPORT_SPEC_RE)) {
       const spec = match[1] || match[2] || match[3];
       if (!spec) continue;
@@ -259,6 +262,7 @@ const windowsShimFiles = new Set([
   'gateway/agent-bridge-script.ts',
   'gateway/agent-discovery.ts',
   'gateway/agents.ts',
+  'gateway/codex-path-tokens.ts',
   'gateway/network.ts',
   'gateway/public-address-error.ts',
   'gateway/super-agent-codex.ts',

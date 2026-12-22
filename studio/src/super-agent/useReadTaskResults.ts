@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { readStorage, storageKeys, subscribeStorage, writeStorage } from '../gameHostBoundary/storage';
-import { summarizeSuperAgentChat, type SuperAgentChat, type SuperAgentChatSummary } from '../../../shared/super-agent';
+import { summarizeSuperAgentChatResultVersion } from '../../../shared/super-agent-shell';
+import type { SuperAgentChat, SuperAgentChatSummary } from '../../../shared/super-agent';
 
 import { READ_TASK_RESULT_PREFIX as STORAGE_PREFIX } from '../motion/privateAccountStorage';
 import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
@@ -89,7 +90,7 @@ export function useReadTaskResults(viewedChat: SuperAgentChat | null): (item: Su
 
   const viewedResult = useMemo(() => {
     if (!visible || viewedChat?.state !== 'idle') return null;
-    const summary = summarizeSuperAgentChat(viewedChat);
+    const summary = summarizeSuperAgentChatResultVersion(viewedChat);
     return hasResult(summary) ? summary : null;
   }, [visible, viewedChat]);
 

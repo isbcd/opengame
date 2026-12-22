@@ -17,6 +17,7 @@ services:
       APP_DEPLOYMENT_MODE: ${APP_DEPLOYMENT_MODE:-cloud}
       APP_PUBLIC_ORIGIN: ${APP_PUBLIC_ORIGIN:?Set APP_PUBLIC_ORIGIN to your public HTTPS origin}
       APP_ALLOWED_HOSTS: ${APP_ALLOWED_HOSTS:-}
+      APP_MERGED_SITE_ORIGIN: ${APP_MERGED_SITE_ORIGIN:-}
       APP_MCP_REQUIRE_AUTH: ${APP_MCP_REQUIRE_AUTH:-1}
       APP_HEADLESS: ${APP_HEADLESS:-1}
       # Keep Chromium sandboxed unless a local operator explicitly opts out.

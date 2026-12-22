@@ -1,3 +1,4 @@
+import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
@@ -54,33 +55,27 @@ import { discord, feishu } from './CommunityLink';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { setObservabilityContext } from '@openmotion/observability/browser';
 import { trackMotion } from './tracking';
-import {
-  captureV2AttributionFromLocation,
-  isTrackingV2Active,
-  clearV2ActivePageContext,
-  onTrackingV2Activated,
-  syncV2ActivePageContext,
-  trackV2PageViewed,
-} from './trackingV2';
-import { WorkspaceUtilityActions } from './ApplicationChrome';
+import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
+import { ApplicationAccountMenu, WorkspaceUtilityActions } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
+import { HelpMenu, StageTopRightBar } from './AppsCornerEntries';
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { isMagi2ModalOpen, MAGI2_MODAL_OPEN_EVENT } from './magi2LaunchModalConfig';
 import { isMagi2ModalRouteSuppressed } from './magi2LaunchModalSuppression';
-import { isSignupGrantLanding } from './accountLogin';
 import { SidebarLoginBonusCard } from './SidebarLoginBonusCard';
 import { WorkspaceGoogleOneTap } from './WorkspaceGoogleOneTap';
 import { MonetizationGateModal } from './monetization/MonetizationGateModal';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
-import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { reportSignInClick, type McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
 import { Skeleton } from '../components/ui/Skeleton';
-import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
+import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, shouldDeferSuperAgentHandoffAnnounce, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
 import { peekCachedGateway } from './gatewayClient';
+import { useCheckoutReturnRefresh } from './entitlementAttribution';
+import { studioHref } from '../utils/publicBase';
 import { useMediaCatalog } from './useMediaCatalog';
 import type { SoundTabId } from './soundTabs';
 import { WORKSPACE_LOCATION_CHANGED, initializeWorkspaceHistory, navigateWorkspaceHistory, readLocationWorkspaceSource, restoreWorkspaceSource, workspaceHistoryIndex, workspaceHistorySource, workspaceSelectedAgentMode, workspaceSettingsSource, writeWorkspaceHistory } from '../utils/workspaceHistory';
@@ -191,14 +186,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const lastExplore = useRef({ community: page.community, medium: page.medium });
   if (page.explore) lastExplore.current = { community: page.community, medium: page.medium };
   const lastAgentChat = useRef<string | null>(page.superAgentChat);
-  if (page.superAgent && page.superAgentChat) {
-    lastAgentChat.current = page.superAgentChat;
-  } else if (page.superAgent && !page.superAgentChat) {
-    lastAgentChat.current = null;
-  }
+  if (page.superAgent) lastAgentChat.current = page.superAgentChat ?? null;
+  const agentRouteSnapshot = useRef({ page, templatesPage, gameStudioEnabled });
+  agentRouteSnapshot.current = { page, templatesPage, gameStudioEnabled };
   const skillBriefs = useRef(new Map<string, SkillParameters>());
-  const studioDrafts = useRef(new Map<string, AssetDraft>());
-  const [studioVisit, setStudioVisit] = useState(0);
+  const { setStudioVisit, ...draftBoundary } = useStudioDraftBoundary(routerLocation.pathname);
   const [communityHubArrival, setCommunityHubArrival] = useState(0);
   const [agentHomeVisit, setAgentHomeVisit] = useState(0);
   const libraryOpen = useRef(libraryRequested);
@@ -234,7 +226,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     else if (isUnsettledModelHubHref(location.search, location.hash, location.pathname)) writeWorkspaceHistory(workspacePageHref(location.href, {}, capabilities), true);
   }, [page]);
   const navigatePage = useCallback((patch: WorkspacePagePatch, replace = false, mode?: 'from-page' | 'keep' | 'sidebar-search') => {
-    const current = new URL(location.href);
+    const current = new URL(studioHref());
     const capabilities = routeCapabilitiesRef.current ?? peekCachedGateway()?.capabilities;
     const fromSearch = mode === 'sidebar-search';
     const target = new URL(workspacePageHref(current.href, fromSearch ? { ...patch, workspaceRail: true } : patch, capabilities), current);
@@ -383,7 +375,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const [bfBannerShown, setBfBannerShown] = useMinuteCondition(shouldShowBlackFridayBanner);
   const exploreCampaign = useExploreCampaign(lastExplore.current);
   const exploreShowsHero = exploreCampaign.showHero && page.explore && !templatesPage && !settings;
-  const onExploreHome = page.explore && !templatesPage && !settings && !page.community && !page.medium;
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
@@ -570,7 +561,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         try {
           const expected = new URL(draft.returnTo, window.location.origin);
           expected.searchParams.delete('auth_cancelled');
-          const current = new URL(window.location.href);
+          const current = new URL(studioHref());
           current.searchParams.delete('auth_cancelled');
           if (expected.pathname !== current.pathname || expected.search !== current.search) {
             return true;
@@ -583,7 +574,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       if (draft.action === 'game_reaction' && draft.reactionValue === undefined) return true;
       if (draft.action === 'game_favorite' && draft.favoriteValue === undefined) return true;
       try {
-        const { gameApi } = await import('./game/gameCatalog');
+        const { gameApi } = await import('./game/gameCatalogRuntime');
         if (draft.action === 'game_reaction') {
           await gameApi.react(draft.gameId, draft.reactionValue!, draft.gameSource, { suppressAuthRecovery: true });
         } else {
@@ -786,16 +777,13 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (narrow) setSidebarOpen(false);
   }, [openLibrary, narrow]);
   const openInSuperAgent = useCallback((payload: SuperAgentHandoffPayload) => {
-    queueSuperAgentHandoff(payload);
+    const targetChatId = payload.newChat === false ? lastAgentChat.current : null;
+    const deferAnnounce = shouldDeferSuperAgentHandoffAnnounce({ ...agentRouteSnapshot.current, targetChatId });
+    queueSuperAgentHandoff(payload, deferAnnounce ? { announce: false } : undefined);
     preloadWorkspaceSurface('agent');
     navigatePage({
-      superAgent: true,
-      superAgentChat: payload.newChat === false ? lastAgentChat.current : null,
-      settings: null,
-      assets: false,
-      skills: false,
-      templates: false,
-      template: null,
+      superAgent: true, superAgentChat: targetChatId,
+      settings: null, assets: false, skills: false, templates: false, template: null,
     });
   }, [navigatePage]);
   const openSuperAgentChat = useCallback((chatId: string) => {
@@ -895,13 +883,13 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     const skill = typeof seed === 'object' && (studio?.studio.surface === 'techniques' || (studio?.landing && page.specialty)) ? page.skill : null;
     if (studio && seed) {
       const key = studioDraftKey(studio, skill);
-      const existing = studioDrafts.current.get(key);
+      const existing = draftBoundary.studioDrafts.current.get(key);
       const nextDraft: AssetDraft = typeof seed === 'string'
         ? { modality: studio.scene.modality, prompt: seed, references: [] }
         : (!seed.prompt && !seed.guideExample && !seed.references.length && existing?.prompt
           ? { ...existing, model: undefined, source: undefined, preferredModel: seed.preferredModel ?? existing.preferredModel }
           : seed);
-      studioDrafts.current.set(key, nextDraft);
+      draftBoundary.studioDrafts.current.set(key, nextDraft);
       setStudioVisit(number => number + 1);
     }
     navigatePage({ studio, skill, studioTab: null, communityHub: null, settings: null, assets: false, skills: false, templates: false, ...lastExplore.current },
@@ -1103,10 +1091,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     skillsReturnFocus.current = skillsTrigger.current;
     returnToExplore();
   };
-  const openMcp = (client?: McpClient, example?: string, fromPage = false) => {
+  const openMcp = (client?: McpClient, example?: string, fromPage = false, keepWorkspaceRail = false) => {
     connectionEntry.current = 'app_header';
-    navigatePage({ settings: 'mcp', templates: false, mcpExample: example ?? null, ...(client && { client, setup: 'agent' }) },
-      false, fromPage ? 'from-page' : undefined);
+    navigatePage({ settings: 'mcp', templates: false, mcpExample: example ?? null, ...(client && { client, setup: 'agent' }), ...(keepWorkspaceRail && { workspaceRail: true }) }, false, fromPage ? 'from-page' : undefined);
   };
   const openPage = (target: 'explore' | 'inspiration' | 'mcp' | 'plugins' | 'agent', client?: McpClient, example?: string) => {
     if (target === 'explore') { openHome(); return; }
@@ -1127,7 +1114,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       setAgentHomeVisit(visit => visit + 1);
       return;
     }
-    openMcp(client, example);
+    openMcp(client, example, false, navCurrentPage === 'mcp' ? Boolean(navPage.workspaceRail) : dockWorkspaceRail);
   };
   const openAgentStart = (mode: SuperAgentRouteMode | null) => {
     navigatePage({ superAgent: true, superAgentChat: null, superAgentMode: mode, selectedAgentMode: mode ?? undefined, settings: null, templates: false });
@@ -1206,6 +1193,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navStandaloneMcp = navPage.settings === 'mcp' && !navPage.mcpInSettings;
   const navSettings = navTemplatesPage || navStandaloneMcp ? null : navPage.settings;
   const navSuperAgentActive = navPage.superAgent && !navSettings && !navTemplatesPage;
+  const helpInDrawer = narrow && navSuperAgentActive && (!navPage.superAgentMode || Boolean(navPage.superAgentChat));
   const navCurrentPage = navTemplatesPage || navPage.explore || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings) || (navPage.skills && !navSettings) ? 'explore' : navStandaloneMcp ? 'mcp' : (navPage.plugins && !navSettings) ? 'plugins' : navSuperAgentActive ? 'agent' : null;
   const navEditorRoute = !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
   const navEditorActive = navEditorRoute && !navConnectionsOpen;
@@ -1227,7 +1215,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (navCurrentPage === 'mcp') return 'MCP';
     if (navCurrentPage === 'plugins') return t('Plugins');
     if (navDesignWorkflow) return t('Design Studio');
-    if (navPage.scenario || navPage.scenarioHub) return t('Ads Studio');
+    if (navPage.scenario || navPage.scenarioHub) return t('Marketing Studio');
     if (navPage.specialty) return t(navPage.specialty.title);
     if (navPage.motion || navEditorActive) return t('Motion Studio');
     if (navPage.designScene) return t('Design Studio');
@@ -1245,9 +1233,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
     return undefined;
   })();
-  const isAgentOwnedHeader = navPage.superAgent && !navPage.settings && !navTemplatesPage;
-  const isEditorSurface = navEditorActive || (!navSettings && !navTemplatesPage && Boolean(navPage.designScene));
-  const showTopHeaderBase = !hostChrome && (!appSidebarOpen || narrow || (!isAgentOwnedHeader && !isEditorSurface));
+  const showMobileNavigation = narrow && !hostChrome;
   // Browse pages (Explore home, Model hubs, Community, MCP, Plugins, Skills) and standalone media generators
   // (Image, Video, Audio) show the global horizontal top bar with full-bleed width.
   // Browse destinations reached from Create and its search keep the workspace sidebar docked.
@@ -1286,7 +1272,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
   }, [dockWorkspaceRail, appSidebarOpen, updateAppSidebarOpen]);
   const showCollapsedWorkspaceBar = dockWorkspaceRail && !appSidebarOpen;
-  const showTopHeader = (narrow && showTopHeaderBase) || showCollapsedWorkspaceBar;
+  const showTopHeader = showMobileNavigation || showCollapsedWorkspaceBar;
   const bfBannerVisible = !hostChrome && bfBannerShown;
   const desktopApp = isDesktopApp();
   useEffect(() => {
@@ -1384,7 +1370,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     onNotify: (msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback'),
   };
 
-  const magi2Suppressed = hostChrome || presentation.embedded || !onExploreHome || isMagi2ModalRouteSuppressed(page, !isWorkspacePageOpen(page, false));
+  const magi2Suppressed = hostChrome || presentation.embedded || isMagi2ModalRouteSuppressed(page);
   const magi2SeenParam = typeof location !== 'undefined' && /[?&]od_bf_seen=/.test(location.search);
   const [magi2Activated, setMagi2Activated] = useState(!magi2Suppressed || magi2SeenParam);
   useEffect(() => {
@@ -1425,9 +1411,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         {bfBannerVisible && showHomeTopNav && desktopApp && (
           <BlackFridayTopBanner trackingPage={navTrackingPage} onClose={closeBfBanner} onExpire={expireBfBanner} />
         )}
-        {cloudWeb && isSignupGrantLanding(routerLocation) && !hostChrome && !presentation.embedded && <div className="om-app-floating-login-bonus">
-          <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
-        </div>}
         <div className="om-app-shell-body">
           {dockWorkspaceRail && (
             <div
@@ -1440,13 +1423,15 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 {...appNavProps}
                 searchNavigation={sidebarSearchNavigation}
                 workspaceOnly
+                showFooterAccount={editorRoute}
                 visible={appSidebarOpen}
                 onPricingCheckout={markPricingCheckout}
                 onCollapse={() => updateAppSidebarOpen(false)}
+                loginBonus={cloudWeb && !hostChrome && !presentation.embedded && !narrow && appSidebarOpen ? <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} /> : undefined}
               />
             </div>
           )}
-          {!hostChrome && narrow && (
+          {showMobileNavigation && (
             <Dialog.Root open={appSidebarDrawerOpen} onOpenChange={setAppSidebarDrawerOpen}>
               <Dialog.Portal>
                 <Dialog.Backdrop className="hf-overlay-backdrop" />
@@ -1459,6 +1444,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                     {...appNavProps}
                     searchNavigation={sidebarSearchNavigation}
                     inDrawer
+                    showHelp={!editorRoute && helpInDrawer}
                     onPricingCheckout={markPricingCheckout}
                     onCollapse={() => setAppSidebarDrawerOpen(false)}
                     onAfterNavigate={() => setAppSidebarDrawerOpen(false)}
@@ -1475,6 +1461,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             />}
             <div className="om-app-stage-body">
               {!hostChrome && !showTopHeader && !showHomeTopNav && <DesktopWindowControls floating />}
+              {!hostChrome && !showTopHeader && !showHomeTopNav && !editorRoute && <StageTopRightBar trackingPage={navTrackingPage}>
+                <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={navTrackingPage} />
+              </StageTopRightBar>}
               {showTopHeader && (
                 <AppCollapsedTopBar
                   {...appNavProps}
@@ -1488,6 +1477,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                 />
               )}
               <div className="motion-workspace">
+                {cloudWeb && !hostChrome && !presentation.embedded && (!dockWorkspaceRail || !appSidebarOpen || narrow) && <div className="om-app-floating-login-bonus">
+                  <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
+                </div>}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
       <Dialog.Portal>
         <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />
@@ -1539,11 +1531,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         visibleSettings={visibleSettings}
         showStudioBackToExplore={Boolean(showStudioBackToExplore)}
         connectionEntry={connectionEntry.current}
-        studioVisit={studioVisit}
+        {...draftBoundary}
         communityHubArrival={communityHubArrival}
         agentHomeVisit={agentHomeVisit}
         selectedAgentMode={selectedAgentMode}
-        studioDrafts={studioDrafts}
         skillBriefs={skillBriefs}
         libraryTrigger={libraryTrigger}
         openLibrary={value.openLibrary}
@@ -1585,6 +1576,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </div>
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
+    {!editorRoute && !hostChrome && !helpInDrawer && <HelpMenu />}
     {cloudWeb && <EntitlementModalHost />}
     <MonetizationGateModal />
     {magi2Activated && (

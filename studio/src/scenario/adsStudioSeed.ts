@@ -1,5 +1,6 @@
 import type { AssetReference } from '../../../shared/asset-library';
 import type { ScenarioId } from '../../../shared/scenarios';
+import { safeSessionStorage } from '../utils/safeStorage';
 
 export type UploadedSeedReference = {
   reference: AssetReference;
@@ -13,6 +14,13 @@ export type GameDeliverySlotId =
   | 'promo-video'
   | 'in-game-offers';
 
+export type AdsChannelPackId =
+  | 'all-channel'
+  | 'storefront'
+  | 'short-video'
+  | 'social-seed'
+  | 'launch-x';
+
 export type AdsStudioSeed = {
   targetScenarioId?: ScenarioId;
   url?: string;
@@ -24,6 +32,9 @@ export type AdsStudioSeed = {
   commerceGoal?: string;
   aspect?: string;
   sizePack?: string;
+  channelPack?: AdsChannelPackId;
+  channelLabel?: string;
+  stylePresetId?: string;
   isGameSeed?: boolean;
   targetDeliverySlot?: GameDeliverySlotId;
   preselectedSpecId?: string;
@@ -35,6 +46,8 @@ export type AdsStudioSeed = {
   uploadedReference?: UploadedSeedReference | null;
   uploadedReferences?: UploadedSeedReference[];
   preferredSourceMode?: 'upload' | 'url';
+  /** Explicitly starts a blank new draft without auto-resuming the latest historical run. */
+  startBlank?: boolean;
   createdAt: number;
 };
 
@@ -51,8 +64,34 @@ export type PersistedVisualSeed = {
 
 const SEED_STORAGE_KEY = 'om-ads-studio-seed';
 const RUN_VISUAL_PREFIX = 'om-ads-run-visual:';
+const RUN_PANEL_STORAGE_PREFIX = 'om-ads-run-panel:';
 const SEED_TTL_MS = 10 * 60 * 1000;
 const STRICT_MODE_REPLAY_MS = 1500;
+
+export function readSavedOutputsPanelPref(runId: string | null | undefined): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('view') === 'outputs') return true;
+    const effectiveRunId = runId || params.get('run');
+    if (!effectiveRunId) return false;
+    return safeSessionStorage()?.getItem(RUN_PANEL_STORAGE_PREFIX + effectiveRunId) === 'outputs';
+  } catch {
+    // fail-open: Restricted browser storage should never block opening the deliverables board.
+    return false;
+  }
+}
+
+export function writeSavedOutputsPanelPref(runId: string | null | undefined, open: boolean): void {
+  if (!runId || typeof window === 'undefined') return;
+  try {
+    const storage = safeSessionStorage();
+    if (open) storage?.setItem(RUN_PANEL_STORAGE_PREFIX + runId, 'outputs');
+    else storage?.removeItem(RUN_PANEL_STORAGE_PREFIX + runId);
+  } catch {
+    // fail-open: Persisting the outputs panel view preference is optional.
+  }
+}
 
 let memorySeed: AdsStudioSeed | null = null;
 let lastConsumed: { scenarioId: ScenarioId; seed: AdsStudioSeed; consumedAt: number } | null = null;

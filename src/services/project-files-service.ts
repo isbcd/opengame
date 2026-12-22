@@ -4,7 +4,7 @@ import { appendTextRevisions, commitTextEdits, type PendingTextRevision, type Te
 import { createHash, randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
-import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
+import { stampHfIdsInPlace } from '../../packages/edit-core/hf-ids.ts';
 import { canReadWorkspaceResource, canWriteWorkspaceResource } from '../auth/resource-visibility.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
@@ -493,24 +493,22 @@ export class ProjectFilesService {
     const safePath = normalizeSafeProjectPath(filePath);
     const rows = await this.db
       .select({
-        path: projectFiles.path,
         project: projects,
+        path: projectFiles.path,
       })
-      .from(projectFiles)
-      .innerJoin(
-        projects,
-        and(eq(projects.workspaceId, projectFiles.workspaceId), eq(projects.id, projectFiles.projectId)),
-      )
-      .where(
+      .from(projects)
+      .leftJoin(
+        projectFiles,
         and(
-          eq(projectFiles.workspaceId, ctx.workspaceId),
-          eq(projectFiles.projectId, projectId),
+          eq(projectFiles.workspaceId, projects.workspaceId),
+          eq(projectFiles.projectId, projects.id),
           eq(projectFiles.path, safePath),
         ),
       )
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, ctx.workspaceId)))
       .limit(1);
     const row = rows[0];
-    if (!row || !canReadWorkspaceResource(ctx, row.project)) return false;
+    if (!row || !row.path || !canReadWorkspaceResource(ctx, row.project)) return false;
     return true;
   }
 
