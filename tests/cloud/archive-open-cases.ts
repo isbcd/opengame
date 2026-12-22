@@ -10,6 +10,7 @@ import { buildProjectApiPath } from '../../studio/src/utils/projectRouting.ts';
 import { apiUrl } from '../../shared/api-paths.ts';
 import { buildProjectZip } from '../../src/services/project-archive-service.ts';
 import { checkCompositionDepth, MAX_COMPOSITION_DEPTH } from '../../src/studio/engine/composition-error.ts';
+import { lintProjectInMemory } from '../../src/studio/engine/lint-project.ts';
 import { InMemoryVirtualProject } from '../../src/studio/virtual-project-store.ts';
 import type { createApiFixture } from './api-integration.test.ts';
 
@@ -55,6 +56,39 @@ export function registerArchiveOpenCases(fixture: typeof createApiFixture) {
       });
     });
   }
+
+  it('limits mount paths, including deeper remounts, without counting siblings or back edges', () => {
+    const files = new Map<string, string>();
+    const limit = MAX_COMPOSITION_DEPTH;
+    // The stack reaches the last sibling first, then reaches it again via longer paths.
+    files.set('index.html', mount('1.html') + mount((limit - 1) + '.html'));
+    for (let i = 1; i < limit; i++) files.set(i + '.html', mount((i + 1) + '.html'));
+    files.set(limit + '.html', mount('index.html'));
+    const check = () => checkCompositionDepth(new InMemoryVirtualProject({
+      projectId: 'mount-boundary', projectName: 'Example', revision: '1', files: [], textContents: files,
+    }), ['index.html'], 'lint');
+    check();
+    files.set(limit + '.html', mount('extra.html'));
+    files.set('extra.html', '<main>Done</main>');
+    assert.throws(check, { code: 'INVALID_ARGUMENT' });
+  });
+
+  it('keeps depth-first lint ordering and revisits shared audio after leaving a mount', async () => {
+    const audio = (src: string) => '<audio data-start="0" data-duration="1" data-track-index="1" src="' + src + '"></audio>';
+    const lint = await lintProjectInMemory(new InMemoryVirtualProject({
+      projectId: 'audio-order', projectName: 'Example', revision: '1', files: [],
+      textContents: {
+        'index.html': '<main data-composition-id="root"><div data-composition-src="child.html">' +
+          audio('host.mp3') + '</div>' + mount('child.html') + mount('last.html') + '</main>',
+        'child.html': '<main data-composition-id="child">' + audio('child.mp3') + mount('first.html') + '</main>',
+      },
+    }));
+    const messages = (code: string) => lint.findings.filter(f => f.code === code).map(f => f.message);
+    assert.deepEqual(messages('duplicate_audio_track').map(m => m.match(/\((.*)\)/)?.[1]), [
+      'child.mp3 and host.mp3', 'child.mp3 and child.mp3', 'host.mp3 and child.mp3',
+    ]);
+    assert.deepEqual(messages('missing_or_empty_sub_composition').map(m => m.split('"')[1]), ['first.html', 'last.html']);
+  });
 
   for (const [name, depths] of [['two mounted files', [997, 998]], ['four chained scenes', [0, 990, 990, 990, 990]]] as const) {
     it('rejects excessive total nesting across ' + name, async () => {

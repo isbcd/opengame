@@ -363,37 +363,43 @@ function lintMissingOrEmptySubCompositionsVirtual(
   const findings: HyperframeLintFinding[] = [];
   const subSrcRe = /\bdata-composition-src\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
 
-  const walk = (html: string, containingPath: string) => {
-    for (const match of html.matchAll(subSrcRe)) {
-      const srcPath = (match[1] ?? match[2] ?? '').trim();
-      if (!srcPath || isPlaceholder(srcPath) || isRemoteOrInlineUrl(srcPath)) continue;
-      const normalized = resolveCompositionReference(project, containingPath, decodedUrlPath(srcPath));
-      if (normalized && visited.has(normalized)) continue;
-      if (normalized) visited.add(normalized);
-      const subHtml = normalized ? project.readText(normalized) : null;
-      if (subHtml === null || !normalized) {
-        findings.push({
-          code: 'missing_or_empty_sub_composition',
-          severity: 'error',
-          message: `data-composition-src references "${srcPath}", but the file does not exist.`,
-          fixHint: `Write valid HTML into "${srcPath}" with a data-composition-id root.`,
-        });
-        continue;
-      }
-      const validity = checkSubCompositionUsability(subHtml, parseHTMLContent);
-      if (!validity.ok) {
-        findings.push({
-          code: 'missing_or_empty_sub_composition',
-          severity: 'error',
-          message: `data-composition-src references "${srcPath}", but ${validity.detail ?? 'the file is empty or invalid'}.`,
-          fixHint: `Write valid HTML into "${srcPath}" containing an element with data-composition-id, data-width, and data-height.`,
-        });
-        continue;
-      }
-      walk(subHtml, normalized);
+  // Keep depth-first finding order even for text matches outside parsed mounts.
+  const pending = [{ matches: rootHtml.matchAll(subSrcRe), containingPath: entryFile }];
+  while (pending.length) {
+    const { matches, containingPath } = pending.at(-1)!;
+    const next = matches.next();
+    if (next.done) {
+      pending.pop();
+      continue;
     }
-  };
-  walk(rootHtml, entryFile);
+    const match = next.value;
+    const srcPath = (match[1] ?? match[2] ?? '').trim();
+    if (!srcPath || isPlaceholder(srcPath) || isRemoteOrInlineUrl(srcPath)) continue;
+    const normalized = resolveCompositionReference(project, containingPath, decodedUrlPath(srcPath));
+    if (normalized && visited.has(normalized)) continue;
+    if (normalized) visited.add(normalized);
+    const subHtml = normalized ? project.readText(normalized) : null;
+    if (subHtml === null || !normalized) {
+      findings.push({
+        code: 'missing_or_empty_sub_composition',
+        severity: 'error',
+        message: `data-composition-src references "${srcPath}", but the file does not exist.`,
+        fixHint: `Write valid HTML into "${srcPath}" with a data-composition-id root.`,
+      });
+      continue;
+    }
+    const validity = checkSubCompositionUsability(subHtml, parseHTMLContent);
+    if (!validity.ok) {
+      findings.push({
+        code: 'missing_or_empty_sub_composition',
+        severity: 'error',
+        message: `data-composition-src references "${srcPath}", but ${validity.detail ?? 'the file is empty or invalid'}.`,
+        fixHint: `Write valid HTML into "${srcPath}" containing an element with data-composition-id, data-width, and data-height.`,
+      });
+      continue;
+    }
+    pending.push({ matches: subHtml.matchAll(subSrcRe), containingPath: normalized });
+  }
   return findings;
 }
 
@@ -415,77 +421,88 @@ function lintDuplicateAudioTracksVirtual(
     return Number.isFinite(n) ? n : null;
   };
 
-  const visit = (
+  const frame = (
     parent: ParentNode,
     doc: Document,
     starts: Map<Element, number>,
     origin: number,
     slots: HostSlot[],
-    mounting: string[],
-  ) => {
-    for (const el of Array.from(parent.children)) {
-      if (el.tagName === 'TEMPLATE') {
-        const tmpl = el as HTMLTemplateElement;
-        if (tmpl.content) visit(tmpl.content, doc, starts, origin, slots, mounting);
-        continue;
-      }
-      const tag = el.tagName.toLowerCase();
-      if (tag === 'audio' || (tag === 'video' && !el.hasAttribute('muted') && el.getAttribute('data-muted') !== 'true')) {
-        const trackStr = el.getAttribute('data-track-index');
-        if (trackStr && el.hasAttribute('data-start')) {
-          const start = resolveMediaStartSeconds({
-            authoredStart: parseNumeric(el.getAttribute('data-start')),
-            hostStart: origin,
-            hasAutoStart: el.hasAttribute('data-hf-auto-start'),
-            basis: el.getAttribute(MEDIA_START_BASIS_ATTR),
-            ordinaryStart: () => origin + resolveReferencedStart(doc, el, starts, new Set()),
+    owner: string,
+    mounted = false,
+  ) => ({ children: Array.from(parent.children).values(), doc, starts, origin, slots, owner, mounted });
+
+  const rootDoc = parseHTMLContent(rootHtml);
+  const active = new Set([entryFile]);
+  const pending = [frame(rootDoc, rootDoc, new Map(), 0, [], entryFile)];
+  while (pending.length) {
+    const { children, doc, starts, origin, slots, owner, mounted } = pending.at(-1)!;
+    const next = children.next();
+    if (next.done) {
+      if (mounted) active.delete(owner);
+      pending.pop();
+      continue;
+    }
+    const el = next.value;
+    if (el.tagName === 'TEMPLATE') {
+      const tmpl = el as HTMLTemplateElement;
+      if (tmpl.content) pending.push(frame(tmpl.content, doc, starts, origin, slots, owner));
+      continue;
+    }
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'audio' || (tag === 'video' && !el.hasAttribute('muted') && el.getAttribute('data-muted') !== 'true')) {
+      const trackStr = el.getAttribute('data-track-index');
+      if (trackStr && el.hasAttribute('data-start')) {
+        const start = resolveMediaStartSeconds({
+          authoredStart: parseNumeric(el.getAttribute('data-start')),
+          hostStart: origin,
+          hasAutoStart: el.hasAttribute('data-hf-auto-start'),
+          basis: el.getAttribute(MEDIA_START_BASIS_ATTR),
+          ordinaryStart: () => origin + resolveReferencedStart(doc, el, starts, new Set()),
+        });
+        const dur =
+          parseNumeric(el.getAttribute('data-duration')) ??
+          resolveReferencedDuration(doc, el, starts, new Set());
+        const kept = cutToHostSlots({ start, end: start + (dur ?? Infinity) }, slots);
+        if (kept.end > kept.start) {
+          spans.push({
+            trackIndex: Number.parseInt(trackStr, 10),
+            start: kept.start,
+            end: kept.end,
+            src: el.getAttribute('src') || 'unknown',
           });
-          const dur =
-            parseNumeric(el.getAttribute('data-duration')) ??
-            resolveReferencedDuration(doc, el, starts, new Set());
-          const kept = cutToHostSlots({ start, end: start + (dur ?? Infinity) }, slots);
-          if (kept.end > kept.start) {
-            spans.push({
-              trackIndex: Number.parseInt(trackStr, 10),
-              start: kept.start,
-              end: kept.end,
-              src: el.getAttribute('src') || 'unknown',
-            });
-          }
         }
       }
-      if (el.hasAttribute('data-composition-id') || el.hasAttribute('data-composition-src')) {
-        const localStart = origin + resolveReferencedStart(doc, el, starts, new Set());
-        const localDur = resolveReferencedDuration(doc, el, starts, new Set());
-        const nextSlots: HostSlot[] =
-          localDur === null ? slots : [...slots, { start: localStart, end: localStart + localDur }];
-        const nextOrigin = compositionOriginSeconds(localStart, el);
-        const subSrc = el.getAttribute('data-composition-src')?.trim();
-        if (subSrc && !isPlaceholder(subSrc) && !isRemoteOrInlineUrl(subSrc)) {
-          const normalized = resolveCompositionReference(project, mounting.at(-1)!, decodedUrlPath(subSrc));
-          if (normalized && !mounting.includes(normalized)) {
-            const subHtml = project.readText(normalized);
-            if (subHtml) {
-              const subDoc = parseHTMLContent(subHtml);
-              if (!subDoc.documentElement) {
-                throw new CloudError('INVALID_ARGUMENT', 'Cannot read composition HTML. Check the root element in index.html and its linked compositions.');
-              }
-              const subRoot = subDoc.querySelector('[data-composition-id]') ?? subDoc.body;
-              if (subRoot) {
-                visit(subRoot, subDoc, new Map(), nextOrigin, nextSlots, [...mounting, normalized]);
-              }
+    }
+    if (el.hasAttribute('data-composition-id') || el.hasAttribute('data-composition-src')) {
+      const localStart = origin + resolveReferencedStart(doc, el, starts, new Set());
+      const localDur = resolveReferencedDuration(doc, el, starts, new Set());
+      const nextSlots: HostSlot[] =
+        localDur === null ? slots : [...slots, { start: localStart, end: localStart + localDur }];
+      const nextOrigin = compositionOriginSeconds(localStart, el);
+      // LIFO order visits mounted content before the host's own children.
+      pending.push(frame(el, doc, starts, nextOrigin, nextSlots, owner));
+      const subSrc = el.getAttribute('data-composition-src')?.trim();
+      if (subSrc && !isPlaceholder(subSrc) && !isRemoteOrInlineUrl(subSrc)) {
+        const normalized = resolveCompositionReference(project, owner, decodedUrlPath(subSrc));
+        if (normalized && !active.has(normalized)) {
+          const subHtml = project.readText(normalized);
+          if (subHtml) {
+            const subDoc = parseHTMLContent(subHtml);
+            if (!subDoc.documentElement) {
+              throw new CloudError('INVALID_ARGUMENT', 'Cannot read composition HTML. Check the root element in index.html and its linked compositions.');
+            }
+            const subRoot = subDoc.querySelector('[data-composition-id]') ?? subDoc.body;
+            if (subRoot) {
+              active.add(normalized);
+              pending.push(frame(subRoot, subDoc, new Map(), nextOrigin, nextSlots, normalized, true));
             }
           }
         }
-        visit(el, doc, starts, nextOrigin, nextSlots, mounting);
-      } else {
-        visit(el, doc, starts, origin, slots, mounting);
       }
+    } else if (el.childElementCount) {
+      pending.push(frame(el, doc, starts, origin, slots, owner));
     }
-  };
-
-  const rootDoc = parseHTMLContent(rootHtml);
-  visit(rootDoc, rootDoc, new Map(), 0, [], [entryFile]);
+  }
 
   const findings: HyperframeLintFinding[] = [];
   for (let i = 0; i < spans.length; i++) {
