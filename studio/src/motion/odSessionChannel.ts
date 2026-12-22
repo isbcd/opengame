@@ -224,14 +224,13 @@ async function signOutMergedSiteAmrSessionInternal(
     return;
   }
   if (!resolved.target || state?.timedOut) return;
-  if (resolved.target.appUserId !== owner.appUserId || (owner.sessionId && resolved.target.sessionId !== owner.sessionId)) {
+  // A resolve after the click can only confirm the original binding. A newer
+  // login for the same account may already own the browser cookie.
+  if (!owner.sessionId?.trim() || resolved.target.appUserId !== owner.appUserId || resolved.target.sessionId !== owner.sessionId) {
     broadcastAmrAuthSession('changed', state);
     return;
   }
-  // On cold reload the first binding may still be pending. Pin the matching
-  // resolve result for both attempts so a retry cannot target a later login.
-  const expected = { appUserId: owner.appUserId, sessionId: owner.sessionId ?? resolved.target.sessionId };
-  if (!expected.sessionId.trim()) return;
+  const expected = { appUserId: owner.appUserId, sessionId: owner.sessionId };
   let transientFailure = false;
   for (let attempt = 0; attempt < 2 && !state?.timedOut; attempt++) {
     try {

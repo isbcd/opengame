@@ -659,18 +659,44 @@ it('keeps the first verified session binding across refreshes and rejects a repl
   expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
 });
 
-it('requires both AMR fields after reload without a session binding', async () => {
+it('never adopts a replacement session when the first binding completes during local logout', async () => {
   useAmrMergedSite();
-  const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method === 'GET') return Response.json({ current: studioOwner });
-    const body = JSON.parse(String(init?.body));
-    return new Response(null, { status: body.expectedAppUserId?.trim() && body.expectedSessionId?.trim() ? 204 : 400 });
-  });
+  const first = Promise.withResolvers<Response>();
+  const fetcher = vi.fn().mockReturnValueOnce(first.promise)
+    .mockImplementation(async () => Response.json({ current: { ...studioOwner, sessionId: 'replacement' } }));
+  bindStudioSignoutOwner(studioOwner.appUserId, fetcher);
+  const clicked = studioSignoutOwner(studioOwner.appUserId);
+  expect(clicked).toEqual({ appUserId: studioOwner.appUserId });
+  first.resolve(Response.json({ current: studioOwner }));
+  await vi.waitFor(() => expect(studioSignoutOwner(studioOwner.appUserId)).toEqual(studioOwner));
+  bindStudioSignoutOwner(null);
+  expect(await signOutMergedSiteAmrSessionBeforeNavigation(clicked, fetcher)).toBe('changed');
+  expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual(['GET', 'GET']);
+});
+
+it('asks the other tab to recheck instead of announcing logout without a binding after reload', async () => {
+  useAmrMergedSite();
+  const { page, received } = amrChannel();
+  const fetcher = vi.fn().mockResolvedValue(Response.json({ current: studioOwner }));
   await signOutMergedSiteAmrSessionBeforeNavigation(studioSignoutOwner(studioOwner.appUserId), fetcher);
-  expect(fetcher).toHaveBeenCalledTimes(2);
-  expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body))).toEqual({
-    expectedAppUserId: studioOwner.appUserId, expectedSessionId: studioOwner.sessionId,
-  });
+  await settle();
+  expect(received).toEqual(['changed']);
+  expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual(['GET']);
+  page.close();
+});
+
+it('does not reuse the previous binding when signing out immediately after signing back in', async () => {
+  useAmrMergedSite();
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ current: studioOwner }))
+    .mockImplementation(async () => Response.json({ current: { ...studioOwner, sessionId: 'new' } }));
+  bindStudioSignoutOwner(studioOwner.appUserId, fetcher);
+  await vi.waitFor(() => expect(studioSignoutOwner(studioOwner.appUserId)).toEqual(studioOwner));
+  bindStudioSignoutOwner(null);
+  bindStudioSignoutOwner(studioOwner.appUserId, fetcher);
+  const clicked = studioSignoutOwner(studioOwner.appUserId);
+  expect(clicked?.sessionId).toBeUndefined();
+  expect(await signOutMergedSiteAmrSessionBeforeNavigation(clicked, fetcher)).toBe('changed');
+  expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual(['GET', 'GET', 'GET']);
 });
 
 it.each([undefined, '', ' '])('skips AMR logout when resolve lacks a usable session ID (%s)', async sessionId => {
