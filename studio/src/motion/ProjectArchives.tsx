@@ -1,6 +1,7 @@
 import { IconButton } from 'open-design-ui/icon-button';
 import * as tracking from './pageTracking';
 import { useRef, useState } from 'react';
+import { trackV2ElementClicked } from './trackingV2';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Menu, MenuItem } from '../components/ui/Menu';
@@ -80,7 +81,23 @@ export function useProjectArchives(
       download(result);
       // The archive service may skip projects (an uninitialised default); report what the ZIP holds.
       tracking.reportProjectManage('export', 'success', Array.isArray(result.projects) ? result.projects.length : projectIds?.length ?? workspace.projects.length);
-      toast.showToast(t('Project ZIP ready'), 'info', 'feedback', { label: t('Download'), key: requestId, onClick: () => download(result) });
+      toast.showToast(t('Project ZIP ready'), 'info', 'feedback', {
+        label: t('Download'),
+        key: requestId,
+        onClick: () => {
+          trackV2ElementClicked(
+            {
+              page: 'studio',
+              area: 'header',
+              element: 'download_package',
+              ...(projectIds?.[0] ? { work_id: projectIds[0] } : {}),
+              option_value: 'zip',
+            },
+            { studio: 'motion', workType: 'motion' },
+          );
+          download(result);
+        },
+      });
     } catch (error) {
       tracking.reportProjectManage('export', 'failure', projectIds?.length ?? workspace.projects.length);
       toast.showToast(t('Could not export projects: {message}', { message: archiveErrorMessage(error) }), 'error', 'feedback',
@@ -318,7 +335,13 @@ export function ProjectArchiveMenu({ projectId, title, trashed = false, archives
     </> : <>
       <MenuItem icon={<RemixIcon name="edit-line" size={14} />} onClick={() => void archives.beginRename(projectId, title, trigger.current)}>{t('Rename project')}</MenuItem>
       <MenuItem icon={<RemixIcon name="file-copy-line" size={14} />} onClick={() => void archives.projectAction('duplicate', projectId, title)}>{t('Duplicate project')}</MenuItem>
-      <MenuItem icon={<RemixIcon name="download-2-line" size={14} />} onClick={() => void archives.exportProject(projectId)}>{t('Export project')}</MenuItem>
+      <MenuItem icon={<RemixIcon name="download-2-line" size={14} />} onClick={() => {
+        trackV2ElementClicked(
+          { page: 'studio', area: 'header', element: 'export', work_id: projectId, option_value: 'zip' },
+          { studio: 'motion', workType: 'motion' },
+        );
+        void archives.exportProject(projectId);
+      }}>{t('Export project')}</MenuItem>
       <MenuItem icon={<RemixIcon name="folder-open-line" size={14} />} onClick={() => void archives.projectAction('reveal', projectId, title)}>{t(revealLabel)}</MenuItem>
       <MenuItem icon={<RemixIcon name="clipboard-line" size={14} />} onClick={() => void archives.projectAction('info', projectId, title)}>{t('Copy path')}</MenuItem>
       <MenuItem icon={<RemixIcon name="delete-bin-line" size={14} />} tone="danger" onClick={() => void archives.projectAction('trash', projectId, title)}>{t('Move to trash')}</MenuItem>

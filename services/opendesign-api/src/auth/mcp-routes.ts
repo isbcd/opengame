@@ -88,9 +88,10 @@ export async function dispatchMcpManagement(req: IncomingMessage, url: URL,
     }
     const workspaceId = selectedWorkspace(req.headers, url.searchParams);
     if (!workspaceId || workspaceId !== hint) invalid();
-    // Same-origin fetch commonly omits Origin on GET. requireSession also checks Referer.
-    if ((req.method !== 'GET' || req.headers.origin !== undefined) &&
-        req.headers.origin !== new URL(appPublicOrigin).origin) {
+    // The OpenGame resolver only checks mutations. Preserve the standalone Referer check on GET too.
+    const origin = new URL(appPublicOrigin).origin;
+    if (((req.method !== 'GET' || req.headers.origin !== undefined) && req.headers.origin !== origin) ||
+        (req.headers.referer !== undefined && URL.parse(req.headers.referer)?.origin !== origin)) {
       throw new CloudError('FORBIDDEN', 'Same origin required');
     }
     const member = req.headers['x-od-workspace-member-id'];

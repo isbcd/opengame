@@ -1196,7 +1196,6 @@
 [data-motion-studio] .om-asset-tile:has(.om-asset-game-link) { position: relative; }
 [data-motion-studio] .om-asset-tile .om-asset-game-link { position: absolute; top: var(--motion-space-12); inset-inline-end: var(--motion-space-12); display: inline-grid; place-items: center; width: var(--motion-space-24); height: var(--motion-space-24); padding: 0; border: 0; border-radius: var(--motion-radius-full); background: var(--motion-media-action-bg); color: var(--motion-overlay-ink); transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out); }
 [data-motion-studio] .om-asset-tile .om-asset-game-link:is(:hover, :focus-visible) { background: var(--motion-panel); color: var(--motion-text); }
-.om-asset-empty > .om-button { display: inline-flex; align-items: center; gap: var(--motion-space-6); }
 
 /* ============================================================================
  * Emerald Atelier Multimodal Studio (Video Workstation + Image Floating Dock)

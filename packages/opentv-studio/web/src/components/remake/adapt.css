@@ -2591,3 +2591,13 @@
   min-height: 3lh;
   max-height: 9lh;
 }
+
+.adp-film-media video { object-fit: contain; }
+.adp-film-model {
+  max-width: 100%;
+  padding: var(--od-space-8) var(--od-space-12);
+  color: inherit;
+  border: 1px solid var(--otv-border-subtle);
+  border-radius: var(--od-radius-lg);
+  background: var(--otv-surface-2);
+}

@@ -1,6 +1,6 @@
 // The hosted frame loads the app without the Next layout.
 import 'open-design-ui-tabs/styles.css';
-import { Ellipsis, Maximize, Minimize, NotebookPen, RefreshCw } from '../../shims/lucide-icons';
+import { ChevronDown, Ellipsis, Maximize, Minimize, NotebookPen, RefreshCw } from '../../shims/lucide-icons';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui-tabs';
 import { Button } from 'open-design-ui-tabs/button';
 import { Divider } from 'open-design-ui-tabs/divider';
@@ -20,6 +20,7 @@ import { navigate } from '../../router';
 import { CloudForkAction } from '../AppChromeHeader';
 import type { CloudEditorProps } from '../FileViewer';
 import { CloudPilotSlot } from './CloudPilot';
+import { CloudTooltip } from './CloudTooltip';
 import { getCloudVisualEditCopy } from './visual-edit-copy';
 import styles from './CloudEditor.module.css';
 
@@ -42,6 +43,7 @@ type StudioProps = Pick<CloudEditorProps, 'cloud' | 'state' | 'comments' | 'sour
   pending: boolean;
   revoked: boolean;
   historical: boolean;
+  versionBadge?: string;
   notices: ReactNode;
   children: ReactNode;
 };
@@ -50,7 +52,7 @@ const compact = '(max-width: 900px)';
 
 export function CloudStudio({
   onFilesOpenChange, companion, embedded, theme, onToggleFullscreen, onReload, cloud, state, comments, source, onSourceChange, onSelectFile, manifest, path, panel, toggle,
-  annotate, onAnnotate, dirty, pending, revoked, historical, notices, children,
+  annotate, onAnnotate, dirty, pending, revoked, historical, versionBadge, notices, children,
 }: StudioProps) {
   const { t, locale } = useI18n();
   const { project, client, onForkSuccess } = cloud;
@@ -84,18 +86,31 @@ export function CloudStudio({
   return <section className={styles.editor} data-embedded={embedded} data-theme={theme}>
     <header className={styles.header}>
       <div className={styles.identity}>
-        {!companion && <Button size="xs" variant="ghost" icon={<RiArrowLeftLine />} title={back} aria-label={back}
-          onClick={() => navigate({ kind: 'home', view: 'projects' })} />}
-        <Button size="xs" variant="ghost" icon={filesOpen ? <RiSidebarFoldLine /> : <RiSidebarUnfoldLine />}
-          aria-expanded={filesOpen} aria-controls={fileId} aria-label={filesLabel} title={filesLabel}
-          onClick={() => {
-            if (embedded && panel) toggle(panel);
-            setFilesOpen(open => !open);
-          }} />
-        {embedded ? <Button size="xs" variant="ghost" icon={<RefreshCw />} aria-label={t('designFiles.refresh')}
-          title={t('designFiles.refresh')} disabled={revoked || pending} onClick={onReload} />
-          : <strong dir="auto" title={project.title}>{project.title}</strong>}
-        {dirty && <span className={styles.dirty} title={t('sketch.tooltipDirty')} aria-label={t('sketch.tooltipDirty')} />}
+        {!companion && (
+          <CloudTooltip label={back}>
+            <Button size="xs" variant="ghost" icon={<RiArrowLeftLine />} aria-label={back}
+              onClick={() => navigate({ kind: 'home', view: 'projects' })} />
+          </CloudTooltip>
+        )}
+        <CloudTooltip label={filesLabel}>
+          <Button size="xs" variant="ghost" icon={filesOpen ? <RiSidebarFoldLine /> : <RiSidebarUnfoldLine />}
+            aria-expanded={filesOpen} aria-controls={fileId} aria-label={filesLabel}
+            onClick={() => {
+              if (embedded && panel) toggle(panel);
+              setFilesOpen(open => !open);
+            }} />
+        </CloudTooltip>
+        {embedded ? (
+          <CloudTooltip label={t('designFiles.refresh')}>
+            <Button size="xs" variant="ghost" icon={<RefreshCw />} aria-label={t('designFiles.refresh')}
+              disabled={revoked || pending} onClick={onReload} />
+          </CloudTooltip>
+        ) : <strong dir="auto" title={project.title}>{project.title}</strong>}
+        {dirty && (
+          <CloudTooltip label={t('sketch.tooltipDirty')}>
+            <span className={styles.dirty} aria-label={t('sketch.tooltipDirty')} />
+          </CloudTooltip>
+        )}
       </div>
       <Tabs className={styles.modes} size="small" variant="capsule" value={source ? 'source' : 'preview'}
         onValueChange={value => { closeDrawer(); onSourceChange(value === 'source'); }}>
@@ -106,31 +121,51 @@ export function CloudStudio({
       </Tabs>
       <div className={styles.tools} onClick={closeDrawer}>
         {!archived && path && /\.html?$/i.test(path) && <>
-          <Button size="xs" variant="ghost" icon={<RiPencilLine />} title={edit} aria-label={edit}
-            aria-pressed={panel === 'inspect' && !source}
-            onClick={() => {
-              onSourceChange(false);
-              if (!source || panel !== 'inspect') toggle('inspect');
-            }} />
-          {onAnnotate && <Button size="xs" variant="ghost" icon={<RiChatNewLine />} title={mark} aria-label={mark}
-            data-testid="cloud-annotate-toggle" aria-pressed={annotate} onClick={onAnnotate} />}
+          <CloudTooltip label={edit}>
+            <Button size="xs" variant="ghost" icon={<RiPencilLine />} aria-label={edit}
+              aria-pressed={panel === 'inspect' && !source}
+              onClick={() => {
+                onSourceChange(false);
+                if (!source || panel !== 'inspect') toggle('inspect');
+              }} />
+          </CloudTooltip>
+          {onAnnotate && (
+            <CloudTooltip label={mark}>
+              <Button size="xs" variant="ghost" icon={<RiChatNewLine />} aria-label={mark}
+                data-testid="cloud-annotate-toggle" aria-pressed={annotate} onClick={onAnnotate} />
+            </CloudTooltip>
+          )}
           <Divider orientation="vertical" />
         </>}
         {!revoked && <CloudProjectActions {...cloud} header comments={comments}
           commentsOpen={panel === 'comments'} onOpenComments={() => toggle('comments')} />}
         {!archived && path && /\.html?$/i.test(path) && (
-          <Button size="xs" variant="ghost" icon={<NotebookPen size={15} />}
-            title={t('fileViewer.speakerNotes')} aria-label={t('fileViewer.speakerNotes')}
-            data-testid="cloud-speaker-notes-toggle"
-            disabled={revoked} aria-pressed={panel === 'notes'} onClick={() => toggle('notes')} />
+          <CloudTooltip label={t('fileViewer.speakerNotes')}>
+            <Button size="xs" variant="ghost" icon={<NotebookPen size={15} />}
+              aria-label={t('fileViewer.speakerNotes')}
+              data-testid="cloud-speaker-notes-toggle"
+              disabled={revoked} aria-pressed={panel === 'notes'} onClick={() => toggle('notes')} />
+          </CloudTooltip>
         )}
-        {([
-          ['versions', t('fileViewer.versions.title'), RiHistoryLine],
-          ['export', t('pluginsHome.facet.export'), RiDownloadLine],
-        ] as const).map(([key, label, Icon]) => (
-          <Button key={key} size="xs" variant="ghost" icon={<Icon />} title={label} aria-label={label}
-            disabled={revoked} aria-pressed={panel === key} onClick={() => toggle(key)} />
-        ))}
+        <CloudTooltip label={t('fileViewer.versions.title')}>
+          <Button
+            size="xs"
+            variant="ghost"
+            icon={<RiHistoryLine />}
+            aria-label={t('fileViewer.versions.title')}
+            disabled={revoked}
+            aria-pressed={panel === 'versions'}
+            className={styles.versionTrigger}
+            onClick={() => toggle('versions')}
+          >
+            <span>{versionBadge ?? 'V1'}</span>
+            <ChevronDown size={12} aria-hidden="true" />
+          </Button>
+        </CloudTooltip>
+        <CloudTooltip label={t('pluginsHome.facet.export')}>
+          <Button size="xs" variant="ghost" icon={<RiDownloadLine />} aria-label={t('pluginsHome.facet.export')}
+            disabled={revoked} aria-pressed={panel === 'export'} onClick={() => toggle('export')} />
+        </CloudTooltip>
         {!revoked && project.visibility === 'team' && client.workspaceMemberId && (
           <PresenceBar selfMemberId={client.workspaceMemberId}
             members={(state.activeViewers ?? []).map(({ displayName, ...member }) => ({ ...member, name: displayName }))} />
@@ -142,13 +177,19 @@ export function CloudStudio({
           icon={<RiShareLine />} disabled={revoked} aria-pressed={panel === 'share'}
           onClick={() => toggle('share')}>{share}</Button>}
         {embedded && <Dropdown>
-          <DropdownTrigger aria-label={t('designs.menuMore')}><Ellipsis size={16} /></DropdownTrigger>
+          <CloudTooltip label={t('designs.menuMore')}>
+            <DropdownTrigger aria-label={t('designs.menuMore')}><Ellipsis size={16} /></DropdownTrigger>
+          </CloudTooltip>
           <DropdownContent>
             <DropdownItem icon={<Maximize />} onClick={onToggleFullscreen}>{t('common.fullscreen')}</DropdownItem>
           </DropdownContent>
         </Dropdown>}
-        {!embedded && onToggleFullscreen && <Button size="xs" variant="ghost" icon={<Minimize />}
-          aria-label={t('common.exitFullscreen')} title={t('common.exitFullscreen')} onClick={onToggleFullscreen} />}
+        {!embedded && onToggleFullscreen && (
+          <CloudTooltip label={t('common.exitFullscreen')}>
+            <Button size="xs" variant="ghost" icon={<Minimize />}
+              aria-label={t('common.exitFullscreen')} onClick={onToggleFullscreen} />
+          </CloudTooltip>
+        )}
       </div>
     </header>
     {notices}
