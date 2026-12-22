@@ -41,7 +41,7 @@ import {
   signQuoteCard,
 } from '../pilot/quotes.ts';
 import { orderKey } from '../workers/gen/plan.ts';
-import { channel, transport, type Transport } from '../workers/gen/queue.ts';
+import { channel, publishJobSnapshots, transport, type Transport } from '../workers/gen/queue.ts';
 import {
   draftSchema as adaptDraftSchema,
   session as adaptSession,
@@ -1828,32 +1828,11 @@ export function internalSuperAgentRoutes(
         });
         for (const job of dispatchPlan.enqueueJobs) {
           await bus.enqueue(input.workspaceId, job.id);
-          await bus.client
-            .publish(
-              channel(input.workspaceId) + 'proj:' + input.projectId,
-              JSON.stringify({
-                type: 'job:progress',
-                projectId: input.projectId,
-                canvasId: input.canvasId,
-                nodeId: job.nodeId,
-                jobId: job.id,
-                payload: {
-                  job: {
-                    id: job.id,
-                    runId: dispatchPlan.runId,
-                    projectId: input.projectId,
-                    canvasId: input.canvasId,
-                    nodeId: job.nodeId,
-                    status: 'queued',
-                  },
-                },
-                timestamp: new Date().toISOString(),
-              }),
-            )
-            .catch(() => {
-              // fail-open: SSE notification failure must not undo queued BullMQ job
-            });
         }
+        await publishJobSnapshots(db, bus.client, input.workspaceId, dispatchPlan.enqueueJobs.map(job => job.id))
+          .catch(() => {
+            // fail-open: notification failure must not undo queued jobs.
+          });
       }
     }
 

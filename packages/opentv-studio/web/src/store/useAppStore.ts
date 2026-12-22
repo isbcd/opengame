@@ -194,6 +194,7 @@ export interface ToastItem {
   kind: 'info' | 'success' | 'warning' | 'error';
   message: string;
   billing?: LinkBilling;
+  canvasFailure?: boolean;
 }
 
 function parseLinkBilling(raw: unknown): LinkBilling | undefined {
@@ -1658,12 +1659,12 @@ function createAppStore(
 
   const receive = isCloud() && cloudFailures(cloudScope()!.id, signal, jobs => {
     const state = store.getState();
-    if (state.activeProjectId !== jobs[0].projectId) return false;
+    if (state.activeProjectId !== jobs[0].projectId || state.activeCanvasId !== jobs[0].canvasId) return;
     const current = jobs.filter(job =>
       state.cloudOutcomes.get(nodeKey(job.projectId, job.canvasId, job.nodeId!))?.id === job.id);
     if (!current.length) return false;
     const copy = state.locale === 'zh-CN' ? cloudZh : cloudEn;
-    state.pushToast(current.length > 1 ? copy.batchFailure : failureMessage(current[0], state.locale), 'error');
+    showToast(current.length > 1 ? copy.batchFailure : failureMessage(current[0], state.locale), 'error', undefined, true);
     return true;
   });
 
@@ -1687,9 +1688,29 @@ function createAppStore(
     for (const job of jobs.slice().reverse()) updateJob(job);
   }
 
+  function refreshJobs(projectId: string) {
+    const previous = new Set(store.getState().jobs.filter(job => job.projectId === projectId));
+    void api.listJobs(projectId).then(jobs => {
+      if (signal.aborted || store.getState().activeProjectId !== projectId) return;
+      const ids = new Set(jobs.map(job => job.id));
+      store.setState(current => ({ jobs: current.jobs.filter(job => !previous.has(job) || ids.has(job.id)) }));
+      applyJobList(jobs);
+    }).catch(() => {});
+  }
+
   observeJobs(updateJob);
 
   const toastTimers = new Map<string, number>();
+  function showToast(displayMessage: string, kind: ToastItem['kind'], billing?: LinkBilling, canvasFailure = false) {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const previous = store.getState().toasts.find(t => !billing && !t.billing && t.kind === kind && t.message === displayMessage);
+    if (previous) store.getState().dismissToast(previous.id);
+    store.setState((state) => ({ toasts: [...state.toasts, { id, kind, message: displayMessage, billing, canvasFailure }] }));
+    if (billing) return;
+    const duration = kind === 'error' ? 6000 : kind === 'success' ? 2600 : 4200;
+    toastTimers.set(id, window.setTimeout(() => store.getState().dismissToast(id), duration));
+  }
+
   signal.addEventListener('abort', () => {
     accountLifetime.abort();
     setupLifetime.abort();
@@ -2148,6 +2169,7 @@ function createAppStore(
       canRedo: nextKey ? (state.historyFuture[nextKey]?.length ?? 0) > 0 : false,
       viewMode: 'canvas',
     });
+    if (isCloud()) refreshJobs(nextActive);
     return { wasActive, nextProjectId: nextActive, nextCanvasId };
   },
 
@@ -4887,13 +4909,7 @@ function createAppStore(
     if (shouldFormat && displayMessage !== message) {
       console.warn('[OpenTV error]', message);
     }
-    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const previous = get().toasts.find(t => !billing && !t.billing && t.kind === kind && t.message === displayMessage);
-    if (previous) get().dismissToast(previous.id);
-    set((state) => ({ toasts: [...state.toasts, { id, kind, message: displayMessage, billing }] }));
-    if (billing) return;
-    const duration = kind === 'error' ? 6000 : kind === 'success' ? 2600 : 4200;
-    toastTimers.set(id, window.setTimeout(() => get().dismissToast(id), duration));
+    showToast(displayMessage, kind, billing);
   },
 
   dismissToast: (id) => {
@@ -4928,13 +4944,7 @@ function createAppStore(
       void state.loadSessions(state.activeProjectId);
       const projectId = state.activeProjectId;
       if (isCloud() && state.activeCanvasId) refreshRemoteCanvas(projectId, state.activeCanvasId);
-      const previous = new Set(state.jobs.filter(job => job.projectId === projectId));
-      void api.listJobs(projectId).then(jobs => {
-        if (get().activeProjectId !== projectId) return;
-        const ids = new Set(jobs.map(job => job.id));
-        set(current => ({ jobs: current.jobs.filter(job => !previous.has(job) || ids.has(job.id)) }));
-        applyJobList(jobs);
-      }).catch(() => {});
+      refreshJobs(projectId);
       return;
     }
     if (event.type === 'project:updated') {
@@ -5156,6 +5166,10 @@ function createAppStore(
 }));
 
   store.subscribe((state, previous) => {
+    if (receive && (state.activeCanvasId !== previous.activeCanvasId || state.activeProjectId !== previous.activeProjectId)) {
+      for (const toast of state.toasts) if (toast.canvasFailure) state.dismissToast(toast.id);
+      receive.revisit();
+    }
     if (state.workflowErrors) {
       const { canvas } = state.workflowErrors;
       const key = canvasKey(canvas.projectId, canvas.id);

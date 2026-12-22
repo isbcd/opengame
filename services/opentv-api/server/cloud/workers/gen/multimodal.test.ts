@@ -10,7 +10,7 @@ import type { Storage } from '../../storage/index.ts';
 import { amr as createAmr, digest } from '../../auth/amr.ts';
 import { dispatch, type Services } from './orders.ts';
 import { orderKey, planSteps, type Plan } from './plan.ts';
-import type { Transport } from './queue.ts';
+import { publishJobSnapshots, type Transport } from './queue.ts';
 
 describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', () => {
   it('plans image, video, audio (speech & music), and text steps with opendesign: prefix stripped and DAG dependencies preserved', () => {
@@ -1042,4 +1042,26 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     ]);
     assert.equal(tlSteps.find(s => s.nodeId === 'n-ed-noburn')!.editorInputs?.subtitles, undefined);
   });
+});
+
+it('publishes committed media outcomes with the original run time on retry, failure and success', async () => {
+  for (const status of ['queued', 'failed', 'succeeded']) {
+    const job = {
+      id: 'stitch', runId: 'run', runCreatedAt: new Date(0), projectId: 'p', canvasId: 'c', nodeId: 'n',
+      status, errorCode: status === 'failed' ? 'MEDIA_STITCH_FAILED' : null,
+    };
+    const db = { async query(sql: string, params: unknown[]) {
+      assert.match(sql, /r.created_at AS "runCreatedAt"/);
+      assert.deepEqual(params, ['workspace', ['stitch']]);
+      return { rows: [job] };
+    } } as unknown as Pool;
+    const events: string[] = [];
+    const bus = { async publish(_channel: string, message: string) {
+      events.push(message);
+      return 1;
+    } } as unknown as Transport['client'];
+    await publishJobSnapshots(db, bus, 'workspace', ['stitch']);
+    assert.equal(events.length, 1);
+    assert.deepEqual(JSON.parse(events[0]).payload.job, { ...job, runCreatedAt: new Date(0).toISOString() });
+  }
 });

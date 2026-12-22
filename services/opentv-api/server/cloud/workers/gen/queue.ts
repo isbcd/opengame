@@ -89,6 +89,20 @@ export const jobView = `SELECT j.job_id AS id, j.run_id AS "runId", r.project_id
   j.error_code AS "errorCode", j.error_message AS "errorMessage"
   FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id) WHERE j.workspace_id = $1`;
 
+function publishProgress(events: Pick<Redis, 'publish'>, ws: string, job: JobView) {
+  return events.publish(channel(ws) + 'proj:' + job.projectId, JSON.stringify({
+    type: 'job:progress', projectId: job.projectId, canvasId: job.canvasId, nodeId: job.nodeId,
+    jobId: job.id, payload: { job }, timestamp: new Date().toISOString(),
+  }));
+}
+
+// Read the committed status and run timestamp, even if a worker beat the enqueue notification.
+export async function publishJobSnapshots(db: Pool, events: Pick<Redis, 'publish'>, ws: string, ids: string[]) {
+  if (!ids.length) return;
+  const { rows } = await db.query<JobView>(jobView + ' AND j.job_id = ANY($2::text[])', [ws, ids]);
+  await Promise.all(rows.map(job => publishProgress(events, ws, job)));
+}
+
 const blocked = new Set(['failed', 'cancelled', 'cancelling', 'skipped_upstream_failed']);
 
 // A run lock serializes fan-in. Replaying this after a queue outage is safe:
@@ -141,10 +155,7 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
     if (job.status === 'cancelled' || job.status === 'skipped_upstream_failed') {
       await bus.queue.remove(ticketKey(ws, job.id));
     }
-    await bus.client.publish(channel(ws) + 'proj:' + job.projectId, JSON.stringify({
-      type: 'job:progress', projectId: job.projectId, canvasId: job.canvasId, nodeId: job.nodeId,
-      jobId: job.id, payload: { job }, timestamp: new Date().toISOString(),
-    }));
+    await publishProgress(bus.client, ws, job);
   }
   return jobs;
 }

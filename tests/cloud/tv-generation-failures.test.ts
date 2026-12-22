@@ -68,7 +68,7 @@ test('a canvas run groups failures, excludes skipped nodes and cancels on unmoun
 test('localizes codes and messages without showing internal identifiers', () => {
   assert.equal(failureMessage(job(), 'zh-CN'), '生成失败，请重试');
   assert.equal(failureMessage(job({ errorCode: 'UNKNOWN_CODE' }), 'en-US'), 'Generation failed. Please try again.');
-  assert.match(failureMessage(job({ errorMessage: 'HTTP 429' }), 'en-US'), /Too many requests/);
+  assert.match(failureMessage(job({ errorCode: 'UPSTREAM_HTTP_429' }), 'en-US'), /Too many requests/);
   assert.match(failureMessage(job({ errorCode: 'video_concurrency_limit_exceeded' }), 'zh-CN'), /并发/);
 });
 
@@ -101,4 +101,18 @@ test('newest-first snapshots from older servers keep a successful retry and isol
   const other = job({ canvasId: 'other', runCreatedAt: undefined });
   const snapshot = latestNodeJobs([retry, other, job({ runCreatedAt: undefined })]);
   assert.deepEqual([...snapshot.values()], [retry, other]);
+});
+
+test('only recognized cloud codes can select a reason in either language', () => {
+  const errorMessage = '内部记录 incident-123 invalid API key FFmpeg';
+  for (const errorCode of ['MISSING_UPSTREAM_ASSET', 'QUOTE_INVALID', 'MEMBERSHIP_REVOKED', 'SESSION_EXPIRED']) {
+    for (const locale of ['en-US', 'zh-CN'] as const) {
+      const message = failureMessage(job({ errorCode, errorMessage }), locale);
+      assert.notEqual(message, failureMessage(job(), locale));
+      assert.doesNotMatch(message, /内部记录|incident|API key|FFmpeg/);
+    }
+  }
+  for (const locale of ['en-US', 'zh-CN'] as const) {
+    assert.equal(failureMessage(job({ errorCode: 'UNRECOGNIZED', errorMessage }), locale), failureMessage(job(), locale));
+  }
 });

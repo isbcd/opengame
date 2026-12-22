@@ -59,6 +59,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     let confirmedBaseline = 100n;
     let reservedCost = 0n;
     const insertedJobs: string[] = [];
+    const progress: Array<{ runCreatedAt: string }> = [];
     const enqueuedBusJobs: string[] = [];
     let canvasInsertCount = 0;
     let canvasUpdateCount = 0;
@@ -151,7 +152,9 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
 
     const mockBus: Transport = {
       client: {
-        async publish() {
+        async publish(_channel: string, body: string) {
+          const event = JSON.parse(body);
+          if (event.type === 'job:progress') progress.push(event.payload.job);
           return 1;
         },
       } as unknown as Transport['client'],
@@ -277,6 +280,10 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
 
     const mockPool = {
       async query(sql: string, params: unknown[] = []) {
+        if (sql.includes('j.job_id = ANY')) {
+          assert.match(sql, /r.created_at AS "runCreatedAt"/);
+          return { rows: [{ id: insertedJobs[0], projectId: 'p', runCreatedAt: new Date(0) }] };
+        }
         if (sql === 'SELECT 1') return { rows: [{ '?column?': 1 }], rowCount: 1 };
         if (sql.includes('SELECT title FROM tv_projects')) {
           return { rows: [{ title: 'Demo TV' }], rowCount: 1 };
@@ -642,6 +649,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(okRetake.status, 202);
     assert.equal(insertedJobs.length, 1);
     assert.equal(enqueuedBusJobs.length, 1);
+    assert.equal(progress[0]?.runCreatedAt, new Date(0).toISOString());
 
     // 7. Honest Sculta 3D endpoints: GET /sculta/health (no projectId, ready: false), non-health -> 501 SCULTA_CLOUD_UNAVAILABLE
     const scultaHealth = await app.request('/sculta/health', {

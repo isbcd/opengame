@@ -68,8 +68,9 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const safeData = (data && typeof data === 'object' ? data : {}) as CanvasNodeData;
   const outcome = useAppStore(s => s.cloudOutcomes.get(nodeKey(s.activeProjectId, s.activeCanvasId, id)));
   const locale = useAppStore((s) => s.locale);
-  data = outcome?.status === 'error'
-    ? { ...safeData, status: 'error', errorCode: undefined, errorMessage: failureMessage(outcome, locale) }
+  const cloudError = outcome?.status === 'error' ? failureMessage(outcome, locale) : undefined;
+  data = cloudError
+    ? { ...safeData, status: 'error', errorCode: undefined, errorMessage: cloudError }
     : safeData;
   const displayLabel = displayNodeLabel(data);
   const errorNumber = useAppStore(s => s.workflowErrors?.numbers.get(id));
@@ -156,9 +157,9 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const tierFailure = data.errorCode === 'tier_limit_exceeded';
   const currentPlan = useAppStore(s => tierFailure && s.accountStatus?.signedIn ? planLabel(s) : undefined);
   const showTierUpgrade = currentPlan && !isPaidMultimodalPlan(currentPlan);
-  const errorMessage = tierFailure
+  const errorMessage = cloudError ?? (tierFailure
     ? membership[locale].tierFailure
-    : mediaLimitMessage(data.errorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh);
+    : mediaLimitMessage(data.errorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh));
   const rejectedInput = isError && !data.errorCode && (nodeType === 'video' || nodeType === 'image') &&
     !!errorMessage && isContentSafetyError(errorMessage);
   const hasOpenOrder = useAppStore(s => rejectedInput && nodeType === 'video' &&
@@ -484,7 +485,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         const isOtherWorkspaceTierFailure =
           data.errorCode === 'tier_limit_exceeded' && !showTierUpgrade && Boolean(errorMessage);
         const mediaLimitErr = isOtherWorkspaceTierFailure ? undefined : mediaLimitMessage(data.errorCode, isZh);
-        const displayError =
+        const displayError = cloudError ?? (
           data.errorCode === 'auth_expired'
             ? errorSummary
             : isOtherWorkspaceTierFailure
@@ -493,7 +494,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
                 formatUserError(errorMessage || errorSummary, isZh ? 'zh-CN' : 'en-US', {
                   errorCode: data.errorCode,
                   context: 'node',
-                });
+                }));
         return (
         <div role="alert" className="otv-node-error-strip nodrag" title={errorMessage || errorSummary}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)', minWidth: 0 }}>

@@ -12,18 +12,18 @@ export type JobRow = Pick<WorkflowJob, 'id' | 'projectId' | 'canvasId' | 'nodeId
   errorMessage?: string | null;
 };
 
-export function workflowJob(row: JobRow): WorkflowJob {
+export type CloudJob = WorkflowJob & Omit<JobRow, 'status'> & { cloudStatus?: JobStatus };
+
+export function workflowJob(row: JobRow): CloudJob {
   const status = row.status;
   const finished = ['failed', 'cancelled', 'skipped_upstream_failed', 'succeeded'].includes(status);
   const now = new Date().toISOString();
-  const detail = [row.errorCode, row.errorMessage].filter((v): v is string => typeof v === 'string' && v.trim().length > 0).join(': ');
   return {
-    ...row, kind: 'node', startedAt: row.runCreatedAt ?? now, finishedAt: finished ? now : undefined,
+    ...row, cloudStatus: status, kind: 'node', startedAt: row.runCreatedAt ?? now, finishedAt: finished ? now : undefined,
     cancellable: !finished && status !== 'cancelling' && status !== 'submitting',
-    message: detail || status,
-    ...(detail ? { error: detail } : {}),
+    message: finished ? undefined : status,
     progress: finished ? 100 : status === 'queued' ? 0 : 1,
-    status: status === 'succeeded' ? 'completed' : status === 'cancelled' ? status :
+    status: status === 'succeeded' ? 'completed' : status === 'cancelled' || status === 'skipped_upstream_failed' ? 'cancelled' :
       finished ? 'error' : status === 'queued' ? status : 'running',
   };
 }

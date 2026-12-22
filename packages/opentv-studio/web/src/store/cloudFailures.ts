@@ -1,12 +1,9 @@
 import type { WorkflowJob } from '@shared/types';
 import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-limit.ts';
-import type { JobRow } from '../api/cloudJobs.ts';
+import type { CloudJob } from '../api/cloudJobs.ts';
 import { cloudEn, cloudZh } from '../i18n/cloud.ts';
 import type { Locale } from '../i18n/locale.ts';
-import { formatUserError } from '../utils/errorDisplay.ts';
-import { classifyNodeError } from '../utils/monetization.ts';
 
-type CloudJob = WorkflowJob & Omit<JobRow, 'status'>;
 export const nodeKey = (project: string | null, canvas: string | null, node: string) =>
   JSON.stringify([project, canvas, node]);
 
@@ -24,23 +21,33 @@ export function latestNodeJobs(jobs: WorkflowJob[]) {
 export function failureMessage(job: CloudJob, locale: Locale) {
   const zh = locale === 'zh-CN';
   const copy = zh ? cloudZh : cloudEn;
-  const code = classifyNodeError(job.errorCode) ?? classifyNodeError(job.errorMessage);
-  const reason = mediaLimitMessage(code ?? job.errorCode ?? undefined, zh);
-  if (reason) return copy.failureReason(reason);
-  const raw = job.errorMessage?.trim() || job.errorCode?.trim();
-  if (!raw) return copy.generationFailed;
-  const translated = formatUserError(raw, locale, { context: 'node', errorCode: code });
-  if (translated !== raw) return translated;
-  if (!job.errorMessage?.trim() || /^[A-Z0-9_-]+$/i.test(raw) || (zh && !/\p{Script=Han}/u.test(raw))) {
-    return copy.generationFailed;
+  const code = typeof job.errorCode === 'string' ? job.errorCode.toUpperCase() : undefined;
+  const limit = mediaLimitMessage(code?.toLowerCase(), zh);
+  if (limit) return copy.failureReason(limit);
+  switch (code) {
+    case 'MISSING_UPSTREAM_CANVAS':
+    case 'EDITOR_CANVAS_NOT_FOUND': return copy.failureReason(copy.missingCanvas);
+    case 'MISSING_UPSTREAM_ASSET':
+    case 'UPSTREAM_ASSET_NOT_FOUND':
+    case 'EDITOR_NO_VIDEO_CLIPS':
+    case 'EDITOR_MISSING_UPSTREAM_MEDIA': return copy.failureReason(copy.missingAsset);
+    case 'QUOTE_INVALID': return copy.failureReason(copy.quoteExpired);
+    case 'MEMBERSHIP_REVOKED': return copy.failureReason(copy.accessLost);
+    case 'AUTH_EXPIRED':
+    case 'SESSION_EXPIRED': return copy.failureReason(copy.sessionExpired);
+    case 'MEDIA_WORKER_UNAVAILABLE':
+    case 'MEDIA_STITCH_ENQUEUE_FAILED':
+    case 'MEDIA_STITCH_FAILED': return copy.failureReason(copy.stitchFailed);
+    case 'UPSTREAM_MEDIA_UPLOAD_FAILED': return copy.failureReason(copy.uploadFailed);
+    case 'UPSTREAM_HTTP_429': return copy.failureReason(mediaLimitMessage('rate_limited', zh)!);
+    default: return copy.generationFailed;
   }
-  return copy.failureReason(raw);
 }
 
 // The jobs menu discards older terminal jobs. Keep the latest outcome per node
 // separately so a large canvas cannot lose failure strips as other jobs finish.
 export function cloudFailures(workspace: string, signal: AbortSignal,
-  notify: (jobs: CloudJob[]) => boolean) {
+  notify: (jobs: CloudJob[]) => boolean | undefined) {
   const key = JSON.stringify(['opentv-run-notices', workspace]);
   const pending = new Map<string, CloudJob[]>();
   const seen = new Map<string, { time: number; notified: boolean }>();
@@ -60,7 +67,17 @@ export function cloudFailures(workspace: string, signal: AbortSignal,
   const timers = new Set<ReturnType<typeof setTimeout>>();
   signal.addEventListener('abort', () => timers.forEach(clearTimeout), { once: true });
 
-  return function receive(previous: CloudJob | undefined, job: CloudJob, live: boolean) {
+  const deferred = new Map<string, CloudJob[]>();
+  function deliver(run: string, jobs: CloudJob[]) {
+    const result = notify(jobs);
+    if (result === undefined) deferred.set(run, jobs);
+    else {
+      deferred.delete(run);
+      if (result) remember(run, true);
+    }
+  }
+
+  function receive(previous: CloudJob | undefined, job: CloudJob, live: boolean) {
     if (signal.aborted || !job.runId || !job.nodeId) return false;
     if (previous?.id === job.id && previous.finishedAt) return false;
     if (previous?.runCreatedAt && job.runCreatedAt && previous.runCreatedAt > job.runCreatedAt) return false;
@@ -70,10 +87,10 @@ export function cloudFailures(workspace: string, signal: AbortSignal,
       if (!recorded) remember(run, false);
       return true;
     }
-    if (job.status !== 'error' || job.message === 'skipped_upstream_failed' || recorded?.notified) return true;
+    if (job.status !== 'error' || job.cloudStatus === 'skipped_upstream_failed' || recorded?.notified) return true;
     if (!live && !recorded && !(Date.parse(job.runCreatedAt ?? '') >= Date.now() - recent)) return true;
 
-    const batch = pending.get(run);
+    const batch = pending.get(run) ?? deferred.get(run);
     if (batch) batch.push(job);
     else {
       pending.set(run, [job]);
@@ -81,10 +98,15 @@ export function cloudFailures(workspace: string, signal: AbortSignal,
         timers.delete(timer);
         const jobs = pending.get(run)!;
         pending.delete(run);
-        if (notify(jobs)) remember(run, true);
+        deliver(run, jobs);
       }, 200);
       timers.add(timer);
     }
     return true;
-  };
+  }
+  return Object.assign(receive, {
+    revisit() {
+      if (!signal.aborted) for (const [run, jobs] of deferred) deliver(run, jobs);
+    },
+  });
 }
