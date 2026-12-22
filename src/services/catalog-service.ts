@@ -3,6 +3,7 @@ import { BUILTIN_TEMPLATES, builtinTemplateMetadata, getBuiltinTemplateSource } 
 import { createHash, randomUUID } from 'node:crypto';
 import { mimeTypeForPath, normalizeCatalogAssetPath } from './catalog-template-source.ts';
 import { and, asc, eq } from 'drizzle-orm';
+import { defaultVisibilityForWorkspace } from '../auth/resource-visibility.ts';
 import {
   hasMinRole,
   hasScope,
@@ -1243,6 +1244,7 @@ export class CatalogService implements CatalogPort {
           id: projectId,
           workspaceId: ctx.workspaceId,
           ownerUserId: ctx.userId,
+          visibility: defaultVisibilityForWorkspace(ctx.workspaceType),
           sessionId,
           artifactId,
           title,

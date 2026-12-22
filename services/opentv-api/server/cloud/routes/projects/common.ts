@@ -6,6 +6,18 @@ import type { CloudEnv } from '../../auth/session.ts';
 export const name = z.string().trim().min(1).max(256).refine(s => !s.includes('\0'));
 export const digest = z.string().regex(/^[a-f0-9]{64}$/);
 
+/**
+ * Shared OpenTV project visibility predicates (OPEND-8266 review #04 / #07):
+ * - Readable: personal workspaces allow all workspace projects; team workspaces allow owner or `visibility = 'team'`.
+ * - Writable (mutating original project / canvases / assets): personal workspaces allow workspace holder;
+ *   team workspaces are strictly owner-only (`owner_member_id = actor.memberId`), aligned with Design.
+ */
+export const tvProjectReadableSql = (alias: string, wsTypeParam: string, memberParam: string) =>
+  `(${wsTypeParam}::text <> 'team' OR ${alias}owner_member_id = ${memberParam} OR ${alias}visibility = 'team')`;
+
+export const tvProjectWritableSql = (alias: string, wsTypeParam: string, memberParam: string) =>
+  `(${wsTypeParam}::text <> 'team' OR ${alias}owner_member_id = ${memberParam})`;
+
 class InvalidJson extends Error {}
 
 export function router() {

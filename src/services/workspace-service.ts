@@ -2,6 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
+import {
+  canManageWorkspaceResourceVisibility,
+  canReadWorkspaceResource,
+  resolveVisibilityForWorkspace,
+  type ResourceVisibility,
+} from '../auth/resource-visibility.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError, featureDeferredP2 } from '../contracts/errors.ts';
 import type { BlobMetadata, BlobScope, StoragePort } from '../contracts/storage.ts';
@@ -101,6 +107,7 @@ export interface CreateProjectInput {
   readonly requestId?: string;
   readonly selectActive?: boolean;
   readonly initialPrompt?: string;
+  readonly visibility?: ResourceVisibility;
 }
 
 export interface CreatedProjectResult {
@@ -135,6 +142,8 @@ export interface ProjectSummaryDetail {
   readonly reviews: unknown[];
   readonly trashed: boolean;
   readonly trashedAt: number | null;
+  readonly visibility: ResourceVisibility;
+  readonly ownerUserId: string | null;
   readonly createdAt: number;
   readonly openedAt: number;
   readonly updatedAt: number;
@@ -204,6 +213,8 @@ function toSavedProject(row: typeof projects.$inferSelect): SavedProject {
     title: row.title,
     ...(row.titleKey === 'OpenMotion Sample Video' ? { titleKey: 'OpenMotion Sample Video' as const } : {}),
     ...(row.templateId ? { templateId: row.templateId } : {}),
+    visibility: row.visibility ?? 'team',
+    ownerUserId: row.ownerUserId ?? null,
     createdAt: row.createdAt.getTime(),
     openedAt: row.openedAt.getTime(),
     ...(row.trashedAt ? { trashedAt: row.trashedAt.getTime() } : {}),
@@ -230,6 +241,8 @@ function toProjectSummaryDetail(row: typeof projects.$inferSelect): ProjectSumma
     reviews: Array.isArray(row.reviews) ? row.reviews : [],
     trashed: row.trashed,
     trashedAt: row.trashedAt ? row.trashedAt.getTime() : null,
+    visibility: row.visibility ?? 'team',
+    ownerUserId: row.ownerUserId ?? null,
     createdAt: row.createdAt.getTime(),
     openedAt: row.openedAt.getTime(),
     updatedAt: row.updatedAt.getTime(),
@@ -291,7 +304,11 @@ export class WorkspaceService {
       .from(projects)
       .where(eq(projects.workspaceId, ctx.workspaceId))
       .orderBy(desc(projects.createdAt), asc(projects.id));
-    const projectRows = agentFilter ? workspaceProjectRows.filter(agentFilter) : workspaceProjectRows;
+    const visibleWorkspaceProjects = workspaceProjectRows.filter((row) =>
+      canReadWorkspaceResource(ctx, row),
+    );
+    const projectRows = agentFilter ? visibleWorkspaceProjects.filter(agentFilter) : visibleWorkspaceProjects;
+    const hidePrivateHiddenSessions = visibleWorkspaceProjects.length < workspaceProjectRows.length;
 
     const sessionRows = await this.db
       .select()
@@ -316,9 +333,11 @@ export class WorkspaceService {
     const creativeSessions: CreativeSession[] = [];
     for (const sess of sessionRows) {
       const artifacts = (projectsBySession.get(sess.id) ?? []).map(projectArtifact);
-      if (agentFilter && artifacts.length === 0) continue;
+      if ((agentFilter || hidePrivateHiddenSessions) && artifacts.length === 0) continue;
       const activeArtifactId =
-        agentFilter && !artifacts.some((a) => a.id === sess.activeArtifactId) ? artifacts[0].id : sess.activeArtifactId;
+        (agentFilter || hidePrivateHiddenSessions) && !artifacts.some((a) => a.id === sess.activeArtifactId)
+          ? artifacts[0].id
+          : sess.activeArtifactId;
       const fullSession: CreativeSession = {
         id: sess.id,
         title: sess.title,
@@ -523,12 +542,14 @@ export class WorkspaceService {
       );
       const artifactId = randomUUID();
 
+      const visibility = resolveVisibilityForWorkspace(input.visibility, ctx.workspaceType);
       const [createdProject] = await tx
         .insert(projects)
         .values(
           asInsert(projects, {
             workspaceId: ctx.workspaceId,
             ownerUserId: ctx.userId,
+            visibility,
             sessionId,
             artifactId,
             title,
@@ -775,6 +796,79 @@ export class WorkspaceService {
     return toProjectSummaryDetail(updated);
   }
 
+  /** Update a project's workspace visibility (`private` | `team`) inside a team workspace. */
+  async updateProjectVisibility(
+    ctx: AuthContext,
+    projectId: string,
+    requestedVisibility: unknown,
+  ): Promise<ProjectSummaryDetail> {
+    const nextVisibility = resolveVisibilityForWorkspace(requestedVisibility, ctx.workspaceType);
+    const updated = await this.db.transaction(async (tx) => {
+      const project = await loadProjectOrThrow(tx, ctx.workspaceId, projectId, {
+        allowTrashed: false,
+        forUpdate: true,
+        auth: ctx,
+      });
+      if (!canManageWorkspaceResourceVisibility(ctx, project)) {
+        throw new CloudError(
+          'FORBIDDEN',
+          'Only the project owner can change project visibility.',
+          { status: 403, applied: false },
+        );
+      }
+      const now = new Date();
+      let nextSessionId = project.sessionId;
+      // Shared-session isolation (OPEND-8266 review #06): when a Motion project becomes private,
+      // detach it into a dedicated session if other projects still share its current session so
+      // teammates reading shared project Y can never view private project X's future messages.
+      if (nextVisibility === 'private' && project.sessionId) {
+        const siblingRows = await tx
+          .select({ id: projects.id })
+          .from(projects)
+          .where(
+            and(
+              eq(projects.workspaceId, ctx.workspaceId),
+              eq(projects.sessionId, project.sessionId),
+              sql`${projects.id} <> ${project.id}`,
+            ),
+          )
+          .limit(1);
+        if (siblingRows.length > 0) {
+          const [detachedSession] = await tx
+            .insert(sessions)
+            .values(
+              asInsert(sessions, {
+                workspaceId: ctx.workspaceId,
+                title: project.title,
+                activeArtifactId: project.artifactId,
+                openedAt: now,
+                createdAt: now,
+                updatedAt: now,
+              }),
+            )
+            .returning({ id: sessions.id });
+          if (detachedSession) {
+            nextSessionId = detachedSession.id;
+          }
+        }
+      }
+      const [row] = await tx
+        .update(projects)
+        .set(
+          asUpdate(projects, {
+            visibility: nextVisibility,
+            sessionId: nextSessionId,
+            updatedAt: now,
+          }),
+        )
+        .where(and(eq(projects.id, project.id), eq(projects.workspaceId, ctx.workspaceId)))
+        .returning();
+      return row;
+    });
+    this.onCatalogChange?.(ctx.workspaceId);
+    return toProjectSummaryDetail(updated);
+  }
+
   /** Rename a project with optional `expectedTitle` concurrency check & `requestId` idempotency. */
   async renameProject(
     ctx: AuthContext,
@@ -818,6 +912,7 @@ export class WorkspaceService {
         allowTrashed: false,
         forUpdate: true,
         auth: ctx,
+        requireWrite: true,
       });
 
       if (input.expectedTitle !== undefined && project.title !== input.expectedTitle) {
@@ -929,6 +1024,7 @@ export class WorkspaceService {
         allowTrashed: true,
         forUpdate: true,
         auth: ctx,
+        requireWrite: true,
       });
 
       const activeProjects = await tx
@@ -1054,6 +1150,7 @@ export class WorkspaceService {
         allowTrashed: true,
         forUpdate: true,
         auth: ctx,
+        requireWrite: true,
       });
 
       const now = new Date();
@@ -1158,6 +1255,7 @@ export class WorkspaceService {
         allowTrashed: true,
         forUpdate: true,
         auth: ctx,
+        requireWrite: true,
       });
 
       if (!project.trashed) {

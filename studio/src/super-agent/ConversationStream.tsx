@@ -189,6 +189,10 @@ import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
+import {
+  registerWorkspaceSwitchDirtyCheck,
+  stashRecoveredWorkspaceDraft,
+} from '../motion/workspaceSwitchGuard';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 
 // A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
@@ -1325,6 +1329,24 @@ export function ConversationStream({
     focusComposerAfterModeChange();
   };
 
+  // Protect unsent text & attachments across workspace switches (OPEND-8266 review #03).
+  useEffect(() => {
+    if (!active) return;
+    return registerWorkspaceSwitchDirtyCheck('super-agent-composer', () => {
+      const snapshot = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
+      const manualText = exampleDraftRef.current && hasUntouchedExample(snapshot, exampleDraftRef.current)
+        ? ''
+        : snapshot.text.trim();
+      const attachmentCount = attachmentsRef.current.length;
+      if (!manualText && attachmentCount === 0) return null;
+      return {
+        label: 'super-agent-composer',
+        text: manualText,
+        attachmentCount,
+      };
+    });
+  }, [active, text, segments, inlineMentions]);
+
   // Swap the single editor before paint. Read the outgoing attachment list from the
   // previous commit, since a new handoff can supply its own resources with the route.
   useLayoutEffect(() => {
@@ -1335,6 +1357,17 @@ export function ConversationStream({
     const starter = pendingStarter.current;
     pendingStarter.current = null;
     if (previous.draftOwner !== draftOwner) {
+      const content = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
+      const manualText = exampleDraftRef.current && hasUntouchedExample(content, exampleDraftRef.current)
+        ? ''
+        : content.text.trim();
+      if (manualText || previous.attachments.length > 0) {
+        stashRecoveredWorkspaceDraft({
+          text: manualText,
+          attachmentCount: previous.attachments.length,
+          sourceOwner: previous.draftOwner ?? '',
+        });
+      }
       drafts.clear();
     } else if (previous.draftStudio === draftStudio) {
       return;

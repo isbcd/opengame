@@ -49,6 +49,7 @@ export function amr(env: NodeJS.ProcessEnv, request = fetch) {
         !['active', 'billing_past_due', 'locked'].includes(ws.lifecycleState)) return null;
     return {
       workspaceId: ws.workspaceId,
+      workspaceType: ws.workspaceType === 'team' ? 'team' : 'personal',
       appUserId: data.appUserId,
       memberId: ws.workspaceMemberId,
       role: ws.role,

@@ -1604,6 +1604,10 @@ export function SuperAgentWorkspace({
     const currentTabId = activeTabIdRef.current;
     const canRestoreViewer = previousOwner.startsWith('cloud:|') && nextOwner.startsWith('cloud:') && !nextOwner.startsWith('cloud:|')
       && !cloudGuest && active && chatId && (latestSnapshot.current?.id === chatId || pendingDesignOpenRef.current?.chatId === chatId) && viewerOpen;
+    const isConcreteCloudSwitch =
+      previousOwner.startsWith('cloud:') && !previousOwner.startsWith('cloud:|') &&
+      nextOwner.startsWith('cloud:') && !nextOwner.startsWith('cloud:|') &&
+      previousOwner !== nextOwner;
     cancelPendingViewerRestore();
     pendingViewerRestore.current = canRestoreViewer
       ? { owner: nextOwner, chatId, tabId: currentTabId, expanded: viewerExpanded }
@@ -1619,6 +1623,15 @@ export function SuperAgentWorkspace({
     }
     for (const [id, game] of playedGamesRef.current) {
       if (game.source === 'mine') playedGamesRef.current.delete(id);
+    }
+    if (isConcreteCloudSwitch) {
+      setRequestedMineGame(null);
+      hasLoadedListRef.current = false;
+      refreshConversations();
+      refreshResources();
+      if (chatId) {
+        onChatIdChange(null, true);
+      }
     }
     if (pendingViewerRestore.current) {
       setViewerOpen(true);

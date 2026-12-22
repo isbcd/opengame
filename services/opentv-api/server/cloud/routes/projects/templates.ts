@@ -13,7 +13,7 @@ import { stores } from '../assets/media.ts';
 import { body, name, router, transaction } from './common.ts';
 import { canvasFields } from './canvases.ts';
 
-export const projectFields = 'project_id AS id, title, title AS name, created_at AS "createdAt"';
+export const projectFields = 'project_id AS id, title, title AS name, visibility, owner_member_id AS "ownerMemberId", created_at AS "createdAt"';
 
 const MAX_TEMPLATE_BUNDLE_BYTES = 128 * 1024 * 1024;
 const MAX_IMPORT_ARCHIVE_BYTES = 64 * 1024 * 1024;
@@ -228,9 +228,16 @@ async function uploadBundleBlobs(store: Storage, workspace: string, assets: Extr
   }
 }
 
-export async function createProject(client: PoolClient, workspace: string, member: string, title: string) {
-  const { rows } = await client.query(`INSERT INTO tv_projects(workspace_id, project_id, owner_member_id, title)
-    VALUES ($1, $2, $3, $4) RETURNING ${projectFields}`, [workspace, randomUUID(), member, title]);
+export async function createProject(
+  client: PoolClient,
+  workspace: string,
+  member: string,
+  title: string,
+  workspaceType?: 'personal' | 'team',
+) {
+  const visibility = workspaceType === 'personal' ? 'private' : 'team';
+  const { rows } = await client.query(`INSERT INTO tv_projects(workspace_id, project_id, owner_member_id, title, visibility)
+    VALUES ($1, $2, $3, $4, $5) RETURNING ${projectFields}`, [workspace, randomUUID(), member, title, visibility]);
   return rows[0];
 }
 
@@ -403,7 +410,7 @@ export function templates(db: Pool, request = fetch) {
     if (!extracted.canvases.length) {
       return c.json({ error: 'invalid_archive', message: 'Archive contains no canvas documents' }, 400);
     }
-    const { workspaceId, memberId } = c.get('actor');
+    const { workspaceId, memberId, workspaceType } = c.get('actor');
     const store = stores.get(db);
     if (extracted.assets.length > 0) {
       if (!store) return c.json({ error: 'storage_unavailable' }, 503);
@@ -411,7 +418,7 @@ export function templates(db: Pool, request = fetch) {
     }
     const title = parsedName ?? extracted.projectName ?? 'Imported TV Project';
     return transaction(db, async client => {
-      const project = await createProject(client, workspaceId, memberId, title);
+      const project = await createProject(client, workspaceId, memberId, title, workspaceType);
       return c.json({ project, ...await createCanvas(client, workspaceId, project.id, undefined, extracted) }, 201);
     });
   });
@@ -419,7 +426,7 @@ export function templates(db: Pool, request = fetch) {
   app.get('/templates', async c => c.json({ templates: await catalog(c.req.query('locale')) }));
   app.on('POST', ['/from-template', '/:project/canvases/from-template'], async c => {
     const input = await body(c, z.object({ templateId: name, name: name.optional(), locale: name.optional() }));
-    const { workspaceId, memberId } = c.get('actor');
+    const { workspaceId, memberId, workspaceType } = c.get('actor');
     const template = (await catalog(input.locale)).find(t => t.id === input.templateId);
     if (!template) return c.notFound();
 
@@ -437,8 +444,10 @@ export function templates(db: Pool, request = fetch) {
     return transaction(db, async client => {
       const project = id
         ? (await client.query(`SELECT ${projectFields} FROM tv_projects
-            WHERE workspace_id = $1 AND project_id = $2 FOR KEY SHARE`, [workspaceId, id])).rows[0]
-        : await createProject(client, workspaceId, memberId, input.name ?? template.name);
+            WHERE workspace_id = $1 AND project_id = $2
+              AND ($3::text <> 'team' OR owner_member_id = $4 OR visibility = 'team')
+            FOR KEY SHARE`, [workspaceId, id, workspaceType ?? 'personal', memberId])).rows[0]
+        : await createProject(client, workspaceId, memberId, input.name ?? template.name, workspaceType);
       if (!project) return c.notFound();
       return c.json({ project, ...await createCanvas(client, workspaceId, project.id, template, extracted) }, 201);
     });

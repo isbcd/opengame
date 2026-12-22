@@ -30,6 +30,7 @@ import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { useCloudWebMode } from './entitlementModalBus';
 import { isUltraPlanTier, normalizePlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
+import { confirmWorkspaceSwitchIfDirty } from './workspaceSwitchGuard';
 import { preloadWorkspacePage } from '../router/lazyPages';
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -122,26 +123,34 @@ export function ApplicationAccountMenu({
   const signedIn = account?.state === 'signed-in';
   const activeWorkspace = signedIn ? account?.activeWorkspace ?? null : null;
   const workspaces = signedIn ? (account?.workspaces ?? (activeWorkspace ? [activeWorkspace] : [])) : [];
-  const canInviteMembers = signedIn && (!activeWorkspace || activeWorkspace.role === 'owner' || activeWorkspace.role === 'admin');
-  const switchWorkspace = async (workspaceId: string, externalWorkspaceId?: string | null) => {
+  const activeWorkspaceWritable = activeWorkspace?.effectiveWriteAccess !== 'read_only';
+  const canInviteMembers =
+    signedIn &&
+    activeWorkspaceWritable &&
+    (!activeWorkspace || activeWorkspace.role === 'owner' || activeWorkspace.role === 'admin');
+  const switchWorkspace = async (workspaceId: string) => {
     if (!workspaceId || workspaceId === activeWorkspace?.id) return;
+    if (!confirmWorkspaceSwitchIfDirty(locale.toLowerCase().startsWith('zh'))) return;
     trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
     try {
+      // Single authoritative session write with CAS guard against concurrent cross-tab switches
+      // (OPEND-8266 review #01). Design resolves the same om_session via Contract 1 automatically.
       const res = await fetch('/motion-api/account/workspaces/switch', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspaceId }),
+        body: JSON.stringify({
+          workspaceId,
+          ...(activeWorkspace?.id ? { expectedWorkspaceId: activeWorkspace.id } : {}),
+        }),
       });
-      if (!res.ok) return;
-      if (externalWorkspaceId) {
-        await fetch('/api/design/workspaces/select', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ workspaceId: externalWorkspaceId }),
-        }).catch(() => {});
+      if (res.status === 409) {
+        // Another tab won the race (0 rows updated): re-read the real active workspace without
+        // broadcasting a false switch success.
+        window.dispatchEvent(new Event('motion:account-resync'));
+        return;
       }
+      if (!res.ok) return;
       window.dispatchEvent(new Event('motion:account-changed'));
       notifyProvidersChanged();
     } catch {
@@ -229,7 +238,7 @@ export function ApplicationAccountMenu({
                     key={ws.id}
                     value={ws.id}
                     closeOnClick
-                    onClick={() => void switchWorkspace(ws.id, ws.externalWorkspaceId)}
+                    onClick={() => void switchWorkspace(ws.id)}
                   >
                     {ws.name}
                   </MenuRadioItem>

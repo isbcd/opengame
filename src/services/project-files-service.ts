@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
+import { canReadWorkspaceResource, canWriteWorkspaceResource } from '../auth/resource-visibility.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { ProjectEvent } from '../contracts/events.ts';
@@ -336,7 +337,7 @@ export async function loadProjectOrThrow(
   db: DbExecutor,
   workspaceId: string,
   projectId: string,
-  options: { allowTrashed?: boolean; forUpdate?: boolean; auth?: AuthContext } = {},
+  options: { allowTrashed?: boolean; forUpdate?: boolean; auth?: AuthContext; requireWrite?: boolean } = {},
 ): Promise<ProjectRecord> {
   assertValidUuid(workspaceId, 'workspaceId');
   assertValidUuid(projectId, 'projectId');
@@ -355,6 +356,18 @@ export async function loadProjectOrThrow(
     });
   }
   if (options.auth) {
+    if (!canReadWorkspaceResource(options.auth, project)) {
+      throw new CloudError('PROJECT_NOT_FOUND', `Project ${projectId} was not found in this workspace.`, {
+        status: 404,
+        applied: false,
+      });
+    }
+    if (options.requireWrite && !canWriteWorkspaceResource(options.auth, project)) {
+      throw new CloudError('FORBIDDEN', 'Only the project owner can modify this project.', {
+        status: 403,
+        applied: false,
+      });
+    }
     await assertAgentProjectAccess(db, options.auth, project);
   }
   if (project.trashed && !options.allowTrashed) {
@@ -1022,6 +1035,7 @@ export class ProjectFilesService {
         allowTrashed: false,
         forUpdate: true,
         auth: ctx,
+        requireWrite: true,
       });
 
       if (input.requestId && inputHash) {

@@ -20,6 +20,7 @@ export const OPENTV_INTERNAL_PREFIX = '/api/internal/opentv' as const;
 
 export interface TvSessionResolveWorkspace {
   workspaceId: string;
+  workspaceType?: 'personal' | 'team';
   memberId?: string;
   role?: string;
   writable: boolean;

@@ -1,7 +1,9 @@
 import type { Context } from 'hono';
 import type { Pool } from 'pg';
+import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { blobKey, type Storage } from '../../storage/index.ts';
+import { tvProjectReadableSql } from '../projects/common.ts';
 
 // Only assets(db, storage) receives the store in the fixed route registry.
 // Scope the sibling project/material file handlers to that same application pool.
@@ -48,18 +50,31 @@ export function normalizeGeneratedAssetId(assetId: string) {
 
 export async function assetFile(c: Context<CloudEnv>, db: Pool, project: string, asset?: string) {
   if (!asset || project === internalProjectId) return c.body(null, 404);
+  const actor = c.get('actor');
   const normalized = normalizeGeneratedAssetId(asset);
-  const { rows } = await db.query<Media & { exact?: boolean }>(`SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text,
+  const { rows } = await db.query<Media & { exact?: boolean }>(
+    `SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text,
       (a.asset_id = $3) AS exact
-    FROM tv_project_assets a LEFT JOIN tv_workspace_blobs b
-    ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
+    FROM tv_project_assets a
+    JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
+    LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
     WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = $4)
-    ORDER BY exact DESC LIMIT 1`, [c.get('actor').workspaceId, project, asset, normalized]);
+      AND ${tvProjectReadableSql('p.', '$5', '$6')}
+    ORDER BY exact DESC LIMIT 1`,
+    [actor.workspaceId, project, asset, normalized, actor.workspaceType ?? 'personal', actor.memberId],
+  );
   return file(c, db, rows[0]);
 }
 
-export async function listAssets(db: Pool, workspace: string, project?: string) {
+export async function listAssets(
+  db: Pool,
+  actorOrWorkspace: Pick<WorkspaceActor, 'workspaceId' | 'memberId' | 'workspaceType'> | string,
+  project?: string,
+) {
   if (project === internalProjectId) return [];
+  const workspace = typeof actorOrWorkspace === 'string' ? actorOrWorkspace : actorOrWorkspace.workspaceId;
+  const wsType = typeof actorOrWorkspace === 'string' ? 'personal' : (actorOrWorkspace.workspaceType ?? 'personal');
+  const memberId = typeof actorOrWorkspace === 'string' ? '' : actorOrWorkspace.memberId;
   const { rows } = await db.query(`SELECT a.project_id AS "projectId", p.title AS "projectName",
     a.asset_id AS "assetId", a.blob_sha256 AS "blobSha256", a.remote_cdn_url AS "remoteCdnUrl",
     b.size_bytes::text AS "sizeBytes", p.created_at AS "createdAt"
@@ -67,7 +82,8 @@ export async function listAssets(db: Pool, workspace: string, project?: string) 
     JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
     LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
     WHERE a.workspace_id = $1 AND a.project_id <> $3 AND ($2::text IS NULL OR a.project_id = $2)
+      AND ${tvProjectReadableSql('p.', '$4', '$5')}
     ORDER BY p.created_at DESC, a.project_id, a.asset_id`,
-    [workspace, project ?? null, internalProjectId]);
+    [workspace, project ?? null, internalProjectId, wsType, memberId]);
   return rows;
 }

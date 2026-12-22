@@ -5711,17 +5711,24 @@ export function createApiApp(deps: CreateApiAppDeps): {
     '/motion-api/models',
     createModelRoutes({ gateway, authStore, mediaJobs, consoleUrl: config.OPENDESIGN_CONSOLE_URL }),
   );
-  app.route(
-    '/motion-api/account',
-    createAccountRoutes({
-      logger,
-      config,
-      authStore,
-      gateway,
-      cache: authCache,
-      upgradeHandoffEnabled: oneTapEnabled,
-    }),
-  );
+  const accountRoutes = createAccountRoutes({
+    logger,
+    config,
+    authStore,
+    gateway,
+    amrIdentity,
+    cache: authCache,
+    upgradeHandoffEnabled: oneTapEnabled,
+  });
+  app.route('/motion-api/account', accountRoutes);
+  // Compatibility alias for cached PR #1431 clients that posted to `/api/account/workspaces/switch`.
+  app.use('/api/account/*', async (c, next) => {
+    if (c.req.method === 'POST' && c.req.path === '/api/account/workspaces/switch') {
+      return authWithWelcome(c, next);
+    }
+    return c.json({ code: 'NOT_FOUND', error: 'Not found' }, 404);
+  });
+  app.route('/api/account', accountRoutes);
 
   const cloudBridgeEnabled = isCloudBridgeEnabled(config);
 
@@ -5813,6 +5820,54 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/motion-api/web-publish/design', designShareRouter);
   app.route('/cloud-api/web-publish/design', designShareRouter);
   if (publication) app.route('/motion-api/web-publish/game', webPublicationRoutes(publication, authWithWelcome, { approvals: publishApprovals, origin: appOriginUrl.origin, kind: 'game' }));
+  const handleGameVisibilityUpdate = async (c: Context<AuthEnv>) => {
+    const auth = getAuthContext(c);
+    if (!hasMinRole(auth, 'editor') || !isWorkspaceWritable(auth)) {
+      return c.json({ code: 'FORBIDDEN', error: 'Editor access in a writable workspace is required.' }, 403);
+    }
+    if (!hasScope(auth, 'projects:write')) {
+      return c.json({ code: 'INSUFFICIENT_SCOPE', error: "Missing required scope 'projects:write'" }, 403);
+    }
+    if (!cloudGameRecords?.updateVisibility) {
+      return c.json({ code: 'NOT_IMPLEMENTED', error: 'Game visibility is not supported on this storage backend.' }, 501);
+    }
+    const body = (await c.req.json().catch(() => null)) as { visibility?: unknown } | null;
+    if (body?.visibility !== 'private' && body?.visibility !== 'team') {
+      return c.json({ code: 'INVALID_ARGUMENT', error: "visibility must be 'private' or 'team'" }, 400);
+    }
+    const gameId = c.req.param('id')?.trim();
+    if (!gameId) {
+      return c.json({ code: 'INVALID_ARGUMENT', error: 'gameId is required' }, 400);
+    }
+    try {
+      const updated = await cloudGameRecords.updateVisibility(
+        auth.workspaceId,
+        auth.userId,
+        gameId,
+        body.visibility,
+        {
+          workspaceType: auth.workspaceType,
+          // Aligned with Design (`computeProjectCapabilities`, OPEND-8266 review #04):
+          // changing visibility is owner-only.
+          canManageOthers: false,
+        },
+      );
+      if (!updated) {
+        return c.json({ code: 'GAME_NOT_FOUND', error: 'Game not found or you cannot change its visibility.' }, 404);
+      }
+      return c.json({ ok: true, game: updated }, 200);
+    } catch (error) {
+      if ((error as { status?: number })?.status === 400) {
+        return c.json(
+          { code: 'INVALID_ARGUMENT', error: error instanceof Error ? error.message : 'Invalid visibility' },
+          400,
+        );
+      }
+      throw error;
+    }
+  };
+  app.patch('/motion-api/games/:id/visibility', authWithWelcome, handleGameVisibilityUpdate);
+  app.patch('/cloud-api/games/:id/visibility', authWithWelcome, handleGameVisibilityUpdate);
   app.route('/motion-api/games', gamesRouter);
   app.route('/cloud-api/games', gamesRouter);
 

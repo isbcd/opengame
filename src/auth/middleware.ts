@@ -35,6 +35,10 @@ import {
   resolveBrowserSession,
   verifyCsrfOrigin,
 } from './session.ts';
+import {
+  recoverRevokedBrowserSessionWorkspace,
+  syncSessionCachesAfterWorkspaceSwitch,
+} from './workspace-sync.ts';
 import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore } from './store.ts';
 
 export type AuthEnv = {
@@ -408,7 +412,52 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
             403,
           );
         }
-        const auth = await finalizeAuthContext(deps, resolved.auth, 'web');
+        const canAutoRecoverRevokedTeam =
+          !requestedWorkspaceId &&
+          (c.req.method === 'GET' ||
+            c.req.method === 'HEAD' ||
+            c.req.path === '/motion-api/account/workspaces/switch' ||
+            c.req.path === '/api/account/workspaces/switch');
+        let auth: AuthContext;
+        try {
+          auth = await finalizeAuthContext(deps, resolved.auth, 'web');
+          if (
+            canAutoRecoverRevokedTeam &&
+            resolved.auth.workspaceType === 'team' &&
+            auth.workspaceType === 'personal' &&
+            auth.workspaceId !== resolved.auth.workspaceId &&
+            resolved.auth.sessionId
+          ) {
+            await deps.store
+              .updateSessionWorkspace(resolved.auth.sessionId, auth.workspaceId, resolved.auth.workspaceId)
+              .catch(() => {});
+            await syncSessionCachesAfterWorkspaceSwitch(
+              deps.cache,
+              resolved.tokenHash,
+              auth.externalWorkspaceId,
+            );
+          }
+        } catch (finalizeError) {
+          if (
+            canAutoRecoverRevokedTeam &&
+            isCloudError(finalizeError) &&
+            finalizeError.code === 'PROJECT_NOT_FOUND'
+          ) {
+            const recovered = await recoverRevokedBrowserSessionWorkspace(
+              {
+                authMode: deps.config.AUTH_MODE,
+                store: deps.store,
+                amrIdentity: deps.amrIdentity,
+                cache: deps.cache,
+              },
+              { auth: resolved.auth, tokenHash: resolved.tokenHash },
+            );
+            if (!recovered) throw finalizeError;
+            auth = { ...recovered, entry: 'web' };
+          } else {
+            throw finalizeError;
+          }
+        }
         c.set('auth', auth);
         c.set('csrfTokenHash', resolved.csrfTokenHash);
         c.set('sessionTokenHash', resolved.tokenHash);

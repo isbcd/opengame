@@ -16,6 +16,7 @@ import {
   PLAN_GATE_ERROR_CODES,
 } from '../../shared/monetization-gate.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
+import { defaultVisibilityForWorkspace } from '../auth/resource-visibility.ts';
 import { workspaces } from '../db/schema/auth.ts';
 import {
   normalizeClientApp,
@@ -1382,6 +1383,14 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       }
 
       const commitNow = new Date();
+      const [wsMeta] = await tx
+        .select({ workspaceType: workspaces.workspaceType })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1);
+      const defaultVisibility = defaultVisibilityForWorkspace(
+        wsMeta?.workspaceType === 'team' ? 'team' : 'personal',
+      );
       const libraryAssets: Array<{ assetId: string; versionId: string; sha256: string }> = [];
 
       for (const [index, item] of preparedOutputs.entries()) {
@@ -1399,6 +1408,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             asInsert(assets, {
               id: assetId,
               workspaceId,
+              visibility: defaultVisibility,
               name: preparedOutputs.length > 1 ? `${spec.assetName} (${index + 1})` : spec.assetName,
               modality: item.probed.modality,
               trashed: false,

@@ -26,6 +26,8 @@ import { execute, pluginRoot } from '../../hyperframes.ts';
 import { verificationBinaries } from '../../scripts/verify-export.ts';
 import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
 import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '../../shared/project-validation.ts';
+import { defaultVisibilityForWorkspace } from '../auth/resource-visibility.ts';
+import { workspaces } from '../db/schema/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { exportArchiveGeneration } from '../services/export-archive.ts';
 import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
@@ -1088,15 +1090,26 @@ async function insertLibraryVersion(
     requestId: string | null;
     requestHash: string | null;
     now: Date;
+    ownerUserId?: string | null;
     /** A rendered export records its source project and frozen project version (OPEND-6767). */
     renderSource?: { projectId: string; projectVersionId: string };
   },
 ): Promise<void> {
   if (input.createAsset) {
+    const [wsMeta] = await tx
+      .select({ workspaceType: workspaces.workspaceType })
+      .from(workspaces)
+      .where(eq(workspaces.id, input.workspaceId))
+      .limit(1);
+    const defaultVisibility = defaultVisibilityForWorkspace(
+      wsMeta?.workspaceType === 'team' ? 'team' : 'personal',
+    );
     await tx.insert(assets).values(
       asInsert(assets, {
         id: input.assetId,
         workspaceId: input.workspaceId,
+        ownerUserId: input.ownerUserId ?? null,
+        visibility: defaultVisibility,
         name: input.name,
         modality: input.probed.modality,
         trashed: false,
@@ -3821,10 +3834,19 @@ export async function handleShelfIndexJob(
         throw new Error('Conversation output changed while indexing');
       }
       if (!existingAsset) {
+        const [wsMeta] = await tx
+          .select({ workspaceType: workspaces.workspaceType })
+          .from(workspaces)
+          .where(eq(workspaces.id, payload.workspaceId))
+          .limit(1);
+        const defaultVisibility = defaultVisibilityForWorkspace(
+          wsMeta?.workspaceType === 'team' ? 'team' : 'personal',
+        );
         await tx.insert(assets).values(
           asInsert(assets, {
             id: assetId,
             workspaceId: payload.workspaceId,
+            visibility: defaultVisibility,
             name,
             modality: probed.modality,
             trashed: false,

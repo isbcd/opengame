@@ -7,6 +7,7 @@ import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { startDirectAccountSignIn } from '../motion/directSignIn';
 import { trackV2ElementClicked } from '../motion/trackingV2';
+import { isInitialAccountHydrationEvent } from '../utils/cloudRuntime';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import type { DesignSceneTarget } from '../motion/workspacePageRouting';
 import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
@@ -126,6 +127,38 @@ export default function OpenDesignStudioSurface({
   const { runtime, failed, workspaceRevoked, refresh, select, logout } = useCloudWorkspaceSession({
     shouldHoldRevokedWorkspace: () => unsavedRef.current,
   });
+
+  const activeDesignWorkspaceId = runtime?.session.authenticated
+    ? (runtime.context?.workspaceId ?? null)
+    : null;
+  const previousDesignWorkspaceRef = useRef<string | null>(activeDesignWorkspaceId);
+  const projectIdRef = useRef(projectId);
+  projectIdRef.current = projectId;
+  const sceneRef = useRef(scene);
+  sceneRef.current = scene;
+  const onNavigateDesignRef = useRef(onNavigateDesign);
+  onNavigateDesignRef.current = onNavigateDesign;
+
+  // Keep Design workspace session in sync when the user switches workspaces in the global account menu.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onAccountChanged = (event: Event) => {
+      if (isInitialAccountHydrationEvent(event)) return;
+      void refresh();
+    };
+    window.addEventListener('motion:account-changed', onAccountChanged);
+    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+  }, [refresh]);
+
+  // Leave any open Design project from the previous workspace once the active workspace switches.
+  useEffect(() => {
+    const previous = previousDesignWorkspaceRef.current;
+    previousDesignWorkspaceRef.current = activeDesignWorkspaceId;
+    if (!previous || !activeDesignWorkspaceId || previous === activeDesignWorkspaceId) return;
+    if (projectIdRef.current && !embedded) {
+      onNavigateDesignRef.current({ scene: sceneRef.current ?? 'projects', projectId: null }, true);
+    }
+  }, [activeDesignWorkspaceId, embedded]);
 
   const handleCompanionEvent = useCallback(
     (event: CompanionEvent): boolean => {
