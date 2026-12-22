@@ -1,9 +1,10 @@
 import { CARRY_GUEST_SEND_DRAFT_KEY as GUEST_SEND_DRAFT_KEY, STUDIO_LOGOUT_REVISION } from '../../../shared/draft-carry';
 import { readStorage, storageLifetime, writeStorage } from '../gameHostBoundary/storage';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
+import type { GuestSendDraft } from '../super-agent/guestSendDraft';
 import { subscribePrivateStorageInvalidation } from '../motion/swrCache';
 
-export type GuestDraftReturn = {
+export type GuestDraftReturn = Partial<GuestSendDraft> & {
   text: string;
   returnTo: string;
   savedAt: number;

@@ -1729,7 +1729,7 @@ export function ConversationStream({
   const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
   useEffect(() => {
     if (!active || awaitingCloudIdentity) return;
-    const saved = takeGuestSendDraft() as GuestSendDraft | null;
+    const saved = takeGuestSendDraft();
     if (!saved) return;
     // A prompt or template handed to this composer now is newer than the one saved before signing in.
     // On in-place sign-in, preserve the live editor (including inline mentions and undo history) rather than

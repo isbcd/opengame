@@ -558,3 +558,11 @@ it('restores public catalog chips without private references and cancels only th
   expect(attachments[0]).not.toHaveProperty('filePath');
   expect(takeGuestSendDraft()).toBeNull();
 });
+
+it('restores only public Motion skills using catalog metadata', () => {
+  const attachments = guestAttachments([
+    { id: 'three-js', kind: 'skill', title: 'Private title', filePath: 'private', prompt: 'Private prompt' },
+    { id: 'private-skill', kind: 'skill', title: 'Personal skill' },
+  ]);
+  expect(attachments).toEqual([{ id: 'three-js', kind: 'skill', title: '3D showcase' }]);
+});
