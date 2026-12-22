@@ -173,7 +173,8 @@ import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
-import { GUEST_SEND_DRAFT_KEY, guestDesignTemplate, guestLogoutRevision, takeGuestSendDraft, type GuestSendDraft } from './guestSendDraft';
+import { guestLogoutRevision, takeGuestSendDraft } from '../utils/guestSendDraftSession';
+import { GUEST_SEND_DRAFT_KEY, guestDesignTemplate, type GuestSendDraft } from './guestSendDraft';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 
 const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifact['kind']>([
@@ -1734,7 +1735,7 @@ export function ConversationStream({
   const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
   useEffect(() => {
     if (!active || awaitingCloudIdentity) return;
-    const saved = takeGuestSendDraft();
+    const saved = takeGuestSendDraft() as GuestSendDraft | null;
     if (!saved) return;
     // A prompt or template handed to this composer now is newer than the one saved before signing in.
     // On in-place sign-in, preserve the live editor (including inline mentions and undo history) rather than

@@ -4,7 +4,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { claimGuestSendDraft, guestLogoutRevision, takeGuestSendDraft } from './guestSendDraft';
+import { claimGuestSendDraft, guestLogoutRevision, takeGuestSendDraft } from '../utils/guestSendDraftSession';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { dispatchCloudSignOutAccountChanged } from '../utils/cloudRuntime';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
