@@ -339,7 +339,7 @@ it('opens recent editable projects in update order above the template catalog', 
   expect(all()).toBeNull();
 });
 
-it('hides My Designs in the embedded catalog and keeps categories available while searching systems', async () => {
+it('hides My Designs and Trash in the embedded catalog and keeps categories available while searching systems', async () => {
   const { container } = mount(
     <OpenDesignLocaleProvider locale="zh-CN">
       <CloudDesignLanding
@@ -348,14 +348,17 @@ it('hides My Designs in the embedded catalog and keeps categories available whil
         templates={[{ templateId: 'mobile-app', title: 'Mobile demo', entryPath: 'index.html' }]}
         systems={[{ id: 'sample', name: 'Sample system', category: 'Brand', description: '', swatches: [], previewPages: [], readOnly: true }]}
         projects={[]} create={vi.fn()} onOpenProject={vi.fn()} renderProject={() => null}
+        renderTrashedProject={() => null}
       />
     </OpenDesignLocaleProvider>,
   );
   expect(container.querySelector('h2')?.textContent).toBe('探索模板');
   const filters = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'));
-  const systems = filters.at(-1)!;
-  expect(systems.textContent?.trim()).toBe('设计体系 1');
+  const [templates, systems] = filters;
+  expect(templates.textContent).toBe('探索模板');
+  expect(systems.textContent).toBe('设计体系');
   expect(filters.some(button => button.textContent?.includes('我的设计'))).toBe(false);
+  expect(filters.some(button => button.textContent?.includes('回收站'))).toBe(false);
   const category = () => Array.from(container.querySelectorAll('button[aria-pressed]'))
     .find(item => item.textContent?.startsWith('移动应用')) as HTMLButtonElement;
   const search = () => container.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -363,7 +366,7 @@ it('hides My Designs in the embedded catalog and keeps categories available whil
   expect(container.textContent).toContain('Mobile demo');
   await act(async () => systems.click());
   expect(systems.getAttribute('aria-pressed')).toBe('true');
-  expect(category().getAttribute('aria-pressed')).toBe('false');
+  expect(category()).toBeUndefined();
   expect(container.textContent).not.toContain('Mobile demo');
   expect(container.textContent).toContain('Sample system');
   expect(search().placeholder).toContain('品牌');
@@ -372,7 +375,7 @@ it('hides My Designs in the embedded catalog and keeps categories available whil
     search().dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(container.textContent).not.toContain('Sample system');
-  await act(async () => category().click());
+  await act(async () => templates.click());
   expect(systems.getAttribute('aria-pressed')).toBe('false');
   expect(search().value).toBe('');
   expect(category().getAttribute('aria-pressed')).toBe('true');

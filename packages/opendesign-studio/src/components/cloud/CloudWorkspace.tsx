@@ -241,7 +241,7 @@ function Projects({
   }, [client, revision, refreshSession, verifiedContext]);
 
   useEffect(() => {
-    if (isGuest || !client.workspaceMemberId || typeof client.listTrashedProjects !== 'function') {
+    if (catalogOnly || isGuest || !client.workspaceMemberId || typeof client.listTrashedProjects !== 'function') {
       setTrashedProjects([]);
       return;
     }
@@ -256,7 +256,7 @@ function Projects({
       }
     });
     return () => abort.abort();
-  }, [client, isGuest, revision, verifiedContext]);
+  }, [catalogOnly, client, isGuest, revision, verifiedContext]);
 
   async function restoreTrashed(item: DesignTrashedProjectSummary) {
     if (workspaceReadOnly || !item.canManageProject || trashBusyId) return;

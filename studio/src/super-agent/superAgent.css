@@ -12178,6 +12178,10 @@
   padding: var(--motion-space-16) var(--motion-space-24) var(--motion-space-16);
 }
 
+.om-sa-stream[data-mode='design'] .om-sa-design-tools-slot + .om-sa-mode-hero {
+  padding-block-start: 0;
+}
+
 .om-sa-stream[data-mode='design'] .om-sa-mode-hero-copy h2,
 .om-sa-stream[data-mode='motion'] .om-sa-mode-hero-copy h2 {
   font-size: clamp(28px, 3vw, 38px);

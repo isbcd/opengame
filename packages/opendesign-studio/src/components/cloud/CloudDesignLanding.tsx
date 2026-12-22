@@ -280,7 +280,7 @@ export function CloudDesignLanding({
   const zh = locale.startsWith('zh');
   const copy = catalogCopy(locale);
   const labels = sceneCopy(zh);
-  const hasTrashTab = !isGuest && Boolean(renderTrashedProject);
+  const hasTrashTab = !catalogOnly && !isGuest && Boolean(renderTrashedProject);
   const [scene, setScene] = useState<Scene>(() => (
     activeScenario && (categories as readonly string[]).includes(activeScenario)
       ? (activeScenario as Scene)
@@ -298,6 +298,7 @@ export function CloudDesignLanding({
     }
     return 'prototype';
   });
+  const lastTemplateTab = useRef<Tab>(tab);
   const lastActiveScenarioRef = useRef(activeScenario);
   const [query, setQuery] = useState('');
   const [gallery, setGallery] = useState<Gallery>();
@@ -550,27 +551,45 @@ export function CloudDesignLanding({
     )}
     <section className={styles.panel}>
       <div className={styles.panelHeader}>
-        <h2>{zh ? '探索模板' : 'Discover templates'}</h2>
+        {catalogOnly ? (
+          <div className={styles.resourceSwitch}>
+            <h2>
+              <Button variant="plain" type="button" aria-pressed={tab !== 'systems'}
+                onClick={() => { if (tab === 'systems') select(lastTemplateTab.current); }}>
+                {zh ? '探索模板' : 'Discover templates'}
+              </Button>
+            </h2>
+            <Button variant="plain" type="button" aria-pressed={tab === 'systems'}
+              onClick={() => {
+                if (tab === 'systems') return;
+                lastTemplateTab.current = tab;
+                select('systems');
+              }}>
+              {t('entry.tabDesignSystems')}
+            </Button>
+          </div>
+        ) : <h2>{zh ? '探索模板' : 'Discover templates'}</h2>}
         <label className={styles.search}><Search size={14} /><input type="search" placeholder={filter} aria-label={filter}
           value={query} onChange={e => setQuery(e.target.value)} /></label>
         {headerTools && <div className={styles.panelHeaderTools}>{headerTools}</div>}
       </div>
-      <div className={styles.bar}>
+      {(!catalogOnly || tab !== 'systems') && <div className={styles.bar}>
         <CategoryRail active={tab}>
-          {tabButton('all', t('pluginsHome.allCategory', { label: t('entry.tabTemplates') }), templates.length)}
+          {tabButton('all', zh ? '全部' : t('pluginsHome.allCategory', { label: t('entry.tabTemplates') }), templates.length)}
           {categories
             .filter(id => (catalog[id]?.length ?? 0) > 0 || tab === id)
             .map(id => tabButton(id, labels[id][0]!, catalog[id]?.length ?? 0))}
         </CategoryRail>
         {!catalogOnly && tabButton('projects', t('entry.tabDesigns'), projects?.length ?? 0)}
         {hasTrashTab && tabButton('trash', zh ? '回收站' : 'Trash', trashedProjects?.length ?? 0)}
-        {tabButton('systems', t('entry.tabDesignSystems'), systems.length)}
-      </div>
+        {!catalogOnly && tabButton('systems', t('entry.tabDesignSystems'), systems.length)}
+      </div>}
       <div className={styles.grid}>
         {tab === 'projects' ? visibleProjects?.map(renderProject) : tab === 'trash' ? visibleTrashed?.map(item => renderTrashedProject?.(item)) : tab === 'systems' ? visibleSystems.map(item =>
           <button key={item.id} className={styles.tile} onClick={() => setGallery({ kind: 'systems', id: item.id })}>
             <span className={styles.thumb}>{item.swatches.map((color, i) => <i key={i} style={{ backgroundColor: color }} />)}</span>
-            <strong>{item.name}</strong><small>{[localizeMetaTag(item.category, zh), copy.readOnlyBadge].filter(Boolean).join(' · ')}</small>
+            <strong>{item.name}</strong>
+            {item.category && <small>{localizeMetaTag(item.category, zh)}</small>}
           </button>) : visibleTemplates.map(item =>
           <TemplateTile
             key={item.templateId}
