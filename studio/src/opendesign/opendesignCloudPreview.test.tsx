@@ -1099,6 +1099,7 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(iframe).not.toBeNull();
     expect(iframe!.getAttribute('data-preview-mode')).toBe('interactive');
     expect(iframe!.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(container.querySelector('[data-testid^="cloud-canvas-pin-"]')).toBeNull();
     const srcDoc = iframe!.getAttribute('srcdoc') ?? '';
     expect(srcDoc.match(/<meta\b[^>]*http-equiv="Content-Security-Policy"/gi) ?? []).toHaveLength(1);
     expect(srcDoc).toContain("script-src 'unsafe-inline' blob:");
@@ -1125,6 +1126,7 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(editDoc.head.textContent).toContain('cursor: pointer');
     expect(panel.querySelector('input[placeholder*="评论"]')).toBeNull();
     expect(panel.textContent).not.toContain(note.body);
+    expect(container.querySelector('[data-testid^="cloud-canvas-pin-"]')).toBeNull();
     const field = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="文本内容"]')!;
     expect(field.dataset.formControl).toBe('boxed');
     expect(field.dataset.formDensity).toBe('regular');

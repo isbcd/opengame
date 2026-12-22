@@ -1096,7 +1096,7 @@ export function CloudDocument(props: Props) {
               </div>
             )}
 
-            {html && !historical && canvasPins.length > 0 && (
+            {staticPreview && html && !historical && canvasPins.length > 0 && (
               <div className={styles.pinLayer} aria-label={commentCopy.title}>
                 {canvasPins.map(pin => {
                   const row = pinnedComments.get(pin.commentId);

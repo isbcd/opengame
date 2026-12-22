@@ -552,7 +552,7 @@ export function CloudCommentStream({
       {canWrite && selectedIds.size > 0 && (
         <div className={editorStyles.visualFooter}>
           <span aria-live="polite">{copy.selectedCount(selectedIds.size)}</span>
-          <CloudToolbarButton type="button" label={copy.resolve} icon={<RiCheckboxCircleLine />}
+          <CloudToolbarButton type="button" variant="secondary" label={copy.resolve} icon={<RiCheckboxCircleLine />}
             data-testid="cloud-comments-resolve-selected"
             disabled={!canResolveSelected}
             onClick={() => void handleResolveSelected()} />

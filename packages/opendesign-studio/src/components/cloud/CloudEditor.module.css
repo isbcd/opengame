@@ -696,6 +696,8 @@
 .commentStaleHint, .commentCard .badgeWarn { font-size: 11px; color: var(--amber, #ae6219); }
 .handoffCard { background: var(--wash); }
 .commentStream .visualFooter > [aria-live] { margin-inline-end: auto; }
+.commentStream .visualFooter button[data-slot="button"] { height: var(--motion-space-32); }
+.commentStream .visualFooter button[data-icon-only="true"] { flex: none; width: var(--motion-space-32); }
 .commentStream .visualFooter { border: 0; padding: 4px 8px; font-size: 12px; color: var(--text-muted); }
 .commentComposer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; cursor: default; }
 .commentComposer textarea {
