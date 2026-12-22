@@ -2898,6 +2898,9 @@ export function ModeResourceShowcase({
                       onPickPrompt(item.prompt, { referenceImage: null });
                       onApplyTemplate();
                     } else if (onToggleAttachment(item)) {
+                      if (mode.id === 'design' && item.kind === 'design-template') {
+                        onPickPrompt(item.examplePrompt?.trim() || `Adapt the "${item.title}" template for my project.`);
+                      }
                       onApplyTemplate();
                       onFocusComposer?.();
                     }

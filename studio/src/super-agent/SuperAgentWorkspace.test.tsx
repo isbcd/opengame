@@ -7580,6 +7580,7 @@ function setupDesignStudioMocks({ assetLoadFailures = 0, extraVideoAssets = 0, a
       id: 'tpl-proto-1',
       kind: 'design-template',
       title: 'Fintech Interactive Landing',
+      examplePrompt: 'Build a fintech dashboard.',
       subtitle: 'prototype',
       scenario: 'prototype',
       previewUrl: '/motion-api/design/catalog/templates/tpl-proto-1/preview/index.html',
@@ -7876,8 +7877,8 @@ it('restores the selected template and inline resources only in the originating 
 it('keeps one Design Studio template selected and uses only the latest pick on Send', async () => {
   const { designItems, turnBodies } = setupDesignStudioMocks();
   designItems.push(
-    { ...designItems[0], id: 'soft', title: 'Soft' },
-    { ...designItems[0], id: 'editorial', title: 'Editorial' },
+    { ...designItems[0], id: 'soft', title: 'Soft', examplePrompt: '' },
+    { ...designItems[0], id: 'editorial', title: 'Editorial', examplePrompt: 'Make an editorial site.' },
   );
   const create = vi.spyOn(designClient, 'createProject').mockResolvedValue({
     project: { id: 'site', scenario: 'prototype', title: 'Site', entry: 'index.html', revision: 'rev-1' },
@@ -7896,7 +7897,6 @@ it('keeps one Design Studio template selected and uses only the latest pick on S
     });
     await flush();
     const draft = getComposerEditor(container);
-    await typeInComposer(draft, 'Keep my logo.');
     const pick = async (title: string) => {
       const card = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card')]
         .find(button => button.textContent?.includes(title))!;
@@ -7906,7 +7906,11 @@ it('keeps one Design Studio template selected and uses only the latest pick on S
     const selected = () => container.querySelectorAll('.om-sa-showcase-card[aria-pressed="true"]');
     const chips = () => [...container.querySelectorAll('.om-sa-attachment-chip')].map(chip => chip.textContent);
     await pick('Fintech Interactive Landing');
+    expect(draft.textContent).toBe('Build a fintech dashboard.');
+    expect(container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.disabled).toBe(false);
+    await typeInComposer(draft, 'Keep my logo.', { clear: true });
     await pick('Soft');
+    expect(draft.textContent).toContain('Adapt the "Soft" template for my project.');
     expect(selected()).toHaveLength(1);
     expect(selected()[0].textContent).toContain('Soft');
     expect(chips()).toEqual(['Soft']);

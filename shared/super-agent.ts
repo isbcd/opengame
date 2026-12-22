@@ -360,6 +360,7 @@ export type SuperAgentResourceAttachment = {
   assetId?: string;
   versionId?: string;
   scenario?: string;
+  examplePrompt?: string;
   previewUrl?: string;
   swatches?: string[];
   tags?: string[];

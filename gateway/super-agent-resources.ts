@@ -605,6 +605,7 @@ export async function collectWorkspaceResources(
           title: tpl.title,
           subtitle: `${tpl.scenario} · ${tpl.category}`,
           scenario: tpl.scenario,
+          examplePrompt: tpl.examplePrompt ?? undefined,
           previewUrl: tpl.previewUrl,
           tags: tpl.tags,
         }, { description: tpl.description }))

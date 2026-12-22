@@ -50,6 +50,7 @@ export function designTemplateToAttachment(tpl: DesignTemplateSummary): SuperAge
     title: tpl.title,
     subtitle: `${tpl.scenario} · ${tpl.category}`,
     scenario: tpl.scenario,
+    examplePrompt: tpl.examplePrompt ?? undefined,
     previewUrl: tpl.previewUrl,
     tags: tpl.tags,
   };
