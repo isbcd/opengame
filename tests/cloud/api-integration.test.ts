@@ -1,4 +1,5 @@
 import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
+import { registerMergedPreviewOriginCases } from './merged-preview-origin-cases.ts';
 import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
 import { connectMcp, registerSignupGrantCases } from './signup-grant-api-cases.ts';
 import { registerSeedance26VideoCases } from './seedance26-api-cases.ts';
@@ -5137,11 +5138,8 @@ describe('Cloud API Entrypoint — Studio UI Wiring Parity (/preview/open, Works
   });
 });
 
-// ---------------------------------------------------------------------------
-// 7. Comment c5 — Cookie-less Preview Subdomain Isolation & Unified Config
-// ---------------------------------------------------------------------------
-
 describe('Cloud API Entrypoint — Unified Config & Cookie-less Preview Subdomain Isolation (c5)', () => {
+  registerMergedPreviewOriginCases(createApiFixture);
   it('validates c1/c2/c3/c4/c5 config defaults, trimming, bounds, and S3 CORS origin inclusion', () => {
     const defaults = makeConfig();
     assert.equal(defaults.BLOB_GC_GRACE_SECONDS, 604_800);
