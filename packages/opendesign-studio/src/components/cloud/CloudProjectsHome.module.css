@@ -226,3 +226,39 @@
   height: auto;
   min-height: 36px;
 }
+.trashedCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.trashedBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.trashedBody strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 12px 2px 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.trashedBody time {
+  display: block;
+  margin: 4px 2px 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.trashActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.trashActions .remove {
+  color: var(--danger, #b23b36);
+}

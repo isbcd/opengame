@@ -515,11 +515,34 @@
   box-shadow: 0 6px 24px #0002;
 }
 .annotateBar { top: 12px; padding: 5px; width: max-content; max-width: 98%; background: #181818ee; border-radius: 22px; }
-.annotateBar .row { gap: 2px; justify-content: center; }
+.annotateBar .row { gap: 2px; justify-content: center; flex-wrap: nowrap; }
 /* Keep the dark toolbar's ink above cloud-ui.css's button reset in either load order. */
 .annotateBar .row button { color: white; background: transparent; font-size: 12px; padding-inline: 9px; }
 .annotateBar .row button:hover { background: #ffffff1a; }
+.annotateBar .row button:disabled { opacity: .4; cursor: default; }
 .annotateBar .row button[aria-pressed=true] { background: #ffffff40; }
+.annotateDivider {
+  width: 1px;
+  height: 16px;
+  margin-inline: 4px;
+  background: #ffffff2e;
+  flex: none;
+}
+.slideNavGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.slideNavCounter {
+  color: #ffffffd9;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding-inline: 4px;
+  white-space: nowrap;
+  user-select: none;
+}
 .annotateOverlay { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 5; cursor: crosshair; touch-action: none; }
 .annotateComposer {
   width: min(320px, calc(100% - 16px));

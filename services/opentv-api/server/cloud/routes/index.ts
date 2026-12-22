@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Hono, type MiddlewareHandler } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import type * as oidc from 'openid-client';
 import type { Pool } from 'pg';
 import { OPENTV_INTERNAL_PREFIX, OPENTV_PREVIEW_PREFIX } from '../../../../../packages/opentv-contracts/index.ts';
@@ -22,6 +23,7 @@ import type { Storage } from '../storage/index.ts';
 import { transport, type Transport } from '../workers/gen/queue.ts';
 import { projects } from './projects/index.ts';
 import { assets } from './assets/index.ts';
+import { classifyCloudRouteError, handleCloudRouteError } from './error-handler.ts';
 import { generation } from './generation/index.ts';
 import { materials } from './materials/index.ts';
 import { adapt } from './adapt/index.ts';
@@ -87,16 +89,22 @@ export function cloudApp(
   }
 
   app.use('*', activeMonitor.honoMiddleware());
+  const silentErrorLogger = { warn() {}, error() {} };
   app.onError((error, c) => {
-    c.set('failureCode', 'service_unavailable');
-    activeMonitor.captureError(error, {
-      area: 'cloud_api',
-      method: c.req.method,
-      route: c.req.path,
-      callerSource: c.get('callerSource'),
-      failureCode: 'service_unavailable',
-    });
-    return c.json({ error: 'Service unavailable' }, 503);
+    const classified = classifyCloudRouteError(error);
+    const failureCode = mapStatusToFailureCode(classified.status, classified.body.code);
+    c.set('failureCode', failureCode);
+    if (classified.status >= 500) {
+      const rootError = error instanceof HTTPException && error.cause !== undefined ? error.cause : error;
+      activeMonitor.captureError(rootError, {
+        area: 'cloud_api',
+        method: c.req.method,
+        route: c.req.path,
+        callerSource: c.get('callerSource'),
+        failureCode,
+      });
+    }
+    return handleCloudRouteError(error, c, silentErrorLogger);
   });
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store');
@@ -117,12 +125,19 @@ export function cloudApp(
 
   // Handshake-aligned probes (`/api/health/live`, `/api/health/ready`) + legacy `/api/opentv/health/*`.
   const liveHandler = (c: { text: (s: string) => Response }) => c.text('ok');
-  const readyHandler = async (c: { text: (s: string) => Response }) => {
-    await db.query('SELECT 1 FROM tv_auth_sessions LIMIT 0');
-    if ((env.REDIS_URL || redisProbe) && await redisProbe?.ping() !== 'PONG') {
-      throw new Error('Redis not ready');
+  const readyHandler = async (c: { text: (s: string) => Response; json: (body: unknown, status: 503) => Response }) => {
+    try {
+      await db.query('SELECT 1 FROM tv_auth_sessions LIMIT 0');
+      if ((env.REDIS_URL || redisProbe) && await redisProbe?.ping() !== 'PONG') {
+        throw new Error('Redis not ready');
+      }
+      return c.text('ok');
+    } catch (error) {
+      throw new HTTPException(503, {
+        res: c.json({ error: 'Service unavailable' }, 503),
+        cause: error,
+      });
     }
-    return c.text('ok');
   };
   app.get('/api/health/live', liveHandler);
   app.get('/api/health/ready', readyHandler);
@@ -268,7 +283,7 @@ export function cloudApp(
   const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
     env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
-  app.route(cloudPrefix + '/projects', projects(db, undefined, cloudMedia, { storage, env }));
+  app.route(cloudPrefix + '/projects', projects(db, undefined, cloudMedia, { storage, env, amr }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db));
   app.route(cloudPrefix + '/materials', materials(db));
