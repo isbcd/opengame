@@ -103,6 +103,79 @@ export function registerArchiveOpenCases(fixture: typeof createApiFixture) {
     }
   });
 
+  it('limits safe rejection events per project and preserves editable source after failed reads and writes', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const events: Record<string, unknown>[] = [];
+    let brokenSink = false;
+    t.mock.method(process.stderr, 'write', (line: string) => {
+      if (!line.includes('composition_depth_exceeded')) return true;
+      events.push(JSON.parse(line));
+      if (brokenSink) throw new Error('Log unavailable');
+      return true;
+    });
+    const { app } = fixture();
+    const post = (url: string, data: unknown) => app.request(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    const child = 'compositions/private.html';
+    const deep = Buffer.from('<!-- private content -->\r\n' + timed(4_000, '<img>'));
+    const root = Buffer.from(mount(child));
+    async function upload(files: Map<string, Buffer>) {
+      const result = await app.request(apiUrl('project-archives/import?filename=private.zip'), {
+        method: 'POST', body: new Uint8Array(buildProjectZip(files)),
+      });
+      assert.equal(result.status, 201);
+      return (await result.json()).imported[0].projectId as string;
+    }
+    const id = await upload(new Map([['index.html', root], [child, deep]]));
+    const other = await upload(new Map([['index.html', deep]]));
+    const base = buildProjectApiPath(id);
+    const reads = {
+      info: () => app.request(base + '/info'),
+      timeline: () => app.request(base + '/timeline'),
+      detail: () => app.request(apiUrl('project?projectId=' + id)),
+      preview: () => app.request(base + '/preview'),
+      lint: () => app.request(base + '/lint'),
+      export: () => post(apiUrl('project-archives/export'), { projectIds: [id] }),
+    };
+    assert.equal(events.length, 0);
+    for (const [entry, read] of Object.entries(reads)) {
+      assert.equal((await read()).status, 400);
+      assert.equal((await read()).status, 400);
+      assert.equal(events.length, 1);
+      const { ts, ...event } = events.pop()!;
+      assert.equal(typeof ts, 'string');
+      assert.deepEqual(event, {
+        msg: 'composition_depth_exceeded', level: 'warn', depth: '>' + MAX_COMPOSITION_DEPTH,
+        limit: MAX_COMPOSITION_DEPTH, composition: 'child', entry, projectId: id,
+      });
+      t.mock.timers.tick(60_000);
+    }
+    brokenSink = true;
+    assert.equal((await reads.info()).status, 400);
+    assert.equal((await app.request(buildProjectApiPath(other, '/info'))).status, 400);
+    assert.deepEqual(events.map(event => [event.projectId, event.composition]), [[id, 'child'], [other, 'root']]);
+
+    const file = base + '/files/index.html';
+    const original = await (await app.request(file)).json();
+    assert.equal((await app.request(file, {
+      method: 'PUT', body: deep.toString(), headers: { 'Content-Type': 'text/plain', 'If-Match': original.version },
+    })).status, 400);
+    assert.equal((await post(base + '/file-mutations/batch', {
+      files: [{ path: 'index.html', content: deep.toString() }],
+    })).status, 400);
+    const current = await (await app.request(file)).json();
+    const scene = await (await app.request(base + '/files/' + encodeURIComponent(child))).json();
+    assert.deepEqual(Buffer.from(current.content), root);
+    assert.deepEqual(Buffer.from(scene.content), deep);
+    assert.equal(current.version, original.version);
+    const edit = await post(base + '/text-edits/batch', {
+      operations: [{ id: 'shorten', files: [{ path: child, baseVersion: scene.version, content: timed(1, 'OK') }] }],
+    });
+    assert.equal(edit.status, 200);
+    for (const read of Object.values(reads)) assert.equal((await read()).status, 200);
+  });
+
   it('keeps failed imported previews scoped to their project and allows opening another copy', async () => {
     const studio = 'https://studio.test';
     const { app } = fixture({ config: { APP_PUBLIC_ORIGIN: studio, PREVIEW_PUBLIC_ORIGIN: 'https://preview.test' } });

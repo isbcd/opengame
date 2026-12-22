@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
 import { decodedUrlPath } from '@hyperframes/parsers/asset-paths';
 import { createLogger } from '../../infra/logger.ts';
 import { WindowedRateLimiter } from '../../infra/request-rate-limit.ts';
@@ -62,17 +63,22 @@ class CompositionParser extends Parser {
   }
 }
 
-function rejectDepth(projectId: string, file: string, entry?: ReadEntry): never {
-  if (entry) void logDepthRejection(projectId, entry, file === 'index.html');
+function rejectDepth(): never {
   throw new CloudError('INVALID_ARGUMENT', 'The project HTML is nested too deeply. Reduce the nesting and try again.');
+}
+
+// Stamping parses only the edited document. Raw upload and repair paths skip it.
+export function stampCompositionHtml(html: string): string {
+  new CompositionParser({ depth: 0, mounts: new Map() }, MAX_COMPOSITION_DEPTH, rejectDepth).end(html);
+  return stampHfIdsInPlace(html);
 }
 
 // Yield only missing sources so in-memory reads and asynchronous render snapshots
 // share the same non-recursive walk. A deeper remount reuses the parsed shape.
 export function* compositionDepthWalk(
-  project: Pick<VirtualProjectReader, 'exists' | 'projectId'>,
+  project: Pick<VirtualProjectReader, 'exists'>,
   entries: readonly string[],
-  entry?: ReadEntry,
+  onExcess?: (file: string) => void,
 ): Generator<string, void, string | null> {
   const pending = entries.map(file => ({ file, offset: 0, leaving: false })).reverse();
   const active = new Set<string>();
@@ -84,16 +90,20 @@ export function* compositionDepthWalk(
       continue;
     }
     if (active.has(file)) continue;
+    const reject = (): never => {
+      onExcess?.(file);
+      return rejectDepth();
+    };
     let shape = seen.get(file);
     if (shape) {
       if (offset <= shape.offset) continue;
-      if (shape.depth + offset > MAX_COMPOSITION_DEPTH) rejectDepth(project.projectId, file, entry);
+      if (shape.depth + offset > MAX_COMPOSITION_DEPTH) reject();
       shape.offset = offset;
     } else {
       const html = yield file;
       if (html === null) continue;
       shape = { depth: 0, mounts: new Map(), offset };
-      new CompositionParser(shape, MAX_COMPOSITION_DEPTH - offset, () => rejectDepth(project.projectId, file, entry)).end(html);
+      new CompositionParser(shape, MAX_COMPOSITION_DEPTH - offset, reject).end(html);
       seen.set(file, shape);
     }
     active.add(file);
@@ -118,7 +128,9 @@ export function checkCompositionDepth(
 ): string | null {
   const source = project.readText(entries[0]);
   if (source === null) return null;
-  const walk = compositionDepthWalk(project, entries, entry);
+  const walk = compositionDepthWalk(project, entries, file => {
+    if (entry) void logDepthRejection(project.projectId, entry, file === 'index.html');
+  });
   let step = walk.next();
   while (!step.done) step = walk.next(step.value === entries[0] ? source : project.readText(step.value));
   return source;
