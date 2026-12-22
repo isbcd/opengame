@@ -2,6 +2,7 @@ import type { Locale } from '../i18n/types';
 
 export interface CloudCommentStreamStrings {
   title: string;
+  unread: (count: number) => string;
   annotate: string;
   modeElement: string;
   modeRegion: string;
@@ -41,6 +42,7 @@ export interface CloudCommentStreamStrings {
 
 const en: CloudCommentStreamStrings = {
   title: 'Comments',
+  unread: n => `${n} unread`,
   annotate: 'Annotate',
   modeElement: 'Element',
   modeRegion: 'Box',
@@ -79,8 +81,9 @@ const en: CloudCommentStreamStrings = {
 };
 
 const zhCN: CloudCommentStreamStrings = {
-  title: '画面批注',
-  annotate: '画面批注',
+  title: '评论',
+  unread: n => `${n} 条未读评论`,
+  annotate: '评论',
   modeElement: '点选',
   modeRegion: '框选',
   modePen: '涂鸦',
@@ -93,7 +96,7 @@ const zhCN: CloudCommentStreamStrings = {
   sendOne: '交给 AI 修改',
   sendToAi: n => `交给 AI 修改 (${n})`,
   sendingToAi: '正在发送给 AI…',
-  handoffReadyTitle: n => `已整理 ${n} 条批注`,
+  handoffReadyTitle: n => `已整理 ${n} 条评论`,
   copyPrompt: '复制指令',
   copiedPrompt: '已复制',
   markPendingReview: '标记为待复核',
@@ -104,21 +107,22 @@ const zhCN: CloudCommentStreamStrings = {
   resolve: '标为已解决',
   resolved: '已解决',
   locateOnCanvas: '定位元素',
-  previewAlt: '批注快照',
+  previewAlt: '评论快照',
   previewUnavailable: '快照暂不可用',
   closePreview: '关闭大图',
-  addCommentTitle: '添加画面批注',
-  commentPlaceholder: '写批注…',
-  submitComment: '提交批注',
+  addCommentTitle: '添加评论',
+  commentPlaceholder: '写评论…',
+  submitComment: '提交评论',
   submittingComment: '提交中…',
   cancel: '取消',
-  emptyFilter: '暂无批注',
-  projectNote: '项目批注',
+  emptyFilter: '暂无评论',
+  projectNote: '项目评论',
   agentBusyNotice: 'AI 修改中',
 };
 
 const zhTW: CloudCommentStreamStrings = {
   title: '畫面批註',
+  unread: n => `${n} 則未讀評論`,
   annotate: '畫面批註',
   modeElement: '點選',
   modeRegion: '框選',

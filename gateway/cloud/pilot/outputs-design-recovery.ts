@@ -13,7 +13,6 @@ import { designCatalog } from '../../../shared/design-catalog.ts';
 import type { DesignScenarioId } from '../../../shared/design-project.ts';
 import type { SuperAgentChat, SuperAgentMessage } from '../../../shared/super-agent.ts';
 import type { ChatProjectRecord, ChatProjectStore } from '../../../src/contracts/agent-chat-projects.ts';
-import { isDesignProjectPath, type DesignProjects } from '../../../design-projects.ts';
 import { listShelfFilesAt, type ShelfClient } from '../shelf/client.ts';
 import { chatOutputsShelfProject } from '../shelf/outputs.ts';
 import { conversationEntryMode, resolveTurnDesignScenario, resolveTurnDesignSystemIds } from './input.ts';
@@ -43,7 +42,19 @@ const GENERIC_HTML_TITLES = new Set([
   'open design',
 ]);
 
+const IGNORED_DESIGN_DIRS = new Set(['node_modules', '.git', '__MACOSX', 'dist', 'build', '.next']);
 const SKIPPED_OUTPUT_PREFIXES = ['_review/', 'playtests/', '.openmotion/'];
+
+export type PromotedDesignProjectsPort = {
+  create(input: {
+    requestId: string;
+    scenario?: string;
+    title?: string;
+    templateId?: string | null;
+    designSystemId?: string | null;
+  }): Promise<{ id: string; revision: string }>;
+  shelfProject(id: string): Promise<string | undefined>;
+};
 
 export function isDesignOutputsRecoveryEligible(input: {
   chat: Pick<SuperAgentChat, 'projectKind' | 'intent' | 'messages' | 'artifacts'>;
@@ -136,9 +147,12 @@ function resolveRecoveryTitle(
 }
 
 function isEligiblePromotedOutputPath(filePath: string): boolean {
-  if (!isDesignProjectPath(filePath)) return false;
+  if (!filePath || filePath.includes('\0') || filePath.includes('\\') || filePath.startsWith('/')) return false;
+  const parts = filePath.split('/');
+  if (parts.some(part => !part || part === '.' || part === '..' || part.startsWith('.') || IGNORED_DESIGN_DIRS.has(part))) {
+    return false;
+  }
   const lower = filePath.toLowerCase();
-  if (filePath.split('/').some(part => part.startsWith('.'))) return false;
   return !SKIPPED_OUTPUT_PREFIXES.some(prefix => lower.startsWith(prefix));
 }
 
@@ -152,7 +166,7 @@ export async function promoteOutputsHtmlToDesignProject(deps: {
   presentedArtifactIds?: ReadonlySet<string>;
   canWrite?: () => Promise<boolean>;
   shelf: Pick<ShelfClient, 'list' | 'read' | 'commit'> | null;
-  designs: Pick<DesignProjects, 'create' | 'shelfProject'>;
+  designs: PromotedDesignProjectsPort;
   chatProjects: Pick<ChatProjectStore, 'add'>;
   resolveSystemId?: (raw: string) => string | undefined;
   log?: (message: string, detail?: Record<string, unknown>) => void;

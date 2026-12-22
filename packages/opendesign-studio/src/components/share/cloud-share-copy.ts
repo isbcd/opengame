@@ -65,7 +65,30 @@ const labels: Record<Locale, Labels> = {
     'Questo spazio di lavoro è in sola lettura e non può pubblicare al momento.'],
 };
 
+const settings: Record<Locale, [linkAccess: string, generate: string, scope: string, privateHint: string, teamHint: string]> = {
+  'zh-CN': ['链接访问', '生成并复制链接', '工作区内可见范围', '只有你可以在工作区内访问此项目。', '团队成员可以在工作区内访问此项目。'],
+  'zh-TW': ['連結存取', '產生並複製連結', '工作區內可見範圍', '只有你可以在工作區內存取此專案。', '團隊成員可以在工作區內存取此專案。'],
+  en: ['Link access', 'Generate and copy link', 'Workspace visibility', 'Only you can access this project in the workspace.', 'Team members can access this project in the workspace.'],
+  id: ['Akses tautan', 'Buat dan salin tautan', 'Visibilitas ruang kerja', 'Hanya Anda yang dapat membuka proyek ini di ruang kerja.', 'Anggota tim dapat membuka proyek ini di ruang kerja.'],
+  de: ['Linkzugriff', 'Link erstellen und kopieren', 'Sichtbarkeit im Arbeitsbereich', 'Nur du hast im Arbeitsbereich Zugriff auf dieses Projekt.', 'Teammitglieder haben im Arbeitsbereich Zugriff auf dieses Projekt.'],
+  'pt-BR': ['Acesso pelo link', 'Gerar e copiar link', 'Visibilidade no espaço', 'Só você pode acessar este projeto no espaço de trabalho.', 'A equipe pode acessar este projeto no espaço de trabalho.'],
+  'es-ES': ['Acceso por enlace', 'Generar y copiar enlace', 'Visibilidad en el espacio', 'Solo tú puedes acceder al proyecto en el espacio de trabajo.', 'El equipo puede acceder al proyecto en el espacio de trabajo.'],
+  ru: ['Доступ по ссылке', 'Создать и скопировать ссылку', 'Видимость в рабочей области', 'В рабочей области проект доступен только вам.', 'В рабочей области проект доступен участникам команды.'],
+  fa: ['دسترسی با پیوند', 'ایجاد و کپی پیوند', 'نمایش در فضای کار', 'فقط شما در فضای کار به این پروژه دسترسی دارید.', 'اعضای تیم در فضای کار به این پروژه دسترسی دارند.'],
+  ar: ['الوصول عبر الرابط', 'إنشاء الرابط ونسخه', 'الظهور في مساحة العمل', 'يمكنك وحدك الوصول إلى المشروع في مساحة العمل.', 'يمكن لأعضاء الفريق الوصول إلى المشروع في مساحة العمل.'],
+  ja: ['リンクアクセス', 'リンクを作成してコピー', 'ワークスペース内の公開範囲', 'ワークスペース内では自分だけがこのプロジェクトにアクセスできます。', 'ワークスペース内ではチームメンバーがこのプロジェクトにアクセスできます。'],
+  ko: ['링크 액세스', '링크 생성 및 복사', '워크스페이스 공개 범위', '워크스페이스에서 나만 이 프로젝트에 액세스할 수 있습니다.', '워크스페이스에서 팀원이 이 프로젝트에 액세스할 수 있습니다.'],
+  pl: ['Dostęp przez link', 'Wygeneruj i skopiuj link', 'Widoczność w obszarze roboczym', 'W obszarze roboczym tylko Ty masz dostęp do tego projektu.', 'W obszarze roboczym zespół ma dostęp do tego projektu.'],
+  hu: ['Hozzáférés linkkel', 'Link létrehozása és másolása', 'Láthatóság a munkaterületen', 'A munkaterületen csak te érheted el a projektet.', 'A munkaterületen a csapat tagjai elérhetik a projektet.'],
+  fr: ['Accès par lien', 'Générer et copier le lien', 'Visibilité dans l’espace', 'Vous seul pouvez accéder à ce projet dans l’espace de travail.', 'Les membres de l’équipe peuvent accéder à ce projet dans l’espace de travail.'],
+  uk: ['Доступ за посиланням', 'Створити й скопіювати посилання', 'Видимість у робочій області', 'У робочій області проєкт доступний лише вам.', 'У робочій області проєкт доступний учасникам команди.'],
+  tr: ['Bağlantıyla erişim', 'Bağlantı oluştur ve kopyala', 'Çalışma alanında görünürlük', 'Çalışma alanında bu projeye yalnızca siz erişebilirsiniz.', 'Çalışma alanında bu projeye ekip üyeleri erişebilir.'],
+  th: ['การเข้าถึงผ่านลิงก์', 'สร้างและคัดลอกลิงก์', 'การมองเห็นในพื้นที่ทำงาน', 'มีเพียงคุณที่เข้าถึงโปรเจกต์นี้ในพื้นที่ทำงานได้', 'สมาชิกทีมเข้าถึงโปรเจกต์นี้ในพื้นที่ทำงานได้'],
+  it: ['Accesso tramite link', 'Genera e copia link', 'Visibilità nello spazio di lavoro', 'Solo tu puoi accedere al progetto nello spazio di lavoro.', 'Il team può accedere al progetto nello spazio di lavoro.'],
+};
+
 export function cloudShareCopy(locale: Locale) {
+  const [linkAccess, generate, scope, privateHint, teamHint] = settings[locale];
   const [publish, update, reset, stop, resume, replace, revision, generation, restricted, paused, workspaceReadOnly] = labels[locale];
-  return { publish, update, reset, stop, resume, replace, revision, generation, restricted, paused, workspaceReadOnly };
+  return { linkAccess, generate, scope, privateHint, teamHint, publish, update, reset, stop, resume, replace, revision, generation, restricted, paused, workspaceReadOnly };
 }

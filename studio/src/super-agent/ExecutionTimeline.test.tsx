@@ -1670,6 +1670,61 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     );
   });
 
+  it('uses Studio tooltips for response actions and updates the label after a rating', async () => {
+    const onCopyText = vi.fn();
+    const chat = chatWithCards([]);
+    container = document.body.appendChild(document.createElement('div'));
+    root = createRoot(container);
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="zh-CN">
+        <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false}
+          onCopyText={onCopyText} onRateTurn={vi.fn(async () => {})} />
+      </I18nProvider>,
+    ));
+
+    const actions = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-turn-actions button')];
+    expect(actions.map(button => button.getAttribute('aria-label'))).toEqual(['复制回复', '有帮助', '有待改进']);
+    const checkTip = async (button: HTMLButtonElement, label: string, via: 'hover' | 'focus' = 'focus') => {
+      expect(button.closest('[title]')).toBeNull();
+      if (via === 'hover') {
+        const trigger = button.parentElement!;
+        vi.useFakeTimers();
+        try {
+          await act(async () => {
+            trigger.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+            trigger.dispatchEvent(new MouseEvent('mouseenter'));
+            button.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(250);
+          });
+        } finally {
+          vi.useRealTimers();
+        }
+      } else {
+        await act(async () => {
+          button.blur();
+          button.focus();
+        });
+      }
+      const tip = document.querySelector('[role="tooltip"]');
+      expect(tip?.textContent).toBe(label);
+      expect(button.getAttribute('aria-describedby')).toBe(tip?.id);
+      await act(async () => {
+        button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    };
+    const [copy, like, dislike] = actions;
+    await checkTip(copy!, '复制回复', 'hover');
+    await act(async () => copy!.click());
+    expect(onCopyText).toHaveBeenCalledWith(chat.messages.at(-1)!.text);
+    await checkTip(like!, '有帮助');
+    await act(async () => like!.click());
+    await checkTip(like!, '取消点赞');
+    await checkTip(dislike!, '有待改进');
+    await act(async () => dislike!.click());
+    await checkTip(dislike!, '取消点踩');
+  });
+
   it('renders user send timestamp and handles full thumbs-up / thumbs-down feedback transitions with game quick tags', async () => {
     const now = Date.now();
     const onRateTurn = vi.fn(async () => {});
