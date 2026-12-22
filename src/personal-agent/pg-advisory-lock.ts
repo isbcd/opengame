@@ -62,11 +62,11 @@ type PoolLockState = {
 
 const poolLockStates = new WeakMap<pg.Pool, PoolLockState>();
 
-function resolvePoolMaxHeld(pool: pg.Pool, override?: number): number {
+function resolvePoolMaxHeld(pool: pg.Pool | null | undefined, override?: number): number {
   if (typeof override === 'number' && Number.isFinite(override) && override >= 1) {
     return Math.floor(override);
   }
-  const rawMax = (pool as { options?: { max?: number } }).options?.max;
+  const rawMax = (pool as { options?: { max?: number } } | null | undefined)?.options?.max;
   const poolMax = typeof rawMax === 'number' && Number.isFinite(rawMax) && rawMax >= 1
     ? Math.floor(rawMax)
     : 10;
@@ -75,7 +75,17 @@ function resolvePoolMaxHeld(pool: pg.Pool, override?: number): number {
   return Math.max(1, poolMax - 1);
 }
 
-function getPoolLockState(pool: pg.Pool, maxHeldOverride?: number): PoolLockState {
+function getPoolLockState(pool: pg.Pool | null | undefined, maxHeldOverride?: number): PoolLockState {
+  // Tests constructing createApiApp({ db: {} }) leave db.$client undefined; keep an isolated
+  // lock state instead of crashing on WeakMap.get/set(undefined) at app startup.
+  if (!pool || typeof pool !== 'object') {
+    return {
+      maxHeld: resolvePoolMaxHeld(pool, maxHeldOverride),
+      activeHeld: 0,
+      permitWaiters: [],
+      keyQueues: new Map(),
+    };
+  }
   let state = poolLockStates.get(pool);
   if (!state) {
     state = {

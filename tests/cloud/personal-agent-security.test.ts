@@ -20,6 +20,8 @@ import {
   type BillingPreflightBlockedEvent,
 } from '../../src/personal-agent/amr-billing.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
+import { createPgAdvisoryLockRunner } from '../../src/personal-agent/pg-advisory-lock.ts';
+import { createPgPersonalAgentStore } from '../../src/personal-agent/pg-store.ts';
 import { createPersonalAgentRoutes } from '../../src/personal-agent/routes.ts';
 import { createPersonalAgentRuntime } from '../../src/personal-agent/runtime.ts';
 import {
@@ -586,4 +588,13 @@ test('AMR billing preflight emits normalized structured errorCode while preservi
   assert.equal(softCredits.status, 402);
   assert.equal(softCredits.code, 'insufficient_balance');
   assert.equal(softCredits.errorCode, 'BILLING_INSUFFICIENT_CREDITS');
+});
+
+test('createPgPersonalAgentStore and createPgAdvisoryLockRunner do not crash at construction when mock db omits $client', async () => {
+  const runner = createPgAdvisoryLockRunner(undefined as never);
+  assert.equal(typeof runner.withLock, 'function');
+  assert.equal(typeof runner.tryWithLock, 'function');
+  assert.doesNotThrow(() => createPgPersonalAgentStore({} as never));
+  await assert.rejects(() => runner.withLock('pa:test', 'key-1', async () => 'never'));
+  await assert.rejects(() => runner.tryWithLock('pa:test', 'key-1', async () => 'never'));
 });
