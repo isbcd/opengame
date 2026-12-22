@@ -26,11 +26,11 @@ import {
   listWorkspaceCustomTemplates,
   type WorkspaceCustomTemplate,
 } from '../templates/index.ts';
-import { body, name, router, transaction } from './common.ts';
+import { body, name, router, transaction, tvProjectReadableSql } from './common.ts';
 import { canvasFields } from './canvases.ts';
 
 export const projectFields =
-  'project_id AS id, title, title AS name, created_at AS "createdAt", active_canvas_id AS "activeCanvasId", aspect_ratio AS "aspectRatio", kind';
+  'project_id AS id, title, title AS name, visibility, owner_member_id AS "ownerMemberId", created_at AS "createdAt", active_canvas_id AS "activeCanvasId", aspect_ratio AS "aspectRatio", kind';
 
 const MAX_TEMPLATE_BUNDLE_BYTES = 128 * 1024 * 1024;
 const MAX_IMPORT_ARCHIVE_BYTES = 64 * 1024 * 1024;
@@ -249,6 +249,7 @@ export interface CloudProjectMetadataInit {
   aspectRatio?: TvProjectAspectRatio;
   kind?: string;
   activeCanvasId?: string;
+  workspaceType?: 'personal' | 'team';
 }
 
 export async function createProject(
@@ -256,19 +257,23 @@ export async function createProject(
   workspace: string,
   member: string,
   title: string,
-  metadata?: CloudProjectMetadataInit,
+  options?: CloudProjectMetadataInit | 'personal' | 'team',
 ) {
+  const metadata: CloudProjectMetadataInit =
+    typeof options === 'string' ? { workspaceType: options } : (options ?? {});
+  const visibility = metadata.workspaceType === 'personal' ? 'private' : 'team';
   const { rows } = await client.query(
-    `INSERT INTO tv_projects(workspace_id, project_id, owner_member_id, title, aspect_ratio, kind, active_canvas_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${projectFields}`,
+    `INSERT INTO tv_projects(workspace_id, project_id, owner_member_id, title, aspect_ratio, kind, active_canvas_id, visibility)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${projectFields}`,
     [
       workspace,
       randomUUID(),
       member,
       title,
-      metadata?.aspectRatio ?? null,
-      metadata?.kind ?? null,
-      metadata?.activeCanvasId ?? null,
+      metadata.aspectRatio ?? null,
+      metadata.kind ?? null,
+      metadata.activeCanvasId ?? null,
+      visibility,
     ],
   );
   return rows[0];
@@ -536,6 +541,8 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
   const catalog = createCloudTemplateCatalog(request, cloudMedia);
 
   app.post('/import', async c => {
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
     const contentLength = Number(c.req.header('content-length') ?? 0);
     if (Number.isFinite(contentLength) && contentLength > MAX_IMPORT_ARCHIVE_BYTES) {
       return c.json({ error: 'archive_too_large' }, 413);
@@ -595,11 +602,11 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
     if (!extracted.canvases.length) {
       return c.json({ error: 'invalid_archive', message: 'Archive contains no canvas documents' }, 400);
     }
-    const { workspaceId, memberId } = c.get('actor');
+    const { workspaceId, memberId, workspaceType } = actor;
     let liveCatalog: CloudCatalogModelEntry[] | undefined;
     if (cloudMedia) {
       try {
-        liveCatalog = await cloudMedia.catalog(c.get('actor'));
+        liveCatalog = await cloudMedia.catalog(actor);
       } catch {
         // fail-open: fall back to deterministic cloud model mappings when live catalog is unavailable
         liveCatalog = undefined;
@@ -619,7 +626,7 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
     }
     const title = parsedName ?? extracted.projectName ?? 'Imported TV Project';
     return transaction(db, async client => {
-      const project = await createProject(client, workspaceId, memberId, title);
+      const project = await createProject(client, workspaceId, memberId, title, workspaceType);
       return c.json({ project, ...await createCanvas(client, workspaceId, project.id, undefined, extracted) }, 201);
     });
   });
@@ -637,7 +644,22 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
   app.on('POST', ['/from-template', '/:project/canvases/from-template'], async c => {
     const input = await body(c, z.object({ templateId: name, name: name.optional(), locale: name.optional() }));
     const actor = c.get('actor');
-    const { workspaceId, memberId } = actor;
+    const { workspaceId, memberId, workspaceType, writable } = actor;
+    if (!writable) return c.json({ error: 'read_only' }, 403);
+    const wsType = workspaceType ?? 'personal';
+    const id = c.req.param('project');
+    if (id) {
+      const precheck = await db.query<{ owner_member_id: string }>(
+        `SELECT owner_member_id FROM tv_projects
+        WHERE workspace_id = $1 AND project_id = $2
+          AND ${tvProjectReadableSql('', '$3', '$4')}`,
+        [workspaceId, id, wsType, memberId],
+      );
+      if (!precheck.rows.length) return c.notFound();
+      if (wsType === 'team' && precheck.rows[0].owner_member_id !== memberId) {
+        return c.json({ error: 'forbidden' }, 403);
+      }
+    }
     const customTemplate = await getWorkspaceCustomTemplate(db, workspaceId, input.templateId);
     const template = customTemplate ?? (await catalog(input.locale, actor)).find(t => t.id === input.templateId);
     if (!template) return c.notFound();
@@ -667,7 +689,6 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
       }
     }
 
-    const id = c.req.param('project');
     return transaction(db, async client => {
       const templateRatio =
         template.aspectRatio && ['9:16', '16:9', '1:1', '4:3', '3:4', '21:9'].includes(template.aspectRatio)
@@ -675,11 +696,17 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
           : undefined;
       const project = id
         ? (await client.query(`SELECT ${projectFields} FROM tv_projects
-            WHERE workspace_id = $1 AND project_id = $2 FOR KEY SHARE`, [workspaceId, id])).rows[0]
+            WHERE workspace_id = $1 AND project_id = $2
+              AND ${tvProjectReadableSql('', '$3', '$4')}
+            FOR KEY SHARE`, [workspaceId, id, wsType, memberId])).rows[0]
         : await createProject(client, workspaceId, memberId, input.name ?? template.name, {
             aspectRatio: templateRatio,
+            workspaceType,
           });
       if (!project) return c.notFound();
+      if (id && wsType === 'team' && project.ownerMemberId !== memberId) {
+        return c.json({ error: 'forbidden' }, 403);
+      }
       const created = await createCanvas(client, workspaceId, project.id, template, extracted);
       return c.json({
         project: {

@@ -6,7 +6,7 @@ import type { Amr } from '../../auth/amr.ts';
 import type { Media } from '../../pilot/media.ts';
 import type { Storage } from '../../storage/index.ts';
 import { canvases, selectCanvasNodeTake, type StitchQueueLike } from './canvases.ts';
-import { body, name, router, transaction } from './common.ts';
+import { body, checkTvProjectAccess, name, router, transaction, tvProjectReadableSql } from './common.ts';
 import { exportCloudProjectBundle, type CloudProjectExportOptions } from './export.ts';
 import { mediaDiagnostics } from './media-diagnostics.ts';
 import { createCanvas, createProject, projectFields, templates } from './templates.ts';
@@ -42,6 +42,10 @@ const projectPatch = z.object({
   input => Boolean(input.title || input.name || input.aspectRatio || input.kind || input.activeCanvasId),
   { message: 'At least one of title, name, aspectRatio, kind, or activeCanvasId is required' },
 );
+const visibilityBody = z.object({
+  visibility: z.enum(['private', 'team']),
+  expectedVisibility: z.enum(['private', 'team']).optional(),
+});
 
 export interface ProjectRouteOptions {
   storage?: Storage;
@@ -63,19 +67,26 @@ export function projects(
   app.route('/', projectAssets(db));
 
   app.get('/', async c => {
-    const { rows } = await db.query(`SELECT ${projectFields} FROM tv_projects
-      WHERE workspace_id = $1 AND project_id <> $2 ORDER BY created_at DESC, project_id`,
-      [c.get('actor').workspaceId, internalProjectId]);
+    const actor = c.get('actor');
+    const { rows } = await db.query(
+      `SELECT ${projectFields} FROM tv_projects
+      WHERE workspace_id = $1 AND project_id <> $2
+        AND ${tvProjectReadableSql('', '$3', '$4')}
+      ORDER BY created_at DESC, project_id`,
+      [actor.workspaceId, internalProjectId, actor.workspaceType ?? 'personal', actor.memberId],
+    );
     return c.json({ projects: rows });
   });
 
   app.post('/', async c => {
-    const { workspaceId, memberId } = c.get('actor');
+    const { workspaceId, memberId, workspaceType, writable } = c.get('actor');
+    if (!writable) return c.json({ error: 'read_only' }, 403);
     const value = await body(c, projectCreate);
     return transaction(db, async client => {
       const project = await createProject(client, workspaceId, memberId, value.title, {
         aspectRatio: value.aspectRatio,
         kind: value.kind,
+        workspaceType,
       });
       const { canvas } = await createCanvas(client, workspaceId, project.id, undefined, undefined, {
         aspectRatio: value.aspectRatio,
@@ -98,18 +109,64 @@ export function projects(
   app.get('/:project', async c => {
     const projectId = c.req.param('project');
     if (projectId === internalProjectId) return c.notFound();
-    const { rows } = await db.query(`SELECT ${projectFields} FROM tv_projects
-      WHERE workspace_id = $1 AND project_id = $2`, [c.get('actor').workspaceId, projectId]);
+    const actor = c.get('actor');
+    const { rows } = await db.query(
+      `SELECT ${projectFields} FROM tv_projects
+      WHERE workspace_id = $1 AND project_id = $2
+        AND ${tvProjectReadableSql('', '$3', '$4')}`,
+      [actor.workspaceId, projectId, actor.workspaceType ?? 'personal', actor.memberId],
+    );
     return rows.length ? c.json({ project: rows[0] }) : c.notFound();
+  });
+
+  app.patch('/:project/visibility', async c => {
+    const projectId = c.req.param('project');
+    if (projectId === internalProjectId) return c.notFound();
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
+    const { visibility, expectedVisibility } = await body(c, visibilityBody);
+    if (visibility === 'team' && actor.workspaceType !== 'team') {
+      return c.json({ error: 'invalid_visibility', message: 'Team visibility requires a team workspace.' }, 400);
+    }
+    const existing = await db.query(
+      `SELECT owner_member_id, visibility FROM tv_projects
+      WHERE workspace_id = $1 AND project_id = $2
+        AND ${tvProjectReadableSql('', '$3', '$4')}`,
+      [actor.workspaceId, projectId, actor.workspaceType ?? 'personal', actor.memberId],
+    );
+    if (!existing.rows.length) return c.notFound();
+    const isOwner = existing.rows[0].owner_member_id === actor.memberId;
+    if (!isOwner) {
+      return c.json({ error: 'forbidden', message: 'Only the project owner can change visibility.' }, 403);
+    }
+    // Independent conditional update on visibility (does not depend on canvas graph revision,
+    // OPEND-8266 review #07).
+    const { rows } = await db.query(
+      `UPDATE tv_projects SET visibility = $3
+      WHERE workspace_id = $1 AND project_id = $2 AND owner_member_id = $4
+        AND ($5::text IS NULL OR visibility = $5)
+      RETURNING ${projectFields}`,
+      [actor.workspaceId, projectId, visibility, actor.memberId, expectedVisibility ?? null],
+    );
+    if (rows.length) return c.json({ project: rows[0] });
+    return c.json(
+      { error: 'visibility_conflict', currentVisibility: existing.rows[0].visibility },
+      409,
+    );
   });
 
   app.on(['PUT', 'PATCH'], '/:project', async c => {
     const projectId = c.req.param('project');
     if (projectId === internalProjectId) return c.notFound();
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
     const patch = await body(c, projectPatch);
     const nextTitle = patch.title ?? patch.name;
-    const workspaceId = c.get('actor').workspaceId;
+    const workspaceId = actor.workspaceId;
     return transaction(db, async client => {
+      const access = await checkTvProjectAccess(client, actor, projectId);
+      if (access === 'hidden') return c.notFound();
+      if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
       const canvasIdsToVerify = [...new Set([
         ...(patch.aspectRatio && patch.canvasId ? [patch.canvasId] : []),
         ...(patch.activeCanvasId ? [patch.activeCanvasId] : []),
@@ -164,13 +221,17 @@ export function projects(
   app.post('/:project/nodes/:node/takes/:index', async c => {
     const projectId = c.req.param('project');
     if (projectId === internalProjectId) return c.notFound();
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
+    const access = await checkTvProjectAccess(db, actor, projectId);
+    if (access === 'hidden') return c.notFound();
+    if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
     const nodeId = c.req.param('node');
-    const workspaceId = c.get('actor').workspaceId;
     const { rows } = await db.query<{ canvasId: string; graph: { nodes?: Array<{ id?: string }> } | null }>(
       `SELECT canvas_id AS "canvasId", graph FROM tv_canvases
        WHERE workspace_id = $1 AND project_id = $2
        ORDER BY canvas_id`,
-      [workspaceId, projectId],
+      [actor.workspaceId, projectId],
     );
     const match = rows.find(row =>
       Array.isArray(row.graph?.nodes) && row.graph.nodes.some(node => node?.id === nodeId),
@@ -205,12 +266,23 @@ export function projects(
   app.delete('/:project', async c => {
     const projectId = c.req.param('project');
     if (projectId === internalProjectId) return c.notFound();
-    const key = [c.get('actor').workspaceId, projectId];
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
+    const wsType = actor.workspaceType ?? 'personal';
+    const key = [actor.workspaceId, projectId];
     return transaction(db, async client => {
       // Keep multipart IDs for GC instead of losing them to ON DELETE CASCADE.
-      const project = await client.query(`SELECT 1 FROM tv_projects
-        WHERE workspace_id = $1 AND project_id = $2 FOR UPDATE`, key);
+      const project = await client.query(
+        `SELECT owner_member_id FROM tv_projects
+        WHERE workspace_id = $1 AND project_id = $2
+          AND ${tvProjectReadableSql('', '$3', '$4')}
+        FOR UPDATE`,
+        [actor.workspaceId, projectId, wsType, actor.memberId],
+      );
       if (!project.rowCount) return c.notFound();
+      if (wsType === 'team' && project.rows[0].owner_member_id !== actor.memberId) {
+        return c.json({ error: 'forbidden' }, 403);
+      }
       await client.query(`UPDATE tv_upload_sessions SET project_id = NULL, expires_at = now()
         WHERE workspace_id = $1 AND project_id = $2`, key);
       // Clean up child tables whose foreign keys do not specify ON DELETE CASCADE

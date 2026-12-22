@@ -363,13 +363,16 @@ describe('OPEND-8400: Multi-take batchCount (1-4) pricing, job expansion & DAG f
 
     const queryImpl = async (sql: string, params: unknown[] = []) => {
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+        return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
+      }
       if (sql.includes('SELECT graph::text, revision::text FROM tv_canvases')) {
         return { rows: [{ graph: graphText, revision: '1' }], rowCount: 1 };
       }
       if (sql.includes('SELECT auth_user_id FROM tv_auth_sessions')) {
         return { rows: [{ auth_user_id: 'auth-1' }], rowCount: 1 };
       }
-      if (sql.includes('SELECT 1 FROM tv_canvases c JOIN tv_auth_sessions')) {
+      if (sql.includes('SELECT 1 FROM tv_canvases c') && sql.includes('JOIN tv_auth_sessions')) {
         return { rows: [{ '?column?': 1 }], rowCount: 1 };
       }
       if (sql.includes('INSERT INTO tv_quote_confirmations')) return { rows: [], rowCount: 1 };

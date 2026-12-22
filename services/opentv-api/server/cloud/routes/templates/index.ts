@@ -11,7 +11,7 @@ import {
   type WorkflowTemplate,
   type WorkflowTemplateCategory,
 } from '../../../../../../packages/opentv-shared/types.ts';
-import { body, router, transaction } from '../projects/common.ts';
+import { body, router, transaction, tvProjectReadableSql } from '../projects/common.ts';
 
 export const MAX_CUSTOM_TEMPLATES_PER_WORKSPACE = 200;
 export const MAX_CUSTOM_TEMPLATE_NODES = 500;
@@ -591,8 +591,10 @@ export function customTemplates(db: Pool) {
     const saved = await transaction(db, async (client) => {
       if (input.sourceProjectId) {
         const ownsProject = await client.query(
-          `SELECT 1 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2`,
-          [actor.workspaceId, input.sourceProjectId],
+          `SELECT 1 FROM tv_projects
+           WHERE workspace_id = $1 AND project_id = $2
+             AND ${tvProjectReadableSql('', '$3', '$4')}`,
+          [actor.workspaceId, input.sourceProjectId, actor.workspaceType ?? 'personal', actor.memberId],
         );
         if (!ownsProject.rowCount) {
           return { invalidSourceProject: true as const };

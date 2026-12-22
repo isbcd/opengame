@@ -108,6 +108,11 @@ function createFakeDb() {
       return { rows: [], rowCount: 1 };
     }
 
+    if (norm.startsWith('SELECT p.owner_member_id, p.visibility FROM tv_projects p')) {
+      const p = projectRows.find(r => r.workspace_id === params[0] && r.project_id === params[1]);
+      return { rows: p ? [{ owner_member_id: p.owner_member_id, visibility: 'team' }] : [], rowCount: p ? 1 : 0 };
+    }
+
     if (norm.includes('FROM tv_projects WHERE workspace_id = $1 AND project_id <> $2')) {
       const rows = projectRows
         .filter(p => p.workspace_id === params[0] && p.project_id !== params[1])

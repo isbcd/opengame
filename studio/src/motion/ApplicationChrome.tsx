@@ -31,6 +31,30 @@ import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { useCloudWebMode } from './entitlementModalBus';
 import { isUltraPlanTier, normalizePlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
+import {
+  configureWorkspaceSwitchDraftStorage,
+  confirmWorkspaceSwitchIfDirty,
+} from '../../../shared/workspace-switch-guard';
+
+if (typeof window !== 'undefined') {
+  configureWorkspaceSwitchDraftStorage({
+    read: (key) => {
+      try {
+        return window.sessionStorage?.getItem(key) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    write: (key, value) => {
+      try {
+        if (value === null) window.sessionStorage?.removeItem(key);
+        else window.sessionStorage?.setItem(key, value);
+      } catch {
+        // Best-effort persistence in standalone Studio.
+      }
+    },
+  });
+}
 import { preloadWorkspacePage } from '../router/lazyPages';
 import { canInviteWorkspaceMembers } from './workspaceInvite';
 import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
@@ -175,17 +199,35 @@ export function ApplicationAccountMenu({
       notifyProvidersChanged();
     })();
   }, [signedIn, activeWorkspace?.id]);
-  const switchWorkspace = async (workspaceId: string, externalWorkspaceId?: string | null) => {
+  const switchWorkspace = async (workspaceId: string, _externalWorkspaceId?: string | null) => {
     if (!workspaceId || workspaceId === activeWorkspace?.id) return;
+    if (!confirmWorkspaceSwitchIfDirty(locale.toLowerCase().startsWith('zh'))) return;
     trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
     manualSwitchInFlightRef.current = true;
     try {
-      const res = await fetch('/motion-api/account/workspaces/switch', {
+      // Single authoritative session write with CAS guard against concurrent cross-tab switches
+      // (OPEND-8266 review #01, decoupled at `/api/account/*` per architecture review 2/3).
+      // Design resolves the same om_session via Contract 1 automatically.
+      const res = await fetch('/api/account/workspaces/switch', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspaceId }),
+        body: JSON.stringify({
+          workspaceId,
+          ...(activeWorkspace?.id ? { expectedWorkspaceId: activeWorkspace.id } : {}),
+        }),
       });
+      if (res.status === 409) {
+        // Another tab won the race (0 rows updated): re-read the real active workspace without
+        // broadcasting a false switch success.
+        const conflict = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
+        if (conflict?.activeWorkspace?.id) {
+          lastObservedWorkspaceIdRef.current = conflict.activeWorkspace.id;
+          syncHostedActiveWorkspace(conflict.activeWorkspace);
+        }
+        window.dispatchEvent(new Event('motion:account-resync'));
+        return;
+      }
       if (!res.ok) {
         // Stale/removed team clicked (403/404): refresh account state so removed team disappears and UI recovers.
         manualSwitchInFlightRef.current = false;
@@ -199,14 +241,6 @@ export function ApplicationAccountMenu({
       if (nextWorkspace) {
         lastObservedWorkspaceIdRef.current = nextWorkspace.id;
         syncHostedActiveWorkspace(nextWorkspace);
-      }
-      if (externalWorkspaceId) {
-        await fetch('/api/design/workspaces/select', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ workspaceId: externalWorkspaceId }),
-        }).catch(() => {});
       }
       const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
       if (exitHref) {
@@ -297,7 +331,7 @@ export function ApplicationAccountMenu({
                     key={ws.id}
                     value={ws.id}
                     closeOnClick
-                    onClick={() => void switchWorkspace(ws.id, ws.externalWorkspaceId)}
+                    onClick={() => void switchWorkspace(ws.id)}
                   >
                     {ws.name}
                   </MenuRadioItem>
