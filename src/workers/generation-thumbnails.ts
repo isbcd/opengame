@@ -24,6 +24,10 @@ async function writeGeneratedThumbnail(
 
 // Thumbnail keys are shared by content hash. Never delete or overwrite a shared key on quota rejection.
 export function generationThumbnails(deps: MediaGenerateDeps, workspaceId: string) {
+  const renderingFailed = () => {
+    deps.logger.warn('Failed to render a generated thumbnail', { workspaceId });
+    return null;
+  };
   const pending: Array<() => Promise<void>> = [];
   const stage = async (key: string, bytes: Buffer, contentType: string) => {
     const write = () => writeGeneratedThumbnail(deps.storage, key, bytes, contentType);
@@ -32,10 +36,10 @@ export function generationThumbnails(deps: MediaGenerateDeps, workspaceId: strin
   };
   return {
     async prepare(localPath: string, sha256: string, probed: ProbedMediaInfo, thumbFn: NonNullable<MediaGenerateDeps['generateThumbnailBuffer']>) {
-      const thumb = await thumbFn(localPath, probed, { width: 320 }).catch(() => null);
+      const thumb = await thumbFn(localPath, probed, { width: 320 }).catch(renderingFailed);
       if (thumb?.byteLength) await stage(thumbnailKey(workspaceId, sha256, 'w320'), thumb, 'image/jpeg');
       if (probed.modality === 'image' && probed.mimeType.toLowerCase() !== 'image/svg+xml') {
-        const gallery = await thumbFn(localPath, probed, { width: 640, format: 'webp' }).catch(() => null);
+        const gallery = await thumbFn(localPath, probed, { width: 640, format: 'webp' }).catch(renderingFailed);
         if (gallery?.byteLength) await stage(thumbnailKey(workspaceId, sha256, DEFAULT_GALLERY_THUMBNAIL_SPEC), gallery, 'image/webp');
       }
     },

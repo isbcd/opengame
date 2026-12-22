@@ -11,7 +11,8 @@ import { settleLibraryCopyReservation } from '../../src/services/library-quota-l
 import { sweepExpiredUploads } from '../../src/workers/blob-gc.ts';
 import { InMemoryStorage } from './worker-media-fixtures.ts';
 
-const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL;
+const { env: testEnv } = await import('node:process');
+const connectionString = testEnv.OPENMOTION_TEST_DATABASE_URL;
 const options = { skip: !connectionString };
 
 async function fixture(t: TestContext, expired = false) {

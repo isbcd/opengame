@@ -3,7 +3,10 @@ import type { StoragePort } from '../contracts/storage.ts';
 import type { Database } from '../db/client.ts';
 import { asUpdate } from '../db/helpers.ts';
 import { uploadTickets } from '../db/schema/blobs-assets.ts';
+import { createLogger } from '../infra/logger.ts';
 import { assertTenantScopedKey } from '../infra/storage.ts';
+
+const logger = createLogger();
 
 type ExpiryStorage = Pick<StoragePort, 'deleteObject' | 'abortMultipartUpload'>;
 type Ticket = typeof uploadTickets.$inferSelect;
@@ -30,11 +33,12 @@ export async function expireIssuedUpload(
     .returning({ id: uploadTickets.id });
   if (!expired) return false;
 
+  const cleanupFailed = () => logger.warn('Expired upload staging cleanup failed', { uploadId: ticket.id });
   const mp = ticket.resultPayload;
   if (mp?.mode === 'multipart' && !mp.multipartCompleted && typeof mp.s3UploadId === 'string') {
-    await storage.abortMultipartUpload?.(ticket.s3StagingKey, mp.s3UploadId).catch(() => {});
+    await storage.abortMultipartUpload?.(ticket.s3StagingKey, mp.s3UploadId).catch(cleanupFailed);
   }
-  await storage.deleteObject(ticket.s3StagingKey).catch(() => {});
-  if (ticket.licenseS3StagingKey) await storage.deleteObject(ticket.licenseS3StagingKey).catch(() => {});
+  await storage.deleteObject(ticket.s3StagingKey).catch(cleanupFailed);
+  if (ticket.licenseS3StagingKey) await storage.deleteObject(ticket.licenseS3StagingKey).catch(cleanupFailed);
   return true;
 }

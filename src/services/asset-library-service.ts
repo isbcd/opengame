@@ -1073,26 +1073,7 @@ export class AssetLibraryService {
     }
   }
 
-  /**
-   * List already-uploaded parts (resumable upload state) and mint presigned S3 UploadPart URLs
-   * for the next batch of missing parts.
-   */
-  async prepareMultipartParts(
-    ctx: AuthContext,
-    uploadId: string,
-    input: { partNumbers?: readonly number[] } = {},
-  ): Promise<PrepareMultipartPartsResponse> {
-    requireUuid(uploadId, 'uploadId');
-    if (
-      typeof this.storage.presignUploadPart !== 'function' ||
-      typeof this.storage.listMultipartParts !== 'function'
-    ) {
-      throw new CloudError('FEATURE_DEFERRED_P2', 'Multipart uploads are not enabled on this storage backend', {
-        status: 501,
-        applied: false,
-      });
-    }
-
+  private async ownedUploadTicket(ctx: AuthContext, uploadId: string) {
     const rows = await this.db
       .select()
       .from(uploadTickets)
@@ -1113,6 +1094,30 @@ export class AssetLibraryService {
         applied: false,
       });
     }
+    return ticket;
+  }
+
+  /**
+   * List already-uploaded parts (resumable upload state) and mint presigned S3 UploadPart URLs
+   * for the next batch of missing parts.
+   */
+  async prepareMultipartParts(
+    ctx: AuthContext,
+    uploadId: string,
+    input: { partNumbers?: readonly number[] } = {},
+  ): Promise<PrepareMultipartPartsResponse> {
+    requireUuid(uploadId, 'uploadId');
+    if (
+      typeof this.storage.presignUploadPart !== 'function' ||
+      typeof this.storage.listMultipartParts !== 'function'
+    ) {
+      throw new CloudError('FEATURE_DEFERRED_P2', 'Multipart uploads are not enabled on this storage backend', {
+        status: 501,
+        applied: false,
+      });
+    }
+
+    const ticket = await this.ownedUploadTicket(ctx, uploadId);
     if (ticket.state !== 'issued' || ticket.expiresAt.getTime() <= Date.now()) {
       await expireIssuedUpload(this.db, this.storage, ticket, 'timeout');
       throw new CloudError('INVALID_ARGUMENT', 'Upload ticket is expired or no longer active', {
@@ -1202,26 +1207,7 @@ export class AssetLibraryService {
       });
     }
 
-    const rows = await this.db
-      .select()
-      .from(uploadTickets)
-      .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    const ticket = rows[0];
-    if (!ticket) {
-      throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404, applied: false });
-    }
-    if (
-      ticket.userId &&
-      ticket.userId !== ctx.userId &&
-      ctx.role !== 'owner' &&
-      ctx.role !== 'admin'
-    ) {
-      throw new CloudError('FORBIDDEN', 'Upload ticket belongs to another workspace member', {
-        status: 403,
-        applied: false,
-      });
-    }
+    const ticket = await this.ownedUploadTicket(ctx, uploadId);
 
     const mp = ticket.resultPayload as {
       mode?: string;
@@ -1312,26 +1298,7 @@ export class AssetLibraryService {
    */
   async abortUploadTicket(ctx: AuthContext, uploadId: string): Promise<{ uploadId: string; aborted: boolean }> {
     requireUuid(uploadId, 'uploadId');
-    const rows = await this.db
-      .select()
-      .from(uploadTickets)
-      .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    const ticket = rows[0];
-    if (!ticket) {
-      throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404, applied: false });
-    }
-    if (
-      ticket.userId &&
-      ticket.userId !== ctx.userId &&
-      ctx.role !== 'owner' &&
-      ctx.role !== 'admin'
-    ) {
-      throw new CloudError('FORBIDDEN', 'Upload ticket belongs to another workspace member', {
-        status: 403,
-        applied: false,
-      });
-    }
+    const ticket = await this.ownedUploadTicket(ctx, uploadId);
     const aborted = await expireIssuedUpload(this.db, this.storage, ticket, 'cancel');
     return { uploadId: ticket.id, aborted };
   }
