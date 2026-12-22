@@ -450,6 +450,7 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
               width: pageWidth,
               height: pageHeight,
               transform: crop ? `scale(${scale}) translate(${-crop.x}px, ${-crop.y}px)` : `scale(${scale})`,
+              transformOrigin: 'top left',
               opacity: loaded ? 1 : 0,
             }}
           />

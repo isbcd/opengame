@@ -14,7 +14,10 @@ export function category({ templateId: id, scenario, mode }: DesignTemplate): Ca
   if (id.endsWith('-poster') || mode === 'image') return 'poster';
   if (id.startsWith('webgl-')) return 'webgl';
   if (id.includes('live-dashboard')) return 'live-artifact';
-  return categories.find(key => key === scenario || key === mode || key === id) ?? 'prototype';
+  return categories.find(key => key === scenario)
+    ?? categories.find(key => key === id)
+    ?? categories.find(key => key === mode)
+    ?? 'prototype';
 }
 
 export function sceneCopy(zh: boolean) {

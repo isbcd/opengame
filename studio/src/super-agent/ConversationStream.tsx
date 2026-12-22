@@ -421,6 +421,8 @@ export function ConversationStream({
   onOpenExternalMirrorPreview,
   loading,
   loadFailed,
+  loadFailureStatus = null,
+  onBackHome,
   sending,
   externalPendingSubmission = null,
   stopping = false,
@@ -522,6 +524,8 @@ export function ConversationStream({
   onOpenExternalMirrorPreview?: () => void;
   loading: boolean;
   loadFailed: boolean;
+  loadFailureStatus?: number | null;
+  onBackHome?: () => void;
   sending: boolean;
   externalPendingSubmission?: {
     id: string;
@@ -3516,10 +3520,27 @@ export function ConversationStream({
           <div className="om-empty om-sa-empty-state" role="alert">
             <RemixIcon name="error-warning-line" size={28} />
             <h2>{t('Could not load conversation')}</h2>
-            <Button variant="ghost" className="om-button h-auto" onClick={onRetryLoad}>
-              <RemixIcon name="refresh-line" size={15} />
-              <span>{t('Retry')}</span>
-            </Button>
+            {(loadFailureStatus === 403 || loadFailureStatus === 404) && (
+              <p className="om-muted">{t('This conversation is unavailable or belongs to another workspace.')}</p>
+            )}
+            <div className="om-sa-empty-state-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+              {onBackHome && (loadFailureStatus === 403 || loadFailureStatus === 404) && (
+                <Button variant="primary" className="om-button h-auto" onClick={onBackHome}>
+                  <RemixIcon name="arrow-left-line" size={15} />
+                  <span>{t('Back to home')}</span>
+                </Button>
+              )}
+              <Button variant="ghost" className="om-button h-auto" onClick={onRetryLoad}>
+                <RemixIcon name="refresh-line" size={15} />
+                <span>{t('Retry')}</span>
+              </Button>
+              {onBackHome && loadFailureStatus !== 403 && loadFailureStatus !== 404 && (
+                <Button variant="ghost" className="om-button h-auto" onClick={onBackHome}>
+                  <RemixIcon name="arrow-left-line" size={15} />
+                  <span>{t('Back to home')}</span>
+                </Button>
+              )}
+            </div>
           </div>
         ) : (() => {
           const optimisticMessage: SuperAgentMessage | null = effectivePendingSubmission

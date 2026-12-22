@@ -12,6 +12,7 @@ import {
   stashRecoveredWorkspaceDraft,
 } from '../../../shared/workspace-switch-guard';
 import { getHostedAccountState, resetAccountSummaryCacheForTest } from './AccountSettings';
+import { subscribePrivateCacheInvalidation } from './swrCache';
 import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_STARTS_AT } from './campaignAttribution';
 import { SettingsCenter } from './SettingsCenter';
 import { resetMotionTrackingForTests } from './tracking';
@@ -1069,7 +1070,11 @@ it('exits workspace-scoped entity routes before broadcasting motion:account-chan
 
   const originalHref = window.location.href;
   window.history.replaceState(null, '', '/agent/chat-old-ws-1');
+  let pathnameOnCacheInvalidation = '';
   let pathnameOnAccountChanged = '';
+  const unsubscribeCache = subscribePrivateCacheInvalidation(() => {
+    if (!pathnameOnCacheInvalidation) pathnameOnCacheInvalidation = window.location.pathname;
+  });
   const onAccountChanged = () => {
     pathnameOnAccountChanged = window.location.pathname;
   };
@@ -1112,8 +1117,10 @@ it('exits workspace-scoped entity routes before broadcasting motion:account-chan
     const secondWs = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(el => el.textContent?.includes("Amy's workspace"))!;
     await click(secondWs);
     await vi.waitFor(() => expect(pathnameOnAccountChanged).toBe('/agent'));
+    expect(pathnameOnCacheInvalidation).toBe('/agent');
     expect(window.location.pathname).toBe('/agent');
   } finally {
+    unsubscribeCache();
     window.removeEventListener('motion:account-changed', onAccountChanged);
     fetchSpy.mockRestore();
     window.history.replaceState(null, '', originalHref);

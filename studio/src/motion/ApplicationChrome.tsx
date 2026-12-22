@@ -218,9 +218,13 @@ export function ApplicationAccountMenu({
         }),
       });
       if (res.status === 409) {
-        // Another tab won the race (0 rows updated): re-read the real active workspace without
-        // broadcasting a false switch success.
+        // Another tab won the race (0 rows updated): exit any stale workspace-scoped entity route
+        // first, then re-read the real active workspace without broadcasting a false switch success.
         const conflict = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
+        const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
+        if (exitHref) {
+          await navigateWorkspaceHistory(exitHref, true);
+        }
         if (conflict?.activeWorkspace?.id) {
           lastObservedWorkspaceIdRef.current = conflict.activeWorkspace.id;
           syncHostedActiveWorkspace(conflict.activeWorkspace);
@@ -238,13 +242,16 @@ export function ApplicationAccountMenu({
       const nextWorkspace = payload?.activeWorkspace?.id
         ? payload.activeWorkspace
         : workspaces.find(w => w.id === workspaceId) ?? null;
-      if (nextWorkspace) {
-        lastObservedWorkspaceIdRef.current = nextWorkspace.id;
-        syncHostedActiveWorkspace(nextWorkspace);
-      }
+      // Leave any workspace-scoped entity route (/agent/<id>, /design/projects/<id>, etc.) BEFORE
+      // updating the hosted workspace identity so mounted pages never refetch old-workspace IDs
+      // and return 404 under the new workspace (OPEND-8451).
       const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
       if (exitHref) {
         await navigateWorkspaceHistory(exitHref, true);
+      }
+      if (nextWorkspace) {
+        lastObservedWorkspaceIdRef.current = nextWorkspace.id;
+        syncHostedActiveWorkspace(nextWorkspace);
       }
       window.dispatchEvent(new Event('motion:account-changed'));
       notifyProvidersChanged();
