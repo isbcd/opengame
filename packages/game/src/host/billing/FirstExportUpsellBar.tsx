@@ -89,7 +89,7 @@ export function FirstExportUpsellBar({
     >
       <div className="om-label">
         <strong>{t(copy.title)}</strong>
-        {campaign && <span aria-hidden="true" lang="en">-60%</span>}
+        {campaign && <span aria-hidden="true">{t('-60%')}</span>}
       </div>
       <div className="om-control-row">
         <Button

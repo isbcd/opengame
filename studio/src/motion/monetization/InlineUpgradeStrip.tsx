@@ -271,8 +271,8 @@ export function InlineUpgradeStrip({
           <div className="om-wave2-upsell-title-row">
             <strong className="om-wave2-upsell-title">{title}</strong>
             {campaign && (
-              <span className="om-wave2-upsell-discount" aria-hidden="true" lang="en">
-                -60%
+              <span className="om-wave2-upsell-discount" aria-hidden="true">
+                {t('-60%')}
               </span>
             )}
           </div>

@@ -336,4 +336,41 @@ describe('FirstExportUpsellBar', () => {
     });
     expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
   });
+
+  it('unifies zh-CN campaign discount badge to 低至 4 折 while keeping -60% for non-Chinese locales', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2026-12-20T12:00:00+08:00'));
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+          </I18nProvider>,
+        );
+      });
+      const zhBadge = host.querySelector<HTMLElement>('.om-wave2-upsell-discount');
+      expect(zhBadge).not.toBeNull();
+      expect(zhBadge!.textContent).toBe('低至 4 折');
+
+      await act(async () => { root.unmount(); });
+      for (const locale of ['en', 'ja'] as const) {
+        resetFirstExportUpsellDismissal();
+        root = createRoot(host);
+        await act(async () => {
+          root.render(
+            <I18nProvider key={locale} initialLocale={locale}>
+              <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+            </I18nProvider>,
+          );
+        });
+        const badge = host.querySelector<HTMLElement>('.om-wave2-upsell-discount');
+        expect(badge, locale).not.toBeNull();
+        expect(badge!.textContent, locale).toBe('-60%');
+        await act(async () => { root.unmount(); });
+      }
+      root = createRoot(host);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

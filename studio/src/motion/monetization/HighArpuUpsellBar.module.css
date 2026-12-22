@@ -206,3 +206,25 @@
 :global([data-theme="paper"]) .bar[data-campaign="year-end"] .dismiss:focus-visible {
   color: var(--motion-strong);
 }
+
+/* Keep the bottom /settings/subscription bar clear of the fixed bottom-right Help FAB (right: 18px, bottom: 18px, 36x36). */
+@media (max-width: 768px) {
+  .bar[data-surface="account"] {
+    flex-direction: column;
+    align-items: flex-start;
+    margin-bottom: calc(var(--motion-space-64) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .bar[data-surface="account"] .lead {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+
+  .bar[data-surface="account"] .actions {
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    padding-right: var(--motion-space-56);
+    box-sizing: border-box;
+  }
+}

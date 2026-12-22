@@ -143,9 +143,9 @@
   border-radius: var(--motion-radius-sm);
   background: color-mix(in srgb, var(--motion-yearend-arcade-orchid) 24%, transparent);
   color: var(--motion-yearend-arcade-badge-fg);
-  font-family: var(--motion-font-mono);
+  font-family: var(--motion-font-sans);
   font-size: var(--motion-text-step-10);
-  font-weight: var(--motion-weight-bold);
+  font-weight: var(--motion-weight-semibold);
   line-height: 1;
   white-space: nowrap;
 }

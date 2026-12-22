@@ -384,7 +384,17 @@ test('mounted Game FirstExportUpsellBar renders approved single-line copy, tiere
   assert.equal(deliverableUpsellStudioId('asset-3d'), 'game');
   assert.equal(deliverableUpsellStudioId('design-project'), null);
 
-  const { state } = await mount(t, signedIn('ws-free'), { i18n: { useI18n: () => ({ t: key => key }) } });
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-20T12:00:00+08:00'));
+  let activeLocale = 'en';
+  const zhMessages = { '-60%': '低至 4 折' };
+  const { state } = await mount(t, signedIn('ws-free'), {
+    i18n: {
+      useI18n: () => ({
+        locale: activeLocale,
+        t: key => (activeLocale === 'zh-CN' ? (zhMessages[key] ?? key) : key),
+      }),
+    },
+  });
   const container = win.document.createElement('div');
   win.document.body.append(container);
   const root = createRoot(container);
@@ -402,7 +412,22 @@ test('mounted Game FirstExportUpsellBar renders approved single-line copy, tiere
     assert.equal(freeBars[0].getAttribute('data-target-plan'), 'plus');
     assert.match(freeBars[0].textContent, /Upgrade to Plus to unlock AI game art, SFX & music/);
     assert.match(freeBars[0].textContent, /Upgrade Plus/);
+    assert.match(freeBars[0].textContent, /-60%/);
     assert.doesNotMatch(freeBars[0].textContent, /20 concurrent/i);
+
+    // Chinese locale unifies E15 campaign discount wording with E26 ("低至 4 折").
+    activeLocale = 'zh-CN';
+    await act(async () => {
+      root.render(createElement('div', null,
+        createElement(FirstExportUpsellBar, { key: 'a', studioId: 'game', placementId: 'cloud_web__artifact_ready__game__all__e15_deliverable' }),
+        createElement(FirstExportUpsellBar, { key: 'b', studioId: 'game' }),
+      ));
+    });
+    const zhBar = container.querySelector('[data-testid="first-export-upsell-bar"]');
+    assert.ok(zhBar);
+    assert.match(zhBar.textContent, /低至 4 折/);
+    assert.doesNotMatch(zhBar.textContent, /-60%/);
+    activeLocale = 'en';
 
     // Clicking CTA calls host.billing.openUpgrade with export_done_upsell, target tier, and placement attribution.
     const cta = freeBars[0].querySelector('button');
