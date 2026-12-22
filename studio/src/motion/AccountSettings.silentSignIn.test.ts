@@ -11,8 +11,8 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
   isCloudWebMode: () => true,
 }));
 
-import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { getCloudAuthHint, setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { markHostedAccountSignedOut, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { isOdSilentSignInPending, odSilentSignInFrame, optOutOfOdSilentSignIn, resetOdSilentSignInForTest } from './odSilentSignIn';
 import { setPrivateSwrIdentity } from './swrCache';
 import { resetAgentRuntimesCacheForTest, useAgentRuntimes } from './useAgentRuntimes';
@@ -143,3 +143,69 @@ it('publishes silent sign-in across multiple mounted useAccountSummary hooks wit
     setCachedCloudDisklessMode(null);
   }
 });
+
+async function withGuestShell(run: (mountSecond: () => Promise<void>, host: HTMLElement) => Promise<void>) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const meta = document.createElement('meta');
+  meta.name = 'openmotion-auth';
+  meta.content = 'guest';
+  document.head.append(meta);
+  setCachedCloudDisklessMode(true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  function Consumer() {
+    const { account } = useAccountSummary();
+    return createElement('span', null, account?.state ?? 'loading');
+  }
+  const mount = async (count: number) => {
+    await act(async () => {
+      root.render(createElement(Fragment, null, ...Array.from({ length: count }, (_, key) => createElement(Consumer, { key }))));
+    });
+  };
+  try {
+    await mount(1);
+    await run(() => mount(2), host);
+    expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    meta.remove();
+    resetAccountSummaryCacheForTest();
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+    vi.unstubAllGlobals();
+  }
+}
+
+it.each(['frame', 'summary', 'miss', 'logout'])('handles a second guest-shell consumer during silent sign-in (%s)', async phase => {
+  const frame = Promise.withResolvers<boolean>();
+  const summary = Promise.withResolvers<typeof signedInSummary>();
+  odSilentSignInFrame.run = vi.fn(() => frame.promise);
+  hooks.request.mockReturnValue(summary.promise);
+  await withGuestShell(async (mountSecond, host) => {
+    if (phase === 'frame') await mountSecond();
+    await act(async () => frame.resolve(phase !== 'miss'));
+    expect(hooks.request).toHaveBeenCalledTimes(phase === 'miss' ? 0 : 1);
+    if (phase !== 'frame') await mountSecond();
+    if (phase === 'logout') act(() => {
+      optOutOfOdSilentSignIn();
+      markHostedAccountSignedOut();
+    });
+    await act(async () => summary.resolve(signedInSummary));
+    const expected = phase === 'miss' || phase === 'logout' ? 'signed-out' : 'signed-in';
+    expect(host.textContent).toBe(expected.repeat(2));
+    expect(hooks.request).toHaveBeenCalledTimes(phase === 'miss' ? 0 : 1);
+  });
+});
+
+it.each([unauthorized(), Object.assign(new Error('Unavailable'), { status: 503 }), new Error('Offline')])(
+  'settles a failed silent summary and accepts a later session change (%s)', async error => {
+    odSilentSignInFrame.run = vi.fn(async () => true);
+    hooks.request.mockRejectedValueOnce(error).mockResolvedValueOnce(signedInSummary);
+    await withGuestShell(async (_, host) => {
+      expect(getCloudAuthHint()).toBe('guest');
+      expect(host.textContent).toBe('signed-out');
+      await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+      expect(host.textContent).toBe('signed-in');
+    });
+  },
+);
