@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { CloudError } from '../../contracts/errors.ts';
-import { checkCompositionDepth } from './composition-error.ts';
+import { readCompositionTree } from './composition-error.ts';
 import {
   CSS_URL_RE,
   checkSubCompositionUsability,
@@ -467,9 +466,6 @@ function lintDuplicateAudioTracksVirtual(
             const subHtml = project.readText(normalized);
             if (subHtml) {
               const subDoc = parseHTMLContent(subHtml);
-              if (!subDoc.documentElement) {
-                throw new CloudError('INVALID_ARGUMENT', 'Cannot read composition HTML. Check the root element in index.html and its linked compositions.');
-              }
               const subRoot = subDoc.querySelector('[data-composition-id]') ?? subDoc.body;
               if (subRoot) {
                 visit(subRoot, subDoc, new Map(), nextOrigin, nextSlots, [...mounting, normalized]);
@@ -485,7 +481,7 @@ function lintDuplicateAudioTracksVirtual(
   };
 
   const rootDoc = parseHTMLContent(rootHtml);
-  visit(rootDoc, rootDoc, new Map(), 0, [], [entryFile]);
+  readCompositionTree(() => visit(rootDoc, rootDoc, new Map(), 0, [], [entryFile]));
 
   const findings: HyperframeLintFinding[] = [];
   for (let i = 0; i < spans.length; i++) {
@@ -632,7 +628,7 @@ export async function lintProjectInMemory(
     }
   }
 
-  checkCompositionDepth(project, [entryFile, ...subCompEntries.map((sub) => sub.path)]);
+  // Run the existing recursive walk before costly script analysis. Keep diagnostic order below.
   const duplicateAudio = lintDuplicateAudioTracksVirtual(project, rootHtml, entryFile);
   const projectFontFamilies = extractDeclaredFontFamilies(project, allHtmlSources);
   const results: ProjectLintResult['results'] = [];

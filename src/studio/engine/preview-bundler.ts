@@ -1,4 +1,3 @@
-import { checkCompositionDepth } from './composition-error.ts';
 import { withRootPathsRelative } from './preview-root-paths.ts';
 import { formatFileVersion } from '../etag.ts';
 import { standaloneHtmlSources } from './standalone-html-sources.ts';
@@ -804,7 +803,6 @@ export async function bundlePreviewInMemory(
   const entryFile = normalizeVirtualPath(options.entryFile ?? 'index.html');
   const rawEntry = project.readText(entryFile);
   if (rawEntry === null) return null;
-  checkCompositionDepth(project, [entryFile]);
 
   const runtimeUrl = options.runtimeUrl ?? '/api/runtime.js';
   const baseHref = options.baseHref ?? `/api/projects/${encodeURIComponent(project.projectId)}/preview/`;
@@ -816,7 +814,6 @@ export async function bundlePreviewInMemory(
   if (isTemplateEntry(rawEntry) && entryFile !== 'index.html') {
     const indexHtml = project.readText('index.html');
     if (indexHtml !== null) {
-      checkCompositionDepth(project, ['index.html']);
       const shell = extractStandaloneEntryFromIndex(indexHtml, entryFile, rawEntry);
       if (shell) {
         entryHtml = shell;
@@ -1096,7 +1093,6 @@ export async function buildSubCompositionHtmlInMemory(
   const compPath = normalizeVirtualPath(compPathInput);
   const rawComp = project.readText(compPath);
   if (rawComp === null) return null;
-  checkCompositionDepth(project, [compPath, 'index.html']);
 
   const runtimeUrl = options.runtimeUrl ?? '/api/runtime.js';
   const baseHref = options.baseHref ?? `/api/projects/${encodeURIComponent(project.projectId)}/preview/`;

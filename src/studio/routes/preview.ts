@@ -1,4 +1,3 @@
-import { CloudError } from '../../contracts/errors.ts';
 import { apiPath } from '../../../shared/public-base.ts';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -320,15 +319,14 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
         return c.json({ error: 'Preview builders are busy.' }, 503);
       }
       c.header('Cache-Control', 'no-store');
-      const status = error instanceof CloudError && error.code === 'INVALID_ARGUMENT' ? 400 : 500;
       if (assetBase && !sceneFile) {
         const script = previewBuildFailureScript(projectId, studioOrigin);
-        return c.html(previewErrorHtml('Preview failed to load', script), status);
+        return c.html(previewErrorHtml('Preview failed to load', script), 500);
       }
       if (compPath !== undefined) throw error;
       const message = error instanceof TypeError || error instanceof RangeError ? 'Preview failed to load'
         : error instanceof Error ? error.message : 'Preview bundling failed';
-      return c.html(previewErrorHtml(message), status);
+      return c.html(previewErrorHtml(message), 500);
     }
   }
 
