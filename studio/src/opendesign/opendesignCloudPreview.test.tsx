@@ -1043,7 +1043,7 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
-        return Response.json([note]);
+        return Response.json([note, { ...note, commentId: 'note-2', body: 'Another comment' }]);
       }
       if (url.pathname === `/api/design/projects/${projectId}/comments/note-1`) {
         if (method === 'PATCH') return Response.json({ ...note, body: JSON.parse(String(init?.body)).body });
@@ -1210,10 +1210,28 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(pin.isConnected).toBe(true);
     const rail = container.querySelector('[data-testid="cloud-comment-rail"]')!;
     const avatar = rail.querySelector<HTMLButtonElement>('button[aria-label="Alex · Make this button wider"]')!;
+    async function chooseAction(label: string) {
+      await act(async () => detail.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click());
+      await flushUi();
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent === label);
+      await act(async () => item!.click());
+      await flushUi();
+    }
     expect(avatar.getAttribute('aria-current')).toBe('true');
+    await chooseAction('编辑');
+    expect(detail.querySelector('textarea')).not.toBeNull();
     await act(async () => detail.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
     expect(avatar.getAttribute('aria-current')).toBe('false');
+    expect(sidebar.querySelector('textarea')).toBeNull();
+    const otherPin = container.querySelector<HTMLButtonElement>('[data-testid="cloud-canvas-pin-note-2"]')!;
+    await act(async () => otherPin.click());
+    detail = container.querySelector('[data-testid="cloud-canvas-comment"]')!;
+    expect(detail.textContent).toContain('Another comment');
+    await chooseAction('编辑');
+    expect(detail.querySelector('textarea')).not.toBeNull();
     await act(async () => avatar.click());
+    expect(sidebar.querySelector('textarea')).toBeNull();
+    expect(container.querySelector('[data-testid="cloud-canvas-comment"] button[aria-label="更多操作"]')).not.toBeNull();
     await flushUi();
     expect(sidebar.hidden).toBe(true);
     expect(avatar.getAttribute('aria-current')).toBe('true');
@@ -1235,13 +1253,7 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     await act(async () => pin.click());
     await flushUi();
     const popup = container.querySelector('[data-testid="cloud-canvas-comment"]')!;
-    async function chooseAction(label: string) {
-      await act(async () => popup.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click());
-      await flushUi();
-      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent === label);
-      await act(async () => item!.click());
-      await flushUi();
-    }
+    detail = popup;
     await chooseAction('编辑');
     const editor = popup.querySelector<HTMLTextAreaElement>('textarea[data-form-control="boxed"]')!;
     expect(editor.value).toBe(note.body);
@@ -1705,6 +1717,11 @@ describe('OPEND-8428 Slide Deck paginated comments and OPEND-8441 preview tab re
           },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        const { body } = JSON.parse(String(init?.body));
+        return Response.json({ projectId, commentId: 'project-note', status: 'open', body,
+          authorMemberId: 'mem_1', authorDisplayName: 'Alex', createdAt: new Date().toISOString() });
+      }
       if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
         return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
@@ -1796,12 +1813,22 @@ describe('OPEND-8428 Slide Deck paginated comments and OPEND-8441 preview tab re
     await flushUi();
     expect(container.querySelector('textarea[aria-label="代码"]')?.textContent).toContain('body { color: #111; }');
 
+    const projectNote = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="项目评论"]');
+    const composer = projectNote()!;
+    expect(composer).not.toBeNull();
+    act(() => setTextareaValue(composer, 'Check the stylesheet'));
+    await act(async () => composer.closest('form')!.querySelector('button[type="submit"]')!.click());
+    await flushUi();
+    expect(projectNote()?.value).toBe('');
+    expect(container.querySelector('[data-testid="cloud-comment-card-project-note"]')?.textContent).toContain('Check the stylesheet');
+
     const previewTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(btn => btn.textContent?.includes('预览'))!;
     expect(previewTab).toBeTruthy();
     await act(async () => { previewTab.click(); });
     await flushUi();
     await flushUi();
     expect(container.querySelector('iframe')).not.toBeNull();
+    expect(projectNote()).toBeNull();
     expect(container.querySelector('textarea[aria-label="代码"]')).toBeNull();
   });
 });

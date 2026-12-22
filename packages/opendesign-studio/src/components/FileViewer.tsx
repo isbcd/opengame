@@ -302,10 +302,9 @@ export function CloudFileViewer(props: CloudEditorProps) {
   const toggle = useCallback((next: CloudPanel) => {
     const resolved = panel === next ? undefined : next;
     setPanel(resolved);
-    if (resolved === 'comments' && canAnnotateHtml) setSource(false);
     onCommentsOpenChange?.(resolved === 'comments');
     setError('');
-  }, [panel, canAnnotateHtml, setSource, onCommentsOpenChange]);
+  }, [panel, onCommentsOpenChange]);
 
   const onModeEscape = useCallback((event: KeyboardEvent) => {
     if (event.key !== 'Escape' || !panel || event.defaultPrevented || event.isComposing || event.repeat) return;
@@ -692,6 +691,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
           agentBusy={agentBusy}
           focusedCommentId={focusedCommentId}
           brokenAnchorIds={brokenAnchorIds}
+          showProjectComposer={!version && (source || !canAnnotateHtml)}
           canvasCommentHost={canvasCommentHost}
           onFocusComment={id => {
             setFocusedCommentId(id);

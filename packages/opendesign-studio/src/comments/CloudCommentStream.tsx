@@ -38,6 +38,7 @@ export interface CloudCommentStreamProps {
   headRevision: string;
   canWrite: boolean;
   agentBusy?: boolean;
+  showProjectComposer?: boolean;
   focusedCommentId?: string | null;
   canvasCommentHost?: HTMLElement | null;
   brokenAnchorIds?: ReadonlySet<string>;
@@ -53,6 +54,7 @@ export function CloudCommentStream({
   headRevision,
   canWrite,
   agentBusy = false,
+  showProjectComposer = false,
   focusedCommentId = null,
   canvasCommentHost,
   brokenAnchorIds,
@@ -79,6 +81,7 @@ export function CloudCommentStream({
   const [collapsed, setCollapsed] = useState(false);
   const [filter, setFilter] = useState<FilterTab>('open');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [projectDraft, setProjectDraft] = useState('');
   const [editingId, setEditingId] = useState<string>();
   const [editOnCanvas, setEditOnCanvas] = useState(false);
   const [editDraft, setEditDraft] = useState('');
@@ -92,6 +95,7 @@ export function CloudCommentStream({
   // Reset transient stream state when switching projects.
   useEffect(() => {
     setCollapsed(false);
+    setProjectDraft('');
     setSelectedIds(new Set());
     setEditingId(undefined);
     setEditDraft('');
@@ -116,13 +120,14 @@ export function CloudCommentStream({
   }, [rows]);
 
   const editingRow = rows?.find(r => r.commentId === editingId && r.status !== 'resolved');
-  // Recover cleanly if the comment being edited was removed, resolved or lost canManage on refresh.
+  // A dismissed canvas draft must not move into the hidden sidebar and lock other pins.
   useEffect(() => {
-    if (editingId !== undefined && (!editingRow || editingRow.canManage !== true)) {
+    const canvasDismissed = editOnCanvas && focusedCommentId !== editingId;
+    if (editingId !== undefined && (!editingRow?.canManage || canvasDismissed)) {
       setEditingId(undefined);
       setEditDraft('');
     }
-  }, [editingId, editingRow]);
+  }, [editingId, editingRow, editOnCanvas, focusedCommentId]);
 
   // A pin may point to a comment hidden by the current filter.
   useEffect(() => {
@@ -208,6 +213,15 @@ export function CloudCommentStream({
   function cancelEdit() {
     setEditingId(undefined);
     setEditDraft('');
+  }
+
+  async function postProjectComment() {
+    if (!projectDraft.trim() || comments.pending) return;
+    const saved = await comments.mutate(undefined, 'save', projectDraft);
+    if (saved) {
+      setProjectDraft('');
+      if (filter === 'resolved') handleSelectFilter('open');
+    }
   }
 
   async function handleSaveEdit() {
@@ -501,7 +515,7 @@ export function CloudCommentStream({
                 <small className={editorStyles.commentStaleHint}>{copy.staleAnchorHint}</small>
               )}
 
-              {isEditing && !editingOnCanvas ? editForm : (
+              {isEditing && !editOnCanvas ? editForm : (
                 <p
                   className={editorStyles.commentBody}
                   dir="auto"
@@ -565,6 +579,28 @@ export function CloudCommentStream({
             {sendingAi ? copy.sendingToAi : copy.sendOne}
           </Button>
         </div>
+      )}
+
+      {showProjectComposer && comments.canComment && !editingId && (
+        <form className={editorStyles.commentComposer} onSubmit={event => {
+          event.preventDefault();
+          void postProjectComment();
+        }}>
+          <CommentTextarea
+            aria-label={copy.projectNote}
+            placeholder={copy.commentPlaceholder}
+            rows={2}
+            dir="auto"
+            value={projectDraft}
+            disabled={comments.pending}
+            onChange={event => setProjectDraft(event.target.value)}
+          />
+          <div className={editorStyles.row}>
+            <Button type="submit" size="xs" variant="primary" disabled={!rows || comments.pending || !projectDraft.trim()}>
+              {copy.submitComment}
+            </Button>
+          </div>
+        </form>
       )}
 
       {(actionError || comments.error) && (
