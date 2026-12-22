@@ -14,14 +14,6 @@ import { trackV2ElementClicked } from './trackingV2';
 import { openDesignLocalizedUrl, routerUrl } from './navigationUrls';
 import styles from './AppsCornerEntries.module.css';
 
-function detectDesktopOs(): 'mac' | 'windows' | 'other' {
-  if (typeof navigator === 'undefined') return 'other';
-  const ua = `${navigator.userAgent} ${navigator.platform ?? ''}`.toLowerCase();
-  if (ua.includes('mac')) return 'mac';
-  if (ua.includes('win')) return 'windows';
-  return 'other';
-}
-
 export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage }) {
   const { locale, t } = useI18n();
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
@@ -70,43 +62,6 @@ export function StageTopRightBar({
       <PricingEntry trackingPage={trackingPage} layout="header" />
       {children}
     </div>
-  );
-}
-
-/** Bottom-left permanent sidebar utility button for downloading the Mac/Windows desktop app. */
-export function SidebarDownloadDesktopLink({ trackingPage }: { trackingPage: CreativePage }) {
-  const { locale, t } = useI18n();
-  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
-  if (isDesktopApp()) return null;
-
-  const os = detectDesktopOs();
-  const label = os === 'mac'
-    ? t('Download for Mac')
-    : os === 'windows'
-      ? t('Download for Windows')
-      : t('Download Desktop');
-  const href = openDesignLocalizedUrl(locale, '/download/');
-
-  return (
-    <a
-      className={styles.sidebarDownloadLink}
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      data-testid="sidebar-download-desktop"
-      onClick={() => {
-        trackV2ElementClicked({
-          page: routeCtx.page,
-          ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-          area: 'sidebar',
-          element: 'nav_item',
-          nav_target: 'download_desktop',
-        });
-      }}
-    >
-      <RemixIcon name="download-2-line" size={16} aria-hidden="true" />
-      <span>{label}</span>
-    </a>
   );
 }
 
