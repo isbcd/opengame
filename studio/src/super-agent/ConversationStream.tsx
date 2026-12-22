@@ -167,14 +167,14 @@ import {
 } from './ModeComposerControls';
 import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
+import { saveGuestSendDraft, takeGuestSendDraft } from '../utils/guestSendDraftSession';
+import { guestAttachments, type GuestSendDraft } from './guestSendDraft';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
-import { saveGuestSendDraft, takeGuestSendDraft } from '../utils/guestSendDraftSession';
-import { guestAttachments, type GuestSendDraft } from './guestSendDraft';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 
 const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifact['kind']>([
