@@ -9,11 +9,13 @@ import {
   pilotPublishInstructions,
   resolveCloudTurnClarification,
   resolveDesignProjectCategory,
+  resolveTurnDesignScenario,
+  resolveTurnDesignSystemIds,
   type PilotGame,
 } from '../gateway/cloud/pilot/input.ts';
 import { collectToolChangedFiles } from '../gateway/super-agent-workspace.ts';
 import { playableFilesDigest, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
-import { TURN_CONTEXT_MAX_BYTES } from '../shared/agent-turn-context.ts';
+import { renderComposerOptions, TURN_CONTEXT_MAX_BYTES } from '../shared/agent-turn-context.ts';
 import {
   PILOT_MESSAGES,
   pilotFailureMessage,
@@ -1956,4 +1958,68 @@ test('pilotDesignReadSchema accepts pagination limit and cursor for list action 
       unknownKey: true,
     });
   }, /unknown arguments\.unknownKey/);
+});
+
+test('OPEND-8324: live-artifact + toolbar Clean designSystem resolves slug, mandates create-first & forbids _outputs HTML writes', () => {
+  const userMessage = {
+    role: 'user' as const,
+    mode: 'design' as const,
+    contextTags: [
+      { kind: 'mode' as const, optionKey: 'mode', source: 'default' as const, label: '设计工作室', designScenario: 'live-artifact' as const },
+      { kind: 'param' as const, optionKey: 'designScenario', source: 'explicit' as const, label: '动态数据看板' },
+      { kind: 'param' as const, optionKey: 'designSystemId', source: 'explicit' as const, label: 'Clean', designSystemId: 'clean' },
+    ],
+    attachments: [],
+  };
+
+  assert.equal(resolveTurnDesignScenario({ intent: 'design', messages: [userMessage] }, userMessage), 'live-artifact');
+  assert.deepEqual(resolveTurnDesignSystemIds(userMessage), ['clean']);
+
+  // Legacy clients sending only capitalized label ("Clean") still resolve through catalog fallback
+  const legacyMessage = {
+    role: 'user' as const,
+    mode: 'design' as const,
+    contextTags: [
+      { kind: 'param' as const, optionKey: 'designSystemId', source: 'explicit' as const, label: 'Clean' },
+    ],
+    attachments: [],
+  };
+  assert.deepEqual(
+    resolveTurnDesignSystemIds(legacyMessage, raw => (raw.toLowerCase() === 'clean' ? 'clean' : undefined)),
+    ['clean'],
+  );
+
+  // Composer options XML emits canonical catalog slug for designSystemId rather than capitalized display name
+  const renderedOpts = renderComposerOptions(userMessage.contextTags);
+  assert.match(renderedOpts, /<option key="designSystemId">clean<\/option>/);
+
+  const guidance = pilotDesignRuntimeGuidance({
+    entryMode: 'design',
+    designScenario: 'live-artifact',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+    attachedDesignSystemIds: ['clean'],
+  });
+  assert.ok(guidance);
+  assert.match(guidance, /Create & mount a Design project FIRST \(HARD RULE\)/);
+  assert.match(guidance, /scenario="live-artifact", designSystemId="clean"/);
+  assert.match(guidance, /NEVER write `index\.html`/);
+  assert.match(guidance, /designSystemId="clean"/);
+
+  // Once a writable Design project is already mounted, omit the 0-mounted-projects create-first rule
+  const mountedGuidance = pilotDesignRuntimeGuidance({
+    entryMode: 'design',
+    designScenario: 'live-artifact',
+    hasWritableDesignProject: true,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: true,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+    attachedDesignSystemIds: [],
+  });
+  assert.ok(mountedGuidance);
+  assert.doesNotMatch(mountedGuidance, /Create & mount a Design project FIRST/);
 });

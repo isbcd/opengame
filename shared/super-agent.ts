@@ -687,6 +687,8 @@ export type SuperAgentContextTag = {
   optionKey?: string;
   icon?: string;
   designScenario?: DesignScenarioId;
+  /** Exact catalog slug for `optionKey="designSystemId"` while `label` stays human-readable. */
+  designSystemId?: string;
   tone?: 'coding' | 'agent' | 'image' | 'video' | 'audio';
 };
 
