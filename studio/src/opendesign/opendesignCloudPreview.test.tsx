@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -11,17 +11,19 @@ import {
   STATIC_PREVIEW_STYLE_ATTR,
   stripDocumentCspMetas,
 } from '../../../packages/opendesign-studio/src/components/cloud/preview-stylesheets';
-import { CloudSpeakerNotes } from '../../../packages/opendesign-studio/src/components/cloud/CloudSpeakerNotes';
+import { CloudSpeakerNotes, type DirtySpeakerNotesMap } from '../../../packages/opendesign-studio/src/components/cloud/CloudSpeakerNotes';
+import { OpenDesignToolbarProvider } from './openDesignToolbar';
 import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
 import { OpenDesignRouterProvider } from '../../../packages/opendesign-studio/src/router';
-import { createDesignCloudClient, type DesignCloudClient } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
-import type { DesignCloudProjectController } from '../../../packages/opendesign-studio/src/providers/design-cloud-controller';
+import { createDesignCloudClient } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import {
   collectPreviewSlideElements,
   estimateHtmlSlideCount,
   extractSpeakerNotesFromHtml,
   focusPreviewSlide,
+  sourcesDifferOnlyInSpeakerNotes,
+  upsertSpeakerNotesInHtml,
 } from '../../../packages/opendesign-studio/src/runtime/speaker-notes';
 import { hasVisibleBodyContent, isVisualOutlineNode } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
 import { bytesToPreviewAssetUrl } from '../../../packages/opendesign-studio/src/components/cloud/usePreviewAssets';
@@ -394,140 +396,65 @@ describe('OPEND-7957 speaker notes per-slide draft retention', () => {
     '</div><script type="application/json" id="speaker-notes">["", "Saved note 2"]</script></body></html>',
   ].join('');
 
-  it('retains unsaved drafts when switching slides and saves all dirty slides together', async () => {
-    const savedPayloads: string[] = [];
-    const onSlideChange = vi.fn();
-    const client = {
-      readProjectFileText: vi.fn(async () => fiveSlideDeck),
-    } as unknown as DesignCloudClient;
-    const controller = {
-      saveSnapshot: vi.fn(async (input: { puts: Array<{ content: string }> }) => {
-        savedPayloads.push(input.puts[0]!.content);
-        return {};
-      }),
-    } as unknown as DesignCloudProjectController;
+  it('keeps the loaded deck on the first save and lets a cleared note override an inline note', () => {
+    const inline = '<body><section class="slide">A<aside class="notes">Original</aside></section>\n\n</body>';
+    const updated = upsertSpeakerNotesInHtml(inline, ['Revised']);
+    expect(sourcesDifferOnlyInSpeakerNotes(inline, updated)).toBe(true);
+    expect(sourcesDifferOnlyInSpeakerNotes(inline, updated.replace('>A<', '>B<'))).toBe(false);
+    expect(extractSpeakerNotesFromHtml(inline)).toEqual(['Original']);
+    expect(extractSpeakerNotesFromHtml(upsertSpeakerNotesInHtml(updated, ['']))).toEqual([]);
+  });
 
+  it('opens inline, saves on blur, retains failed drafts across pages and respects read-only access', async () => {
+    const save = vi.fn(async (_html: string) => true).mockResolvedValueOnce(false);
+    function Deck({ index, readOnly, html }: { index: number; readOnly: boolean; html: string }) {
+      const [drafts, setDrafts] = useState<DirtySpeakerNotesMap>({});
+      return <OpenDesignLocaleProvider locale="zh-CN">
+        <CloudSpeakerNotes html={html} slideCount={5} slideIndex={index} readOnly={readOnly}
+          dirtyDrafts={drafts} onDirtyDraftsChange={setDrafts} onSave={save} />
+      </OpenDesignLocaleProvider>;
+    }
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
     activeRoots.push({ root, container });
+    const render = async (index: number, readOnly = false, html = fiveSlideDeck) => {
+      await act(async () => root.render(<Deck index={index} readOnly={readOnly} html={html} />));
+    };
+    const preview = () => container.querySelector<HTMLElement>('[role="textbox"]')!;
+    const editor = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="演讲者备注"]');
+    await render(0, true);
+    expect(preview().textContent).toBe('这一页还没有演讲者备注。');
+    await act(async () => preview().click());
+    expect(editor()).toBeNull();
 
+    await render(0);
+    await act(async () => preview().click());
+    expect(editor()?.placeholder).toBe('为这一页添加演讲者备注...');
+    await act(async () => editor()!.blur());
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => preview().click());
+    await act(async () => setTextareaValue(editor()!, 'First draft'));
+    await act(async () => editor()!.blur());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('无法保存');
+    await render(1);
+    expect(preview().textContent).toBe('Saved note 2');
+    await render(0);
+    expect(preview().textContent).toBe('First draft');
+    await render(2);
     await act(async () => {
-      root.render(
-        <OpenDesignLocaleProvider locale="zh-CN">
-          <CloudSpeakerNotes
-            client={client}
-            controller={controller}
-            projectId="proj-1"
-            filePath="index.html"
-            headRevision="rev-1"
-            readOnly={false}
-            onSlideChange={onSlideChange}
-          />
-        </OpenDesignLocaleProvider>,
-      );
+      preview().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    await flushUi();
-
-    const textarea = container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement | null;
-    expect(textarea).not.toBeNull();
-    expect(textarea!.value).toBe('');
-
-    const nextBtn = () => container.querySelector('button[aria-label="下一页"]') as HTMLButtonElement;
-    const prevBtn = () => container.querySelector('button[aria-label="上一页"]') as HTMLButtonElement;
-
-    // Type unsaved draft on Slide 1, switch to Slide 2, then switch back to Slide 1.
-    await act(async () => {
-      setTextareaValue(textarea!, 'Unsaved draft on slide 1');
-    });
-    await act(async () => {
-      nextBtn().click();
-    });
-    expect(onSlideChange).toHaveBeenLastCalledWith(1);
-    expect(textarea!.value).toBe('Saved note 2');
-
-    await act(async () => {
-      prevBtn().click();
-    });
-    expect(onSlideChange).toHaveBeenLastCalledWith(0);
-    expect(textarea!.value).toBe('Unsaved draft on slide 1');
-
-    // Edit Slide 3 as well, then click Save from Slide 3 and verify both Slide 1 and Slide 3 persist.
-    await act(async () => {
-      nextBtn().click();
-    });
-    await act(async () => {
-      nextBtn().click();
-    });
-    expect(onSlideChange).toHaveBeenLastCalledWith(2);
-    await act(async () => {
-      setTextareaValue(textarea!, 'Unsaved draft on slide 3');
-    });
-
-    const saveBtn = Array.from(container.querySelectorAll('button')).find(
-      btn => btn.textContent?.includes('保存备注'),
-    ) as HTMLButtonElement | undefined;
-    expect(saveBtn).toBeDefined();
-    expect(saveBtn!.disabled).toBe(false);
-    await act(async () => {
-      saveBtn!.click();
-    });
-    await flushUi();
-
-    expect(savedPayloads).toHaveLength(1);
-    const persisted = extractSpeakerNotesFromHtml(savedPayloads[0]!, 5);
-    expect(persisted[0]).toBe('Unsaved draft on slide 1');
-    expect(persisted[1]).toBe('Saved note 2');
-    expect(persisted[2]).toBe('Unsaved draft on slide 3');
-
-    // Rerendering with a new headRevision/versionId after saving must stay on Slide 3 (not jump back to Slide 1).
-    await act(async () => {
-      root.render(
-        <OpenDesignLocaleProvider locale="zh-CN">
-          <CloudSpeakerNotes
-            client={client}
-            controller={controller}
-            projectId="proj-1"
-            filePath="index.html"
-            headRevision="rev-2"
-            versionId="ver-2"
-            readOnly={false}
-            onSlideChange={onSlideChange}
-          />
-        </OpenDesignLocaleProvider>,
-      );
-    });
-    await flushUi();
-    expect(container.textContent).toContain('第 3 / 5 页');
-    expect(onSlideChange).toHaveBeenLastCalledWith(2);
-
-    // Typing an unsaved draft and receiving a live versionId poll must NOT wipe the unsaved draft.
-    const liveTextarea = container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
-    await act(async () => {
-      setTextareaValue(liveTextarea, 'Draft surviving live revision poll');
-    });
-    await act(async () => {
-      root.render(
-        <OpenDesignLocaleProvider locale="zh-CN">
-          <CloudSpeakerNotes
-            client={client}
-            controller={controller}
-            projectId="proj-1"
-            filePath="index.html"
-            headRevision="rev-3"
-            versionId="ver-3"
-            readOnly={false}
-            onSlideChange={onSlideChange}
-          />
-        </OpenDesignLocaleProvider>,
-      );
-    });
-    await flushUi();
-    const afterPollTextarea = container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
-    expect(afterPollTextarea.value).toBe('Draft surviving live revision poll');
+    await act(async () => setTextareaValue(editor()!, 'Third draft'));
+    await render(2, false, fiveSlideDeck.replace('Saved note 2', 'Remote note 2'));
+    expect(editor()?.value).toBe('Third draft');
+    await act(async () => editor()!.blur());
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(extractSpeakerNotesFromHtml(save.mock.calls[1]![0])).toEqual(['First draft', 'Remote note 2', 'Third draft']);
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('已保存');
   });
 
-  it('preserves unsaved speaker notes drafts and slide index across panel close/reopen and prompts before leaving file', async () => {
+  it('shows notes below a deck by default, follows only its own preview and guards unsaved drafts', async () => {
     const projectId = 'proj_notes_panel_7957';
     const workspaceId = 'ws_personal_7957';
     const confirmMock = vi.fn(() => false);
@@ -613,30 +540,39 @@ describe('OPEND-7957 speaker notes per-slide draft retention', () => {
     await flushUi();
     await flushUi();
 
-    // Open Speaker Notes panel, move to Slide 2, type an unsaved draft.
-    const notesToggle = container.querySelector('[data-testid="cloud-speaker-notes-toggle"]') as HTMLButtonElement;
-    expect(notesToggle).toBeTruthy();
-    await act(async () => { notesToggle.click(); });
-    await flushUi();
+    const iframe = container.querySelector('iframe')!;
+    const notes = () => container.querySelector<HTMLElement>('[data-testid="cloud-speaker-notes-panel"]');
+    expect(container.querySelector('[data-testid="cloud-speaker-notes-toggle"]')).toBeNull();
+    expect(notes()?.previousElementSibling?.contains(iframe)).toBe(true);
+    expect(iframe.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(iframe.srcdoc).toContain('data-od-preview-slides');
+    expect(notes()?.textContent).toContain('第 1 / 3 页');
 
-    const nextBtn = container.querySelector('button[aria-label="下一页"]') as HTMLButtonElement;
-    await act(async () => { nextBtn.click(); });
-    await flushUi();
-    expect(container.textContent).toContain('第 2 / 3 页');
-
+    const report = async (index: number, source = iframe.contentWindow, origin = 'null') => {
+      await act(async () => {
+        window.dispatchEvent(new MessageEvent('message', { source, origin, data: { type: 'od:preview-slide', index } }));
+      });
+    };
+    await report(1, window);
+    await report(1, iframe.contentWindow, 'https://example.org');
+    await report(37);
+    await report(-1);
+    expect(notes()?.textContent).toContain('第 1 / 3 页');
+    await report(1);
+    expect(notes()?.textContent).toContain('第 2 / 3 页');
+    await act(async () => notes()!.querySelector<HTMLElement>('[role="textbox"]')!.click());
     const ta = container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement;
-    await act(async () => { setTextareaValue(ta, 'Persisted across panel toggle'); });
-    await flushUi();
-
-    // Close Speaker Notes panel and reopen it -> both Slide 2 and unsaved draft MUST be preserved.
-    await act(async () => { notesToggle.click(); });
-    await flushUi();
-    expect(container.querySelector('[data-testid="cloud-speaker-notes-panel"]')).toBeNull();
-
-    await act(async () => { notesToggle.click(); });
-    await flushUi();
-    expect(container.textContent).toContain('第 2 / 3 页');
-    expect((container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement).value).toBe('Persisted across panel toggle');
+    await act(async () => { setTextareaValue(ta, 'Persisted across mode change'); });
+    const switchMode = async (name: string) => {
+      const tab = Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find(el => el.textContent?.includes(name));
+      await act(async () => tab!.click());
+      await flushUi();
+    };
+    await switchMode('代码');
+    expect(notes()).toBeNull();
+    await switchMode('预览');
+    expect(notes()?.textContent).toContain('第 2 / 3 页');
+    expect(notes()?.textContent).toContain('Persisted across mode change');
 
     // Clicking another file in the sidebar while Speaker Notes has unsaved drafts must prompt before discarding.
     const otherFileBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.includes('notes.md')) as HTMLButtonElement | undefined;
@@ -644,7 +580,7 @@ describe('OPEND-7957 speaker notes per-slide draft retention', () => {
     await act(async () => { otherFileBtn!.click(); });
     expect(confirmMock).toHaveBeenCalledTimes(1);
     // Because user clicked Cancel (false), we remain on index.html with the draft intact.
-    expect((container.querySelector('textarea[aria-label="演讲者备注"]') as HTMLTextAreaElement).value).toBe('Persisted across panel toggle');
+    expect(notes()?.textContent).toContain('Persisted across mode change');
   });
 });
 
@@ -858,16 +794,18 @@ describe('OPEND-7989 source edit, externalRevision sync, reload, and version his
               route={{ kind: 'project', projectId: backend.projectId, fileName: 'index.html' }}
               onNavigate={() => {}}
             >
-              <CloudWorkspace
-                context={context}
-                workspaceMemberId="mem_1"
-                pilotEnabled={false}
-                externalRevision={externalRevision}
-                externalReloadKey={externalReloadKey}
-                select={async () => {}}
-                logout={async () => {}}
-                refreshSession={async () => {}}
-              />
+              <OpenDesignToolbarProvider>
+                <CloudWorkspace
+                  context={context}
+                  workspaceMemberId="mem_1"
+                  pilotEnabled={false}
+                  externalRevision={externalRevision}
+                  externalReloadKey={externalReloadKey}
+                  select={async () => {}}
+                  logout={async () => {}}
+                  refreshSession={async () => {}}
+                />
+              </OpenDesignToolbarProvider>
             </OpenDesignRouterProvider>
           </OpenDesignLocaleProvider>,
         );
@@ -924,19 +862,27 @@ describe('OPEND-7989 source edit, externalRevision sync, reload, and version his
     await flushUi();
     expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Agent H1 Update');
 
-    // Open Version History panel -> all 3 versions (v3, v2, v1) are listed and readable.
-    const historyBtn = Array.from(container.querySelectorAll('button')).find(btn =>
-      (btn.getAttribute('aria-label') || btn.getAttribute('title') || '').toLowerCase().includes('version'),
-    );
-    expect(historyBtn).toBeTruthy();
-    await act(async () => {
-      historyBtn!.click();
-    });
+    // The history menu is portaled outside the viewer and must not replace the preview.
+    const historyBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Versions"]')!;
+    await act(async () => historyBtn.click());
     await flushUi();
     await flushUi();
-    expect(container.textContent).toContain('v3');
-    expect(container.textContent).toContain('v2');
-    expect(container.textContent).toContain('v1');
+    const menu = document.querySelector('[role="menu"][data-menu-panel][aria-label="Versions"]')!;
+    const rows = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    expect(rows.map(row => row.querySelector('strong')?.textContent)).toEqual(['Version 3', 'Version 2', 'Version 1']);
+    expect(rows[0]!.getAttribute('aria-current')).toBe('true');
+    expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Agent H1 Update');
+    await act(async () => rows[1]!.click());
+    await flushUi();
+    await flushUi();
+    expect(historyBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Edited H1 Manual');
+    const current = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent === 'Current');
+    await act(async () => current!.click());
+    await flushUi();
+    await flushUi();
+    expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Agent H1 Update');
+    expect(backend.versions).toHaveLength(3);
   });
 });
 
@@ -1083,7 +1029,10 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
-        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return new Response(JSON.stringify([{
+          projectId, commentId: 'note-1', filePath: 'index.html', status: 'open',
+          body: 'Make this button wider', authorMemberId: 'mem_1', authorDisplayName: 'Alex', anchor: { selector: '#test-btn' },
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
         return new Response(fixtureHtml, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
@@ -1136,10 +1085,59 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(srcDoc).toContain("script-src 'unsafe-inline' blob:");
     expect(container.querySelector('[data-testid="cloud-preview-scripts-paused"]')).toBeNull();
 
-    // Enter Speaker Notes (static DOM-inspect mode) -> switches to scriptless allow-same-origin + explicit notice.
-    const notesToggle = container.querySelector('[data-testid="cloud-speaker-notes-toggle"]') as HTMLButtonElement;
-    expect(notesToggle).toBeTruthy();
-    await act(async () => { notesToggle.click(); });
+    // Closing properties keeps visual editing active until the toolbar toggle is pressed.
+    const edit = container.querySelector<HTMLButtonElement>('button[aria-label="可视化手改"]')!;
+    await act(async () => edit.click());
+    await flushUi();
+    const panel = container.querySelector<HTMLElement>('[data-testid="cloud-visual-edit-panel"]')!;
+    const preview = container.querySelector('iframe')!;
+    expect(preview.dataset.previewMode).toBe('static');
+    expect(panel.parentElement?.parentElement).toBe(preview.parentElement);
+    expect(edit.getAttribute('aria-pressed')).toBe('true');
+
+    // Provide the static iframe document explicitly since the test DOM doesn't load srcdoc.
+    const editDoc = new DOMParser().parseFromString(fixtureHtml, 'text/html');
+    Object.defineProperty(editDoc, 'URL', { value: 'about:srcdoc' });
+    Object.defineProperty(preview, 'contentDocument', { value: editDoc, configurable: true });
+    await act(async () => {
+      preview.dispatchEvent(new Event('load'));
+      editDoc.getElementById('test-btn')!.click();
+    });
+    expect(editDoc.head.textContent).toContain('cursor: pointer');
+    const field = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="文本内容"]')!;
+    await act(async () => setTextareaValue(field, 'Unsaved label'));
+    expect(editDoc.getElementById('test-btn')?.textContent).toBe('Unsaved label');
+
+    await act(async () => panel.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
+    await flushUi();
+    expect(container.querySelector('[data-testid="cloud-visual-edit-panel"]')).toBeNull();
+    expect(container.querySelector('iframe')).toBe(preview);
+    expect(edit.getAttribute('aria-pressed')).toBe('true');
+    expect(editDoc.head.textContent).toContain('cursor: pointer');
+    await act(async () => editDoc.getElementById('test-btn')!.click());
+    await flushUi();
+    expect(container.querySelector<HTMLTextAreaElement>('[data-testid="cloud-visual-edit-panel"] textarea')?.value).toBe('Unsaved label');
+
+    await act(async () => edit.click());
+    await flushUi();
+    expect(editDoc.head.textContent).not.toContain('cursor: pointer');
+    expect(container.querySelector('iframe')?.dataset.previewMode).toBe('interactive');
+    expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Unsaved label');
+    expect(container.querySelector('iframe')?.getAttribute('srcdoc')).not.toContain('cursor: pointer');
+    expect(edit.getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => edit.click());
+    await flushUi();
+    expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Unsaved label');
+    await act(async () => edit.click());
+    await flushUi();
+
+    // Ordinary HTML never shows notes. Comments still use the scriptless inspection sandbox.
+    expect(container.querySelector('[data-testid="cloud-speaker-notes-toggle"]')).toBeNull();
+    expect(container.querySelector('[data-testid="cloud-speaker-notes-panel"]')).toBeNull();
+    expect(container.querySelector('iframe')?.srcdoc).not.toContain('data-od-preview-slides');
+    const commentsToggle = container.querySelector<HTMLButtonElement>('button[aria-label="评论"]')!;
+    await act(async () => commentsToggle.click());
     await flushUi();
 
     const staticIframe = container.querySelector('iframe') as HTMLIFrameElement | null;
@@ -1148,10 +1146,44 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     const staticSrcDoc = staticIframe!.getAttribute('srcdoc') ?? '';
     expect(staticSrcDoc.match(/<meta\b[^>]*http-equiv="Content-Security-Policy"/gi) ?? []).toHaveLength(1);
     expect(staticSrcDoc).not.toContain('script-src');
-    expect(container.querySelector('[data-testid="cloud-preview-scripts-paused"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="cloud-preview-scripts-paused"]')).toBeNull();
 
-    // Close Speaker Notes -> resumes interactive sandbox cleanly.
-    await act(async () => { notesToggle.click(); });
+    const commentsDoc = new DOMParser().parseFromString(fixtureHtml, 'text/html');
+    Object.defineProperty(commentsDoc, 'URL', { value: 'about:srcdoc' });
+    Object.defineProperty(staticIframe!, 'contentDocument', { value: commentsDoc, configurable: true });
+    await act(async () => { staticIframe!.dispatchEvent(new Event('load')); });
+    const pin = container.querySelector<HTMLElement>('[data-testid="cloud-canvas-pin-note-1"]')!;
+    expect(pin.getAttribute('aria-label')).toContain('Alex');
+    expect(pin.textContent).toBe('A');
+    const card = container.querySelector<HTMLElement>('[data-testid="cloud-comment-card-note-1"]')!;
+    expect(card.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe('A');
+    await act(async () => card.click());
+    await flushUi();
+    const detail = container.querySelector('[data-testid="cloud-canvas-comment"]')!;
+    expect(detail.textContent).toContain('Make this button wider');
+    expect(detail.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe('A');
+    await act(async () => detail.querySelector('button')!.click());
+    expect(container.querySelector('[data-testid="cloud-canvas-comment"]')).toBeNull();
+    expect(commentsToggle.getAttribute('aria-pressed')).toBe('true');
+
+    // Escape exits either mode without discarding visual edits.
+    for (const trigger of [commentsToggle, edit]) {
+      if (trigger === edit) await act(async () => edit.click());
+      await flushUi();
+      expect(trigger.getAttribute('aria-pressed')).toBe('true');
+      await act(async () => {
+        trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      await flushUi();
+      expect(trigger.getAttribute('aria-pressed')).toBe('false');
+      expect(container.querySelector('iframe')?.getAttribute('data-preview-mode')).toBe('interactive');
+      expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Unsaved label');
+    }
+    await act(async () => commentsToggle.click());
+    await flushUi();
+
+    // Closing comments resumes interactive preview.
+    await act(async () => commentsToggle.click());
     await flushUi();
     const resumedIframe = container.querySelector('iframe') as HTMLIFrameElement | null;
     expect(resumedIframe!.getAttribute('data-preview-mode')).toBe('interactive');

@@ -12,6 +12,12 @@
 .action:hover { border-color: currentColor; }
 .action:disabled { opacity: .55; cursor: wait; }
 .action[data-prominent="true"] { background: var(--text, #222); color: var(--bg-panel, white); font-weight: 600; }
+.unreadBadge[data-slot="badge-indicator"] {
+  top: -2px;
+  right: -2px;
+  background: var(--color-red-500);
+  color: var(--color-white, white);
+}
 .error { max-inline-size: 25ch; white-space: normal; overflow-wrap: anywhere; color: var(--danger, #c33); }
 .dialog {
   color: var(--text, #222);

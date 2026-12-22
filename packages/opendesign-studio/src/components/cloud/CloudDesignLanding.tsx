@@ -495,6 +495,8 @@ export function CloudDesignLanding({
     <section className={styles.panel}>
       <div className={styles.panelHeader}>
         <h2>{zh ? '探索模板' : 'Discover templates'}</h2>
+        <label className={styles.search}><Search size={14} /><input type="search" placeholder={filter} aria-label={filter}
+          value={query} onChange={e => setQuery(e.target.value)} /></label>
         {headerTools && <div className={styles.panelHeaderTools}>{headerTools}</div>}
       </div>
       <div className={styles.bar}>
@@ -506,8 +508,6 @@ export function CloudDesignLanding({
         </CategoryRail>
         {!catalogOnly && tabButton('projects', t('entry.tabDesigns'), projects?.length ?? 0)}
         {tabButton('systems', t('entry.tabDesignSystems'), systems.length)}
-        <label className={styles.search}><Search size={14} /><input type="search" placeholder={filter} aria-label={filter}
-          value={query} onChange={e => setQuery(e.target.value)} /></label>
       </div>
       <div className={styles.grid}>
         {tab === 'projects' ? visibleProjects?.map(renderProject) : tab === 'systems' ? visibleSystems.map(item =>

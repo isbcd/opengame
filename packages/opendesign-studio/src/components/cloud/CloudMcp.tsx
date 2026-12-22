@@ -1,4 +1,4 @@
-import { Button } from 'open-design-ui-tabs/button';
+import { CloudToolbarButton } from './CloudToolbarButton';
 import type { DesignMcpToken } from '../../shims/contracts';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -19,8 +19,8 @@ export function CloudMcp(props: Props) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   return <>
-    <Button type="button" size="xs" variant="ghost" title={mcpCopy[locale][0]}
-      aria-label={mcpCopy[locale][0]} aria-haspopup="dialog" onClick={() => setOpen(true)}>MCP</Button>
+    <CloudToolbarButton type="button" label={mcpCopy[locale][0]}
+      aria-haspopup="dialog" onClick={() => setOpen(true)}>MCP</CloudToolbarButton>
     {open && createPortal(<Manager {...props} close={close} />, document.body)}
   </>;
 }
