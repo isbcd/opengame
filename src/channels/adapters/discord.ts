@@ -68,7 +68,7 @@ export function buildDiscordMessagePayload(message: OutboundChannelMessage): {
         type: 2,
         style: act.kind === 'approve' || act.kind === 'deploy' ? 3 : 4,
         label: act.label.slice(0, 80),
-        custom_id: `${act.kind}:${act.id}`.slice(0, 100),
+        custom_id: (act.sessionId ? `${act.kind}:${act.sessionId}:${act.id}` : `${act.kind}:${act.id}`).slice(0, 100),
       })),
     });
   }
@@ -276,6 +276,7 @@ export const discordAdapter: ChannelAdapter = {
             if (!interactionId || !token || !data?.custom_id || data.component_type !== 2) return;
             const parts = data.custom_id.split(':');
             const kind = parts.shift();
+            const parsedSessionId = parts.length >= 2 ? parts.shift() : undefined;
             const targetId = parts.join(':');
             if (!kind || !targetId) return;
             void fetchImpl(`${DISCORD_API}/interactions/${encodeURIComponent(interactionId)}/${encodeURIComponent(token)}/callback`, {
@@ -294,7 +295,11 @@ export const discordAdapter: ChannelAdapter = {
               chatId, threadKey: chatId, messageId: interactionId,
               senderId: user.id ?? 'unknown', senderName: user.username,
               chatType: interaction.guild_id ? 'group' : 'dm', isMentioned: true, text: '',
-              interactionAction: { kind: kind as 'approve' | 'reject' | 'deploy', targetId },
+              interactionAction: {
+                kind: kind as 'approve' | 'reject' | 'deploy',
+                targetId,
+                ...(parsedSessionId ? { sessionId: parsedSessionId } : {}),
+              },
             }).catch(() => {
               /* fail-open: inbound router logs and handles errors */
             });

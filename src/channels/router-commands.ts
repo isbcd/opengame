@@ -353,7 +353,8 @@ export async function handleChannelSlashCommand(params: {
       }], true, adapter, existingSession?.superAgentChatId);
       return { handled: true, command: cmd, superAgentChatId: existingSession?.superAgentChatId, replies };
     }
-    if (!existingSession) {
+    const approvalSessionId = event.interactionAction?.sessionId || existingSession?.superAgentChatId;
+    if (!approvalSessionId) {
       const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{
         chatId: event.chatId,
         threadId: event.threadId,
@@ -363,7 +364,7 @@ export async function handleChannelSlashCommand(params: {
       }], dryRun, adapter);
       return { handled: true, command: cmd, replies };
     }
-    const current = await runner.getChat(owner, existingSession.superAgentChatId);
+    const current = await runner.getChat(owner, approvalSessionId);
     const targetApproval = cmdArgs
       ? current?.approvals.find((a) => a.id === cmdArgs) ?? current?.approvals[0]
       : current?.approvals[0];
@@ -374,8 +375,8 @@ export async function handleChannelSlashCommand(params: {
         replyToMessageId: event.messageId,
         text: copy.approveNonePending,
         contextMeta: event.contextMeta,
-      }], dryRun, adapter, existingSession.superAgentChatId);
-      return { handled: true, command: cmd, superAgentChatId: existingSession.superAgentChatId, replies };
+      }], dryRun, adapter, approvalSessionId);
+      return { handled: true, command: cmd, superAgentChatId: approvalSessionId, replies };
     }
     const approvalClaimed = await coordinator.claimEventDedup(channel.id, `approval:${targetApproval.id}`, 300);
     if (!approvalClaimed) {
@@ -385,10 +386,10 @@ export async function handleChannelSlashCommand(params: {
         replyToMessageId: event.messageId,
         text: copy.approveAlreadyProcessed,
         contextMeta: event.contextMeta,
-      }], dryRun, adapter, existingSession.superAgentChatId);
-      return { handled: true, command: cmd, superAgentChatId: existingSession.superAgentChatId, replies };
+      }], dryRun, adapter, approvalSessionId);
+      return { handled: true, command: cmd, superAgentChatId: approvalSessionId, replies };
     }
-    const updated = await runner.answerApproval(owner, existingSession.superAgentChatId, targetApproval.id, cmd === 'approve');
+    const updated = await runner.answerApproval(owner, approvalSessionId, targetApproval.id, cmd === 'approve');
     const msg = await formatDirectTurnResult(deps, owner, event, updated, dryRun);
     const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [msg], dryRun, adapter, updated.chatId);
     return { handled: true, command: cmd, superAgentChatId: updated.chatId, replies };

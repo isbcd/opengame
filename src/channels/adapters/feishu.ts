@@ -154,7 +154,15 @@ function parseFeishuEventPayload(
       chatType: 'dm',
       isMentioned: true,
       text: kind === 'approve' ? '/approve' : kind === 'reject' ? '/reject' : kind === 'deploy' ? '/deploy' : '',
-      ...(kind ? { interactionAction: { kind, targetId: typeof val.targetId === 'string' ? val.targetId : undefined } } : {}),
+      ...(kind
+        ? {
+            interactionAction: {
+              kind,
+              targetId: typeof val.targetId === 'string' ? val.targetId : undefined,
+              ...(typeof val.sessionId === 'string' && val.sessionId ? { sessionId: val.sessionId } : {}),
+            },
+          }
+        : {}),
     };
   }
 

@@ -3594,18 +3594,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
       (await loadCloudBridge(config, authStore)).refreshGameDelivery(owner, gameId, trackingActor),
   }) : undefined);
 
-  const channelsOdi = createChannelsAndOdiWiring({
-    deps, config, internalServiceToken, db, eventBus, defaultFetch: lens.createFetch({ spanNamePrefix: 'channels-odi' }),
-    cloudBridgeEnabled: isCloudBridgeEnabled(config), loadBridge: () => loadCloudBridge(config, authStore, authCache, db),
-    authStore, assets, publishApprovals, appOrigin: appOriginUrl.origin, publication, designPublication, motionPublication, logger,
-  });
-
-  const services: ApiAppServices = {
-    authStore, gateway, catalog, welcomeBootstrap, files, history, workspace, assetNames,
-    workRounds, archives, assets, exports: exportsService, importAssets, mediaJobs,
-    mcpDispatcher, gameInteractions, gamePlay, gameSearch, ...channelsOdi.services,
-  };
-
   const amrIdentity =
     deps.amrIdentity ??
     (config.AUTH_MODE === 'oidc'
@@ -3616,6 +3604,19 @@ export function createApiApp(deps: CreateApiAppDeps): {
           lens.createFetch({ spanNamePrefix: 'amr-identity' }),
         )
       : undefined);
+
+  const channelsOdi = createChannelsAndOdiWiring({
+    deps, config, internalServiceToken, amrIdentity, db, eventBus, defaultFetch: lens.createFetch({ spanNamePrefix: 'channels-odi' }),
+    cloudBridgeEnabled: isCloudBridgeEnabled(config), loadBridge: () => loadCloudBridge(config, authStore, authCache, db),
+    authStore, assets, publishApprovals, appOrigin: appOriginUrl.origin, publication, designPublication, motionPublication, logger,
+  });
+
+  const services: ApiAppServices = {
+    authStore, gateway, catalog, welcomeBootstrap, files, history, workspace, assetNames,
+    workRounds, archives, assets, exports: exportsService, importAssets, mediaJobs,
+    mcpDispatcher, gameInteractions, gamePlay, gameSearch, ...channelsOdi.services,
+  };
+
   activeCloudBridgeAmrIdentity = amrIdentity;
   bindCloudBridgeMediaObserver({ enabled: config.MODEL_GATEWAY_MODE === 'opendesign' && config.AUTH_MODE === 'oidc', authStore, amrIdentity, gateway });
 
@@ -6200,6 +6201,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     unregisterShelfBridge();
     await lens.shutdown(3000);
   });
+  shutdown.register('channels-odi', () => services.closeChannelsOdi());
   shutdown.register('cloud-tracking', () => cloudTracking.shutdown({ timeoutMs: 3000 }));
 
   // In AUTH_MODE=dev, eagerly provision the dev tenant & welcome project (non-fatal if catalog isn't synced yet).

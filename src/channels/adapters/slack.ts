@@ -86,7 +86,11 @@ export function buildSlackBlocks(message: OutboundChannelMessage): Array<Record<
       type: 'button',
       text: { type: 'plain_text', text: act.label.slice(0, 75) },
       action_id: `om_${act.kind}_${act.id}`.slice(0, 200),
-      value: JSON.stringify({ kind: act.kind, targetId: act.id }),
+      value: JSON.stringify({
+        kind: act.kind,
+        targetId: act.id,
+        ...(act.sessionId ? { sessionId: act.sessionId } : {}),
+      }),
       style: act.kind === 'approve' || act.kind === 'deploy' ? 'primary' : 'danger',
     });
   }
@@ -301,7 +305,7 @@ export const slackAdapter: ChannelAdapter = {
             const msg = env.payload.message as { ts?: string; thread_ts?: string } | undefined;
             if (firstVal && ch?.id) {
               try {
-                const parsed = JSON.parse(firstVal) as { kind?: string; targetId?: string };
+                const parsed = JSON.parse(firstVal) as { kind?: string; targetId?: string; sessionId?: string };
                 if (parsed.kind === 'approve' || parsed.kind === 'reject' || parsed.kind === 'deploy') {
                   const inbound: InboundChannelEvent = {
                     channelId: channel.id,
@@ -312,10 +316,14 @@ export const slackAdapter: ChannelAdapter = {
                     threadId: msg?.thread_ts ?? msg?.ts,
                     senderId: user?.id ?? 'unknown',
                     senderName: user?.username,
-                    chatType: 'group',
+                    chatType: ch.id.startsWith('D') ? 'dm' : 'group',
                     isMentioned: true,
                     text: parsed.targetId ? `/${parsed.kind} ${parsed.targetId}` : `/${parsed.kind}`,
-                    interactionAction: { kind: parsed.kind, targetId: parsed.targetId },
+                    interactionAction: {
+                      kind: parsed.kind,
+                      targetId: parsed.targetId,
+                      ...(parsed.sessionId ? { sessionId: parsed.sessionId } : {}),
+                    },
                   };
                   void callbacks.onInbound(inbound).catch(() => {
                     // fail-open: inbound router errors are logged inside router.

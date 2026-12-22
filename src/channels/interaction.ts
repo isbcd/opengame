@@ -386,13 +386,20 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
       }
     },
 
-    async handOffBackground(initialOutbound: OutboundChannelMessage): Promise<void> {
+    async handOffBackground(
+      initialOutbound: OutboundChannelMessage,
+      handoffOpts?: { releaseTimers?: boolean },
+    ): Promise<void> {
       if (dryRun || finished) return;
       introText = initialOutbound.text.trim();
       backgroundTitle = initialOutbound.title || formatChannelTemplate(copy.backgroundTitle, { assistantName });
       backgroundLinks = initialOutbound.links;
-      clearTimer(ackTimer);
-      ackTimer = null;
+      if (handoffOpts?.releaseTimers) {
+        clearAllTimers();
+      } else {
+        clearTimer(ackTimer);
+        ackTimer = null;
+      }
       if (canEdit) {
         if (sendingInitialCard) await sendingInitialCard;
         await flushPatch();

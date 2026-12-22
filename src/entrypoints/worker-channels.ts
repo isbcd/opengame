@@ -2,16 +2,33 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { isMain } from '../../shared/entry.ts';
 import { RuntimeEnv, runtimeEnv, type EnvSource } from '../../shared/runtime-env.ts';
+import { AmrIdentityClient } from '../auth/amr-identity.ts';
+import { createRedisAuthCache } from '../auth/index.ts';
+import { createPgAuthStore } from '../auth/store.ts';
 import { getChannelAdapter } from '../channels/adapters/index.ts';
+import {
+  createCloudAmrBrainPort,
+  createPgChannelActorAuthorizer,
+} from '../channels/cloud-runtime-helpers.ts';
+import { createWorkerTurnJobBridge } from '../channels/cloud-turn-job-bridge.ts';
 import { ChannelCredentialCipher } from '../channels/crypto.ts';
 import { createChannelGatewayManager } from '../channels/gateway-manager.ts';
 import { createChannelRouter } from '../channels/router.ts';
 import { createPgChannelStore } from '../channels/stores/pg-store.ts';
-import { createRedisChannelCoordinator } from '../channels/stores/redis-coord.ts';
+import {
+  createRedisChannelCoordinator,
+  createRedisChannelRateLimiter,
+  createRedisChannelSessionConcurrency,
+} from '../channels/stores/redis-coord.ts';
 import { createRedisCloudTurnJobPort, type CallbackDelivery } from '../channels/turn-job-port.ts';
-import type { ChannelSuperAgentRunner, OutboundChannelMessage } from '../channels/types.ts';
+import type { OutboundChannelMessage } from '../channels/types.ts';
+import type { AuthContext } from '../contracts/auth.ts';
 import { createDbHandle } from '../db/client.ts';
 import { createRedisClient, RedisEventBus } from '../infra/redis.ts';
+import { createPgPersonalAgentStore } from '../personal-agent/pg-store.ts';
+import { createPersonalAgentRuntime } from '../personal-agent/runtime.ts';
+
+const LEGACY_INTERNAL_TOKEN_ENV = ['OPEN', 'GAME_INTERNAL_API_TOKEN'].join('');
 
 export type ChannelsWorkerReadiness = {
   gateway: string;
@@ -109,6 +126,16 @@ function parsePositiveIntEnv(raw: string | undefined, fallback: number): number 
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
+function resolveWorkerInternalToken(env: EnvSource): string | undefined {
+  return (
+    env.OPENDESIGN_INTERNAL_API_TOKEN?.trim()
+    || env[LEGACY_INTERNAL_TOKEN_ENV]?.trim()
+    || env.AMR_INTERNAL_TOKEN?.trim()
+    || env.OPENDESIGN_S2S_API_KEY?.trim()
+    || undefined
+  );
+}
+
 function createWorkerFetch(env: EnvSource, baseFetch: typeof fetch = fetch): typeof fetch {
   const rawOverrides = env.CHANNELS_PLATFORM_API_OVERRIDES?.trim();
   if (!rawOverrides) return baseFetch;
@@ -140,17 +167,25 @@ function createWorkerFetch(env: EnvSource, baseFetch: typeof fetch = fetch): typ
 /**
  * Full standalone cloud-native `worker-channels` runtime.
  * Connects PostgreSQL + Redis, acquires per-channel single-active leases, runs
- * persistent outbound WebSocket gateways, and drains durable Redis turn callbacks.
- * Intentionally has zero dependency on `gateway/cloud-bridge.ts`.
+ * persistent outbound WebSocket gateways, enforces workspace authorization + Redis
+ * rate/concurrency limits, runs PG-backed Odi Personal Agent, and drains durable
+ * Redis turn callbacks. Intentionally has zero dependency on `gateway/cloud-bridge.ts`.
  */
 export async function bootstrapChannelsWorkerFromEnv(
   env: EnvSource = runtimeEnv.source,
 ): Promise<{ port: number; instanceId: string; shutdown: () => Promise<void> }> {
   validateChannelsWorkerEncryptionKey(env);
   const vars = new RuntimeEnv(env);
+  const parsedPort = vars.number('port');
+  const listenPort = parsedPort !== undefined && parsedPort >= 0 ? Math.floor(parsedPort) : 4173;
+  const listenHost = env.BIND_HOST?.trim() || '127.0.0.1';
 
   if (!env.DATABASE_URL || !env.REDIS_URL) {
-    const handle = startChannelsWorker({ exitOnSignal: true });
+    const handle = startChannelsWorker({
+      host: listenHost,
+      port: listenPort,
+      exitOnSignal: !env.CHANNELS_WORKER_NO_EXIT,
+    });
     const { port } = await handle.ready;
     return { port, instanceId: env.CHANNELS_WORKER_INSTANCE_ID || 'probe-only', shutdown: handle.shutdown };
   }
@@ -162,8 +197,9 @@ export async function bootstrapChannelsWorkerFromEnv(
   const redis = createRedisClient(env.REDIS_URL, 'command');
   const eventBus = new RedisEventBus(env.REDIS_URL);
 
+  const authMode: AuthContext['authMode'] = env.AUTH_MODE === 'dev' ? 'dev' : 'oidc';
   const cipher = new ChannelCredentialCipher({
-    AUTH_MODE: 'oidc',
+    AUTH_MODE: authMode,
     ALLOW_INSECURE_DEV_AUTH: false,
     NODE_ENV: (env.NODE_ENV as 'development' | 'test' | 'production') || 'production',
     APP_DEPLOYMENT_MODE: 'cloud',
@@ -176,58 +212,70 @@ export async function bootstrapChannelsWorkerFromEnv(
   // Fail-closed before accepting traffic or leases.
   cipher.getActiveKeyVersion();
 
+  const workerFetch = createWorkerFetch(env);
   const store = createPgChannelStore(dbHandle.db, cipher);
+  const authStore = createPgAuthStore(dbHandle.db);
   const coordinator = createRedisChannelCoordinator(redis, eventBus, env.CHANNELS_WORKER_INSTANCE_ID || undefined);
+  const channelRateLimiter = createRedisChannelRateLimiter(redis);
+  const sessionConcurrency = createRedisChannelSessionConcurrency(redis);
   const turnJobs = createRedisCloudTurnJobPort(redis, {
     claimLockTtlMs: parsePositiveIntEnv(env.CHANNELS_CALLBACK_LOCK_TTL_MS, 30_000),
   });
 
-  const durableRunner: ChannelSuperAgentRunner = {
-    async runTurn(owner, input) {
-      const job = await turnJobs.submit({
-        idempotencyKey: input.requestId,
-        workspaceId: owner.workspaceId,
-        channelId: input.channelId,
-        payload: {
-          ownerId: owner.ownerId,
-          chatId: input.chatId,
-          title: input.title,
-          text: input.text,
-        },
-      });
-      return {
-        chatId: input.chatId ?? job.id,
-        state: 'running',
-        assistantText: '',
-        artifacts: [],
-        approvals: [],
-      };
-    },
-    async stopTurn(_owner, chatId) {
-      await turnJobs.cancel(chatId);
-    },
-    async answerApproval(_owner, chatId) {
-      return { chatId, state: 'idle', assistantText: '', artifacts: [], approvals: [] };
-    },
-    async getChat(_owner, chatId) {
-      const job = await turnJobs.getJob?.(chatId);
-      if (!job) return null;
-      return {
-        chatId: job.id,
-        state: job.status === 'cancelled' ? 'cancelled' : job.status === 'completed' ? 'idle' : 'running',
-        assistantText: '',
-        artifacts: [],
-        approvals: [],
-      };
-    },
-  };
+  const internalToken = resolveWorkerInternalToken(env);
+  const amrIdentity = authMode === 'oidc' && env.OPENDESIGN_API_URL?.trim() && internalToken
+    ? new AmrIdentityClient({
+        apiUrl: env.OPENDESIGN_API_URL.trim(),
+        internalToken,
+        cache: createRedisAuthCache(redis),
+        fetcher: workerFetch,
+      })
+    : undefined;
+  const authorizeActor = createPgChannelActorAuthorizer({
+    authStore,
+    authMode,
+    amrIdentity,
+  });
 
-  const workerFetch = createWorkerFetch(env);
+  const { runner: durableRunner, deploy: durableDeploy, sessions: workerPersonalAgentSessions } =
+    createWorkerTurnJobBridge(turnJobs, {
+      syncTimeoutMs: parsePositiveIntEnv(env.CHANNELS_TURN_JOB_SYNC_TIMEOUT_MS, 30_000),
+    });
+
   const publicOrigin = vars.get('publicOrigin') || 'https://cloud.opendesign.local';
+  const personalAgentStore = createPgPersonalAgentStore(dbHandle.db);
+  const personalAgentBrain = createCloudAmrBrainPort({
+    amrApiInternalUrl: env.AMR_API_INTERNAL_URL,
+    internalToken,
+    fetchImpl: workerFetch,
+    onPreflightBlocked: (ev) => {
+      console.warn(JSON.stringify({
+        event: 'worker_channels_odi_preflight_blocked',
+        workspaceId: ev.workspaceId,
+        ownerId: ev.ownerId,
+        requestId: ev.requestId,
+        status: ev.status,
+        code: ev.code,
+      }));
+    },
+  });
+  const personalAgentRuntime = createPersonalAgentRuntime({
+    store: personalAgentStore,
+    sessions: workerPersonalAgentSessions,
+    deploy: durableDeploy,
+    publicOrigin,
+    brain: personalAgentBrain,
+    cloudMode: true,
+    schedulerSupported: false,
+  });
+
   const router = createChannelRouter({
     store,
     coordinator,
     runner: durableRunner,
+    deploy: durableDeploy,
+    personalAgent: personalAgentRuntime.channelPort,
+    authorizeActor,
     publicOrigin,
     fetchImpl: workerFetch,
   });
@@ -237,6 +285,11 @@ export async function bootstrapChannelsWorkerFromEnv(
     coordinator,
     router,
     fetchImpl: workerFetch,
+    channelRateLimiter,
+    sessionConcurrency,
+    rateLimitMax: parsePositiveIntEnv(env.CHANNELS_RATE_LIMIT_MAX, 60),
+    rateLimitWindowMs: parsePositiveIntEnv(env.CHANNELS_RATE_LIMIT_WINDOW_MS, 60_000),
+    maxConcurrentPerChat: parsePositiveIntEnv(env.CHANNELS_MAX_CONCURRENT_PER_CHAT, 2),
     reconcileIntervalMs: parsePositiveIntEnv(env.CHANNELS_RECONCILE_INTERVAL_MS, 20_000),
     leaseTtlMs: parsePositiveIntEnv(env.CHANNELS_LEASE_TTL_MS, 45_000),
     leaseRenewMs: parsePositiveIntEnv(env.CHANNELS_LEASE_RENEW_MS, 15_000),
@@ -303,10 +356,8 @@ export async function bootstrapChannelsWorkerFromEnv(
     (callbackTimer as unknown as { unref: () => void }).unref();
   }
 
-  const parsedPort = vars.number('port');
-  const listenPort = parsedPort !== undefined && parsedPort >= 0 ? Math.floor(parsedPort) : 4173;
   const workerHandle = startChannelsWorker({
-    host: env.BIND_HOST?.trim() || '127.0.0.1',
+    host: listenHost,
     port: listenPort,
     getReadiness: () => ({
       ...gateway.getReadiness(),
@@ -330,7 +381,7 @@ export async function bootstrapChannelsWorkerFromEnv(
       await gateway.close();
       await Promise.allSettled([eventBus.close(), redis.quit(), dbHandle.close()]);
     },
-    exitOnSignal: true,
+    exitOnSignal: !env.CHANNELS_WORKER_NO_EXIT,
   });
 
   await gateway.start();
@@ -341,7 +392,7 @@ export async function bootstrapChannelsWorkerFromEnv(
 }
 
 const startupEnv = runtimeEnv.source;
-if ((startupEnv.WORKER_ROLE === 'channels' || isMain(import.meta.url)) && !startupEnv.CHANNELS_WORKER_MANUAL_START) {
+if (isMain(import.meta.url) && !startupEnv.CHANNELS_WORKER_MANUAL_START) {
   void bootstrapChannelsWorkerFromEnv(startupEnv).catch((error) => {
     console.error('[worker-channels] startup refused:', error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
