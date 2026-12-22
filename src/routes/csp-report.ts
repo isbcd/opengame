@@ -46,7 +46,20 @@ export function cspReportRoutes(options: {
   appOrigin: string;
 }) {
   const router = new Hono();
-  router.post('/', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
+  const limitReport = bodyLimit({ maxSize: 32 * 1024 });
+  router.post('/', async (c, next) => {
+    // Chunked bodies are read by the limiter before the JSON handler runs.
+    let reading = true;
+    try {
+      return await limitReport(c, () => {
+        reading = false;
+        return next();
+      });
+    } catch (error) {
+      if (reading && error instanceof Error && error.name === 'AbortError') return c.body(null, 204);
+      throw error;
+    }
+  }, async (c) => {
     const origin = c.req.header('origin');
     const site = c.req.header('sec-fetch-site');
     if ((origin && origin !== options.appOrigin && origin !== 'null') || (site && site !== 'same-origin' && site !== 'none')) {

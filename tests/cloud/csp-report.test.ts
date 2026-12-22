@@ -18,7 +18,7 @@ function fixture() {
     router.request('/', { method: 'POST', body: JSON.stringify(body), headers: {
       'content-type': contentType, origin,
     } });
-  return { entries, report };
+  return { entries, report, router };
 }
 
 describe('Studio CSP reports', () => {
@@ -55,4 +55,19 @@ describe('Studio CSP reports', () => {
     assert.equal((await report([entry], 'application/reports+json')).status, 429);
     assert.equal(entries.length, 60);
   });
+});
+
+it('drops a chunked CSP report when the client disconnects during the body limit check', async () => {
+  const { entries, router } = fixture();
+  const body = new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('{"csp-report":')); },
+    pull(controller) { controller.error(new DOMException('Disconnected', 'AbortError')); },
+  });
+  const init = {
+    method: 'POST', headers: { 'content-type': 'application/csp-report', origin: APP_ORIGIN },
+    body, duplex: 'half',
+  };
+  const response = await router.request('/', init);
+  assert.equal(response.status, 204);
+  assert.deepEqual(entries, []);
 });
