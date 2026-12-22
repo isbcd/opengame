@@ -4,7 +4,6 @@ import { formatRedirectHostLabel } from '../auth/oauth21.ts';
 import type { AuthStore } from '../auth/store.ts';
 import { resolveAuthClientAppRaw, type AuthContext, type PatScope, type WorkspaceRole } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
-import type { ProjectType } from '../db/schema/projects.ts';
 import type { ActiveProjectAgentTurn } from '../services/agent-turns.ts';
 import type { AssetNamesService } from '../services/asset-names-service.ts';
 import type { CatalogPort } from '../services/catalog-service.ts';
@@ -131,7 +130,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
       title?: string;
       templateId?: string;
       locale?: string;
-      projectType?: ProjectType;
+      projectType?: unknown;
       requirements?: string;
       namingLanguage?: string;
       sessionId?: string;
@@ -142,6 +141,17 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
       refShareId?: string;
       sourceWorkId?: string;
     };
+
+    const { projectType } = body;
+    if (
+      projectType !== undefined &&
+      projectType !== 'natural_language' &&
+      projectType !== 'template' &&
+      projectType !== 'reference_video' &&
+      projectType !== 'legacy'
+    ) {
+      throw new CloudError('INVALID_ARGUMENT', 'Unsupported projectType.', { status: 400, applied: false });
+    }
 
     const result = await createOrCloneProject(
       {
@@ -155,7 +165,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
         title: body.title,
         templateId: body.templateId,
         locale: body.locale,
-        projectType: body.projectType,
+        projectType,
         requirements: body.requirements,
         namingLanguage: body.namingLanguage,
         sessionId: body.sessionId,

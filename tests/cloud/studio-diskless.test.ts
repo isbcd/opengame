@@ -961,6 +961,23 @@ describe('Pure In-Memory Hyperframes Engines (Bundle, Lint, Info, Timeline)', ()
 });
 
 describe('Diskless Studio HTTP Routes (ETag, HEAD direct, 302 headers, DOM & GSAP mutations, Render, Media)', () => {
+  it('rejects unsupported project types before creating a project', async () => {
+    const env = createStudioTestEnv();
+    for (const projectType of ['motion', '', null, 1, ['template'], {}]) {
+      const response = await env.projectsApp.request('/motion-api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectType }),
+      });
+      assert.equal(response.status, 400);
+      const body = await response.json();
+      assert.equal(body.code, 'INVALID_ARGUMENT');
+      assert.equal(body.applied, false);
+      assert.match(body.error, /projectType/);
+    }
+    assert.equal((await env.workspace.getCatalog(env.auth)).projects.length, 0);
+  });
+
   it('acknowledges the project event stream after its subscriptions are ready', async () => {
     const env = createStudioTestEnv();
     const project = await env.workspace.createProject(env.auth, { title: 'History stream' });
