@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import { validProperties } from '../../../tracking/core';
 import { refreshEntitlementAfterCheckout } from './entitlementAttribution';
 import { omEvents, studioEvents } from '../../../tracking/events';
@@ -28,7 +29,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text, locale: 'en' }) }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: mocks.gatewayRequest }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
-vi.mock('./tracking', () => ({ trackMotion: mocks.trackMotion }));
+vi.mock('./tracking', () => ({ trackMotion: mocks.trackMotion, isBrowserTrackingSuppressed: () => false }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | undefined;
@@ -38,6 +39,41 @@ afterEach(() => {
   root = undefined;
   document.body.innerHTML = '';
   vi.clearAllMocks();
+});
+
+describe.each(['', '/studio'])('guest sign-in under "%s"', prefix => {
+  it.each(['/agent?mode=motion', '/studios/game', '/agent?mode=design&scene=prototype'])(
+    'keeps the studio that opened the prompt at %s even if navigation finishes before confirmation',
+    async path => {
+      await preloadEntitlementPromoModal();
+      const original = location.href;
+      const assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
+      try {
+        if (prefix) {
+          const base = createPublicBase({
+            origin: location.origin, pagePrefix: prefix, apiPrefix: prefix, authPrefix: prefix, assetPrefix: prefix,
+          })!;
+          document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta(base));
+          resetPublicBaseCache();
+        }
+        history.replaceState(null, '', prefix + path);
+        root = createRoot(document.body.appendChild(document.createElement('div')));
+        act(() => root!.render(<EntitlementModalHost />));
+        act(() => openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' }));
+        history.replaceState(null, '', prefix + '/agent');
+        await act(async () => { document.querySelector<HTMLButtonElement>('.om-epm-cta')!.click(); });
+        expect(assign).toHaveBeenCalledOnce();
+        const login = new URL(String(assign.mock.calls[0]![0]), location.origin);
+        expect(login.pathname).toBe(prefix + '/auth/login');
+        expect(login.searchParams.get('returnTo')).toBe(path);
+      } finally {
+        assign.mockRestore();
+        history.replaceState(null, '', original);
+        document.head.querySelector('meta[name="od-public-base"]')?.remove();
+        resetPublicBaseCache();
+      }
+    },
+  );
 });
 
 async function triggerWindowReturn() {

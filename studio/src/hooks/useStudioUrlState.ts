@@ -12,6 +12,7 @@ import {
   type StudioUrlSelectionTarget,
   type StudioUrlState,
 } from "../utils/studioUrlState";
+import { studioPathname } from '../utils/publicBase';
 
 interface UseStudioUrlStateParams {
   projectId: string | null;
@@ -93,7 +94,7 @@ function replaceHash(nextHash: string) {
   // A browser project navigation can be waiting for saves. The departing
   // editor must not replace that destination with its previous project hash.
   if (parseProjectIdFromHash(window.location.hash) !== parseProjectIdFromHash(nextHash)) return;
-  const requested = editorProjectIdFromPath(window.location.pathname) ?? new URLSearchParams(window.location.search).get('project');
+  const requested = editorProjectIdFromPath(studioPathname()) ?? new URLSearchParams(window.location.search).get('project');
   if (requested && requested !== parseProjectIdFromHash(nextHash)) return;
   writeWorkspaceHistory(nextHash, true);
 }

@@ -938,15 +938,16 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       }
       return json(res, 404, { error: 'MCP management endpoint not found' });
     }
+    const automationHostFor = (paidRunApproved: boolean) => createAutomationHost({
+      store: store.workspaceStore ?? store,
+      origin: () => originUrl,
+      phase1: () => ensurePhase1(store, context, originUrl),
+      runtimeRoot: context.runtimeRoot,
+      paidRunApproved,
+    });
     if (motionRequest && url.pathname.startsWith('/api/content-batches')) {
       const batches = contentBatchesFor(store);
-      const automationHost = createAutomationHost({
-        store: store.workspaceStore ?? store,
-        origin: () => originUrl,
-        phase1: () => ensurePhase1(store, context, originUrl),
-        runtimeRoot: context.runtimeRoot,
-        paidRunApproved: true,
-      });
+      const automationHost = automationHostFor(true);
       if (url.pathname === '/api/content-batches' && req.method === 'GET') {
         return json(res, 200, await batches.list(url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined));
       }
@@ -1044,13 +1045,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           const source = action === 'fire' ? 'webhook' : 'manual';
           // A webhook authenticates an unattended trigger, not an interactive
           // paid-media approval. Only a manual launch grants this execution.
-          const automationHost = createAutomationHost({
-            store: store.workspaceStore ?? store,
-            origin: () => originUrl,
-            phase1: () => ensurePhase1(store, context, originUrl),
-            runtimeRoot: context.runtimeRoot,
-            paidRunApproved: source === 'manual',
-          });
+          const automationHost = automationHostFor(source === 'manual');
           return json(res, 200, await triggers.fire(triggerId, payload, automationHost, source, { wait }));
         }
       }

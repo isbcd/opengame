@@ -65,13 +65,13 @@ import '../../../packages/design-system/studio/mcp.css';
 import '../../../packages/design-system/studio/media-detail.css';
 import mediaStudioMaterial from '../../../packages/design-system/domains/media-studio.json';
 import './assets.css';
+import { clearStudioRemixParams, initialStudioMobileView } from './studioUrlPrefill';
+import { publicUrl } from '../utils/publicBase';
 
-const LazyStudioCommunityShowcase = lazy(() =>
-  Promise.all([
-    import('./StudioCommunityShowcase'),
-    ensureActiveLocaleNamespaces(['model-hub']),
-  ]).then(([mod]) => ({ default: mod.StudioCommunityShowcase })),
-);
+const LazyStudioCommunityShowcase = lazy(() => Promise.all([
+  import('./StudioCommunityShowcase'),
+  ensureActiveLocaleNamespaces(['model-hub']),
+]).then(([mod]) => ({ default: mod.StudioCommunityShowcase })));
 export type LibraryAssetTab = AssetKind | 'games';
 
 export function AssetsPage({ active, hasProject = false, studio, routeId, routeVersion, onAssetRoute, backLabel, onBackToSource, requestedTab, onOpenBrandKit }: { routeId?: string | null; routeVersion?: string | null; onAssetRoute?: (id: string | null, version: string | null) => void; backLabel?: string; onBackToSource?: () => void; active: boolean; hasProject?: boolean; studio?: StudioCreation; requestedTab?: { kind: LibraryAssetTab; epoch: number } | null; onOpenBrandKit?: (kitId?: string | null) => void }) {
@@ -111,7 +111,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     studio?.initialTab === 'community' && !studio.destination.model ? (studio.communityHub ?? null) : null,
   );
   const lastBannerArrivalRef = useRef<number>(studio?.communityHubArrival ?? 0);
-  const [mobileView, setMobileView] = useState<'library' | 'create'>(() => (studio?.initialTab ? 'library' : 'create'));
+  const [mobileView, setMobileView] = useState<'library' | 'create'>(() => initialStudioMobileView(studio?.initialTab, draft));
   const [narrowWorkspace, setNarrowWorkspace] = useState(false);
   const [agentReferences, setAgentReferences] = useState<AssetDraft['references']>([]);
   const [mode, setMode] = useState<AssetTaskMode>('direct'), [taskIds, setTaskIds] = useState<{ direct?: string; agent?: string }>({}), [taskEpoch, setTaskEpoch] = useState(0);
@@ -127,7 +127,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       pendingBannerHubRef.current = nextPropTab === 'community' && !studio.destination.model ? nextPropHub : null;
       setStudioTab(studio.initialTab ?? undefined);
       setCommunityHub(nextPropHub);
-      if (nextPropTab) setMobileView('library');
+      setMobileView(initialStudioMobileView(studio.initialTab, studio.initialDraft));
       setSelected(undefined);
       setVersionId('');
       setCreating(Boolean(studio) && !studio.openCreate);
@@ -156,10 +156,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const scoped = Boolean(studio), lastStudioDraft = useRef(draft);
   useLayoutEffect(() => {
     if (studioForm && !studioForm.openCreate && (!studioForm.draftKey || studioForm.draftKey === draftKeyState) && !draft.target && draft.modality === studioForm.destination.scene.modality) {
+      if (active && draft.prompt !== lastStudioDraft.current.prompt) clearStudioRemixParams();
       lastStudioDraft.current = draft;
       studioForm.remember(draft);
     }
-  }, [studioForm, draft, draftKeyState]);
+  }, [active, studioForm, draft, draftKeyState]);
   const selectionRequest = useRef(0);
   const selectedAsset = useRef<LibraryAsset | undefined>(undefined), assetReadRequest = useRef(0);
   const pendingWrites = useRef(new Set<string>()), [updatingAssets, setUpdatingAssets] = useState<Set<string>>(new Set());
@@ -1035,10 +1036,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const localGuestEntry = signedOutLibrary && !cloudWeb && kind === 'all' && !gamesView
     && !browser.query && browser.source === 'all' && !browser.stale && browser.data?.total === 0
     && !leadingPlaceholderTiles && myGames.games?.length === 0;
-  const openAccount = () => {
-    if (chrome?.openAccountSettings) chrome.openAccountSettings();
-    else window.location.assign(workspacePageHref(window.location.href, { settings: 'account', assets: false }));
-  };
+  const openAccount = () => chrome?.openAccountSettings ? chrome.openAccountSettings() : window.location.assign(publicUrl(workspacePageHref(window.location.href, { settings: 'account', assets: false })));
   const libraryToolbar = <AssetGalleryToolbar browser={browser} games={gameStudioEnabled && gamesView} onGames={gameStudioEnabled ? () => { setGamesView(true); if (kind === 'trash') setKind('all'); } : undefined} onBrandKits={!studio && onOpenBrandKit ? () => onOpenBrandKit(null) : undefined} onKindChange={next => {
     if (next !== kind || gamesView) tracking.reportAssetsClick('assets_library', next === 'trash' ? 'trash_view' : 'kind_filter', { asset_kind: next });
     setGamesView(false); setKind(next);

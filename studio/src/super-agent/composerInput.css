@@ -16,6 +16,13 @@
     background var(--motion-duration-fast) var(--motion-ease-out);
 }
 
+/* The chat footer shares its right edge with floating Help until a viewer opens. */
+@media (min-width: 768px) {
+  .om-application[data-host-chrome="false"] .om-super-agent:not([data-viewer-open]) .om-sa-stream > .om-sa-composer-placement .om-sa-composer-wrap {
+    padding-inline: var(--motion-space-64);
+  }
+}
+
 .om-sa-composer-editor-shell {
   position: relative;
   width: 100%;
