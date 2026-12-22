@@ -16,7 +16,7 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
 import { getCloudAuthHint, setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { markHostedAccountSignedOut, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { isOdSilentSignInPending, odSilentSignInFrame, optOutOfOdSilentSignIn, resetOdSilentSignInForTest } from './odSilentSignIn';
-import { setPrivateSwrIdentity } from './swrCache';
+import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache';
 import { resetAgentRuntimesCacheForTest, useAgentRuntimes } from './useAgentRuntimes';
 
 const originalRun = odSilentSignInFrame.run;
@@ -146,10 +146,7 @@ it('publishes silent sign-in across multiple mounted useAccountSummary hooks wit
   }
 });
 
-async function withGuestShell(
-  run: (mountSecond: () => Promise<void>, host: HTMLElement, refresh: () => void, notifyAccountChanged: () => Promise<void>) => Promise<void>,
-  path = '/',
-) {
+async function withGuestShell(run: (mountSecond: () => Promise<void>, host: HTMLElement, refresh: () => void) => Promise<void>, path = '/') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const previous = location.href;
   history.replaceState(null, '', path);
@@ -169,20 +166,6 @@ async function withGuestShell(
   const host = document.createElement('div');
   const root = createRoot(host);
   let refreshBilling!: () => void;
-  const windowListeners = vi.spyOn(window, 'addEventListener');
-  const notifyAccountChanged = async () => {
-    const event = new Event('motion:account-changed');
-    const listeners = windowListeners.mock.calls
-      .filter(([type]) => type === 'motion:account-changed')
-      .map(([, listener]) => listener);
-    await act(async () => {
-      for (const listener of listeners) {
-        if (!listener) continue;
-        if (typeof listener === 'function') listener.call(window, event);
-        else listener.handleEvent(event);
-      }
-    });
-  };
   function Consumer() {
     const { account, refresh } = useAccountSummary();
     refreshBilling = () => { void refresh(true); };
@@ -195,11 +178,10 @@ async function withGuestShell(
   };
   try {
     await mount(1);
-    await run(() => mount(2), host, refreshBilling, notifyAccountChanged);
+    await run(() => mount(2), host, refreshBilling);
     expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(1);
   } finally {
     act(() => root.unmount());
-    windowListeners.mockRestore();
     meta.remove();
     base.remove();
     history.replaceState(null, '', previous);
@@ -236,10 +218,10 @@ it.each([unauthorized(), Object.assign(new Error('Unavailable'), { status: 503 }
   'settles a failed silent summary and accepts a later session change (%s)', async error => {
     odSilentSignInFrame.run = vi.fn(async () => true);
     hooks.request.mockRejectedValueOnce(error).mockResolvedValueOnce(signedInSummary);
-    await withGuestShell(async (_, host, __, notifyAccountChanged) => {
+    await withGuestShell(async (_, host) => {
       expect(getCloudAuthHint()).toBe('guest');
       expect(host.textContent).toBe('signed-out');
-      await notifyAccountChanged();
+      await act(async () => { dispatchPrivateAccountChanged(false); });
       expect(host.textContent).toBe('signed-in');
     });
   },
@@ -266,7 +248,7 @@ for (const path of ['/', '/studio']) {
     const billing = Promise.withResolvers<typeof signedInSummary>();
     hooks.request.mockReturnValueOnce(summary.promise).mockReturnValueOnce(billing.promise).mockResolvedValue(signedInSummary);
     odSilentSignInFrame.run = vi.fn(async () => true);
-    await withGuestShell(async (mountSecond, host, refreshBilling, notifyAccountChanged) => {
+    await withGuestShell(async (mountSecond, host, refreshBilling) => {
       refreshBilling();
       await mountSecond();
       expect(hooks.request).toHaveBeenCalledTimes(2);
@@ -280,7 +262,7 @@ for (const path of ['/', '/studio']) {
       if (outcome !== 'success') {
         expect(host.textContent).toBe('signed-outsigned-out');
         expect(getCloudAuthHint()).toBe('guest');
-        await notifyAccountChanged();
+        await act(async () => { dispatchPrivateAccountChanged(false); });
       }
       expect(host.textContent).toBe('signed-insigned-in');
     }, path);
