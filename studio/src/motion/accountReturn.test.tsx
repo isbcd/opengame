@@ -102,6 +102,39 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
+  it('ignores background events and a normal initial pageshow', async () => {
+    window.dispatchEvent(new Event('pageshow'));
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      await activate('focus', 'visibilitychange');
+      expect(probe).not.toHaveBeenCalled();
+    } finally {
+      visibility.mockRestore();
+    }
+    expectPreserved();
+  });
+
+  it('refreshes a new workspace for the same user', async () => {
+    probe.mockResolvedValueOnce(identity('Alice', 'team'));
+    request.mockResolvedValueOnce(summary('Alice', 'team'));
+    await activate('focus');
+    expect(getPrivateSwrIdentity()).toBe('Alice:team');
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('checks returning guests without querying the account until sign-in', async () => {
+    probe.mockResolvedValueOnce(logout()).mockResolvedValueOnce(Response.json({ authenticated: false }))
+      .mockResolvedValueOnce(Response.json({ authenticated: true }));
+    await activate('focus');
+    await activate('pageshow');
+    expect(probe).toHaveBeenLastCalledWith(base ? '/studio/_api/game/auth/session' : '/auth/session', expect.anything());
+    expect(request).not.toHaveBeenCalled();
+    request.mockResolvedValueOnce(summary('Bob'));
+    await activate('visibilitychange');
+    expect(getPrivateSwrIdentity()).toBe('Bob:Bob');
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it('coalesces a burst, keeps the editor mounted and retries on the next return', async () => {
     const editor = document.querySelector('textarea');
     probe.mockResolvedValueOnce(identity('Alice')).mockResolvedValueOnce(logout());
