@@ -17,6 +17,9 @@ const mediaInput = z.object({
   durationSec: z.number().int().positive().optional(),
   aspectRatio: z.string().optional(),
   generateAudio: z.boolean().optional(),
+  prompt: z.string().max(16_000).optional(),
+  dialogueText: z.string().max(16_000).optional(),
+  text: z.string().max(16_000).optional(),
   batchCount: z.literal(1).optional(),
 });
 
@@ -140,8 +143,8 @@ const DEFAULT_CLOUD_TEXT_MODELS = [
   },
 ];
 
-export function media(env: NodeJS.ProcessEnv, request = fetch) {
-  async function call(actor: WorkspaceActor, path: string, body?: object) {
+export function mediaRequest(env: NodeJS.ProcessEnv, request = fetch) {
+  return async function call(actor: WorkspaceActor, path: string, body?: object) {
     const origin = new URL(env.AMR_API_INTERNAL_URL!);
     if (
       origin.href !== origin.origin + '/' ||
@@ -163,16 +166,47 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
       },
     });
     if (response.status !== 200) {
-      await response.body?.cancel();
-      if (response.status === 400) throw new Denied(400, 'MEDIA_REQUEST_INVALID');
-      if (response.status === 401) throw new Denied(401, 'MEDIA_UNAUTHORIZED');
-      if (response.status === 403) throw new Denied(403, 'MEDIA_FORBIDDEN');
-      if (response.status === 404) throw new Denied(404, 'MEDIA_MODEL_NOT_FOUND');
-      if (response.status === 409) throw new Denied(409, 'MEDIA_CONFLICT');
-      throw new Denied(503, 'MEDIA_UNAVAILABLE');
+      if (response.status === 402 && path === 'pricing/estimate') {
+        const details = await response.json().catch(() => null);
+        const code = details?.error?.code ?? details?.error;
+        if (code === 'insufficient_balance') throw new Denied(402, 'INSUFFICIENT_BALANCE');
+        throw new Denied(503, 'MEDIA_UNAVAILABLE');
+      }
+      let detail: string | undefined;
+      try {
+        const rawText = await response.text();
+        if (rawText) {
+          try {
+            const parsed = JSON.parse(rawText) as { error?: unknown; message?: unknown; detail?: unknown };
+            const nestedMsg =
+              parsed.error && typeof parsed.error === 'object' && 'message' in parsed.error
+                ? (parsed.error as { message?: unknown }).message
+                : undefined;
+            const rawDetail = nestedMsg ?? parsed.message ?? parsed.detail ?? (typeof parsed.error === 'string' ? parsed.error : undefined);
+            if (typeof rawDetail === 'string' && rawDetail.trim()) {
+              detail = rawDetail.trim().slice(0, 160);
+            }
+          } catch {
+            detail = rawText.trim().slice(0, 160) || undefined;
+          }
+        }
+      } catch {
+        // ignore body read failures
+      }
+      if (response.status === 400) throw new Denied(400, 'MEDIA_REQUEST_INVALID', detail);
+      if (response.status === 401) throw new Denied(401, 'MEDIA_UNAUTHORIZED', detail);
+      if (response.status === 403) throw new Denied(403, 'MEDIA_FORBIDDEN', detail);
+      if (response.status === 404) throw new Denied(404, 'MEDIA_MODEL_NOT_FOUND', detail);
+      if (response.status === 409) throw new Denied(409, 'MEDIA_CONFLICT', detail);
+      if (response.status === 422) throw new Denied(422, 'MEDIA_REQUEST_INVALID', detail);
+      throw new Denied(503, 'MEDIA_UNAVAILABLE', detail);
     }
     return response.json();
-  }
+  };
+}
+
+export function media(env: NodeJS.ProcessEnv, request = fetch) {
+  const call = mediaRequest(env, request);
   return {
     async models(actor: WorkspaceActor) {
       const result = await call(actor, 'models?include_audio=true');
@@ -191,12 +225,26 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
       if (modality === 'text') {
         return 0n;
       }
-      const resolution =
+      const rawResolution =
         spec.resolution ?? (modality === 'image' ? '1K' : modality === 'video' ? '720p' : undefined);
+      // MiniMax H3 standard-definition tier is 768p rather than 720p.
+      const resolution =
+        bareModel === 'minimax-h3' && (!rawResolution || rawResolution.toLowerCase() === '720p')
+          ? '768p'
+          : rawResolution;
+      const isMusicModel = modality === 'audio' && /music/i.test(bareModel);
+      const audioText =
+        modality === 'audio'
+          ? (spec.dialogueText ?? spec.prompt ?? spec.text)?.trim() || undefined
+          : undefined;
+      const inputCharacters =
+        modality === 'audio' && !isMusicModel && audioText
+          ? Array.from(audioText).length
+          : undefined;
       const duration =
         modality === 'video'
           ? (spec.durationSec ?? 5)
-          : modality === 'audio' && /music/i.test(bareModel)
+          : isMusicModel
             ? (spec.durationSec ?? 5)
             : spec.durationSec;
       const body: Record<string, unknown> = {
@@ -209,9 +257,14 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
         ...(modality === 'video' && spec.generateAudio !== undefined
           ? { audio: spec.generateAudio ? 'on' : 'off' }
           : {}),
+        ...(inputCharacters ? { input_characters: inputCharacters } : {}),
       };
       const price = await call(actor, 'pricing/estimate', body);
-      if (price?.exact !== true || price.range || !Number.isSafeInteger(price.credits) || price.credits < 0) {
+      // 0-credit waivers strictly require exact=true; positive single-point AMR estimates
+      // (exact=false, range=false, integer credits > 0) are accepted per media-estimate.ts.
+      const validZeroWaiver = price?.exact === true && !price.range && price.credits === 0;
+      const validPaidQuote = !price?.range && Number.isSafeInteger(price?.credits) && price.credits > 0;
+      if (!validZeroWaiver && !validPaidQuote) {
         throw new Denied(409, 'EXACT_PRICE_REQUIRED');
       }
       return BigInt(price.credits);

@@ -183,8 +183,9 @@
   gap: 4px;
   min-width: 0;
 }
-.panel .grid .tile { position: relative; padding: 8px; border-radius: 16px; transition: background .15s ease; }
-.panel .grid .tile:hover, .panel .grid .tile:focus-within { background: var(--tint); }
+.panel .grid .tile { position: relative; padding: 8px; border-radius: 16px; transition: background .15s ease; transform: none; }
+.panel .grid .tile:hover, .panel .grid .tile:focus-within { background: var(--tint); transform: none; }
+.panel .grid .tile .view:hover { transform: none; }
 .tile strong, .tile small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-inline: 2px; font-size: 13px; font-weight: 600; }
 .tile small { color: var(--text-muted); font-size: 12px; font-weight: 500; }
 .thumb {
@@ -205,10 +206,76 @@
 .thumb video[data-ready="true"] { opacity: 1; }
 /* Scale the 960 × 600 viewport using the card width without per-card resize listeners. */
 .thumb iframe { position: absolute; inset: 0; border: none; width: 960px; height: 600px; max-width: none; transform: scale(tan(atan2(100cqw, 960px))); transform-origin: top left; pointer-events: none; }
-.actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 4px; position: absolute; inset: 14px 14px auto; opacity: 0; pointer-events: none; }
-.tile:hover .actions, .tile:focus-within .actions { opacity: 1; pointer-events: auto; }
-.tile .actions button, .panel .empty button { background: var(--bg-elevated); border-radius: 99px; padding: 6px 10px; font-size: 12px; box-shadow: 0 2px 8px #0003; }
-.tile .actions button:hover { background: var(--studio-strong); color: var(--studio-bg); }
+.actions { display: flex; flex-wrap: nowrap; justify-content: end; gap: 6px; position: absolute; inset: 14px 14px auto; opacity: 0; pointer-events: none; transition: opacity .15s ease; }
+.tile:hover .actions, .tile:focus-within .actions, .tile[data-creating="true"] .actions { opacity: 1; pointer-events: auto; }
+.panel .grid .tile .actions button, .panel .empty button {
+  background: var(--studio-panel);
+  color: var(--studio-strong);
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--text) 16%, transparent);
+  transform: none;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.panel .grid .tile .actions button:hover:not(:disabled) {
+  background: var(--studio-strong);
+  color: var(--studio-bg);
+  border-color: var(--studio-strong);
+  transform: none;
+}
+.creatingOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 320;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--studio-bg) 72%, transparent);
+}
+.creatingCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--studio-panel);
+  color: var(--studio-strong);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--text) 18%, transparent);
+}
+.creatingSpinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 2px solid var(--line);
+  border-top-color: var(--studio-accent);
+  animation: odCreateSpin .75s linear infinite;
+  flex: none;
+}
+@keyframes odCreateSpin {
+  to { transform: rotate(360deg); }
+}
+.creatingCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: start;
+}
+.creatingCopy strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--studio-strong);
+}
+.creatingCopy span {
+  font-size: 12px;
+  color: var(--studio-muted);
+}
 .empty { flex-direction: column; justify-content: center; color: var(--text-muted); padding: 24px; }
 @container (max-width: 1080px) {
   .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }

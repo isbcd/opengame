@@ -10,13 +10,15 @@ import type {
   RemakeLibraryItem,
   RemakeLibraryKind,
 } from '@shared/remake-types';
+import type { Locale } from '../i18n/locale';
 import { ApiError, apiRequest, uploadBlobDirect } from './client';
-import { cloudSignal, isCloud } from './cloud';
-import { pollCloudResult } from './cloudJobs';
+import { cloudScope, cloudSignal, isCloud } from './cloud';
+import { draftTracker, pollCloudResult, type Submission } from './cloudJobs';
 import { apiFetch } from './transport';
 import { detectClientSurface, getTrackingRequestHeaders, shouldSuppressServerTracking } from '../tracking/tracert';
 
 export interface AnalyzeReferenceOptions {
+  locale?: Locale;
   /** Reports the multipart upload fraction (0–1) while the request body is sent. */
   onUploadProgress?: (fraction: number) => void;
 }
@@ -74,6 +76,7 @@ export interface AdaptLookupRequest {
 }
 
 export interface DraftAdaptScriptRequest {
+  directorPass?: boolean;
   videoModelMode?: 'auto' | 'fixed';
   analysisId: string;
   videoModel?: string;
@@ -144,7 +147,12 @@ function remakeTrackingHeaders(): Record<string, string> {
   };
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+function cloudDraft(analysisId: string, from: string | null) {
+  const scope = cloudScope();
+  if (scope) return draftTracker(apiRequest, scope.id, analysisId, from, scope.controller.signal);
+}
+
+async function request<T>(url: string, init?: RequestInit, tracker?: ReturnType<typeof cloudDraft>): Promise<T> {
   const signal = cloudSignal();
   const res = await apiFetch(url, {
     ...init,
@@ -156,7 +164,15 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const parsed = parseBody(await res.text());
   signal?.throwIfAborted();
-  if (res.status === 202 && signal) return pollCloudResult<T>(apiRequest, parsed as { jobId: string }, signal);
+  if (res.status === 202 && signal) {
+    const job = parsed as Submission;
+    if (tracker) {
+      const accepted = tracker.accept<T>(job);
+      if (!accepted) throw new Error('Invalid draft job');
+      return accepted;
+    }
+    return pollCloudResult<T>(apiRequest, job, signal);
+  }
   if (!res.ok) throw toApiError(res.status, parsed);
   return parsed as T;
 }
@@ -202,6 +218,10 @@ function compact<T extends Record<string, unknown>>(value: T): Partial<T> {
 const adaptBase = '/api/remake/adapt';
 
 export const remakeApi = {
+  resumeDraft(analysisId: string, from: string | null) {
+    return cloudDraft(analysisId, from)?.resume<{ draft: AdaptDraft }>()?.then(({ draft }) => draft.runId);
+  },
+
   async listLibrary(
     params: { kind?: RemakeLibraryKind; q?: string } = {},
     signal?: AbortSignal,
@@ -221,6 +241,9 @@ export const remakeApi = {
   generateCast(input: GenerateRemakeCastInput): Promise<GenerateRemakeCastResult> {
     return postJson<GenerateRemakeCastResult>('/api/remake/cast/generate', compact({ ...input }));
   },
+
+  platformImport: (signal: AbortSignal) =>
+    request<{ platformImport?: boolean }>('/api/remake/capabilities', { signal }),
 
   async listAdaptSessions(): Promise<AdaptSessionSummary[]> {
     const data = await request<{ sessions: AdaptSessionSummary[] }>('/api/remake/adapt/sessions');
@@ -276,7 +299,7 @@ export const remakeApi = {
     if (input.videoFile && isCloud()) {
       const { videoFile, fileHash: _hash, ...fields } = input;
       const { blobSha256 } = await uploadBlobDirect(videoFile);
-      return postJson('/remake/adapt/analyze', { ...fields, blobSha256 });
+      return postJson('/remake/adapt/analyze', { ...fields, blobSha256, locale: options?.locale });
     }
     if (input.videoFile) {
       const form = new FormData();
@@ -297,7 +320,7 @@ export const remakeApi = {
     const { videoFile: _unused, force, ...rest } = input;
     const data = await postJson<{ analysis: AdaptAnalysis; reused?: boolean }>(
       '/api/remake/adapt/analyze',
-      compact({ ...rest, force: force || undefined }),
+      compact({ ...rest, force: force || undefined, locale: isCloud() && input.videoUrl ? options?.locale : undefined }),
     );
     return { analysis: data.analysis, reused: Boolean(data.reused) };
   },
@@ -313,10 +336,12 @@ export const remakeApi = {
   },
 
   async draftAdaptScript(input: DraftAdaptScriptRequest): Promise<AdaptDraft> {
-    const data = await postJson<{ draft: AdaptDraft }>(
+    const tracker = isCloud() ? cloudDraft(input.analysisId, new URL(window.location.href).searchParams.get('run')) : undefined;
+    const data = await (tracker?.resume<{ draft: AdaptDraft }>() ?? request<{ draft: AdaptDraft }>(
       '/api/remake/adapt/draft-script',
-      compact(input as unknown as Record<string, unknown>),
-    );
+      { method: 'POST', body: JSON.stringify(compact(input as unknown as Record<string, unknown>)) },
+      tracker,
+    ));
     return data.draft;
   },
 

@@ -1045,7 +1045,7 @@ export function AppSidebar({
     onNewTask();
   };
   const isWorkspaceStudioActive = (studio: CreativeStudio) => {
-    if (isNewTaskActive || activeChatId || assetsOpen || settings) return false;
+    if (isNewTaskActive || activeChatId || assetsOpen || settings || currentPage === 'mcp' || currentPage === 'plugins') return false;
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
     if (studio.id === 'motion') return activeStudioContext === 'motion';
     if (studio.id === 'design') return activeStudioContext === 'design';
@@ -1922,6 +1922,25 @@ export function AppSidebar({
           />
         </div>
         <div className="om-app-sidebar-links">
+          {workspaceOnly && (
+            <Tooltip label={t('MCP · Connect Agent')} side="top">
+              <IconButton
+                variant="ghost"
+                type="button"
+                className="motion-icon-button"
+                aria-label="MCP"
+                data-active={currentPage === 'mcp' || settings === 'mcp' || undefined}
+                aria-current={currentPage === 'mcp' || settings === 'mcp' ? 'page' : undefined}
+                onPointerEnter={() => prefetchStudioTarget('mcp')}
+                onFocus={() => prefetchStudioTarget('mcp')}
+                onClick={() => {
+                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_mcp', { navTarget: 'mcp', inOverflow: false });
+                  navigateAndClose(() => onOpenPage('mcp'));
+                }}
+                icon={<RemixIcon name="plug-line" size={16} />}
+              />
+            </Tooltip>
+          )}
           <FeedbackPopover tooltipSide="top" triggerVariant="icon" />
           <CommunityLink />
           <GitHubLink />

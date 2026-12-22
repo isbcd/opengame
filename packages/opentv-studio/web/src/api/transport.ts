@@ -168,7 +168,12 @@ export async function apiFetch(path: string, init?: RequestInit): Promise<Respon
 // Presigned PUTs are the only cross-origin writes. Never forward shell headers or cookies.
 export async function putPart(url: string, body: Blob, signal: AbortSignal) {
   signal.throwIfAborted();
-  if (new URL(url).protocol !== 'https:') throw new Error('Invalid upload URL');
+  const target = new URL(url);
+  // A local MinIO sandbox can opt in to loopback-only uploads in Vite dev.
+  const localStorageTarget = import.meta.env?.DEV && location.hostname === '127.0.0.1'
+    && target.protocol === 'http:' && target.hostname === '127.0.0.1'
+    && target.origin === import.meta.env.VITE_OPENTV_DEV_STORAGE_ORIGIN;
+  if (target.protocol !== 'https:' && !localStorageTarget) throw new Error('Invalid upload URL');
   const response = await standaloneFetch(url, {
     method: 'PUT', body, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal,
   });

@@ -331,14 +331,25 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
       ? rec.nodeId
       : typeof rec.id === 'string'
         ? rec.id
-        : typeof nodeObj?.id === 'string'
-          ? nodeObj.id
-          : undefined;
+        : typeof rec.node_id === 'string'
+          ? rec.node_id
+          : typeof nodeObj?.id === 'string'
+            ? nodeObj.id
+            : undefined;
+    const patchCandidate = [rec.patch, rec.updates, rec.fields].find(
+      v => v && typeof v === 'object' && !Array.isArray(v),
+    ) as Record<string, unknown> | undefined;
+    const unwrappedPatch =
+      patchCandidate?.data && typeof patchCandidate.data === 'object' && !Array.isArray(patchCandidate.data)
+        ? (patchCandidate.data as Record<string, unknown>)
+        : patchCandidate;
     const rawData = rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)
       ? (rec.data as Record<string, unknown>)
-      : nodeObj?.data && typeof nodeObj.data === 'object' && !Array.isArray(nodeObj.data)
-        ? (nodeObj.data as Record<string, unknown>)
-        : undefined;
+      : unwrappedPatch
+        ? unwrappedPatch
+        : nodeObj?.data && typeof nodeObj.data === 'object' && !Array.isArray(nodeObj.data)
+          ? (nodeObj.data as Record<string, unknown>)
+          : undefined;
     const patch: Record<string, unknown> = rawData ? { ...rawData } : {};
     for (const key of FLAT_NODE_DATA_FIELDS) {
       if (rec[key] !== undefined && patch[key] === undefined) patch[key] = rec[key];
@@ -815,7 +826,8 @@ export function internalSuperAgentRoutes(
        LEFT JOIN LATERAL (
          SELECT canvas_id, graph, revision FROM tv_canvases
          WHERE workspace_id = p.workspace_id AND project_id = p.project_id
-         ORDER BY canvas_id LIMIT 1
+         ORDER BY CASE WHEN jsonb_typeof(graph->'nodes') = 'array' THEN jsonb_array_length(graph->'nodes') ELSE 0 END DESC, revision DESC, canvas_id ASC
+         LIMIT 1
        ) c ON true
        WHERE p.workspace_id = $1 AND p.project_id <> 'adapt-studio'
        ORDER BY p.created_at DESC, p.project_id
@@ -996,7 +1008,9 @@ export function internalSuperAgentRoutes(
         revision: string;
       }>(
         `SELECT canvas_id, graph, graph::text AS graph_text, revision::text FROM tv_canvases
-         WHERE workspace_id = $1 AND project_id = $2 ORDER BY canvas_id LIMIT 1`,
+         WHERE workspace_id = $1 AND project_id = $2
+         ORDER BY CASE WHEN jsonb_typeof(graph->'nodes') = 'array' THEN jsonb_array_length(graph->'nodes') ELSE 0 END DESC, revision DESC, canvas_id ASC
+         LIMIT 1`,
         [workspaceId, projectId],
       );
       if (!rows.length) return c.json({ error: 'CANVAS_NOT_FOUND' }, 404);
@@ -1287,7 +1301,7 @@ export function internalSuperAgentRoutes(
     return c.json(authored.body, authored.status);
   });
 
-  function mapRouteError(error: unknown): { status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 423 | 503; body: Record<string, unknown> } | null {
+  function mapRouteError(error: unknown): { status: Denied['status'] | 413 | 422; body: Record<string, unknown> } | null {
     if (error instanceof z.ZodError) {
       return { status: 400, body: invalidInputBody(error) };
     }
@@ -1378,40 +1392,81 @@ export function internalSuperAgentRoutes(
 
     const costs = new Map<string, bigint>();
     let baseline = 0n;
+    const QUOTE_CONCURRENCY = 6;
+    const orderedResults: Array<
+      | { ok: true; nodeId: string; cost: bigint }
+      | { ok: false; status: Denied['status'] | 413; body: Record<string, unknown> }
+    > = new Array(selected.length);
     try {
-      for (const node of selected) {
-        let cost: bigint;
-        try {
-          cost = await estimateCredits(node, {
-            workspaceId: input.workspaceId,
-            memberId: input.memberId,
-            role,
-          });
-        } catch (nodeErr) {
-          if (nodeErr instanceof Denied && nodeErr.message === 'EXACT_PRICE_REQUIRED') {
-            return c.json(
-              {
-                error: 'EXACT_PRICE_REQUIRED',
-                code: 'EXACT_PRICE_REQUIRED',
-                message: `EXACT_PRICE_REQUIRED: Node "${node.id}" (type="${node.type ?? 'unknown'}", model="${String(node.data?.model ?? '')}") could not be exact-priced. Configure a supported priced model ID on data.model (e.g. "nano-banana-3" for image or "happywan" for video).`,
-              },
-              409,
-            );
-          }
-          throw nodeErr;
+      for (let start = 0; start < selected.length; start += QUOTE_CONCURRENCY) {
+        const chunk = selected.slice(start, start + QUOTE_CONCURRENCY);
+        await Promise.all(
+          chunk.map(async (node, offset) => {
+            const idx = start + offset;
+            const modelStr = String(node.data?.model ?? '');
+            const nodeTypeStr = node.type ?? 'unknown';
+            try {
+              const cost = await estimateCredits(node, {
+                workspaceId: input.workspaceId,
+                memberId: input.memberId,
+                role,
+              });
+              if (cost < 0n) {
+                orderedResults[idx] = {
+                  ok: false,
+                  status: 409,
+                  body: {
+                    error: 'EXACT_PRICE_REQUIRED',
+                    code: 'EXACT_PRICE_REQUIRED',
+                    nodeId: node.id,
+                    model: modelStr,
+                    message: `EXACT_PRICE_REQUIRED: Node "${node.id}" returned negative exact price. Configure a supported priced data.model via canvas_author.`,
+                  },
+                };
+                return;
+              }
+              orderedResults[idx] = { ok: true, nodeId: node.id, cost };
+            } catch (nodeErr) {
+              if (nodeErr instanceof Denied && nodeErr.message === 'EXACT_PRICE_REQUIRED') {
+                orderedResults[idx] = {
+                  ok: false,
+                  status: 409,
+                  body: {
+                    error: 'EXACT_PRICE_REQUIRED',
+                    code: 'EXACT_PRICE_REQUIRED',
+                    nodeId: node.id,
+                    model: modelStr,
+                    message: `EXACT_PRICE_REQUIRED: Node "${node.id}" (type="${nodeTypeStr}", model="${modelStr}") could not be priced. Configure a supported priced model ID on data.model (e.g. "nano-banana-3" for image or "happywan" for video).`,
+                  },
+                };
+                return;
+              }
+              if (nodeErr instanceof Denied) {
+                const detailSuffix = nodeErr.detail ? ` (${nodeErr.detail})` : '';
+                orderedResults[idx] = {
+                  ok: false,
+                  status: nodeErr.status,
+                  body: {
+                    error: nodeErr.message,
+                    code: nodeErr.message,
+                    nodeId: node.id,
+                    model: modelStr,
+                    message: `${nodeErr.message}: Failed to price node "${node.id}" (type="${nodeTypeStr}", model="${modelStr}")${detailSuffix}.`,
+                  },
+                };
+                return;
+              }
+              throw nodeErr;
+            }
+          }),
+        );
+      }
+      for (const entry of orderedResults) {
+        if (!entry.ok) {
+          return c.json(entry.body, entry.status);
         }
-        if (cost < 0n) {
-          return c.json(
-            {
-              error: 'EXACT_PRICE_REQUIRED',
-              code: 'EXACT_PRICE_REQUIRED',
-              message: `EXACT_PRICE_REQUIRED: Node "${node.id}" returned negative exact price. Configure a supported priced data.model via canvas_author.`,
-            },
-            409,
-          );
-        }
-        costs.set(node.id, cost);
-        baseline += cost;
+        costs.set(entry.nodeId, entry.cost);
+        baseline += entry.cost;
       }
     } catch (error) {
       const mapped = mapRouteError(error);
@@ -2405,12 +2460,14 @@ export function internalSuperAgentRoutes(
         );
         if (rows.length === 1) return { ok: true, storyId: rows[0].story_id };
         if (rows.length === 0) return { ok: false, status: 404, body: { error: 'STORY_NOT_FOUND' } };
+        const ids = rows.map(r => r.story_id);
         return {
           ok: false,
           status: 400,
           body: {
             error: 'STORY_ID_REQUIRED',
-            availableStoryIds: rows.map(r => r.story_id),
+            availableStoryIds: ids,
+            message: `STORY_ID_REQUIRED: Multiple interactive stories exist on project "${projectId}". Specify params.storyId (available: ${ids.join(', ')}).`,
           },
         };
       };
