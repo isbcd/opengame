@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement, Fragment } from 'react';
+import { flushSync } from 'react-dom';
+import { resetPublicBaseCache } from '../../../shared/public-base';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -144,8 +146,18 @@ it('publishes silent sign-in across multiple mounted useAccountSummary hooks wit
   }
 });
 
-async function withGuestShell(run: (mountSecond: () => Promise<void>, host: HTMLElement) => Promise<void>) {
+async function withGuestShell(run: (mountSecond: () => Promise<void>, host: HTMLElement, refresh: () => void) => Promise<void>, path = '/') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const previous = location.href;
+  history.replaceState(null, '', path);
+  const base = document.createElement('meta');
+  if (path === '/studio') {
+    base.name = 'od-public-base';
+    base.content = path;
+    Object.assign(base.dataset, { origin: location.origin, api: path, auth: path, assets: path });
+    document.head.append(base);
+  }
+  resetPublicBaseCache();
   const meta = document.createElement('meta');
   meta.name = 'openmotion-auth';
   meta.content = 'guest';
@@ -153,22 +165,27 @@ async function withGuestShell(run: (mountSecond: () => Promise<void>, host: HTML
   setCachedCloudDisklessMode(true);
   const host = document.createElement('div');
   const root = createRoot(host);
+  let refreshBilling!: () => void;
   function Consumer() {
-    const { account } = useAccountSummary();
+    const { account, refresh } = useAccountSummary();
+    refreshBilling = () => { void refresh(true); };
     return createElement('span', null, account?.state ?? 'loading');
   }
   const mount = async (count: number) => {
     await act(async () => {
-      root.render(createElement(Fragment, null, ...Array.from({ length: count }, (_, key) => createElement(Consumer, { key }))));
+      flushSync(() => root.render(createElement(Fragment, null, ...Array.from({ length: count }, (_, key) => createElement(Consumer, { key })))));
     });
   };
   try {
     await mount(1);
-    await run(() => mount(2), host);
+    await run(() => mount(2), host, refreshBilling);
     expect(odSilentSignInFrame.run).toHaveBeenCalledTimes(1);
   } finally {
     act(() => root.unmount());
     meta.remove();
+    base.remove();
+    history.replaceState(null, '', previous);
+    resetPublicBaseCache();
     resetAccountSummaryCacheForTest();
     setPrivateSwrIdentity(null);
     setCachedCloudDisklessMode(null);
@@ -209,3 +226,45 @@ it.each([unauthorized(), Object.assign(new Error('Unavailable'), { status: 503 }
     });
   },
 );
+
+for (const path of ['/', '/studio']) {
+  it(`reuses the settled summary before the first consumer publishes on ${path}`, async () => {
+    const summary = Promise.withResolvers<typeof signedInSummary>();
+    hooks.request.mockReturnValueOnce(summary.promise);
+    odSilentSignInFrame.run = vi.fn(async () => true);
+    await withGuestShell(async (mountSecond, host) => {
+      summary.resolve(signedInSummary);
+      // Run the cache write and pending-request cleanup before mounting synchronously.
+      await Promise.resolve();
+      await Promise.resolve();
+      await mountSecond();
+      expect(host.textContent).toBe('signed-insigned-in');
+      expect(hooks.request).toHaveBeenCalledOnce();
+    }, path);
+  });
+
+  it.each(['success', '503', 'offline', '401', 'pending'])(`joins a superseding billing read on ${path} (%s)`, async outcome => {
+    const summary = Promise.withResolvers<typeof signedInSummary>();
+    const billing = Promise.withResolvers<typeof signedInSummary>();
+    hooks.request.mockReturnValueOnce(summary.promise).mockReturnValueOnce(billing.promise).mockResolvedValue(signedInSummary);
+    odSilentSignInFrame.run = vi.fn(async () => true);
+    await withGuestShell(async (mountSecond, host, refreshBilling) => {
+      refreshBilling();
+      await mountSecond();
+      expect(hooks.request).toHaveBeenCalledTimes(2);
+      expect(host.textContent).toBe('signed-outsigned-out');
+      await act(async () => {
+        if (outcome === 'success') billing.resolve(signedInSummary);
+        else if (outcome === 'offline') billing.reject(new Error('Offline'));
+        else if (outcome !== 'pending') billing.reject(Object.assign(new Error(outcome), { status: Number(outcome) }));
+      });
+      await act(async () => summary.resolve(signedInSummary));
+      if (outcome !== 'success') {
+        expect(host.textContent).toBe('signed-outsigned-out');
+        expect(getCloudAuthHint()).toBe('guest');
+        await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+      }
+      expect(host.textContent).toBe('signed-insigned-in');
+    }, path);
+  });
+}

@@ -818,7 +818,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
     if (eager) {
       const returning = cloud && takeBillingAccountRefresh();
       // A successful silent sign-in can have a summary in flight while the shell still says guest.
-      void refresh(returning, true, !returning && cloud && isKnownCloudGuest() && !pendingCloudAccountSummary);
+      void refresh(returning, true, !returning && cloud && isKnownCloudGuest() && !pendingCloudAccountSummary && !pendingCloudBillingSummary && !readFreshCloudSummary(false));
     }
     const update = (event: Event) => {
       if (cloud && isCloudSignOutDispatch()) return;
