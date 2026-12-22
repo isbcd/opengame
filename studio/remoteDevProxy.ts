@@ -197,6 +197,21 @@ export function devProxyCookies(header: string | undefined, owner: string | unde
   return { matches, upstream: cookies.join('; ') || undefined };
 }
 
+// Only the remote Studio backend needs browser provenance rewritten. A local
+// OpenTV API checks writes against the original Studio loopback origin.
+export function devProxyOriginHeaders(
+  headers: { origin?: string; referer?: string },
+  remoteOrigin?: string,
+) {
+  const { origin, referer } = headers;
+  if (!remoteOrigin) return { origin, referer };
+  const ref = referer && URL.parse(referer);
+  return {
+    origin: origin && remoteOrigin,
+    referer: referer && (ref ? remoteOrigin + ref.pathname + ref.search : remoteOrigin + '/'),
+  };
+}
+
 export function devProxyAuthHeaders(
   headers: { cookie?: string; authorization?: string },
   local: boolean,

@@ -6,6 +6,7 @@ import {
   applyRemoteAuthState,
   devProxyCookies,
   devProxyAuthHeaders,
+  devProxyOriginHeaders,
   buildOpenDesignApiProxyEntries,
   extractCloudShellTags,
   expiredDevSessionCookies,
@@ -253,4 +254,13 @@ test('Studio and OpenTV only inject manual credentials for the owning local brow
   assert.deepEqual(devProxyAuthHeaders(browser, true, 'owner', '', 'session'), { cookie: 'theme=dark; om_session=session' });
   assert.deepEqual(devProxyAuthHeaders({ ...browser, authorization: 'Bearer existing' }, true, 'owner', 'token', ''), clean);
   assert.deepEqual(devProxyAuthHeaders({}, true, undefined, 'Bearer env', ''), { cookie: undefined, authorization: 'Bearer env' });
+});
+
+test('local OpenTV writes retain Studio loopback provenance while remote Studio writes use its origin', () => {
+  const headers = { origin: 'http://127.0.0.1:5173', referer: 'http://127.0.0.1:5173/studios/tv?view=edit' };
+  assert.deepEqual(devProxyOriginHeaders(headers), headers);
+  assert.deepEqual(devProxyOriginHeaders(headers, 'https://studio.example.com'), {
+    origin: 'https://studio.example.com',
+    referer: 'https://studio.example.com/studios/tv?view=edit',
+  });
 });

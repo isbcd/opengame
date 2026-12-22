@@ -17,6 +17,7 @@ import {
   isLocalStudioRequest,
   hasCloudSessionCookie,
   devProxyAuthHeaders,
+  devProxyOriginHeaders,
   normalizeExtraCookie,
   parseRemoteOrigin,
   rewriteSetCookieForLocalhost,
@@ -285,26 +286,16 @@ function openmotionStudioDevBackendPlugin(): Plugin {
         targetOrigin = target.origin;
         void loadCloudShellTags();
 
-        const prepareRequest = (proxyReq: ClientRequest, req: IncomingMessage) => {
+        const prepareRequest = (remoteOrigin?: string) => (proxyReq: ClientRequest, req: IncomingMessage) => {
           const local = isLocalStudioRequest(req.headers, req.socket.localPort);
           const { cookie, authorization } = devProxyAuthHeaders(req.headers, local, manualOwner, runtimeToken, runtimeCookie);
           if (cookie) proxyReq.setHeader('cookie', cookie);
           else proxyReq.removeHeader('cookie');
           if (!local) return;
           if (authorization) proxyReq.setHeader('authorization', authorization);
-          // Rewrite Origin / Referer to the target origin so cookie-authenticated writes pass
-          // backend CSRF checks without weakening target environment security.
-          if (req.headers.origin) {
-            proxyReq.setHeader('origin', target.origin);
-          }
-          if (req.headers.referer) {
-            try {
-              const ref = new URL(req.headers.referer);
-              proxyReq.setHeader('referer', `${target.origin}${ref.pathname}${ref.search}`);
-            } catch {
-              proxyReq.setHeader('referer', `${target.origin}/`);
-            }
-          }
+          const { origin, referer } = devProxyOriginHeaders(req.headers, remoteOrigin);
+          if (origin) proxyReq.setHeader('origin', origin);
+          if (referer) proxyReq.setHeader('referer', referer);
         };
 
         const backendProxy: ProxyOptions = {
@@ -322,8 +313,9 @@ function openmotionStudioDevBackendPlugin(): Plugin {
             if (!anonymousProbe) return false;
           },
           configure(proxy) {
-            proxy.on('proxyReq', prepareRequest);
-            proxy.on('proxyReqWs', prepareRequest);
+            const prepareBackend = prepareRequest(target.origin);
+            proxy.on('proxyReq', prepareBackend);
+            proxy.on('proxyReqWs', prepareBackend);
             proxy.on('proxyRes', (proxyRes) => {
               const rewritten = rewriteSetCookieForLocalhost(proxyRes.headers['set-cookie']);
               if (rewritten) {
@@ -350,8 +342,9 @@ function openmotionStudioDevBackendPlugin(): Plugin {
               changeOrigin: true,
               ws: true,
               configure(proxy) {
-                proxy.on('proxyReq', prepareRequest);
-                proxy.on('proxyReqWs', prepareRequest);
+                const prepareOpenTV = prepareRequest();
+                proxy.on('proxyReq', prepareOpenTV);
+                proxy.on('proxyReqWs', prepareOpenTV);
               },
             }
           : undefined;
