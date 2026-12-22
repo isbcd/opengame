@@ -52,14 +52,15 @@ export function createHfIdAllocator(assigned: Set<string>) {
 
 function assignHfIds(body: Element) {
   const assigned = new Set<string>();
-  const pending: Element[] = [];
   walkCompositionDescendants(body, element => {
     const id = pinnedId(element);
     if (id) assigned.add(id);
-    else if (!EXCLUDED_TAGS.has(element.tagName.toLowerCase())) pending.push(element);
   });
   const mint = createHfIdAllocator(assigned);
-  for (const element of pending) element.setAttribute('data-hf-id', mint(element));
+  walkCompositionDescendants(body, element => {
+    if (EXCLUDED_TAGS.has(element.tagName.toLowerCase()) || pinnedId(element)) return;
+    element.setAttribute('data-hf-id', mint(element));
+  });
 }
 
 function serialize(document: Document, wrapped: boolean) {
