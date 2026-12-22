@@ -1,15 +1,12 @@
-import { Input, Select, Textarea } from '../../shims/components';
-import { Breadcrumb, BreadcrumbList, BreadcrumbItem, BreadcrumbPage, BreadcrumbSeparator } from 'open-design-ui-tabs/breadcrumb';
+import { Input, Textarea } from '../../shims/components';
 import { Button } from 'open-design-ui-tabs/button';
 import {
   RiAlignCenter, RiAlignLeft, RiAlignRight, RiArrowGoBackLine, RiArrowGoForwardLine,
-  RiArrowUpLine, RiDeleteBinLine, RiUploadLine,
+  RiCloseLine, RiDeleteBinLine, RiDraggable, RiUploadLine,
 } from 'open-design-ui-tabs/icons';
 import { Slider } from 'open-design-ui-tabs/slider';
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
-  cssColorToHex,
-  formatVisualColorInput,
   isCssPropertyValueAccepted,
   sanitizeVisualHref,
   sanitizeVisualImageSrc,
@@ -18,6 +15,9 @@ import {
   type CloudVisualStyleProp,
 } from '../../edit-mode/cloud-visual-engine';
 import { useI18n } from '../../i18n';
+import { CloudToolbarButton, useCloudToolbar } from './CloudToolbarButton';
+import { VisualSpacingField } from './VisualSpacingField';
+import { useVisualPanelPosition } from './useVisualPanelPosition';
 import { getCloudVisualEditCopy } from './visual-edit-copy';
 import styles from './CloudEditor.module.css';
 
@@ -37,13 +37,14 @@ export interface CloudVisualEditPanelProps {
   conflict: boolean;
   busy: boolean;
   agentBusy?: boolean;
+  onPreviewColor?: (patch: Pick<CloudVisualPatch, 'color' | 'backgroundColor'>) => void;
   onApplyPatch: (patch: CloudVisualPatch, options?: CloudVisualApplyOptions) => void;
-  onSelectAncestor: (selector: string, elementId?: string) => void;
   onUploadImage: (file: File) => Promise<string | null>;
   onUndo: () => void;
   onRedo: () => void;
   onSave: (overwrite?: boolean) => void;
   onDiscard: () => void;
+  onClose: () => void;
   children?: React.ReactNode;
 }
 
@@ -52,10 +53,7 @@ type EditableCssDraftProp =
   | 'backgroundColor'
   | 'fontSize'
   | 'lineHeight'
-  | 'borderRadius'
-  | 'opacity'
-  | 'padding'
-  | 'margin';
+  | 'borderRadius';
 
 type StyleDraftMap = Record<EditableCssDraftProp, string>;
 
@@ -67,21 +65,21 @@ function buildStyleDrafts(el: CloudVisualSelectedElement | null): StyleDraftMap 
       fontSize: '',
       lineHeight: '',
       borderRadius: '',
-      opacity: '',
-      padding: '',
-      margin: '',
     };
   }
   return {
-    color: formatVisualColorInput(el.styles.color),
-    backgroundColor: formatVisualColorInput(el.styles.backgroundColor),
+    color: el.styles.color,
+    backgroundColor: el.styles.backgroundColor,
     fontSize: el.styles.fontSize,
     lineHeight: el.styles.lineHeight,
     borderRadius: el.styles.borderRadius,
-    opacity: el.styles.opacity,
-    padding: el.styles.padding,
-    margin: el.styles.margin,
   };
+}
+
+function opacityPercent(raw = '') {
+  const value = raw.trim();
+  const percent = value.endsWith('%') ? Number(value.slice(0, -1)) : Number(value || '1') * 100;
+  return Number.isFinite(percent) ? Number(Math.min(100, Math.max(0, percent)).toFixed(2)) : 100;
 }
 
 export function CloudVisualEditPanel({
@@ -95,23 +93,24 @@ export function CloudVisualEditPanel({
   conflict,
   busy,
   agentBusy = false,
+  onPreviewColor,
   onApplyPatch,
-  onSelectAncestor,
   onUploadImage,
   onUndo,
   onRedo,
   onSave,
   onDiscard,
+  onClose,
   children,
 }: CloudVisualEditPanelProps) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
+  const { panelRef, scrollRef, handleProps } = useVisualPanelPosition(selected);
   const copy = getCloudVisualEditCopy(locale);
   const idPrefix = useId();
   const imgSrcId = `${idPrefix}-img-src`;
   const imgAltId = `${idPrefix}-img-alt`;
   const hrefId = `${idPrefix}-href`;
-  const colorId = `${idPrefix}-color`;
-  const bgId = `${idPrefix}-bg`;
+  const { ColorField, Select } = useCloudToolbar() ?? {};
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const selectedRef = useRef(selected);
@@ -124,6 +123,7 @@ export function CloudVisualEditPanel({
   const [hrefDraft, setHrefDraft] = useState(selected?.href ?? '');
   const [imageSrcDraft, setImageSrcDraft] = useState(selected?.imageSrc ?? '');
   const [styleDrafts, setStyleDrafts] = useState<StyleDraftMap>(() => buildStyleDrafts(selected));
+  const [opacityDraft, setOpacityDraft] = useState<string | null>(null);
 
   // Sync all local input drafts whenever selection changes or an external state transition
   // (Undo / Redo / Discard / Save / iframe computed-style hydration) increments `syncVersion`.
@@ -133,18 +133,23 @@ export function CloudVisualEditPanel({
     setHrefDraft(selected?.href ?? '');
     setImageSrcDraft(selected?.imageSrc ?? '');
     setStyleDrafts(buildStyleDrafts(selected));
+    setOpacityDraft(null);
     setUrlError(null);
     // Intentionally keyed on element identity + explicit syncVersion so typing invalid/intermediate
     // CSS values or whitespace never snaps back on keystrokes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.selector, selected?.elementId, syncVersion]);
 
-  const opacity = styleDrafts.opacity.trim();
-  const alpha = opacity.endsWith('%') ? Number(opacity.slice(0, -1)) / 100 : Number(opacity || '1');
+  const percent = opacityPercent(selected?.styles.opacity);
   const disabled = !writable || saving || agentBusy;
 
   function coalesceFor(field: string): string | undefined {
     return selected ? `${selected.selector}:${field}` : undefined;
+  }
+
+  function applyOpacity(value: number) {
+    const bounded = Math.max(0, Math.min(100, value));
+    onApplyPatch({ opacity: String(Number((bounded / 100).toFixed(6))) }, { coalesceKey: coalesceFor('opacity') });
   }
 
   function handleCssTextChange(prop: EditableCssDraftProp, rawValue: string) {
@@ -170,10 +175,7 @@ export function CloudVisualEditPanel({
       onApplyPatch({ [prop]: trimmed }, { coalesceKey: coalesceFor(prop) });
       return;
     }
-    const fallback = prop === 'color' || prop === 'backgroundColor'
-      ? formatVisualColorInput(selected.styles[prop])
-      : selected.styles[prop];
-    setStyleDrafts(prev => ({ ...prev, [prop]: fallback }));
+    setStyleDrafts(prev => ({ ...prev, [prop]: selected.styles[prop] }));
   }
 
   async function handleImageFile(file: File) {
@@ -203,33 +205,8 @@ export function CloudVisualEditPanel({
     }
   }
 
-  return (
-    <div className={styles.visualPanel} data-testid="cloud-visual-edit-panel">
-      <div className={styles.visualHeader}>
-        <div className={styles.row}>
-          <strong>{copy.title}</strong>
-          {dirty && <span className={styles.badge} data-testid="cloud-visual-dirty-badge">{copy.unsaved}</span>}
-        </div>
-        {writable && (
-          <div className={styles.row}>
-            <Button variant="ghost" size="xs"
-              type="button"
-              aria-label={copy.undo}
-              title={copy.undo} icon={<RiArrowGoBackLine />}
-              disabled={!canUndo || disabled}
-              onClick={onUndo}
-            />
-            <Button variant="ghost" size="xs"
-              type="button"
-              aria-label={copy.redo}
-              title={copy.redo} icon={<RiArrowGoForwardLine />}
-              disabled={!canRedo || disabled}
-              onClick={onRedo}
-            />
-          </div>
-        )}
-      </div>
-
+  const fields = (
+    <div className={styles.visualScroll} ref={scrollRef}>
       {!writable && (
         <span className={styles.badge} role="status">{copy.readOnlyNotice}</span>
       )}
@@ -264,51 +241,10 @@ export function CloudVisualEditPanel({
         <p className={styles.visualEmpty}>{copy.empty}</p>
       ) : (
         <div className={styles.visualBody}>
-          <div className={styles.visualElHeader}>
-            <div className={styles.row}>
-              <span className={styles.badge}>&lt;{selected.tagName}&gt;</span>
-              <span className={styles.visualElLabel} title={selected.label}>{selected.label}</span>
-            </div>
-            {writable && (() => {
-              const deleteBlocked = selected.canDelete === false;
-              const deleteLabel = deleteBlocked ? copy.cannotDeleteLastEl : copy.deleteEl;
-              return (
-                <Button variant="ghost" size="xs" icon={<RiDeleteBinLine />}
-                  data-testid="cloud-visual-delete-button"
-                  aria-label={deleteLabel} title={deleteLabel} disabled={disabled || deleteBlocked}
-                  onClick={() => onApplyPatch({ delete: true })} />
-              );
-            })()}
-          </div>
           {writable && selected.canDelete === false && (
             <p className={styles.notice} role="status" data-testid="cloud-visual-last-element-notice">
               {copy.cannotDeleteLastEl}
             </p>
-          )}
-
-          {selected.ancestors.length > 0 && (
-            <Breadcrumb className={styles.visualBreadcrumb} aria-label={copy.hierarchy}>
-              <BreadcrumbList>
-                {selected.ancestors.map((anc, idx) => (
-                  <Fragment key={`${anc.selector}-${idx}`}>
-                    <BreadcrumbItem>
-                      <Button variant="ghost" size="xs" disabled={saving || agentBusy}
-                        title={anc.label} onClick={() => onSelectAncestor(anc.selector, anc.elementId)}>
-                        <span>{anc.label}</span>
-                      </Button>
-                    </BreadcrumbItem>
-                    <BreadcrumbSeparator />
-                  </Fragment>
-                ))}
-                <BreadcrumbItem><BreadcrumbPage>{selected.tagName}</BreadcrumbPage></BreadcrumbItem>
-              </BreadcrumbList>
-              <Button size="xs" variant="ghost" icon={<RiArrowUpLine />} aria-label={copy.selectParent}
-                title={copy.selectParent} disabled={saving || agentBusy}
-                onClick={() => {
-                  const parent = selected.ancestors[selected.ancestors.length - 1]!;
-                  onSelectAncestor(parent.selector, parent.elementId);
-                }} />
-            </Breadcrumb>
           )}
 
           {selected.isTextEditable && !selected.isImage && (
@@ -430,57 +366,28 @@ export function CloudVisualEditPanel({
 
           {urlError && <p className={styles.visualError} role="alert">{urlError}</p>}
 
-          <div className={styles.visualGrid}>
-            <div className={styles.visualField}>
-              <label htmlFor={colorId}>{copy.textColor}</label>
-              <div className={styles.colorRow}>
-                <input
-                  type="color"
-                  aria-label={copy.textColor}
-                  disabled={disabled}
-                  value={cssColorToHex(styleDrafts.color || selected.styles.color, '#111111')}
-                  onChange={e => {
-                    const nextVal = e.target.value;
-                    setStyleDrafts(prev => ({ ...prev, color: nextVal }));
-                    onApplyPatch({ color: nextVal }, { coalesceKey: coalesceFor('color') });
+          <div className={styles.visualColors}>
+            {(['color', 'backgroundColor'] as const).map(prop => {
+              const label = prop === 'color' ? copy.textColor : copy.bgColor;
+              return ColorField ? (
+                <ColorField key={`${selected.selector}:${prop}`} label={label}
+                  value={selected.styles[prop] || (prop === 'color' ? '#000000' : 'transparent')}
+                  disabled={disabled} allowCssValue
+                  onPreview={value => onPreviewColor?.({ [prop]: value })}
+                  onCommit={async value => {
+                    // Keep the preview until React supplies the committed color.
+                    if (isCssPropertyValueAccepted(prop, value)) onApplyPatch({ [prop]: value.trim() });
                   }}
                 />
-                <Input
-                  id={colorId}
-                  type="text"
-                  disabled={disabled}
-                  value={styleDrafts.color}
-                  onChange={e => handleCssTextChange('color', e.target.value)}
-                  onBlur={() => handleCssTextBlur('color')}
-                />
-              </div>
-            </div>
-
-            <div className={styles.visualField}>
-              <label htmlFor={bgId}>{copy.bgColor}</label>
-              <div className={styles.colorRow}>
-                <input
-                  type="color"
-                  aria-label={copy.bgColor}
-                  disabled={disabled}
-                  value={cssColorToHex(styleDrafts.backgroundColor || selected.styles.backgroundColor, '#ffffff')}
-                  onChange={e => {
-                    const nextVal = e.target.value;
-                    setStyleDrafts(prev => ({ ...prev, backgroundColor: nextVal }));
-                    onApplyPatch({ backgroundColor: nextVal }, { coalesceKey: coalesceFor('backgroundColor') });
-                  }}
-                />
-                <Input
-                  id={bgId}
-                  type="text"
-                  disabled={disabled}
-                  value={styleDrafts.backgroundColor}
-                  onChange={e => handleCssTextChange('backgroundColor', e.target.value)}
-                  onBlur={() => handleCssTextBlur('backgroundColor')}
-                />
-              </div>
-            </div>
-
+              ) : (
+                <label key={prop} className={styles.visualField}>
+                  <span>{label}</span>
+                  <Input type="text" disabled={disabled} value={styleDrafts[prop]}
+                    onChange={e => handleCssTextChange(prop, e.target.value)}
+                    onBlur={() => handleCssTextBlur(prop)} />
+                </label>
+              );
+            })}
           </div>
           <div className={styles.visualGrid}>
             <label className={styles.visualField}>
@@ -495,21 +402,19 @@ export function CloudVisualEditPanel({
               />
             </label>
 
-            <label className={styles.visualField}>
+            <div className={styles.visualField}>
               <span>{copy.fontWeight}</span>
-              <Select
-                disabled={disabled}
-                value={selected.styles.fontWeight}
-                onChange={e => onApplyPatch({ fontWeight: e.target.value })}
-              >
-                <option value="">{copy.defaultWeight}</option>
-                <option value="400">400</option>
-                <option value="500">500</option>
-                <option value="600">600</option>
-                <option value="700">700</option>
-                <option value="800">800</option>
-              </Select>
-            </label>
+              {Select ? (
+                <Select label={copy.fontWeight} appearance="boxed" disabled={disabled}
+                  value={selected.styles.fontWeight}
+                  options={[
+                    { value: '', label: copy.defaultWeight },
+                    ...['400', '500', '600', '700', '800'].map(value => ({ value, label: value })),
+                  ]}
+                  onCommit={fontWeight => onApplyPatch({ fontWeight })}
+                />
+              ) : <span>{selected.styles.fontWeight || copy.defaultWeight}</span>}
+            </div>
 
             <div className={`${styles.visualField} ${styles.visualFull}`}>
               <span>{copy.textAlign}</span>
@@ -519,8 +424,8 @@ export function CloudVisualEditPanel({
                   ['center', copy.alignCenter, RiAlignCenter],
                   ['right', copy.alignRight, RiAlignRight],
                 ] as const).map(([align, label, Icon]) => (
-                  <Button variant="ghost" size="xs"
-                    key={align} icon={<Icon />} aria-label={label} title={label}
+                  <CloudToolbarButton
+                    key={align} icon={<Icon />} label={label}
                     type="button"
                     aria-pressed={selected.styles.textAlign === align}
                     disabled={disabled}
@@ -555,39 +460,39 @@ export function CloudVisualEditPanel({
             </label>
           </div>
           <div className={styles.visualGrid}>
-            <label className={styles.visualField}>
-              <span>{copy.padding}</span>
-              <Input
-                type="text"
+            {(['padding', 'margin'] as const).map(prop => (
+              <VisualSpacingField
+                key={`${selected.selector}:${syncVersion}:${prop}`}
+                property={prop}
+                value={selected.styles[prop]}
+                copy={copy}
                 disabled={disabled}
-                placeholder="12px 16px"
-                value={styleDrafts.padding}
-                onChange={e => handleCssTextChange('padding', e.target.value)}
-                onBlur={() => handleCssTextBlur('padding')}
+                onChange={(value, side) => onApplyPatch(
+                  { [prop]: value }, { coalesceKey: coalesceFor(side ? `${prop}-${side}` : prop) },
+                )}
               />
-            </label>
-
-            <label className={styles.visualField}>
-              <span>{copy.margin}</span>
-              <Input
-                type="text"
-                disabled={disabled}
-                placeholder="0px"
-                value={styleDrafts.margin}
-                onChange={e => handleCssTextChange('margin', e.target.value)}
-                onBlur={() => handleCssTextBlur('margin')}
-              />
-            </label>
+            ))}
 
             <div className={styles.visualFull}>
               <span>{copy.opacity}</span>
               <div className={styles.opacity}>
-                <Slider label={copy.opacity} min={0} max={100}
-                  value={Number.isFinite(alpha) ? Math.round(Math.min(1, Math.max(0, alpha)) * 100) : 100}
-                  disabled={disabled} onCommit={value => handleCssTextChange('opacity', String(value / 100))} />
-                <Input aria-label={copy.opacity} type="text" disabled={disabled} placeholder="1"
-                  value={styleDrafts.opacity} onChange={e => handleCssTextChange('opacity', e.target.value)}
-                  onBlur={() => handleCssTextBlur('opacity')} />
+                <Slider label={copy.opacity} min={0} max={100} value={percent} disabled={disabled}
+                  onPreview={value => setOpacityDraft(String(value))}
+                  onCommit={value => { setOpacityDraft(null); applyOpacity(value); }} />
+                <label className={styles.opacityValue}>
+                  <Input aria-label={copy.opacity} type="text" inputMode="decimal" disabled={disabled}
+                    style={{ paddingInline: '6px 24px', textAlign: 'end' }}
+                    value={opacityDraft ?? String(percent)}
+                    onChange={e => {
+                      const text = e.target.value.trim().replace(/%$/, '');
+                      if (!/^\d*\.?\d*$/.test(text)) return;
+                      setOpacityDraft(text);
+                      if (text && text !== '.') applyOpacity(Number(text));
+                    }}
+                    onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                    onBlur={() => setOpacityDraft(null)} />
+                  <span>%</span>
+                </label>
               </div>
             </div>
           </div>
@@ -595,24 +500,47 @@ export function CloudVisualEditPanel({
       )}
 
       {children}
-      {writable && (
-        <div className={styles.visualFooter}>
-          <Button variant="ghost" size="xs"
-            type="button"
-            disabled={!dirty || saving}
-            onClick={onDiscard}
-          >
-            {copy.discard}
-          </Button>
-          <Button variant="primary" size="sm"
-            type="button"
-            disabled={!dirty || disabled || conflict}
-            onClick={() => onSave(false)}
-          >
-            {busy ? copy.retrySave : copy.saveVersion}
-          </Button>
+    </div>
+  );
+
+  const deleteBlocked = selected?.canDelete === false;
+  return (
+    <aside ref={panelRef} className={styles.visualPanel} data-testid="cloud-visual-edit-panel" aria-label={copy.title}>
+      <div className={styles.visualPanelHeader}>
+        <div {...handleProps} className={styles.visualHandle} role="group" tabIndex={0}
+          aria-label={copy.movePanel} aria-keyshortcuts="ArrowUp ArrowRight ArrowDown ArrowLeft"
+          data-testid="cloud-visual-panel-handle">
+          <RiDraggable size={16} aria-hidden="true" />
+          {selected && <span className={styles.visualTag}>&lt;{selected.tagName}&gt;</span>}
+          <strong className={styles.visualElLabel} dir="auto">{selected?.label || copy.title}</strong>
+          {dirty && <span className={styles.badge} data-testid="cloud-visual-dirty-badge">{copy.unsaved}</span>}
+        </div>
+        <CloudToolbarButton label={t('common.close')} icon={<RiCloseLine />} onClick={onClose} />
+      </div>
+      {fields}
+      {writable && (selected || dirty || canUndo || canRedo) && (
+        <div className={styles.visualPanelActions}>
+          <CloudToolbarButton label={copy.undo} icon={<RiArrowGoBackLine />}
+            disabled={!canUndo || disabled} onClick={onUndo} />
+          <CloudToolbarButton label={copy.redo} icon={<RiArrowGoForwardLine />}
+            disabled={!canRedo || disabled} onClick={onRedo} />
+          {selected && (
+            <CloudToolbarButton label={deleteBlocked ? copy.cannotDeleteLastEl : copy.deleteEl}
+              icon={<RiDeleteBinLine />} data-testid="cloud-visual-delete-button"
+              disabled={disabled || deleteBlocked} onClick={() => onApplyPatch({ delete: true })} />
+          )}
+          <span className={styles.fill} />
+          <div className={styles.actionPair}>
+            <Button variant="secondary" size="sm" type="button" disabled={!dirty || saving} onClick={onDiscard}>
+              {copy.discard}
+            </Button>
+            <Button variant="primary" size="sm" type="button"
+              disabled={!dirty || disabled || conflict} onClick={() => onSave(false)}>
+              {busy ? copy.retrySave : copy.saveVersion}
+            </Button>
+          </div>
         </div>
       )}
-    </div>
+    </aside>
   );
 }

@@ -1154,7 +1154,15 @@ export function buildModeContextTags(
     }
     addChoice('designStyle', HTML_DESIGN_STYLE_LABELS[options.designStyle]);
     addChoice('designTheme', HTML_DESIGN_THEME_LABELS[options.designTheme]);
-    if (options.designSystemId) add('designSystemId', options.designSystemName || options.designSystemId);
+    if (options.designSystemId) {
+      tags.push({
+        kind: 'param',
+        optionKey: 'designSystemId',
+        label: options.designSystemName || options.designSystemId,
+        designSystemId: options.designSystemId,
+        source: source('designSystemId'),
+      });
+    }
     add('webReferenceUrl', designReferenceUrl(options));
   } else if (mode.id === 'design' || mode.id === 'image') {
     if (mode.id === 'design') add('designFormat', t('Image design'));
@@ -1660,7 +1668,7 @@ export function ModeComposerTopBar({
       'om-sa-two-column-choices',
     );
 
-    const renderDesignSystemMenu = () => <DesignSystemPalettePopover selectedId={options.designSystemId} selectedName={options.designSystemName} disabled={disabled} open={openMenu === 'design-system-palette'} onOpenChange={next => setOpenMenu(next ? 'design-system-palette' : null)} onSelect={sys => onChange({ designSystemId: sys?.id ?? null, designSystemName: sys?.name ?? null })} />;
+    const renderDesignSystemMenu = () => <DesignSystemPalettePopover selectedId={options.designSystemId} selectedName={options.designSystemName} disabled={disabled} open={openMenu === 'design-system-palette'} onOpenChange={next => setOpenMenu(next ? 'design-system-palette' : null)} onSelect={sys => onChange({ designSystemId: sys?.id ?? null, designSystemName: sys?.name ?? null }, sys ? ['designSystemId'] : [])} />;
 
     const renderStyleMenu = () => (
       <Popover

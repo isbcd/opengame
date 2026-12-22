@@ -5,13 +5,13 @@ import type { StitchOptions } from './stitch-options';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
 import { quoteBatch, workflowJob, type JobRow } from './cloudJobs';
-import { cloudSignal, isCloud } from './cloud';
+import { cloudEnabled, cloudSignal, isCloud } from './cloud';
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
 import { assetItem, cloudAssetId, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
 import { apiFetch, apiUrl } from './transport';
-import { ApiError, pollJob } from './job-poll';
-export { ApiError, JobCancelledError } from './job-poll';
+import { ApiError, JobCancelledError, pollJob } from './job-poll';
+export { ApiError, JobCancelledError };
 import { buildAssetUrl } from '@shared/asset-urls';
 import { canUsePersonalSummary } from '@shared/workspace-billing';
 import type { ExpectedVideoSpecs, WorkflowScope } from '@shared/workflow-scope';
@@ -200,7 +200,7 @@ export function uploadBlobDirect(file: Blob, projectId?: string) {
 
 async function cloudDocs(projectId: string, rows: CanvasRow[]) {
   const signal = cloudSignal();
-  const docs = rows.map(row => canvasDocument(projectId, row));
+  const docs = rows.map((row, index) => canvasDocument(projectId, row, index));
   await signCanvases(request, docs);
   signal?.throwIfAborted();
   return docs;
@@ -246,7 +246,16 @@ export const api = {
     initialPrompt?: string; draftId?: string; source?: 'seedance_banner'; entryId?: string;
   }, includeDraftScope = false): Promise<{ project: ProjectMetadata; canvas?: CanvasDocument; draftScope?: string }> {
     if (isCloud()) {
-      return createdProject(await request('/projects', { method: 'POST', body: JSON.stringify({ name: input.name }) }));
+      return createdProject(
+        await request('/projects', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: input.name,
+            ...(input.kind ? { kind: input.kind } : {}),
+            ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
+          }),
+        }),
+      );
     }
     const { draftId, source, entryId, ...projectInput } = input;
     const data = await request<{ project?: ProjectMetadata; canvas?: CanvasDocument; draftScope?: string }>('/projects', {
@@ -334,6 +343,60 @@ export const api = {
     options?: ProjectExportOptions,
     onSubmitted?: (job: WorkflowJob) => void,
   ): Promise<{ downloadUrl: string; filename: string }> {
+    if (isCloud()) {
+      const scope = cloudSignal();
+      const combinedSignal =
+        signal && scope ? AbortSignal.any([signal, scope]) : signal ?? scope ?? undefined;
+      const res = await apiFetch(`/projects/${encodeURIComponent(projectId)}/export`, {
+        method: 'POST',
+        cache: 'no-store',
+        signal: combinedSignal,
+        headers: options ? { 'Content-Type': 'application/json' } : undefined,
+        body: options ? JSON.stringify(options) : undefined,
+      });
+      scope?.throwIfAborted();
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        let parsed: unknown = text;
+        if (text) {
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            parsed = text;
+          }
+        }
+        const msg =
+          (parsed && typeof parsed === 'object' && 'error' in parsed && typeof (parsed as { error?: unknown }).error === 'string'
+            ? (parsed as { error: string }).error
+            : undefined)
+          || `HTTP ${res.status}`;
+        throw new ApiError(msg, res.status, parsed);
+      }
+      const blob = await res.blob();
+      const rawHeader = res.headers.get('X-Export-Filename');
+      let filename = `${projectId}.opendesign-tv.zip`;
+      if (rawHeader) {
+        try {
+          filename = decodeURIComponent(rawHeader);
+        } catch {
+          filename = rawHeader;
+        }
+      } else {
+        const disp = res.headers.get('Content-Disposition') ?? '';
+        const utf8Match = /filename\*=UTF-8''([^;\s]+)/i.exec(disp);
+        const asciiMatch = /filename="([^"]+)"/i.exec(disp);
+        if (utf8Match?.[1]) {
+          try {
+            filename = decodeURIComponent(utf8Match[1]);
+          } catch {
+            filename = utf8Match[1];
+          }
+        } else if (asciiMatch?.[1]) {
+          filename = asciiMatch[1];
+        }
+      }
+      return { downloadUrl: URL.createObjectURL(blob), filename };
+    }
     const init: RequestInit = { signal, method: 'POST', cache: 'no-store' };
     if (options) {
       init.headers = { 'Content-Type': 'application/json' };
@@ -349,9 +412,10 @@ export const api = {
   },
 
   async createCanvas(projectId: string, name?: string): Promise<CanvasDocument> {
+    const resolvedName = name?.trim() || 'Canvas 1';
     const data = await request<unknown>(`/projects/${encodeURIComponent(projectId)}/canvases`, {
       method: 'POST',
-      body: JSON.stringify(isCloud() ? { graph: { name, nodes: [], edges: [] } } : { name }),
+      body: JSON.stringify(isCloud() ? { graph: { name: resolvedName, nodes: [], edges: [] } } : { name: resolvedName }),
     });
     if (isCloud()) return canvasDocument(projectId, data as CanvasRow);
     return unwrap<CanvasDocument>(data, 'canvas');
@@ -573,6 +637,55 @@ export const api = {
     opts?: StitchOptions,
     onSubmitted?: (job: WorkflowJob) => void,
   ): Promise<{ job?: WorkflowJob; asset?: AssetItem; canvas?: CanvasDocument }> {
+    if (isCloud()) {
+      const scope = cloudSignal();
+      const submitted = await request<{ jobId: string; status: string; nodeId?: string }>(
+        `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`,
+        { method: 'POST', body: JSON.stringify(opts ?? {}) },
+      );
+      const makeJob = (status: WorkflowJob['status'], progress: number, error?: string): WorkflowJob => ({
+        id: submitted.jobId,
+        projectId,
+        canvasId,
+        nodeId: submitted.nodeId ?? opts?.nodeId,
+        kind: 'stitch',
+        status,
+        progress,
+        error,
+        startedAt: new Date().toISOString(),
+      });
+      const initialJob = makeJob('queued', 10);
+      onSubmitted?.(initialJob);
+      reportJob?.(initialJob);
+
+      const statusPath = `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch/${encodeURIComponent(submitted.jobId)}`;
+      const deadline = Date.now() + 10 * 60_000;
+      while (Date.now() < deadline) {
+        scope?.throwIfAborted();
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, 1200);
+          scope?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(scope.reason);
+          }, { once: true });
+        });
+        const snap = await request<{ job: WorkflowJob; asset?: AssetItem }>(statusPath, { cache: 'no-store' });
+        reportJob?.(snap.job);
+        if (snap.job.status === 'completed') {
+          if (snap.asset) {
+            await signAssets(request, projectId, [snap.asset.id], true).catch(() => {});
+          }
+          return { job: snap.job, asset: snap.asset };
+        }
+        if (snap.job.status === 'error') {
+          throw new ApiError(snap.job.error || 'Cloud stitch job failed', 500, snap);
+        }
+        if (snap.job.status === 'cancelled') {
+          throw new JobCancelledError(snap.job.error || 'Export cancelled');
+        }
+      }
+      throw new ApiError('Cloud stitch timed out', 504);
+    }
     return requestJob(`/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`, {
       method: 'POST',
       body: JSON.stringify(opts ?? {}),
@@ -617,7 +730,7 @@ export const api = {
     expectedRevision: string,
     selectionSeq?: number,
   ): Promise<{ canvas?: CanvasDocument; node?: CanvasNode; ignored?: boolean }> {
-    return request(
+    const data = await request<{ canvas?: CanvasDocument | CanvasRow; node?: CanvasNode; ignored?: boolean }>(
       `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/nodes/${encodeURIComponent(nodeId)}/takes/${index}`,
       {
         method: 'POST',
@@ -627,6 +740,15 @@ export const api = {
         }),
       },
     );
+    if (isCloud() && data.canvas && 'graph' in data.canvas) {
+      const [doc] = await cloudDocs(projectId, [data.canvas as CanvasRow]);
+      return {
+        ...data,
+        canvas: doc,
+        node: doc?.nodes.find(n => n.id === nodeId) ?? data.node,
+      };
+    }
+    return data as { canvas?: CanvasDocument; node?: CanvasNode; ignored?: boolean };
   },
 
   async extractEntities(
@@ -1207,6 +1329,7 @@ export const api = {
   },
 
   async listScultaPresets(): Promise<ScultaPreset[]> {
+    if (!cloudEnabled('Sculta3D')) return [];
     const data = await request<unknown>('/3d/sculta/presets');
     return unwrap<ScultaPreset[]>(data, 'presets');
   },

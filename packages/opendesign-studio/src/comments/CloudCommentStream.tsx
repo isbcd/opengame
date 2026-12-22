@@ -1,6 +1,7 @@
 import { Textarea } from '../shims/components';
 import { Button } from 'open-design-ui-tabs/button';
-import { RiAddLine, RiArrowUpLine, RiCloseLine, RiDeleteBinLine, RiPencilLine, RiSparklingLine } from 'open-design-ui-tabs/icons';
+import { CloudToolbarButton } from '../components/cloud/CloudToolbarButton';
+import { RiArrowGoBackLine, RiArrowUpLine, RiCheckboxCircleLine, RiFocus3Line, RiCloseLine, RiDeleteBinLine, RiPencilLine, RiSparklingLine } from 'open-design-ui-tabs/icons';
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from 'open-design-ui-tabs/popover';
 import { Tabs, TabsList, TabsTrigger } from 'open-design-ui-tabs/tabs';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -17,6 +18,7 @@ import {
   type DesignCommentBatchHandoff,
 } from './cloud-comment-handoff';
 import { getCloudCommentStreamCopy } from './cloud-comments-copy';
+import { CommentAvatar } from './CommentAvatar';
 import type { CloudCommentController } from './useCloudComments';
 
 type FilterTab = 'all' | 'open' | 'resolved';
@@ -30,13 +32,11 @@ export interface CloudCommentStreamProps {
   canLocateFile?: (path: string) => boolean;
   canWrite: boolean;
   agentBusy?: boolean;
-  annotateMode?: boolean;
   focusedCommentId?: string | null;
   brokenAnchorIds?: ReadonlySet<string>;
   onFocusComment?: (commentId: string | null) => void;
   onLocateComment?: (row: DesignCommentRecord) => void;
   onSendBatchToAi?: CloudCommentBatchSendHandler;
-  onStartAnnotate?: () => void;
   onClose?: () => void;
 }
 
@@ -49,18 +49,17 @@ export function CloudCommentStream({
   canLocateFile,
   canWrite,
   agentBusy = false,
-  annotateMode = false,
   focusedCommentId = null,
   brokenAnchorIds,
   onFocusComment,
   onLocateComment,
   onSendBatchToAi,
-  onStartAnnotate,
   onClose,
 }: CloudCommentStreamProps) {
   const { locale, t } = useI18n();
   const copy = getCloudCommentStreamCopy(locale);
   const containerRef = useRef<HTMLDivElement>(null);
+  const focusedCardRef = useRef<HTMLElement>(null);
   const prevFocusedRef = useRef<string | null>(null);
 
   const [filter, setFilter] = useState<FilterTab>('open');
@@ -114,17 +113,22 @@ export function CloudCommentStream({
     }
   }, [editingId, editingRow]);
 
-  // Switch filter to All ONLY when focusedCommentId transitions to a newly clicked resolved comment.
+  // A pin may point to a comment hidden by the current filter.
   useEffect(() => {
     if (!rows) return;
     if (focusedCommentId === prevFocusedRef.current) return;
     prevFocusedRef.current = focusedCommentId;
     if (!focusedCommentId) return;
     const match = rows.find(r => r.commentId === focusedCommentId);
-    if (match && match.status === 'resolved') {
-      setFilter(prev => (prev === 'open' ? 'all' : prev));
+    if (match) {
+      const tab = match.status === 'resolved' ? 'resolved' : 'open';
+      setFilter(prev => prev === tab ? prev : 'all');
     }
   }, [focusedCommentId, rows]);
+
+  useEffect(() => {
+    focusedCardRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [focusedCommentId, filter]);
 
   const counts = useMemo(() => {
     const list = rows ?? [];
@@ -153,7 +157,7 @@ export function CloudCommentStream({
   const allOpenSelected = selectableCapRows.length > 0
     && selectableCapRows.every(r => selectedIds.has(r.commentId));
 
-  const canCompose = editingId === undefined ? !annotateMode && comments.canComment : editingRow?.canManage === true;
+  const canCompose = editingId === undefined ? comments.canComment : editingRow?.canManage === true;
   const canHandOff = canWrite && !agentBusy;
 
   function handleSelectFilter(nextFilter: FilterTab) {
@@ -287,13 +291,8 @@ export function CloudCommentStream({
       <div className={editorStyles.visualHeader}>
         <strong>{copy.title} ({counts.all})</strong>
         <div className={editorStyles.row}>
-          {onStartAnnotate && comments.canComment && (
-            <Button size="xs" variant="ghost" icon={<RiAddLine />} aria-label={copy.annotate}
-              title={copy.annotate} onClick={onStartAnnotate} />
-          )}
           {onClose && (
-            <Button size="xs" variant="ghost" icon={<RiCloseLine />} aria-label={t('common.close')}
-              title={t('common.close')} onClick={onClose} />
+            <CloudToolbarButton icon={<RiCloseLine />} label={t('common.close')} onClick={onClose} />
           )}
         </div>
       </div>
@@ -385,7 +384,11 @@ export function CloudCommentStream({
               key={row.commentId}
               className={`${editorStyles.commentCard} ${isFocused ? editorStyles.commentCardFocused : ''}`}
               data-testid={`cloud-comment-card-${row.commentId}`}
-              onClick={() => onFocusComment?.(row.commentId)}
+              ref={isFocused ? focusedCardRef : undefined}
+              onClick={() => {
+                if (onLocateComment) onLocateComment(row);
+                else onFocusComment?.(row.commentId);
+              }}
             >
               <div className={editorStyles.commentCardTop}>
                 {canWrite && row.status !== 'resolved' && (
@@ -398,7 +401,10 @@ export function CloudCommentStream({
                     onChange={() => toggleSelected(row.commentId)}
                   />
                 )}
-                <strong dir="auto">{row.authorDisplayName}</strong>
+                <span className={editorStyles.commentAuthor}>
+                  <CommentAvatar author={row} />
+                  <strong dir="auto">{row.authorDisplayName}</strong>
+                </span>
                 {row.status === 'pending_review' && (
                   <span className={editorStyles.badgeWarn} data-testid="comment-pending-review-badge">
                     {copy.pendingReview}
@@ -418,57 +424,55 @@ export function CloudCommentStream({
                 )}
               </div>
 
-              <div className={editorStyles.commentMeta}>
-                <span>{row.filePath ? <bdi>{row.filePath}</bdi> : copy.projectNote}</span>
-                {meta.label && <span className={editorStyles.commentAnchorTag}>{meta.label}</span>}
-                {canLocate && (
-                  <Button size="xs" variant="ghost"
-                    type="button"
-                    className={editorStyles.commentTinyBtn}
-                    onClick={e => {
-                      e.stopPropagation();
-                      onLocateComment?.(row);
-                    }}
-                  >
-                    {copy.locateOnCanvas}
-                  </Button>
-                )}
-              </div>
-
               {brokenOnCanvas && (
                 <small className={editorStyles.commentStaleHint}>{copy.staleAnchorHint}</small>
               )}
 
               <p className={editorStyles.commentBody} dir="auto">{row.body}</p>
 
-              {hasVisualPreview && previewUrl && (
-                previewFailed ? (
-                  <small className={editorStyles.commentMeta}>{copy.previewUnavailable}</small>
-                ) : (
-                  <Popover>
-                    <PopoverTrigger render={<Button variant="plain" className={editorStyles.commentThumbBtn} />}
-                      onClick={event => event.stopPropagation()}>
-                      <img src={previewUrl} alt={copy.previewAlt} loading="lazy"
-                        onError={() => setFailedPreviews(prev => new Set(prev).add(row.commentId))} />
-                    </PopoverTrigger>
-                    <PopoverContent container={containerRef} placement="left" className={editorStyles.commentPreviewModal}
-                      collisionPadding={{ top: 64, right: 12, bottom: 12, left: 12 }}
-                      aria-label={copy.previewAlt} onClick={event => event.stopPropagation()}>
-                      <div className={editorStyles.visualHeader}>
-                        <bdi>{meta.label || row.filePath || copy.previewAlt}</bdi>
-                        <PopoverClose render={<Button size="xs" variant="ghost" icon={<RiCloseLine />}
-                          aria-label={copy.closePreview} />} />
-                      </div>
-                      <img src={previewUrl} alt={copy.previewAlt}
-                        onError={() => setFailedPreviews(prev => new Set(prev).add(row.commentId))} />
-                    </PopoverContent>
-                  </Popover>
-                )
-              )}
+              <div className={editorStyles.commentMeta}>
+                {hasVisualPreview && previewUrl && (
+                  previewFailed ? (
+                    <small className={editorStyles.commentMeta}>{copy.previewUnavailable}</small>
+                  ) : (
+                    <Popover>
+                      <PopoverTrigger render={<Button variant="plain" className={editorStyles.commentThumbBtn} />}
+                        onClick={event => event.stopPropagation()}>
+                        <img src={previewUrl} alt={copy.previewAlt} loading="lazy"
+                          onError={() => setFailedPreviews(prev => new Set(prev).add(row.commentId))} />
+                      </PopoverTrigger>
+                      <PopoverContent container={containerRef} placement="left" className={editorStyles.commentPreviewModal}
+                        collisionPadding={{ top: 64, right: 12, bottom: 12, left: 12 }}
+                        aria-label={copy.previewAlt} onClick={event => event.stopPropagation()}>
+                        <div className={editorStyles.visualHeader}>
+                          <bdi>{meta.label || row.filePath || copy.previewAlt}</bdi>
+                          <PopoverClose render={<Button size="xs" variant="ghost" icon={<RiCloseLine />}
+                            aria-label={copy.closePreview} />} />
+                        </div>
+                        <img src={previewUrl} alt={copy.previewAlt}
+                          onError={() => setFailedPreviews(prev => new Set(prev).add(row.commentId))} />
+                      </PopoverContent>
+                    </Popover>
+                  )
+                )}
+                <div className={editorStyles.commentSource}>
+                  <span>{row.filePath ? <bdi>{row.filePath}</bdi> : copy.projectNote}</span>
+                  {meta.label && <span dir="auto">{meta.label}</span>}
+                </div>
+                {canLocate && (
+                  <CloudToolbarButton label={copy.locateOnCanvas} icon={<RiFocus3Line />}
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      onLocateComment?.(row);
+                    }}
+                  />
+                )}
+              </div>
 
-              <div className={editorStyles.row}>
+              <div className={editorStyles.commentActions}>
                 {canWrite && row.status !== 'resolved' && selectedIds.size === 0 && (
-                  <Button size="xs" variant="secondary" icon={<RiSparklingLine />}
+                  <Button size="xs" variant="secondary" className={editorStyles.commentAi} icon={<RiSparklingLine />}
                     disabled={sendingAi || comments.pending || !canHandOff}
                     onClick={event => {
                       event.stopPropagation();
@@ -478,9 +482,9 @@ export function CloudCommentStream({
                   </Button>
                 )}
                 {row.canManage === true && !editingId && <>
-                  <Button size="xs" variant="ghost" icon={<RiPencilLine />} title={t('common.edit')} aria-label={t('common.edit')}
+                  <CloudToolbarButton icon={<RiPencilLine />} label={t('common.edit')}
                     type="button"
-                    disabled={comments.pending || (!annotateMode && Boolean(generalDraft))}
+                    disabled={comments.pending || Boolean(generalDraft)}
                     onClick={e => {
                       e.stopPropagation();
                       setEditingId(row.commentId);
@@ -488,30 +492,26 @@ export function CloudCommentStream({
                     }}
                   />
                   {row.status !== 'resolved' && (
-                    <Button size="xs" variant="ghost"
+                    <CloudToolbarButton icon={<RiCheckboxCircleLine />} label={copy.resolve}
                       type="button"
                       disabled={comments.pending}
                       onClick={e => {
                         e.stopPropagation();
                         void comments.mutate(row.commentId, 'resolve');
                       }}
-                    >
-                      {copy.resolve}
-                    </Button>
+                    />
                   )}
                   {row.status !== 'open' && (
-                    <Button size="xs" variant="ghost"
+                    <CloudToolbarButton icon={<RiArrowGoBackLine />} label={copy.reopen}
                       type="button"
                       disabled={comments.pending}
                       onClick={e => {
                         e.stopPropagation();
                         void comments.mutate(row.commentId, 'reopen');
                       }}
-                    >
-                      {copy.reopen}
-                    </Button>
+                    />
                   )}
-                  <Button size="xs" variant="ghost" icon={<RiDeleteBinLine />} title={t('common.delete')} aria-label={t('common.delete')}
+                  <CloudToolbarButton icon={<RiDeleteBinLine />} label={t('common.delete')}
                     type="button"
                     disabled={comments.pending}
                     onClick={e => {
@@ -581,12 +581,13 @@ export function CloudCommentStream({
             rows={2}
             dir="auto"
             disabled={comments.pending}
+            style={{ minHeight: 44, padding: '3px 4px', resize: 'none', border: 0, background: 'transparent' }}
             value={draft}
             onChange={event => setDraft(event.target.value)}
           />
           <div className={editorStyles.row}>
-            <Button size="xs" variant="primary" type="submit" disabled={comments.pending || !draft.trim()}
-              icon={<RiArrowUpLine />} title={t('common.save')} aria-label={t('common.save')} />
+            <CloudToolbarButton variant="primary" type="submit" disabled={comments.pending || !draft.trim()}
+              icon={<RiArrowUpLine />} label={editingId ? t('common.save') : copy.submitComment} />
             {editingId && (
               <Button size="xs" variant="ghost"
                 type="button"
