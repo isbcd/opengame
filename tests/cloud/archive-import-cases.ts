@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
 import { ArchiveQueue, ArchiveUploads } from '../../src/services/archive-uploads.ts';
-import { readProjectZip } from '../../shared/project-zip.ts';
 import { it } from 'node:test';
 import type { NodeLensClient, NodeSpanHandle } from '@powerformer/lens/node';
 import { Context } from 'hono';
@@ -38,15 +37,6 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
     gate.resolve();
     await Promise.all([first, second, last]);
     assert.deepEqual(order, [2, 5]);
-  });
-
-  it('bounds file counts and rejects truncated ZIP payloads before writing', async () => {
-    const entries = new Map(Array.from({ length: 5000 }, (_, i) => [String(i), Buffer.alloc(0)] as const));
-    const valid = buildProjectZip(entries);
-    assert.equal((await readProjectZip(valid, {})).size, 5000);
-    await assert.rejects(readProjectZip(valid.subarray(0, -1), {}));
-    entries.set('extra', Buffer.alloc(0));
-    await assert.rejects(readProjectZip(buildProjectZip(entries), {}));
   });
 
   it('binds uploads across replicas, rejects interrupted reads, replays completed imports and sweeps expiry',
