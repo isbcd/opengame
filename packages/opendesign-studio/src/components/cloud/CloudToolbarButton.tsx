@@ -1,5 +1,6 @@
 import { createContext, useContext, type ComponentType, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from 'react';
 import { Button, type ButtonProps } from 'open-design-ui-tabs/button';
+import { Input } from '../../shims/components';
 
 export interface CloudToolbarMenuProps {
   trigger: ReactElement;
@@ -12,6 +13,8 @@ export interface CloudToolbarMenuProps {
 export interface CloudToolbarPopoverProps extends CloudToolbarMenuProps {
   open: boolean;
 }
+
+type CloudFieldInputProps = ComponentPropsWithoutRef<'input'> & { appearance?: 'boxed' | 'embedded' };
 
 // The host owns floating layers, including their portal target and keyboard behavior.
 const ToolbarControls = createContext<{
@@ -31,6 +34,7 @@ const ToolbarControls = createContext<{
     disabled?: boolean;
     onCommit: (next: string) => void;
   }>;
+  FieldInput: ComponentType<CloudFieldInputProps>;
   FieldTextarea: ComponentType<ComponentPropsWithoutRef<'textarea'>>;
   ColorField: ComponentType<{
     label: string;
@@ -69,6 +73,12 @@ export const CloudToolbarProvider = ToolbarControls.Provider;
 
 export function useCloudToolbar() {
   return useContext(ToolbarControls);
+}
+
+export function CloudFieldInput({ appearance, ...props }: CloudFieldInputProps) {
+  const FieldInput = useCloudToolbar()?.FieldInput;
+  if (FieldInput) return <FieldInput appearance={appearance} {...props} />;
+  return appearance === 'embedded' ? <input {...props} /> : <Input {...props} />;
 }
 
 type ToolbarButtonProps = Omit<ButtonProps, 'title' | 'aria-label'> & { label: string };

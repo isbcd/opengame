@@ -179,6 +179,24 @@ export function mergeCookieHeader(
   return [...merged.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
 }
 
+// A manual override belongs only to the local browser that applied it. The
+// remote session stays in the Vite process. Never forward a loopback handle.
+export const DEV_AUTH_COOKIE = 'om_dev_proxy';
+
+export function devProxyCookies(header: string | undefined, owner: string | undefined) {
+  let matches = false;
+  const cookies = [];
+  for (const entry of header?.split(';') ?? []) {
+    const pair = entry.trim();
+    if (pair.startsWith(DEV_AUTH_COOKIE + '=')) {
+      matches = Boolean(owner) && pair === DEV_AUTH_COOKIE + '=' + owner;
+    } else if (pair) {
+      cookies.push(pair);
+    }
+  }
+  return { matches, upstream: cookies.join('; ') || undefined };
+}
+
 /** Minimal `.env.local` parser supporting comments, optional `export`, and single/double quotes. */
 export function parseEnvFile(content: string): Record<string, string> {
   const result: Record<string, string> = {};

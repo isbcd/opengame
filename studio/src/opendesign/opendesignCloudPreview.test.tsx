@@ -12,6 +12,7 @@ import {
   stripDocumentCspMetas,
 } from '../../../packages/opendesign-studio/src/components/cloud/preview-stylesheets';
 import { CloudSpeakerNotes, type DirtySpeakerNotesMap } from '../../../packages/opendesign-studio/src/components/cloud/CloudSpeakerNotes';
+import { I18nProvider } from '../i18n/I18n';
 import { OpenDesignToolbarProvider } from './openDesignToolbar';
 import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
@@ -863,11 +864,11 @@ describe('OPEND-7989 source edit, externalRevision sync, reload, and version his
     expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Agent H1 Update');
 
     // The history menu is portaled outside the viewer and must not replace the preview.
-    const historyBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Versions"]')!;
+    const historyBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Version history"]')!;
     await act(async () => historyBtn.click());
     await flushUi();
     await flushUi();
-    const menu = document.querySelector('[role="menu"][data-menu-panel][aria-label="Versions"]')!;
+    const menu = document.querySelector('[role="menu"][data-menu-panel][aria-label="Version history"]')!;
     const rows = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'));
     expect(rows.map(row => row.querySelector('strong')?.textContent)).toEqual(['Version 3', 'Version 2', 'Version 1']);
     expect(rows[0]!.getAttribute('aria-current')).toBe('true');
@@ -1011,9 +1012,22 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     const manifest = [
       { path: 'index.html', sizeBytes: fixtureHtml.length, blobSha256: 'a'.repeat(64), contentType: 'text/html; charset=utf-8' },
     ];
+    const note = {
+      projectId, commentId: 'note-1', filePath: 'index.html', status: 'open', canManage: true,
+      body: 'Make this button wider', authorMemberId: 'mem_1', authorDisplayName: 'Alex', hasPreview: true, isStale: true,
+      anchor: { selector: '#test-btn', label: 'Automatic element label' },
+    };
+    let failSave = true;
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, 'http://127.0.0.1:5173');
       const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/snapshot`) {
+        if (failSave) return Response.json({ error: { code: 'SAVE_FAILED' } }, { status: 500 });
+        return Response.json({
+          applied: true, revision: '2', versionId: 'ver_2',
+          version: { files_manifest: manifest, created_at: new Date().toISOString() },
+        });
+      }
       if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
         return new Response(JSON.stringify({
           projectId, workspaceId, ownerMemberId: 'mem_1', visibility: 'private', projectMode: 'editable',
@@ -1029,10 +1043,11 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
-        return new Response(JSON.stringify([{
-          projectId, commentId: 'note-1', filePath: 'index.html', status: 'open',
-          body: 'Make this button wider', authorMemberId: 'mem_1', authorDisplayName: 'Alex', anchor: { selector: '#test-btn' },
-        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return Response.json([note]);
+      }
+      if (url.pathname === `/api/design/projects/${projectId}/comments/note-1`) {
+        if (method === 'PATCH') return Response.json({ ...note, body: JSON.parse(String(init?.body)).body });
+        if (method === 'DELETE') return Response.json({ commentId: note.commentId });
       }
       if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
         return new Response(fixtureHtml, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
@@ -1058,18 +1073,22 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
 
     await act(async () => {
       root.render(
-        <OpenDesignLocaleProvider locale="zh-CN">
-          <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
-            <CloudWorkspace
-              context={context}
-              workspaceMemberId="mem_1"
-              pilotEnabled={false}
-              select={async () => {}}
-              logout={async () => {}}
-              refreshSession={async () => {}}
-            />
-          </OpenDesignRouterProvider>
-        </OpenDesignLocaleProvider>,
+        <I18nProvider initialLocale="zh-CN">
+          <OpenDesignToolbarProvider>
+            <OpenDesignLocaleProvider locale="zh-CN">
+              <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+                <CloudWorkspace
+                  context={context}
+                  workspaceMemberId="mem_1"
+                  pilotEnabled={false}
+                  select={async () => {}}
+                  logout={async () => {}}
+                  refreshSession={async () => {}}
+                />
+              </OpenDesignRouterProvider>
+            </OpenDesignLocaleProvider>
+          </OpenDesignToolbarProvider>
+        </I18nProvider>,
       );
     });
     await flushUi();
@@ -1104,7 +1123,11 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
       editDoc.getElementById('test-btn')!.click();
     });
     expect(editDoc.head.textContent).toContain('cursor: pointer');
+    expect(panel.querySelector('input[placeholder*="评论"]')).toBeNull();
+    expect(panel.textContent).not.toContain(note.body);
     const field = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="文本内容"]')!;
+    expect(field.dataset.formControl).toBe('boxed');
+    expect(field.dataset.formDensity).toBe('regular');
     await act(async () => setTextareaValue(field, 'Unsaved label'));
     expect(editDoc.getElementById('test-btn')?.textContent).toBe('Unsaved label');
 
@@ -1114,6 +1137,8 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     expect(container.querySelector('iframe')).toBe(preview);
     expect(edit.getAttribute('aria-pressed')).toBe('true');
     expect(editDoc.head.textContent).toContain('cursor: pointer');
+    expect(panel.querySelector('input[placeholder*="评论"]')).toBeNull();
+    expect(panel.textContent).not.toContain(note.body);
     await act(async () => editDoc.getElementById('test-btn')!.click());
     await flushUi();
     expect(container.querySelector<HTMLTextAreaElement>('[data-testid="cloud-visual-edit-panel"] textarea')?.value).toBe('Unsaved label');
@@ -1151,20 +1176,119 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     const commentsDoc = new DOMParser().parseFromString(fixtureHtml, 'text/html');
     Object.defineProperty(commentsDoc, 'URL', { value: 'about:srcdoc' });
     Object.defineProperty(staticIframe!, 'contentDocument', { value: commentsDoc, configurable: true });
+    const target = commentsDoc.getElementById('test-btn')!;
+    target.id = 'changed-btn';
+    await act(async () => { staticIframe!.dispatchEvent(new Event('load')); });
+    const missingCard = container.querySelector('[data-testid="cloud-comment-card-note-1"]')!;
+    expect(missingCard.textContent).toContain('原元素已删除或变更');
+    expect(missingCard.textContent).not.toContain('基于旧版');
+    target.id = 'test-btn';
     await act(async () => { staticIframe!.dispatchEvent(new Event('load')); });
     const pin = container.querySelector<HTMLElement>('[data-testid="cloud-canvas-pin-note-1"]')!;
     expect(pin.getAttribute('aria-label')).toContain('Alex');
     expect(pin.textContent).toBe('A');
     const card = container.querySelector<HTMLElement>('[data-testid="cloud-comment-card-note-1"]')!;
     expect(card.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe('A');
+    expect(card.textContent).not.toContain('原元素已删除或变更');
+    expect(card.textContent).not.toContain('基于旧版');
+    expect(card.textContent).not.toContain(note.anchor.label);
+    expect(card.querySelector('img[alt="评论快照"]')).toBeNull();
     await act(async () => card.click());
     await flushUi();
-    const detail = container.querySelector('[data-testid="cloud-canvas-comment"]')!;
+    let detail = container.querySelector('[data-testid="cloud-canvas-comment"]')!;
     expect(detail.textContent).toContain('Make this button wider');
     expect(detail.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe('A');
-    await act(async () => detail.querySelector('button')!.click());
-    expect(container.querySelector('[data-testid="cloud-canvas-comment"]')).toBeNull();
+    const sidebar = card.closest('aside')!;
+    const collapse = sidebar.querySelector<HTMLButtonElement>('button[aria-label="收起评论区"]')!;
+    await act(async () => collapse.click());
+    expect(sidebar.hidden).toBe(true);
     expect(commentsToggle.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('iframe')).toBe(staticIframe);
+    expect(detail.isConnected).toBe(true);
+    expect(pin.isConnected).toBe(true);
+    const rail = container.querySelector('[data-testid="cloud-comment-rail"]')!;
+    const avatar = rail.querySelector<HTMLButtonElement>('button[aria-label="Alex · Make this button wider"]')!;
+    expect(avatar.getAttribute('aria-current')).toBe('true');
+    await act(async () => detail.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
+    expect(avatar.getAttribute('aria-current')).toBe('false');
+    await act(async () => avatar.click());
+    await flushUi();
+    expect(sidebar.hidden).toBe(true);
+    expect(avatar.getAttribute('aria-current')).toBe('true');
+    expect(container.querySelector('[data-testid="cloud-canvas-comment"]')?.textContent).toContain(note.body);
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="展开评论区"]')!.click());
+    expect(sidebar.hidden).toBe(false);
+    expect(rail.isConnected).toBe(false);
+    detail = container.querySelector('[data-testid="cloud-canvas-comment"]')!;
+    expect(card.isConnected).toBe(true);
+    const handoff = vi.fn((event: Event) => {
+      event.preventDefault();
+      return (event as CustomEvent).detail.commentIds;
+    });
+    container.addEventListener('od:design-comment-batch-handoff', handoff);
+    await act(async () => detail.querySelector<HTMLButtonElement>('button[aria-label="交给 AI 修改"]')!.click());
+    expect(handoff).toHaveReturnedWith(['note-1']);
+    await act(async () => detail.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
+    expect(container.querySelector('[data-testid="cloud-canvas-comment"]')).toBeNull();
+    await act(async () => pin.click());
+    await flushUi();
+    const popup = container.querySelector('[data-testid="cloud-canvas-comment"]')!;
+    async function chooseAction(label: string) {
+      await act(async () => popup.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click());
+      await flushUi();
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent === label);
+      await act(async () => item!.click());
+      await flushUi();
+    }
+    await chooseAction('编辑');
+    const editor = popup.querySelector<HTMLTextAreaElement>('textarea[data-form-control="boxed"]')!;
+    expect(editor.value).toBe(note.body);
+    expect(card.querySelector('textarea')).toBeNull();
+    act(() => setTextareaValue(editor, 'Use a wider button'));
+    await act(async () => popup.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    await flushUi();
+    expect(popup.textContent).toContain('Use a wider button');
+    expect(card.textContent).toContain('Use a wider button');
+    await chooseAction('删除');
+    expect(container.querySelector('[data-testid="cloud-canvas-comment"]')).toBeNull();
+    expect(pin.isConnected).toBe(false);
+    expect(card.isConnected).toBe(false);
+    expect(commentsToggle.getAttribute('aria-pressed')).toBe('true');
+
+    // Both drawing tools leave scrolling to the iframe and capture drags there.
+    const tools = container.querySelectorAll<HTMLButtonElement>('[data-testid="cloud-annotate-toolbar"] button');
+    const selectTool = (label: string) => act(async () => [...tools].find(b => b.textContent === label)!.click());
+    const viewport = { clientWidth: { value: 640 }, clientHeight: { value: 480 } };
+    Object.defineProperties(commentsDoc.documentElement, viewport);
+    for (const [tool, shape] of [['框选', 'rect'], ['涂鸦', 'polyline']]) {
+      await selectTool(tool);
+      expect(container.querySelector('iframe')).toBe(staticIframe);
+      const overlay = container.querySelector<SVGSVGElement>('[data-testid="cloud-annotate-svg-overlay"]')!;
+      Object.defineProperties(overlay.parentElement!, viewport);
+      const wheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 120 });
+      commentsDoc.body.dispatchEvent(wheel);
+      expect(wheel.defaultPrevented).toBe(false);
+      const pointer = (type: string, x: number) => new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX: x, clientY: x,
+      });
+      await act(async () => {
+        commentsDoc.body.dispatchEvent(pointer('pointerdown', 30));
+        commentsDoc.body.dispatchEvent(pointer('pointermove', 100));
+      });
+      expect(overlay.querySelector(shape)).toBeTruthy();
+      Object.defineProperty(overlay, 'getBBox', { configurable: true, value: () => new DOMRect(0, 0, 0.2, 0.2) });
+      await act(async () => { commentsDoc.body.dispatchEvent(pointer('pointerup', 100)); });
+      expect(container.querySelector('[data-testid="cloud-annotate-composer"]')).toBeTruthy();
+      const win = staticIframe!.contentWindow!;
+      for (const y of [120, 0]) {
+        Object.defineProperty(win, 'scrollY', { configurable: true, value: y });
+        await act(async () => { win.dispatchEvent(new Event('scroll')); });
+        expect(overlay.style.transform).toBe(`translate(0px, ${-y}px)`);
+      }
+    }
+    await selectTool('点选');
+    expect(container.querySelector('[data-testid="cloud-annotate-svg-overlay"]')).toBeNull();
+    expect(commentsDoc.head.textContent).not.toContain('crosshair');
 
     // Escape exits either mode without discarding visual edits.
     for (const trigger of [commentsToggle, edit]) {
@@ -1182,13 +1306,37 @@ describe('OPEND-7990 single authoritative CSP and mutually exclusive interactive
     await act(async () => commentsToggle.click());
     await flushUi();
 
-    // Closing comments resumes interactive preview.
+    // Turning the mode off also removes the collapsed rail. Reopening starts expanded.
+    const collapseAgain = container.querySelector<HTMLButtonElement>('button[aria-label="收起评论区"]')!;
+    await act(async () => collapseAgain.click());
+    await act(async () => commentsToggle.click());
+    await flushUi();
+    expect(container.querySelector('button[aria-label="展开评论区"]')).toBeNull();
+    expect(container.querySelector('[data-testid="cloud-comment-stream"]')).toBeNull();
+    await act(async () => commentsToggle.click());
+    await flushUi();
+    expect(container.querySelector('[data-testid="cloud-comment-stream"]')?.closest('aside')?.hidden).toBe(false);
     await act(async () => commentsToggle.click());
     await flushUi();
     const resumedIframe = container.querySelector('iframe') as HTMLIFrameElement | null;
     expect(resumedIframe!.getAttribute('data-preview-mode')).toBe('interactive');
     expect(resumedIframe!.getAttribute('sandbox')).toBe('allow-scripts');
     expect(container.querySelector('[data-testid="cloud-preview-scripts-paused"]')).toBeNull();
+    // Only a successful save dismisses properties. Editing stays active.
+    await act(async () => edit.click());
+    await flushUi();
+    const properties = container.querySelector<HTMLElement>('[data-testid="cloud-visual-edit-panel"]')!;
+    const save = [...properties.querySelectorAll('button')].find(btn => btn.textContent === '保存')!;
+    await act(async () => save.click());
+    await flushUi();
+    expect(properties.isConnected).toBe(true);
+    expect(document.querySelector('[data-toast-tone="info"]')).toBeNull();
+    failSave = false;
+    await act(async () => save.click());
+    await flushUi();
+    expect(container.querySelector('[data-testid="cloud-visual-edit-panel"]')).toBeNull();
+    expect(edit.getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('[data-toast-tone="info"]')?.textContent).toBe('已保存');
   });
 
   it('hasVisibleBodyContent detects empty, comment-only, and non-visible HTML bodies (OPEND-7910 / EDIT-06)', () => {

@@ -170,6 +170,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
   const embedded = companion && !fullscreen;
   const editorRef = useRef<HTMLElement>(null);
   const [panel, setPanel] = useState<CloudPanel | undefined>(commentsOpen ? 'comments' : undefined);
+  const [canvasCommentHost, setCanvasCommentHost] = useState<HTMLElement | null>(null);
   const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null);
   const [brokenAnchorIds, setBrokenAnchorIds] = useState<Set<string>>(() => new Set());
   const [locateRequest, setLocateRequest] = useState<CloudLocateRequest | null>(null);
@@ -309,6 +310,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
   const onModeEscape = useCallback((event: KeyboardEvent) => {
     if (event.key !== 'Escape' || !panel || event.defaultPrevented || event.isComposing || event.repeat) return;
     if (panel === 'inspect' && source) return;
+    if (event.target instanceof Element && event.target.closest(`.${editorStyles.commentComposer}`)) return;
     const editor = editorRef.current;
     if (!editor) return;
     if (event.target instanceof Element && event.target !== document.body && !editor.contains(event.target)) return;
@@ -510,7 +512,6 @@ export function CloudFileViewer(props: CloudEditorProps) {
       pending={pending}
       revoked={revoked}
       historical={!!version}
-      versionBadge={`V${version?.shelf_revision ?? headRevision ?? 1}`}
       onSelectFile={selectFile}
       notices={
         <>
@@ -667,6 +668,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
               });
             },
           } : undefined}
+          canvasCommentRef={setCanvasCommentHost}
           onBrokenAnchorsChange={setBrokenAnchorIds}
           onDismissComment={() => {
             setFocusedCommentId(null);
@@ -681,60 +683,56 @@ export function CloudFileViewer(props: CloudEditorProps) {
         />
       )}
       {panel === 'comments' && !revoked && !archived && (
-        <aside className={editorStyles.panel}>
-          <CloudCommentStream
-            comments={props.comments}
-            workspaceId={workspaceId}
-            projectId={projectId}
-            headRevision={headRevision}
-            currentFilePath={path}
-            canLocateFile={target => manifest.some((file: DesignManifestFile) => file.path === target && /\.html?$/i.test(target))}
-            canWrite={capabilities.canWrite}
-            agentBusy={agentBusy}
-            focusedCommentId={focusedCommentId}
-            brokenAnchorIds={brokenAnchorIds}
-            onFocusComment={setFocusedCommentId}
-            onClose={() => {
-              setPanel(undefined);
-              onCommentsOpenChange?.(false);
-            }}
-            onSendBatchToAi={
-              host?.onSendToSuperAgent
-                ? batch => {
-                    const attachments = designAttachments(batch, host.apiPrefix);
-                    const handled = host.onSendToSuperAgent?.(attachments) !== false;
-                    return { handled };
-                  }
-                : onSendBatchToAi
+        <CloudCommentStream
+          comments={props.comments}
+          workspaceId={workspaceId}
+          projectId={projectId}
+          headRevision={headRevision}
+          canWrite={capabilities.canWrite}
+          agentBusy={agentBusy}
+          focusedCommentId={focusedCommentId}
+          brokenAnchorIds={brokenAnchorIds}
+          canvasCommentHost={canvasCommentHost}
+          onFocusComment={id => {
+            setFocusedCommentId(id);
+            if (!id) setLocateRequest(null);
+          }}
+          onSendBatchToAi={
+            host?.onSendToSuperAgent
+              ? batch => {
+                  const attachments = designAttachments(batch, host.apiPrefix);
+                  const handled = host.onSendToSuperAgent?.(attachments) !== false;
+                  return { handled };
+                }
+              : onSendBatchToAi
+          }
+          onLocateComment={row => {
+            const targetFilePath = row.filePath || path;
+            if (targetFilePath && !selectFile(targetFilePath)) return;
+            setFocusedCommentId(row.commentId);
+            setSource(false);
+            const meta = readCloudCommentAnchorMeta(row);
+            if (targetFilePath && meta.slideIndex !== undefined) {
+              const targetNotesKey = version
+                ? `${projectId}:${targetFilePath}:hist:${version.version_id}`
+                : `${projectId}:${targetFilePath}`;
+              setSpeakerNotesByKey(prev => {
+                const cur = prev[targetNotesKey] ?? { slideIndex: 0, dirtyDrafts: {} as DirtySpeakerNotesMap };
+                if (cur.slideIndex === meta.slideIndex) return prev;
+                return { ...prev, [targetNotesKey]: { ...cur, slideIndex: meta.slideIndex! } };
+              });
             }
-            onLocateComment={row => {
-              const targetFilePath = row.filePath || path;
-              if (targetFilePath && !selectFile(targetFilePath)) return;
-              setFocusedCommentId(row.commentId);
-              setSource(false);
-              const meta = readCloudCommentAnchorMeta(row);
-              if (targetFilePath && meta.slideIndex !== undefined) {
-                const targetNotesKey = version
-                  ? `${projectId}:${targetFilePath}:hist:${version.version_id}`
-                  : `${projectId}:${targetFilePath}`;
-                setSpeakerNotesByKey(prev => {
-                  const cur = prev[targetNotesKey] ?? { slideIndex: 0, dirtyDrafts: {} as DirtySpeakerNotesMap };
-                  if (cur.slideIndex === meta.slideIndex) return prev;
-                  return { ...prev, [targetNotesKey]: { ...cur, slideIndex: meta.slideIndex! } };
-                });
-              }
-              const drawing = meta.region || (meta.hasMarks && meta.position);
-              setLocateRequest(targetFilePath && (drawing || meta.slideIndex !== undefined || (meta.selector && meta.selector !== 'body')) ? {
-                commentId: row.commentId,
-                filePath: targetFilePath,
-                selector: meta.selector ?? 'body',
-                elementId: meta.elementId,
-                slideIndex: meta.slideIndex,
-                seq: Date.now(),
-              } : null);
-            }}
-          />
-        </aside>
+            const drawing = meta.region || (meta.hasMarks && meta.position);
+            setLocateRequest(targetFilePath && (drawing || meta.slideIndex !== undefined || (meta.selector && meta.selector !== 'body')) ? {
+              commentId: row.commentId,
+              filePath: targetFilePath,
+              selector: meta.selector ?? 'body',
+              elementId: meta.elementId,
+              slideIndex: meta.slideIndex,
+              seq: Date.now(),
+            } : null);
+          }}
+        />
       )}
     </CloudStudio>
   );

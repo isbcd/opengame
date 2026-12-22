@@ -506,7 +506,7 @@ function drawAnnotationOverlay(
  */
 export async function captureCloudPreviewPng(
   iframe: HTMLIFrameElement | null,
-  highlight?: { box?: CloudCommentBox; marks?: CloudCommentPenMark[] },
+  highlight?: { box?: CloudCommentBox; marks?: CloudCommentPenMark[]; scroll?: { x: number; y: number } },
   timeoutMs = 2500,
 ): Promise<string | undefined> {
   if (typeof document === 'undefined' || typeof XMLSerializer === 'undefined') return undefined;
@@ -515,8 +515,8 @@ export async function captureCloudPreviewPng(
 
   const vw = Math.max(1, Math.min(MAX_CAPTURE_VIEWPORT_DIM, Math.round(iframe.clientWidth || iframe.contentWindow?.innerWidth || 1024)));
   const vh = Math.max(1, Math.min(MAX_CAPTURE_VIEWPORT_DIM, Math.round(iframe.clientHeight || iframe.contentWindow?.innerHeight || 640)));
-  const scrollX = iframe.contentWindow?.scrollX ?? 0;
-  const scrollY = iframe.contentWindow?.scrollY ?? 0;
+  const scrollX = highlight?.scroll?.x ?? iframe.contentWindow?.scrollX ?? 0;
+  const scrollY = highlight?.scroll?.y ?? iframe.contentWindow?.scrollY ?? 0;
 
   try {
     // Import into an inert document so cloning cannot initiate subresource loads.

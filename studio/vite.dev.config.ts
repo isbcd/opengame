@@ -8,6 +8,8 @@ import { DEV_CALLBACK_PATH, supportsDevLogin } from './devStudioLogin.ts';
 import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
 import {
   DEFAULT_CLOUD_SHELL_TAGS,
+  DEV_AUTH_COOKIE,
+  devProxyCookies,
   applyRemoteAuthState,
   buildOpenDesignApiProxyEntries,
   extractCloudShellTags,
@@ -83,9 +85,9 @@ function renderDevAuthPage(targetOrigin: string, state: { hasCookie: boolean; ha
   <p>Proxying local Studio HMR to <code>${safeTarget}</code></p>
   <div class="badge">Status: ${status}</div>
   <p><a href="/auth/login?returnTo=/explore">Sign in with Studio and return to the local preview</a></p>
-  <form method="POST" action="/__dev-auth">
+  <form method="POST" action="/__dev-auth" autocomplete="off">
     <label for="cookie">Session Cookie (<code>om_session</code> value or full Cookie header from the target environment)</label>
-    <textarea id="cookie" name="cookie" rows="3" placeholder="om_session=... (or paste only the om_session value)"></textarea>
+    <input id="cookie" name="cookie" type="password" autocomplete="off" placeholder="om_session value" />
     <label for="token">Or Bearer Token (optional, takes precedence over cookie)</label>
     <input id="token" name="token" type="password" placeholder="pat_... / Bearer token" />
     <div class="row">
@@ -94,7 +96,7 @@ function renderDevAuthPage(targetOrigin: string, state: { hasCookie: boolean; ha
     </div>
   </form>
   <p style="margin-top: 24px; font-size: 13px; color: #9aa3b2;">
-    Tip: persist <code>APP_REMOTE_STUDIO_ORIGIN</code> and optional <code>APP_REMOTE_STUDIO_COOKIE</code> / <code>APP_REMOTE_STUDIO_TOKEN</code> in gitignored <code>.env.local</code>.
+    Manual overrides stay in this dev server until cleared or restarted. Do not save these credentials in your browser.
     <a href="/explore">Return to /explore</a>
   </p>
 </body>
@@ -148,6 +150,8 @@ function openmotionStudioDevBackendPlugin(): Plugin {
   let targetOrigin = '';
   let runtimeCookie = runtimeEnv.get('remoteStudioCookie') || '';
   let runtimeToken = runtimeEnv.get('remoteStudioToken') || '';
+  let manualOwner: string | undefined;
+  const usesOverride = (req: IncomingMessage) => !manualOwner || devProxyCookies(req.headers.cookie, manualOwner).matches;
   let cachedTags: { tags: string[]; fetchedAt: number } | null = null;
   let inflightFetch: Promise<string[]> | null = null;
 
@@ -197,7 +201,7 @@ function openmotionStudioDevBackendPlugin(): Plugin {
           }
           if (pathname === '/auth/login' && req.headers['sec-fetch-dest'] === 'document'
             && supportsDevLogin(searchParams)
-            && !runtimeCookie && !runtimeToken && isLocalStudioRequest(req.headers, req.socket.localPort)) {
+            && (!(runtimeCookie || runtimeToken) || !usesOverride(req)) && isLocalStudioRequest(req.headers, req.socket.localPort)) {
             const dest = URL.parse(searchParams.get('returnTo') || '/explore', 'http://127.0.0.1');
             if (dest?.origin === 'http://127.0.0.1' && isSpaRoutePath(dest.pathname)) {
               serveDevLogin(res, targetOrigin, dest.pathname + dest.search + dest.hash);
@@ -207,6 +211,8 @@ function openmotionStudioDevBackendPlugin(): Plugin {
         }
 
         if (cloudProxyMode && pathname === '/__dev-auth') {
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'");
           if (req.method === 'POST') {
             if (!isLocalStudioRequest(req.headers, req.socket.localPort)) {
               res.statusCode = 403;
@@ -219,16 +225,17 @@ function openmotionStudioDevBackendPlugin(): Plugin {
               if (form.get('clear') === '1') {
                 runtimeCookie = '';
                 runtimeToken = '';
-                res.setHeader('Set-Cookie', expiredDevSessionCookies(req.headers.cookie));
+                manualOwner = undefined;
+                res.setHeader('Set-Cookie', [...expiredDevSessionCookies(req.headers.cookie), `${DEV_AUTH_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict`]);
               } else {
                 const nextCookie = form.get('cookie')?.trim() || '';
                 const nextToken = form.get('token')?.trim() || '';
                 const normalized = normalizeExtraCookie(nextCookie);
                 runtimeCookie = normalized ?? '';
                 runtimeToken = nextToken;
-                if (normalized) {
-                  const firstCookie = normalized.split(';')[0]?.trim();
-                  if (firstCookie) res.setHeader('Set-Cookie', `${firstCookie}; Path=/; SameSite=Lax`);
+                manualOwner = runtimeCookie || runtimeToken ? randomUUID() : undefined;
+                if (manualOwner) {
+                  res.setHeader('Set-Cookie', `${DEV_AUTH_COOKIE}=${manualOwner}; Path=/; HttpOnly; SameSite=Strict`);
                 }
               }
               res.statusCode = 303;
@@ -244,8 +251,8 @@ function openmotionStudioDevBackendPlugin(): Plugin {
           res.statusCode = 200;
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
           res.end(renderDevAuthPage(targetOrigin, {
-            hasCookie: Boolean(runtimeCookie) || hasCloudSessionCookie(req.headers.cookie),
-            hasToken: Boolean(runtimeToken),
+            hasCookie: (Boolean(runtimeCookie) && usesOverride(req)) || hasCloudSessionCookie(req.headers.cookie),
+            hasToken: Boolean(runtimeToken) && usesOverride(req),
           }));
           return;
         }
@@ -262,7 +269,10 @@ function openmotionStudioDevBackendPlugin(): Plugin {
           res.end('Not found');
           return;
         }
-        if (cloudProxyMode) return sessionHint.run(hasCloudSessionCookie(req.headers.cookie), next);
+        if (cloudProxyMode) {
+          const override = Boolean(runtimeCookie || runtimeToken) && usesOverride(req);
+          return sessionHint.run(override || hasCloudSessionCookie(req.headers.cookie), next);
+        }
         next();
       });
     },
@@ -305,11 +315,15 @@ function openmotionStudioDevBackendPlugin(): Plugin {
                   proxyReq.setHeader('referer', `${target.origin}/`);
                 }
               }
+              const { matches, upstream } = devProxyCookies(req.headers.cookie, manualOwner);
+              if (upstream) proxyReq.setHeader('cookie', upstream);
+              else proxyReq.removeHeader('cookie');
+              if (manualOwner && !matches) return;
               if (runtimeToken && !req.headers.authorization) {
                 const headerVal = /^Bearer\s+/i.test(runtimeToken) ? runtimeToken : `Bearer ${runtimeToken}`;
                 proxyReq.setHeader('authorization', headerVal);
               } else if (runtimeCookie) {
-                const merged = mergeCookieHeader(req.headers.cookie, runtimeCookie);
+                const merged = mergeCookieHeader(upstream, runtimeCookie);
                 if (merged) proxyReq.setHeader('cookie', merged);
               }
             };
@@ -418,9 +432,7 @@ function openmotionStudioDevBackendPlugin(): Plugin {
       async handler(html: string) {
         if (!cloudProxyMode) return html;
         const baseTags = await loadCloudShellTags();
-        const hasAuth = Boolean(runtimeToken)
-          || Boolean(runtimeCookie)
-          || sessionHint.getStore() === true;
+        const hasAuth = sessionHint.getStore() === true;
         const injected = applyRemoteAuthState(baseTags, hasAuth).join('\n    ');
         return html.replace('</head>', () => `    ${injected}\n  </head>`);
       },

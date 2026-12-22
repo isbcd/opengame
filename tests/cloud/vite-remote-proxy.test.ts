@@ -4,6 +4,7 @@ import test from 'node:test';
 import { beginDevLogin, DEV_CALLBACK_PATH, finishDevLogin, supportsDevLogin } from '../../studio/devStudioLogin.ts';
 import {
   applyRemoteAuthState,
+  devProxyCookies,
   buildOpenDesignApiProxyEntries,
   extractCloudShellTags,
   expiredDevSessionCookies,
@@ -230,4 +231,13 @@ test('OPEND-7958 OpenDesign API proxy entries route both /api/design/* and works
   for (const path of shouldNotHijack) {
     assert.equal(regexes.some(re => re.test(path)), false, `unexpected proxy match for ${path}`);
   }
+});
+
+test('manual proxy auth is browser-scoped and never forwards the local handle', () => {
+  const header = 'theme=dark; om_dev_proxy=local-id; om_session=old';
+  assert.deepEqual(devProxyCookies(header, 'local-id'), { matches: true, upstream: 'theme=dark; om_session=old' });
+  assert.equal(devProxyCookies(header, 'other').matches, false);
+  assert.equal(devProxyCookies(header, undefined).matches, false);
+  assert.deepEqual(devProxyCookies('om_dev_proxy=expired', 'new'), { matches: false, upstream: undefined });
+  assert.equal(devProxyCookies(undefined, 'local-id').matches, false);
 });
