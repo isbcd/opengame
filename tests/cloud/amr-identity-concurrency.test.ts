@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { AmrIdentityClient, amrIdentityCacheKey } from '../../src/auth/amr-identity.ts';
 import { InMemoryAuthStore } from '../../src/auth/store.ts';
-import { InMemoryAuthCache } from '../../src/auth/key-value-cache.ts';
+import { createRedisAuthCache, InMemoryAuthCache } from '../../src/auth/key-value-cache.ts';
 
 function active(authUserId = 'alice', workspaceId = 'team', name = 'Alice') {
   return {
@@ -271,4 +271,141 @@ test('a shared account read preserves each local session and token scope ceiling
   assert.deepEqual(pat.scopes, ['projects:read']);
   assert.equal(pat.tokenId, 'token');
   assert.equal(pat.sessionId, undefined);
+});
+
+test('a stuck cache read expires for all waiters and its late result cannot start work or delete a fresh entry', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const cache = new InMemoryAuthCache();
+  const { client, requests } = fixture(cache);
+  const amr = client();
+  const stuck = Promise.withResolvers<string | null>();
+  const get = cache.get.bind(cache);
+  cache.get = () => stuck.promise;
+  const first = assert.rejects(amr.lookupIdentity('alice', team), unavailable);
+  t.mock.timers.tick(4_999);
+  const last = assert.rejects(amr.lookupIdentity('alice', team), unavailable);
+  t.mock.timers.tick(1);
+  await Promise.all([first, last]);
+  assert.equal(requests.length, 0);
+
+  cache.get = get;
+  const next = amr.lookupIdentity('alice', team);
+  await setImmediate();
+  assert.equal(requests.length, 1);
+  requests[0]!.respond(Response.json(active()));
+  assert.equal((await next).kind, 'ok');
+  stuck.resolve('invalid JSON');
+  await setImmediate();
+  assert.ok(await cache.get(amrIdentityCacheKey('alice', 'team')));
+  assert.equal(requests.length, 1);
+});
+
+test('time spent reading the cache reduces the AMR budget even if the transport ignores abort', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const cache = new InMemoryAuthCache();
+  const { client, requests } = fixture(cache);
+  const amr = client();
+  const stuck = Promise.withResolvers<string | null>();
+  const get = cache.get.bind(cache);
+  cache.get = () => stuck.promise;
+  const first = assert.rejects(amr.lookupIdentity('alice', team), unavailable);
+  t.mock.timers.tick(4_000);
+  stuck.resolve(null);
+  await setImmediate();
+  const follower = assert.rejects(amr.lookupIdentity('alice', team), unavailable);
+  t.mock.timers.tick(999);
+  assert.equal(requests[0]!.init?.signal?.aborted, false);
+  t.mock.timers.tick(1);
+  await Promise.all([first, follower]);
+  assert.equal(requests[0]!.init?.signal?.aborted, true);
+
+  cache.get = get;
+  const next = amr.lookupIdentity('alice', team);
+  await setImmediate();
+  requests[0]!.respond(Response.json(active('alice', 'team', 'Old')));
+  await setImmediate();
+  const joined = amr.lookupIdentity('alice', team);
+  assert.equal(requests.length, 2);
+  assert.equal(await cache.get(amrIdentityCacheKey('alice', 'team')), null);
+  requests[1]!.respond(Response.json(active('alice', 'team', 'Fresh')));
+  assert.deepEqual(await next, await joined);
+  assert.deepEqual(await amr.lookupIdentity('alice', team), await next);
+});
+
+test('a stalled cache write expires with its lookup and cannot overwrite a newer success', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const cache = new InMemoryAuthCache();
+  const { client, requests } = fixture(cache);
+  const amr = client();
+  const blocked = Promise.withResolvers<void>();
+  const set = cache.set.bind(cache);
+  cache.set = async (...args) => {
+    await blocked.promise;
+    await set(...args);
+  };
+  const first = assert.rejects(amr.lookupIdentity('alice', team), unavailable);
+  await setImmediate();
+  t.mock.timers.tick(4_500);
+  requests[0]!.respond(Response.json(active('alice', 'team', 'Old')));
+  await setImmediate();
+  const last = assert.rejects(amr.lookupIdentity('alice', team), unavailable);
+  t.mock.timers.tick(500);
+  await Promise.all([first, last]);
+
+  cache.set = set;
+  const next = amr.lookupIdentity('alice', team);
+  await setImmediate();
+  requests[1]!.respond(Response.json(active('alice', 'team', 'Fresh')));
+  const fresh = await next;
+  blocked.resolve();
+  await setImmediate();
+  assert.deepEqual(await amr.lookupIdentity('alice', team), fresh);
+  assert.equal(requests.length, 2);
+});
+
+test('late eviction after a forced denial cannot clear a newer identity', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const cache = new InMemoryAuthCache();
+  const { client, requests } = fixture(cache);
+  const amr = client();
+  const blocked = Promise.withResolvers<void>();
+  const del = cache.del.bind(cache);
+  cache.del = async (...args) => {
+    await blocked.promise;
+    await del(...args);
+  };
+  const forced = assert.rejects(amr.lookupIdentity('alice', { ...team, bypassCache: true }), unavailable);
+  requests[0]!.respond(Response.json({ active: false, authUserId: 'alice' }));
+  await setImmediate();
+  t.mock.timers.tick(5_000);
+  await forced;
+  const next = amr.lookupIdentity('alice', team);
+  await setImmediate();
+  requests[1]!.respond(Response.json(active()));
+  await next;
+  blocked.resolve();
+  await setImmediate();
+  assert.ok(await cache.get(amrIdentityCacheKey('alice', 'team')));
+});
+
+test('Redis routes only deadline-bound mutations through the atomic expiry check', async () => {
+  const commands: unknown[][] = [];
+  const cache = createRedisAuthCache({
+    async get() { return null; },
+    async set(...args) { commands.push(['set', ...args]); },
+    async del(...args) { commands.push(['del', ...args]); },
+    async eval(_script, count, ...args) { commands.push(['eval', count, ...args]); },
+  });
+  const key = amrIdentityCacheKey('alice', 'team');
+  const deadline = Date.now() + 5_000;
+  await cache.set(key, 'fresh', 60, deadline);
+  await cache.del(key, deadline);
+  await cache.set(key, 'ordinary', 60);
+  await cache.del(key);
+  assert.deepEqual(commands, [
+    ['eval', 1, key, String(deadline), 'fresh', '60'],
+    ['eval', 1, key, String(deadline)],
+    ['set', key, 'ordinary', 'EX', 60],
+    ['del', key],
+  ]);
 });

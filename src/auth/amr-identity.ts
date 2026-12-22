@@ -241,10 +241,16 @@ export class AmrIdentityClient {
     const rawOneTapToken = options.oneTapInternalToken?.trim();
     this.oneTapApiUrl = rawOneTapUrl ? rawOneTapUrl.replace(/\/$/, '') : undefined;
     this.oneTapInternalToken = rawOneTapToken || undefined;
-    this.lookups = new IdentityLookups(options, (id, query) => this.fetchIdentity(id, query));
     this.timeoutMs = options.timeoutMs ?? 5_000;
     this.fetcher = options.fetcher ?? fetch;
     this.logger = options.logger ?? createLogger();
+    this.lookups = new IdentityLookups({
+      cache: options.cache,
+      cacheTtlSec: options.cacheTtlSec,
+      timeoutMs: this.timeoutMs,
+      timeoutError: () => this.unavailable('timeout', 'Temporarily unable to verify login state with OpenDesign account service.', {}),
+      fetchIdentity: (id, query, signal) => this.fetchIdentity(id, query, signal),
+    });
   }
 
   isOneTapConfigured(): boolean {
@@ -272,13 +278,13 @@ export class AmrIdentityClient {
   private async fetchIdentity(
     authUserId: string,
     options: Pick<LookupOptions, 'externalWorkspaceId' | 'strictGame'>,
+    signal: AbortSignal,
   ): Promise<AmrIdentityLookupResult> {
     const url = new URL(`${this.apiUrl}/api/internal/identity/${encodeURIComponent(authUserId)}`);
     if (options.externalWorkspaceId) {
       url.searchParams.set('workspaceId', options.externalWorkspaceId);
     }
 
-    const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
     try {
       response = await this.fetcher(url.toString(), {
@@ -291,13 +297,15 @@ export class AmrIdentityClient {
         signal,
       });
     } catch (cause) {
+      signal.throwIfAborted();
       throw this.unavailable(
-        signal.aborted ? 'timeout' : 'transport',
+        'transport',
         'Temporarily unable to verify login state with OpenDesign account service.',
         { cause },
       );
     }
 
+    signal.throwIfAborted();
     if (response.status >= 500 || response.status === 429 ||
         (options.strictGame && response.status !== 200 && response.status !== 404)) {
       throw this.unavailable(
@@ -309,6 +317,7 @@ export class AmrIdentityClient {
 
     const rawBody = (await response.json().catch(() => null)) as Record<string, unknown> | null;
 
+    signal.throwIfAborted();
     if (options.strictGame && (!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') ||
         !rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody))) {
       throw this.unavailable('invalid_response', 'Invalid Game identity response.', { upstreamStatus: response.status });
@@ -329,7 +338,7 @@ export class AmrIdentityClient {
 
     if (!response.ok || !rawBody) {
       throw this.unavailable(
-        !response.ok ? 'upstream_http' : signal.aborted ? 'timeout' : 'invalid_response',
+        !response.ok ? 'upstream_http' : 'invalid_response',
         `Unexpected identity service response HTTP ${response.status}.`,
         { upstreamStatus: response.status },
       );

@@ -39,19 +39,26 @@ async function waitForIdentity(
 type FetchIdentity = (
   authUserId: string,
   options: Pick<LookupOptions, 'externalWorkspaceId' | 'strictGame'>,
+  signal: AbortSignal,
 ) => Promise<AmrIdentityLookupResult>;
 
+interface IdentityLookupOptions {
+  cache?: AuthKeyValueCache;
+  cacheTtlSec?: number;
+  timeoutMs: number;
+  timeoutError: () => Error;
+  fetchIdentity: FetchIdentity;
+}
+
 export class IdentityLookups {
-  private readonly cache?: AuthKeyValueCache;
+  private readonly options: IdentityLookupOptions;
   // The client fixes the upstream origin and service credential. No end-user credentials go to AMR.
   private readonly pending = new Map<string, Promise<AmrIdentityLookupResult>>();
-  private readonly cacheWriters = new Map<string, symbol>();
+  private readonly cacheWriters = new Map<string, AbortSignal>();
   private readonly cacheTtlSec: number;
-  private readonly fetchIdentity: FetchIdentity;
 
-  constructor(options: { cache?: AuthKeyValueCache; cacheTtlSec?: number }, fetchIdentity: FetchIdentity) {
-    this.fetchIdentity = fetchIdentity;
-    this.cache = options.cache;
+  constructor(options: IdentityLookupOptions) {
+    this.options = options;
     this.cacheTtlSec = Math.min(
       MAX_AMR_IDENTITY_CACHE_TTL_SEC,
       Math.max(1, Math.floor(options.cacheTtlSec ?? MAX_AMR_IDENTITY_CACHE_TTL_SEC)),
@@ -69,7 +76,7 @@ export class IdentityLookups {
 
     // Forced reads neither consume nor supply a shared result. Detach older work without cancelling its callers.
     if (bypassCache) this.pending.delete(key);
-    const lookup = this.readIdentity(authUserId, { externalWorkspaceId, bypassCache, strictGame });
+    const lookup = this.runLookup(authUserId, { externalWorkspaceId, bypassCache, strictGame });
     if (bypassCache) return waitForIdentity(lookup, signal);
     const shared = lookup.finally(() => {
       if (this.pending.get(key) === shared) this.pending.delete(key);
@@ -78,13 +85,40 @@ export class IdentityLookups {
     return waitForIdentity(shared, signal);
   }
 
-  private async readIdentity(
+  private async runLookup(
     authUserId: string,
     options: Omit<LookupOptions, 'signal'>,
   ): Promise<AmrIdentityLookupResult> {
     const cacheKey = amrIdentityCacheKey(authUserId, options.externalWorkspaceId);
-    if (this.cache && !options.bypassCache && !options.strictGame) {
-      const cached = await this.cache.get(cacheKey);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const deadlineMs = Date.now() + this.options.timeoutMs;
+    const timer = setTimeout(() => controller.abort(this.options.timeoutError()), this.options.timeoutMs);
+    try {
+      // Redis commands and injected fetchers may never settle, even after the signal fires.
+      const lookup = this.readIdentity(authUserId, options, cacheKey, signal, deadlineMs);
+      const result = await waitForIdentity(lookup, signal);
+      // Timer callbacks can run after an already queued I/O completion.
+      if (Date.now() >= deadlineMs) throw this.options.timeoutError();
+      return result;
+    } finally {
+      clearTimeout(timer);
+      if (this.cacheWriters.get(cacheKey) === signal) this.cacheWriters.delete(cacheKey);
+    }
+  }
+
+  private async readIdentity(
+    authUserId: string,
+    options: Omit<LookupOptions, 'signal'>,
+    cacheKey: string,
+    signal: AbortSignal,
+    deadlineMs: number,
+  ): Promise<AmrIdentityLookupResult> {
+    const { cache, fetchIdentity } = this.options;
+    if (!cache || options.strictGame) return fetchIdentity(authUserId, options, signal);
+    if (!options.bypassCache) {
+      const cached = await cache.get(cacheKey);
+      signal.throwIfAborted();
       if (cached) {
         try {
           const parsed = JSON.parse(cached) as AmrIdentityLookupResponse;
@@ -93,28 +127,23 @@ export class IdentityLookups {
             return { kind: 'ok', data: parsed };
           }
         } catch {
-          await this.cache.del(cacheKey);
+          await cache.del(cacheKey, deadlineMs);
+          signal.throwIfAborted();
         }
       }
     }
-
-    if (!this.cache || options.strictGame) return this.fetchIdentity(authUserId, options);
 
     // An earlier response must not repopulate the cache after a newer refresh.
-    const writer = Symbol();
-    this.cacheWriters.set(cacheKey, writer);
-    try {
-      const result = await this.fetchIdentity(authUserId, options);
-      if (this.cacheWriters.get(cacheKey) === writer) {
-        if (result.kind === 'ok') {
-          await this.cache.set(cacheKey, JSON.stringify(result.data), this.cacheTtlSec);
-        } else if (options.bypassCache) {
-          await this.cache.del(cacheKey);
-        }
+    this.cacheWriters.set(cacheKey, signal);
+    const result = await fetchIdentity(authUserId, options, signal);
+    signal.throwIfAborted();
+    if (this.cacheWriters.get(cacheKey) === signal) {
+      if (result.kind === 'ok') {
+        await cache.set(cacheKey, JSON.stringify(result.data), this.cacheTtlSec, deadlineMs);
+      } else if (options.bypassCache) {
+        await cache.del(cacheKey, deadlineMs);
       }
-      return result;
-    } finally {
-      if (this.cacheWriters.get(cacheKey) === writer) this.cacheWriters.delete(cacheKey);
     }
+    return result;
   }
 }
