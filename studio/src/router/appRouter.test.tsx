@@ -643,6 +643,13 @@ describe('LegacyQueryRedirect', () => {
   it('preloads Create for a fresh visit and respects explicit destinations', () => {
     const root = { pathname: '/', search: '', hash: '' };
     expect(initialLandingPage(root)).toBe('agent');
+    for (const pathname of ['/game', '/game/', '/studios/game', '/studios/game/']) {
+      expect(initialLandingPage({ ...root, pathname })).toBe('agent');
+      expect(initialLandingPage({ ...root, pathname, search: '?template=demo' })).toBeNull();
+      expect(initialLandingPage({ ...root, pathname, search: '?page=explore' })).toBeNull();
+    }
+    expect(initialLandingPage({ ...root, pathname: '/game/explore' })).toBeNull();
+    expect(initialLandingPage({ ...root, pathname: '/game/play/demo' })).toBeNull();
     expect(initialLandingPage({ ...root, pathname: '/explore' })).toBe('explore');
     expect(initialLandingPage({ ...root, search: '?page=explore' })).toBe('explore');
     expect(initialLandingPage({ ...root, hash: '#project/p1' })).toBeNull();
