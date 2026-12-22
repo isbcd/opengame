@@ -3741,14 +3741,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return authMiddleware(c, next);
   };
 
-  const app = new Hono<AuthEnv>();
-  app.use('/auth/*', preventAuthStorage);
+  const app = new Hono<AuthEnv>().use('/auth/*', preventAuthStorage);
   installMergedSite(app, config);
   installGameBoundary(app, {
     config: config.gameTestVerifier, redis: deps.gameReplayStore, store: authStore, amr: amrIdentity,
     bridge: isCloudBridgeEnabled(config) ? () => loadCloudBridge(config, authStore, authCache) : undefined,
   });
 
+  // Mount Lens correlation + OTLP SERVER span middleware first so every downstream log,
+  // error, BullMQ enqueue, and internal HTTP call shares trace_id / span_id / session_id / request_id.
   app.use('*', lens.honoMiddleware());
   app.use('/mcp', gameRequestContext);
   app.use(phaseOneCallPath, gameRequestContext);
