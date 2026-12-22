@@ -3,12 +3,13 @@ import { Script } from 'node:vm';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from 'node:fs/promises';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyChanges, checkDocs, documentationContract } from '../.github/scripts/ci-scope.mjs';
+import { planStudioTestRun } from '../.github/scripts/run-changed-studio-tests.mjs';
 import { evaluateBudget, evaluateWorkflowBudget, fetchWorkflowAttemptJobs } from '../.github/scripts/ci-timing.mjs';
 
 test('README installation instructions and executable examples retain their full gate', () => {
@@ -25,20 +26,32 @@ test('presentation documents and game template content skip product regressions'
   assert.equal(classifyChanges(['README.md', 'docs/README.ja.md']).full, false);
   assert.equal(classifyChanges(['README.md']).maintainability, false);
   assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'README.md']), {
-    full: false, opentvOnly: false, opengameRuntime: false, maintainability: false, documents: ['README.md'], gameRules: true, dockerSmoke: false,
+    full: false, opentvOnly: false, opengameRuntime: false, cloudApiChecks: false, studioMode: 'none', maintainability: false, documents: ['README.md'], gameRules: true, dockerSmoke: false,
     gamePackage: false, windowsShim: false,
   });
   assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'templates/game-sdk-baseline.json']), {
-    full: false, opentvOnly: false, opengameRuntime: false, maintainability: false, documents: [], gameRules: true, dockerSmoke: false,
+    full: false, opentvOnly: false, opengameRuntime: false, cloudApiChecks: false, studioMode: 'none', maintainability: false, documents: [], gameRules: true, dockerSmoke: false,
     gamePackage: false, windowsShim: false,
   });
   assert.deepEqual(classifyChanges(['services/opentv-api/server/cloud/routes/templates/index.ts', 'packages/opentv-studio/web/src/store/useAppStore.ts']), {
-    full: false, opentvOnly: true, opengameRuntime: false, maintainability: true, documents: [], gameRules: false, dockerSmoke: false,
+    full: false, opentvOnly: true, opengameRuntime: false, cloudApiChecks: false, studioMode: 'none', maintainability: true, documents: [], gameRules: false, dockerSmoke: false,
     gamePackage: false, windowsShim: false,
   });
   assert.equal(classifyChanges(['packages/opentv-contracts/quote-scope.ts']).full, true, 'Shared OpenTV contracts retain full gate');
   assert.equal(classifyChanges(['packages/opentv-contracts/quote-scope.ts']).opentvOnly, false);
   assert.equal(classifyChanges(['packages/opentv-contracts/quote-scope.ts']).opengameRuntime, false, 'OpenTV contracts skip OpenGame runtime regression on integration PRs');
+  assert.equal(classifyChanges(['packages/opentv-contracts/quote-scope.ts']).cloudApiChecks, true, 'OpenTV contracts trigger fast cloud API/TV kernel checks when distribution is skipped');
+  assert.equal(classifyChanges(['packages/opentv-contracts/quote-scope.ts']).studioMode, 'changed', 'OpenTV contracts run changed Studio tests on integration PRs');
+  assert.equal(classifyChanges(['src/auth/middleware.ts', 'src/db/migrations/0029_workspace_resource_visibility.sql']).opengameRuntime, false, 'Cloud auth/db changes skip heavy local OpenGame runtime on integration PRs');
+  assert.equal(classifyChanges(['src/auth/middleware.ts', 'src/db/migrations/0029_workspace_resource_visibility.sql']).cloudApiChecks, true, 'Cloud auth/db changes run fast cloud ownership & TV kernel checks in Source checks');
+  assert.equal(classifyChanges(['src/auth/middleware.ts', 'src/db/migrations/0029_workspace_resource_visibility.sql']).studioMode, 'none', 'Pure backend auth/db changes skip Studio Vitest on integration PRs');
+  assert.equal(classifyChanges(['src/services/opendesign-adapter.ts']).opengameRuntime, true, 'opendesign-adapter.ts is imported by runtime browser tests and retains opengameRuntime');
+  assert.equal(classifyChanges(['shared/workspace-visibility.ts']).gamePackage, false, 'Non-game workspace visibility helper does not trigger Game contracts');
+  assert.equal(classifyChanges(['shared/workspace-visibility.ts']).opengameRuntime, false, 'Workspace visibility helper stays on cloud integration path');
+  assert.equal(classifyChanges(['studio/src/motion/AppSidebar.tsx']).studioMode, 'changed', 'Targeted Studio component edit uses changed Vitest mode');
+  assert.equal(classifyChanges(['studio/vitest.config.ts']).studioMode, 'full', 'Vitest config edit forces full Studio suite');
+  assert.equal(classifyChanges(['packages/design-system/tokens.css']).studioMode, 'full', 'Design system edit forces full Studio suite');
+  assert.equal(classifyChanges([]).studioMode, 'full', 'Unknown diff must retain full Studio suite');
   assert.equal(classifyChanges(['packages/opendesign-studio/src/App.tsx', 'studio/src/super-agent/ConversationStream.tsx']).opengameRuntime, false, 'Cloud OpenDesign/SuperAgent Studio UI skips OpenGame runtime regression');
   assert.equal(classifyChanges(['services/opentv-api/server/cloud/pilot/quotes.ts', 'tests/cloud/tv-run-cloud.test.ts']).opengameRuntime, false, 'OpenTV cloud service + tv cloud test skips OpenGame runtime regression');
   assert.equal(classifyChanges(['studio/src/super-agent/gamePublish/GamePublishPanel.tsx']).opengameRuntime, true, 'Game publish UI retains OpenGame runtime regression');
@@ -259,7 +272,7 @@ test('CI uses the locked Studio and Game installs for the Game contract tests', 
   assert.deepEqual(uncovered, [], 'Every transitive runtime import of tests/agent-cmd-shim.test.ts must trigger windowsShim');
   assert.match(game, /^    needs: policy$/m);
   assert.ok(game.includes("\n    if: needs.policy.outputs.full == 'true' && (needs.policy.outputs.game_package == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe'))\n"));
-  assert.match(game, /^    runs-on: ubuntu-24\.04$/m);
+  assert(game.includes("runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || ((vars.OD_CI_RUNNER_MODE == 'blacksmith' && vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}"));
   assert.ok(game.includes("node-version: '26.11.1'") && game.includes('persist-credentials: false'));
   assert.doesNotMatch(game, /secrets\./);
   assert(game.includes("github.base_ref == 'pilot/mfe' && 12 || 5"));
@@ -318,24 +331,28 @@ test('CI computes scope once without credentials and gates each full job before 
   assert(validation.includes('FULL: ${{ steps.scope.outputs.full }}'));
   assert(validation.includes('OPENTV_ONLY: ${{ steps.scope.outputs.opentvOnly }}'));
   assert(validation.includes('OPENGAME_RUNTIME: ${{ steps.scope.outputs.opengameRuntime }}'));
+  assert(validation.includes('CLOUD_API_CHECKS: ${{ steps.scope.outputs.cloudApiChecks }}'));
+  assert(validation.includes('STUDIO_MODE: ${{ steps.scope.outputs.studioMode }}'));
   assert(validation.includes('DOCUMENTS: ${{ steps.scope.outputs.documents }}'));
   assert(validation.includes('GAME_PACKAGE: ${{ steps.scope.outputs.gamePackage }}'));
   assert(validation.includes('WINDOWS_SHIM: ${{ steps.scope.outputs.windowsShim }}'));
-  const validate = (full, documents, gamePackage = full, windowsShim = full, opentvOnly = 'false', opengameRuntime = full) => spawnSync(process.execPath, ['-e', validation.split('        run: |\n')[1]], {
-    env: { FULL: full, OPENTV_ONLY: opentvOnly, OPENGAME_RUNTIME: opengameRuntime, DOCUMENTS: documents, GAME_PACKAGE: gamePackage, WINDOWS_SHIM: windowsShim }, encoding: 'utf8',
+  const validate = (full, documents, gamePackage = full, windowsShim = full, opentvOnly = 'false', opengameRuntime = full, cloudApiChecks = 'false', studioMode = full === 'true' ? 'full' : 'none') => spawnSync(process.execPath, ['-e', validation.split('        run: |\n')[1]], {
+    env: { FULL: full, OPENTV_ONLY: opentvOnly, OPENGAME_RUNTIME: opengameRuntime, CLOUD_API_CHECKS: cloudApiChecks, STUDIO_MODE: studioMode, DOCUMENTS: documents, GAME_PACKAGE: gamePackage, WINDOWS_SHIM: windowsShim }, encoding: 'utf8',
   }).status;
-  assert.equal(validate('true', '[]', 'true', 'false', 'false', 'true'), 0);
-  assert.equal(validate('true', '[]', 'false', 'false', 'false', 'false'), 0);
-  assert.equal(validate('false', '["README.md"]', 'false', 'false', 'false', 'false'), 0);
-  assert.equal(validate('false', '[]', 'false', 'false', 'true', 'false'), 0);
-  for (const [full, docs, gp, ws, otv, ogr] of [
-    ['', '[]', 'false', 'false', 'false', 'false'], ['TRUE', '[]', 'false', 'false', 'false', 'false'], ['invalid', '[]', 'false', 'false', 'false', 'false'],
-    ['false', '', 'false', 'false', 'false', 'false'], ['true', 'null', 'true', 'true', 'false', 'true'], ['false', '[123]', 'false', 'false', 'false', 'false'],
-    ['true', '[]', '', 'false', 'false', 'true'], ['true', '[]', 'true', 'invalid', 'false', 'true'],
-    ['true', '[]', 'false', 'false', 'true', 'false'], ['false', '[]', 'false', 'false', 'invalid', 'false'],
-    ['true', '[]', 'false', 'false', 'false', 'invalid'],
+  assert.equal(validate('true', '[]', 'true', 'false', 'false', 'true', 'false', 'changed'), 0);
+  assert.equal(validate('true', '[]', 'false', 'false', 'false', 'false', 'true', 'none'), 0);
+  assert.equal(validate('false', '["README.md"]', 'false', 'false', 'false', 'false', 'false', 'none'), 0);
+  assert.equal(validate('false', '[]', 'false', 'false', 'true', 'false', 'false', 'none'), 0);
+  for (const [full, docs, gp, ws, otv, ogr, cac, sm] of [
+    ['', '[]', 'false', 'false', 'false', 'false', 'false', 'none'], ['TRUE', '[]', 'false', 'false', 'false', 'false', 'false', 'none'], ['invalid', '[]', 'false', 'false', 'false', 'false', 'false', 'none'],
+    ['false', '', 'false', 'false', 'false', 'false', 'false', 'none'], ['true', 'null', 'true', 'true', 'false', 'true', 'false', 'full'], ['false', '[123]', 'false', 'false', 'false', 'false', 'false', 'none'],
+    ['true', '[]', '', 'false', 'false', 'true', 'false', 'full'], ['true', '[]', 'true', 'invalid', 'false', 'true', 'false', 'full'],
+    ['true', '[]', 'false', 'false', 'true', 'false', 'false', 'none'], ['false', '[]', 'false', 'false', 'invalid', 'false', 'false', 'none'],
+    ['true', '[]', 'false', 'false', 'false', 'invalid', 'false', 'full'],
+    ['true', '[]', 'false', 'false', 'false', 'false', 'invalid', 'none'],
+    ['true', '[]', 'false', 'false', 'false', 'false', 'false', 'partial'],
   ]) {
-    assert.equal(validate(full, docs, gp, ws, otv, ogr), 1, `${full}, ${docs}, ${gp}, ${ws}, ${otv}, ${ogr}`);
+    assert.equal(validate(full, docs, gp, ws, otv, ogr, cac, sm), 1, `${full}, ${docs}, ${gp}, ${ws}, ${otv}, ${ogr}, ${cac}, ${sm}`);
   }
 
   for (const job of ['checks', 'game', 'platform-reliability', 'studio', 'distribution']) {
@@ -425,17 +442,28 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     'tests/packaged-game-download.mjs', 'tests/npm-installer.test.ts', 'tests/install-guide.test.ts', 'tests/stable-release.test.mjs']) {
     assert(!runCommands(ci).includes(command), `OpenGame CI must not validate the OpenMotion installer: ${command}`);
   }
-  assert(policy.includes("studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && '3' || (steps.scope.outputs.opengameRuntime == 'true' && '2' || '1') }}"));
+  assert(policy.includes("studio_mode: ${{ (github.event_name != 'pull_request' || github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && (steps.scope.outputs.full == 'true' && 'full' || 'none') || steps.scope.outputs.studioMode }}"));
+  assert(policy.includes("studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && '3' || ((steps.scope.outputs.opengameRuntime == 'true' && steps.scope.outputs.studioMode == 'full') && '2' || '1') }}"));
   for (const [lane, shard, scope] of [
     [checks, 1, " && needs.policy.outputs.full == 'true'"],
-    [distribution, 2, " && matrix.suite == 'runtime-core'"],
+    [distribution, 2, " && matrix.suite == 'runtime-core' && needs.policy.outputs.studio_mode == 'full'"],
     [jobBody(ci, 'cloud'), 3, ''],
     [jobBody(ci, 'game'), 3, " && github.base_ref == 'pilot/mfe'"],
   ]) {
     const shared = stepBody(lane, 'Studio regression on the shared install');
     assert(shared.includes(`if: github.event_name == 'pull_request'${scope}\n`));
-    assert(shared.includes(`npm run test:studio -- --maxWorkers=3 --shard=${shard}/\${{ needs.policy.outputs.studio_shards }}`));
+    assert(shared.includes(`npm run test:studio -- --maxWorkers="\${STUDIO_MAX_WORKERS:-3}" --shard=${shard}/\${{ needs.policy.outputs.studio_shards }}`));
     assert(lane.indexOf('Install locked dependencies') < lane.indexOf('Studio regression on the shared install'));
+  }
+  assert(stepBody(checks, 'Studio regression on the shared install').includes('node .github/scripts/run-changed-studio-tests.mjs --base "$(git rev-parse HEAD^1 2>/dev/null || true)"'));
+  const fastCloudStep = stepBody(checks, 'Check cloud read ownership and TV kernel (fast integration path)');
+  assert(fastCloudStep.includes("if: github.event_name == 'pull_request' && needs.policy.outputs.cloud_api_checks == 'true' && needs.policy.outputs.opengame_runtime == 'false'"));
+  assert(fastCloudStep.includes('tests/cloud/api-integration.test.ts'));
+  assert(fastCloudStep.includes('tests/cloud/tv-studio-kernel.test.ts'));
+  for (const warpLane of ['checks', 'distribution', 'cloud', 'studio']) {
+    const body = jobBody(ci, warpLane);
+    assert(body.includes("github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04'"), `${warpLane} must keep forks on ubuntu-24.04`);
+    assert(body.includes("vars.OD_CI_BLACKSMITH_WARP_ENABLED == 'true'"), `${warpLane} must gate Blacksmith on OD_CI_BLACKSMITH_WARP_ENABLED`);
   }
 
   const windowsShimJob = jobBody(ci, 'windows-shim');
@@ -498,7 +526,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(studio.includes('shard: [1, 2]'));
   assert(studio.includes('fail-fast: false'));
   const studioStep = stepBody(studio, 'Studio regression');
-  assert(studioStep.includes('npm run test:studio -- --maxWorkers=3 --shard=${{ matrix.shard }}/2'));
+  assert(studioStep.includes('npm run test:studio -- --maxWorkers="${STUDIO_MAX_WORKERS:-3}" --shard=${{ matrix.shard }}/2'));
   assert(!studio.includes('lfs pull'));
   assert(!studio.includes('apt-get'));
   // Leave time for the advisory summary before the hard job timeout.
@@ -748,8 +776,10 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
       ['workflow_dispatch', 'true'],
       ['push', 'false'], ['pull_request', 'false'], ['pull_request', 'false', 'true'],
     ]) {
+      const studioMode = full === 'true' ? 'full' : 'none';
+      const cloudApiChecks = 'false';
       const results = Object.fromEntries(jobs.map(job => [job, { result: full === 'true' ? 'success' : 'skipped' }]));
-      results.policy = { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } };
+      results.policy = { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, cloud_api_checks: cloudApiChecks, studio_mode: studioMode, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } };
       results.opentv = { result: opentvOnly === 'true' ? 'success' : 'skipped' };
       results['windows-shim'] = { result: windowsShim === 'true' ? 'success' : 'skipped' };
       if (gameRules === 'true') results.checks.result = 'success';
@@ -779,15 +809,46 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
         }
       }
       for (const invalid of [undefined, '', 'FALSE', 'invalid']) {
-        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full: invalid, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
-        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: invalid, opengame_runtime: opengameRuntime, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
-        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: invalid, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
-        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, game_rules: invalid, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
-        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, game_rules: gameRules, game_package: invalid, windows_shim: windowsShim } } }, event, target).status, 1);
-        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, game_rules: gameRules, game_package: gamePackage, windows_shim: invalid } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full: invalid, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, cloud_api_checks: cloudApiChecks, studio_mode: studioMode, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: invalid, opengame_runtime: opengameRuntime, cloud_api_checks: cloudApiChecks, studio_mode: studioMode, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: invalid, cloud_api_checks: cloudApiChecks, studio_mode: studioMode, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, cloud_api_checks: invalid, studio_mode: studioMode, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, cloud_api_checks: cloudApiChecks, studio_mode: invalid, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, cloud_api_checks: cloudApiChecks, studio_mode: studioMode, game_rules: invalid, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, cloud_api_checks: cloudApiChecks, studio_mode: studioMode, game_rules: gameRules, game_package: invalid, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, cloud_api_checks: cloudApiChecks, studio_mode: studioMode, game_rules: gameRules, game_package: gamePackage, windows_shim: invalid } } }, event, target).status, 1);
       }
     }
   }
+});
+
+test('planStudioTestRun maps changed Studio/shared/CSS/i18n files to absolute vitest related targets and fails closed above cap', () => {
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+  assert.equal(planStudioTestRun(['src/auth/middleware.ts', 'services/opentv-api/server/cloud/routes/internal.ts'], repoRoot).mode, 'skip');
+  const componentPlan = planStudioTestRun(['studio/src/motion/AppSidebar.tsx'], repoRoot);
+  assert.equal(componentPlan.mode, 'changed');
+  assert.deepEqual(componentPlan.relatedTargets, [path.join(repoRoot, 'studio/src/motion/AppSidebar.tsx')]);
+  const i18nPlan = planStudioTestRun(['studio/src/i18n/design-ui.json'], repoRoot);
+  assert.equal(i18nPlan.mode, 'changed');
+  assert.ok(i18nPlan.directTests.some(f => f.startsWith('src/i18n/') && f.endsWith('.test.tsx') || f.endsWith('.test.ts')), 'i18n changes run i18n test files directly');
+  const cssPlan = planStudioTestRun(['studio/src/super-agent/superAgent.css'], repoRoot);
+  assert.equal(cssPlan.mode, 'changed');
+  assert.ok(cssPlan.directTests.includes('src/super-agent/SuperAgentWorkspace.test.tsx'), 'CSS changes run sibling tests in the same directory');
+  const dedupedList = Array.from({ length: 85 }, () => 'studio/src/motion/AppSidebar.tsx');
+  // Deduplication keeps 1 file, whereas >80 distinct existing files fall back to full.
+  assert.equal(planStudioTestRun(dedupedList, repoRoot).mode, 'changed');
+  const walkStudioSrc = (dir, out = []) => {
+    for (const entry of readdirSync(path.join(repoRoot, dir), { withFileTypes: true })) {
+      if (out.length >= 81) break;
+      const rel = path.posix.join(dir, entry.name);
+      if (entry.isDirectory()) walkStudioSrc(rel, out);
+      else if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name) && !rel.includes('.browser.test.')) out.push(rel);
+    }
+    return out;
+  };
+  const overCap = walkStudioSrc('studio/src');
+  assert.equal(overCap.length, 81);
+  assert.equal(planStudioTestRun(overCap, repoRoot).mode, 'full');
 });
 
 // Root test files without an OpenGame workflow command.
