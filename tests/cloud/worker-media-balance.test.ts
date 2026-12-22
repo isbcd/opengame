@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { UnrecoverableError } from 'bullmq';
 import { jobs } from '../../src/db/schema/jobs.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { GatewayError } from '../../src/services/model-gateway.ts';
@@ -33,6 +34,7 @@ async function runFailure(error: Error, stage: 'submit' | 'poll' | 'persistence'
       return [{ id: JID_A }];
     },
   });
+  let terminal = false;
   await assert.rejects(processMediaGenerateJob({
     db, logger, storage: new InMemoryStorage(), workerId: 'test', pollIntervalMs: 1,
     eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
@@ -45,12 +47,14 @@ async function runFailure(error: Error, stage: 'submit' | 'poll' | 'persistence'
       async downloadOutput() { throw new Error('unexpected download'); },
     },
   }, 'generate_media', { jobId: JID_A, workspaceId: WID_A }), (thrown: unknown) => {
-    assert.ok(thrown === error || (thrown instanceof GatewayError && thrown.cause === error));
+    terminal = thrown instanceof UnrecoverableError;
+    assert.ok(thrown === error || (thrown instanceof UnrecoverableError && thrown.cause === error));
     logMediaWorkerFailure(logger, 'media-generate', { id: JID_A, name: 'generate_media' }, thrown);
     return true;
   });
   assert.equal(logs.length, 1);
   assert.equal(JSON.stringify(logs).includes('private prompt'), false);
+  assert.equal(terminal, logs[0]!.level === 'warn');
   return { log: logs[0]!, failed };
 }
 
@@ -59,6 +63,9 @@ it('warns once for an explicit balance refusal after persisting the failed job',
   assert.equal(log.level, 'warn');
   assert.equal(log.upstreamErrorCode, 'insufficient_balance');
   assert.equal(log.bullJobId, JID_A);
+  assert.equal(log.errorCode, 'insufficient_balance');
+  assert.equal(log.jobId, JID_A);
+  assert.equal(log.requestId, JID_A);
   assert.equal(failed.length, 1);
   assert.equal(failed[0]!.errorCode, 'insufficient_balance');
   assert.equal(failed[0]!.state, 'failed');
@@ -69,6 +76,16 @@ it('recognizes explicit gateway balance aliases without losing the upstream code
     const { log } = await runFailure(new GatewayError('insufficient_balance', undefined, { ...refusal, upstreamCode }));
     assert.equal(log.level, 'warn', upstreamCode);
     assert.equal(log.upstreamErrorCode, upstreamCode.toLowerCase());
+  }
+});
+
+it('stops explicit past-due billing refusals but keeps wallet availability failures at ERROR', async () => {
+  const pastDue = new GatewayError('billing_past_due', undefined, { status: 402, upstreamCode: 'subscription_past_due' });
+  assert.equal((await runFailure(pastDue)).log.level, 'warn');
+  for (const status of [402, 503]) {
+    const code = 'api_wallet_admission_unavailable';
+    const wallet = new GatewayError(code, undefined, { status, upstreamCode: code });
+    assert.equal((await runFailure(wallet)).log.level, 'error');
   }
 });
 

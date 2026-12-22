@@ -86,7 +86,8 @@ import {
   OpenDesignModelGateway,
   type ModelCatalogCache,
 } from '../../src/services/opendesign-adapter.ts';
-import { buildMediaWorkerFailureLogFields } from '../../src/workers/worker.ts';
+import { UnrecoverableError } from 'bullmq';
+import { buildMediaWorkerFailureLogFields, logMediaWorkerFailure } from '../../src/workers/worker.ts';
 import {
   CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS,
   processMediaGenerateJob,
@@ -5347,6 +5348,33 @@ describe('worker-media: project uploads join the workspace library (OPEND-6773)'
     assert.equal(library.trace.some((entry) => entry.startsWith('remove:')), false);
   });
 
+  it('stops library limits and releases the hold, preserving operational errors for retry', async () => {
+    for (const failure of [
+      libraryStorageLimit(),
+      new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Full'),
+      new CloudError('LIBRARY_STORAGE_LIMIT', 'Retry later', { retryable: true }),
+      new CloudError('LIBRARY_STORAGE_LIMIT', 'Unavailable', { status: 503 }),
+      new CloudError('STORAGE_ERROR', 'Shelf unavailable'),
+    ]) {
+      const library = new FakeLibraryFileStore();
+      library.failNextPut = failure;
+      const trace: string[] = [];
+      const error: unknown = await copy({ library, trace, selectQueue: [[]] }).catch((err: unknown) => err);
+      const rejected = failure.status === 413 && !failure.retryable;
+      const levels: string[] = [];
+      const logger = createLogger({ sink: level => levels.push(level) });
+      logMediaWorkerFailure(logger, 'media-ingest', { name: 'library_copy' }, error);
+      assert.deepEqual(levels, [rejected ? 'warn' : 'error']);
+      if (rejected) {
+        assert.ok(error instanceof UnrecoverableError);
+        assert.equal(error.cause, failure);
+        assert.ok(trace.includes('db:execute'));
+      } else {
+        assert.equal(error, failure);
+      }
+    }
+  });
+
   it('gives library copies about an hour of retries', () => {
     const { attempts, backoff } = LIBRARY_COPY_JOB_OPTIONS;
     const totalWaitMs = Array.from({ length: attempts - 1 }, (_, retry) => backoff.delay * 2 ** retry).reduce((a, b) => a + b, 0);
@@ -5365,13 +5393,19 @@ describe('worker-media: project uploads join the workspace library (OPEND-6773)'
     assert.deepEqual(inserted, []);
   });
 
+  it('propagates probe failures so library copies can retry', async () => {
+    const failure = new Error('decoder unavailable');
+    await assert.rejects(copy({ selectQueue: [[]], probeMedia: async () => { throw failure; } }),
+      (error: unknown) => error === failure);
+  });
+
   it('skips files that are not image, video or audio', async () => {
     const library = new FakeLibraryFileStore();
     const result = await copy({
       library,
       selectQueue: [[]],
       probeMedia: async () => {
-        throw new Error('not media');
+        throw new CloudError('INVALID_ARGUMENT', 'not media');
       },
     });
 

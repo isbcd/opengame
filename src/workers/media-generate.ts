@@ -1,4 +1,5 @@
-import { generationFailureCode, persistedBalanceRejection } from './media-worker-logging.ts';
+import { isBillingRefusal, isLibraryLimit, TerminalMediaJobError } from './media-job-failure.ts';
+import { generationFailureCode } from './media-worker-logging.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -1321,7 +1322,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     emitMediaResult('completed', committedResult.libraryAssets.length);
     return { jobId, state: 'completed', ...finalPayload };
   } catch (error) {
-    let persistedRejection: GatewayError | undefined;
+    let persistedRejection: TerminalMediaJobError | undefined;
     if (claimedJob && !terminalHandled) {
       const isCancelled = abortController.signal.aborted || isMediaJobCancelledError(error);
       const now = new Date();
@@ -1428,7 +1429,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           return { jobId, state: 'cancelled' };
         }
         if (finalizedState === 'failed') {
-          if (name === 'generate_media' && submitRefused) persistedRejection = persistedBalanceRejection(error);
+          if ((name === 'generate_media' && submitRefused && isBillingRefusal(error)) || isLibraryLimit(error)) {
+            persistedRejection = new TerminalMediaJobError(errorMessage, error, true);
+          }
           await publishProgress('failed', 'failed', 0, {
             errorCode,
             errorMessage,
