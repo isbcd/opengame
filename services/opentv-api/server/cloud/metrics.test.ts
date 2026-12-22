@@ -697,6 +697,9 @@ test('web quote estimates attribute caller_source=web while pilot turns attribut
           rowCount: 1,
         };
       }
+      if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+        return { rows: [{ owner_member_id: actor.memberId, visibility: 'team' }], rowCount: 1 };
+      }
       if (sql.includes('SELECT graph::text, revision::text FROM tv_canvases')) {
         return {
           rows: [{

@@ -2,9 +2,13 @@ import type { CloudWorkspaceSummary } from './cloudAccountTypes';
 
 export function canInviteWorkspaceMembers(
   signedIn: boolean,
-  activeWorkspace?: Pick<CloudWorkspaceSummary, 'role'> | null,
+  activeWorkspace?: Pick<CloudWorkspaceSummary, 'role' | 'effectiveWriteAccess'> | null,
 ): boolean {
-  return signedIn && (!activeWorkspace || activeWorkspace.role === 'owner' || activeWorkspace.role === 'admin');
+  return (
+    signedIn &&
+    activeWorkspace?.effectiveWriteAccess !== 'read_only' &&
+    (!activeWorkspace || activeWorkspace.role === 'owner' || activeWorkspace.role === 'admin')
+  );
 }
 
 export function openWorkspaceInvite(

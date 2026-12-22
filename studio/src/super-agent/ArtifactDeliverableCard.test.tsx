@@ -1222,4 +1222,30 @@ describe('ArtifactDeliverableCard', () => {
     act(() => root.unmount());
     container.remove();
   });
+
+  it('anchors the Design deliverable ScaledPreviewThumb iframe to top-left origin so it is never clipped down-right (OPEND-8507)', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    try {
+      const designArtifact: SuperAgentArtifact = {
+        id: 'design:d-thumb-8507',
+        kind: 'design-project',
+        title: 'Caustic Pool',
+        scenario: 'prototype',
+        projectId: 'd-thumb-8507',
+        entry: 'index.html',
+        url: '/cloud-api/design/raw/d-thumb-8507/index.html',
+        createdAt: 1,
+        updatedAt: 2,
+      };
+      const { container, root } = renderCard(designArtifact, { layout: 'hero' });
+      await flush();
+      const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-deliverable-design-thumb .om-design-thumb-art > iframe');
+      expect(iframe).not.toBeNull();
+      expect(iframe!.style.transformOrigin).toBe('top left');
+      act(() => root.unmount());
+      container.remove();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

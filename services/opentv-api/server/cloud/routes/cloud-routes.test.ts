@@ -55,6 +55,11 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     const client = {
       async query(sql: string, params: unknown[] = []) {
         if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects p')) {
+          return String(params[1]) === 'p1'
+            ? { rows: [{ owner_member_id: 'mem-1', visibility: 'team' }], rowCount: 1 }
+            : { rows: [], rowCount: 0 };
+        }
         if (sql.includes('SELECT project_id AS id, title, title AS name') && sql.includes('FROM tv_projects')) {
           const projectId = String(params[1]);
           if (projectId !== 'p1') return { rows: [], rowCount: 0 };
@@ -97,8 +102,15 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
           }
           return { rows: [], rowCount: 1 };
         }
-        if (sql.includes('SELECT 1 FROM tv_projects') && sql.includes('FOR UPDATE')) {
-          return String(params[1]) === 'p1' ? { rows: [{ '?column?': 1 }], rowCount: 1 } : { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return String(params[1]) === 'p1'
+            ? { rows: [{ owner_member_id: 'mem-1', visibility: 'team' }], rowCount: 1 }
+            : { rows: [], rowCount: 0 };
+        }
+        if ((sql.includes('SELECT 1 FROM tv_projects') || sql.includes('SELECT owner_member_id FROM tv_projects')) && sql.includes('FOR UPDATE')) {
+          return String(params[1]) === 'p1'
+            ? { rows: [{ '?column?': 1, owner_member_id: 'mem-1' }], rowCount: 1 }
+            : { rows: [], rowCount: 0 };
         }
         if (sql.includes('UPDATE tv_upload_sessions')) return { rows: [], rowCount: 0 };
         if (sql.includes('DELETE FROM tv_projects')) {
@@ -148,12 +160,12 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
             rowCount: matching.length,
           };
         }
-        if (sql.includes('SELECT project_id, story_id, draft FROM tv_interactive_stories')) {
+        if (sql.includes('FROM tv_interactive_stories') && sql.includes('story_id=$2')) {
           const storyId = String(params[1]);
           const projectId = params[2] as string | undefined;
           const row = stories.get(storyId);
           if (!row || (projectId && row.project_id !== projectId)) return { rows: [], rowCount: 0 };
-          return { rows: [row], rowCount: 1 };
+          return { rows: [{ ...row, owner_member_id: 'mem-1' }], rowCount: 1 };
         }
         if (sql.includes('INSERT INTO tv_interactive_stories')) {
           const projectId = String(params[1]);
@@ -441,13 +453,16 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     const client = {
       async query(sql: string, params: unknown[] = []) {
         if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: TEST_ACTOR.memberId, visibility: 'team' }], rowCount: 1 };
+        }
         if (sql.includes('SELECT graph::text, revision::text FROM tv_canvases')) {
           return { rows: [{ graph: graphText, revision: '1' }], rowCount: 1 };
         }
         if (sql.includes('SELECT auth_user_id FROM tv_auth_sessions')) {
           return { rows: [{ auth_user_id: 'auth-u-1' }], rowCount: 1 };
         }
-        if (sql.includes('SELECT 1 FROM tv_canvases c JOIN tv_auth_sessions s')) {
+        if (sql.includes('SELECT 1 FROM tv_canvases c') && sql.includes('JOIN tv_auth_sessions s')) {
           return { rows: [{ '?column?': 1 }], rowCount: 1 };
         }
         if (sql.includes('INSERT INTO tv_quote_confirmations')) {
@@ -611,7 +626,7 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     const mockClient = {
       async query(sql: string, params: unknown[] = []) {
         if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
-        if (sql.includes('FROM tv_canvases c JOIN tv_auth_sessions')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
+        if (sql.includes('FROM tv_canvases c') && sql.includes('JOIN tv_auth_sessions')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
         if (sql.includes('INSERT INTO tv_quote_confirmations')) return { rows: [], rowCount: 1 };
         if (sql.includes('SELECT 1 FROM tv_quote_confirmations')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
         if (sql.includes('INSERT INTO tv_dag_runs')) return { rows: [], rowCount: 1 };
@@ -650,6 +665,9 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
         return mockClient;
       },
       async query(sql: string) {
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: TEST_ACTOR.memberId, visibility: 'team' }], rowCount: 1 };
+        }
         if (sql.includes('SELECT graph::text, revision::text FROM tv_canvases')) {
           return { rows: [{ graph: graphText, revision: '1' }], rowCount: 1 };
         }
@@ -738,12 +756,17 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     const scopedCard = (await scopedPreviewRes.json()) as {
       quoteId: string;
       baselineCost: string;
+      nodeId?: string;
       nodeIds?: string[];
       pricedNodeIds: string[];
     };
     assert.equal(scopedCard.baselineCost, '10', 'only the priced video node incurs credit cost; editor is 0 credits');
     assert.deepEqual(scopedCard.pricedNodeIds, [firstVideoNode.id]);
-    assert.deepEqual(scopedCard.nodeIds, [firstVideoNode.id, 'n-editor'].sort());
+    assert.equal(
+      scopedCard.nodeId,
+      firstVideoNode.id,
+      'canonical billable quote scope excludes non-billable editor to match internal preview/produce (OPEND-8556)',
+    );
 
     const scopedConfirmRes = await app.request(`/projects/p1/quote-confirmations/${scopedCard.quoteId}/confirm`, {
       method: 'POST',
@@ -776,7 +799,15 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     } as unknown as Transport;
 
     const genApp = withActor(new Hono<CloudEnv>());
-    genApp.route('/generation', generation({} as unknown as Pool, fakeBus, { sseMaxLifetimeMs: 25, sseHeartbeatMs: 1000 }));
+    const sseDb = {
+      async query(sql: string) {
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: TEST_ACTOR.memberId, visibility: 'team' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+    } as unknown as Pool;
+    genApp.route('/generation', generation(sseDb, fakeBus, { sseMaxLifetimeMs: 25, sseHeartbeatMs: 1000 }));
 
     const sseRes = await genApp.request('/generation/events?projectId=p1');
     assert.equal(sseRes.status, 200);
@@ -785,6 +816,107 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.match(sseText, /event: reconnect/);
     assert.match(sseText, /"type":"reconnect"/);
     assert.match(sseText, /retry: 1000/);
+  });
+
+  it('T1-08b: team workspace SSE /events filters out private project, unowned adapt-studio, unscoped, and downgraded events', async () => {
+    const teamActor = {
+      ...TEST_ACTOR,
+      workspaceId: 'ws-team-sse',
+      workspaceType: 'team' as const,
+      memberId: 'mem-teammate',
+      appUserId: 'usr-teammate',
+      role: 'editor' as const,
+      writable: true,
+    };
+    const projectMeta = new Map<string, { owner_member_id: string; visibility: 'private' | 'team' }>([
+      ['priv-other', { owner_member_id: 'mem-owner', visibility: 'private' }],
+      ['team-shared', { owner_member_id: 'mem-owner', visibility: 'team' }],
+      ['priv-mine', { owner_member_id: 'mem-teammate', visibility: 'private' }],
+    ]);
+    const jobOwners = new Map<string, string>([
+      ['job-other-adapt', 'mem-owner'],
+      ['job-my-adapt', 'mem-teammate'],
+    ]);
+    const sseDb = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          const row = projectMeta.get(String(params[1]));
+          const wsType = String(params[2]);
+          const memberId = String(params[3]);
+          const readable = row && (wsType !== 'team' || row.owner_member_id === memberId || row.visibility === 'team');
+          return { rows: readable ? [row] : [], rowCount: readable ? 1 : 0 };
+        }
+        if (sql.includes('FROM tv_jobs WHERE workspace_id = $1 AND job_id = $2 AND amr_workspace_member_id = $3')) {
+          const ok = jobOwners.get(String(params[1])) === String(params[2]);
+          return { rows: ok ? [{ '?column?': 1 }] : [], rowCount: ok ? 1 : 0 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+    } as unknown as Pool;
+
+    let activeSubscriber: EventEmitter | null = null;
+    class ControlledSubscriber extends EventEmitter {
+      async psubscribe() {
+        activeSubscriber = this;
+        const prefix = `tv:events:ws:${teamActor.workspaceId}:`;
+        setTimeout(() => {
+          this.emit('pmessage', prefix + '*', prefix + 'proj:priv-other', JSON.stringify({ type: 'job:progress', projectId: 'priv-other', jobId: 'j-secret' }));
+          this.emit('pmessage', prefix + '*', prefix + 'proj:team-shared', JSON.stringify({ type: 'job:progress', projectId: 'team-shared', jobId: 'j-team' }));
+          this.emit('pmessage', prefix + '*', prefix + 'proj:priv-mine', JSON.stringify({ type: 'canvas:updated', projectId: 'priv-mine' }));
+          this.emit('pmessage', prefix + '*', prefix + 'proj:adapt-studio', JSON.stringify({ type: 'job:progress', projectId: 'adapt-studio', jobId: 'job-other-adapt' }));
+          this.emit('pmessage', prefix + '*', prefix + 'proj:adapt-studio', JSON.stringify({ type: 'job:progress', projectId: 'adapt-studio', jobId: 'job-my-adapt' }));
+          this.emit('pmessage', prefix + '*', prefix + 'unscoped:topic', JSON.stringify({ type: 'internal', secret: true }));
+        }, 5);
+      }
+      disconnect() {}
+    }
+
+    const fakeBus = { client: { duplicate: () => new ControlledSubscriber() } } as unknown as Transport;
+    const genApp = new Hono<CloudEnv>();
+    genApp.use('*', async (c, next) => {
+      c.set('actor', teamActor);
+      await next();
+    });
+    genApp.route('/generation', generation(sseDb, fakeBus, { sseMaxLifetimeMs: 60, sseHeartbeatMs: 1000 }));
+
+    // 1. Workspace-wide /events stream (no projectId, as opened by CloudStudio.tsx)
+    const wsRes = await genApp.request('/generation/events');
+    assert.equal(wsRes.status, 200);
+    const wsText = await wsRes.text();
+    assert.ok(activeSubscriber);
+    assert.doesNotMatch(wsText, /priv-other/);
+    assert.doesNotMatch(wsText, /j-secret/);
+    assert.doesNotMatch(wsText, /job-other-adapt/);
+    assert.doesNotMatch(wsText, /"secret":true/);
+    assert.match(wsText, /"projectId":"team-shared"/);
+    assert.match(wsText, /"projectId":"priv-mine"/);
+    assert.match(wsText, /"jobId":"job-my-adapt"/);
+
+    // 2. Project-scoped /events stream blocks mid-stream team -> private visibility downgrade
+    class DowngradeSubscriber extends EventEmitter {
+      async psubscribe() {
+        const prefix = `tv:events:ws:${teamActor.workspaceId}:`;
+        setTimeout(() => {
+          this.emit('pmessage', prefix + '*', prefix + 'proj:team-shared', JSON.stringify({ type: 'job:progress', projectId: 'team-shared', seq: 1 }));
+        }, 5);
+        setTimeout(() => {
+          projectMeta.set('team-shared', { owner_member_id: 'mem-owner', visibility: 'private' });
+          this.emit('pmessage', prefix + '*', prefix + 'proj:team-shared', JSON.stringify({ type: 'job:progress', projectId: 'team-shared', seq: 2 }));
+        }, 25);
+      }
+      disconnect() {}
+    }
+    const downgradeApp = new Hono<CloudEnv>();
+    downgradeApp.use('*', async (c, next) => {
+      c.set('actor', teamActor);
+      await next();
+    });
+    downgradeApp.route('/generation', generation(sseDb, { client: { duplicate: () => new DowngradeSubscriber() } } as unknown as Transport, { sseMaxLifetimeMs: 70, sseHeartbeatMs: 1000 }));
+    const scopedRes = await downgradeApp.request('/generation/events?projectId=team-shared');
+    assert.equal(scopedRes.status, 200);
+    const scopedText = await scopedRes.text();
+    assert.match(scopedText, /"seq":1/);
+    assert.doesNotMatch(scopedText, /"seq":2/);
   });
 
   it('hardening: sanitizes URIs/401/5xx/truncated JSON, preserves quote reference & transitive dependencies, and validates 4:3/3:4 project aspect ratios', async () => {
@@ -896,6 +1028,9 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
         if (sql.includes('INSERT INTO tv_canvases')) {
           insertedCanvasGraph = params[3] as Record<string, unknown>;
           return { rows: [{ id: 'c-16x9', revision: '1', graph: insertedCanvasGraph, nodePositions: {} }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects p')) {
+          return { rows: [{ owner_member_id: 'mem-1', visibility: 'team' }], rowCount: 1 };
         }
         if (sql.includes('SELECT 1 FROM tv_canvases WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3')) {
           return params[2] === 'c-missing' ? { rows: [], rowCount: 0 } : { rows: [{ '?column?': 1 }], rowCount: 1 };

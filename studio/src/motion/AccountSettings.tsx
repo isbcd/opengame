@@ -840,10 +840,20 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       }
       void refresh(false, true);
     };
+    const resync = () => {
+      if (cloud && isCloudSignOutDispatch()) return;
+      if (cloud) {
+        invalidateCloudAccountSummary();
+        invalidateCloudBillingSummary();
+      }
+      void refresh(false, true);
+    };
     window.addEventListener('motion:account-changed', update);
+    window.addEventListener('motion:account-resync', resync);
     return () => {
       request.current++;
       window.removeEventListener('motion:account-changed', update);
+      window.removeEventListener('motion:account-resync', resync);
     };
   }, [enabled, eager, cloud, refresh]);
   useEffect(() => {

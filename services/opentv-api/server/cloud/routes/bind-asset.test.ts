@@ -95,6 +95,9 @@ function createBindAssetMockDb(init?: {
       if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') {
         return { rows: [], rowCount: 0 };
       }
+      if (text.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+        return { rows: [{ owner_member_id: 'mem_test', visibility: 'team' }], rowCount: 1 };
+      }
       if (text.includes('FROM tv_canvases') && text.includes('FOR UPDATE')) {
         const [ws, proj, cid] = params as [string, string, string | null];
         if (ws === 'ws_test' && proj === 'proj_1' && (!cid || cid === 'canvas_1')) {

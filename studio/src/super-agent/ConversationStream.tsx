@@ -192,6 +192,14 @@ import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
+import {
+  clearRecoveredWorkspaceDraft,
+  readRecoveredWorkspaceDraft,
+  registerWorkspaceSwitchDirtyCheck,
+  stashRecoveredWorkspaceDraft,
+  subscribeRecoveredWorkspaceDraft,
+  type RecoveredWorkspaceDraft,
+} from '../../../shared/workspace-switch-guard';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 import {
   resolveChatFollowUpPlaceholder,
@@ -413,6 +421,8 @@ export function ConversationStream({
   onOpenExternalMirrorPreview,
   loading,
   loadFailed,
+  loadFailureStatus = null,
+  onBackHome,
   sending,
   externalPendingSubmission = null,
   stopping = false,
@@ -514,6 +524,8 @@ export function ConversationStream({
   onOpenExternalMirrorPreview?: () => void;
   loading: boolean;
   loadFailed: boolean;
+  loadFailureStatus?: number | null;
+  onBackHome?: () => void;
   sending: boolean;
   externalPendingSubmission?: {
     id: string;
@@ -1338,16 +1350,61 @@ export function ConversationStream({
     focusComposerAfterModeChange();
   };
 
+  const [recoveredWorkspaceDraft, setRecoveredWorkspaceDraft] = useState<RecoveredWorkspaceDraft | null>(() =>
+    readRecoveredWorkspaceDraft(),
+  );
+  const [copiedRecoveredDraft, setCopiedRecoveredDraft] = useState(false);
+
+  useEffect(() => {
+    setRecoveredWorkspaceDraft(readRecoveredWorkspaceDraft());
+    return subscribeRecoveredWorkspaceDraft(() => {
+      setRecoveredWorkspaceDraft(readRecoveredWorkspaceDraft());
+      setCopiedRecoveredDraft(false);
+    });
+  }, []);
+
+  // Protect unsent text & attachments across workspace switches (OPEND-8266 review #03).
+  useEffect(() => {
+    if (!active) return;
+    return registerWorkspaceSwitchDirtyCheck('super-agent-composer', () => {
+      const snapshot = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
+      const manualText = exampleDraftRef.current && hasUntouchedExample(snapshot, exampleDraftRef.current)
+        ? ''
+        : snapshot.text.trim();
+      const attachmentCount = attachmentsRef.current.length;
+      if (!manualText && attachmentCount === 0) return null;
+      return {
+        label: 'super-agent-composer',
+        text: manualText,
+        attachmentCount,
+      };
+    });
+  }, [active, text, segments, inlineMentions]);
+
   // Swap the single editor before paint. Read the outgoing attachment list from the
   // previous commit, since a new handoff can supply its own resources with the route.
   useLayoutEffect(() => {
     const previous = previousDraft.current;
     previousDraft.current = { draftStudio, draftOwner, effectiveScopeKey, attachments };
-    if (previous.effectiveScopeKey === effectiveScopeKey) return;
+    if (previous.effectiveScopeKey === effectiveScopeKey && previous.draftOwner === draftOwner) return;
     const drafts = studioDrafts.current;
     const starter = pendingStarter.current;
     pendingStarter.current = null;
     if (previous.draftOwner !== draftOwner) {
+      const leavingConcreteOwner = Boolean(previous.draftOwner && !previous.draftOwner.startsWith('cloud:|'));
+      if (leavingConcreteOwner) {
+        const content = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
+        const manualText = exampleDraftRef.current && hasUntouchedExample(content, exampleDraftRef.current)
+          ? ''
+          : content.text.trim();
+        if (manualText || previous.attachments.length > 0) {
+          stashRecoveredWorkspaceDraft({
+            text: manualText,
+            attachmentCount: previous.attachments.length,
+            sourceOwner: previous.draftOwner ?? '',
+          });
+        }
+      }
       drafts.clear();
     } else if (previous.draftStudio === draftStudio) {
       return;
@@ -3465,10 +3522,27 @@ export function ConversationStream({
           <div className="om-empty om-sa-empty-state" role="alert">
             <RemixIcon name="error-warning-line" size={28} />
             <h2>{t('Could not load conversation')}</h2>
-            <Button variant="ghost" className="om-button h-auto" onClick={onRetryLoad}>
-              <RemixIcon name="refresh-line" size={15} />
-              <span>{t('Retry')}</span>
-            </Button>
+            {(loadFailureStatus === 403 || loadFailureStatus === 404) && (
+              <p className="om-muted">{t('This conversation is unavailable or belongs to another workspace.')}</p>
+            )}
+            <div className="om-sa-empty-state-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+              {onBackHome && (loadFailureStatus === 403 || loadFailureStatus === 404) && (
+                <Button variant="primary" className="om-button h-auto" onClick={onBackHome}>
+                  <RemixIcon name="arrow-left-line" size={15} />
+                  <span>{t('Back to home')}</span>
+                </Button>
+              )}
+              <Button variant="ghost" className="om-button h-auto" onClick={onRetryLoad}>
+                <RemixIcon name="refresh-line" size={15} />
+                <span>{t('Retry')}</span>
+              </Button>
+              {onBackHome && loadFailureStatus !== 403 && loadFailureStatus !== 404 && (
+                <Button variant="ghost" className="om-button h-auto" onClick={onBackHome}>
+                  <RemixIcon name="arrow-left-line" size={15} />
+                  <span>{t('Back to home')}</span>
+                </Button>
+              )}
+            </div>
           </div>
         ) : (() => {
           const optimisticMessage: SuperAgentMessage | null = effectivePendingSubmission
@@ -4031,6 +4105,56 @@ export function ConversationStream({
               </Button>
             </div>
           )}
+          {active && recoveredWorkspaceDraft && !hasPendingApproval && !editingQueuedId && (() => {
+            const trimmedDraft = recoveredWorkspaceDraft.text.trim();
+            const preview = trimmedDraft.length > 64 ? `${trimmedDraft.slice(0, 64)}…` : trimmedDraft;
+            const summary = trimmedDraft
+              ? t('Saved unsent draft from previous workspace: {preview}', { preview })
+              : t('{count} unsent attachment(s) cleared after workspace switch', {
+                  count: recoveredWorkspaceDraft.attachmentCount,
+                });
+            return (
+              <div
+                className="om-sa-composer-edit-banner"
+                data-testid="workspace-recovered-draft-banner"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="om-sa-composer-edit-info">
+                  <RemixIcon name="file-copy-line" size={14} />
+                  <span>{summary}</span>
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  {trimmedDraft && (
+                    <Button
+                      variant="plain"
+                      type="button"
+                      className="om-sa-composer-edit-cancel"
+                      data-testid="workspace-recovered-draft-copy"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(recoveredWorkspaceDraft.text).catch(() => {});
+                        setCopiedRecoveredDraft(true);
+                      }}
+                    >
+                      {copiedRecoveredDraft ? t('Copied') : t('Copy draft')}
+                    </Button>
+                  )}
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="om-sa-composer-edit-cancel"
+                    data-testid="workspace-recovered-draft-clear"
+                    onClick={() => {
+                      clearRecoveredWorkspaceDraft();
+                      setCopiedRecoveredDraft(false);
+                    }}
+                  >
+                    {t('Dismiss')}
+                  </Button>
+                </span>
+              </div>
+            );
+          })()}
           {(() => {
             const inlineKeySet = new Set(inlineMentions.map(resourceKey));
             const trayAttachments = attachments.filter(att => !inlineKeySet.has(resourceKey(att)));

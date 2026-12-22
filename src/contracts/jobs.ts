@@ -50,6 +50,7 @@ export const uploadCommitPayloadSchema = z.object({
   workspaceId: uuidSchema,
   uploadId: uuidSchema,
   userId: uuidSchema.optional(),
+  ownerMemberId: z.string().min(1).max(128).optional(),
   purpose: z.enum(['library_asset', 'project_asset', 'project_archive']),
   targetProjectId: uuidSchema.optional(),
   targetAssetId: uuidSchema.optional(),
@@ -64,6 +65,8 @@ export const uploadCommitPayloadSchema = z.object({
 export const urlFetchPayloadSchema = z.object({
   jobId: uuidSchema,
   workspaceId: uuidSchema,
+  userId: uuidSchema.optional(),
+  ownerMemberId: z.string().min(1).max(128).optional(),
   url: z.string().url().max(2048),
   targetProjectId: uuidSchema.optional(),
   targetAssetId: uuidSchema.optional(),
@@ -184,6 +187,8 @@ export const generatePreviewProxyPayloadSchema = z.object({
  */
 export const shelfIndexPayloadSchema = z.object({
   workspaceId: uuidSchema,
+  ownerUserId: uuidSchema.optional(),
+  ownerMemberId: z.string().min(1).max(128).optional(),
   projectId: z.string().min(1).max(128),
   revision: z.string().min(1).max(256),
   path: z.string().min(1).max(1024),
@@ -228,6 +233,8 @@ export function libraryCopyName(name: string): string {
 
 export const libraryCopyPayloadSchema = z.object({
   workspaceId: uuidSchema,
+  ownerUserId: uuidSchema.optional(),
+  ownerMemberId: z.string().min(1).max(128).optional(),
   sha256: sha256Schema,
   sourceId: uuidSchema,
   name: z.string().min(1).max(LIBRARY_COPY_NAME_MAX),
@@ -252,7 +259,12 @@ export const mediaIngestJobSchemas = {
   inline_video_preview: inlineVideoPreviewPayloadSchema,
   generate_preview_proxy: generatePreviewProxyPayloadSchema,
   shelf_index: shelfIndexPayloadSchema,
-  index_chat_outputs: z.object({ workspaceId: uuidSchema, projectId: z.string().min(1).max(128) }),
+  index_chat_outputs: z.object({
+    workspaceId: uuidSchema,
+    projectId: z.string().min(1).max(128),
+    ownerUserId: uuidSchema.optional(),
+    ownerMemberId: z.string().min(1).max(128).optional(),
+  }),
   library_move: libraryMovePayloadSchema,
   export_archive: exportArchivePayloadSchema,
   library_copy: libraryCopyPayloadSchema,
