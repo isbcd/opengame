@@ -105,11 +105,11 @@ const gameScopedTools = [
 
 const gameToolsByName = new Map(gameScopedTools.map(tool => [tool.name, tool]));
 
-// Design read supports both listing mounted design projects and inspecting one by projectId.
+// Design read supports both listing mounted design projects (with optional pagination) and inspecting one by projectId.
 export const pilotDesignReadSchema = buildScopedKernelTool(
   'opendesign_project_read',
   'List mounted design projects or read the mount of a design project in this conversation.',
-  [],
+  ['limit', 'cursor'],
   { action: ['get', 'list'] },
   { studios: ['design'], projectIdRequired: false },
 ).inputSchema;

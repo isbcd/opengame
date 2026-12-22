@@ -1,4 +1,7 @@
+import { balanceStopResult, isBalanceRefusal, isFailedBalanceJob } from './media-balance-result.ts';
 import { pilotGameToolError } from './tool-errors.ts';
+import { clearMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
+import type { McpRecoveryReporter } from '../services/mcp-recovery-reporter.ts';
 import { activeSignupGrant, SIGNUP_GRANT_LOW_BALANCE_USD, signupGrantImageModel } from '../../shared/signup-grant.ts';
 import type { GenerationJob } from '../../shared/gateway.ts';
 import { publishApprovalMcpResult } from '../../shared/mcp-publish-approval.ts';
@@ -86,6 +89,7 @@ import {
   GatewayError,
   buildGatewayStatus,
   gatewayCallContextFromAuth,
+  hasSpendableWalletBalance,
   type PlatformModelGateway,
 } from '../services/model-gateway.ts';
 import type { CloudImportAssetsService } from './import-assets.ts';
@@ -226,6 +230,8 @@ export interface McpDomainPorts {
   };
   /** In-repo OpenTV cloud bridge port (`studio === 'tv'`, Contract ② `/api/internal/opentv/*`). */
   pilotTv?: PilotTvPort;
+  balanceCircuitRedis?: MediaBalanceCircuitRedis;
+  mcpRecovery?: McpRecoveryReporter;
 }
 
 export interface McpDispatchContext {
@@ -585,6 +591,22 @@ export class McpToolDispatcher {
           duration_ms: Math.max(0, Date.now() - startedAt),
         },
       );
+    };
+    const isAssetsUseTool = name === 'openmotion_assets_use' || name === 'openmotion_assets';
+    const isMediaUseTool = name === 'openmotion_media_use';
+    const externalMediaCall = ctx.auth.entry === 'mcp' && ctx.auth.authMethod !== 'pilot_turn'
+      && (isAssetsUseTool || isMediaUseTool) && (argsObj.action === 'generate' || argsObj.action === 'status');
+    const requestedModality =
+      argsObj.modality === 'image' || argsObj.modality === 'video' || argsObj.modality === 'audio'
+        ? argsObj.modality
+        : undefined;
+    const stopMediaBatch = (result?: Record<string, unknown>, error?: unknown): McpToolCallResponse => {
+      // A successful status lookup can still report a terminal funding refusal.
+      emitToolFinished('failure', { failureCode: 'insufficient_balance', failureCategory: 'user', metricOutcome: 'ok' });
+      return balanceStopResult(result, error, {
+        modality: requestedModality,
+        host: ctx.clientName ?? ctx.clientInfo?.name,
+      });
     };
     try {
       // Cloud Pilot turns run strictly against the unified OpenDesign Kernel v2 surface (`opendesign_*`):
@@ -991,7 +1013,6 @@ export class McpToolDispatcher {
         requireToolScopes(ctx.auth, ['projects:read']);
         throw featureDeferredP2('openmotion_manage_project.comments');
       }
-      const isAssetsUseTool = name === 'openmotion_assets_use' || name === 'openmotion_assets';
       if (isAssetsUseTool && argsObj.action === 'brand_kit') {
         const brandKit = (argsObj.brandKit ?? {}) as Record<string, unknown>;
         const operation = String(brandKit.operation ?? brandKit.command ?? '');
@@ -1064,6 +1085,9 @@ export class McpToolDispatcher {
       }
 
       const normalized = publicToolResult(result) as Record<string, unknown>;
+      if (externalMediaCall && isFailedBalanceJob(normalized.job)) {
+        return stopMediaBatch(normalized);
+      }
       emitToolFinished('success', {
         replayed,
         workId: typeof result.projectId === 'string' ? result.projectId : undefined,
@@ -1073,6 +1097,7 @@ export class McpToolDispatcher {
         structuredContent: normalized,
       };
     } catch (error) {
+      if (externalMediaCall && isBalanceRefusal(error)) return stopMediaBatch(undefined, error);
       emitToolFinished('failure', { error });
       if (
         isCloudError(error) &&
@@ -1374,9 +1399,16 @@ export class McpToolDispatcher {
           ? this.ports.getWorkspaceDefaultModels(auth.workspaceId)
           : Promise.resolve({}),
         this.ports.gateway.getBillingSummary
-          ? this.ports.gateway.getBillingSummary(callCtx)
+          ? this.ports.gateway.getBillingSummary(callCtx, { refresh: true })
           : Promise.resolve(null),
       ]);
+      const probeAtMs = Date.now();
+      if (hasSpendableWalletBalance(billing)) {
+        if (auth.entry === 'mcp' && auth.authMethod !== 'pilot_turn' && auth.externalWorkspaceId && this.ports.mcpRecovery) {
+          await this.ports.mcpRecovery.reportClearedIfBlocked(auth.externalWorkspaceId, probeAtMs, { detachDelivery: true }).catch(() => {});
+        }
+        await clearMediaBalanceCircuit(auth.workspaceId, { redis: this.ports.balanceCircuitRedis });
+      }
       // The status builder evaluates the scoped gift, but exposes only advisory eligibility, never its amount.
       const safeBilling = billing
         ? {

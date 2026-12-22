@@ -10,7 +10,7 @@ import { trackV2ElementClicked } from '../../motion/trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
 import { useCloudAccountEpoch, useIsKnownCloudGuest } from '../../utils/cloudRuntime';
-import { designClient } from '../designClient';
+import { designClient, setPendingDesignRecreateTemplate } from '../designClient';
 import { DesignTemplateDetailModal } from '../DesignTemplateDetailModal';
 import { ScaledPreviewThumb } from '../ScaledPreviewThumb';
 import type { DesignTabId } from './DesignSceneTabs';
@@ -83,6 +83,12 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
   };
 
   const useWithAgent = async (tpl: DesignTemplateSummary) => {
+    if (onSelectDesignScene) {
+      setPendingDesignRecreateTemplate(tpl);
+      setPreviewIdx(null);
+      onSelectDesignScene(tpl.scenario);
+      return;
+    }
     const prompt = designBriefPrompt({
       scenario: tpl.scenario,
       brief: tpl.examplePrompt || `Adapt the "${tpl.title}" template for my project.`,

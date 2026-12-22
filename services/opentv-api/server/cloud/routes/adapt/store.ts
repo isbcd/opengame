@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { cloudPrefix } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { requiresPlatformResolver } from '../../../../../../packages/opentv-shared/remake-link.ts';
 import { digest as hash } from '../../auth/amr.ts';
 import { resolvePublicUrl } from '../../workers/media/url.ts';
 import { digest, name } from '../projects/common.ts';
@@ -16,6 +17,7 @@ export const samples = ([
 }));
 
 export const reference = z.strictObject({
+  locale: z.enum(['zh-CN', 'en-US', 'ja-JP', 'ko-KR']).optional(),
   blobSha256: digest.optional(), fileHash: digest.optional(), storyText: z.string().trim().min(1).max(15000).optional(),
   videoUrl: z.string().trim().min(1).max(8192).optional(), sampleId: name.optional(),
   title: name.optional(), aspectRatio: z.enum(['9:16','16:9','1:1']).optional(), force: z.boolean().optional(),
@@ -23,13 +25,19 @@ export const reference = z.strictObject({
 }).refine(x => [x.storyText, x.videoUrl, x.sampleId, x.blobSha256 ?? x.fileHash].filter(Boolean).length === 1
   && (!x.blobSha256 || !x.fileHash || x.fileHash === x.blobSha256) && (!x.endSec || x.endSec > (x.startSec ?? 0)));
 
-export async function source(input: z.infer<typeof reference>) {
+export async function source(input: z.infer<typeof reference>, platformScope?: string) {
   const sha = input.blobSha256 ?? input.fileHash;
   const sample = samples.find(s => s.id === input.sampleId);
   if (input.sampleId && !sample) return;
   let url = input.videoUrl;
+  let scope = '';
   if (url) {
-    if (!/\.(mp4|mov|webm)$/i.test(URL.parse(url)?.pathname ?? '')) return;
+    const parsed = URL.parse(url);
+    if (!parsed) return;
+    if (!/\.(mp4|mov|webm)$/i.test(parsed.pathname)) {
+      if (!platformScope || parsed.port || !requiresPlatformResolver(parsed)) return;
+      scope = platformScope;
+    }
     try {
       const { url: safe } = await resolvePublicUrl(url);
       safe.hash = '';
@@ -40,7 +48,7 @@ export async function source(input: z.infer<typeof reference>) {
     }
   }
   const kind = sha ? 'upload' : sample ? 'sample' : url ? 'direct_url' : 'story_text';
-  const key = hash(JSON.stringify([kind, sha ?? sample?.id ?? url ?? input.storyText, input.startSec ?? 0, input.endSec]));
+  const key = scope + hash(JSON.stringify([kind, sha ?? sample?.id ?? url ?? input.storyText, input.startSec ?? 0, input.endSec]));
   return { kind, key, sha, videoUrl: url ?? sample?.videoUrl, storyText: input.storyText,
     title: input.title ?? sample?.title ?? 'AdaptStudio', aspectRatio: input.aspectRatio ?? sample?.aspectRatio ?? '9:16' as const };
 }
@@ -53,11 +61,21 @@ export const draftSchema = z.looseObject({
   aspectRatio: z.enum(['9:16','16:9','1:1']).optional(),
   shots: z.array(z.looseObject({
     index: z.int().positive(), title: name.optional(), durationSec: z.number().positive().optional(),
+    camera: z.string().optional(), sceneId: z.string().optional(),
+    handoff: z.enum(['continue', 'reverse', 'reset']).optional(), timeJump: z.boolean().optional(),
+    joinedDurations: z.array(z.int().positive()).min(2).max(300).optional(),
+    lines: z.array(z.object({ speakerName: z.string().max(256), text: z.string().max(8000),
+      startSec: z.number(), endSec: z.number() })).max(60).optional(),
     visualPrompt: z.string().optional(), motionPrompt: z.string().optional(), dialogue: z.string().optional(),
   })).max(300).optional(),
 });
 export type Draft = z.infer<typeof draftSchema>;
-type Run = { draft?: Draft; workflow?: Record<string, unknown> };
+type Run = {
+  draft?: Draft;
+  workflow?: Record<string, unknown>;
+  proposals?: { jobId: string; proposal: { summary: string; action: string; prompt: string } }[];
+  filmCheck?: { asset: string; started: number; result?: import('./direction/film-review.ts').FilmReview };
+};
 
 // 0008 has a single text payload and no draft/manifest columns. Keep one versioned
 // document per source. Writers lock the source before merging a single run.

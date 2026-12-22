@@ -131,7 +131,7 @@ function requestBudget() {
   };
 }
 
-export function createMcpHttp(endpoint: McpEndpoint, appPublicOrigin: string | undefined) {
+export function createMcpHttp(endpoint: McpEndpoint, appPublicOrigin: string | undefined, path: '/mcp' | '/api/design/mcp') {
   const origin = appPublicOrigin && URL.parse(appPublicOrigin);
   const networks = proxyNetworks(endpoint.trustedProxyCidrs);
   const charge = requestBudget();
@@ -212,7 +212,7 @@ export function createMcpHttp(endpoint: McpEndpoint, appPublicOrigin: string | u
         await server.connect(transport);
         const headers = new Headers({ accept: 'application/json, text/event-stream', 'content-type': 'application/json' });
         if (typeof version === 'string') headers.set('mcp-protocol-version', version);
-        const response = await transport.handleRequest(new Request(new URL('/mcp', origin), { method: 'POST', headers }),
+        const response = await transport.handleRequest(new Request(new URL(path, origin), { method: 'POST', headers }),
           { parsedBody: message });
         if (listFailure) return reject(res, listFailure);
         res.statusCode = response.status;

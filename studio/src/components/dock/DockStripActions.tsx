@@ -5,7 +5,7 @@ import { useI18n } from "../../i18n/I18n";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type MouseEvent } from "react";
 import { CornersIn, CornersOut, DotsThree, X } from "../../icons/RemixIcons";
 import type { IDockviewHeaderActionsProps } from "dockview-react";
-import { IconButton, Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from "../ui";
+import { IconButton, Menu, MenuCheckboxItem, MenuItem, MenuSeparator, Tooltip } from "../ui";
 import { useDockLayoutStore } from "./dockLayoutStore";
 import { PANEL_DEFINITIONS, isPanelId, panelsInZone } from "./panelRegistry";
 import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
@@ -105,18 +105,22 @@ export function DockStripActions({
         <MenuSeparator />
         <MenuItem onClick={resetLayout}>{t("Reset layout")}</MenuItem>
       </Menu>
-      <IconButton
-        size="sm"
-        aria-label={maximized ? t("Restore panel") : t("Maximize panel")}
-        icon={maximized ? <CornersIn size={16} /> : <CornersOut size={16} />}
-        onClick={() => (maximized ? api.exitMaximized() : api.maximize())}
-      />
-      <IconButton
-        size="sm"
-        aria-label={t("Close group")}
-        icon={<X size={16} />}
-        onClick={() => api.close()}
-      />
+      <Tooltip label={maximized ? t("Restore panel") : t("Maximize panel")}>
+        <IconButton
+          size="sm"
+          aria-label={maximized ? t("Restore panel") : t("Maximize panel")}
+          icon={maximized ? <CornersIn size={16} /> : <CornersOut size={16} />}
+          onClick={() => (maximized ? api.exitMaximized() : api.maximize())}
+        />
+      </Tooltip>
+      <Tooltip label={t("Close group")}>
+        <IconButton
+          size="sm"
+          aria-label={t("Close group")}
+          icon={<X size={16} />}
+          onClick={() => api.close()}
+        />
+      </Tooltip>
     </div>
   ) : null;
   return (

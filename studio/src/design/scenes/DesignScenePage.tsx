@@ -21,7 +21,7 @@ import designArtwork from '../../motion/scene-art/studio-glass-sculpture.avif';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
 import { isDeferredP2Error } from '../../motion/p2Deferred';
 import { BrandKitPicker, type SelectedBrandKit } from '../BrandKitPicker';
-import { designClient, peekCachedDesignSkills, peekCachedDesignTemplates } from '../designClient';
+import { consumePendingDesignRecreateTemplate, designClient, peekCachedDesignSkills, peekCachedDesignTemplates } from '../designClient';
 import { DesignProjectList } from '../DesignProjectList';
 import { DesignTemplateDetailModal } from '../DesignTemplateDetailModal';
 import { ScaledPreviewThumb } from '../ScaledPreviewThumb';
@@ -81,6 +81,19 @@ export function DesignScenePage({
   const [skillOpen, setSkillOpen] = useState(false);
 
   const [selectedTemplates, setSelectedTemplates] = useState<DesignTemplateSummary[]>([]);
+  useEffect(() => {
+    if (!scenario) return;
+    const pending = consumePendingDesignRecreateTemplate();
+    if (!pending) return;
+    setSelectedTemplates(prev => (prev.some(x => x.id === pending.id) ? prev : [...prev, pending]));
+    const token = `@template:${pending.id}`;
+    const seed = pending.examplePrompt || `Adapt the "${pending.title}" template for my project.`;
+    setBrief(prev => {
+      const trimmed = prev.trim();
+      if (!trimmed) return `${token} ${seed}`;
+      return trimmed.includes(token) ? trimmed : `${trimmed} ${token}`;
+    });
+  }, [scenario?.id]);
   const [templates, setTemplates] = useState<DesignTemplateSummary[]>(() => initialTemplates ?? []);
   const [templateQuery, setTemplateQuery] = useState('');
   const [templatesLoading, setTemplatesLoading] = useState(() => Boolean(scenario && !initialTemplates));
