@@ -316,17 +316,45 @@ jobs:
           fi
           exit "$status"
       - name: Check game template rules
+        if: needs.policy.outputs.full == 'false'
         run: node --test tests/game-template-selftest.test.ts
+      - name: Cache public OpenTV npm downloads
+        if: needs.policy.outputs.full == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/opentv-npm-cache
+          key: opentv-npm-${{ runner.os }}-${{ hashFiles('services/opentv-api/package-lock.json') }}
+          restore-keys: opentv-npm-${{ runner.os }}-
       - name: Check source and Studio types
         if: needs.policy.outputs.full == 'true'
         run: |
-          (npm run check && npm run design:test && node --test --test-concurrency=4 tests/source-build-state.test.ts tests/runtime-env.test.ts tests/legacy-data-dir.test.ts tests/cloud-models.test.ts) &
-          p1=$!
           npm run typecheck:studio &
+          p1=$!
+          (
+            npm run typecheck:backend &&
+            npm --prefix services/opentv-api ci --cache "$RUNNER_TEMP/opentv-npm-cache" --prefer-offline --no-fund --no-audit --ignore-scripts &&
+            npm run typecheck:opentv:cloud &&
+            npm run test:opentv:cloud
+          ) &
           p2=$!
-          npm run typecheck:backend &
+          (
+            npm run build:observability &&
+            npm run typecheck:cloud &&
+            npm run models:test &&
+            npm run desktop:build:hosted &&
+            node --test --test-concurrency=3 tests/desktop-contracts.test.ts tests/desktop-security-audit.test.ts tests/desktop-showcase-e2e.test.ts
+          ) &
           p3=$!
-          (npm run models:test && npm run build:observability && npm run typecheck:cloud) &
+          (
+            npm run check &&
+            npm run design:test &&
+            node --test --test-concurrency=4 \
+              tests/game-template-selftest.test.ts \
+              tests/source-build-state.test.ts tests/runtime-env.test.ts tests/legacy-data-dir.test.ts tests/cloud-models.test.ts \
+              tests/connect-script.test.ts tests/connect-script-e2e.test.ts tests/local-atoms.test.ts tests/signed-config.test.ts \
+              tests/studio-preview-release.test.ts tests/orbit-cloud-test-sync.test.mjs tests/capture-retry.test.ts \
+              tests/composition-canvas.test.ts tests/short-form-discovery.test.ts tests/install-attribution-worker.test.ts
+          ) &
           p4=$!
           status=0
           for pid in "$p1" "$p2" "$p3" "$p4"; do
@@ -345,35 +373,6 @@ jobs:
           status=0
           wait "$p1" || status=1
           wait "$p2" || status=1
-          exit "$status"
-      - name: Cache public OpenTV npm downloads
-        if: needs.policy.outputs.full == 'true'
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/opentv-npm-cache
-          key: opentv-npm-${{ runner.os }}-${{ hashFiles('services/opentv-api/package-lock.json') }}
-          restore-keys: opentv-npm-${{ runner.os }}-
-      - name: Check OpenTV cloud, desktop contracts, capture and composition
-        if: needs.policy.outputs.full == 'true'
-        run: |
-          (
-            npm --prefix services/opentv-api ci --cache "$RUNNER_TEMP/opentv-npm-cache" --prefer-offline --no-fund --no-audit --ignore-scripts &&
-            npm run typecheck:opentv:cloud &&
-            npm run test:opentv:cloud
-          ) &
-          p1=$!
-          (
-            node --test --test-concurrency=4 tests/connect-script.test.ts tests/connect-script-e2e.test.ts tests/local-atoms.test.ts tests/signed-config.test.ts tests/studio-preview-release.test.ts tests/orbit-cloud-test-sync.test.mjs tests/capture-retry.test.ts tests/composition-canvas.test.ts tests/short-form-discovery.test.ts tests/install-attribution-worker.test.ts
-          ) &
-          p2=$!
-          (
-            npm run desktop:build:hosted && node --test --test-concurrency=3 tests/desktop-contracts.test.ts tests/desktop-security-audit.test.ts tests/desktop-showcase-e2e.test.ts
-          ) &
-          p3=$!
-          status=0
-          for pid in "$p1" "$p2" "$p3"; do
-            wait "$pid" || status=1
-          done
           exit "$status"
       - name: Measure component adoption and detached styles
         if: needs.policy.outputs.full == 'true'
