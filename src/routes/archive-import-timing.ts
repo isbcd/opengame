@@ -2,8 +2,8 @@ import type { NodeLensClient, NodeSpanHandle } from '@powerformer/lens/node';
 import { createMiddleware } from 'hono/factory';
 import { isCloudError } from '../contracts/errors.ts';
 import type { Logger } from '../infra/logger.ts';
-import { ArchiveValidationError } from '../services/project-archive-validation.ts';
-import type { ArchiveImportPhase } from '../services/project-archive-service.ts';
+import { observeArchiveImport } from '../infra/archive-import-telemetry.ts';
+import { ArchiveValidationError, type ArchiveImportPhase } from '../services/project-archive-service.ts';
 
 // Error text may include paths, request IDs, titles, or storage keys. Emit only fixed descriptions.
 function failureMessage(error: Error | undefined, status: number, phase: ArchiveImportPhase): string {
@@ -27,6 +27,14 @@ function failureMessage(error: Error | undefined, status: number, phase: Archive
   return 'Archive import failed.';
 }
 
+function readClock(): number {
+  try {
+    return performance.now();
+  } catch {
+    return NaN;
+  }
+}
+
 interface ImportProgress {
   phase: (next: ArchiveImportPhase) => void;
   bytes: number;
@@ -37,14 +45,14 @@ interface ImportProgress {
 export function archiveImportTiming(deps: { lens?: NodeLensClient; logger?: Logger }) {
   return createMiddleware<{ Variables: { archiveProgress?: ImportProgress } }>(async (c, next) => {
     const run = async (span?: NodeSpanHandle) => {
-      const started = performance.now();
+      const started = readClock();
       let last = started;
       let current: ArchiveImportPhase = 'receive';
       const durations = { receive: 0, hash: 0, lookup: 0, unzip: 0, validate: 0, create: 0, storage: 0 };
       const progress: ImportProgress = {
         bytes: Number(c.req.header('content-length')) || 0, files: 0, expandedBytes: 0,
         phase(nextPhase) {
-          const now = performance.now();
+          const now = readClock();
           durations[current] += now - last;
           last = now;
           current = nextPhase;
@@ -53,6 +61,7 @@ export function archiveImportTiming(deps: { lens?: NodeLensClient; logger?: Logg
       c.set('archiveProgress', progress);
       await next();
       progress.phase(current);
+      if (!Object.values(durations).every(Number.isFinite)) return;
       const fields = {
         durationMs: last - started, bodyBytes: progress.bytes,
         expandedBytes: progress.expandedBytes, fileCount: progress.files,
@@ -60,18 +69,28 @@ export function archiveImportTiming(deps: { lens?: NodeLensClient; logger?: Logg
         unzipMs: durations.unzip, validateMs: durations.validate,
         createMs: durations.create, storageMs: durations.storage,
       };
-      span?.setAttributes(fields);
+      observeArchiveImport(() => span?.setAttributes(fields));
       if (c.res.status >= 400) {
-        span?.setStatus(2);
-        deps.logger?.warn('Project archive import failed', {
+        observeArchiveImport(() => span?.setStatus(2));
+        observeArchiveImport(() => deps.logger?.warn('Project archive import failed', {
           ...fields, phase: current,
           code: isCloudError(c.error) ? c.error.code : c.res.status === 413 ? 'INVALID_ARGUMENT' : 'INTERNAL_ERROR',
           message: failureMessage(c.error, c.res.status, current),
-        });
+        }));
       } else {
-        deps.logger?.info('Project archive import completed', fields);
+        observeArchiveImport(() => deps.logger?.info('Project archive import completed', fields));
       }
     };
-    return deps.lens ? deps.lens.startSpan('project-archive.import', run) : run();
+    if (!deps.lens) return run();
+    // A tracer can fail before calling us, while next() runs, or on span close.
+    // Always return the original middleware promise, including its rejection.
+    let execution: Promise<void> | undefined;
+    const once = (span?: NodeSpanHandle) => execution ??= run(span);
+    try {
+      await deps.lens.startSpan('project-archive.import', once);
+    } catch {
+      // Fall back only if the tracer never started the request.
+    }
+    return once();
   });
 }

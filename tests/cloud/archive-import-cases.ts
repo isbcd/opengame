@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { it } from 'node:test';
+import type { NodeLensClient, NodeSpanHandle } from '@powerformer/lens/node';
+import type { CloudTrackingHandle } from '../../src/cloud-tracking.ts';
+import type { WorkUsableMilestoneService } from '../../src/services/work-usable-milestones.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
 import { apiUrl } from '../../shared/api-paths.ts';
 import { ARCHIVE_MANIFEST_NAME, buildProjectZip } from '../../src/services/project-archive-service.ts';
@@ -58,7 +61,78 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
     assert.equal(tooLarge.event.code, 'INVALID_ARGUMENT');
   });
 
-  it('keeps import independent of render diagnostics and preserves composition parse failures', async () => {
+  for (const fault of ['info', 'warn', 'setAttributes', 'setStatus', 'start', 'in-flight', 'finish', 'clock', 'tracking', 'milestone']) {
+    it(`preserves import responses and writes once when ${fault} fails`, async (t) => {
+      const h = createHarness();
+      let failures = 0;
+      const inject = (site: string) => {
+        if (site === fault) {
+          failures++;
+          throw new Error('telemetry unavailable');
+        }
+      };
+      const app = createArchivesRouter({
+        archives: h.archives,
+        resolveAuth: () => ({ ...h.authA, scopes: ['projects:write'], effectiveWriteAccess: 'writable' }),
+        logger: createLogger({ sink: level => inject(level) }),
+        lens: {
+          startSpan(_name: string, run: (span: Partial<NodeSpanHandle>) => Promise<void>) {
+            inject('start');
+            const result = run({
+              setAttributes: () => inject('setAttributes'),
+              setStatus: () => inject('setStatus'),
+            });
+            inject('in-flight');
+            return result.then(() => inject('finish'));
+          },
+        } as unknown as NodeLensClient,
+        cloudTracking: { trackWorkCreated: () => inject('tracking') } as unknown as CloudTrackingHandle,
+        workUsableMilestones: { recordWorkCreated: () => inject('milestone') } as unknown as WorkUsableMilestoneService,
+      });
+      const calls = t.mock.method(h.archives, 'importProjects');
+      const uploads = t.mock.method(h.storage, 'putBlobIfAbsent');
+      const valid = buildProjectZip(new Map([['index.html', Buffer.from('<main>Hello</main>')]]));
+      const corrupt = Buffer.from(valid);
+      corrupt[40] ^= 1;
+      const post = (zip: Buffer) => app.request(apiUrl('project-archives/import'), {
+        method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: new Uint8Array(zip),
+      });
+      if (fault === 'clock') {
+        const now = performance.now.bind(performance);
+        t.mock.method(performance, 'now', () => {
+          inject('clock');
+          return now();
+        });
+      }
+      const imported = await post(valid);
+      assert.equal(imported.status, 201);
+      assert.equal((await imported.json()).imported.length, 1);
+      const rejected = await post(corrupt);
+      assert.equal(rejected.status, 400);
+      assert.equal((await rejected.json()).code, 'INVALID_ARGUMENT');
+      assert.ok(failures > 0);
+      assert.equal(calls.mock.callCount(), 2);
+      assert.equal(uploads.mock.callCount(), 1);
+      assert.equal(h.pgClient.rows('projects').length, 1);
+    });
+  }
+
+  it('keeps phase callbacks out of the import and storage error paths', async () => {
+    const h = createHarness();
+    const phases: string[] = [];
+    const result = await h.archives.importProjects(h.authA, {
+      requestId: randomUUID(),
+      zipBytes: buildProjectZip(new Map([['index.html', Buffer.from('ok')]])),
+      onPhase(phase) {
+        phases.push(phase);
+        throw new Error('observer failed');
+      },
+    });
+    assert.equal(result.imported.length, 1);
+    assert.deepEqual(phases, ['lookup', 'unzip', 'validate', 'create', 'storage', 'create']);
+  });
+
+  it('imports HTML without traversing the DOM or parsing mounted documents', async () => {
     const h = createHarness();
     const upload = (html: string, sub = '') => h.archives.importProjects(h.authA, {
       requestId: randomUUID(),
@@ -68,9 +142,10 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
       ])),
     });
     const host = '<div data-composition-src="compositions/scene.html"></div>';
-    await assert.rejects(upload(host, '<!doctype html>'), { name: 'TypeError', message: /documentElement/ });
-    await assert.rejects(upload('<div>'.repeat(10_000)), { name: 'RangeError', message: /call stack/i });
-    assert.equal(h.storage.objects.size, 0);
+    assert.equal((await upload(host, '<!doctype html>')).imported.length, 1);
+    for (const depth of [4_000, 10_000]) {
+      assert.equal((await upload('<div>'.repeat(depth))).imported.length, 1);
+    }
     for (const html of [
       '', '\0binary', '<main><div><', '<style>{</style><script>let =</script>',
       '<div data-composition-id="root"></div>', '<img src="%EF%FF">', host,

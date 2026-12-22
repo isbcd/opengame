@@ -1,5 +1,6 @@
 import type { NodeLensClient } from '@powerformer/lens/node';
 import type { Logger } from '../infra/logger.ts';
+import { observeArchiveImport } from '../infra/archive-import-telemetry.ts';
 import { archiveImportTiming } from './archive-import-timing.ts';
 import { randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
@@ -234,17 +235,15 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
         const accountId = auth.appUserId ?? auth.userId;
         const traceId = sanitizeV2EntityId(requestId);
         for (const importedProject of result.imported) {
-          void deps.workUsableMilestones
-            ?.recordWorkCreated({
-              workId: importedProject.projectId,
-              workType: 'motion',
-              studio: 'motion',
-              authorAccountId: accountId,
-              workspaceId: auth.externalWorkspaceId ?? null,
-              createMode: 'import',
-            })
-            .catch(() => {});
-          deps.cloudTracking?.trackWorkCreated(
+          observeArchiveImport(() => deps.workUsableMilestones?.recordWorkCreated({
+            workId: importedProject.projectId,
+            workType: 'motion',
+            studio: 'motion',
+            authorAccountId: accountId,
+            workspaceId: auth.externalWorkspaceId ?? null,
+            createMode: 'import',
+          }));
+          observeArchiveImport(() => deps.cloudTracking?.trackWorkCreated(
             {
               accountId,
               workspaceId: auth.externalWorkspaceId ?? null,
@@ -262,7 +261,7 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
               caller,
               ...(clientApp ? { client_app: clientApp } : {}),
             },
-          );
+          ));
         }
       }
       return c.json(result, result.replayed ? 200 : 201);

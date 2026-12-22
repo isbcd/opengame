@@ -23,6 +23,7 @@ import {
   type ProjectType,
   type SessionMessageRole,
 } from '../db/schema/projects.ts';
+import { observeArchiveImport } from '../infra/archive-import-telemetry.ts';
 import { projectCompThumbsPrefix, workspaceBlobKey } from '../infra/storage.ts';
 import { validateInstruction, type SessionMessage } from '../../shared/conversation.ts';
 import {
@@ -371,9 +372,10 @@ export class WorkspaceService {
   ): Promise<CreatedProjectResult> {
     assertValidUuid(ctx.workspaceId, 'workspaceId');
     const title = safeTitle(input.title, 'Untitled Project');
-    const initialFiles = input.initialFiles?.length
-      ? [...input.initialFiles]
-      : buildBlankProjectFiles(title, input.namingLanguage);
+    const initialFiles =
+      input.initialFiles && input.initialFiles.length > 0
+        ? [...input.initialFiles]
+        : buildBlankProjectFiles(title, input.namingLanguage);
 
     interface PreparedInitFile {
       path: string;
@@ -397,9 +399,10 @@ export class WorkspaceService {
       seenPaths.add(safePath);
 
       if (file.sha256 && file.sizeBytes !== undefined) {
+        const scope: BlobScope = file.blobScope ?? 'workspace';
         prepared.push({
           path: safePath,
-          blobScope: file.blobScope ?? 'workspace',
+          blobScope: scope,
           sha256: file.sha256,
           sizeBytes: file.sizeBytes,
           mimeType: file.mimeType ?? getMimeType(safePath),
@@ -407,7 +410,10 @@ export class WorkspaceService {
           metadata: file.metadata,
         });
       } else {
-        const buffer = file.data ?? Buffer.from(file.content ?? '', 'utf8');
+        const buffer =
+          file.data !== undefined
+            ? file.data
+            : Buffer.from(file.content ?? '', 'utf8');
         const sha256 = sha256Hex(buffer);
         const mimeType = file.mimeType ?? getMimeType(safePath);
         const isText = file.isText ?? (file.content !== undefined || isTextProjectPath(safePath));
@@ -445,12 +451,12 @@ export class WorkspaceService {
       : null;
 
     // Upload all new workspace blobs to S3 CAS BEFORE PG transaction.
-    onPhase?.('storage');
+    observeArchiveImport(() => onPhase?.('storage'));
     for (const upload of toUpload.values()) {
       await this.storage.putBlobIfAbsent(upload.s3Key, upload.buffer, upload.mimeType);
     }
 
-    onPhase?.('create');
+    observeArchiveImport(() => onPhase?.('create'));
     const result = await this.db.transaction(async (tx) => {
       if (input.requestId && inputHash) {
         const receipts = await tx

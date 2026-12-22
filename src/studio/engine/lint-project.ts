@@ -50,11 +50,11 @@ function contentDigest(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
-export function isRemoteOrInlineUrl(url: string): boolean {
+function isRemoteOrInlineUrl(url: string): boolean {
   return /^(?:https?:|data:|blob:|mailto:|tel:|#)/i.test(url.trim());
 }
 
-export function isPlaceholder(src: string): boolean {
+function isPlaceholder(src: string): boolean {
   const trimmed = src.trim();
   return !trimmed || /^__[A-Z0-9_]+__$/.test(trimmed) || /\{\{[^}]+\}\}/.test(trimmed);
 }
