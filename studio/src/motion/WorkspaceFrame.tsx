@@ -58,7 +58,7 @@ import { trackMotion } from './tracking';
 import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
 import { ApplicationAccountMenu, WorkspaceUtilityActions } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
-import { FloatingHelpWidget, StageTopRightBar } from './AppsCornerEntries';
+import { HelpMenu, StageTopRightBar } from './AppsCornerEntries';
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
@@ -1196,6 +1196,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navStandaloneMcp = navPage.settings === 'mcp' && !navPage.mcpInSettings;
   const navSettings = navTemplatesPage || navStandaloneMcp ? null : navPage.settings;
   const navSuperAgentActive = navPage.superAgent && !navSettings && !navTemplatesPage;
+  const helpInDrawer = narrow && navSuperAgentActive && (!navPage.superAgentMode || Boolean(navPage.superAgentChat));
   const navCurrentPage = navTemplatesPage || navPage.explore || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings) || (navPage.skills && !navSettings) ? 'explore' : navStandaloneMcp ? 'mcp' : (navPage.plugins && !navSettings) ? 'plugins' : navSuperAgentActive ? 'agent' : null;
   const navEditorRoute = !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
   const navEditorActive = navEditorRoute && !navConnectionsOpen;
@@ -1235,9 +1236,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
     return undefined;
   })();
-  const isAgentOwnedHeader = navPage.superAgent && !navPage.settings && !navTemplatesPage;
-  const isEditorSurface = navEditorActive || (!navSettings && !navTemplatesPage && Boolean(navPage.designScene));
-  const showTopHeaderBase = !hostChrome && (!appSidebarOpen || narrow || (!isAgentOwnedHeader && !isEditorSurface));
+  const showMobileNavigation = narrow && !hostChrome;
   // Browse pages (Explore home, Model hubs, Community, MCP, Plugins, Skills) and standalone media generators
   // (Image, Video, Audio) show the global horizontal top bar with full-bleed width.
   // Browse destinations reached from Create and its search keep the workspace sidebar docked.
@@ -1277,7 +1276,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
   }, [dockWorkspaceRail, appSidebarOpen, updateAppSidebarOpen]);
   const showCollapsedWorkspaceBar = dockWorkspaceRail && !appSidebarOpen;
-  const showTopHeader = (narrow && showTopHeaderBase) || showCollapsedWorkspaceBar;
+  const showTopHeader = showMobileNavigation || showCollapsedWorkspaceBar;
   const bfBannerVisible = !hostChrome && bfBannerShown;
   const desktopApp = isDesktopApp();
   useEffect(() => {
@@ -1436,7 +1435,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
               />
             </div>
           )}
-          {!hostChrome && narrow && (
+          {showMobileNavigation && (
             <Dialog.Root open={appSidebarDrawerOpen} onOpenChange={setAppSidebarDrawerOpen}>
               <Dialog.Portal>
                 <Dialog.Backdrop className="hf-overlay-backdrop" />
@@ -1449,6 +1448,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                     {...appNavProps}
                     searchNavigation={sidebarSearchNavigation}
                     inDrawer
+                    showHelp={!editorRoute && helpInDrawer}
                     onPricingCheckout={markPricingCheckout}
                     onCollapse={() => setAppSidebarDrawerOpen(false)}
                     onAfterNavigate={() => setAppSidebarDrawerOpen(false)}
@@ -1580,7 +1580,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     </div>
     </Dialog.Root>
     <OverlayLayer {...overlaySharedProps} placement="portal" />
-    {!editorRoute && !hostChrome && <FloatingHelpWidget />}
+    {!editorRoute && !hostChrome && !helpInDrawer && <HelpMenu />}
     {cloudWeb && <EntitlementModalHost />}
     <MonetizationGateModal />
     {magi2Activated && (

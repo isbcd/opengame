@@ -34,12 +34,11 @@ import {
 import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } from '../utils/platformHost';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
-import { SidebarDownloadDesktopLink, TopBarRouterLink } from './AppsCornerEntries';
+import { SidebarFooterLinks, TopBarRouterLink } from './AppsCornerEntries';
 import { PricingEntry } from './PricingEntry';
 import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { BetaBadge } from './BetaBadge';
-import { CommunityLink } from './CommunityLink';
 import {
   mediaLabels,
   mediaNavDestination,
@@ -55,7 +54,6 @@ import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
-import { GitHubLink } from './GitHubLink';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
 import type { SoundTabId } from './soundTabs';
@@ -721,6 +719,7 @@ export function AppSidebar({
   onAfterNavigate,
   onPricingCheckout,
   inDrawer = false,
+  showHelp = false,
   workspaceOnly = false,
   showFooterAccount = false,
   visible = true,
@@ -730,6 +729,7 @@ export function AppSidebar({
   onAfterNavigate?: () => void;
   onPricingCheckout?: (entryId: string) => void;
   inDrawer?: boolean;
+  showHelp?: boolean;
   workspaceOnly?: boolean;
   showFooterAccount?: boolean;
   /** False while the docked sidebar is collapsed: it stays mounted (inert, zero width) but nothing in it is shown. */
@@ -1908,11 +1908,7 @@ export function AppSidebar({
             />
           </div>
         )}
-        <SidebarDownloadDesktopLink trackingPage={trackingPage} />
-        <div className="om-app-sidebar-links">
-          <CommunityLink />
-          <GitHubLink />
-        </div>
+        <SidebarFooterLinks trackingPage={trackingPage} showHelp={showHelp} />
       </div>
       {flyoutPortal}
     </aside>

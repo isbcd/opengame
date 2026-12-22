@@ -218,6 +218,27 @@ describe('Cloud Phase 1 feature gates', () => {
     }
   });
 
+  it.each([
+    ['/agent', 390, true],
+    ['/agent/review-chat', 375, true],
+    ['/agent/review-chat', 767, true],
+    ['/agent', 768, false],
+    ['/agent/review-chat', 1440, false],
+    ['/explore', 390, false],
+    ['/agent?mode=motion', 390, false],
+  ] as const)('places Help beside navigation only on narrow Agent home and chat pages (%s, %d px)', async (path, width, inDrawer) => {
+    vi.stubGlobal('innerWidth', width);
+    await mountApp(path);
+    const floating = document.querySelector('[data-testid="floating-help-widget"]');
+    if (!inDrawer) {
+      expect(floating?.querySelector('[aria-label="Help"]')).toBeTruthy();
+      return;
+    }
+    expect(floating).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open sidebar"]')!.click());
+    expect(document.querySelector('.om-app-sidebar-drawer .om-app-sidebar-foot')?.textContent).toContain('Help');
+  });
+
   it('keeps hosted OpenGame creation available alongside external media MCP setup', async () => {
     vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
     setCloudFeatureOverridesForTest({ gameStudio: true, localAgents: true });
