@@ -2,6 +2,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { appendLandingAttribution, captureLandingAttribution, currentTrackingContext } from '../../../tracking/browser-attribution';
 import { gatewayRequest } from '../motion/gatewayClient';
+import { projectSourceReadUrl } from '../../../shared/project-source-url';
+import { studioApiFetch } from './studioApiFetch';
 import { apiUrl } from '../../../shared/api-paths';
 import { installTrackingContextFetch, onWorkspaceRevoked, trackingContextRequestInit } from './trackingContextFetch';
 
@@ -178,6 +180,42 @@ it('signals only trusted workspace revocations and never replays a denied operat
       expect(notify).toHaveBeenCalledTimes(expected);
     }
     expect(fetcher).toHaveBeenCalledTimes(10);
+  } finally {
+    uninstall();
+    unsubscribe();
+  }
+});
+
+it('recovers only on same-origin editor denials without retrying or changing editor headers', async () => {
+  const notify = vi.fn();
+  const fetcher = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', fetcher);
+  const unsubscribe = onWorkspaceRevoked(notify);
+  const uninstall = installTrackingContextFetch();
+  window.history.replaceState(null, '', '/explore?' + landing);
+  captureLandingAttribution();
+  expect(currentTrackingContext()).toBe(context);
+  const path = projectSourceReadUrl('current', 'index.html');
+  const otherOrigin = new URL(path, 'https://other.example').href;
+  try {
+    for (const [url, status, marked, redirected, expected] of [
+      [path, 403, true, false, 1],
+      [path, 404, true, false, 2],
+      [path, 404, false, false, 2],
+      [path, 401, true, false, 2],
+      [path, 403, true, true, 2],
+      [otherOrigin, 403, true, false, 2],
+      ['/api-other/projects', 403, true, false, 2],
+    ] as const) {
+      const denied = new Response('denied', { status });
+      if (marked) denied.headers.set('X-Workspace-Revoked', '1');
+      Object.defineProperties(denied, { url: { value: new URL(url, location.href).href }, redirected: { value: redirected } });
+      fetcher.mockResolvedValueOnce(denied);
+      expect(await studioApiFetch(url, { method: 'POST' })).toBe(denied);
+      expect(notify).toHaveBeenCalledTimes(expected);
+      expect(new Headers(fetcher.mock.calls.at(-1)![1]?.headers).has('X-Tracking-Context')).toBe(false);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(7);
   } finally {
     uninstall();
     unsubscribe();
