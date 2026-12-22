@@ -33,6 +33,35 @@ import { isUltraPlanTier, normalizePlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
 import { canInviteWorkspaceMembers } from './workspaceInvite';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
+
+/**
+ * Resolve a safe workspace-level destination when switching workspaces from a
+ * workspace-scoped entity route (e.g. `/agent/<chatId>`, `/design/projects/<id>`,
+ * `/editor/<id>`) so the app exits the previous workspace's entity cleanly instead
+ * of refetching it under the new workspace and showing a load failure (OPEND-8451).
+ */
+export function workspaceSwitchExitHref(href: string): string | null {
+  try {
+    const url = new URL(href, 'http://localhost');
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+    if (/^\/agent\/.+/.test(path)) return '/agent';
+    if (/^\/design\/projects\/.+/.test(path)) return '/design';
+    if (/^\/editor\/.+/.test(path)) return '/motion';
+    if (/^\/assets\/.+/.test(path)) return '/assets';
+    if (/^\/scenarios\/[^/]+\/.+/.test(path)) return '/scenarios';
+    if (/^\/studios\/tv\/.+/.test(path)) return '/studios/tv';
+    if (path === '/studios/game' && (url.searchParams.has('game') || url.searchParams.has('project'))) {
+      return '/studios/game';
+    }
+    if (url.searchParams.has('chat')) return '/agent';
+    if (url.searchParams.has('designProject')) return '/design';
+    if (url.searchParams.has('project') || /^#project\/.+/.test(url.hash)) return '/explore';
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
@@ -149,6 +178,10 @@ export function ApplicationAccountMenu({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ workspaceId: externalWorkspaceId }),
         }).catch(() => {});
+      }
+      const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
+      if (exitHref) {
+        await navigateWorkspaceHistory(exitHref, true);
       }
       window.dispatchEvent(new Event('motion:account-changed'));
       notifyProvidersChanged();
