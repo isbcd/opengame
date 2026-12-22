@@ -335,7 +335,7 @@ export async function resolveBrowserSession(
     if (replacement) membership = await store.findMembership(replacement, sessionMeta.userId);
   }
   if (!membership) {
-    if (options.requestedWorkspaceId && options.requestedWorkspaceId !== sessionMeta.workspaceId) {
+    if (options.requestedWorkspaceId) {
       throw new CloudError(
         'WORKSPACE_FORBIDDEN',
         'You do not have access to the requested workspace.',
@@ -369,6 +369,42 @@ export async function resolveBrowserSession(
   };
 }
 
+export async function personalSelectionForMissingTeam(
+  store: AuthStore,
+  userId: string,
+  workspaceId: string,
+): Promise<string | undefined> {
+  const old = await store.findWorkspaceById(workspaceId);
+  if (old?.workspaceType !== 'team' || !old.externalWorkspaceId) return;
+  return (await store.listUserWorkspaces(userId)).find(
+    row => row.workspaceType === 'personal' && row.externalWorkspaceId,
+  )?.id;
+}
+
+/** Document hints never authorize project access or persist a workspace choice. */
+export async function browserDocumentAuth(
+  request: Request,
+  authStore: AuthStore,
+  authMode: AuthMode,
+  authCache?: AuthKeyValueCache,
+) {
+  const hasAuthHeader = request.headers.get('authorization') !== null;
+  const browserCookies = parseCookies(request.headers.get('cookie') ?? undefined);
+  const rawSessionCookie = readBrowserSessionToken(browserCookies);
+  let missingSelection = false;
+  const hasValidBrowserSession = rawSessionCookie
+    ? await hasActiveBrowserSessionToken(authStore, rawSessionCookie, {
+        authMode,
+        cache: authCache,
+        onMissingSelection: () => { missingSelection = true; },
+      })
+    : false;
+  const cloudAuthState = authMode === 'dev'
+    ? 'dev'
+    : (hasAuthHeader || hasValidBrowserSession ? 'session' : 'guest');
+  return { browserCookies, hasValidBrowserSession, cloudAuthState, missingSelection };
+}
+
 /**
  * Boolean-only browser session probe for document-level auth hints (`<meta name="openmotion-auth">`
  * and the navigation-scoped editor preloads it gates).
@@ -383,10 +419,25 @@ export async function hasActiveBrowserSessionToken(
   options: {
     authMode: AuthMode;
     cache?: AuthKeyValueCache;
+    onMissingSelection?: () => void;
   },
 ): Promise<boolean> {
   try {
-    return Boolean(await resolveBrowserSession(store, rawToken, options));
+    return Boolean(await resolveBrowserSession(store, rawToken, {
+      ...options,
+      // A pruned team can still bootstrap via a verified personal membership.
+      onMissingSelection: options.authMode === 'oidc'
+        ? async (userId, workspaceId) => {
+            options.onMissingSelection?.();
+            if (options.cache) {
+              const current = await store.findActiveSessionByTokenHash(sha256Hex(rawToken));
+              if (!current || current.userId !== userId) return;
+              if (current.workspaceId !== workspaceId) return current.workspaceId;
+            }
+            return personalSelectionForMissingTeam(store, userId, workspaceId);
+          }
+        : undefined,
+    }));
   } catch {
     return false;
   }

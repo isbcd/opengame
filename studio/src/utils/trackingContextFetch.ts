@@ -1,6 +1,17 @@
 import { apiRelativePath } from '../../../shared/api-paths';
 import { currentTrackingContext } from '../../../tracking/browser-attribution';
 
+const revocationListeners = new Set<() => void>();
+
+export function onWorkspaceRevoked(listener: () => void) {
+  revocationListeners.add(listener);
+  return () => { revocationListeners.delete(listener); };
+}
+
+export function notifyWorkspaceRevoked() {
+  for (const listener of revocationListeners) listener();
+}
+
 // Keep signed-storage and cross-origin play redirects free of custom headers.
 // A header on the same-origin first hop travels to the destination and can
 // trigger a CORS preflight there. The storage families mirror the exclusions in
@@ -47,7 +58,18 @@ export function trackingContextRequestInit(input: RequestInfo | URL, init?: Requ
 export function installTrackingContextFetch(host: Window = window): () => void {
   if (typeof host.fetch !== 'function') return () => {};
   const original = host.fetch;
-  const wrapped: typeof fetch = (input, init) => original.call(host, input, trackingContextRequestInit(input, init));
+  const wrapped: typeof fetch = async (input, init) => {
+    const response = await original.call(host, input, trackingContextRequestInit(input, init));
+    // Keep the original denial intact. Never replay a request in the fallback workspace.
+    if (response.status === 403 && response.headers.get('X-Workspace-Revoked') === '1' && response.url && !response.redirected) {
+      const url = new URL(response.url);
+      const path = apiRelativePath(url.pathname);
+      if (url.origin === host.location.origin && path) {
+        notifyWorkspaceRevoked();
+      }
+    }
+    return response;
+  };
   host.fetch = wrapped;
   return () => { if (host.fetch === wrapped) host.fetch = original; };
 }

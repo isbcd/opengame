@@ -941,3 +941,21 @@ it('exits workspace-scoped entity routes before broadcasting motion:account-chan
     window.history.replaceState(null, '', originalHref);
   }
 });
+
+it('announces recovery only when the old team disappears from the same user directory', () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = trackedRoot(container);
+  const team = { id: 'old', workspaceType: 'team' };
+  const personal = { id: 'own', workspaceType: 'personal' };
+  const render = (activeWorkspace: typeof team, workspaces: typeof team[]) => {
+    accountHook.account = { state: 'signed-in', userId: 'member', activeWorkspace, workspaces };
+    act(() => root.render(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>));
+  };
+  render(team, [team, personal]);
+  render(personal, [team, personal]);
+  expect(document.body.textContent).not.toContain('You no longer have access to this team.');
+  render(team, [team, personal]);
+  render(personal, [personal]);
+  expect(document.body.textContent).toContain('You no longer have access to this team. We switched you to your personal workspace.');
+});

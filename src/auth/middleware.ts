@@ -1,3 +1,4 @@
+import { apiRelativePath } from '../../shared/api-paths.ts';
 import type { Context, MiddlewareHandler } from 'hono';
 import { cloudMcpPostAuthorizationInstructions } from '../../shared/integration.ts';
 import {
@@ -16,6 +17,7 @@ import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
 import { mapAmrRoleToMotionRole, type AmrIdentityClient } from './amr-identity.ts';
+import { resolveDesignSession } from './design-session.ts';
 import { createDevTenantProvisioner, verifyDevPat } from './dev-auth.ts';
 import {
   buildOAuth21Config,
@@ -32,6 +34,7 @@ import {
   readBrowserSessionToken,
   isMutatingMethod,
   parseCookies,
+  personalSelectionForMissingTeam,
   resolveBrowserSession,
   verifyCsrfOrigin,
 } from './session.ts';
@@ -45,6 +48,22 @@ export type AuthEnv = {
     sessionTokenHash?: string;
   };
 };
+
+// Membership can disappear between authentication and the live directory read.
+// Never combine another workspace with the original workspace's role or billing.
+export async function listAccountWorkspaces(
+  c: Context<AuthEnv>,
+  auth: AuthContext,
+  deps: Pick<AuthMiddlewareDeps, 'store' | 'amrIdentity' | 'config'>,
+) {
+  if (deps.config.AUTH_MODE !== 'oidc' || !deps.amrIdentity) return deps.store.listUserWorkspaces(auth.userId);
+  const workspaces = await deps.amrIdentity.syncAndListLiveWorkspaces(deps.store, auth, { bypassCache: true });
+  if (workspaces.some(ws => ws.id === auth.workspaceId)) return workspaces;
+  if (auth.authMethod === 'session_cookie' && auth.workspaceType === 'team' && !c.req.header('x-openmotion-workspace-id')) {
+    c.header('X-Workspace-Revoked', '1');
+  }
+  throw new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable.', { status: 403 });
+}
 
 export interface AuthMiddlewareDeps {
   config: AppConfig;
@@ -386,10 +405,27 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
     const sessionCookie = readBrowserSessionToken(cookies);
     if (sessionCookie) {
       try {
+        const amr = deps.config.AUTH_MODE === 'oidc' ? deps.amrIdentity : undefined;
+        const bootstrap = !requestedWorkspaceId && c.req.method === 'GET' &&
+          (c.req.path === '/auth/me' || apiRelativePath(c.req.path) === '/account/summary');
+        const revoked = () => {
+          if (!requestedWorkspaceId) c.header('X-Workspace-Revoked', '1');
+          return new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable.', { status: 403 });
+        };
+        let missingTeam: string | undefined;
         const resolved = await resolveBrowserSession(deps.store, sessionCookie, {
           authMode: deps.config.AUTH_MODE,
           requestedWorkspaceId,
           cache: deps.cache,
+          onMissingSelection: amr
+            ? async (userId, workspaceId) => {
+                const personal = await personalSelectionForMissingTeam(deps.store, userId, workspaceId);
+                if (!personal) return;
+                if (!bootstrap) throw revoked();
+                missingTeam = workspaceId;
+                return personal;
+              }
+            : undefined,
         });
         if (!resolved) {
           return c.json(
@@ -408,7 +444,17 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
             403,
           );
         }
-        const auth = await finalizeAuthContext(deps, resolved.auth, 'web');
+        let auth: AuthContext;
+        if (amr && (missingTeam || resolved.auth.workspaceType === 'team')) {
+          ({ auth } = await resolveDesignSession(deps, amr, resolved, {
+            allowRecovery: bootstrap,
+            missingTeam,
+            bypassCache: bootstrap,
+            onRevoked: revoked,
+          }));
+        } else {
+          auth = await finalizeAuthContext(deps, resolved.auth, 'web');
+        }
         c.set('auth', auth);
         c.set('csrfTokenHash', resolved.csrfTokenHash);
         c.set('sessionTokenHash', resolved.tokenHash);

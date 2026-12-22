@@ -14,7 +14,7 @@ import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
 import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
-import { signOutHostedAccount, syncHostedActiveWorkspace, useAccountSummary, type CloudWorkspaceSummary } from './AccountSettings';
+import { expireTeamSummaryOnReturn, signOutHostedAccount, syncHostedActiveWorkspace, useAccountSummary, type CloudWorkspaceSummary } from './AccountSettings';
 import { buildTeamConsoleUrl } from './teamInvite';
 import { startDirectAccountSignIn } from './directSignIn';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
@@ -34,34 +34,10 @@ import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
 import { canInviteWorkspaceMembers } from './workspaceInvite';
 import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
-
-/**
- * Resolve a safe workspace-level destination when switching workspaces from a
- * workspace-scoped entity route (e.g. `/agent/<chatId>`, `/design/projects/<id>`,
- * `/editor/<id>`) so the app exits the previous workspace's entity cleanly instead
- * of refetching it under the new workspace and showing a load failure (OPEND-8451).
- */
-export function workspaceSwitchExitHref(href: string): string | null {
-  try {
-    const url = new URL(href, 'http://localhost');
-    const path = url.pathname.replace(/\/+$/, '') || '/';
-    if (/^\/agent\/.+/.test(path)) return '/agent';
-    if (/^\/design\/projects\/.+/.test(path)) return '/design';
-    if (/^\/editor\/.+/.test(path)) return '/motion';
-    if (/^\/assets\/.+/.test(path)) return '/assets';
-    if (/^\/scenarios\/[^/]+\/.+/.test(path)) return '/scenarios';
-    if (/^\/studios\/tv\/.+/.test(path)) return '/studios/tv';
-    if (path === '/studios/game' && (url.searchParams.has('game') || url.searchParams.has('project'))) {
-      return '/studios/game';
-    }
-    if (url.searchParams.has('chat')) return '/agent';
-    if (url.searchParams.has('designProject')) return '/design';
-    if (url.searchParams.has('project') || /^#project\/.+/.test(url.hash)) return '/explore';
-    return null;
-  } catch {
-    return null;
-  }
-}
+import { useToast } from '../hooks/useToast';
+import { StudioToastViewport } from '../components/StudioToastViewport';
+import { recoveredFromRemovedTeam, workspaceSwitchExitHref } from './workspaceSwitchExit';
+export { workspaceSwitchExitHref } from './workspaceSwitchExit';
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
@@ -83,22 +59,42 @@ export function WorkspaceUtilityActions({ openSettings }: { openSettings: (secti
   </nav>;
 }
 
-export function ApplicationAccountMenu({
-  settings,
-  openSettings,
-  trackingPage,
-  variant = 'header',
-}: {
+export function ApplicationAccountMenu(props: ApplicationAccountMenuProps) {
+  const { t } = useI18n();
+  const { toasts, dismissToast, showToast } = useToast();
+  const { account, refresh } = useAccountSummary();
+  const previous = useRef(account);
+  useEffect(() => {
+    if (recoveredFromRemovedTeam(previous.current, account)) {
+      showToast(t('You no longer have access to this team. We switched you to your personal workspace.'), 'info');
+    }
+    previous.current = account;
+  }, [account, t, showToast]);
+  return <>
+    <AccountMenuContent {...props} account={account} refresh={refresh} />
+    <StudioToastViewport toasts={toasts} dismissToast={dismissToast} />
+  </>;
+}
+
+type ApplicationAccountMenuProps = {
   settings: SettingsSection | null;
   openSettings: (section: SettingsSection) => void;
   trackingPage?: CreativePage;
   variant?: 'header' | 'sidebar';
-}) {
+};
+
+function AccountMenuContent({
+  account,
+  refresh,
+  settings,
+  openSettings,
+  trackingPage,
+  variant = 'header',
+}: ApplicationAccountMenuProps & Pick<ReturnType<typeof useAccountSummary>, 'account' | 'refresh'>) {
   const { t, locale, setLocale } = useI18n();
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const desktopApp = isDesktopApp();
   const silentSignInPending = useOdSilentSignInPending();
-  const { account, refresh } = useAccountSummary();
   const cloudWeb = useCloudWebMode();
   const showGuestAvatar = usesHostedStudioAccount(cloudWeb) && account?.state === 'signed-out';
   useEffect(() => {
@@ -135,7 +131,11 @@ export function ApplicationAccountMenu({
   // Top-ups happen in the browser: read the balance again when the visitor comes back to Studio.
   useEffect(() => {
     if (!showAccountBilling || accountState !== 'signed-in') return;
-    const onReturn = () => { if (document.visibilityState === 'visible') void refresh(true, true); };
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      expireTeamSummaryOnReturn();
+      void refresh(true, true);
+    };
     window.addEventListener('focus', onReturn); document.addEventListener('visibilitychange', onReturn);
     return () => { window.removeEventListener('focus', onReturn); document.removeEventListener('visibilitychange', onReturn); };
   }, [showAccountBilling, accountState, refresh]);

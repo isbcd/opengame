@@ -1,5 +1,6 @@
 {
   "zh-CN": {
+    "You no longer have access to this team. We switched you to your personal workspace.": "你已被移出该团队，已切换到个人空间。",
     "Open Motion Editor": "打开 Motion 编辑器",
     "Edit sample": "编辑示例动效",
     "Continue editing “{title}”": "继续编辑《{title}》",
@@ -515,6 +516,7 @@
     "TV Studio": "TV 工作室"
   },
   "ja": {
+    "You no longer have access to this team. We switched you to your personal workspace.": "このチームへのアクセス権がなくなったため、個人ワークスペースに切り替えました。",
     "Open Motion Editor": "Motion エディターを開く",
     "Edit sample": "サンプルを編集",
     "Continue editing “{title}”": "「{title}」の編集を続ける",
@@ -1030,6 +1032,7 @@
     "TV Studio": "TV スタジオ"
   },
   "ko": {
+    "You no longer have access to this team. We switched you to your personal workspace.": "이 팀에 더 이상 액세스할 수 없어 개인 작업 공간으로 전환했습니다.",
     "Open Motion Editor": "Motion 편집기 열기",
     "Edit sample": "샘플 편집",
     "Continue editing “{title}”": "‘{title}’ 계속 편집하기",
@@ -1545,6 +1548,7 @@
     "TV Studio": "TV 스튜디오"
   },
   "de": {
+    "You no longer have access to this team. We switched you to your personal workspace.": "Du hast keinen Zugriff mehr auf dieses Team. Wir haben zu deinem persönlichen Arbeitsbereich gewechselt.",
     "Open Motion Editor": "Motion-Editor öffnen",
     "Edit sample": "Beispiel bearbeiten",
     "Continue editing “{title}”": "„{title}“ weiterbearbeiten",
@@ -2060,6 +2064,7 @@
     "TV Studio": "TV-Studio"
   },
   "fr": {
+    "You no longer have access to this team. We switched you to your personal workspace.": "Vous n’avez plus accès à cette équipe. Vous êtes de retour dans votre espace personnel.",
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
     "Edit sample": "Modifier l’exemple",
     "Continue editing “{title}”": "Continuer à modifier « {title} »",
@@ -2575,6 +2580,7 @@
     "TV Studio": "Studio TV"
   },
   "ru": {
+    "You no longer have access to this team. We switched you to your personal workspace.": "У вас больше нет доступа к этой команде. Вы перешли в личное рабочее пространство.",
     "Open Motion Editor": "Открыть редактор Motion",
     "Edit sample": "Редактировать пример",
     "Continue editing “{title}”": "Продолжить редактирование «{title}»",
@@ -3090,6 +3096,7 @@
     "TV Studio": "ТВ-студия"
   },
   "es": {
+    "You no longer have access to this team. We switched you to your personal workspace.": "Ya no tienes acceso a este equipo. Te hemos trasladado a tu espacio de trabajo personal.",
     "Open Motion Editor": "Abrir el editor de Motion",
     "Edit sample": "Editar ejemplo",
     "Continue editing “{title}”": "Seguir editando «{title}»",
@@ -3605,6 +3612,7 @@
     "TV Studio": "Estudio TV"
   },
   "pt-BR": {
+    "You no longer have access to this team. We switched you to your personal workspace.": "Você não tem mais acesso a esta equipe. Mudamos para seu espaço de trabalho pessoal.",
     "Open Motion Editor": "Abrir o editor do Motion",
     "Edit sample": "Editar exemplo",
     "Continue editing “{title}”": "Continuar editando “{title}”",
@@ -4120,6 +4128,7 @@
     "TV Studio": "Estúdio de TV"
   },
   "it": {
+    "You no longer have access to this team. We switched you to your personal workspace.": "Non hai più accesso a questo team. Ora sei nel tuo spazio di lavoro personale.",
     "Open Motion Editor": "Apri l’editor di Motion",
     "Edit sample": "Modifica esempio",
     "Continue editing “{title}”": "Continua a modificare “{title}”",
@@ -4635,6 +4644,7 @@
     "TV Studio": "Studio TV"
   },
   "tr": {
+    "You no longer have access to this team. We switched you to your personal workspace.": "Artık bu ekibe erişiminiz yok. Kişisel çalışma alanınıza geçtiniz.",
     "Open Motion Editor": "Motion düzenleyicisini aç",
     "Edit sample": "Örneği düzenle",
     "Continue editing “{title}”": "“{title}” projesini düzenlemeye devam et",

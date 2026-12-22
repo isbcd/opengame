@@ -2,7 +2,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { appendLandingAttribution, captureLandingAttribution, currentTrackingContext } from '../../../tracking/browser-attribution';
 import { gatewayRequest } from '../motion/gatewayClient';
-import { installTrackingContextFetch, trackingContextRequestInit } from './trackingContextFetch';
+import { apiUrl } from '../../../shared/api-paths';
+import { installTrackingContextFetch, onWorkspaceRevoked, trackingContextRequestInit } from './trackingContextFetch';
 
 const context = '22222222-2222-2222-2222-222222222222';
 const landing = new URLSearchParams({
@@ -149,4 +150,34 @@ it('adds the same stored context to all same-origin cloud and motion API fetches
     uninstall();
   }
   expect(host.fetch).toBe(fetcher);
+});
+
+it('signals only trusted workspace revocations and never replays a denied operation', async () => {
+  const notify = vi.fn();
+  const fetcher = vi.fn<typeof fetch>();
+  const host = Object.assign(new EventTarget(), { location: window.location, fetch: fetcher }) as unknown as Window;
+  const unsubscribe = onWorkspaceRevoked(notify);
+  const uninstall = installTrackingContextFetch(host);
+  try {
+    for (const [path, marker, redirected, expected] of [
+      [apiUrl('phase1/call'), '1', false, 1],
+      ['/cloud-api/super-agent/chats', '1', false, 2],
+      [apiUrl('account/workspaces/switch'), '1', false, 3],
+      [apiUrl('projects'), '0', false, 3],
+      [apiUrl('projects'), '1', true, 3],
+      ['https://other.example/cloud-api/projects', '1', false, 3],
+      ['/unrelated', '1', false, 3],
+      [apiUrl('account/summary?refresh=true'), '1', false, 4],
+    ] as const) {
+      const denied = new Response('denied', { status: 403, headers: { 'X-Workspace-Revoked': marker } });
+      Object.defineProperties(denied, { url: { value: new URL(path, location.href).href }, redirected: { value: redirected } });
+      fetcher.mockResolvedValueOnce(denied);
+      expect(await host.fetch(path, { method: 'POST' })).toBe(denied);
+      expect(notify).toHaveBeenCalledTimes(expected);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(8);
+  } finally {
+    uninstall();
+    unsubscribe();
+  }
 });

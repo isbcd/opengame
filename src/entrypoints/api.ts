@@ -183,7 +183,7 @@ import {
   amrPilotPatCacheKey,
   amrPilotPatSessionKey,
   DEFAULT_PAT_AMR_PILOT_TTL_SEC,
-  hasActiveBrowserSessionToken,
+  browserDocumentAuth,
   isMutatingMethod,
   parseCookies,
   PAT_PILOT_SESSION_PREFIX,
@@ -5925,7 +5925,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   const cloudBridgeEnabled = isCloudBridgeEnabled(config);
 
-  const optionalGameAuth = (authenticate: typeof authMiddleware) => async (c: Context<AuthEnv>, next: () => Promise<void>) => {
+  const optionalGameAuth = (authenticate: typeof authMiddleware, publicGalleryRead = false) => async (c: Context<AuthEnv>, next: () => Promise<void>) => {
     if (previewHostRequests.has(c.req.raw)) {
       await next();
       return;
@@ -5951,7 +5951,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
           authPassed = true;
         });
         if (!authPassed) {
-          if (authRes && (!isGuestFallbackRoute || authRes.status !== 401)) {
+          // Only unscoped cookie denials get this marker from the auth middleware.
+          if (publicGalleryRead && authRes && authRes.status === 403 && authRes.headers.get('X-Workspace-Revoked') === '1' && !c.get('auth')) {
+            c.header('X-Workspace-Revoked', undefined);
+          } else if (authRes && (!isGuestFallbackRoute || authRes.status !== 401)) {
             return authRes;
           }
           await next();
@@ -6151,7 +6154,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     c.header('Cache-Control', 'private, no-store');
     return c.json(await pickGameTrials(() => templateGames.catalog(), request));
   });
-  gallery.get('/', optionalGameAuth(authMiddleware), async c => {
+  const publicGalleryAuth = optionalGameAuth(authMiddleware, true);
+  gallery.get('/', publicGalleryAuth, async c => {
     const auth = c.get('auth');
     if (auth && hasScope(auth, 'projects:read')) return toCloudBridge(c);
     c.header('Cache-Control', 'private, no-store');
@@ -6228,7 +6232,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       },
     });
   });
-  gallery.get('/:id/card', optionalGameAuth(authMiddleware), async c => {
+  gallery.get('/:id/card', publicGalleryAuth, async c => {
     const auth = c.get('auth');
     if (auth && hasScope(auth, 'projects:read')) return toCloudBridge(c);
     c.header('Cache-Control', 'private, no-store');
@@ -6712,24 +6716,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
       // Authorization header) and One Tap availability so Studio skips auth-only cold-load
       // fetches for guests without delaying sign-in transitions.
       // Validate the selected browser session before including authenticated editor preloads.
-      const hasAuthHeader = c.req.header('authorization') !== undefined;
-      const browserCookies = parseCookies(c.req.header('cookie'));
-      const rawSessionCookie = readBrowserSessionToken(browserCookies);
-      const hasValidBrowserSession = rawSessionCookie
-        ? await hasActiveBrowserSessionToken(authStore, rawSessionCookie, {
-            authMode: config.AUTH_MODE,
-            cache: authCache,
-          })
-        : false;
-      const cloudAuthState = config.AUTH_MODE === 'dev'
-        ? 'dev'
-        : (hasAuthHeader || hasValidBrowserSession ? 'session' : 'guest');
+      const { browserCookies, hasValidBrowserSession, cloudAuthState, missingSelection } =
+        await browserDocumentAuth(c.req.raw, authStore, config.AUTH_MODE, authCache);
       const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity ? '1' : '0'}">`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.
       const projectId = editorProjectIdFromPath(pathname) ?? requestUrl.searchParams.get('project');
       const sessionId = requestUrl.searchParams.get('session');
-      const projectHints = cloudAuthState !== 'guest' && isEditorSpaPath(pathname, requestUrl.search) && isUuid(projectId)
+      // Allow the summary to repair the session before requesting any project data.
+      const projectHints = !missingSelection && cloudAuthState !== 'guest' && isEditorSpaPath(pathname, requestUrl.search) && isUuid(projectId)
         && (!sessionId || isUuid(sessionId)) && requestUrl.searchParams.get('templates') !== '1'
         ? `<link rel="preload" as="fetch" crossorigin data-editor-bootstrap href="/api/projects/${projectId}?view=editor" fetchpriority="high"><link rel="preload" as="fetch" crossorigin data-editor-bootstrap href="${projectSourceReadUrl(projectId, 'index.html')}">`
         : '';

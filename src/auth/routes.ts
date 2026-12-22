@@ -35,7 +35,7 @@ import {
 } from './desktop-handoff.ts';
 import { finishOidcProbe, OIDC_PROBE_COOKIE, OidcAttempt } from './oidc-diagnostics.ts';
 import { OIDC_RESTART_TTL_SEC, OIDC_TX_TTL_SEC, type VerifiedOidcTransaction } from './oidc.ts';
-import { createAuthMiddleware, getAuthContext, type AuthEnv, type AuthMiddlewareDeps } from './middleware.ts';
+import { createAuthMiddleware, getAuthContext, listAccountWorkspaces, type AuthEnv, type AuthMiddlewareDeps } from './middleware.ts';
 import {
   buildAuthorizationServerMetadata,
   buildOAuth21Config,
@@ -1427,10 +1427,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
   app.get('/auth/me', authMiddleware, async (c) => {
     const auth = getAuthContext(c);
-    const workspaces =
-      deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity
-        ? await deps.amrIdentity.syncAndListLiveWorkspaces(deps.store, auth, { bypassCache: true })
-        : await deps.store.listUserWorkspaces(auth.userId);
+    const workspaces = await listAccountWorkspaces(c, auth, deps);
     return c.json({
       authenticated: true,
       authMode: auth.authMode,

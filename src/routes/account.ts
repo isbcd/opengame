@@ -6,7 +6,7 @@ import { isUuid } from '../../shared/project-validation.ts';
 import { VERSION } from '../../shared/version.ts';
 import { syncAmrPilotSessionWorkspaceCache } from '../auth/amr-pilot-auth.ts';
 import type { AmrIdentityClient } from '../auth/amr-identity.ts';
-import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
+import { getAuthContext, listAccountWorkspaces, type AuthEnv } from '../auth/middleware.ts';
 import { buildOAuth21Config } from '../auth/oauth21.ts';
 import { sessionCacheKey } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
@@ -57,35 +57,12 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       const [user, activeWorkspace, workspaces, billing, availableModels] = await Promise.all([
         deps.authStore.findUserById(auth.userId),
         deps.authStore.findWorkspaceById(auth.workspaceId),
-        deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity
-          ? deps.amrIdentity.syncAndListLiveWorkspaces(deps.authStore, auth, { bypassCache: true })
-          : deps.authStore.listUserWorkspaces(auth.userId),
+        listAccountWorkspaces(c, auth, { store: deps.authStore, config: deps.config, amrIdentity: deps.amrIdentity }),
         deps.gateway.getBillingSummary
           ? deps.gateway.getBillingSummary(gatewayCtx, { refresh })
           : Promise.resolve(null),
         deps.gateway.listMediaModels(gatewayCtx, { refresh }).catch(() => null),
       ]);
-
-      let resolvedActiveWorkspace = activeWorkspace;
-      let resolvedRole = auth.role;
-      if (
-        deps.config.AUTH_MODE === 'oidc' &&
-        deps.amrIdentity &&
-        workspaces.length > 0 &&
-        !workspaces.some((ws) => ws.id === auth.workspaceId)
-      ) {
-        const fallbackWs = workspaces.find((ws) => ws.workspaceType !== 'team') ?? workspaces[0]!;
-        if (auth.authMethod === 'session_cookie' && auth.sessionId) {
-          await deps.authStore.updateSessionWorkspace(auth.sessionId, fallbackWs.id, auth.workspaceId).catch(() => {});
-          const sessionTokenHash = c.get('sessionTokenHash');
-          if (deps.cache && sessionTokenHash) {
-            await deps.cache.del(sessionCacheKey(sessionTokenHash)).catch(() => {});
-            await syncAmrPilotSessionWorkspaceCache(deps.cache, sessionTokenHash, fallbackWs.externalWorkspaceId);
-          }
-        }
-        resolvedActiveWorkspace = (await deps.authStore.findWorkspaceById(fallbackWs.id)) ?? activeWorkspace;
-        resolvedRole = fallbackWs.role;
-      }
 
       if (hasSpendableWalletBalance(billing)) {
         await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
@@ -106,20 +83,20 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
           avatarUrl: user?.avatarUrl ?? null,
           planTier: billing?.plan ?? user?.planTier ?? null,
         },
-        activeWorkspace: resolvedActiveWorkspace
+        activeWorkspace: activeWorkspace
           ? {
-              id: resolvedActiveWorkspace.id,
-              slug: resolvedActiveWorkspace.slug,
-              name: resolvedActiveWorkspace.name,
-              role: resolvedRole,
-              externalWorkspaceId: resolvedActiveWorkspace.externalWorkspaceId,
-              workspaceType: resolvedActiveWorkspace.workspaceType === 'team' ? 'team' : 'personal',
+              id: activeWorkspace.id,
+              slug: activeWorkspace.slug,
+              name: activeWorkspace.name,
+              role: auth.role,
+              externalWorkspaceId: activeWorkspace.externalWorkspaceId,
+              workspaceType: activeWorkspace.workspaceType === 'team' ? 'team' : 'personal',
             }
           : {
               id: auth.workspaceId,
               slug: 'workspace',
               name: 'Workspace',
-              role: resolvedRole,
+              role: auth.role,
               externalWorkspaceId: auth.externalWorkspaceId ?? null,
               workspaceType: auth.workspaceType === 'team' ? 'team' : 'personal',
             },
