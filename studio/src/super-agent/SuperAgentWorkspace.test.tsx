@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { apiUrl } from '../../../shared/api-paths';
-import { CHAT_ID, sampleResources, sampleChat, designFixtures } from './workspaceChat.fixture';
+import { createSampleResources } from './fixtures/workspaceResources';
+import { CHAT_ID, createSampleChat, designFixtures } from './workspaceChat.fixture';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -134,6 +135,9 @@ class MockEventSource {
     this.closed = true;
   }
 }
+
+const sampleResources = createSampleResources(['#000000', '#ffffff']);
+const sampleChat = createSampleChat(sampleResources);
 
 let container: HTMLDivElement;
 let root: Root;
@@ -7619,7 +7623,7 @@ function setupDesignStudioMocks({ assetLoadFailures = 0, extraVideoAssets = 0, a
   const turnBodies: any[] = [];
   let chatCounter = 0;
 
-  const { designItems, designProjects, brandKits, designSkills, assets } = designFixtures(extraVideoAssets);
+  const { designItems, designProjects, brandKits, designSkills, assets } = designFixtures(extraVideoAssets, sampleResources);
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 

@@ -1,11 +1,8 @@
-import type { SuperAgentChat } from '../../../shared/super-agent';
-import { createSampleResources } from './fixtures/workspaceResources';
-
+import type { SuperAgentChat, SuperAgentResourceCatalog } from '../../../shared/super-agent';
 import { apiUrl } from '../../../shared/api-paths';
 export const CHAT_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
-export const sampleResources = createSampleResources(['#000000', '#ffffff']);
 
-export const sampleChat: SuperAgentChat = {
+export const createSampleChat = (sampleResources: SuperAgentResourceCatalog): SuperAgentChat => ({
   id: CHAT_ID,
   title: 'Neon Arcade Build',
   engine: 'codex',
@@ -81,9 +78,9 @@ export const sampleChat: SuperAgentChat = {
       detail: '{"prompt":"neon spaceship"}',
     },
   ],
-};
+});
 
-export function designFixtures(extraVideoAssets: number) {
+export function designFixtures(extraVideoAssets: number, sampleResources: SuperAgentResourceCatalog) {
   const designItems = [
     {
       id: 'tpl-proto-1',
