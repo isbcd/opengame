@@ -91,15 +91,19 @@ export async function gatewayRequest<T>(
       }
     }
     let data: Record<string, unknown> = {};
-    try {
-      data = (await response.json()) as Record<string, unknown>;
-    } catch (error) {
-      // Reload can interrupt the body after a 200. An empty summary would
-      // falsely signal sign-out and discard the account's pending drafts.
-      if (response.ok && path.split('?')[0] === 'account/summary') {
-        // Keep the existing fallback when an HTML shell was read in full.
-        const html = response.headers?.get?.('Content-Type')?.split(';')[0]?.trim().toLowerCase() === 'text/html';
-        if (!html || !(error instanceof SyntaxError)) throw error;
+    const summary = response.ok && path.split('?')[0] === 'account/summary';
+    const html = summary && response.headers?.get?.('Content-Type')?.split(';')[0]?.trim().toLowerCase() === 'text/html';
+    if (html) {
+      // Static hosts can serve their complete app shell here. A partial body must not signal sign-out.
+      const body = await response.text();
+      if (!/^\s*(?:<!doctype\s+html\s*>\s*)?<html(?:\s[^>]*)?>[\s\S]*<\/html>\s*$/i.test(body)) {
+        data = JSON.parse(body);
+      }
+    } else {
+      try {
+        data = await response.json();
+      } catch (error) {
+        if (summary) throw error;
       }
     }
     return { response, data };

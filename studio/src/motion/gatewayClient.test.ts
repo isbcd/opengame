@@ -181,3 +181,13 @@ it('rejects an incomplete JSON summary even when the response status was success
   })));
   await expect(gatewayRequest('account/summary')).rejects.toBeInstanceOf(SyntaxError);
 });
+
+it.each(['<!doctype html><html><body', '<html><body>Loading</body>', 'broken</html>'])(
+  'rejects an incomplete HTML summary instead of clearing the account (%s)',
+  async body => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
+      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    })));
+    await expect(gatewayRequest('account/summary?refresh=true')).rejects.toThrow(SyntaxError);
+  },
+);
