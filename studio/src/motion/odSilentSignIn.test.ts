@@ -212,14 +212,15 @@ describe('merged host page fallback', () => {
   describe('chunk recovery during handoff', () => {
     const reload = vi.fn();
     let dispose: () => void;
-    const raise = () => window.dispatchEvent(new Event('vite:preloadError', { cancelable: true }));
-    const restore = () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    const preloadEvents = new EventTarget();
+    const raise = () => preloadEvents.dispatchEvent(new Event('vite:preloadError', { cancelable: true }));
+    const restore = () => document.defaultView!.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
 
     beforeEach(() => {
       useMergedSite();
       vi.useFakeTimers();
       reload.mockReset();
-      dispose = bindVitePreloadErrorReload(window, { reload });
+      dispose = bindVitePreloadErrorReload(preloadEvents, { reload });
     });
 
     afterEach(() => {
