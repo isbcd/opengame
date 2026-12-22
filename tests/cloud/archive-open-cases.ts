@@ -27,6 +27,14 @@ export function registerArchiveOpenCases(fixture: typeof createApiFixture) {
       assert.equal(response.status, 201);
       return (await response.json()).imported[0].projectId as string;
     }
+    async function assertTooDeep(responses: Response[]) {
+      for (const response of responses) {
+        assert.equal(response.status, 400);
+        const data = await response.json();
+        assert.equal(data.code, 'INVALID_ARGUMENT');
+        assert.equal(data.error, 'The project HTML is nested too deeply. Reduce the nesting and try again.');
+      }
+    }
     async function preview(id: string) {
       const grant = await post(studio + buildProjectApiPath(id, '/preview-token'));
       assert.equal(grant.status, 200);
@@ -86,12 +94,7 @@ export function registerArchiveOpenCases(fixture: typeof createApiFixture) {
         assert.equal(detail.status, 200);
         assert.deepEqual((await detail.json()).info, metadata);
       } else {
-        for (const response of [info, timeline, detail]) {
-          assert.equal(response.status, 400);
-          const data = await response.json();
-          assert.equal(data.code, 'INVALID_ARGUMENT');
-          assert.equal(data.error, 'The project HTML is nested too deeply. Reduce the nesting and try again.');
-        }
+        await assertTooDeep([info, timeline, detail]);
       }
       const list = await app.request(apiUrl('projects'));
       assert.equal(list.status, 200);
@@ -104,6 +107,19 @@ export function registerArchiveOpenCases(fixture: typeof createApiFixture) {
       assert.match(await good.text(), /Healthy/);
       assert.equal((await app.request(buildProjectApiPath(healthy, '/lint'))).status, 200);
       assert.equal((await app.request(healthPaths.live)).status, 200);
+    }
+    // Timed elements reach recursive row inspection even when DOM conversion succeeds.
+    const rows = '<div data-start="0" data-duration="1">'.repeat(2_000);
+    for (const id of [
+      await upload(rows),
+      await upload('<div data-composition-src="compositions/scene.html"></div>', '<main data-composition-id="scene">' + rows),
+    ]) {
+      const info = await app.request(buildProjectApiPath(id, '/info'));
+      const timeline = await app.request(buildProjectApiPath(id, '/timeline'));
+      const detail = await app.request(apiUrl('project?projectId=' + id));
+      await assertTooDeep([info, timeline, detail]);
+      assert.equal((await app.request(healthPaths.live)).status, 200);
+      assert.equal((await app.request(apiUrl('project?projectId=' + healthy))).status, 200);
     }
     const ordinary = await upload('<div data-composition-id="root"></div>');
     const lint = await app.request(buildProjectApiPath(ordinary, '/lint'));
