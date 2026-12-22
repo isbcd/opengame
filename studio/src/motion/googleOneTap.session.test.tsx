@@ -344,6 +344,46 @@ it('requires fresh guest evidence after an unsuccessful popup sync', async () =>
   expect(prompt).toHaveBeenCalledOnce();
 });
 
+it('does not restore an obsolete document guest hint on remount', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  await act(async () => root.render(<Hosted />));
+  expect(prompt).toHaveBeenCalledOnce();
+  summary.mockImplementation(() => Response.json({}));
+  await act(async () => { dispatchPrivateAccountChanged(false); });
+  await act(async () => root.render(null));
+  setCloudAuthHint('guest');
+  await act(async () => root.render(<Hosted />));
+  expect(prompt).toHaveBeenCalledOnce();
+  expect(visible).toBe(false);
+});
+
+it('ignores a late guest result after a sibling supersedes a pending confirmation', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(true);
+  const previous = Promise.withResolvers<Response>();
+  const current = Promise.withResolvers<Response>();
+  summary.mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
+    .mockImplementation(() => Response.json({}));
+  await act(async () => root.render(<Hosted />));
+  await act(async () => notifyFromSibling());
+  expect(summary).toHaveBeenCalledTimes(2);
+  await act(async () => previous.resolve(Response.json({ authenticated: false })));
+  expect(prompt).not.toHaveBeenCalled();
+  await act(async () => current.resolve(Response.json({})));
+  expect(prompt).not.toHaveBeenCalled();
+  expect(isOneTapAccountCheckPending()).toBe(false);
+});
+
+it('preserves the two-second threshold for an explicit guest shell without a summary read', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  const start = Date.now();
+  await act(async () => root.render(<Hosted pageAgeMs={() => Date.now() - start} />));
+  await act(async () => vi.advanceTimersByTimeAsync(1999));
+  expect(prompt).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(prompt).toHaveBeenCalledOnce();
+  expect(summary).not.toHaveBeenCalled();
+});
+
 it('keeps account A when a stale guest tab receives a Google credential for B', async () => {
   vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
   await act(async () => root.render(<Hosted />));

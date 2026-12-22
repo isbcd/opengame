@@ -8,7 +8,7 @@ type AccountEvidence = 'document' | 'guest' | 'unknown' | 'invalid';
 let evidence: AccountEvidence = 'document';
 
 // Only the initial document or an explicit server result can establish a guest.
-export function publishOneTapAccount(next: AccountEvidence) {
+export function publishOneTapAccount(next: AccountEvidence = 'unknown') {
   evidence = next;
   listeners.forEach(listener => listener());
 }

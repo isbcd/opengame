@@ -262,7 +262,7 @@ function publishHostedAccount(value: CloudAccountSummary | null, guest?: boolean
     noteOdSessionAccount(value.userId);
   }
   hostedAccountSummary = value;
-  publishOneTapAccount(guest === true ? 'guest' : guest === false ? 'invalid' : 'unknown');
+  publishOneTapAccount(value?.state !== 'signed-out' || guest === undefined ? 'unknown' : guest ? 'guest' : 'invalid');
   setHostedSubscriptionAccount(value);
   for (const listener of hostedAccountListeners) listener();
 }
@@ -526,6 +526,7 @@ async function readHostedAccountSummaryWithRaw(
       invalidateCloudAccountSummary();
       invalidateCloudBillingSummary();
     }
+    if (change === hostedAccountChange) publishOneTapAccount();
     const raw = await fetchCloudAccountSummary({ coalesce: true }, stamp);
     const account = normalizeAccountSummary(raw);
     if (account.state === 'signed-out' && raw.authenticated !== false) throw new Error('Unconfirmed guest after silent sign-in');
@@ -653,7 +654,7 @@ export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummar
   const change = ++hostedAccountChange, pending = pendingGameLogout();
   invalidateCloudBillingSummary();
   const resumeOneTap = pauseAutomaticOneTap();
-  publishOneTapAccount('unknown');
+  publishOneTapAccount();
   try {
     const raw = await gatewayRequest<CloudSummaryApiResponse>(
       'account/summary?refresh=true', 'GET', undefined, { suppressAuthRecovery: true },
@@ -735,9 +736,8 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       let rawForCache: CloudSummaryApiResponse | null = null;
       let cacheAsBilling = false;
       let silentSignedIn = false;
-      let guest: boolean | undefined;
-      if (cloud) {
-        const result = await readHostedAccountSummaryWithRaw(billing, coalesce, knownGuest, stamp, pending);
+      const result = cloud ? await readHostedAccountSummaryWithRaw(billing, coalesce, knownGuest, stamp, pending) : null;
+      if (result) {
         if (superseded()) return;
         if (checkingLogout && result.account.state === 'signed-out') {
           if (!result.confirmedGuest) { setError(true); return; }
@@ -746,7 +746,6 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
           return result.account;
         }
         value = result.account;
-        if (value.state === 'signed-out') guest = result.confirmedGuest;
         rawForCache = result.raw;
         cacheAsBilling = result.isBilling;
         silentSignedIn = result.silentSignedIn;
@@ -772,7 +771,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
           userId: value.userId ?? value.user?.email ?? 'signed-in', workspaceId: value.activeWorkspace?.id ?? 'default',
         } : null);
       }
-      if (cloud) publishHostedAccount(value, guest);
+      if (cloud) publishHostedAccount(value, result?.confirmedGuest);
       else setLocalAccount(value);
       setError(false);
       if (identityChanged) {

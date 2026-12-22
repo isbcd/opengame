@@ -688,7 +688,7 @@ export function useMotionGoogleOneTap({
 
   const silentSyncPending = useOdSilentSignInPending();
   const accountCheck = useOneTapAccountCheck();
-  const retryAccount = accountError || accountCheck === 'invalid';
+  const retryAccount = accountError || (Boolean(readAccountState) && accountCheck === 'invalid');
   const [modalOpen, setModalOpen] = useState(isEntitlementModalOpen);
   useEffect(() => {
     const update = () => setModalOpen(isEntitlementModalOpen());
@@ -715,7 +715,6 @@ export function useMotionGoogleOneTap({
     account?.state === 'signed-out' &&
     account.authMode !== 'dev';
 
-  // Retry an unverified guest snapshot once on error and when this tab becomes visible.
   useEffect(() => {
     if (oneTapSupported && documentVisible && !explicitButton && retryAccount &&
         accountRef.current?.state === 'signed-out' && !isOdSilentSignInOptedOut()) {
