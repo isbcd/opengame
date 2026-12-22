@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { normalizeDesktopHandoffPlanTier } from '../../../shared/desktop-auth-handoff';
 import { isCloudOneTapDisabled, isEmbeddedAuthEnabled, setCloudAuthHint } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
-import { probeBrowserSession, isOneTapAccountCheckPending, useOneTapAccountCheckPending } from './oneTapAccountCheck';
+import { hasOneTapGuestEvidence, probeBrowserSession, isOneTapAccountCheckPending, useOneTapAccountCheck } from './oneTapAccountCheck';
 import { isOdSilentSignInPending, optOutOfOdSilentSignIn, isOdSilentSignInOptedOut, useOdSilentSignInPending } from './odSilentSignIn';
 import type { CloudAccountSummary } from './AccountSettings';
 import { campaignPricingHref, newCampaignEntryId, productCampaignSource } from './campaignAttribution';
@@ -687,7 +687,8 @@ export function useMotionGoogleOneTap({
   }, []);
 
   const silentSyncPending = useOdSilentSignInPending();
-  const confirmingAccount = useOneTapAccountCheckPending();
+  const accountCheck = useOneTapAccountCheck();
+  const retryAccount = accountError || accountCheck === 'invalid';
   const [modalOpen, setModalOpen] = useState(isEntitlementModalOpen);
   useEffect(() => {
     const update = () => setModalOpen(isEntitlementModalOpen());
@@ -701,7 +702,7 @@ export function useMotionGoogleOneTap({
   const stayOnPageRef = useRef(stayOnPage);
   stayOnPageRef.current = stayOnPage;
   const oneTapSupported =
-    ((!silentSyncPending && !confirmingAccount) || Boolean(explicitButton)) &&
+    ((!silentSyncPending && accountCheck !== 'pending') || Boolean(explicitButton)) &&
     (!isEmbeddedAuthEnabled() || !modalOpen || Boolean(explicitButton)) &&
     !hostChrome &&
     !isDesktopApp() &&
@@ -710,17 +711,17 @@ export function useMotionGoogleOneTap({
     window.parent === window &&
     !isKnownCrawler();
   const eligible = oneTapSupported && documentVisible && !accountError &&
-    account !== null &&
-    account.state === 'signed-out' &&
+    (!readAccountState || Boolean(explicitButton) || hasOneTapGuestEvidence()) &&
+    account?.state === 'signed-out' &&
     account.authMode !== 'dev';
 
   // Retry an unverified guest snapshot once on error and when this tab becomes visible.
   useEffect(() => {
-    if (oneTapSupported && documentVisible && !explicitButton && accountError &&
+    if (oneTapSupported && documentVisible && !explicitButton && retryAccount &&
         accountRef.current?.state === 'signed-out' && !isOdSilentSignInOptedOut()) {
       void refreshRef.current();
     }
-  }, [accountError, documentVisible, oneTapSupported, explicitButton]);
+  }, [retryAccount, documentVisible, oneTapSupported, explicitButton]);
 
   // Keep desktop anchor top offset synced with Black Friday banner state and viewport resizes.
   useEffect(() => {
@@ -830,7 +831,7 @@ export function useMotionGoogleOneTap({
       (isExplicitRetry || !isOdSilentSignInOptedOut()) &&
       (!isEmbeddedAuthEnabled() || !isEntitlementModalOpen()) &&
       accountRef.current?.state === 'signed-out' && accountRef.current.authMode !== 'dev' &&
-      (!readAccountState || readAccountState() === 'signed-out')
+      (!readAccountState || (hasOneTapGuestEvidence() && readAccountState() === 'signed-out'))
     ));
     const settleWithoutSignIn = () => { if (!isStale()) onPromptSettledRef.current?.(true); };
     const syncExistingSession = () => {

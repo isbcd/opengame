@@ -45,6 +45,14 @@ function visibility(state: DocumentVisibilityState) {
   document.body.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
 }
 
+function notifyFromSibling(target: EventTarget = window) {
+  const key = 'om:account-change';
+  const newValue = JSON.stringify({ revision: crypto.randomUUID(), signedOut: false });
+  const storageArea = safeLocalStorage()!;
+  storageArea.setItem(key, newValue);
+  target.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea }));
+}
+
 beforeEach(() => {
   // Node broadcasts across Vitest threads. Only sibling tabs in this test should share logout events.
   const browser = crypto.randomUUID();
@@ -276,6 +284,63 @@ it('requires a confirmed guest after a state-only first silent summary', async (
   expect(summary).toHaveBeenCalledTimes(2);
   expect(prompt).not.toHaveBeenCalled();
   await act(async () => retry.resolve(Response.json({ authenticated: false })));
+  expect(prompt).toHaveBeenCalledOnce();
+});
+
+it.each(['html', 'empty', 'state', 'guest', '401', 'login'] as const)(
+  'requires fresh guest evidence after a sibling invalidates the account (%s)', async kind => {
+    vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(true);
+    summary.mockResolvedValueOnce(Response.json({}, { status: 503 })).mockResolvedValueOnce(Response.json({}));
+    await act(async () => root.render(<Hosted />));
+    expect(summary).toHaveBeenCalledTimes(2);
+    expect(prompt).not.toHaveBeenCalled();
+    await act(async () => visibility('hidden'));
+    challenge.mockClear();
+    summary.mockImplementation(() => {
+      if (kind === 'html') return new Response('<!doctype html>');
+      if (kind === '401') return Response.json({}, { status: 401 });
+      if (kind === 'state') return Response.json({ state: 'signed-out' });
+      if (kind === 'login') return Response.json(signedIn);
+      return Response.json(kind === 'guest' ? { authenticated: false } : {});
+    });
+    await act(async () => notifyFromSibling());
+    expect(summary.mock.calls.length).toBeGreaterThan(2);
+    await act(async () => visibility('visible'));
+    const guest = kind === 'guest' || kind === '401';
+    expect(prompt).toHaveBeenCalledTimes(guest ? 1 : 0);
+    expect(challenge).toHaveBeenCalledTimes(guest ? 1 : 0);
+    await act(async () => visibility('hidden'));
+    await act(async () => visibility('visible'));
+    expect(prompt).toHaveBeenCalledTimes(guest ? 2 : 0);
+    if (!guest && kind !== 'login') {
+      summary.mockImplementation(() => Response.json({ authenticated: false }));
+      await act(async () => notifyFromSibling());
+      expect(prompt).toHaveBeenCalledOnce();
+    }
+  },
+);
+
+it('requires fresh guest evidence after a same-page refresh without silent success', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  await act(async () => root.render(<Hosted />));
+  expect(prompt).toHaveBeenCalledOnce();
+  summary.mockImplementation(() => Response.json({}));
+  await act(async () => { dispatchPrivateAccountChanged(false); });
+  expect(getHostedAccountState()).toBe('signed-out');
+  expect(visible).toBe(false);
+  await act(async () => visibility('hidden'));
+  await act(async () => visibility('visible'));
+  expect(prompt).toHaveBeenCalledOnce();
+});
+
+it('requires fresh guest evidence after an unsuccessful popup sync', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  await act(async () => root.render(<Hosted />));
+  expect(prompt).toHaveBeenCalledOnce();
+  summary.mockImplementation(() => Response.json({}, { status: 503 }));
+  await act(async () => { await syncHostedAccountAfterSignIn(); });
+  await act(async () => visibility('hidden'));
+  await act(async () => visibility('visible'));
   expect(prompt).toHaveBeenCalledOnce();
 });
 
