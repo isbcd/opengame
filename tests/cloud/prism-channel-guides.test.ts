@@ -192,6 +192,57 @@ test('loadPrismChannelSetupGuide falls back to seed guides on 404 or network err
   });
   assert.equal(discordFallback.source, 'seed-fallback');
   assert.equal(discordFallback.guide, null);
+
+  const expectedSlackImages = [
+    'https://r.open-design.ai/files/13dba9eba751923729aabfaabcb0ac42f62a3bb475fc8d5e5c49ca87ee3ae6e6',
+    'https://r.open-design.ai/files/b64c1e82dbd093524ba9903756d3bc3a4ca5eb7f10033d92678de29b050aabb6',
+    'https://r.open-design.ai/files/8ddd5c835bef0ff9b300987ab734251e708476c0693dc5d0b4d1eeb90a349fc8',
+    'https://r.open-design.ai/files/ac716b66abb1a2d5a65a10b80b5eee0a744c6f5eb689ce2a21596e9ec226eddd',
+    'https://r.open-design.ai/files/fabead037aaa291f3df3e03c3ca9938e40a55bdc7dd19c41438681e9681cd9ab',
+  ];
+  const expectedScopes = [
+    'app_mentions:read',
+    'chat:write',
+    'im:history',
+    'im:read',
+    'im:write',
+    'files:write',
+    'reactions:write',
+  ];
+  for (const locale of ['zh-CN', 'en-US'] as const) {
+    resetPrismChannelGuidesCacheForTests();
+    const slackGuide = await loadPrismChannelSetupGuide({
+      platform: 'slack',
+      locale,
+      environment: 'prod',
+      fetchImpl: notFoundFetch,
+    });
+    assert.equal(slackGuide.source, 'seed-fallback');
+    assert.equal(slackGuide.locale, locale);
+    assert.ok(slackGuide.guide);
+    assert.deepEqual(slackGuide.guide.modes.map((m) => m.id), ['console', 'manifest']);
+    assert.deepEqual(
+      slackGuide.guide.modes[0].steps.map((s) => s.imageUrl),
+      expectedSlackImages,
+    );
+    const manifestCmd = slackGuide.guide.modes[1].steps[0].commands?.[0]?.command;
+    assert.ok(manifestCmd, `Expected Slack manifest command for ${locale}`);
+    const parsed = JSON.parse(manifestCmd) as {
+      features: { app_home: { messages_tab_enabled: boolean; messages_tab_read_only_enabled: boolean } };
+      oauth_config: { scopes: { bot: string[] } };
+      settings: {
+        socket_mode_enabled: boolean;
+        interactivity: { is_enabled: boolean };
+        event_subscriptions: { bot_events: string[] };
+      };
+    };
+    assert.equal(parsed.settings.socket_mode_enabled, true);
+    assert.equal(parsed.settings.interactivity.is_enabled, true);
+    assert.deepEqual(parsed.settings.event_subscriptions.bot_events, ['app_mention', 'message.im']);
+    assert.equal(parsed.features.app_home.messages_tab_enabled, true);
+    assert.equal(parsed.features.app_home.messages_tab_read_only_enabled, false);
+    assert.deepEqual(parsed.oauth_config.scopes.bot, expectedScopes);
+  }
 });
 
 test('GET /setup-guide works without deps.service and validates platform', async () => {
@@ -222,6 +273,14 @@ test('GET /setup-guide works without deps.service and validates platform', async
     assert.equal(body.locale, 'zh-CN');
     assert.equal(body.source, 'seed-fallback');
     assert.equal(body.guide?.modes.length, 2);
+
+    const slackRes = await app.request(apiUrl('channels/setup-guide?platform=slack&locale=zh-CN'));
+    assert.equal(slackRes.status, 200);
+    const slackBody = await slackRes.json() as { platform: string; locale: string; source: string; guide: { modes: unknown[] } | null };
+    assert.equal(slackBody.platform, 'slack');
+    assert.equal(slackBody.locale, 'zh-CN');
+    assert.equal(slackBody.source, 'seed-fallback');
+    assert.equal(slackBody.guide?.modes.length, 2);
 
     const badRes = await app.request(apiUrl('channels/setup-guide?platform=wechat&locale=en-US'));
     assert.equal(badRes.status, 400);

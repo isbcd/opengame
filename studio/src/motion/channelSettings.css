@@ -1034,6 +1034,11 @@
   min-width: 0;
 }
 
+.om-channel-guide-cmd-row[data-multiline='true'] {
+  align-items: flex-start;
+  padding: 8px;
+}
+
 .om-channel-guide-cmd-code {
   flex: 1 1 auto;
   min-width: 0;
@@ -1042,6 +1047,13 @@
   font-size: var(--motion-text-sm);
   color: var(--motion-strong);
   white-space: nowrap;
+}
+
+.om-channel-guide-cmd-code[data-multiline='true'] {
+  white-space: pre;
+  max-height: 240px;
+  overflow-y: auto;
+  line-height: 1.45;
 }
 
 .om-channel-guide-copy-btn {

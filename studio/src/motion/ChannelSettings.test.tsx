@@ -862,4 +862,151 @@ describe('ChannelSettings pure-cloud channel management', () => {
     expect(saveAlert).not.toBeNull();
     expect(saveAlert!.getAttribute('data-error-code')).toBe('BILLING_DAILY_LIMIT_EXCEEDED');
   });
+
+  it('loads setup guides dynamically for Slack (with multiline App Manifest JSON copy) and Discord', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const manifestJson = JSON.stringify({
+      settings: { socket_mode_enabled: true, interactivity: { is_enabled: true } },
+    }, null, 2);
+    const slackImg = 'https://r.open-design.ai/files/13dba9eba751923729aabfaabcb0ac42f62a3bb475fc8d5e5c49ca87ee3ae6e6';
+    const requestedPlatforms: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          return jsonResponse({ channels: [] });
+        }
+        if (url.includes(apiUrl('channels/setup-guide')) && method === 'GET') {
+          const parsedUrl = new URL(url, 'https://studio.example.test');
+          const platform = parsedUrl.searchParams.get('platform') ?? '';
+          requestedPlatforms.push(platform);
+          if (platform === 'slack') {
+            return jsonResponse({
+              platform: 'slack',
+              locale: 'en-US',
+              resourceId: 'ada78771-216b-4f24-b793-d447137a382c',
+              source: 'seed-fallback',
+              guide: {
+                title: 'Slack Bot Setup Guide',
+                summary: 'Connect over Socket Mode.',
+                modes: [
+                  {
+                    id: 'console',
+                    label: 'Web Console (Visual)',
+                    steps: [
+                      {
+                        stepNumber: 1,
+                        title: 'Create app from manifest',
+                        description: 'Paste the manifest JSON.',
+                        imageUrl: slackImg,
+                        imageAlt: 'Slack manifest step',
+                      },
+                    ],
+                  },
+                  {
+                    id: 'manifest',
+                    label: 'App Manifest JSON',
+                    steps: [
+                      {
+                        stepNumber: 1,
+                        title: 'Copy Manifest JSON',
+                        description: 'One-paste Slack manifest.',
+                        commands: [{ label: 'Manifest JSON', command: manifestJson }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            });
+          }
+          if (platform === 'discord') {
+            return jsonResponse({
+              platform: 'discord',
+              locale: 'en-US',
+              resourceId: 'ada78771-216b-4f24-b793-d447137a382c',
+              source: 'prism',
+              guide: {
+                title: 'Discord Bot Setup Guide',
+                summary: 'Connect over Gateway.',
+                modes: [
+                  {
+                    id: 'console',
+                    label: 'Developer Portal',
+                    steps: [
+                      {
+                        stepNumber: 1,
+                        title: 'Enable Message Content Intent',
+                        description: 'Toggle Privileged Gateway Intents.',
+                      },
+                    ],
+                  },
+                ],
+              },
+            });
+          }
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // Open Slack editor -> displays Slack guide and multiline manifest tab.
+    const slackCard = container.querySelector('.om-channel-catalog-card[data-platform="slack"]');
+    expect(slackCard).not.toBeNull();
+    await act(async () => {
+      (slackCard!.querySelector('button') as HTMLButtonElement).click();
+    });
+    await flushMicrotasks();
+
+    expect(requestedPlatforms).toContain('slack');
+    expect(container.querySelector('.om-channel-guide')?.getAttribute('data-platform')).toBe('slack');
+    expect(container.textContent).toContain('Slack Bot Setup Guide');
+    expect(container.querySelector<HTMLImageElement>('.om-channel-guide-thumb-img')?.getAttribute('src')).toBe(slackImg);
+
+    const manifestTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((btn) =>
+      btn.textContent?.includes('App Manifest JSON'),
+    );
+    expect(manifestTab).toBeDefined();
+    await act(async () => {
+      manifestTab!.click();
+    });
+    const codeEl = container.querySelector<HTMLElement>('.om-channel-guide-cmd-code');
+    expect(codeEl?.getAttribute('data-multiline')).toBe('true');
+
+    const copyBtn = container.querySelector<HTMLButtonElement>('.om-channel-guide-copy-btn');
+    await act(async () => {
+      copyBtn!.click();
+    });
+    await flushMicrotasks();
+    expect(writeText).toHaveBeenCalledWith(manifestJson);
+
+    // Open Discord editor -> displays Discord guide dynamically (not restricted to Feishu).
+    const discordCard = container.querySelector('.om-channel-catalog-card[data-platform="discord"]');
+    expect(discordCard).not.toBeNull();
+    await act(async () => {
+      (discordCard!.querySelector('button') as HTMLButtonElement).click();
+    });
+    await flushMicrotasks();
+
+    expect(requestedPlatforms).toContain('discord');
+    expect(container.querySelector('.om-channel-guide')?.getAttribute('data-platform')).toBe('discord');
+    expect(container.textContent).toContain('Discord Bot Setup Guide');
+    expect(container.textContent).toContain('Enable Message Content Intent');
+  });
 });

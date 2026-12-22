@@ -22,7 +22,7 @@ export type ChannelSetupGuideProps = {
 const guideCache = new Map<string, ChannelSetupGuideResponse>();
 
 function modeIconName(mode: PrismChannelGuideMode): string {
-  return mode.id === 'cli' ? 'code-s-slash-line' : 'layout-2-line';
+  return mode.id === 'cli' || mode.id === 'manifest' ? 'code-s-slash-line' : 'layout-2-line';
 }
 
 export function resetChannelSetupGuideCacheForTests(): void {
@@ -52,6 +52,7 @@ export function ChannelSetupGuide({
 
   useEffect(() => {
     setExpanded(defaultExpanded);
+    setActiveModeId('');
   }, [defaultExpanded, platform]);
 
   useEffect(() => {
@@ -209,8 +210,10 @@ export function ChannelSetupGuide({
                       {step.commands.map((cmd) => (
                         <div key={`${cmd.label ?? 'cmd'}-${cmd.command}`} className="om-channel-guide-cmd">
                           {cmd.label && <span className="om-channel-guide-cmd-label">{cmd.label}</span>}
-                          <div className="om-channel-guide-cmd-row">
-                            <code className="om-channel-guide-cmd-code">{cmd.command}</code>
+                          <div className="om-channel-guide-cmd-row" data-multiline={cmd.command.includes('\n') ? 'true' : 'false'}>
+                            <code className="om-channel-guide-cmd-code" data-multiline={cmd.command.includes('\n') ? 'true' : 'false'}>
+                              {cmd.command}
+                            </code>
                             <Button
                               variant="plain"
                               type="button"

@@ -63,6 +63,14 @@ test('classifyChannelError maps explicit codes, platform patterns, HTTP statuses
     'FEISHU_INVALID_CREDENTIALS',
   );
   assert.equal(
+    classifyChannelError({ platform: 'feishu', rawMessage: 'invalid param' }).code,
+    'FEISHU_INVALID_CREDENTIALS',
+  );
+  assert.equal(
+    classifyChannelError({ platform: 'slack', rawMessage: 'invalid param' }).code,
+    'TURN_EXECUTION_FAILED',
+  );
+  assert.equal(
     classifyChannelError({ platform: 'feishu', rawMessage: 'code 99991672 missing scope im:message' }).code,
     'FEISHU_SCOPE_MISSING',
   );

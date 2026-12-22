@@ -131,6 +131,120 @@
           ]
         }
       ]
+    },
+    "slack": {
+      "title": "Slack 机器人接入指南",
+      "summary": "通过云端 Socket Mode 长连接接入 Slack App，无需公网 IP 或 Events API Webhook。推荐使用 App Manifest JSON 一键导入全部权限与事件订阅。",
+      "pitfallCallout": "必看避坑清单：必须同时填写两种令牌——App-Level Token（xapp- 开头，需勾选 connections:write 权限）与 Bot User OAuth Token（xoxb- 开头）；并确认 App Home → Messages Tab 已开启且允许用户发送消息，否则私聊会被 Slack 拦截。",
+      "modes": [
+        {
+          "id": "console",
+          "label": "Web 控制台（图文）",
+          "badge": "推荐",
+          "intro": "按以下 5 步通过 Slack App Manifest JSON 完成应用创建、双令牌生成与 Socket Mode 配对。",
+          "steps": [
+            {
+              "stepNumber": 1,
+              "title": "创建新应用并选择粘贴 Manifest",
+              "description": "打开 Slack App Dashboard，点击「Create New App」，选择「From a manifest」（粘贴 Manifest JSON）以自动配置全部权限与事件。",
+              "imageUrl": "https://r.open-design.ai/files/13dba9eba751923729aabfaabcb0ac42f62a3bb475fc8d5e5c49ca87ee3ae6e6",
+              "imageAlt": "Slack 创建应用并选择粘贴 Manifest 截图",
+              "checklist": [
+                "选择「From a manifest」创建方式"
+              ]
+            },
+            {
+              "stepNumber": 2,
+              "title": "选择工作区并粘贴 App Manifest JSON",
+              "description": "选择目标 Slack 工作区，切换到 JSON 标签页，复制并粘贴下方 Manifest JSON 后点击创建。",
+              "note": "该 Manifest 已预配 socket_mode_enabled、interactivity、app_mention/message.im 事件、Messages Tab 私聊开关及全部最小 Bot Scopes。",
+              "imageUrl": "https://r.open-design.ai/files/b64c1e82dbd093524ba9903756d3bc3a4ca5eb7f10033d92678de29b050aabb6",
+              "imageAlt": "Slack 粘贴 App Manifest JSON 并选择工作区截图",
+              "commands": [
+                {
+                  "label": "Slack App Manifest JSON",
+                  "command": "{\n  \"display_information\": {\n    \"name\": \"Odi Bot\"\n  },\n  \"features\": {\n    \"app_home\": {\n      \"messages_tab_enabled\": true,\n      \"messages_tab_read_only_enabled\": false\n    },\n    \"bot_user\": {\n      \"display_name\": \"Odi Bot\",\n      \"always_online\": true\n    }\n  },\n  \"oauth_config\": {\n    \"scopes\": {\n      \"bot\": [\n        \"app_mentions:read\",\n        \"chat:write\",\n        \"im:history\",\n        \"im:read\",\n        \"im:write\",\n        \"files:write\",\n        \"reactions:write\"\n      ]\n    }\n  },\n  \"settings\": {\n    \"event_subscriptions\": {\n      \"bot_events\": [\n        \"app_mention\",\n        \"message.im\"\n      ]\n    },\n    \"interactivity\": {\n      \"is_enabled\": true\n    },\n    \"org_deploy_enabled\": false,\n    \"socket_mode_enabled\": true,\n    \"token_rotation_enabled\": false\n  }\n}"
+                }
+              ],
+              "checklist": [
+                "已选择目标工作区并确认 JSON 格式校验通过",
+                "已开启 socket_mode_enabled 与 interactivity.is_enabled"
+              ]
+            },
+            {
+              "stepNumber": 3,
+              "title": "生成 App-Level Token（xapp-）",
+              "description": "进入「Basic Information → App-Level Tokens」，点击「Generate Token and Scopes」，添加 connections:write 权限并生成令牌，复制 xapp- 开头的 App Token。",
+              "note": "App-Level Token 仅用于 Socket Mode 长连接握手；请勿泄露到群聊或提交到 Git。",
+              "imageUrl": "https://r.open-design.ai/files/8ddd5c835bef0ff9b300987ab734251e708476c0693dc5d0b4d1eeb90a349fc8",
+              "imageAlt": "Slack Basic Information 生成 xapp- App-Level Token 截图",
+              "checklist": [
+                "已添加 connections:write scope",
+                "已记录 xapp- 开头的 App Token"
+              ]
+            },
+            {
+              "stepNumber": 4,
+              "title": "安装到工作区并复制 Bot Token（xoxb-）",
+              "description": "进入「OAuth & Permissions」，点击「Install to Workspace」完成授权，然后复制 xoxb- 开头的 Bot User OAuth Token。",
+              "imageUrl": "https://r.open-design.ai/files/ac716b66abb1a2d5a65a10b80b5eee0a744c6f5eb689ce2a21596e9ec226eddd",
+              "imageAlt": "Slack OAuth & Permissions 安装到工作区并复制 xoxb- Bot Token 截图",
+              "checklist": [
+                "应用已安装到目标工作区",
+                "已记录 xoxb- 开头的 Bot User OAuth Token",
+                "Scopes 包含 app_mentions:read、chat:write、im:history、im:read、im:write、files:write、reactions:write"
+              ]
+            },
+            {
+              "stepNumber": 5,
+              "title": "确认 Socket Mode 已开启并完成 /claim 配对",
+              "description": "在「Socket Mode」页面确认 Enable Socket Mode 处于开启状态。回到本页填入 xoxb- Bot Token 与 xapp- App Token，点击「测试连接 → 保存并连接」，最后私聊机器人发送 /claim 完成配对。",
+              "imageUrl": "https://r.open-design.ai/files/fabead037aaa291f3df3e03c3ca9938e40a55bdc7dd19c41438681e9681cd9ab",
+              "imageAlt": "Slack Socket Mode 确认开启及私聊 /claim 配对截图",
+              "checklist": [
+                "Enable Socket Mode 为 ON",
+                "本页已完成「测试连接」并点击「保存并连接」",
+                "已在私聊发送 /claim 完成配对"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "manifest",
+          "label": "App Manifest JSON",
+          "badge": "JSON",
+          "intro": "一键复制完整 Slack App Manifest JSON，在 Slack 控制台创建或更新应用配置时直接粘贴使用。",
+          "steps": [
+            {
+              "stepNumber": 1,
+              "title": "复制完整 App Manifest JSON",
+              "description": "使用下方 JSON 一次性配置 Socket Mode、交互回调、私聊 Messages Tab、bot_events 与 7 项 Bot Scopes。",
+              "commands": [
+                {
+                  "label": "Slack App Manifest JSON",
+                  "command": "{\n  \"display_information\": {\n    \"name\": \"Odi Bot\"\n  },\n  \"features\": {\n    \"app_home\": {\n      \"messages_tab_enabled\": true,\n      \"messages_tab_read_only_enabled\": false\n    },\n    \"bot_user\": {\n      \"display_name\": \"Odi Bot\",\n      \"always_online\": true\n    }\n  },\n  \"oauth_config\": {\n    \"scopes\": {\n      \"bot\": [\n        \"app_mentions:read\",\n        \"chat:write\",\n        \"im:history\",\n        \"im:read\",\n        \"im:write\",\n        \"files:write\",\n        \"reactions:write\"\n      ]\n    }\n  },\n  \"settings\": {\n    \"event_subscriptions\": {\n      \"bot_events\": [\n        \"app_mention\",\n        \"message.im\"\n      ]\n    },\n    \"interactivity\": {\n      \"is_enabled\": true\n    },\n    \"org_deploy_enabled\": false,\n    \"socket_mode_enabled\": true,\n    \"token_rotation_enabled\": false\n  }\n}"
+                }
+              ],
+              "checklist": [
+                "socket_mode_enabled: true",
+                "interactivity.is_enabled: true",
+                "bot_events: app_mention, message.im",
+                "messages_tab_enabled: true & messages_tab_read_only_enabled: false"
+              ]
+            },
+            {
+              "stepNumber": 2,
+              "title": "核验所需令牌并完成连接",
+              "description": "创建应用并安装到工作区后，回到本页填入 xoxb- Bot Token 与 xapp- App Token（含 connections:write），测试连接并保存即可。",
+              "checklist": [
+                "Bot Token 以 xoxb- 开头",
+                "App-Level Token 以 xapp- 开头并含 connections:write",
+                "在私聊发送 /claim 完成首次配对"
+              ]
+            }
+          ]
+        }
+      ]
     }
   },
   "en-US": {
@@ -260,6 +374,120 @@
                   "label": "Check event status (read-only)",
                   "command": "lark-cli event status --profile odi-bot"
                 }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "slack": {
+      "title": "Slack Bot Setup Guide",
+      "summary": "Connect your Slack app via cloud Socket Mode—no public IP or Events API webhook URL required. Use the App Manifest JSON to configure all required scopes, events, and DM settings in one paste.",
+      "pitfallCallout": "Critical token checklist: you need both tokens—an App-Level Token (xapp-) with the connections:write scope and a Bot User OAuth Token (xoxb-). Also make sure App Home -> Messages Tab is enabled with user messaging allowed, otherwise Slack blocks DMs to the bot.",
+      "modes": [
+        {
+          "id": "console",
+          "label": "Web Console (Visual)",
+          "badge": "Recommended",
+          "intro": "Follow these 5 steps to create your Slack app from a manifest, generate both tokens, and complete Socket Mode pairing.",
+          "steps": [
+            {
+              "stepNumber": 1,
+              "title": "Create a new app from a manifest",
+              "description": "Open the Slack App Dashboard, click Create New App, and choose From a manifest to pre-configure scopes and event subscriptions.",
+              "imageUrl": "https://r.open-design.ai/files/13dba9eba751923729aabfaabcb0ac42f62a3bb475fc8d5e5c49ca87ee3ae6e6",
+              "imageAlt": "Slack create new app from manifest screenshot",
+              "checklist": [
+                "Selected From a manifest creation option"
+              ]
+            },
+            {
+              "stepNumber": 2,
+              "title": "Select a workspace and paste Manifest JSON",
+              "description": "Pick your target Slack workspace, switch to the JSON tab, copy and paste the App Manifest JSON below, then create the app.",
+              "note": "This manifest enables socket_mode_enabled, interactivity, app_mention and message.im bot events, the Messages Tab for DMs, and all 7 required bot scopes.",
+              "imageUrl": "https://r.open-design.ai/files/b64c1e82dbd093524ba9903756d3bc3a4ca5eb7f10033d92678de29b050aabb6",
+              "imageAlt": "Slack paste App Manifest JSON and select workspace screenshot",
+              "commands": [
+                {
+                  "label": "Slack App Manifest JSON",
+                  "command": "{\n  \"display_information\": {\n    \"name\": \"Odi Bot\"\n  },\n  \"features\": {\n    \"app_home\": {\n      \"messages_tab_enabled\": true,\n      \"messages_tab_read_only_enabled\": false\n    },\n    \"bot_user\": {\n      \"display_name\": \"Odi Bot\",\n      \"always_online\": true\n    }\n  },\n  \"oauth_config\": {\n    \"scopes\": {\n      \"bot\": [\n        \"app_mentions:read\",\n        \"chat:write\",\n        \"im:history\",\n        \"im:read\",\n        \"im:write\",\n        \"files:write\",\n        \"reactions:write\"\n      ]\n    }\n  },\n  \"settings\": {\n    \"event_subscriptions\": {\n      \"bot_events\": [\n        \"app_mention\",\n        \"message.im\"\n      ]\n    },\n    \"interactivity\": {\n      \"is_enabled\": true\n    },\n    \"org_deploy_enabled\": false,\n    \"socket_mode_enabled\": true,\n    \"token_rotation_enabled\": false\n  }\n}"
+                }
+              ],
+              "checklist": [
+                "Selected workspace and passed JSON manifest validation",
+                "Confirmed socket_mode_enabled and interactivity.is_enabled"
+              ]
+            },
+            {
+              "stepNumber": 3,
+              "title": "Generate an App-Level Token (xapp-)",
+              "description": "Open Basic Information -> App-Level Tokens, click Generate Token and Scopes, add the connections:write scope, and copy the xapp- token.",
+              "note": "The App-Level Token authenticates the Socket Mode WebSocket; never paste it in chat or commit it to Git.",
+              "imageUrl": "https://r.open-design.ai/files/8ddd5c835bef0ff9b300987ab734251e708476c0693dc5d0b4d1eeb90a349fc8",
+              "imageAlt": "Slack Basic Information generate xapp- App-Level Token screenshot",
+              "checklist": [
+                "Added connections:write scope",
+                "Copied App-Level Token starting with xapp-"
+              ]
+            },
+            {
+              "stepNumber": 4,
+              "title": "Install to Workspace and copy Bot Token (xoxb-)",
+              "description": "Open OAuth & Permissions, click Install to Workspace to authorize the app, then copy the Bot User OAuth Token starting with xoxb-.",
+              "imageUrl": "https://r.open-design.ai/files/ac716b66abb1a2d5a65a10b80b5eee0a744c6f5eb689ce2a21596e9ec226eddd",
+              "imageAlt": "Slack OAuth & Permissions install to workspace and copy xoxb- Bot Token screenshot",
+              "checklist": [
+                "Installed app to target workspace",
+                "Copied Bot User OAuth Token starting with xoxb-",
+                "Scopes include app_mentions:read, chat:write, im:history, im:read, im:write, files:write, reactions:write"
+              ]
+            },
+            {
+              "stepNumber": 5,
+              "title": "Confirm Socket Mode is ON and send /claim in DM",
+              "description": "Open Socket Mode and verify Enable Socket Mode is toggled ON. Return here, paste your xoxb- Bot Token and xapp- App Token, click Test connection -> Save & connect, then DM the bot /claim to pair.",
+              "imageUrl": "https://r.open-design.ai/files/fabead037aaa291f3df3e03c3ca9938e40a55bdc7dd19c41438681e9681cd9ab",
+              "imageAlt": "Slack Socket Mode enabled confirmation and DM /claim pairing screenshot",
+              "checklist": [
+                "Enable Socket Mode is ON",
+                "Tested connection and saved the channel on this page",
+                "Sent /claim in DM to complete pairing"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "manifest",
+          "label": "App Manifest JSON",
+          "badge": "JSON",
+          "intro": "Copy the complete Slack App Manifest JSON directly into the Slack App Dashboard when creating or updating your app.",
+          "steps": [
+            {
+              "stepNumber": 1,
+              "title": "Copy the complete App Manifest JSON",
+              "description": "Use this manifest to enable Socket Mode, interactivity, DM Messages Tab, bot_events, and all 7 bot OAuth scopes in one step.",
+              "commands": [
+                {
+                  "label": "Slack App Manifest JSON",
+                  "command": "{\n  \"display_information\": {\n    \"name\": \"Odi Bot\"\n  },\n  \"features\": {\n    \"app_home\": {\n      \"messages_tab_enabled\": true,\n      \"messages_tab_read_only_enabled\": false\n    },\n    \"bot_user\": {\n      \"display_name\": \"Odi Bot\",\n      \"always_online\": true\n    }\n  },\n  \"oauth_config\": {\n    \"scopes\": {\n      \"bot\": [\n        \"app_mentions:read\",\n        \"chat:write\",\n        \"im:history\",\n        \"im:read\",\n        \"im:write\",\n        \"files:write\",\n        \"reactions:write\"\n      ]\n    }\n  },\n  \"settings\": {\n    \"event_subscriptions\": {\n      \"bot_events\": [\n        \"app_mention\",\n        \"message.im\"\n      ]\n    },\n    \"interactivity\": {\n      \"is_enabled\": true\n    },\n    \"org_deploy_enabled\": false,\n    \"socket_mode_enabled\": true,\n    \"token_rotation_enabled\": false\n  }\n}"
+                }
+              ],
+              "checklist": [
+                "socket_mode_enabled: true",
+                "interactivity.is_enabled: true",
+                "bot_events: app_mention, message.im",
+                "messages_tab_enabled: true & messages_tab_read_only_enabled: false"
+              ]
+            },
+            {
+              "stepNumber": 2,
+              "title": "Verify required tokens and connect",
+              "description": "After creating and installing the app, paste your xoxb- Bot Token and xapp- App-Level Token (connections:write) below, test the connection, and save.",
+              "checklist": [
+                "Bot Token starts with xoxb-",
+                "App-Level Token starts with xapp- with connections:write",
+                "Send /claim in DM to pair your account"
               ]
             }
           ]

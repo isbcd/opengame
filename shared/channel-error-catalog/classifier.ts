@@ -93,7 +93,7 @@ const PATTERN_RULES: readonly PatternRule[] = [
   {
     code: 'FEISHU_INVALID_CREDENTIALS',
     platforms: ['feishu'],
-    pattern: /invalid\s+app[_\s-]?(?:id|secret)|app\s+secret\s+invalid|tenant_access_token|\b10003\b|\b10014\b|\b10013\b|\b99991661\b/i,
+    pattern: /invalid\s+app[_\s-]?(?:id|secret)|app\s+secret\s+invalid|tenant_access_token|invalid\s+param|\b10003\b|\b10014\b|\b10013\b|\b99991661\b/i,
   },
 
   // Discord-specific errors
