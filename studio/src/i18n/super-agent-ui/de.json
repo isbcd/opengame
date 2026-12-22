@@ -1536,5 +1536,18 @@
   "Generate scenario media": "Szenario-Medien generieren",
   "Submit transcription": "Transkription übermitteln",
   "Run content batch (may generate paid media)": "Content-Batch ausführen (kann kostenpflichtige Medien erzeugen)",
-  "Run or enable automation (may generate paid media)": "Automatisierung ausführen oder aktivieren (kann kostenpflichtige Medien erzeugen)"
+  "Run or enable automation (may generate paid media)": "Automatisierung ausführen oder aktivieren (kann kostenpflichtige Medien erzeugen)",
+  "Find reference visuals or color palettes for this design…": "Referenzbilder oder Farbpaletten für dieses Design finden…",
+  "Switch this page to dark mode…": "Diese Seite in den Dunkelmodus umschalten…",
+  "Add mobile responsiveness and micro-interactions…": "Mobile Responsivität und Mikrointeraktionen hinzufügen…",
+  "Refine typography hierarchy and button contrast…": "Typografie-Hierarchie und Button-Kontrast verfeinern…",
+  "Speed up the intro transition with snappier easing…": "Intro-Übergang beschleunigen und knackigeres Easing nutzen…",
+  "Swap the soundtrack and adjust caption timing…": "Soundtrack austauschen und Untertitel-Timing anpassen…",
+  "Adapt the ending scene to vertical 9:16…": "Die Schlussszene auf vertikales 9:16-Format anpassen…",
+  "Add level difficulty progression and combo effects…": "Schwierigkeitskurve und Combo-Effekte hinzufügen…",
+  "Tighten player controls and collision feedback…": "Steuerung und Kollisions-Feedback verfeinern…",
+  "Add sound effects and a victory summary modal…": "Soundeffekte und ein Sieges-Zusammenfassungsmodal hinzufügen…",
+  "Describe your next refinement or iteration…": "Beschreibe deine nächste Verfeinerung oder Iteration…",
+  "Try a different visual style or palette…": "Einen anderen visuellen Stil oder eine neue Farbpalette ausprobieren…",
+  "Polish copy, layout details, or export format…": "Texte, Layout-Details oder Exportformat verfeinern…"
 }

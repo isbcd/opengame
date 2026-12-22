@@ -1860,5 +1860,13 @@
   "Zoom out": "Zoom arrière",
   "Zoom timeline to selected clips": "Zoom sur la chronologie sur le clip sélectionné",
   "Zoom to selected clips": "Zoom sur le clip sélectionné",
-  "Zoom to selected clips ({value0})": "Zoom sur le clip sélectionné ({value0})"
+  "Zoom to selected clips ({value0})": "Zoom sur le clip sélectionné ({value0})",
+  "Workspace": "Espace de travail",
+  "Invite members": "Inviter des membres",
+  "Create workspace": "Créer un espace de travail",
+  "Members": "Membres",
+  "Need to edit together?": "Besoin d’éditer ensemble ?",
+  "Invite teammates (publish popover)": "Inviter des coéquipiers",
+  "Sharing with teammates? Invite them to collaborate": "Partager avec l’équipe ? Invitez-les à collaborer",
+  "Invite teammates to review": "Inviter des coéquipiers à relire"
 }

@@ -47,7 +47,7 @@ const en: CloudCatalogCopy = {
 const zhCN: CloudCatalogCopy = {
   browseAllTemplates: '浏览全部官方模板',
   officialTemplatesTitle: '官方模板库',
-  searchTemplates: '搜索模板名称、场景或标签...',
+  searchTemplates: '搜索模板…',
   allCategories: '全部',
   useTemplate: '使用模板创建',
   desktopViewport: '桌面端',
@@ -69,7 +69,7 @@ const zhCN: CloudCatalogCopy = {
 const zhTW: CloudCatalogCopy = {
   browseAllTemplates: '瀏覽全部官方模板',
   officialTemplatesTitle: '官方模板庫',
-  searchTemplates: '搜尋模板名稱、場景或標籤...',
+  searchTemplates: '搜尋模板…',
   allCategories: '全部',
   useTemplate: '使用模板建立',
   desktopViewport: '桌面版',

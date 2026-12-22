@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CloudAccountSummary } from './cloudAccountTypes';
+import { safeLocalStorage } from '../utils/safeStorage';
 import {
   TEAM_INVITE_COOLDOWN_KEYS,
   buildTeamConsoleUrl,
@@ -28,7 +29,7 @@ function makeAccount(overrides: Partial<CloudAccountSummary> = {}): CloudAccount
 
 describe('teamInvite helpers', () => {
   beforeEach(() => {
-    window.localStorage.clear();
+    safeLocalStorage()?.clear();
   });
 
   afterEach(() => {
@@ -75,7 +76,7 @@ describe('teamInvite helpers', () => {
     expect(isInvitePromptDismissed(key)).toBe(false);
     dismissInvitePrompt(key, 14);
     expect(isInvitePromptDismissed(key)).toBe(true);
-    window.localStorage.setItem(key, String(Date.now() - 1000));
+    safeLocalStorage()?.setItem(key, String(Date.now() - 1000));
     expect(isInvitePromptDismissed(key)).toBe(false);
   });
 });

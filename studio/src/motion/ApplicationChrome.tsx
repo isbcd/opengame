@@ -29,9 +29,10 @@ import balanceStyles from './BalanceEntry.module.css';
 import { useBlackFridayActive } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { useCloudWebMode } from './entitlementModalBus';
-import { isUltraPlanTier } from './yearEndFlagships';
+import { isUltraPlanTier, normalizePlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
+import { canInviteWorkspaceMembers } from './workspaceInvite';
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
@@ -120,15 +121,14 @@ export function ApplicationAccountMenu({
   }
 
   const signedIn = account?.state === 'signed-in';
-  const isZh = locale.toLowerCase().startsWith('zh');
   const activeWorkspace = signedIn ? account?.activeWorkspace ?? null : null;
   const workspaces = signedIn ? (account?.workspaces ?? (activeWorkspace ? [activeWorkspace] : [])) : [];
-  const canInviteMembers = signedIn && (!activeWorkspace || activeWorkspace.role === 'owner' || activeWorkspace.role === 'admin');
+  const canInviteMembers = canInviteWorkspaceMembers(signedIn, activeWorkspace);
   const switchWorkspace = async (workspaceId: string, externalWorkspaceId?: string | null) => {
     if (!workspaceId || workspaceId === activeWorkspace?.id) return;
     trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
     try {
-      const res = await fetch('/api/account/workspaces/switch', {
+      const res = await fetch('/motion-api/account/workspaces/switch', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -136,7 +136,7 @@ export function ApplicationAccountMenu({
       });
       if (!res.ok) return;
       if (externalWorkspaceId) {
-        void fetch('/api/design/workspaces/select', {
+        await fetch('/api/design/workspaces/select', {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
@@ -180,7 +180,9 @@ export function ApplicationAccountMenu({
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh(trackingPage ?? 'explore', 'header_pricing',
     { modality: 'all' }, { enabled: Boolean(trackingPage) && showYearEndMenuItem && !cloudWeb });
   // A known plan below the top tier gets a plain Upgrade row outside campaigns; during campaigns YearEndAccountMenuItem owns the offer.
-  const canUpgrade = !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(account!.plan!.trim().toLowerCase().replace(/^go[ _]/, ''));
+  const normalizedPlanTier = planText !== null ? normalizePlanTier(account!.plan) : undefined;
+  const normalizedPlanRaw = planText !== null ? account!.plan!.trim().toLowerCase().replace(/^go[ _]/, '') : '';
+  const canUpgrade = !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(normalizedPlanRaw) && !(normalizedPlanTier && TOP_PLANS.has(normalizedPlanTier));
 
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const v2RouteFields = {
@@ -213,9 +215,9 @@ export function ApplicationAccountMenu({
           <MenuSeparator />
           {workspaces.length > 0 && (
             <MenuSubmenu
-              aria-label={isZh ? '工作空间' : 'Workspace'}
+              aria-label={t('Workspace')}
               className="om-selection-panel om-menu-panel"
-              label={<span className="om-menu-label"><RemixIcon name="building-line" size={16} />{isZh ? '工作空间' : 'Workspace'}</span>}
+              label={<span className="om-menu-label"><RemixIcon name="stack-line" size={16} />{t('Workspace')}</span>}
               detail={activeWorkspace?.name ?? workspaces[0]?.name}
             >
               <MenuRadioGroup value={activeWorkspace?.id ?? workspaces[0]?.id ?? ''}>
@@ -234,7 +236,7 @@ export function ApplicationAccountMenu({
               <MenuItem onClick={() => openTeamConsole('create')}>
                 <span className="om-menu-label">
                   <RemixIcon name="add-line" size={16} />
-                  {isZh ? '创建工作空间' : 'Create workspace'}
+                  {t('Create workspace')}
                   <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
                 </span>
               </MenuItem>
@@ -245,14 +247,14 @@ export function ApplicationAccountMenu({
               <MenuItem onClick={() => openTeamConsole('members')}>
                 <span className="om-menu-label">
                   <RemixIcon name="group-line" size={16} />
-                  {isZh ? '成员管理' : 'Members'}
+                  {t('Members')}
                   <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
                 </span>
               </MenuItem>
               <MenuItem onClick={() => openTeamConsole('invite')}>
                 <span className="om-menu-label">
                   <RemixIcon name="user-add-line" size={16} />
-                  {isZh ? '添加成员' : 'Invite members'}
+                  {t('Invite members')}
                   <RemixIcon className="om-menu-external" name="external-link-line" size={14} />
                 </span>
               </MenuItem>
@@ -261,6 +263,12 @@ export function ApplicationAccountMenu({
         </>
       )}
       <MenuSeparator />
+      <MenuItem onClick={() => openSettings('mcp')}>
+        <span className="om-menu-label">
+          <RemixIcon name="plug-line" size={16} />
+          {t('MCP · Connect Agent')}
+        </span>
+      </MenuItem>
       <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RemixIcon name="settings-3-line" size={16} />{t('Settings')}</span></MenuItem>
       <MenuSubmenu aria-label={t('Appearance')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RemixIcon name="sun-line" size={16} />{t('Appearance')}</span>} detail={t(themeLabels[theme])}>
         <MenuRadioGroup value={theme}>

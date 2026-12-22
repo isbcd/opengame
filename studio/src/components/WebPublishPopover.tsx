@@ -11,7 +11,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { notifyAccountChanged, startPublishSignIn, usePublishSession } from '../gameHostBoundary/account';
 import { useAccountSummary } from '../motion/AccountSettings';
-import { canInviteToWorkspace, openTeamInvitePage } from '../motion/teamInvite';
+import { WebPublishCollabRow } from './WebPublishCollabRow';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { notifyProvidersChanged } from '../motion/useProviderDirectory';
 import { publishAccountAttribution } from '../motion/pageTracking';
@@ -120,12 +120,8 @@ function formatPublishError(err: unknown, fallback: string, t: (key: string) => 
   return err instanceof Error ? err.message : fallback;
 }
 
-function formatCompactBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) {
-    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+const formatCompactBytes = (bytes: number): string =>
+  bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
 function mergePublicationStatus(
   prev: WebPublishStatusResponse | null,
@@ -173,7 +169,6 @@ export function WebPublishPopover({
   onNotify, onCopyUrl, onOpenAccount, onStatusChange, onOpenChange, triggerPlaysCount,
 }: WebPublishPopoverProps) {
   const { t, locale } = useI18n();
-  const isZh = locale.toLowerCase().startsWith('zh');
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const showPlayStats = targetKind === 'game' && sharePlayStatsEnabled;
   const [open, setOpenState] = useState(false);
@@ -881,29 +876,7 @@ export function WebPublishPopover({
               </Button>
             )}
           </div>
-          {canInviteToWorkspace(account) && (
-            <div className="om-web-publish-collab-row" data-testid="web-publish-invite-row">
-              <span className="om-web-publish-collab-copy">
-                {isZh ? '需要同事一起改？' : 'Need to edit together?'}
-              </span>
-              <button
-                type="button"
-                className="om-web-publish-collab-btn"
-                onClick={() => {
-                  openTeamInvitePage(account, {
-                    page: 'studio',
-                    area: 'publish_popover',
-                    optionValue: 'invite_teammates_publish',
-                    workId: validWorkId,
-                    ctx: { studio: publishStudio, workType: publishWorkType },
-                  });
-                }}
-              >
-                <RemixIcon name="user-add-line" size={13} />
-                <span>{isZh ? '免费拉同事进空间' : 'Invite teammates'}</span>
-              </button>
-            </div>
-          )}
+          <WebPublishCollabRow account={account} workId={validWorkId} studio={publishStudio} workType={publishWorkType} />
         </>
       ) : (
         <>

@@ -1,4 +1,5 @@
 import type { CloudAccountSummary } from './cloudAccountTypes';
+import { safeLocalStorage } from '../utils/safeStorage';
 import { trackV2ElementClicked, type V2ClientEventContext } from './trackingV2';
 
 type V2ClickProps = Parameters<typeof trackV2ElementClicked>[0];
@@ -53,6 +54,7 @@ export function buildTeamConsoleUrl(
     url.hash = '';
     return url.href;
   } catch {
+    // fail-open: malformed consoleUrl falls back to null so callers can open account settings.
     return null;
   }
 }
@@ -62,24 +64,27 @@ export function buildTeamInviteUrl(account: CloudAccountSummary | null | undefin
 }
 
 export function isInvitePromptDismissed(storageKey: string): boolean {
-  if (typeof window === 'undefined') return false;
+  const storage = safeLocalStorage();
+  if (!storage) return false;
   try {
-    const raw = window.localStorage.getItem(storageKey);
+    const raw = storage.getItem(storageKey);
     if (!raw) return false;
     const until = Number(raw);
     if (!Number.isFinite(until)) return false;
     return Date.now() < until;
   } catch {
+    // fail-open: unreadable browser storage treats the invite prompt as not dismissed.
     return false;
   }
 }
 
 export function dismissInvitePrompt(storageKey: string, cooldownDays = 14): void {
-  if (typeof window === 'undefined') return;
+  const storage = safeLocalStorage();
+  if (!storage) return;
   try {
-    window.localStorage.setItem(storageKey, String(Date.now() + cooldownDays * DAY_MS));
+    storage.setItem(storageKey, String(Date.now() + cooldownDays * DAY_MS));
   } catch {
-    // Ignore storage restrictions.
+    // fail-open: ignore storage restrictions when persisting the dismiss cooldown.
   }
 }
 

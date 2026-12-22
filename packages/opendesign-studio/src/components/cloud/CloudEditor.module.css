@@ -356,3 +356,39 @@
   .editor[data-embedded="true"] .files { --slide: -100%; }
   @keyframes slideIn { from { transform: translateX(var(--slide, 100%)); } }
 }
+
+.tooltipWrap {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.tooltipBubble {
+  position: fixed;
+  transform: translateX(-50%);
+  z-index: 9999;
+  pointer-events: none;
+  padding: 4px 8px;
+  border-radius: var(--motion-radius-md, 6px);
+  background: var(--motion-raised);
+  border: 1px solid var(--motion-border);
+  color: var(--motion-strong);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  box-shadow: var(--motion-shadow-sm);
+}
+
+.tooltipBubble[data-placement='top'] {
+  transform: translate(-50%, -100%);
+}
+
+.versionTrigger {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}

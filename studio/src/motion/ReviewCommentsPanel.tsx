@@ -35,8 +35,7 @@ export function ReviewCommentsPanel() {
 }
 
 function ProjectReviewComments() {
-  const { t, locale } = useI18n();
-  const isZh = locale.toLowerCase().startsWith('zh');
+  const { t } = useI18n();
   const { account } = useAccountSummary({ eager: false, enabled: false });
   const showSoloInvite = shouldShowSoloTeamInvitePrompt(account);
   const { projectId, activeCompPath, setActiveCompPath, waitForPendingDomEditSaves, writeBlockedReason, previewIframeRef, showToast } = useStudioShellContext();
@@ -303,7 +302,7 @@ function ProjectReviewComments() {
                 });
               }}
             >
-              {isZh ? '免费邀请同事一起审阅' : 'Invite teammates to review'}
+              {t('Invite teammates to review')}
             </Button>
           )}
         </div>) : <div className="flex flex-col gap-3">{shown.map(comment => <ReviewCommentCard key={comment.id} comment={comment} stale={comment.sourceRevision !== review.data!.sourceRevision} busy={review.busy} locatingDisabled={Boolean(draft)}

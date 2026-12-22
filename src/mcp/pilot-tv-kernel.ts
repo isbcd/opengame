@@ -391,7 +391,9 @@ export function tvActorFromAuth(auth: AuthContext): PilotTvActor {
   return {
     workspaceId: auth.externalWorkspaceId?.trim() || auth.workspaceId,
     memberId: auth.amrWorkspaceMemberId?.trim() || auth.appUserId?.trim() || auth.userId,
-    role: auth.role,
+    // AMR internal pricing/media APIs validate `x-workspace-role` against AMR workspace roles
+    // (`owner` | `admin` | `member`), not OpenGame's capped internal role (`editor`).
+    role: auth.amrWorkspaceRole?.trim() || auth.role,
     writable,
   };
 }
@@ -498,7 +500,7 @@ function assertTvRevision(raw: unknown, field = 'expectedRevision'): string {
 }
 
 const TV_CANVAS_AUTHOR_HINT =
-  'Example: { studio: "tv", projectId, canvasId, action: "canvas_author", requestId: "req-1", params: { expectedRevision: "<numeric revision from project_read>", graph: { aspectRatio: "9:16", nodes: [{ id: "n1", type: "text|script|image|video|audio|director|editor|stage3d", data: { label: "Title", prompt: "...", model: "nano-banana-3|happywan-i2v (for priced media nodes)" } }], edges: [{ id: "e1", source: "n1", target: "n2" }] } } }';
+  'Example: { studio: "tv", projectId, canvasId, action: "canvas_author", requestId: "req-1", params: { expectedRevision: "<numeric revision from project_read>", graph: { aspectRatio: "9:16", nodes: [{ id: "n1", type: "text|script|image|video|audio|director|editor|stage3d", data: { label: "Title", prompt: "...", model: "nano-banana-3|happywan (for priced media nodes)" } }], edges: [{ id: "e1", source: "n1", target: "n2" }] } } }';
 
 const TV_INTERACTIVE_CREATE_HINT =
   'Example: { studio: "tv", projectId, action: "interactive_story", params: { subAction: "create", title: "Story Title", aspectRatio: "9:16", story: { startNodeId: "s1", nodes: [{ id: "s1", title: "Opening", role: "branch", choices: [{ id: "c1", label: "Option A", targetNodeId: "e1" }] }, { id: "e1", title: "Ending", role: "ending", ending: { id: "end-1", title: "Dawn", kind: "good" } }] } } }';
@@ -928,8 +930,34 @@ export async function dispatchPilotTvTool(
           || '';
         const batchObj = isPlainRecord(params.batch) ? params.batch : undefined;
         const rawBatchId = params.batchId ?? batchObj?.batchId ?? batchObj?.id;
-        const stage = typeof params.stage === 'string' && params.stage.trim()
-          ? (params.stage.trim() as TvInternalQuotePreviewRequest['stage'])
+        const rawStage = typeof params.stage === 'string' && params.stage.trim()
+          ? params.stage.trim().toLowerCase()
+          : undefined;
+        const CANONICAL_TV_STAGES = new Set(['casting', 'keyframes', 'production', 'stitch', 'retake']);
+        const TV_STAGE_ALIASES: Record<string, TvInternalQuotePreviewRequest['stage']> = {
+          cast: 'casting',
+          character: 'casting',
+          turnaround: 'casting',
+          image: 'keyframes',
+          images: 'keyframes',
+          keyframe: 'keyframes',
+          video: 'production',
+          videos: 'production',
+          render: 'production',
+          all: 'production',
+          full: 'production',
+          preview: 'production',
+          quote: 'production',
+          edit: 'stitch',
+          final: 'stitch',
+          assembly: 'stitch',
+        };
+        const stage: TvInternalQuotePreviewRequest['stage'] | undefined = rawStage
+          ? CANONICAL_TV_STAGES.has(rawStage)
+            ? (rawStage as TvInternalQuotePreviewRequest['stage'])
+            : isDryRun
+              ? TV_STAGE_ALIASES[rawStage]
+              : (rawStage as TvInternalQuotePreviewRequest['stage'])
           : undefined;
         const batchId =
           typeof rawBatchId === 'string' && rawBatchId.trim()

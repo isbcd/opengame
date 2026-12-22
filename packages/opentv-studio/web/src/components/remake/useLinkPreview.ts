@@ -13,12 +13,10 @@ export function useLinkPreview(link: string | null) {
   const [loading, setLoading] = useState(false);
   const active = useRef<AbortController | null>(null);
   const receipt = useRef<string | null>(null);
-  const pasted = useRef<string | null>(null);
   const preview = result?.url === link ? result : undefined;
 
   const prepare = useCallback(async () => {
     if (!link || active.current || receipt.current) return;
-    pasted.current = null;
     const controller = new AbortController();
     active.current = controller;
     setFailure(undefined);
@@ -60,6 +58,5 @@ export function useLinkPreview(link: string | null) {
     return preview?.id;
   };
 
-  // Only a real paste opts in. Navigating back or restoring a saved draft never starts a download.
-  return { loading, prepare, preview, consume, pasted, error: failure?.url === link ? failure.code : undefined };
+  return { loading, prepare, preview, consume, error: failure?.url === link ? failure.code : undefined };
 }

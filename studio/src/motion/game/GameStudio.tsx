@@ -1822,9 +1822,9 @@ function GameProject({
       </div>}
       {playable && !game.external && !mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
         {!game.multiplayer && <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RemixIcon name="add-line" size={16} />{t('Remix', undefined, 'game')}</Button>}
-        <IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.favorite} aria-label={game.favorite ? t('Remove from favorites') : t('Add to favorites')} onClick={() => { const nextFavorite = !game.favorite; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'favorite_game', game, { selected: nextFavorite }); act('favorite', game.favorite ? 'unfavorite' : 'favorite', () => gameApi.favorite(game.id, nextFavorite, game.source, { suppressAuthRecovery }), { action: 'game_favorite', favoriteValue: nextFavorite }); }} icon={<RemixIcon name={game.favorite ? 'bookmark-fill' : 'bookmark-line'} size={17} />} />
-        <IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === 1} aria-label={t('Like')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === 1 ? 0 : 1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'like_game', game, { selected: nextValue === 1 }); act('reaction', game.reaction === 1 ? 'clear_reaction' : 'like', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={<RemixIcon name={game.reaction === 1 ? 'thumb-up-fill' : 'thumb-up-line'} size={17} />} />
-        <IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === -1} aria-label={t('Dislike')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === -1 ? 0 : -1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'dislike_game', game, { selected: nextValue === -1 }); act('reaction', game.reaction === -1 ? 'clear_reaction' : 'dislike', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={<RemixIcon name={game.reaction === -1 ? 'thumb-down-fill' : 'thumb-down-line'} size={17} />} />
+        <Tooltip label={game.favorite ? t('Remove from favorites') : t('Add to favorites')}><IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.favorite} aria-label={game.favorite ? t('Remove from favorites') : t('Add to favorites')} onClick={() => { const nextFavorite = !game.favorite; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'favorite_game', game, { selected: nextFavorite }); act('favorite', game.favorite ? 'unfavorite' : 'favorite', () => gameApi.favorite(game.id, nextFavorite, game.source, { suppressAuthRecovery }), { action: 'game_favorite', favoriteValue: nextFavorite }); }} icon={<RemixIcon name={game.favorite ? 'bookmark-fill' : 'bookmark-line'} size={17} />} /></Tooltip>
+        <Tooltip label={t('Like')}><IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === 1} aria-label={t('Like')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === 1 ? 0 : 1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'like_game', game, { selected: nextValue === 1 }); act('reaction', game.reaction === 1 ? 'clear_reaction' : 'like', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={<RemixIcon name={game.reaction === 1 ? 'thumb-up-fill' : 'thumb-up-line'} size={17} />} /></Tooltip>
+        <Tooltip label={t('Dislike')}><IconButton variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === -1} aria-label={t('Dislike')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === -1 ? 0 : -1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'dislike_game', game, { selected: nextValue === -1 }); act('reaction', game.reaction === -1 ? 'clear_reaction' : 'dislike', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={<RemixIcon name={game.reaction === -1 ? 'thumb-down-fill' : 'thumb-down-line'} size={17} />} /></Tooltip>
         {!cloud && (!offline ? (
           <WebPublishPopover
             targetKind="game"
@@ -1839,7 +1839,7 @@ function GameProject({
             onOpenAccount={onOpenAccount}
           />
         ) : (
-          <IconButton variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RemixIcon name="share-forward-line" size={17} />} />
+          <Tooltip label={t('Share')}><IconButton variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RemixIcon name="share-forward-line" size={17} />} /></Tooltip>
         ))}
       </footer>}
       {playable && !game.external && mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
@@ -1859,7 +1859,7 @@ function GameProject({
             onOpenAccount={onOpenAccount}
           />
         ) : (
-          <IconButton variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RemixIcon name="share-forward-line" size={17} />} />
+          <Tooltip label={t('Share')}><IconButton variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RemixIcon name="share-forward-line" size={17} />} /></Tooltip>
         ))}
       </footer>}
     </aside>
@@ -1886,8 +1886,8 @@ function GameProject({
               onOpenAccount={onOpenAccount}
             />
           )}
-          <IconButton variant="ghost" className="motion-icon-button" aria-label={t('Reload game')} disabled={!playable} onClick={() => { reportGameClick('game_detail', 'reload_game', game); setSource(null); setReload(value => value + 1); }} icon={<RemixIcon name="refresh-line" size={17} />} />
-          <IconButton variant="ghost" className="motion-icon-button" aria-label={t('Full screen')} disabled={!url} onClick={() => { reportGameClick('game_detail', 'fullscreen_game', game); void (view === 'preview' ? frame.current : stage.current)?.requestFullscreen?.(); }} icon={<RemixIcon name="fullscreen-line" size={17} />} />
+          <Tooltip label={t('Reload game')} wrap><IconButton variant="ghost" className="motion-icon-button" aria-label={t('Reload game')} disabled={!playable} onClick={() => { reportGameClick('game_detail', 'reload_game', game); setSource(null); setReload(value => value + 1); }} icon={<RemixIcon name="refresh-line" size={17} />} /></Tooltip>
+          <Tooltip label={t('Full screen')} wrap><IconButton variant="ghost" className="motion-icon-button" aria-label={t('Full screen')} disabled={!url} onClick={() => { reportGameClick('game_detail', 'fullscreen_game', game); void (view === 'preview' ? frame.current : stage.current)?.requestFullscreen?.(); }} icon={<RemixIcon name="fullscreen-line" size={17} />} /></Tooltip>
           <Button variant="ghost" className="om-button h-auto" disabled={!url} onClick={popout}><RemixIcon name="external-link-line" size={15} />{t('Open external')}</Button>
         </span>
       </header>

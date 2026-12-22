@@ -12,7 +12,12 @@ import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
 import type { Logger } from '../infra/logger.ts';
 import { isCloudError } from '../contracts/errors.ts';
 import { isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
-import { gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
+import { clearMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
+import {
+  gatewayCallContextFromAuth,
+  hasSpendableWalletBalance,
+  type PlatformModelGateway,
+} from '../services/model-gateway.ts';
 
 export interface AccountRoutesDeps {
   config: AppConfig;
@@ -21,6 +26,7 @@ export interface AccountRoutesDeps {
   cache?: AuthKeyValueCache;
   logger?: Logger;
   upgradeHandoffEnabled?: boolean;
+  balanceCircuitRedis?: MediaBalanceCircuitRedis;
 }
 
 /**
@@ -56,6 +62,10 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
         deps.gateway.listMediaModels(gatewayCtx, { refresh }).catch(() => null),
       ]);
 
+      if (hasSpendableWalletBalance(billing)) {
+        await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
+      }
+
       return c.json({
         authenticated: true,
         authMode: auth.authMode,
@@ -78,6 +88,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
               name: activeWorkspace.name,
               role: auth.role,
               externalWorkspaceId: activeWorkspace.externalWorkspaceId,
+              workspaceType: activeWorkspace.workspaceType === 'team' ? 'team' : 'personal',
             }
           : {
               id: auth.workspaceId,
@@ -85,6 +96,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
               name: 'Workspace',
               role: auth.role,
               externalWorkspaceId: auth.externalWorkspaceId ?? null,
+              workspaceType: auth.workspaceType === 'team' ? 'team' : 'personal',
             },
         workspaces,
         billing: billing ?? {
@@ -198,6 +210,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
         name: membership.workspace.name,
         role: membership.role,
         externalWorkspaceId: membership.workspace.externalWorkspaceId ?? null,
+        workspaceType: membership.workspace.workspaceType === 'team' ? 'team' : 'personal',
       },
     });
   });

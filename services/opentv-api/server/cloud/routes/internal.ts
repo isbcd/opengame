@@ -121,9 +121,12 @@ const NODE_TYPE_ALIASES: Record<string, string> = {
   illustration: 'image',
   ref: 'image',
   reference: 'image',
+  visual: 'image',
   clip: 'video',
   motion: 'video',
   vid: 'video',
+  videoshot: 'video',
+  video_shot: 'video',
   animation: 'video',
   movie: 'video',
   cut: 'video',
@@ -219,13 +222,106 @@ function ensureNodeLabel<T extends { id: string; type?: string; position?: { x: 
   return cleaned as T;
 }
 
+function preprocessAuthorNode(rawNode: unknown): unknown {
+  if (!rawNode || typeof rawNode !== 'object' || Array.isArray(rawNode)) return rawNode;
+  const rec = rawNode as Record<string, unknown>;
+  const id =
+    typeof rec.id === 'string' && rec.id.trim()
+      ? rec.id
+      : typeof rec.nodeId === 'string' && rec.nodeId.trim()
+        ? rec.nodeId
+        : typeof rec.id === 'number' && Number.isFinite(rec.id)
+          ? String(rec.id)
+          : undefined;
+  const next: Record<string, unknown> = { ...rec };
+  if (id !== undefined) next.id = id;
+  if (next.type !== undefined && typeof next.type !== 'string') {
+    delete next.type;
+  }
+  return next;
+}
+
+function preprocessAuthorEdge(rawEdge: unknown): unknown {
+  if (!rawEdge || typeof rawEdge !== 'object' || Array.isArray(rawEdge)) return rawEdge;
+  const rec = rawEdge as Record<string, unknown>;
+  const source = [rec.source, rec.from, rec.fromNodeId, rec.fromId, rec.sourceNodeId].find(
+    v => typeof v === 'string' && v.trim().length > 0,
+  ) as string | undefined;
+  const target = [rec.target, rec.to, rec.toNodeId, rec.toId, rec.targetNodeId].find(
+    v => typeof v === 'string' && v.trim().length > 0,
+  ) as string | undefined;
+  const sourceHandle =
+    typeof rec.sourceHandle === 'string'
+      ? rec.sourceHandle
+      : typeof rec.fromHandle === 'string'
+        ? rec.fromHandle
+        : undefined;
+  const targetHandle =
+    typeof rec.targetHandle === 'string'
+      ? rec.targetHandle
+      : typeof rec.toHandle === 'string'
+        ? rec.toHandle
+        : undefined;
+  return {
+    ...rec,
+    ...(source ? { source } : {}),
+    ...(target ? { target } : {}),
+    ...(sourceHandle !== undefined ? { sourceHandle } : {}),
+    ...(targetHandle !== undefined ? { targetHandle } : {}),
+  };
+}
+
+function preprocessAuthorGraph(rawGraph: unknown): unknown {
+  if (!rawGraph || typeof rawGraph !== 'object' || Array.isArray(rawGraph)) return rawGraph;
+  const rec = rawGraph as Record<string, unknown>;
+  return {
+    ...rec,
+    ...(Array.isArray(rec.nodes) ? { nodes: rec.nodes.map(preprocessAuthorNode) } : {}),
+    ...(Array.isArray(rec.edges) ? { edges: rec.edges.map(preprocessAuthorEdge) } : {}),
+  };
+}
+
+const AUTHOR_OP_ALIASES: Record<string, string> = {
+  patch_node: 'update_node',
+  edit_node: 'update_node',
+  modify_node: 'update_node',
+  set_node: 'update_node',
+  update: 'update_node',
+  create_node: 'add_node',
+  insert_node: 'add_node',
+  remove_node: 'delete_node',
+  add_edge: 'connect_nodes',
+  create_edge: 'connect_nodes',
+  link_nodes: 'connect_nodes',
+  connect: 'connect_nodes',
+  remove_edge: 'disconnect_nodes',
+  delete_edge: 'disconnect_nodes',
+  unlink_nodes: 'disconnect_nodes',
+  disconnect: 'disconnect_nodes',
+};
+
 function preprocessAuthorOperation(rawOp: unknown): unknown {
   if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) return rawOp;
-  const rec = rawOp as Record<string, unknown>;
+  const rawRec = rawOp as Record<string, unknown>;
+  const rawOpName = typeof rawRec.op === 'string'
+    ? rawRec.op.trim().toLowerCase()
+    : typeof rawRec.action === 'string'
+      ? rawRec.action.trim().toLowerCase()
+      : '';
+  const mappedOp = AUTHOR_OP_ALIASES[rawOpName] ?? rawRec.op;
+  const rec: Record<string, unknown> = mappedOp !== rawRec.op ? { ...rawRec, op: mappedOp } : rawRec;
   const op = rec.op;
-  if (op === 'add_node' && !rec.node && typeof rec.id === 'string') {
-    const { op: _op, ...rest } = rec;
-    return { op: 'add_node', node: rest };
+  if (op === 'replace_graph' && rec.graph) {
+    return { ...rec, graph: preprocessAuthorGraph(rec.graph) };
+  }
+  if (op === 'add_node') {
+    if (rec.node) {
+      return { ...rec, node: preprocessAuthorNode(rec.node) };
+    }
+    if (typeof rec.id === 'string' || typeof rec.nodeId === 'string') {
+      const { op: _op, ...rest } = rec;
+      return { op: 'add_node', node: preprocessAuthorNode(rest) };
+    }
   }
   if (op === 'update_node') {
     const nodeObj = rec.node && typeof rec.node === 'object' && !Array.isArray(rec.node)
@@ -235,14 +331,25 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
       ? rec.nodeId
       : typeof rec.id === 'string'
         ? rec.id
-        : typeof nodeObj?.id === 'string'
-          ? nodeObj.id
-          : undefined;
+        : typeof rec.node_id === 'string'
+          ? rec.node_id
+          : typeof nodeObj?.id === 'string'
+            ? nodeObj.id
+            : undefined;
+    const patchCandidate = [rec.patch, rec.updates, rec.fields].find(
+      v => v && typeof v === 'object' && !Array.isArray(v),
+    ) as Record<string, unknown> | undefined;
+    const unwrappedPatch =
+      patchCandidate?.data && typeof patchCandidate.data === 'object' && !Array.isArray(patchCandidate.data)
+        ? (patchCandidate.data as Record<string, unknown>)
+        : patchCandidate;
     const rawData = rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data)
       ? (rec.data as Record<string, unknown>)
-      : nodeObj?.data && typeof nodeObj.data === 'object' && !Array.isArray(nodeObj.data)
-        ? (nodeObj.data as Record<string, unknown>)
-        : undefined;
+      : unwrappedPatch
+        ? unwrappedPatch
+        : nodeObj?.data && typeof nodeObj.data === 'object' && !Array.isArray(nodeObj.data)
+          ? (nodeObj.data as Record<string, unknown>)
+          : undefined;
     const patch: Record<string, unknown> = rawData ? { ...rawData } : {};
     for (const key of FLAT_NODE_DATA_FIELDS) {
       if (rec[key] !== undefined && patch[key] === undefined) patch[key] = rec[key];
@@ -260,17 +367,24 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
   if (op === 'delete_node' && !rec.nodeId && typeof rec.id === 'string') {
     return { op: 'delete_node', nodeId: rec.id };
   }
-  if (op === 'connect_nodes' && !rec.edge && typeof rec.source === 'string' && typeof rec.target === 'string') {
-    const edge: Record<string, unknown> = {
-      source: rec.source,
-      target: rec.target,
-      ...(typeof rec.id === 'string' ? { id: rec.id } : {}),
-      ...(typeof rec.edgeId === 'string' ? { id: rec.edgeId } : {}),
-      ...(typeof rec.sourceHandle === 'string' ? { sourceHandle: rec.sourceHandle } : {}),
-      ...(typeof rec.targetHandle === 'string' ? { targetHandle: rec.targetHandle } : {}),
-      ...(typeof rec.label === 'string' ? { label: rec.label } : {}),
-    };
-    return { op: 'connect_nodes', edge };
+  if (op === 'connect_nodes') {
+    if (rec.edge) {
+      return { ...rec, edge: preprocessAuthorEdge(rec.edge) };
+    }
+    const source = [rec.source, rec.from, rec.fromNodeId].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+    const target = [rec.target, rec.to, rec.toNodeId].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+    if (source && target) {
+      const edge: Record<string, unknown> = {
+        source,
+        target,
+        ...(typeof rec.id === 'string' ? { id: rec.id } : {}),
+        ...(typeof rec.edgeId === 'string' ? { id: rec.edgeId } : {}),
+        ...(typeof rec.sourceHandle === 'string' ? { sourceHandle: rec.sourceHandle } : typeof rec.fromHandle === 'string' ? { sourceHandle: rec.fromHandle } : {}),
+        ...(typeof rec.targetHandle === 'string' ? { targetHandle: rec.targetHandle } : typeof rec.toHandle === 'string' ? { targetHandle: rec.toHandle } : {}),
+        ...(typeof rec.label === 'string' ? { label: rec.label } : {}),
+      };
+      return { op: 'connect_nodes', edge };
+    }
   }
   return rawOp;
 }
@@ -278,10 +392,10 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
 function preprocessAuthorRequestBody(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
   const rec = raw as Record<string, unknown>;
-  if (!Array.isArray(rec.operations)) return raw;
   return {
     ...rec,
-    operations: rec.operations.map(preprocessAuthorOperation),
+    ...(rec.graph !== undefined ? { graph: preprocessAuthorGraph(rec.graph) } : {}),
+    ...(Array.isArray(rec.operations) ? { operations: rec.operations.map(preprocessAuthorOperation) } : {}),
   };
 }
 
@@ -299,6 +413,51 @@ const FIRST_LAST_FRAME_MODES = new Set([
  * - Normalizes legacy image mode `image-edit` -> canonical `image-to-image` on image nodes.
  * - Normalizes legacy edge target handle `end_frame` -> canonical `last_frame` on `first-last-frame` video nodes.
  */
+function assignDefaultDagPositions<
+  N extends { id: string; position?: { x: number; y: number } },
+  E extends { source: string; target: string },
+>(nodes: N[], edges: E[]): N[] {
+  if (!nodes.some(n => !n.position)) return nodes;
+  const idSet = new Set(nodes.map(n => n.id));
+  const parents = new Map<string, string[]>();
+  for (const n of nodes) parents.set(n.id, []);
+  for (const e of edges) {
+    if (idSet.has(e.source) && idSet.has(e.target) && e.source !== e.target) {
+      parents.get(e.target)!.push(e.source);
+    }
+  }
+  const depthMemo = new Map<string, number>();
+  const visiting = new Set<string>();
+  const depthOf = (id: string): number => {
+    const cached = depthMemo.get(id);
+    if (cached !== undefined) return cached;
+    if (visiting.has(id)) return 0;
+    visiting.add(id);
+    let maxParent = -1;
+    for (const p of parents.get(id) ?? []) {
+      maxParent = Math.max(maxParent, depthOf(p));
+    }
+    visiting.delete(id);
+    const d = maxParent + 1;
+    depthMemo.set(id, d);
+    return d;
+  };
+  const colRows = new Map<number, number>();
+  return nodes.map(n => {
+    if (n.position) return n;
+    const col = depthOf(n.id);
+    const row = colRows.get(col) ?? 0;
+    colRows.set(col, row + 1);
+    return {
+      ...n,
+      position: {
+        x: 120 + col * 440,
+        y: 120 + row * 380,
+      },
+    };
+  });
+}
+
 function normalizeAuthorGraph(graph: TvCanvasGraphDocument): TvCanvasGraphDocument {
   const firstLastFrameVideoIds = new Set<string>();
   const nodes = graph.nodes.map(node => {
@@ -667,7 +826,8 @@ export function internalSuperAgentRoutes(
        LEFT JOIN LATERAL (
          SELECT canvas_id, graph, revision FROM tv_canvases
          WHERE workspace_id = p.workspace_id AND project_id = p.project_id
-         ORDER BY canvas_id LIMIT 1
+         ORDER BY CASE WHEN jsonb_typeof(graph->'nodes') = 'array' THEN jsonb_array_length(graph->'nodes') ELSE 0 END DESC, revision DESC, canvas_id ASC
+         LIMIT 1
        ) c ON true
        WHERE p.workspace_id = $1 AND p.project_id <> 'adapt-studio'
        ORDER BY p.created_at DESC, p.project_id
@@ -848,7 +1008,9 @@ export function internalSuperAgentRoutes(
         revision: string;
       }>(
         `SELECT canvas_id, graph, graph::text AS graph_text, revision::text FROM tv_canvases
-         WHERE workspace_id = $1 AND project_id = $2 ORDER BY canvas_id LIMIT 1`,
+         WHERE workspace_id = $1 AND project_id = $2
+         ORDER BY CASE WHEN jsonb_typeof(graph->'nodes') = 'array' THEN jsonb_array_length(graph->'nodes') ELSE 0 END DESC, revision DESC, canvas_id ASC
+         LIMIT 1`,
         [workspaceId, projectId],
       );
       if (!rows.length) return c.json({ error: 'CANVAS_NOT_FOUND' }, 404);
@@ -953,22 +1115,20 @@ export function internalSuperAgentRoutes(
           ? { ...current.node_positions }
           : {};
 
+      const preservedCanvasName =
+        typeof current.graph?.name === 'string' && current.graph.name.trim()
+          ? current.graph.name.trim()
+          : 'Canvas 1';
+
       let nextGraph: TvCanvasGraphDocument = input.graph
         ? {
+            name: preservedCanvasName,
             ...(current.graph?.aspectRatio && !input.graph.aspectRatio ? { aspectRatio: current.graph.aspectRatio } : {}),
             ...input.graph,
-            nodes: input.graph.nodes.map((n, idx) => {
-              const labeled = ensureNodeLabel(n);
-              return labeled.position
-                ? labeled
-                : {
-                    ...labeled,
-                    position: {
-                      x: 120 + (idx % 4) * 420,
-                      y: 120 + Math.floor(idx / 4) * 320,
-                    },
-                  };
-            }),
+            nodes: assignDefaultDagPositions(
+              input.graph.nodes.map(n => ensureNodeLabel(n)),
+              input.graph.edges,
+            ),
             edges: [...input.graph.edges],
           }
         : {
@@ -986,23 +1146,20 @@ export function internalSuperAgentRoutes(
 
       for (const op of input.operations ?? []) {
         switch (op.op) {
-          case 'replace_graph':
+          case 'replace_graph': {
             if (!op.graph) return { status: 400 as const, body: { error: 'INVALID_GRAPH' } };
+            const prevName =
+              typeof nextGraph.name === 'string' && nextGraph.name.trim()
+                ? nextGraph.name.trim()
+                : preservedCanvasName;
             nextGraph = {
+              name: prevName,
               ...(nextGraph.aspectRatio && !op.graph.aspectRatio ? { aspectRatio: nextGraph.aspectRatio } : {}),
               ...op.graph,
-              nodes: op.graph.nodes.map((n, idx) => {
-                const labeled = ensureNodeLabel(n);
-                return labeled.position
-                  ? labeled
-                  : {
-                      ...labeled,
-                      position: {
-                        x: 120 + (idx % 4) * 420,
-                        y: 120 + Math.floor(idx / 4) * 320,
-                      },
-                    };
-              }),
+              nodes: assignDefaultDagPositions(
+                op.graph.nodes.map(n => ensureNodeLabel(n)),
+                op.graph.edges,
+              ),
               edges: [...op.graph.edges],
             };
             for (const k of Object.keys(nextPositions)) delete nextPositions[k];
@@ -1010,6 +1167,7 @@ export function internalSuperAgentRoutes(
               if (n.position) nextPositions[n.id] = { x: n.position.x, y: n.position.y };
             }
             break;
+          }
           case 'add_node': {
             if (!op.node) {
               return {
@@ -1143,7 +1301,7 @@ export function internalSuperAgentRoutes(
     return c.json(authored.body, authored.status);
   });
 
-  function mapRouteError(error: unknown): { status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 423 | 503; body: Record<string, unknown> } | null {
+  function mapRouteError(error: unknown): { status: Denied['status'] | 413 | 422; body: Record<string, unknown> } | null {
     if (error instanceof z.ZodError) {
       return { status: 400, body: invalidInputBody(error) };
     }
@@ -1224,7 +1382,7 @@ export function internalSuperAgentRoutes(
           ? `INVALID_BATCH: nodeId "${effectiveNodeId}" was not found on canvas "${input.canvasId}". Available nodes: ${availableIds.slice(0, 12).join(', ') || 'none'}.`
           : nodes.length === 0
             ? `INVALID_BATCH: Canvas "${input.canvasId}" has no nodes. Author priced image/video/audio nodes with data.model first using canvas_author.`
-            : `INVALID_BATCH: No priced model nodes found on canvas "${input.canvasId}" (none of the ${nodes.length} nodes have data.model configured). Set data.model (e.g. "nano-banana-3" on image nodes or "happywan-i2v" on video nodes) via canvas_author, then retry stage_produce(dryRun=true). Current nodes: ${availableIds.slice(0, 12).join(', ')}.`;
+            : `INVALID_BATCH: No priced model nodes found on canvas "${input.canvasId}" (none of the ${nodes.length} nodes have data.model configured). Set data.model (e.g. "nano-banana-3" on image nodes or "happywan" on video nodes) via canvas_author, then retry stage_produce(dryRun=true). Current nodes: ${availableIds.slice(0, 12).join(', ')}.`;
         return c.json({ error: 'INVALID_BATCH', code: 'INVALID_BATCH', message: reason }, 400);
       }
       const mapped = mapRouteError(error);
@@ -1234,40 +1392,81 @@ export function internalSuperAgentRoutes(
 
     const costs = new Map<string, bigint>();
     let baseline = 0n;
+    const QUOTE_CONCURRENCY = 6;
+    const orderedResults: Array<
+      | { ok: true; nodeId: string; cost: bigint }
+      | { ok: false; status: Denied['status'] | 413; body: Record<string, unknown> }
+    > = new Array(selected.length);
     try {
-      for (const node of selected) {
-        let cost: bigint;
-        try {
-          cost = await estimateCredits(node, {
-            workspaceId: input.workspaceId,
-            memberId: input.memberId,
-            role,
-          });
-        } catch (nodeErr) {
-          if (nodeErr instanceof Denied && nodeErr.message === 'EXACT_PRICE_REQUIRED') {
-            return c.json(
-              {
-                error: 'EXACT_PRICE_REQUIRED',
-                code: 'EXACT_PRICE_REQUIRED',
-                message: `EXACT_PRICE_REQUIRED: Node "${node.id}" (type="${node.type ?? 'unknown'}", model="${String(node.data?.model ?? '')}") could not be exact-priced. Configure a supported priced model ID on data.model (e.g. "nano-banana-3" for image or "happywan-i2v" for video).`,
-              },
-              409,
-            );
-          }
-          throw nodeErr;
+      for (let start = 0; start < selected.length; start += QUOTE_CONCURRENCY) {
+        const chunk = selected.slice(start, start + QUOTE_CONCURRENCY);
+        await Promise.all(
+          chunk.map(async (node, offset) => {
+            const idx = start + offset;
+            const modelStr = String(node.data?.model ?? '');
+            const nodeTypeStr = node.type ?? 'unknown';
+            try {
+              const cost = await estimateCredits(node, {
+                workspaceId: input.workspaceId,
+                memberId: input.memberId,
+                role,
+              });
+              if (cost < 0n) {
+                orderedResults[idx] = {
+                  ok: false,
+                  status: 409,
+                  body: {
+                    error: 'EXACT_PRICE_REQUIRED',
+                    code: 'EXACT_PRICE_REQUIRED',
+                    nodeId: node.id,
+                    model: modelStr,
+                    message: `EXACT_PRICE_REQUIRED: Node "${node.id}" returned negative exact price. Configure a supported priced data.model via canvas_author.`,
+                  },
+                };
+                return;
+              }
+              orderedResults[idx] = { ok: true, nodeId: node.id, cost };
+            } catch (nodeErr) {
+              if (nodeErr instanceof Denied && nodeErr.message === 'EXACT_PRICE_REQUIRED') {
+                orderedResults[idx] = {
+                  ok: false,
+                  status: 409,
+                  body: {
+                    error: 'EXACT_PRICE_REQUIRED',
+                    code: 'EXACT_PRICE_REQUIRED',
+                    nodeId: node.id,
+                    model: modelStr,
+                    message: `EXACT_PRICE_REQUIRED: Node "${node.id}" (type="${nodeTypeStr}", model="${modelStr}") could not be priced. Configure a supported priced model ID on data.model (e.g. "nano-banana-3" for image or "happywan" for video).`,
+                  },
+                };
+                return;
+              }
+              if (nodeErr instanceof Denied) {
+                const detailSuffix = nodeErr.detail ? ` (${nodeErr.detail})` : '';
+                orderedResults[idx] = {
+                  ok: false,
+                  status: nodeErr.status,
+                  body: {
+                    error: nodeErr.message,
+                    code: nodeErr.message,
+                    nodeId: node.id,
+                    model: modelStr,
+                    message: `${nodeErr.message}: Failed to price node "${node.id}" (type="${nodeTypeStr}", model="${modelStr}")${detailSuffix}.`,
+                  },
+                };
+                return;
+              }
+              throw nodeErr;
+            }
+          }),
+        );
+      }
+      for (const entry of orderedResults) {
+        if (!entry.ok) {
+          return c.json(entry.body, entry.status);
         }
-        if (cost <= 0n) {
-          return c.json(
-            {
-              error: 'EXACT_PRICE_REQUIRED',
-              code: 'EXACT_PRICE_REQUIRED',
-              message: `EXACT_PRICE_REQUIRED: Node "${node.id}" returned zero exact price. Configure a supported priced data.model via canvas_author.`,
-            },
-            409,
-          );
-        }
-        costs.set(node.id, cost);
-        baseline += cost;
+        costs.set(entry.nodeId, entry.cost);
+        baseline += entry.cost;
       }
     } catch (error) {
       const mapped = mapRouteError(error);
@@ -1397,7 +1596,7 @@ export function internalSuperAgentRoutes(
           memberId: input.memberId,
           role: input.role ?? 'editor',
         });
-        if (serverRetakeCost <= 0n) {
+        if (serverRetakeCost < 0n) {
           throw new Denied(409, 'EXACT_PRICE_REQUIRED');
         }
       } catch (error) {
@@ -1519,7 +1718,7 @@ export function internalSuperAgentRoutes(
             `UPDATE tv_quote_confirmations SET reserved_cost = reserved_cost + $5
              WHERE workspace_id = $1 AND project_id = $2 AND quote_id = $3 AND member_id = $4
                AND revoked_at IS NULL AND expires_at > clock_timestamp()
-               AND $5::bigint > 0 AND $5 <= baseline_cost / 5 - reserved_cost`,
+               AND $5::bigint >= 0 AND ($5::bigint = 0 OR $5 <= baseline_cost / 5 - reserved_cost)`,
             [input.workspaceId, input.projectId, dbQuoteId, input.memberId, String(retakeCost)],
           );
           if (!reserved.rowCount) {
@@ -2248,17 +2447,43 @@ export function internalSuperAgentRoutes(
         return c.json({ projectId, storyId: saved.id, saved: true, story: saved }, subAction === 'create' ? 201 : 200);
       }
 
+      const resolveRequestedStoryId = async (explicitStoryId: string): Promise<
+        | { ok: true; storyId: string }
+        | { ok: false; status: 400 | 404; body: Record<string, unknown> }
+      > => {
+        if (explicitStoryId) return { ok: true, storyId: explicitStoryId };
+        const { rows } = await db.query<{ story_id: string }>(
+          `SELECT story_id FROM tv_interactive_stories
+           WHERE workspace_id = $1 AND project_id = $2
+           ORDER BY story_id LIMIT 10`,
+          [workspaceId, projectId],
+        );
+        if (rows.length === 1) return { ok: true, storyId: rows[0].story_id };
+        if (rows.length === 0) return { ok: false, status: 404, body: { error: 'STORY_NOT_FOUND' } };
+        const ids = rows.map(r => r.story_id);
+        return {
+          ok: false,
+          status: 400,
+          body: {
+            error: 'STORY_ID_REQUIRED',
+            availableStoryIds: ids,
+            message: `STORY_ID_REQUIRED: Multiple interactive stories exist on project "${projectId}". Specify params.storyId (available: ${ids.join(', ')}).`,
+          },
+        };
+      };
+
       if (subAction === 'update') {
-        const requestedStoryId =
+        const explicitStoryId =
           typeof params.storyId === 'string' && params.storyId.trim()
             ? params.storyId.trim()
             : typeof rawStoryObj?.id === 'string' && rawStoryObj.id.trim()
               ? rawStoryObj.id.trim()
               : '';
-        if (!requestedStoryId) {
-          return c.json({ error: 'STORY_ID_REQUIRED' }, 400);
+        const resolved = await resolveRequestedStoryId(explicitStoryId);
+        if (!resolved.ok) {
+          return c.json(resolved.body, resolved.status);
         }
-        const storyId = storyIdSchema.parse(requestedStoryId);
+        const storyId = storyIdSchema.parse(resolved.storyId);
 
         const saved = await transaction(db, async tx => {
           const existingRow = await lockInteractiveStoryRow(tx, workspaceId, storyId);
@@ -2314,9 +2539,10 @@ export function internalSuperAgentRoutes(
       }
 
       if (subAction === 'link_node') {
-        const requestedStoryId = typeof params.storyId === 'string' && params.storyId.trim() ? params.storyId.trim() : '';
-        if (!requestedStoryId) return c.json({ error: 'STORY_ID_REQUIRED' }, 400);
-        const storyId = storyIdSchema.parse(requestedStoryId);
+        const explicitStoryId = typeof params.storyId === 'string' && params.storyId.trim() ? params.storyId.trim() : '';
+        const resolved = await resolveRequestedStoryId(explicitStoryId);
+        if (!resolved.ok) return c.json(resolved.body, resolved.status);
+        const storyId = storyIdSchema.parse(resolved.storyId);
         const linkOptions = canvasLinkSchema.parse({
           nodeId: params.nodeId,
           ...(canvasId ? { canvasId } : {}),

@@ -1824,5 +1824,13 @@
   "Zoom out": "Uzaklaştır",
   "Zoom timeline to selected clips": "Zaman çizelgesini seçili klibe yakınlaştır",
   "Zoom to selected clips": "Seçilen klibi yakınlaştır",
-  "Zoom to selected clips ({value0})": "Seçilen klibe yakınlaştır ({value0})"
+  "Zoom to selected clips ({value0})": "Seçilen klibe yakınlaştır ({value0})",
+  "Workspace": "Çalışma alanı",
+  "Invite members": "Üye davet et",
+  "Create workspace": "Çalışma alanı oluştur",
+  "Members": "Üyeler",
+  "Need to edit together?": "Birlikte düzenlemek ister misiniz?",
+  "Invite teammates (publish popover)": "Ekip arkadaşlarını davet et",
+  "Sharing with teammates? Invite them to collaborate": "Ekiple mi paylaşıyorsunuz? Birlikte düzenlemeye davet edin",
+  "Invite teammates to review": "Ekip arkadaşlarını incelemeye davet et"
 }

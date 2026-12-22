@@ -7,6 +7,7 @@ import type {
   DesignCloudClient, DesignProjectSummary, DesignSystemSummary, DesignTemplate, DesignTemplateProjectInput,
 } from '../../providers/design-cloud-client';
 import { CloudDesignSystemsModal, CloudTemplateGalleryModal } from './CloudCatalogGallery';
+import { CloudDesignSystemPopover } from './CloudDesignSystemPopover';
 import { catalogCopy } from './catalog-copy';
 import { categories, category, sceneCopy, scenes, type Scene } from './design-landing-catalog';
 import { DesignDeckArtwork } from './DesignDeckArtwork';
@@ -133,27 +134,74 @@ function Preview({
   </span>;
 }
 
+const ZH_SUBTITLE_MAP: Record<string, string> = {
+  marketing: '营销推广',
+  presentation: '演示文稿',
+  'design-craft': '精研设计',
+  design: '视觉设计',
+  general: '通用',
+  'themed & unique': '主题风格',
+  'themed and unique': '主题风格',
+  saas: 'SaaS 产品',
+  editorial: '编辑排版',
+  portfolio: '作品集',
+  ecommerce: '电商零售',
+  'e-commerce': '电商零售',
+  finance: '金融数据',
+  developer: '开发者工具',
+  education: '教育培训',
+  healthcare: '医疗健康',
+  lifestyle: '生活方式',
+  agency: '创意机构',
+  creative: '创意视觉',
+  minimal: '极简风',
+  corporate: '企业商务',
+  enterprise: '企业级',
+  brand: '品牌视觉',
+  product: '产品展示',
+  dashboard: '数据看板',
+  prototype: '交互原型',
+  document: '排印文档',
+  poster: '海报平面',
+  deck: '演示文稿',
+  webgl: 'WebGL',
+  'mobile-app': '移动应用',
+  'live-artifact': '数据看板',
+  'web-clone': '网页复刻',
+};
+
+function localizeMetaTag(raw: string | undefined, zh: boolean): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  if (!zh) return trimmed;
+  return ZH_SUBTITLE_MAP[trimmed.toLowerCase()] ?? trimmed;
+}
+
 function TemplateTile({
-  item, fallbackSrc, categoryLabel, attachLabel, useLabel, attachDisabled, useDisabled, onOpen, onAttach, onUse,
+  item, fallbackSrc, categoryLabel, subtitleTag, attachLabel, useLabel, attachDisabled, useDisabled, isCreating, onOpen, onAttach, onUse,
 }: {
   item: DesignTemplate;
   fallbackSrc: string;
   categoryLabel: string;
+  subtitleTag?: string;
   attachLabel: string;
   useLabel: string;
   attachDisabled: boolean;
   useDisabled: boolean;
+  isCreating?: boolean;
   onOpen(): void;
   onAttach(): void;
   onUse(): void;
 }) {
   const [hovering, setHovering] = useState(false);
+  const meta = subtitleTag && subtitleTag !== categoryLabel ? `${categoryLabel} · ${subtitleTag}` : categoryLabel;
   return <article className={styles.tile}
+    data-creating={isCreating ? 'true' : undefined}
     onMouseEnter={() => setHovering(true)}
     onMouseLeave={() => setHovering(false)}>
     <button className={styles.view} onClick={onOpen}>
       <Preview template={item} fallbackSrc={fallbackSrc} hovering={hovering} />
-      <strong>{item.title}</strong><small>{categoryLabel} · {item.scenario ?? item.category ?? 'HTML'}</small>
+      <strong>{item.title}</strong><small>{meta}</small>
     </button>
     <div className={styles.actions}>
       <button disabled={attachDisabled} onClick={onAttach}>{attachLabel}</button>
@@ -410,9 +458,13 @@ export function CloudDesignLanding({
               <DropdownItem onClick={() => setGallery({ kind: 'templates' })}>{copy.browseAllTemplates}</DropdownItem>
             </DropdownContent>
           </Dropdown>
-          <button disabled={disabled || !systems.length} onClick={() => setGallery({ kind: 'systems' })}>
-            <Brush size={14} />{t('chat.plus.designSystem')}<ChevronDown size={14} />
-          </button>
+          <CloudDesignSystemPopover
+            systems={systems}
+            selected={system}
+            disabled={disabled}
+            onSelect={next => attachSystem(next)}
+            onPreviewAll={initialId => setGallery({ kind: 'systems', id: initialId })}
+          />
           <button type="button" disabled={composerDisabled || !ideas.length} onClick={() => {
             trackClick('prompt_starters', 'random_inspiration', { option_value: scene });
             useIdea(ideas[Math.floor(Math.random() * ideas.length)]!);
@@ -448,9 +500,11 @@ export function CloudDesignLanding({
       <div className={styles.bar}>
         <CategoryRail active={tab}>
           {tabButton('all', t('pluginsHome.allCategory', { label: t('entry.tabTemplates') }), templates.length)}
-          {categories.map(id => tabButton(id, labels[id][0]!, catalog[id]?.length ?? 0))}
+          {categories
+            .filter(id => (catalog[id]?.length ?? 0) > 0 || tab === id)
+            .map(id => tabButton(id, labels[id][0]!, catalog[id]?.length ?? 0))}
         </CategoryRail>
-        {tabButton('projects', t('entry.tabDesigns'), projects?.length ?? 0)}
+        {!catalogOnly && tabButton('projects', t('entry.tabDesigns'), projects?.length ?? 0)}
         {tabButton('systems', t('entry.tabDesignSystems'), systems.length)}
         <label className={styles.search}><Search size={14} /><input type="search" placeholder={filter} aria-label={filter}
           value={query} onChange={e => setQuery(e.target.value)} /></label>
@@ -459,17 +513,19 @@ export function CloudDesignLanding({
         {tab === 'projects' ? visibleProjects?.map(renderProject) : tab === 'systems' ? visibleSystems.map(item =>
           <button key={item.id} className={styles.tile} onClick={() => setGallery({ kind: 'systems', id: item.id })}>
             <span className={styles.thumb}>{item.swatches.map((color, i) => <i key={i} style={{ backgroundColor: color }} />)}</span>
-            <strong>{item.name}</strong><small>{item.category} · {copy.readOnlyBadge}</small>
+            <strong>{item.name}</strong><small>{[localizeMetaTag(item.category, zh), copy.readOnlyBadge].filter(Boolean).join(' · ')}</small>
           </button>) : visibleTemplates.map(item =>
           <TemplateTile
             key={item.templateId}
             item={item}
             fallbackSrc={client.buildTemplatePreviewUrl(item.templateId)}
             categoryLabel={labels[category(item)][0]!}
+            subtitleTag={localizeMetaTag(item.scenario ?? item.category ?? 'HTML', zh)}
             attachLabel={useLabel}
-            useLabel={remixLabel}
+            useLabel={creating === item.templateId ? (zh ? '创建中…' : 'Creating…') : remixLabel}
             attachDisabled={!!creating || (writeBlocked && !onAttachTemplate)}
             useDisabled={disabled}
+            isCreating={creating === item.templateId}
             onOpen={() => {
               trackClick('template_library', 'open_template', { work_id: item.templateId });
               setGallery({ kind: 'templates', id: item.templateId });
@@ -491,5 +547,20 @@ export function CloudDesignLanding({
     {gallery?.kind === 'systems' && <CloudDesignSystemsModal {...modal} systems={systems} initialSystemId={gallery.id}
       onAttachSystem={item => handleAttachSystem(item, 'template_detail')}
       onCreateWithSystem={item => handleCreateOrSignIn({ templateId: 'blank', title: item.name, designSystemId: item.id }, 'template_detail', 'create', item.id)} />}
+    {creating && (
+      <div className={styles.creatingOverlay} role="status" aria-live="polite">
+        <div className={styles.creatingCard}>
+          <span className={styles.creatingSpinner} aria-hidden="true" />
+          <div className={styles.creatingCopy}>
+            <strong>
+              {creating === 'blank'
+                ? (zh ? '正在创建空白设计项目…' : 'Creating blank design project…')
+                : (zh ? '正在复制模板并创建项目…' : 'Creating project from template…')}
+            </strong>
+            <span>{zh ? '完成后自动打开编辑器' : 'Opening the editor automatically once ready'}</span>
+          </div>
+        </div>
+      </div>
+    )}
   </div>;
 }

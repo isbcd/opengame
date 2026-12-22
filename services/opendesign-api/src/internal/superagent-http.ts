@@ -1316,16 +1316,12 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             [projectId],
           );
           const row = rows[0];
-          if (!row) {
+          if (!row || !canReadProject(row, actor) || row.deleted_at) {
             sendJson(res, 200, { found: false } satisfies InternalDesignShareSourceResponse);
             return true;
           }
-          if (!canReadProject(row, actor)) {
+          if (!isOwnedByActor(row, actor)) {
             sendJson(res, 200, { found: true, forbidden: true } satisfies InternalDesignShareSourceResponse);
-            return true;
-          }
-          if (row.deleted_at) {
-            sendJson(res, 200, { found: false } satisfies InternalDesignShareSourceResponse);
             return true;
           }
           try {

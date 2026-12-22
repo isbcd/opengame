@@ -10,6 +10,7 @@ import {
   type TextareaHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { workbenchHost } from '../platform/hosted-runtime';
 
 const CONTROL_STYLE: CSSProperties = {
   display: 'block',
@@ -128,9 +129,10 @@ export function Dialog({
       </div>
     );
 
+  const dialogTheme = workbenchHost()?.theme ?? 'dark';
   const backdrop = (
     <div
-      data-theme="dark"
+      data-theme={dialogTheme}
       className="od-cloud-surface od-cloud-dialog-backdrop"
       onClick={() => onClose?.()}
     >

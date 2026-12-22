@@ -1824,5 +1824,13 @@
   "Zoom out": "ズームアウト",
   "Zoom timeline to selected clips": "タイムラインを選択したクリップにズームします",
   "Zoom to selected clips": "選択したクリップにズームします",
-  "Zoom to selected clips ({value0})": "選択したクリップにズーム ({value0})"
+  "Zoom to selected clips ({value0})": "選択したクリップにズーム ({value0})",
+  "Workspace": "ワークスペース",
+  "Invite members": "メンバーを招待",
+  "Create workspace": "ワークスペースを作成",
+  "Members": "メンバー",
+  "Need to edit together?": "チームで一緒に編集しますか？",
+  "Invite teammates (publish popover)": "チームメンバーを招待",
+  "Sharing with teammates? Invite them to collaborate": "チームに共有しますか？招待して共同編集",
+  "Invite teammates to review": "チームメンバーをレビューに招待"
 }

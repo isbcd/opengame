@@ -7,6 +7,7 @@ export interface CloudWorkspaceSummary {
   name: string;
   role: 'owner' | 'admin' | 'editor' | 'viewer';
   externalWorkspaceId?: string | null;
+  workspaceType?: 'personal' | 'team';
   memberCount?: number | null;
 }
 

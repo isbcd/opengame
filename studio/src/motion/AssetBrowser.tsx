@@ -1,4 +1,5 @@
 import './assets.css';
+import './assetsLibraryPolish.css';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Popover } from '@base-ui/react/popover';
@@ -7,7 +8,6 @@ import { Children, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import {
   assetImagePreviewUrl,
   assetMediaUrl,
-  assetSourceLabel,
   assetVersion,
   DEFAULT_GALLERY_THUMBNAIL_SPEC,
   type AssetReference,
@@ -29,7 +29,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { MediaDurationBadge } from '../components/sidebar/MediaDurationBadge';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
-import { Menu, MenuGroup, MenuGroupLabel, MenuRadioGroup, MenuRadioItem, POPUP_LAYER } from '../components/ui/Menu';
+import { POPUP_LAYER } from '../components/ui/Menu';
 import { Select } from '../components/ui/Select';
 import { Tooltip } from '../components/ui/Tooltip';
 import { AssetAudioPreview } from './AssetAudioPreview';
@@ -42,6 +42,18 @@ import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCa
 import { assetRequest } from './assetClient';
 import { invalidateAssetListCache, peekCachedAssetList, runCachedAssetList, type AssetListArgs, type AssetListResult } from './assetCache';
 import { AssetsGuestEmptyState } from './EntitlementTouchpointCards';
+import type { AssetLibraryViewMode } from './StudioProjectsSection';
+import {
+  AssetCardActionMenu,
+  AssetListView,
+  AssetSearchInput,
+  AssetTileSource,
+  hasVisibleAssetCardActions,
+  modalityTypeTag,
+  UploadPickerFilterBar,
+  type AssetCardActions,
+} from './AssetBrowserMenu';
+export type { AssetCardActions };
 export const assetKinds = [{ id: 'all', label: 'All assets', icon: 'folder-open-line' }, { id: 'image', label: 'Images', icon: 'image-line' }, { id: 'video', label: 'Videos', icon: 'movie-line' }, { id: 'audio', label: 'Audio', icon: 'music-2-line' }] as const;
 /** `assets.css` names these ancestors as the `asset-gallery` and `asset-workspace` containers. */
 const ASSET_GRID_CONTEXT_SELECTORS = ['.om-assets-main', '.om-assets-host'] as const;
@@ -264,17 +276,6 @@ export function assetProjectLabel(project: AssetVersionProject, t: ReturnType<ty
   const title = project.title || t('Untitled project');
   return project.versionNumber ? t('{project} · project V{version}', { project: title, version: project.versionNumber }) : title;
 }
-function AssetTileSource({ version, position }: { version: AssetVersion | undefined; position: number }) {
-  const { t } = useI18n();
-  if (version?.source === 'game' && version.game) {
-    return <span className="om-muted om-asset-tile-game" title={version.game.title}><RemixIcon name="gamepad-line" size={12} /><span>{version.game.title}</span><span>{` · V${position}`}</span></span>;
-  }
-  if (version?.source === 'render' && version.project) {
-    const title = version.project.title || t('Untitled project');
-    return <span className="om-muted om-asset-tile-game" title={assetProjectLabel(version.project, t)}><RemixIcon name="film-line" size={12} /><span>{title}</span><span>{` · V${position}`}</span></span>;
-  }
-  return <span className="om-muted">{`${t(assetSourceLabel(version?.source ?? 'generated', version?.mimeType))} · V${position}`}</span>;
-}
 type BrowserActions = {
   onOpen: (asset: LibraryAsset) => void;
   /** Opens the game a `game` version was found in; the card shows the action only when provided. */
@@ -292,23 +293,7 @@ export function AssetBrowser({ kind, revision, active, leadingTiles, ...actions 
   return <AssetBrowserContent browser={browser} leadingTiles={leadingTiles} {...actions} />;
 }
 function AssetSearch({ browser }: { browser: ReturnType<typeof useAssetBrowser> }) {
-  const { t } = useI18n();
-  const { query, setQuery, submitQuery } = browser;
-  return <label className="om-field om-asset-search">
-    <RemixIcon name="search-line" size={16} />
-    <input
-      type="search"
-      aria-label={t('Search assets')}
-      placeholder={t('Search assets...')}
-      value={query}
-      onChange={event => setQuery(event.currentTarget.value)}
-      onBlur={event => setQuery(event.currentTarget.value)}
-      onKeyDown={event => {
-        if (event.key === 'Enter' && !event.nativeEvent.isComposing) submitQuery(event.currentTarget.value);
-      }}
-      maxLength={200}
-    />
-  </label>;
+  return <AssetSearchInput query={browser.query} setQuery={browser.setQuery} submitQuery={browser.submitQuery} />;
 }
 
 function UploadPickerFilters({ browser, imageOnly, setKind }: {
@@ -316,41 +301,11 @@ function UploadPickerFilters({ browser, imageOnly, setKind }: {
   imageOnly: boolean;
   setKind: (kind: AssetKind) => void;
 }) {
-  const { t } = useI18n();
-  const sorts = [
-    { value: 'newest', label: 'Newest first', icon: 'time-line' },
-    { value: 'oldest', label: 'Oldest first', icon: 'sort-desc' },
-    { value: 'name', label: 'Name', icon: 'text' },
-  ] as const;
   const kinds = imageOnly ? assetKinds.filter(item => item.id === 'image') : assetKinds;
-  return <div className="om-control-row om-upload-picker-filters">
-    <AssetSearch browser={browser} />
-    <Menu modal={false} align="end" aria-label={t('Filter')} className="om-filter-menu om-upload-picker-menu"
-      trigger={<Button variant="secondary" icon={<RemixIcon name="filter-3-line" size={16} />}>{t('Filter')}</Button>}>
-      <MenuGroup>
-        <MenuGroupLabel>{t('Sort')}</MenuGroupLabel>
-        <MenuRadioGroup value={browser.sort} onValueChange={value => browser.setSort(String(value))}>
-          {sorts.map(item => <MenuRadioItem value={item.value} key={item.value} closeOnClick>
-            <span><RemixIcon name={item.icon} size={15} />{t(item.label)}</span>
-          </MenuRadioItem>)}
-        </MenuRadioGroup>
-      </MenuGroup>
-      <MenuGroup>
-        <MenuGroupLabel>{t('Media type')}</MenuGroupLabel>
-        <MenuRadioGroup value={browser.kind} onValueChange={value => {
-          const kind = kinds.find(item => item.id === value);
-          if (kind) setKind(kind.id);
-        }}>
-          {kinds.map(item => <MenuRadioItem value={item.id} key={item.id} closeOnClick>
-            <span><RemixIcon name={item.icon} size={15} />{t(item.label)}</span>
-          </MenuRadioItem>)}
-        </MenuRadioGroup>
-      </MenuGroup>
-    </Menu>
-  </div>;
+  return <UploadPickerFilterBar query={browser.query} setQuery={browser.setQuery} submitQuery={browser.submitQuery} sort={browser.sort} setSort={browser.setSort} kind={browser.kind} kinds={kinds} setKind={setKind} />;
 }
 
-export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, compact = false, minimalTiles = false, fixedColumns, selectedId, selectedIds, attachedIds, onLoadedAssets, toolbar, emptyContent, leadingTiles, hoverPreview = false }: BrowserActions & { browser: ReturnType<typeof useAssetBrowser>; fixedColumns?: number; toolbar?: ReactNode; emptyContent?: ReactNode; leadingTiles?: ReactNode; hoverPreview?: boolean }) {
+export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, cardActions, selectable = false, onToggleSelect, viewMode = 'grid', onExitTrash, compact = false, minimalTiles = false, fixedColumns, selectedId, selectedIds, attachedIds, onLoadedAssets, toolbar, emptyContent, leadingTiles, hoverPreview = false }: BrowserActions & { browser: ReturnType<typeof useAssetBrowser>; cardActions?: AssetCardActions; selectable?: boolean; onToggleSelect?: (asset: LibraryAsset) => void; viewMode?: AssetLibraryViewMode; onExitTrash?: () => void; fixedColumns?: number; toolbar?: ReactNode; emptyContent?: ReactNode; leadingTiles?: ReactNode; hoverPreview?: boolean }) {
   const { t } = useI18n();
   const { kind, query, setQuery, source, setSource, sort, setSort, data, stale, loading, error, page, setPage, retry } = browser;
   const sourceOptions = useAssetSourceOptions();
@@ -385,7 +340,8 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
   const leadingList = useMemo(() => (leadingTiles ? Children.toArray(leadingTiles) : []), [leadingTiles]);
   const assetList = data?.assets ?? [];
   const totalItems = leadingList.length + assetList.length;
-  const shouldVirtualize = Boolean((data || leadingList.length > 0) && totalItems > DEFAULT_VIRTUALIZE_THRESHOLD);
+  const isListView = viewMode === 'list' && !compact && !minimalTiles;
+  const shouldVirtualize = Boolean(!isListView && (data || leadingList.length > 0) && totalItems > DEFAULT_VIRTUALIZE_THRESHOLD);
   // The virtual rows reuse the static grid's column recipe, so the list keeps one density
   // whether it renders above or below the virtualization threshold.
   const virtualMetrics = useVirtualContainerMetrics(shouldVirtualize || fixedColumns !== undefined, { contextSelectors: ASSET_GRID_CONTEXT_SELECTORS });
@@ -448,10 +404,17 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
     const current = assetVersion(asset);
     const game = !compact && !minimalTiles && onOpenGame && current?.source === 'game' ? current.game : undefined;
     const isSelected = selectedId === asset.id || Boolean(selectedIds?.has(asset.id));
-    return <div key={asset.id} className="om-asset-tile om-card" data-attached={isAttached || undefined} data-minimal={minimalTiles || undefined}><Button variant="plain" className="om-nav-item om-asset-open" onClick={() => onOpen(asset)} title={minimalTiles ? asset.name : undefined} aria-label={asset.name} aria-current={selectedId === asset.id ? 'true' : undefined} aria-pressed={selectedIds ? selectedIds.has(asset.id) : undefined}
+    const isTrashed = Boolean(asset.trashedAt) || kind === 'trash';
+    const showCardMenu = !compact && !minimalTiles && !selectable && hasVisibleAssetCardActions(cardActions, isTrashed);
+    return <div key={asset.id} className="om-asset-tile om-card" data-attached={isAttached || undefined} data-minimal={minimalTiles || undefined} data-has-menu={showCardMenu || undefined} data-selected={selectable && isSelected ? 'true' : undefined}><Button variant="plain" className="om-nav-item om-asset-open" onClick={() => (selectable && onToggleSelect ? onToggleSelect(asset) : onOpen(asset))} title={minimalTiles ? asset.name : undefined} aria-label={asset.name} aria-current={selectedId === asset.id ? 'true' : undefined} aria-pressed={selectedIds ? selectedIds.has(asset.id) : undefined}
     onPointerEnter={event => { if (event.pointerType !== 'touch') preview(asset); }} onPointerLeave={() => setPreviewId(undefined)} onPointerCancel={() => setPreviewId(undefined)}
     onFocus={event => { if (event.currentTarget.matches(':focus-visible')) preview(asset); }} onBlur={() => setPreviewId(undefined)}>
     <AssetPreview asset={asset} previewing={canPreview && previewId === asset.id} />
+    {selectable && (
+      <span className="om-asset-select-check" data-checked={isSelected || undefined} aria-hidden="true">
+        {isSelected && <RemixIcon name="check-line" size={13} />}
+      </span>
+    )}
     {minimalTiles ? (
       <>
         <span className="om-sr-only">{asset.name}</span>
@@ -459,9 +422,21 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
         {isSelected && <span className="om-picker-check" aria-hidden="true"><RemixIcon name="check-line" size={13} /></span>}
       </>
     ) : (
-      <span className="om-asset-tile-caption"><AssetTitle name={asset.name} />{!compact && (isAttached ? <span className="om-muted">{t('Already attached')}</span> : <AssetTileSource version={current} position={asset.versions.findIndex(v => v.id === asset.currentVersionId) + 1} />)}</span>
+      <span className="om-asset-tile-caption">
+        <AssetTitle name={asset.name} />
+        {!compact && (
+          isAttached
+            ? <span className="om-muted">{t('Already attached')}</span>
+            : <>
+                <AssetTileSource asset={asset} version={current} position={asset.versions.findIndex(v => v.id === asset.currentVersionId) + 1} />
+                <span className="om-asset-tile-meta">
+                  <span className="om-asset-type-pill">{modalityTypeTag(asset.modality, t)}</span>
+                </span>
+              </>
+        )}
+      </span>
     )}
-  </Button>{game && <Tooltip label={t('Open {title} in Game Studio', { title: game.title })}><IconButton size="sm" variant="plain" className="om-asset-game-link" aria-label={t('Open {title} in Game Studio', { title: game.title })} icon={<RemixIcon name="external-link-line" size={14} />} onClick={() => onOpenGame?.(game)} /></Tooltip>}</div>;
+  </Button>{game && !selectable && <Tooltip label={t('Open {title} in Game Studio', { title: game.title })}><IconButton size="sm" variant="plain" className="om-asset-game-link" aria-label={t('Open {title} in Game Studio', { title: game.title })} icon={<RemixIcon name="external-link-line" size={14} />} onClick={() => onOpenGame?.(game)} /></Tooltip>}{showCardMenu && cardActions && <AssetCardActionMenu asset={asset} isTrashed={isTrashed} cardActions={cardActions} triggerClassName="om-asset-card-menu-btn" />}</div>;
   };
 
   return <section data-compact={compact} aria-label={t('Asset library')}>
@@ -535,8 +510,22 @@ export function AssetBrowserContent({ browser, onOpen, onOpenGame, onCreate, com
         </>
         : !data?.assets.length && !leadingTiles && emptyContent && !query && source === 'all' ? emptyContent
         : !data?.assets.length && !leadingTiles && onCreate && !query && source === 'all' && kind !== 'trash' ? <div className="om-asset-welcome"><span className="om-creation-kicker">{t('YOUR NEXT CREATION STARTS HERE')}</span><h2 className="om-title">{t('One idea. Endless possibilities.')}</h2><p className="om-muted">{t('Upload your own media or create an image, video or audio asset.')}</p><div className="om-asset-starters">{creationKinds.filter(k => kind === 'all' || kind === k.id).map(item => <Button variant="plain" className="om-creation-suggestion om-asset-starter" key={item.id} onClick={() => onCreate(item.id)}><CreationEmblem kind={item.id} /><strong>{t(item.title)}</strong><span className="om-muted">{t(item.hint)}</span><span className="om-asset-starter-action">{t(item.action)}<RemixIcon name="arrow-right-line" size={16} /></span></Button>)}</div></div>
-        : !data?.assets.length && !leadingTiles ? <div className="om-empty om-asset-empty"><RemixIcon name={kind === 'trash' ? 'delete-bin-line' : 'image-line'} size={40} /><h2 className="om-subtitle">{t(query || source !== 'all' ? 'No matching assets' : kind === 'trash' ? 'Trash is empty' : 'Your next idea starts here')}</h2><p className="om-muted">{t(kind === 'trash' ? 'Assets moved to trash can be restored.' : 'Upload your own media or create an image, video or audio asset.')}</p></div>
-        : <>{data && data.total > 0 && <p className="om-muted">{t('{count} assets', { count: data.total })}</p>}{virtualRows.virtualized ? (
+        : !data?.assets.length && !leadingTiles ? <div className="om-empty om-asset-empty"><RemixIcon name={kind === 'trash' ? 'delete-bin-line' : 'image-line'} size={40} /><h2 className="om-subtitle">{t(query || source !== 'all' ? 'No matching assets' : kind === 'trash' ? 'Trash is empty' : 'Your next idea starts here')}</h2><p className="om-muted">{t(kind === 'trash' ? 'Assets moved to trash can be restored.' : 'Upload your own media or create an image, video or audio asset.')}</p>{kind === 'trash' && onExitTrash && <Button variant="secondary" onClick={onExitTrash}><RemixIcon name="arrow-left-line" size={15} />{t('Back to assets')}</Button>}</div>
+        : <>{data && data.total > 0 && <p className="om-muted">{t('{count} assets', { count: data.total })}</p>}{isListView ? (
+          <AssetListView
+            assetList={assetList}
+            leadingTiles={leadingTiles}
+            kind={kind}
+            selectable={selectable}
+            selectedId={selectedId}
+            selectedIds={selectedIds}
+            cardActions={cardActions}
+            onOpen={onOpen}
+            onToggleSelect={onToggleSelect}
+            renderPreview={asset => <AssetPreview asset={asset} previewing={false} />}
+            renderTitle={name => <AssetTitle name={name} />}
+          />
+        ) : virtualRows.virtualized ? (
           <div
             ref={virtualMetrics.containerRef}
             className="om-asset-grid-virtual"

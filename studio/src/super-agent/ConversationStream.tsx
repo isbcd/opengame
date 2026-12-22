@@ -190,6 +190,13 @@ import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecove
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
+import {
+  resolveChatFollowUpPlaceholder,
+  selectPrimaryDeliverableArtifact,
+  useRotatingFollowUpPlaceholder,
+} from './followUpPlaceholders';
+import { appendFreeAssetPromptToSnapshot, removeFreeAssetPromptFromSnapshot } from './freeAssetPrompt';
+export { selectPrimaryDeliverableArtifact };
 
 // A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
 const GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
@@ -205,58 +212,33 @@ type GuestSendDraft = {
   savedAt?: number;
 };
 
-const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifact['kind']>([
-  'game-project',
-  'design-project',
-  'motion-project',
-]);
-
-/**
- * Selects the primary deliverable for follow-up composer copy.
- * Prioritizes primary project deliverables over supporting generated media,
- * falling back to media/other deliverables when no primary project exists.
- */
-export function selectPrimaryDeliverableArtifact(
-  artifacts: readonly SuperAgentArtifact[],
-): SuperAgentArtifact | undefined {
-  for (let i = artifacts.length - 1; i >= 0; i -= 1) {
-    if (PRIMARY_PROJECT_ARTIFACT_KINDS.has(artifacts[i].kind)) {
-      return artifacts[i];
-    }
-  }
-  for (let i = artifacts.length - 1; i >= 0; i -= 1) {
-    const kind = artifacts[i].kind;
-    if (kind !== 'workspace-file' && kind !== 'web' && kind !== 'model-catalog') {
-      return artifacts[i];
-    }
-  }
-  return undefined;
-}
-
 export function resolveCreationModeEntry(
   mode: SuperAgentCreationModeId | null,
   designModule?: SuperAgentDesignModuleId | null,
 ): { modeId: SuperAgentCreationModeId | null; optionsPatch?: Partial<ModeComposerOptions> } {
   if (mode === 'design') {
     if (designModule && isDesignScenario(designModule)) {
-      return { modeId: 'design', optionsPatch: designScenarioOptionsPatch(designModule) };
+      return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch(designModule), designSceneExplicit: true } };
     }
-    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };
+    if (designModule === 'image') {
+      return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image', designSceneExplicit: true } };
+    }
+    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image', designSceneExplicit: false } };
   }
   if (mode === 'website') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('prototype') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('prototype'), designSceneExplicit: true } };
   }
   if (mode === 'deck') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('deck') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('deck'), designSceneExplicit: true } };
   }
   if (mode === 'document') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('document') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('document'), designSceneExplicit: true } };
   }
   if ((mode as string) === 'poster') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('poster') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('poster'), designSceneExplicit: true } };
   }
   if (mode === 'image') {
-    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };
+    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image', designSceneExplicit: true } };
   }
   if (mode === 'motion') {
     return { modeId: 'motion', optionsPatch: { motionEngine: DEFAULT_MODE_COMPOSER_OPTIONS.motionEngine } };
@@ -1207,9 +1189,15 @@ export function ConversationStream({
     () => (isHomeComposer ? getHomePlaceholderPrompts(locale, t) : randomInspirations),
     [isHomeComposer, locale, t, randomInspirations],
   );
+  const rotatingFollowUpPlaceholder = useRotatingFollowUpPlaceholder({ active, chatId: chat?.id, isRunning, modeId: activeMode?.id ?? starterStudio, t });
   const initialStarterIndex = (isHomeComposer || starterStudio === 'motion' || starterStudio === 'design' || starterStudio === 'game') ? 0 : -1;
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
-  const [starterHandDismissed, setStarterHandDismissed] = useState(false);
+  const STARTER_HAND_SEEN_KEY = 'om:starter-hand-seen';
+  const [starterHandDismissed, setStarterHandDismissed] = useState(() => readStorage('local', STARTER_HAND_SEEN_KEY) === '1');
+  const dismissStarterHand = useCallback(() => {
+    setStarterHandDismissed(true);
+    writeStorage('local', STARTER_HAND_SEEN_KEY, '1');
+  }, []);
   const lastRandomPromptRef = useRef<string | null>(null);
   const showRotatingPlaceholder = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId
     && (isHomeComposer || starterStudio === 'motion' || starterStudio === 'design' || !modeOptions.gameTemplate);
@@ -1222,12 +1210,12 @@ export function ConversationStream({
     if (!active || !showPromptStarters || isHomeComposer || starterHandDismissed) return;
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (reduced) {
-      setStarterHandDismissed(true);
+      dismissStarterHand();
       return;
     }
-    const timer = window.setTimeout(() => setStarterHandDismissed(true), 5200);
+    const timer = window.setTimeout(dismissStarterHand, 5200);
     return () => window.clearTimeout(timer);
-  }, [active, showPromptStarters, isHomeComposer, starterHandDismissed]);
+  }, [active, showPromptStarters, isHomeComposer, starterHandDismissed, dismissStarterHand]);
   useEffect(() => {
     if (!active || !showRotatingPlaceholder || placeholderPrompts.length <= 1) return;
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -3145,7 +3133,7 @@ export function ConversationStream({
   const integratedComposer = designIntegratedComposer || motionIntegratedComposer || activeMode?.id === 'game';
   const compactAgentPicker = integratedComposer || isGameStudioRoute || isHomeComposer;
   const examplePrompt = hasCreationLanding && showRotatingPlaceholder && !modeOptions.gameTemplate && !homeTemplate
-    && !remixBorderGlow && !scaffoldingGame && starterPlaceholderIndex >= 0 && placeholderPrompts.length > 0
+    && !cloneUrl && !remixBorderGlow && !scaffoldingGame && starterPlaceholderIndex >= 0 && placeholderPrompts.length > 0
     ? placeholderPrompts[starterPlaceholderIndex % placeholderPrompts.length]
     : undefined;
   const landingComposer = activeMode?.id === 'coding' || (!activeMode && !isHomeComposer)
@@ -3561,16 +3549,21 @@ export function ConversationStream({
               onFocusComposer={focusModeComposer}
               onPickPrompt={(prompt, meta) => {
                 if (sending || scaffoldingGame || submittingRef.current) return;
-                if (preserveStudioDraft) {
-                  applyDraftExample(prompt);
-                } else {
-                  fillExampleDraft(prompt);
+                if (meta?.promptMode === 'append' || meta?.promptMode === 'remove') {
+                  const editor = composerRef.current;
+                  const current = editor?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
+                  const next = meta.promptMode === 'remove' ? removeFreeAssetPromptFromSnapshot(current, prompt, meta.assetId) : appendFreeAssetPromptToSnapshot(current, prompt, meta.assetId);
+                  exampleDraftRef.current = null;
+                  setText(next.text);
+                  editor?.setStructuredContent(next.text, next.segments, next.mentions);
+                  if (meta.promptMode === 'append') { focusModeComposer(); applyPickedPromptMeta(meta); }
+                  return;
                 }
+                if (preserveStudioDraft) applyDraftExample(prompt);
+                else fillExampleDraft(prompt);
                 focusModeComposer();
                 applyPickedPromptMeta(meta);
-                if (meta?.autoSend && !busy) {
-                  setAutoSendPromptTick(value => value + 1);
-                }
+                if (meta?.autoSend && !busy) setAutoSendPromptTick(value => value + 1);
               }}
               onOpenAllResources={category => {
                 focusModeComposer();
@@ -3597,7 +3590,10 @@ export function ConversationStream({
                       coverUrl={starter.coverUrl}
                       title={starter.hint}
                       preview={starter.preview}
-                      onClick={() => applyStarterPrompt(starter, index + 1)}
+                      onClick={() => {
+                    dismissStarterHand();
+                    applyStarterPrompt(starter, index + 1);
+                  }}
                     >
                       <span className="om-sa-prompt-starter-title">{starter.label}</span>
                     </PromptStarterCard>
@@ -4271,17 +4267,9 @@ export function ConversationStream({
                     ? t('Queue a follow-up message…')
                     : t('Send a follow-up to steer the current run…');
                 }
-                if (!activeMode && chat && chat.messages.length > 0) {
-                  const primaryDeliverable = selectPrimaryDeliverableArtifact(chat.artifacts);
-                  if (primaryDeliverable) {
-                    const rawLabel = (primaryDeliverable.title || chat.title || '').split('·')[0].trim();
-                    const shortTitle = rawLabel.length > 18 ? `${rawLabel.slice(0, 18)}…` : rawLabel;
-                    if (shortTitle) {
-                      return primaryDeliverable.kind === 'game-project'
-                        ? t('Continue tuning "{title}" — adjust controls, visuals, levels, or difficulty…', { title: shortTitle })
-                        : t('Describe changes for "{title}", or ask a follow-up…', { title: shortTitle });
-                    }
-                  }
+                if (chat && chat.messages.length > 0) {
+                  const followUp = resolveChatFollowUpPlaceholder({ activeMode: Boolean(activeMode), artifacts: chat.artifacts, chatTitle: chat.title, rotatingPlaceholder: rotatingFollowUpPlaceholder, t });
+                  if (followUp) return followUp;
                 }
                 return isHomeComposer ? '' : getModeComposerPlaceholder(activeMode, modeOptions, t);
               })()}
@@ -4548,7 +4536,10 @@ export function ConversationStream({
                   coverUrl={starter.coverUrl}
                   title={starter.hint}
                   data-active={isStarterActive ? 'true' : undefined}
-                  onClick={() => applyStarterPrompt(starter, index + 1)}
+                  onClick={() => {
+                    dismissStarterHand();
+                    applyStarterPrompt(starter, index + 1);
+                  }}
                 >
                   <span className="om-sa-prompt-starter-title">{starter.label}</span>
                   <span
