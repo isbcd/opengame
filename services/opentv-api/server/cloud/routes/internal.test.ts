@@ -1803,7 +1803,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     const workerGraph: TvCanvasGraphDocument = {
       aspectRatio: '9:16',
       nodes: [
-        { id: 'shot-1', type: 'video', data: { label: 'Shot 1', prompt: 'Hero walks in rain', durationSec: 5, model: 'happywan-i2v', estimatedCredits: 50 } },
+        { id: 'shot-1', type: ' Video ', data: { label: 'Shot 1', prompt: 'Hero walks in rain', durationSec: 5, model: 'happywan-i2v', estimatedCredits: 50 } },
       ],
       edges: [],
     };

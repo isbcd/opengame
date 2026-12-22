@@ -1033,3 +1033,28 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.equal(projectTitleMutated, false, 'unknown canvasId must abort PATCH atomically before mutating project title');
   });
 });
+
+it('rejects a missing upstream image or malformed graph during preview before calling AMR', async () => {
+  const graph = {
+    nodes: [
+      { id: 'hero', type: 'image', data: { model: 'nano-banana-3' } },
+      { id: 'shot', type: 'image', data: { model: 'nano-banana-3' } },
+    ],
+    edges: [{ source: 'hero', target: 'shot' }],
+  };
+  const db = { query: async () => ({ rows: [{ graph: JSON.stringify(graph), revision: '1' }] }) } as unknown as Pool;
+  const pricing = pilotMedia({}, async () => { throw new Error('Unexpected AMR request'); });
+  const app = withActor(new Hono<CloudEnv>());
+  app.route('/', quotes(db, {} as Amr, pricing, 'fixture'));
+  const preview = () => app.request('/projects/p1/quote-confirmations', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'batch', nodeId: 'shot' }),
+  });
+  const missing = await preview();
+  assert.equal(missing.status, 400);
+  assert.match((await missing.json() as { message: string }).message, /Generate the upstream image/);
+  graph.edges[0].source = 'unknown';
+  const invalid = await preview();
+  assert.equal(invalid.status, 422);
+  assert.match((await invalid.json() as { message: string }).message, /canvas connections/);
+});

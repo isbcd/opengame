@@ -94,3 +94,14 @@ it('prefers the lowest priced Kling tier when 720p is unavailable', () => {
   } }]);
   assert.equal(kling.resolution, '480p');
 });
+
+it('retains normalized H3 and uppercase tiers and honors an explicit catalog default', () => {
+  const options = (id: string, values: string[], preferred?: string) =>
+    videoOptions([{ ...model, model: id, capabilities: {
+      ...model.capabilities, resolutions: { values, default: preferred },
+    } }])[0]?.resolution;
+  assert.equal(options('minimax-h3', ['720p', '1080p']), '768p');
+  assert.equal(options('minimax-h3', ['720P']), '768p');
+  assert.equal(options('other', ['720P', '1080p']), '720p');
+  assert.equal(options('other', ['4K', '2K'], '4K'), '4k');
+});

@@ -2,6 +2,7 @@ import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts
 
 export class ApiError extends Error {
   status: number;
+  readonly code: string;
   body?: unknown;
 
   constructor(message: string, status: number, body?: unknown) {
@@ -9,6 +10,7 @@ export class ApiError extends Error {
       && body && typeof body === 'object' && 'message' in body ? body.message : undefined;
     super(typeof pricingDetail === 'string' && pricingDetail.trim() ? pricingDetail : message);
     this.name = 'ApiError';
+    this.code = message;
     this.status = status;
     this.body = body;
   }

@@ -182,6 +182,7 @@ it('shows actionable quote errors while keeping the machine-readable response', 
     const body = { error, message: 'Actionable quote detail' };
     const failure = new ApiError(error, 400, body);
     assert.equal(failure.message, body.message);
+    assert.equal(failure.code, error);
     assert.equal(failure.body, body);
   }
 });
