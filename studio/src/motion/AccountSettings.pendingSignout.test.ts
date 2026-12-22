@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { cleanupMounted, mountHost } from '../components/ui/mountHost.testHelpers';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetPublicBaseCache } from '../../../shared/public-base';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { installMotionLane } from '../utils/motionLaneTestUtils';
-import { getHostedAccountState, resetAccountSummaryCacheForTest, signOutHostedAccount, syncHostedAccountAfterSignIn } from './AccountSettings';
+import { AccountStatus, getHostedAccountState, resetAccountSummaryCacheForTest, signOutHostedAccount, syncHostedAccountAfterSignIn } from './AccountSettings';
 import { OD_AUTH_SESSION_CHANNEL_NAME, OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest, studioSignoutOwner } from './odSessionChannel';
 
 const request = vi.hoisted(() => vi.fn());
@@ -60,6 +62,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanupMounted();
   resetAccountSummaryCacheForTest();
   resetOdSessionChannelForTest();
   document.head.querySelector('meta[name="od-public-base"]')?.remove();
@@ -316,10 +319,26 @@ it('releases the shared sign-out after failure so either entry point can retry',
   await signIn();
   const menu = signOutHostedAccount();
   const settings = signOutHostedAccount({ skipProviderRefresh: true });
-  lookup.resolve(new Response(null, { status: 503 }));
-  await Promise.all([expect(menu).rejects.toThrow(), expect(settings).rejects.toThrow(), flush()]);
+  // Settings can mount after the menu has already started signing out.
+  const action = vi.fn();
+  const host = mountHost(createElement(AccountStatus, {
+    account: { state: 'signed-in', connections: [] }, busy: false, action, showToast: vi.fn(),
+  }));
+  const button = host.querySelector('button')!;
+  const pending = { label: button.textContent, disabled: button.disabled };
+  button.click();
+  await act(async () => {
+    lookup.resolve(new Response(null, { status: 503 }));
+    await Promise.all([expect(menu).rejects.toThrow(), expect(settings).rejects.toThrow(), flush()]);
+  });
   expectRetained();
+  expect(pending).toEqual({ label: 'Signing out…', disabled: true });
+  expect(action).not.toHaveBeenCalled();
+  expect(button.textContent).toBe('Sign out');
+  expect(button.disabled).toBe(false);
   expect(menu).toBe(settings);
-  await signOutHostedAccount({ skipProviderRefresh: true });
+  action.mockImplementationOnce(() => signOutHostedAccount({ skipProviderRefresh: true }));
+  await act(async () => { button.click(); await flush(); });
+  expect(action).toHaveBeenCalledExactlyOnceWith('logout');
   expect(posts()).toHaveLength(2);
 });
