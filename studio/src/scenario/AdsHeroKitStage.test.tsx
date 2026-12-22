@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { AdsHeroKitStage, KIT_CASES } from './AdsHeroKitStage';
+import { ScenarioHub } from './ScenarioHub';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -113,5 +114,38 @@ describe('AdsHeroKitStage media loading & poster guardrails', () => {
     const html = readFileSync(resolve(process.cwd(), 'studio/index.html'), 'utf8');
     expect(html).toContain('<link rel="dns-prefetch" href="https://r.open-design.ai" />');
     expect(html).toContain('<link rel="preconnect" href="https://r.open-design.ai" crossorigin />');
+  });
+
+  it('renders ScenarioHub with a hero video poster and lazy below-the-fold template images', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ runs: [], nextOffset: null }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ScenarioHub
+            category={null}
+            active
+            onCategory={vi.fn()}
+            onOpenScenario={vi.fn()}
+            onExplore={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const heroVideo = container.querySelector('.om-kit-stage video');
+    expect(heroVideo?.getAttribute('poster')).toMatch(/^https:\/\/r\.open-design\.ai\/files\/[a-f0-9]+$/);
+    const templateImages = [...container.querySelectorAll('.om-ads-justified-rows img')];
+    expect(templateImages.length).toBeGreaterThan(0);
+    expect(templateImages.every(img => img.getAttribute('loading') === 'lazy')).toBe(true);
   });
 });

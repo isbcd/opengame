@@ -247,7 +247,9 @@ export function AdsHeroKitStage({
       } else {
         const playAttempt = videoEl.play();
         if (playAttempt && typeof playAttempt.catch === 'function') {
-          playAttempt.catch(() => {});
+          playAttempt.catch(() => {
+            // fail-open: browser autoplay policy or background-tab suspension may reject decorative hero video playback
+          });
         }
       }
     };
