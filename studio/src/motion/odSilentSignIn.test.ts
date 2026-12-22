@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { bindVitePreloadErrorReload, preloadableLazyWithChunkReload } from '../utils/chunkReload';
-import { installMotionLane } from '../utils/motionLaneTestUtils';
+import { installMotionLane, simulateBrowserEvent } from '../utils/motionLaneTestUtils';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -212,8 +212,8 @@ describe('merged host page fallback', () => {
   describe('chunk recovery during handoff', () => {
     const reload = vi.fn();
     let dispose: () => void;
-    const raise = () => window.dispatchEvent(new Event('vite:preloadError', { cancelable: true }));
-    const restore = () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    const raise = () => simulateBrowserEvent(window, new Event('vite:preloadError', { cancelable: true }));
+    const restore = () => simulateBrowserEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
 
     beforeEach(() => {
       useMergedSite();
