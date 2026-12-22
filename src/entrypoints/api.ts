@@ -182,7 +182,7 @@ import {
 } from '../auth/session.ts';
 import { finishOidcProbe } from '../auth/oidc-diagnostics.ts';
 import { intersectScopesWithRole, timingSafeStringEqual } from '../auth/store.ts';
-import { PILOT_TURN_SCOPES, resolveOptionalTrackingAuth } from '../auth/middleware.ts';
+import { PILOT_TURN_SCOPES, preventAuthStorage, resolveOptionalTrackingAuth } from '../auth/middleware.ts';
 import { trackingTurnRuns, trackingWorks, workFeedback } from '../db/schema/tracking-v2.ts';
 import {
   exportContractEnumsDimension,
@@ -3742,14 +3742,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
   };
 
   const app = new Hono<AuthEnv>();
+  app.use('/auth/*', preventAuthStorage);
   installMergedSite(app, config);
   installGameBoundary(app, {
     config: config.gameTestVerifier, redis: deps.gameReplayStore, store: authStore, amr: amrIdentity,
     bridge: isCloudBridgeEnabled(config) ? () => loadCloudBridge(config, authStore, authCache) : undefined,
   });
 
-  // Mount Lens correlation + OTLP SERVER span middleware first so every downstream log,
-  // error, BullMQ enqueue, and internal HTTP call shares trace_id / span_id / session_id / request_id.
   app.use('*', lens.honoMiddleware());
   app.use('/mcp', gameRequestContext);
   app.use(phaseOneCallPath, gameRequestContext);

@@ -1,3 +1,4 @@
+import { registerAuthCacheCases } from './auth-cache-api-cases.ts';
 import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
 import { registerMergedPreviewOriginCases } from './merged-preview-origin-cases.ts';
 import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
@@ -704,12 +705,8 @@ export function createApiFixture(overrides: {
   });
 
   return {
-    app,
-    services,
-    cloudTracking,
-    library,
-    db,
-    queues,
+    app, services, cloudTracking, library,
+    db, queues,
     gateway,
     config,
     pgClient,
@@ -740,7 +737,9 @@ it('returns an uncacheable 413 for oversized user feedback without an unhandled 
   assert.ok(!lines.some(line => JSON.parse(line).msg === 'Unhandled API error'));
 });
 
-registerSignupGrantCases(createApiFixture, SILENT_LOGGER, 'opengame');
+const gameProduct = 'opengame';
+registerAuthCacheCases(createApiFixture, gameProduct);
+registerSignupGrantCases(createApiFixture, SILENT_LOGGER, gameProduct);
 
 describe('Cloud read ownership', () => {
   it('isolates project reads across OpenGame workspaces', async (t) => {
