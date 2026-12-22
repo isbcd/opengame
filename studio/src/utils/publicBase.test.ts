@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
-import { installPublicBaseRouting, isMergedStudioHome, publicUrl, registerStudioRoutes, studioHref, studioPathname, studioRouterBasename } from './publicBase';
+import { installPublicBaseRouting, publicUrl, registerStudioRoutes, studioHref, studioPathname, studioRouterBasename } from './publicBase';
 import { isSpaRoutePath } from '../../../shared/spa-routes';
 import { installTrackingContextFetch } from './trackingContextFetch';
 import { workspacePageHref } from '../motion/workspacePageRouting';
@@ -50,7 +50,6 @@ describe('without the public base element (default)', () => {
     }
     expect(studioPathname('/studio/explore')).toBe('/studio/explore');
     expect(studioRouterBasename()).toBeUndefined();
-    expect(isMergedStudioHome('/game/')).toBe(false);
   });
 
   it('installs nothing', () => {
@@ -94,8 +93,6 @@ describe('with the public base element', () => {
       expect(publicUrl(target)).toBe(target);
       history.replaceState(null, '', '/studio/studios/' + id + '?src=a%20b&src=c#demo');
       expect(location.href).toBe(origin + target);
-      expect(isMergedStudioHome(location.pathname)).toBe(true);
-      expect(isMergedStudioHome(location.pathname + 'editor')).toBe(false);
       expect(publicUrl(studioHref(target))).toBe(target);
     }
     expect(publicUrl('/mcp-setup?client=cursor')).toBe('/studio/mcp/?client=cursor');

@@ -6,6 +6,7 @@ import { I18nProvider } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { CLOUD_P1_FEATURES, setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { providerSettingsPreview } from '../../../shared/workspace-url';
+import { resetPublicBaseCache } from '../../../shared/public-base';
 import { MotionApp } from './MotionApp';
 import { useWorkspaceChrome } from './WorkspaceFrame';
 import { trackMotion } from './tracking';
@@ -191,6 +192,29 @@ describe('Cloud Phase 1 feature gates', () => {
         entry_id: url.searchParams.get('od_entry_id')!.slice('opengame-'.length), destination: 'landing_pricing' }));
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    '/studios/game', '/studio/game/', '/studios/ads', '/studio/ads/',
+    '/motion', '/studio/motion/', '/design', '/studio/design/',
+  ])('docks workspace navigation on %s', async url => {
+    const meta = document.createElement('meta');
+    if (url.startsWith('/studio/')) {
+      meta.name = 'od-public-base';
+      meta.content = '/studio';
+      Object.assign(meta.dataset, { origin: location.origin, api: '/studio/_api/site', auth: '/studio/_api/game', assets: '/studio-assets/game/abc123' });
+      document.head.append(meta);
+    }
+    resetPublicBaseCache();
+    try {
+      setCloudFeatureOverridesForTest({ gameStudio: true, designStudio: true });
+      await mountApp(url);
+      expect(container.querySelector('.om-app-sidebar')).not.toBeNull();
+      expect(container.querySelector('.om-home-topnav')).toBeNull();
+    } finally {
+      meta.remove();
+      resetPublicBaseCache();
     }
   });
 
