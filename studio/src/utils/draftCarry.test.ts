@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { takeGuestSendDraft } from './guestSendDraftSession';
 import entrySource from '../startStudio.ts?raw';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
@@ -238,7 +239,7 @@ describe('draft carry write-back on the merged host', () => {
     expect(local().getItem(CONVERSATION_B)).toBe('Add captions');
     expect(local().getItem('unrelated.preference')).toBeNull();
     expect(readPersistedStudioDrafts()).toEqual(studioDrafts());
-    expect(JSON.parse(session().getItem(GUEST)!)).toEqual(guestDraft());
+    expect(JSON.parse(session().getItem(GUEST)!)).toEqual(guestDraft({ logoutRevision: null }));
 
     const pending = readAuthPendingDraft(NOW)!;
     expect(pending).toMatchObject({ returnTo: '/explore?tab=video', idempotencyKey: 'idem-old-host', homeDraftSnapshot: 'Snapshot of the home draft', savedAt: NOW - 5 * 60_000 });
@@ -462,18 +463,53 @@ describe('draft carry write-back on the merged host', () => {
   });
 });
 
-it('carries long linked prompts without rebuilding a long return URL and rejects stale owners', () => {
+it.each([
+  [null, null], ['old', null], [null, 'new'], ['old', 'new'],
+])('binds a guest return to the receiving origin once (source %s, destination %s)', (source, destination) => {
   addMeta();
-  const host = fillOldHost();
-  const promptLink = { id: 'one', model: 'cloud/agent', owner: ACCOUNT, revision: 'old' };
-  const draft = guestDraft({ text: '陶'.repeat(2500), returnTo: '/agent', promptLink });
+  const host = oldHost();
+  const revision = 'om:studio-logout-revision';
+  if (source) host.localStorage.setItem(revision, source);
+  if (destination) local().setItem(revision, destination);
+  const draft = guestDraft({ logoutRevision: source, savedAt: Date.now() });
   host.sessionStorage.setItem(GUEST, JSON.stringify(draft));
-  host.localStorage.setItem('om:studio-logout-revision', 'old');
-  local().setItem('om:studio-logout-revision', 'new');
-  land('/studio/agent' + draftCarryFragment(collectDraftCarry(host)));
+  const fragment = draftCarryFragment(collectDraftCarry(host));
+  land('/studio/studios/game' + fragment);
   expect(applyDraftCarry({ now: NOW }).written).toContain(GUEST);
-  expect(JSON.parse(session().getItem(GUEST)!)).toEqual({ ...draft, promptLink: { ...promptLink, revision: 'new' } });
-  expect(matchesAuthReturnPath('/agent')).toBe(true);
+  expect(takeGuestSendDraft()?.text).toBe(draft.text);
+  expect(takeGuestSendDraft()).toBeNull();
+  expect(host.sessionStorage.getItem(GUEST)).toBeNull();
+});
+
+it('discards a guest draft when the source logged out during the redirect', () => {
+  const host = fillOldHost();
   host.localStorage.setItem('om:studio-logout-revision', 'changed');
   expect(decodeDraftCarry(collectDraftCarry(host).value)?.drafts[GUEST]).toBeUndefined();
+  expect(host.sessionStorage.getItem(GUEST)).toBeNull();
+});
+
+it('rejects a guest draft if the destination logged out after the carry was written', () => {
+  addMeta();
+  const host = oldHost();
+  host.sessionStorage.setItem(GUEST, JSON.stringify(guestDraft({ savedAt: Date.now() })));
+  land('/studio/studios/game' + draftCarryFragment(collectDraftCarry(host)));
+  expect(applyDraftCarry({ now: NOW }).written).toContain(GUEST);
+  local().setItem('om:studio-logout-revision', 'changed');
+  expect(takeGuestSendDraft()).toBeNull();
+});
+
+it('carries a long linked prompt, its model and its public chips on one clean return', () => {
+  addMeta();
+  const host = oldHost();
+  const draft = guestDraft({
+    text: '陶'.repeat(2500), returnTo: '/agent', savedAt: Date.now(),
+    attachments: [{ kind: 'design-skill', id: 'grid', title: 'Grid' }],
+    promptLink: { id: 'one', model: 'cloud/agent', source: 'landing_home', owner: null },
+  });
+  host.sessionStorage.setItem(GUEST, JSON.stringify(draft));
+  land('/studio/agent' + draftCarryFragment(collectDraftCarry(host)));
+  expect(applyDraftCarry({ now: NOW }).written).toContain(GUEST);
+  expect(takeGuestSendDraft()).toMatchObject(draft);
+  expect(takeGuestSendDraft()).toBeNull();
+  expect(host.sessionStorage.getItem(GUEST)).toBeNull();
 });

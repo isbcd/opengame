@@ -1,12 +1,9 @@
-import { CARRY_GUEST_SEND_DRAFT_KEY, STUDIO_LOGOUT_REVISION } from '../../../shared/draft-carry';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
-import { readStorage, writeStorage } from '../gameHostBoundary/storage';
-import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { PILOT_AGENT_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { generateId } from '../utils/generateId';
 import { chatModelPreviews } from './chatModelPreviews';
 
-export type PromptDraft = { id: string; model?: string };
+export type PromptDraft = { id: string; model?: string; source?: SuperAgentHandoffPayload['source'] };
 
 export function resolvePromptModel(requested: string | undefined, runtime: AgentRuntimeInfo | undefined, guest: boolean) {
   if (!requested || !runtime?.runnableAgentIds.includes(PILOT_AGENT_ID)) return;
@@ -20,57 +17,34 @@ export function resolvePromptModel(requested: string | undefined, runtime: Agent
   if (fallback) return { id: fallback.id, fallback: true };
 }
 
-export type SavedPromptDraft = PromptDraft & { owner: string | null; revision: string | null };
+// Browsers release Web Locks when a document closes. A draft reset releases
+// the same lock explicitly, so an intentional repeat visit can start at once.
+const localClaims = new Set<string>();
 
-function revision() {
-  try { return readStorage('local', STUDIO_LOGOUT_REVISION); } catch {
-    // fail-open: a mounted host binds the draft to its own account session instead.
-    return null;
-  }
-}
-
-export function stampPromptDraft({ id, model }: PromptDraft): SavedPromptDraft {
-  return { id, model, owner: getPrivateSwrIdentity(), revision: revision() };
-}
-
-export function ownsPromptDraft(draft: SavedPromptDraft) {
-  return typeof draft.id === 'string' && (!draft.model || typeof draft.model === 'string')
-    && draft.revision === revision() && (draft.owner === null || draft.owner === getPrivateSwrIdentity());
-}
-
-export function clearPromptDraft(id?: string) {
+export async function claimPromptLink(link: SuperAgentHandoffPayload | string, signal: AbortSignal): Promise<string | null> {
+  let id: string;
   try {
-    const raw = readStorage('session', CARRY_GUEST_SEND_DRAFT_KEY);
-    const saved = raw && JSON.parse(raw)?.promptLink;
-    if (saved && (!id || saved.id === id)) writeStorage('session', CARRY_GUEST_SEND_DRAFT_KEY, null);
-  } catch {
-    // fail-open: unreadable drafts are also rejected on restore.
-  }
-}
-
-subscribePrivateStorageInvalidation(leaving => {
-  if (leaving) clearPromptDraft();
-});
-
-// A shared receipt contains no prompt text. Serialize check-and-set across tabs,
-// including two simultaneous visits that arrive before either editor mounts.
-export async function claimPromptLink(link: SuperAgentHandoffPayload): Promise<string | null> {
-  const id = generateId();
-  try {
-    const data = new TextEncoder().encode(JSON.stringify([link.prompt, link.mode, link.model]));
-    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data))).join('-');
-    const key = 'om:agent-prompt-receipts';
-    const claim = () => {
-      const now = Date.now();
-      const recent = (JSON.parse(readStorage('local', key) ?? '[]') as [string, number][])
-        .filter(([, at]) => now - at < 30 * 60_000);
-      if (recent.some(([value]) => value === digest)) return null;
-      writeStorage('local', key, JSON.stringify([...recent.slice(-31), [digest, now]]));
+    if (typeof link === 'string') id = link;
+    else {
+      const data = new TextEncoder().encode(JSON.stringify([link.prompt, link.mode, link.model]));
+      id = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data))).join('-');
+    }
+    if (signal.aborted) return null;
+    if (!navigator.locks) {
+      if (localClaims.has(id)) return null;
+      localClaims.add(id);
+      signal.addEventListener('abort', () => localClaims.delete(id), { once: true });
       return id;
-    };
-    return navigator.locks ? await navigator.locks.request(key, claim) : claim();
+    }
+    const claim = Promise.withResolvers<string | null>();
+    void navigator.locks.request('om:agent-prompt:' + id, { ifAvailable: true }, lock => {
+      if (!lock || signal.aborted) return claim.resolve(null);
+      claim.resolve(id);
+      return new Promise<void>(release => signal.addEventListener('abort', () => release(), { once: true }));
+    }).catch(claim.reject);
+    return await claim.promise;
   } catch {
-    // fail-open: in a storage-restricted browser the user can still edit the link.
-    return id;
+    // fail-open: a browser without secure context APIs still gets an editable draft.
+    return signal.aborted ? null : generateId();
   }
 }

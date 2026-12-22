@@ -161,10 +161,18 @@ export const DRAFT_CARRY_COLLECTOR_SOURCE = `function collectOgCarry(win, option
   var revision = read('localStorage', ${JSON.stringify(STUDIO_LOGOUT_REVISION)});
   var owner = read('sessionStorage', ${JSON.stringify(STUDIO_DRAFT_OWNER_KEY)});
   var matchesAccount = !scope || !opts.expectedScope || scope === opts.expectedScope;
-  var guestDraft = json(read('sessionStorage', ${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)}));
-  var link = guestDraft && JSON.parse(guestDraft).promptLink;
-  if (!link || (matchesAccount && link.revision === revision && (link.owner === null || link.owner === scope))) {
-    add(${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)}, guestDraft);
+  // A guest backup belongs to one trip. Validate and consume it here, before leaving this origin.
+  var guestKey = ${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)};
+  var guest = json(read('sessionStorage', guestKey));
+  if (guest !== null) {
+    try {
+      win.sessionStorage.removeItem(guestKey);
+      var draft = JSON.parse(guest);
+      if (matchesAccount && (draft.logoutRevision || null) === revision) {
+        delete draft.logoutRevision;
+        add(guestKey, JSON.stringify(draft));
+      }
+    } catch (e) { /* Skip a backup that cannot be consumed. */ }
   }
   if (matchesAccount && owner === JSON.stringify([scope, scope, revision])) {
     add(${JSON.stringify(CARRY_STUDIO_DRAFTS_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_STUDIO_DRAFTS_KEY)})));

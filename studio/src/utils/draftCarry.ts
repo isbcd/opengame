@@ -145,6 +145,7 @@ interface MergeContext {
   readonly base: PublicBase;
   readonly now: number;
   readonly existing: string | null;
+  readonly localStorage: Storage | null;
 }
 
 /** The value to store for a carried key, or null to leave this host's value alone. */
@@ -156,8 +157,10 @@ function mergeValue(key: string, carried: string, context: MergeContext): string
     if (key === CARRY_PENDING_DRAFT_KEY) {
       const carriedAt = savedAt(draft);
       if (typeof draft.idempotencyKey !== 'string' || carriedAt === null || now - carriedAt > PENDING_DRAFT_TTL_MS) return null;
-    } else if (typeof draft.text !== 'string') {
-      return null;
+    } else {
+      if (typeof draft.text !== 'string') return null;
+      // Logout revisions are origin-local. Bind the imported backup at write time.
+      draft.logoutRevision = context.localStorage?.getItem(STUDIO_LOGOUT_REVISION) ?? null;
     }
     const current = parseRecord(existing);
     if (current) {
@@ -266,23 +269,7 @@ export function applyDraftCarry(options: ApplyDraftCarryOptions = {}): DraftCarr
           }
           bindStudioStorage(storage, areas.localStorage, owner);
         }
-        // The collector checked the old host's logout revision. Bind the
-        // accepted link to this host's revision before the next cold load.
-        let value = carried;
-        if (key === CARRY_GUEST_SEND_DRAFT_KEY) {
-          const draft = parseRecord(carried);
-          if (draft?.promptLink && typeof draft.promptLink === 'object') {
-            const link = draft.promptLink as JsonRecord;
-            const owner = areas.localStorage?.getItem(CARRY_PRIVATE_SCOPE_KEY);
-            if (owner && link.owner !== null && link.owner !== owner) {
-              skipped.push(key);
-              continue;
-            }
-            link.revision = areas.localStorage?.getItem(STUDIO_LOGOUT_REVISION) ?? null;
-            value = JSON.stringify(draft);
-          }
-        }
-        const next = storage ? mergeValue(key, value, { base, now, existing: storage.getItem(key) }) : null;
+        const next = storage ? mergeValue(key, carried, { base, now, existing: storage.getItem(key), localStorage: areas.localStorage }) : null;
         if (storage && next !== null) {
           storage.setItem(key, next);
           written.push(key);

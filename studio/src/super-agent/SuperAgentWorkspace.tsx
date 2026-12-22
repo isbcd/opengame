@@ -56,6 +56,7 @@ import { RouteSurfaceFallback } from '../motion/RouteSurfaceFallback';
 import {
   consumeSuperAgentHandoffEntry,
   holdSuperAgentHandoff,
+  queueSuperAgentHandoff,
   subscribeSuperAgentHandoff,
   usePendingSuperAgentHandoff,
 } from '../motion/superAgentHandoff';
@@ -66,7 +67,8 @@ import {
   type QueuedAutoSendHandoff,
   type SuperAgentDraftSeed,
 } from './optimisticHandoff';
-import { claimPromptLink, clearPromptDraft, resolvePromptModel, type PromptDraft } from './promptDraft';
+import { discardGuestSendDraft } from '../utils/guestSendDraftSession';
+import { claimPromptLink, resolvePromptModel, type PromptDraft } from './promptDraft';
 import { readSuperAgentPromptLink, SUPER_AGENT_PROMPT_PARAMS, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { communityGames, gameApi, gameRemixIntent, gameTrialPath, loadBundledGames, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalogRuntime';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
@@ -860,9 +862,28 @@ export function SuperAgentWorkspace({
   const [linkedDraft, setLinkedDraft] = useState<(PromptDraft & { scope: number; studio: DraftStudio | null }) | null>(null);
   const promptDraft = linkedDraft && !chatId && active && !reset
     && (linkedDraft.scope === composerScopeKey || (studio && linkedDraft.studio === studio)) ? linkedDraft : null;
+  const editRevision = useRef(0);
+  const modelRevision = useRef(0);
+  const onComposerEdit = useCallback(() => { editRevision.current++; }, []);
+  const [claim, setClaim] = useState<{
+    link: SuperAgentHandoffPayload | string;
+    scope: number;
+    owner: number;
+    edit: number;
+    pick: number;
+  } | null>(null);
   const changePromptDraft = useCallback((draft: PromptDraft | null) => {
+    if (!draft) {
+      setClaim(null);
+      if (linkedDraft) discardGuestSendDraft();
+    }
     setLinkedDraft(draft && { ...draft, scope: composerScopeKey, studio });
-  }, [composerScopeKey, studio]);
+  }, [composerScopeKey, studio, linkedDraft]);
+  const restorePromptDraft = useCallback((draft: PromptDraft | null) => {
+    if (draft) setClaim({ link: draft.id, scope: composerScopeKey, owner: getPrivateAccountLeaveEpoch(),
+      edit: editRevision.current, pick: modelRevision.current });
+    changePromptDraft(draft);
+  }, [changePromptDraft, composerScopeKey]);
   const pilotDirectory = availableRuntimes.find(runtime => runtime.id === PILOT_RUNTIME_ID && runtime.status === 'online');
   const linkedModel = useMemo(() => resolvePromptModel(promptDraft?.model, pilotDirectory, cloudGuest),
     [promptDraft?.model, pilotDirectory, cloudGuest]);
@@ -1867,8 +1888,9 @@ export function SuperAgentWorkspace({
     const entry = consumeSuperAgentHandoffEntry();
     if (!entry) return;
     const { payload } = entry;
-    if (linkedDraft) clearPromptDraft(linkedDraft.id);
-    changePromptDraft(payload.promptLinkId ? { id: payload.promptLinkId, model: payload.model } : null);
+    changePromptDraft(payload.promptLinkId ? {
+      id: payload.promptLinkId, model: payload.model, source: payload.source,
+    } : null);
     const seq = ++handoffSeqRef.current;
     if (payload.existingChatId) {
       // A publish panel opened outside its conversation (a standalone preview): go there first.
@@ -1935,36 +1957,49 @@ export function SuperAgentWorkspace({
     if (!payload.gameBriefRequestId && (payload.prompt.trim() || payload.mode || mergedAttachments.length > 0 || payload.initialArtifact)) {
       showToast(t('Loaded into Super Agent'), 'info', 'feedback');
     }
-  }, [active, chatId, composerScopeKey, linkedDraft, changePromptDraft, attachments, createChat, onChatIdChange, showToast, t]);
+  }, [active, chatId, composerScopeKey, changePromptDraft, attachments, createChat, onChatIdChange, showToast, t]);
 
   useEffect(() => {
-    if (linkedDraft && (chatId || reset)) {
-      clearPromptDraft(linkedDraft.id);
-      setLinkedDraft(null);
-    }
-  }, [linkedDraft, chatId, reset]);
+    if (linkedDraft && (chatId || reset)) changePromptDraft(null);
+  }, [linkedDraft, chatId, reset, changePromptDraft]);
 
-  // `/agent?prompt=…` (from an external Agent or a share page): queue it as a
-  // new-chat handoff, prefilled but not sent, and drop it from the address bar.
+  const finishPromptClaim = useEffectEvent((request: NonNullable<typeof claim>, id: string | null) => {
+    if (request !== claim || typeof request.link === 'string') return;
+    if (!id || !active || composerScopeKey !== request.scope || getPrivateAccountLeaveEpoch() !== request.owner
+      || editRevision.current !== request.edit) {
+      setClaim(null);
+      return;
+    }
+    const model = request.pick === modelRevision.current ? request.link.model
+      : selection.runtimeId === PILOT_RUNTIME_ID && selection.model !== 'default' ? selection.model : undefined;
+    const payload = { ...request.link, model, promptLinkId: id };
+    queueSuperAgentHandoff(payload, { announce: false });
+    if (chatId) onChatIdChange(null, true, payload.mode ?? null);
+    else applyPendingHandoff();
+  });
+  useEffect(() => {
+    if (!claim) return;
+    const controller = new AbortController();
+    void claimPromptLink(claim.link, controller.signal).then(id => {
+      if (!controller.signal.aborted) finishPromptClaim(claim, id);
+    });
+    return () => controller.abort();
+  }, [claim]);
+
   useEffect(() => {
     if (!active || typeof window === 'undefined') return;
     const url = currentGameUrl();
-    const link = readSuperAgentPromptLink(url.search);
     // Mode by itself is ordinary studio navigation.
     if (!SUPER_AGENT_PROMPT_PARAMS.some(key => key !== 'mode' && url.searchParams.has(key))) return;
+    const link = readSuperAgentPromptLink(url.search);
     replaceGameUrl(withoutSuperAgentPromptLink(url.href));
     if (!link) return;
-    const scope = composerScopeKey;
-    const leaveEpoch = getPrivateAccountLeaveEpoch();
-    void claimPromptLink(link).then(id => {
-      if (!id || composerScopeRef.current.key !== scope || getPrivateAccountLeaveEpoch() !== leaveEpoch) return;
-      link.promptLinkId = id;
-      // Leave a routed conversation before applying the new draft.
-      holdSuperAgentHandoff(link);
-      if (chatId) onChatIdChange(null, true, link.mode ?? null);
-      else applyPendingHandoff();
-    });
-  }, [active, chatId, composerScopeKey, onChatIdChange, applyPendingHandoff]);
+    // Supersede a staged internal action synchronously, before the subscription
+    // below can dispatch it while the cross-tab claim is pending.
+    consumeSuperAgentHandoffEntry();
+    setClaim({ link, scope: composerScopeKey, owner: getPrivateAccountLeaveEpoch(),
+      edit: editRevision.current, pick: modelRevision.current });
+  }, [active, chatId, composerScopeKey, homeVisit, requestedMode]);
   useEffect(() => {
     applyPendingHandoff();
     return subscribeSuperAgentHandoff(applyPendingHandoff);
@@ -1990,8 +2025,7 @@ export function SuperAgentWorkspace({
   }, [activeChat, createChat]);
 
   const handleCreateConversation = () => {
-    if (linkedDraft) clearPromptDraft(linkedDraft.id);
-    setLinkedDraft(null);
+    changePromptDraft(null);
     pendingMaterializedRef.current = null;
     pendingCreatedChatIdRef.current = null;
     setBlankResetSeq(seq => seq + 1);
@@ -2083,6 +2117,7 @@ export function SuperAgentWorkspace({
   };
 
   const handleChangeSelection = (next: AgentSelection) => {
+    modelRevision.current++;
     const cloudPick = (next.runtimeId ?? selection.runtimeId) === PILOT_RUNTIME_ID && next.model !== 'default';
     if (promptDraft) setLinkedDraft({ ...promptDraft, model: cloudPick ? next.model : undefined });
     if (!cloudPick || !activeChat) {
@@ -4199,7 +4234,9 @@ export function SuperAgentWorkspace({
             attachments={attachments}
             draftSeed={draftSeed}
             promptDraft={promptDraft}
-            onPromptDraftChange={chatId ? undefined : changePromptDraft}
+            onComposerEdit={onComposerEdit}
+            waitingForPromptModel={Boolean(promptDraft?.model && !linkedModel)}
+            onPromptDraftChange={chatId ? undefined : restorePromptDraft}
             gameTemplateSeed={gameTemplateSeed}
             agents={agents}
             agentsLoaded={agentsLoaded}

@@ -3172,7 +3172,6 @@ function openPromptLink(model: string) {
   onTestFinished(() => {
     history.replaceState(null, '', before);
     writeStorage('session', linkBackupKey, null);
-    writeStorage('local', 'om:agent-prompt-receipts', null);
     setPrivateSwrIdentity(null);
     clearSuperAgentCache();
   });
@@ -13594,12 +13593,20 @@ it('resolves a followed building placeholder through the collapse map when retur
   expect(readBuildWait()).toBeNull();
 });
 
-it('claims identical prompt links only once across concurrent tabs and history re-entry', async () => {
+it('holds one linked claim only while the original tab is alive', async () => {
   const { claimPromptLink } = await import('./promptDraft');
   const link = { prompt: 'A long prompt'.repeat(250), mode: 'motion' as const, model: 'cloud/chat' };
-  onTestFinished(() => writeStorage('local', 'om:agent-prompt-receipts', null));
-  const claims = await Promise.all([claimPromptLink(link), claimPromptLink(link)]);
-  expect(claims.filter(Boolean)).toHaveLength(1);
-  expect(await claimPromptLink(link)).toBeNull();
-  expect(readStorage('local', 'om:agent-prompt-receipts')).not.toContain('A long prompt');
+  const first = new AbortController();
+  const second = new AbortController();
+  try {
+    const claims = await Promise.all([claimPromptLink(link, first.signal), claimPromptLink(link, second.signal)]);
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const [owner, other] = claims[0] ? [first, second] : [second, first];
+    expect(await claimPromptLink(link, other.signal)).toBeNull();
+    owner.abort();
+    expect(await claimPromptLink(link, other.signal)).toBeTruthy();
+  } finally {
+    first.abort();
+    second.abort();
+  }
 });
