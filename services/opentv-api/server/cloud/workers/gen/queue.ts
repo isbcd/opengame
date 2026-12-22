@@ -5,6 +5,7 @@ import type { JobStatus } from '../../../../../../packages/opentv-shared/cloud-c
 import { getActiveTraceCarrier, type OpenTvTraceCarrier } from '../../metrics.ts';
 import { redis } from '../../runtime.ts';
 import { digest } from '../../auth/amr.ts';
+import type { MediaJob } from '../media/jobs.ts';
 import { transaction, type Plan } from './plan.ts';
 
 export interface Ticket {
@@ -31,6 +32,7 @@ export function transport(
   const connection = redis(env);
   const client = new Redis(connection.url, { password: connection.password, maxRetriesPerRequest: 1 });
   const queue = new Queue<Ticket>(queueName, { prefix, connection: { ...connection, maxRetriesPerRequest: 1 } });
+  let mediaQueue: Queue<MediaJob> | null = null;
   const limit = Number(env.OPENTV_VIDEO_CONCURRENCY || 4);
   const currentTrace = (): OpenTvTraceCarrier | undefined => {
     const carrier = getTrace?.();
@@ -39,7 +41,7 @@ export function transport(
   return {
     client, queue,
     async close() {
-      await queue.close();
+      await Promise.all([queue.close(), mediaQueue?.close()]);
       client.disconnect();
     },
     async save(ws: string, run: string, plan: StoredPlan) {
@@ -71,9 +73,22 @@ export function transport(
         jobId: ticketKey(workspaceId, jobId), delay, removeOnComplete: true, removeOnFail: true,
       });
     },
+    async enqueueMedia(job: MediaJob) {
+      if (!mediaQueue) {
+        mediaQueue = new Queue<MediaJob>('tv-worker-media', { connection: { ...connection, maxRetriesPerRequest: 1 } });
+      }
+      const dedupeId = 'jobId' in job && job.jobId ? job.jobId : undefined;
+      await mediaQueue.add(job.kind, job, {
+        ...(dedupeId ? { jobId: dedupeId } : {}),
+        removeOnComplete: { age: 86400 },
+        removeOnFail: 100,
+      });
+    },
   };
 }
-export type Transport = ReturnType<typeof transport>;
+export type Transport = Omit<ReturnType<typeof transport>, 'enqueueMedia'> & {
+  enqueueMedia?: (job: MediaJob) => Promise<void>;
+};
 
 export interface JobView {
   id: string;
@@ -82,10 +97,13 @@ export interface JobView {
   canvasId: string;
   nodeId: string;
   status: JobStatus;
+  errorCode?: string | null;
+  errorMessage?: string | null;
 }
 
 export const jobView = `SELECT j.job_id AS id, j.run_id AS "runId", r.project_id AS "projectId",
-  r.canvas_id AS "canvasId", j.node_id AS "nodeId", j.status
+  r.canvas_id AS "canvasId", j.node_id AS "nodeId", j.status,
+  j.error_code AS "errorCode", j.error_message AS "errorMessage"
   FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id) WHERE j.workspace_id = $1`;
 
 const blocked = new Set(['failed', 'cancelled', 'cancelling', 'skipped_upstream_failed']);

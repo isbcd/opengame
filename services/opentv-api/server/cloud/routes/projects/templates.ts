@@ -2,6 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
+import type { TvProjectAspectRatio } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
+import { BUILTIN_WORKFLOW_TEMPLATES } from '../../../../../../packages/opentv-shared/builtin-workflow-templates.ts';
+import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { adaptWorkflowTemplateForCloud, type CloudCatalogModelEntry, type Media } from '../../pilot/media.ts';
 import {
   DEFAULT_PRISM_OPENTV_RESOURCE_ID as resource, OPENTV_PRISM_PUBLIC_ORIGIN,
   mapPrismPublicationToTemplates, parsePrismTemplatePublication, prismChannelBaseUrl,
@@ -240,6 +244,7 @@ export async function createCanvas(
   project: string,
   template?: WorkflowTemplate,
   extracted?: ExtractedBundle,
+  options?: { aspectRatio?: TvProjectAspectRatio; kind?: string },
 ) {
   if (extracted && extracted.canvases.length > 0) {
     const persistedAssets: Array<{ assetId: string; kind: string }> = [];
@@ -290,8 +295,18 @@ export async function createCanvas(
     ? splitPositions(template.nodes)
     : { nodes: [], positions: {} };
   const graph = template
-    ? { name: template.name, nodes, edges: template.edges, templateId: template.id }
-    : { name: 'Canvas 1' };
+    ? {
+        name: template.name,
+        ...(template.aspectRatio ? { aspectRatio: template.aspectRatio } : {}),
+        nodes,
+        edges: template.edges,
+        templateId: template.id,
+      }
+    : {
+        name: 'Canvas 1',
+        ...(options?.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
+        ...(options?.kind ? { projectKind: options.kind } : {}),
+      };
   const { rows } = await client.query(
     `INSERT INTO tv_canvases(workspace_id, project_id, canvas_id, graph, node_positions)
      VALUES ($1, $2, $3, $4, $5) RETURNING ${canvasFields}`,
@@ -328,11 +343,42 @@ async function publication(request: typeof fetch) {
   return parsePrismTemplatePublication(JSON.parse(Buffer.concat(chunks).toString()), 'prod', resource);
 }
 
-export function templates(db: Pool, request = fetch) {
-  const app = router();
+function normalizedBuiltinWorkflowTemplates(liveCatalog?: readonly CloudCatalogModelEntry[]): WorkflowTemplate[] {
+  return BUILTIN_WORKFLOW_TEMPLATES.map(template => {
+    const adapted = adaptWorkflowTemplateForCloud(template, liveCatalog);
+    return {
+      ...adapted,
+      builtin: true,
+      source: 'builtin' as const,
+      nodeCount: adapted.nodeCount ?? adapted.nodes.length,
+      canvasCount: adapted.canvasCount ?? 1,
+    };
+  });
+}
+
+export function mergeBuiltinWithPrismTemplates(
+  prismTemplates: readonly WorkflowTemplate[],
+  liveCatalog?: readonly CloudCatalogModelEntry[],
+): WorkflowTemplate[] {
+  const merged: WorkflowTemplate[] = [];
+  const seen = new Set<string>();
+  for (const item of normalizedBuiltinWorkflowTemplates(liveCatalog)) {
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push(item);
+  }
+  for (const item of prismTemplates) {
+    if (!item?.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push(item);
+  }
+  return merged;
+}
+
+export function createCloudTemplateCatalog(request = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
   let cached: ReturnType<typeof publication> | undefined;
   let refreshAt = 0;
-  async function catalog(locale?: string) {
+  return async function catalog(locale?: string, actor?: WorkspaceActor): Promise<WorkflowTemplate[]> {
     if (!cached || Date.now() >= refreshAt) {
       refreshAt = Date.now() + 300000;
       cached = publication(request).catch(error => {
@@ -340,8 +386,40 @@ export function templates(db: Pool, request = fetch) {
         throw error;
       });
     }
-    return mapPrismPublicationToTemplates(await cached, locale);
-  }
+    let prismTemplates: WorkflowTemplate[] = [];
+    try {
+      prismTemplates = mapPrismPublicationToTemplates(await cached, locale);
+    } catch {
+      // fail-open: preserve built-in workflow templates when Prism catalog is unavailable
+      prismTemplates = [];
+    }
+    let liveCatalog: CloudCatalogModelEntry[] | undefined;
+    if (cloudMedia && actor) {
+      try {
+        liveCatalog = await cloudMedia.catalog(actor);
+      } catch {
+        // fail-open: fall back to deterministic cloud model aliases when live catalog is unavailable
+        liveCatalog = undefined;
+      }
+    }
+    return mergeBuiltinWithPrismTemplates(prismTemplates, liveCatalog);
+  };
+}
+
+export async function extractCloudTemplateBundle(
+  template: WorkflowTemplate,
+  fallbackName: string,
+  request = fetch,
+): Promise<ExtractedBundle | undefined> {
+  if (!template.bundleUrl) return undefined;
+  const zipBytes = await downloadBundle(template, request);
+  if (!zipBytes) return undefined;
+  return extractTemplateBundle(zipBytes, fallbackName);
+}
+
+export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
+  const app = router();
+  const catalog = createCloudTemplateCatalog(request, cloudMedia);
 
   app.post('/import', async c => {
     const contentLength = Number(c.req.header('content-length') ?? 0);
@@ -416,11 +494,12 @@ export function templates(db: Pool, request = fetch) {
     });
   });
 
-  app.get('/templates', async c => c.json({ templates: await catalog(c.req.query('locale')) }));
+  app.get('/templates', async c => c.json({ templates: await catalog(c.req.query('locale'), c.get('actor')) }));
   app.on('POST', ['/from-template', '/:project/canvases/from-template'], async c => {
     const input = await body(c, z.object({ templateId: name, name: name.optional(), locale: name.optional() }));
-    const { workspaceId, memberId } = c.get('actor');
-    const template = (await catalog(input.locale)).find(t => t.id === input.templateId);
+    const actor = c.get('actor');
+    const { workspaceId, memberId } = actor;
+    const template = (await catalog(input.locale, actor)).find(t => t.id === input.templateId);
     if (!template) return c.notFound();
 
     const store = stores.get(db);

@@ -1462,6 +1462,7 @@ export function ModeResourceShowcase({
   const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
   const opendesignCloudEnabled = cloud && useCloudFeatureEnabled('opendesignCloud');
+  const [catalogToolsHost, setCatalogToolsHost] = useState<HTMLDivElement | null>(null);
   const useOpenDesignCloudCatalog = mode.id === 'design' && opendesignCloudEnabled && modeOptions?.designFormat !== 'image';
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const [gameCatalog, setGameCatalog] = useState<GameCard[]>(() => cloud ? communityGames : [...communityGames, ...bundledGames]);
@@ -1742,6 +1743,8 @@ export function ModeResourceShowcase({
           { id: 'asset', label: 'Workspace Audio' },
         ];
       }
+      case 'tv':
+        return [];
     }
   }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, libraryCount, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionPurposes, isZh, locale]);
 
@@ -2536,6 +2539,7 @@ export function ModeResourceShowcase({
 
   return (
     <div className="om-sa-mode-showcase">
+      {useOpenDesignCloudCatalog && <div className="om-sa-design-tools-slot" ref={setCatalogToolsHost} />}
       {(mode.id !== 'game' || !playingGameId) && <div
         className="om-sa-mode-hero"
         data-game-theme={mode.id === 'game' ? gameTheme : undefined}
@@ -2777,6 +2781,7 @@ export function ModeResourceShowcase({
                 scene="prototype"
                 projectId={null}
                 catalogOnly
+                catalogToolsHost={catalogToolsHost}
                 activeScenario={modeOptions?.designSceneExplicit ? (modeOptions.designScenario ?? 'prototype') : 'all'}
                 onNavigateDesign={handleCloudNavigateDesign}
                 onAttachResource={handleCloudAttachResource}

@@ -1543,5 +1543,16 @@
   "Add sound effects and a victory summary modal…": "Ses efektleri ve zafer özeti penceresi ekle…",
   "Describe your next refinement or iteration…": "Bir sonraki iyileştirme veya değişiklik fikrini yaz…",
   "Try a different visual style or palette…": "Farklı bir görsel stil veya renk paleti dene…",
-  "Polish copy, layout details, or export format…": "Metinleri, düzen ayrıntılarını veya dışa aktarma biçimini iyileştir…"
+  "Polish copy, layout details, or export format…": "Metinleri, düzen ayrıntılarını veya dışa aktarma biçimini iyileştir…",
+  "Archived project — read-only. You can ask Super Agent to inspect or explain it.": "Arşivlenmiş proje — salt okunur. Super Agent'tan incelemesini veya açıklamasını isteyebilirsiniz.",
+  "Read-only workspace — you can ask Super Agent questions, but edits are disabled.": "Salt okunur çalışma alanı — Super Agent'a soru sorabilirsiniz, ancak düzenlemeler devre dışıdır.",
+  "Read-only project — Super Agent can inspect or explain it. Fork to make edits.": "Salt okunur proje — Super Agent inceleyebilir veya açıklayabilir. Düzenlemek için Fork yapın.",
+  "Read-only project — Super Agent can inspect or explain it, but cannot modify it directly.": "Salt okunur proje — Super Agent inceleyebilir veya açıklayabilir, ancak doğrudan değiştiremez.",
+  "Fork to edit": "Düzenlemek için Fork",
+  "Forking…": "Fork yapılıyor…",
+  "Could not fork this project. Try again.": "Bu proje Fork yapılamadı. Tekrar deneyin.",
+  "Ask Super Agent about \"{title}\", or Fork first to request edits…": "\"{title}\" hakkında Super Agent'a sorun veya düzenleme istemek için önce Fork yapın…",
+  "Ask Super Agent to inspect or explain \"{title}\"…": "Super Agent'tan \"{title}\" projesini incelemesini veya açıklamasını isteyin…",
+  "Ask Super Agent about this project, or Fork first to request edits…": "Bu proje hakkında Super Agent'a sorun veya düzenleme istemek için önce Fork yapın…",
+  "Ask Super Agent to inspect or explain this read-only project…": "Super Agent'tan bu salt okunur projeyi incelemesini veya açıklamasını isteyin…"
 }

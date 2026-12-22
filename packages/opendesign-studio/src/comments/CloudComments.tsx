@@ -1,12 +1,14 @@
 import { Textarea } from '../shims/components';
 import { Badge } from 'open-design-ui-tabs/badge';
 import { Button } from 'open-design-ui-tabs/button';
-import { RiChat3Line } from 'open-design-ui-tabs/icons';
+import { RiMessage3Line } from 'open-design-ui-tabs/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { CloudCommentController } from './useCloudComments';
+import { getCloudCommentStreamCopy } from './cloud-comments-copy';
 import { cloudLabels } from '../collab/cloud-labels';
 import { getCloudVisualEditCopy } from '../components/cloud/visual-edit-copy';
+import { CloudToolbarButton } from '../components/cloud/CloudToolbarButton';
 import styles from '../collab/CloudActions.module.css';
 
 export interface CloudCommentsProps extends CloudCommentController {
@@ -16,6 +18,7 @@ export interface CloudCommentsProps extends CloudCommentController {
    */
   onOpenStream?: () => void;
   streamOpen?: boolean;
+  viewerMemberId?: string;
 }
 
 // Cloud comments belong to the project, independently of any local chat thread.
@@ -25,16 +28,16 @@ export interface CloudCommentsProps extends CloudCommentController {
 export function CloudComments(props: CloudCommentsProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const openCount = props.comments?.filter(row => row.status !== 'resolved').length ?? 0;
+  const { workspaceId, projectId, viewerMemberId } = props;
+  const readKey = workspaceId && projectId && viewerMemberId
+    ? `opendesign:comments:seen:${JSON.stringify([workspaceId, projectId, viewerMemberId])}`
+    : undefined;
 
   if (props.onOpenStream) {
     return (
       <>
-        <Button size="xs" variant="ghost" icon={<RiChat3Line />}
-          title={t('chat.tabComments')} aria-label={t('chat.tabComments')}
-          aria-pressed={Boolean(props.streamOpen)} onClick={props.onOpenStream}>
-          {openCount > 0 && <Badge size="sm" count={openCount} />}
-        </Button>
+        <CommentTrigger key={readKey} readKey={readKey} comments={props.comments}
+          viewerMemberId={viewerMemberId} streamOpen={props.streamOpen} onOpenStream={props.onOpenStream} />
         {!props.streamOpen && props.error && <span className={styles.error} role="alert">{props.error}</span>}
       </>
     );
@@ -48,6 +51,66 @@ export function CloudComments(props: CloudCommentsProps) {
       {!open && props.error && <span className={styles.error} role="alert">{props.error}</span>}
       {open && <CommentsDialog {...props} close={() => setOpen(false)} />}
     </>
+  );
+}
+
+// Only store IDs, scoped to this browser, workspace, member and project.
+// A missing record means the first successful list is the baseline, including an empty list.
+function readSeen(key?: string): Set<string> | null {
+  if (!key) return null;
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return Array.isArray(ids) && ids.every(id => typeof id === 'string') ? new Set(ids) : null;
+  } catch {
+    return null;
+  }
+}
+
+function CommentTrigger({ readKey, comments, viewerMemberId, streamOpen, onOpenStream }:
+  Pick<CloudCommentsProps, 'comments' | 'viewerMemberId' | 'streamOpen' | 'onOpenStream'> & { readKey?: string }) {
+  const { t, locale } = useI18n();
+  const [seen, setSeen] = useState(() => readSeen(readKey));
+  const [visible, setVisible] = useState(() => typeof document !== 'undefined' && document.visibilityState !== 'hidden');
+  const reading = streamOpen && visible;
+
+  useEffect(() => {
+    const onVisibility = () => setVisible(document.visibilityState !== 'hidden');
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === readKey) setSeen(readSeen(readKey));
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [readKey]);
+
+  useEffect(() => {
+    if (!readKey || !comments || (seen && !reading)) return;
+    const ids = comments.filter(row => row.authorMemberId !== viewerMemberId).map(row => row.commentId);
+    if (seen && ids.every(id => seen.has(id))) return;
+    // A second tab can have an older list. Never roll back its peer's read progress.
+    const next = new Set([...(seen ?? []), ...ids]);
+    setSeen(next);
+    try {
+      localStorage.setItem(readKey, JSON.stringify([...next]));
+    } catch {
+      // Keep the in-memory read state when browser storage is unavailable.
+    }
+  }, [comments, readKey, reading, seen, viewerMemberId]);
+
+  const unread = !seen || reading ? 0 : comments?.filter(row =>
+    row.authorMemberId !== viewerMemberId && !seen.has(row.commentId),
+  ).length ?? 0;
+  return (
+    <CloudToolbarButton label={t('chat.tabComments')} aria-pressed={Boolean(streamOpen)} onClick={onOpenStream}
+      aria-description={unread ? getCloudCommentStreamCopy(locale).unread(unread) : undefined}
+      icon={
+        <Badge size="sm" variant="danger" count={unread} badgeClassName={styles.unreadBadge}>
+          <RiMessage3Line />
+        </Badge>
+      } />
   );
 }
 

@@ -7,13 +7,29 @@ import { digest, type Amr } from '../auth/amr.ts';
 import { resolveSessionSecret, type CloudEnv } from '../auth/session.ts';
 import { extractRejectedField, mapStatusToFailureCode } from '../metrics.ts';
 
+export type DeniedStatus = 400 | 401 | 402 | 403 | 404 | 409 | 422 | 423 | 429 | 503;
+
+export interface DeniedExtra {
+  detail?: string;
+  missingNodeIds?: string[];
+  unpricedNodeIds?: string[];
+}
+
 export class Denied extends Error {
-  readonly status: 400 | 401 | 402 | 403 | 404 | 409 | 422 | 423 | 503;
+  readonly status: DeniedStatus;
   readonly detail?: string;
-  constructor(status: Denied['status'], code: string, detail?: string) {
+  readonly missingNodeIds?: string[];
+  readonly unpricedNodeIds?: string[];
+  constructor(status: DeniedStatus, code: string, extra?: DeniedExtra | string) {
     super(code);
     this.status = status;
-    this.detail = detail;
+    if (typeof extra === 'string') {
+      this.detail = extra;
+    } else {
+      this.detail = extra?.detail;
+      this.missingNodeIds = extra?.missingNodeIds;
+      this.unpricedNodeIds = extra?.unpricedNodeIds;
+    }
   }
 }
 
@@ -33,7 +49,15 @@ export function router() {
           failureCode,
         });
       }
-      return c.json({ error: error.message }, error.status);
+      return c.json(
+        {
+          error: error.message,
+          ...(error.detail ? { message: error.detail } : {}),
+          ...(error.missingNodeIds?.length ? { missingNodeIds: error.missingNodeIds } : {}),
+          ...(error.unpricedNodeIds?.length ? { unpricedNodeIds: error.unpricedNodeIds } : {}),
+        },
+        error.status,
+      );
     }
     if (error instanceof z.ZodError || error instanceof SyntaxError) {
       c.set('failureCode', 'invalid_input');
