@@ -45,6 +45,23 @@ export interface AuthRecoveryNoticeProps {
  * - After returning from login with a preserved pending draft: lets the user resume once
  *   using the exact saved idempotency key so at most one project is created.
  */
+function isBackForwardNavigation(): boolean {
+  try {
+    const entries = performance?.getEntriesByType?.('navigation') as PerformanceNavigationTiming[] | undefined;
+    return entries?.[0]?.type === 'back_forward';
+  } catch {
+    // fail-open: navigation timing is optional in restricted browsing contexts
+    return false;
+  }
+}
+
+function isBannerSessionExpired(recovery: AuthRecoveryDetail | null): boolean {
+  if (!recovery) return true;
+  return recovery.sessionExpired !== undefined
+    ? recovery.sessionExpired
+    : /session expired|revoked/i.test(recovery.message) || hadAuthenticatedSession();
+}
+
 export function AuthRecoveryNotice({
   signedIn = true,
   onRetry,
@@ -62,13 +79,15 @@ export function AuthRecoveryNotice({
 
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) clearAuthReturnExpectation();
+      if (event.persisted || (!signedIn && isBackForwardNavigation())) {
+        clearAuthReturnExpectation();
+      }
     };
     window.addEventListener('pageshow', onPageShow);
     return () => {
       window.removeEventListener('pageshow', onPageShow);
     };
-  }, []);
+  }, [signedIn]);
 
   useEffect(() => {
     if (consumeAuthCancelledFromUrl()) {
@@ -77,7 +96,13 @@ export function AuthRecoveryNotice({
       setPendingDraft(readAuthPendingDraft());
       return;
     }
-    if (!signedIn) return;
+    if (!signedIn) {
+      // Returning via browser Back/Forward reload after cancelling hosted login
+      // (when Studio HTML is no-cache and pageshow.persisted is false) must clear
+      // the stale full-page expectation so a later inline sign-in does not misreport it.
+      if (isBackForwardNavigation()) clearAuthReturnExpectation();
+      return;
+    }
     const verification = verifyPendingAuthReturn();
     if (verification) {
       reportAuthReturnVerified(verification);
@@ -134,9 +159,10 @@ export function AuthRecoveryNotice({
       });
     }
     const url = buildLoginUrl(targetReturnTo, tracking.reportSignInClick('session_expired_401', 'banner'));
+    const expired = isBannerSessionExpired(recovery);
     void navigateToHostedLogin(url, {
       returnTo: targetReturnTo,
-      entryType: 'session_expired',
+      entryType: expired ? 'session_expired' : pendingDraft?.action ? undefined : 'header_signin',
       action: pendingDraft?.action,
       onNavigate: onLoginNavigate,
     });
@@ -174,10 +200,7 @@ export function AuthRecoveryNotice({
 
   if (recovery) {
     const isUnavailable = recovery.kind === 'auth_unavailable';
-    const isSessionExpired =
-      recovery.sessionExpired !== undefined
-        ? recovery.sessionExpired
-        : /session expired|revoked/i.test(recovery.message) || hadAuthenticatedSession();
+    const isSessionExpired = isBannerSessionExpired(recovery);
     const hasDraft = hasPreservedUnsavedDraft(recovery, pendingDraft);
     const noticeMessage = isUnavailable
       ? t('Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.')

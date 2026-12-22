@@ -7,7 +7,6 @@ import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import { createApiApp, type ApiEventBusPort, type ApiQueuesPort } from '../../src/entrypoints/api.ts';
 import { parseConfig } from '../../src/infra/config.ts';
-import { WindowedRateLimiter } from '../../src/infra/request-rate-limit.ts';
 import {
   BROWSER_STABILITY_SIGNALS,
   browserStabilitySignalsTotal,
@@ -16,7 +15,7 @@ import {
 
 import { PRODUCT_ID } from '../../shared/product-identity.ts';
 
-function createTestApi(runtimeRoot: string) {
+function createTestApi(runtimeRoot: string, trackingEnabled = true) {
   return createApiApp({
     config: parseConfig({
       NODE_ENV: 'development', WORKER_ROLE: 'api', APP_PRODUCT: PRODUCT_ID, APP_DEPLOYMENT_MODE: 'cloud',
@@ -29,8 +28,15 @@ function createTestApi(runtimeRoot: string) {
     queues: {} as unknown as ApiQueuesPort,
     eventBus: { publish: async () => {}, subscribe: () => () => {}, checkHealth: async () => true } as unknown as ApiEventBusPort,
     runtimeRoot,
-    rateLimiter: new WindowedRateLimiter(),
     disableWelcomeBootstrap: true,
+    trackingEnv: trackingEnabled
+      ? {
+          APP_TRACKING_ENABLED: '1',
+          APP_TRACERT_SPM_A: '1',
+          APP_TRACKING_ENV: 'test',
+          APP_TRACKING_TEST_RUN_ID: '44444444-4444-4444-8444-444444444444',
+        }
+      : { APP_TRACKING_ENABLED: '0', APP_TRACKING_ENV: 'test' },
   });
 }
 
@@ -61,9 +67,19 @@ describe('POST /{cloud-api,motion-api}/tracking/stability-signal (OPEND-8239)', 
     assert.equal((await post('https://apps.open-design.ai/motion-api/tracking/stability-signal', JSON.stringify({ signal: 'editor_draft_lost' }))).status, 204);
     assert.equal(await readCounter('editor_draft_lost'), beforeLost + 1);
 
-    // Synthetic patrol requests return 204 without incrementing counters.
+    // Synthetic patrol, DNT, and Sec-GPC requests return 204 without incrementing counters.
     const beforeMatched = await readCounter('auth_return_matched');
     assert.equal((await post('https://apps.open-design.ai/cloud-api/tracking/stability-signal', JSON.stringify({ signal: 'auth_return_matched' }), { ...headers, 'x-od-synthetic': '1' })).status, 204);
+    assert.equal((await post('https://apps.open-design.ai/cloud-api/tracking/stability-signal', JSON.stringify({ signal: 'auth_return_matched' }), { ...headers, dnt: '1' })).status, 204);
+    assert.equal((await post('https://apps.open-design.ai/cloud-api/tracking/stability-signal', JSON.stringify({ signal: 'auth_return_matched' }), { ...headers, 'sec-gpc': '1' })).status, 204);
+    assert.equal(await readCounter('auth_return_matched'), beforeMatched);
+
+    // Disabled server tracking also returns 204 without incrementing counters.
+    const { app: disabledApp } = createTestApi(root, false);
+    const disabledRes = await disabledApp.request('https://apps.open-design.ai/cloud-api/tracking/stability-signal', {
+      method: 'POST', headers, body: JSON.stringify({ signal: 'auth_return_matched' }),
+    });
+    assert.equal(disabledRes.status, 204);
     assert.equal(await readCounter('auth_return_matched'), beforeMatched);
 
     // Reject unknown signal, extra PII keys, cross-origin, non-JSON, and oversized body.

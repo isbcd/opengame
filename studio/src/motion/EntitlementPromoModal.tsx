@@ -221,6 +221,7 @@ function EntitlementMarketingModal({
         const announceSession = () => {
           if (sessionAnnounced) return;
           sessionAnnounced = true;
+          clearAuthReturnExpectation();
           clearAuthPendingDraft();
           // The lane callback already published the cross-tab result, including same-account retries.
           dispatchPrivateAccountChanged(false, motionLaneEnabled());

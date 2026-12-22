@@ -1,5 +1,6 @@
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { navigateToHostedLogin } from './accountLogin';
+import { clearAuthReturnExpectation } from './authRecoveryStore';
 import { useRef, useCallback } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { MotionGoogleOneTap, type RegisteredLoginErrorCode } from './googleOneTap';
@@ -59,6 +60,7 @@ export function WorkspaceGoogleOneTap({
     [dismissToast, showToast, t, navigateToLogin],
   );
   const handleOneTapSuccess = useCallback(() => {
+    clearAuthReturnExpectation();
     if (oneTapErrorToastIdRef.current !== null) {
       dismissToast(oneTapErrorToastIdRef.current);
       oneTapErrorToastIdRef.current = null;

@@ -5,7 +5,7 @@ import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, useAccountSummary } from './AccountSettings';
-import { clearGuestStudioAutoSubmit, currentReturnToPath, readAuthPendingDraft, recordAuthReturnExpectation, saveAuthPendingDraft } from './authRecoveryStore';
+import { clearAuthReturnExpectation, clearGuestStudioAutoSubmit, currentReturnToPath, readAuthPendingDraft, recordAuthReturnExpectation, saveAuthPendingDraft } from './authRecoveryStore';
 import { EmbeddedAuthForm, type EmbeddedAuthFormProps } from './EmbeddedAuthForm';
 import { SignInShowcase } from './SignInShowcase';
 import { showcaseQuery } from './signInShowcaseLoader';
@@ -141,6 +141,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (closed.current || committed.current) return;
     if (!confirmed) throw { code: 'AUTH_UNAVAILABLE' };
     committed.current = true;
+    // Inline / FedCM sign-in completed on-page; clear any stale full-page return expectation.
+    clearAuthReturnExpectation();
     if (activeId.current) void request('finish', {}, activeId.current).catch(() => undefined);
     void completeGoogleAttempt('finish', googleChallenge.current);
     window.dispatchEvent(new Event('motion:account-changed'));

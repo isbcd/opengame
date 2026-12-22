@@ -2,6 +2,7 @@ import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import type { AuthReturnVerification } from './authRecoveryStore';
 import { browserRequest } from './diagnosticRequests';
 import { captureTracertEvent } from './tracertClient';
+import { isBrowserTrackingSuppressed } from './tracking';
 
 const STABILITY_SIGNAL_ENDPOINT = '/cloud-api/tracking/stability-signal';
 
@@ -60,8 +61,21 @@ export function normalizeRoutePathForTelemetry(rawUrlOrPath: string): string {
   }
 }
 
+function isStabilityBeaconSuppressed(): boolean {
+  if (isBrowserTrackingSuppressed()) return true;
+  try {
+    return (
+      typeof navigator !== 'undefined' &&
+      (navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl === true
+    );
+  } catch {
+    // fail-open: treat inaccessible navigator privacy flags as unset
+    return false;
+  }
+}
+
 export function sendAuthReturnStabilitySignal(signal: AuthReturnStabilitySignal): void {
-  if (!getCachedCloudDisklessMode() || typeof globalThis.fetch !== 'function') return;
+  if (!getCachedCloudDisklessMode() || isStabilityBeaconSuppressed() || typeof globalThis.fetch !== 'function') return;
   try {
     void browserRequest(STABILITY_SIGNAL_ENDPOINT, {
       method: 'POST', credentials: 'omit', keepalive: true,

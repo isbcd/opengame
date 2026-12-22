@@ -5285,6 +5285,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
       if (c.req.header('sec-fetch-site') !== 'same-origin' || (origin && origin !== expectedOrigin)) {
         return c.json({ error: 'Same-origin browser fetch required' }, 403);
       }
+      if (
+        !cloudTracking.isEnabled() ||
+        c.req.header('dnt') === '1' ||
+        c.req.header('sec-gpc') === '1' ||
+        !cloudTracking.allowsBrowserOrigin(origin ?? c.req.header('host') ?? requestOrigin)
+      ) {
+        return c.body(null, 204);
+      }
       const ip = resolveTrustedClientIp(c.req.raw.headers, { trustProxyHops: config.TRUST_PROXY_HOPS, fallback: 'local' });
       if (!(await checkTrackingRateLimit(ip))) return c.json({ error: 'Too many tracking requests' }, 429);
       // fail-open: malformed JSON returns null for explicit 400 validation below

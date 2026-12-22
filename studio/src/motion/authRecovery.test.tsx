@@ -28,7 +28,9 @@ import {
 } from './authRecoveryStore';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { safeSessionStorage } from '../utils/safeStorage';
-import { normalizeRoutePathForTelemetry } from './authReturnMonitoring';
+import { normalizeRoutePathForTelemetry, sendAuthReturnStabilitySignal } from './authReturnMonitoring';
+import { resetMotionTrackingForTests, setMotionTrackingEnabled } from './tracking';
+import { startPublishSignIn } from '../gameHostBoundary/account';
 import * as tracertClient from './tracertClient';
 import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
 import { assetRequest } from './assetClient';
@@ -417,6 +419,95 @@ describe('authRecovery (A01 / A03)', () => {
       expect(readAuthReturnExpectation()).toBeNull();
       expect(captureSpy.mock.calls.length).toBe(priorCaptures);
       expect(stabilityCalls().length).toBe(priorSignals);
+    } finally {
+      clearAuthReturnExpectation();
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('honors DNT, GPC, and Studio tracking opt-out on stability beacons', () => {
+    setCachedCloudDisklessMode(true);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    const origDnt = Object.getOwnPropertyDescriptor(navigator, 'doNotTrack');
+    const origGpc = Object.getOwnPropertyDescriptor(navigator, 'globalPrivacyControl');
+    try {
+      // DNT=1 suppresses beacon.
+      Object.defineProperty(navigator, 'doNotTrack', { configurable: true, value: '1' });
+      sendAuthReturnStabilitySignal('auth_return_matched');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // GPC=true suppresses beacon even when DNT is off.
+      Object.defineProperty(navigator, 'doNotTrack', { configurable: true, value: '0' });
+      Object.defineProperty(navigator, 'globalPrivacyControl', { configurable: true, value: true });
+      sendAuthReturnStabilitySignal('auth_return_matched');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Studio tracking opt-out suppresses beacon even when DNT/GPC are off.
+      Object.defineProperty(navigator, 'globalPrivacyControl', { configurable: true, value: false });
+      setMotionTrackingEnabled(false);
+      sendAuthReturnStabilitySignal('auth_return_matched');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Re-enabling tracking restores beacon delivery.
+      resetMotionTrackingForTests();
+      sendAuthReturnStabilitySignal('auth_return_matched');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      if (origDnt) Object.defineProperty(navigator, 'doNotTrack', origDnt);
+      else Reflect.deleteProperty(navigator, 'doNotTrack');
+      if (origGpc) Object.defineProperty(navigator, 'globalPrivacyControl', origGpc);
+      else Reflect.deleteProperty(navigator, 'globalPrivacyControl');
+      resetMotionTrackingForTests();
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('records expectations from alternate full-page callers, clears back-forward cancellations before inline sign-in, and classifies guest vs expired banners', async () => {
+    setCachedCloudDisklessMode(true);
+    const captureSpy = vi.spyOn(tracertClient, 'captureTracertEvent').mockImplementation(() => {});
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    const assignSpy = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+    try {
+      // 1. Alternate full-page caller (startPublishSignIn) records expectation before navigation.
+      window.history.replaceState({}, '', '/studios/game');
+      startPublishSignIn({ hookId: 'publish_signin', entryId: 'e1', studio: 'game', workType: 'game' });
+      expect(assignSpy).toHaveBeenCalledTimes(1);
+      expect(readAuthReturnExpectation()).toMatchObject({ returnTo: '/studios/game' });
+
+      // 2. Back-forward reload while signed out clears the stale expectation so later inline sign-in emits no false report.
+      const navSpy = vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ type: 'back_forward' } as PerformanceEntry]);
+      act(() => root.unmount());
+      root = createRoot(host);
+      await act(async () => { root.render(<I18nProvider initialLocale="en"><AuthRecoveryNotice signedIn={false} /></I18nProvider>); });
+      expect(readAuthReturnExpectation()).toBeNull();
+      navSpy.mockReturnValue([{ type: 'navigate' } as PerformanceEntry]);
+      await act(async () => { root.render(<I18nProvider initialLocale="en"><AuthRecoveryNotice signedIn /></I18nProvider>); });
+      expect(captureSpy).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      navSpy.mockRestore();
+
+      // 3. Guest auth_required banner classifies as header_signin (not session_expired), while expired banner classifies as session_expired.
+      const navigated: string[] = [];
+      act(() => root.unmount());
+      root = createRoot(host);
+      await act(async () => {
+        root.render(<I18nProvider initialLocale="en"><AuthRecoveryNotice signedIn={false} onLoginNavigate={(u) => navigated.push(u)} /></I18nProvider>);
+      });
+      await act(async () => {
+        notifyAuthRecovery({ kind: 'auth_required', status: 401, message: 'Sign in required.', sessionExpired: false, returnTo: '/explore' });
+      });
+      const guestBtn = Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.includes('Sign in with OpenDesign'))!;
+      await act(async () => { guestBtn.click(); });
+      expect(readAuthReturnExpectation()).toMatchObject({ entryType: 'header_signin', returnTo: '/explore' });
+
+      clearAuthReturnExpectation();
+      await act(async () => {
+        notifyAuthRecovery({ kind: 'auth_required', status: 401, message: 'Session expired.', sessionExpired: true, returnTo: '/explore' });
+      });
+      const expiredBtn = Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.includes('Sign in again'))!;
+      await act(async () => { expiredBtn.click(); });
+      expect(readAuthReturnExpectation()).toMatchObject({ entryType: 'session_expired', returnTo: '/explore' });
+      expect(navigated.length).toBe(2);
     } finally {
       clearAuthReturnExpectation();
       setCachedCloudDisklessMode(null);
