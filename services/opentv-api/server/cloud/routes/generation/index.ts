@@ -8,7 +8,7 @@ import { resolveSessionSecret, type CloudEnv } from '../../auth/session.ts';
 import type { Media } from '../../pilot/media.ts';
 import { runtime } from '../../runtime.ts';
 import { InvalidGraph } from '../../workers/gen/plan.ts';
-import { channel, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
+import { channel, jobResponse, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import { checkTvProjectAccess, tvProjectReadableSql } from '../projects/common.ts';
 import { cancel, start } from './runs.ts';
 
@@ -174,7 +174,7 @@ export function generation(db: Pool, connection?: Transport, options: Generation
       ORDER BY r.created_at DESC, j.job_id LIMIT 500`,
       [actor.workspaceId, c.req.query('projectId'), c.req.query('runId'), wsType, actor.memberId],
     );
-    return c.json(rows);
+    return c.json(rows.map(jobResponse));
   });
   app.post('/jobs/:id/cancel', async c => {
     const actor = c.get('actor');
@@ -220,9 +220,9 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     if (job.status === 'failed' && job.projectId === 'adapt-studio' && job.nodeId.startsWith('adapt_')) {
       const persisted = adaptErrorCode(job.errorCode);
       const code = persisted ?? adaptErrorCode(await tryHint(() => bus().client.get(adaptErrorKey(ws, job.id))));
-      return c.json({ ...job, errorCode: code });
+      return c.json(jobResponse({ ...job, errorCode: code }));
     }
-    return c.json(job);
+    return c.json(jobResponse(job));
   });
   return app.get('/:id', async c => {
     const actor = c.get('actor');

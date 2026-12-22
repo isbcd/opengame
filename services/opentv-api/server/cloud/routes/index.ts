@@ -27,7 +27,7 @@ import { pilot } from '../pilot/index.ts';
 import { media } from '../pilot/media.ts';
 import { createCachedCatalogLoader } from '../pilot/catalog-guard.ts';
 import type { Storage } from '../storage/index.ts';
-import { transport, type Transport } from '../workers/gen/queue.ts';
+import { publishJobSnapshots, transport, type Transport } from '../workers/gen/queue.ts';
 import { projects } from './projects/index.ts';
 import { assets } from './assets/index.ts';
 import { classifyCloudRouteError, handleCloudRouteError } from './error-handler.ts';
@@ -311,7 +311,10 @@ export function cloudApp(
   });
 
   const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
-    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
+    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1', async ticket => {
+      const bus = getGenBus();
+      if (bus) await publishJobSnapshots(db, bus.client, ticket.workspaceId, [ticket.jobId]);
+    });
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
   app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr }));
   app.route(cloudPrefix + '/assets', assets(db, storage));

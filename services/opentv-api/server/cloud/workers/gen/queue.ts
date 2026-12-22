@@ -1,3 +1,4 @@
+import { adaptErrorCode } from '../../adapt-errors.ts';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { Pool } from 'pg';
@@ -107,10 +108,19 @@ export const jobView = `SELECT j.job_id AS id, j.run_id AS "runId", r.project_id
   j.error_code AS "errorCode", j.error_message AS "errorMessage"
   FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id) WHERE j.workspace_id = $1`;
 
+// Legacy failures can have neither field. Use the same fallback on every read and event.
+export function jobResponse(job: JobView): JobView {
+  if (job.status !== 'failed') return job;
+  if (job.projectId === 'adapt-studio' && job.nodeId.startsWith('adapt_')) {
+    return { ...job, errorCode: adaptErrorCode(job.errorCode) ?? 'GENERATION_FAILED', errorMessage: null };
+  }
+  return job.errorCode?.trim() ? job : { ...job, errorCode: 'GENERATION_FAILED' };
+}
+
 function publishProgress(events: Pick<Redis, 'publish'>, ws: string, job: JobView) {
   return events.publish(channel(ws) + 'proj:' + job.projectId, JSON.stringify({
     type: 'job:progress', projectId: job.projectId, canvasId: job.canvasId, nodeId: job.nodeId,
-    jobId: job.id, payload: { job }, timestamp: new Date().toISOString(),
+    jobId: job.id, payload: { job: jobResponse(job) }, timestamp: new Date().toISOString(),
   }));
 }
 

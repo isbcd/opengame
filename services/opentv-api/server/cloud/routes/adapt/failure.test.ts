@@ -16,7 +16,7 @@ const ticket: Ticket = { kind: 'adapt_draft_script', jobId: 'job', analysisId: '
 function fixture(status = 524) {
   const history: string[] = [];
   const cache = new Map<string, string>();
-  const job = { id: 'job', projectId: 'adapt-studio', nodeId: ticket.kind, status: 'failed' };
+  const job = { id: 'job', projectId: 'adapt-studio', nodeId: ticket.kind, status: 'failed', errorMessage: null };
   const query = async (sql: string, params: string[]) => {
     if (sql.includes('FROM tv_adapt_sources')) return { rows: [{ source_id: 'source', run_id: 'run' }] };
     if (sql.includes('j.job_id AS id')) return { rows: params[1] === job.id ? [job] : [] };
@@ -50,19 +50,19 @@ it('exposes a writer 524 as a scoped timeout only after a failed Adapt job is fo
   await assert.rejects(execute(db, ticket, api), { message: 'MODEL_TIMEOUT' });
   assert.deepEqual(history, ['MODEL_TIMEOUT', 'failed']);
   assert.deepEqual(await poll(), { ...job, errorCode: 'MODEL_TIMEOUT' });
-  assert.deepEqual(await poll('other'), job);
+  assert.deepEqual(await poll('other'), { ...job, errorCode: 'GENERATION_FAILED' });
   for (const status of ['running', 'cancelled', 'succeeded']) {
     job.status = status;
     assert.deepEqual(await poll(), job);
   }
   job.status = 'failed';
   job.projectId = 'other';
-  assert.deepEqual(await poll(), job);
+  assert.deepEqual(await poll(), { ...job, errorCode: 'GENERATION_FAILED' });
   job.projectId = 'adapt-studio';
   cache.set([...cache.keys()][0], 'MODEL_TIMEOUT: private upstream text');
-  assert.deepEqual(await poll(), job);
+  assert.deepEqual(await poll(), { ...job, errorCode: 'GENERATION_FAILED' });
   client.get = async () => { throw new Error('Redis unavailable'); };
-  assert.deepEqual(await poll(), job);
+  assert.deepEqual(await poll(), { ...job, errorCode: 'GENERATION_FAILED' });
 });
 
 it('preserves only safe download errors through the media queue message boundary', async () => {
@@ -101,7 +101,7 @@ it('reports a provider payment refusal separately from a failed download', async
   const { db, api, job, poll } = fixture(402);
   await assert.rejects(execute(db, ticket, api), { message: 'INSUFFICIENT_BALANCE' });
   assert.deepEqual(await poll(), { ...job, errorCode: 'INSUFFICIENT_BALANCE' });
-  assert.deepEqual(await poll('other'), job);
+  assert.deepEqual(await poll('other'), { ...job, errorCode: 'GENERATION_FAILED' });
 });
 
 it('OPEND-8515: persists safe adapt download errorCode to tv_jobs so polling survives Redis misses and maps unrecognized URL failures to DOWNLOAD_FAILED', async () => {
@@ -143,4 +143,43 @@ it('OPEND-8515: persists safe adapt download errorCode to tv_jobs so polling sur
   f3.api.generate = async () => ({ logline: 'no suggestions array' });
   await assert.rejects(execute(f3.db, { ...ticket, kind: 'adapt_analyze' }, f3.api), { message: 'Invalid suggestions' });
   assert.deepEqual(await f3.poll(), { ...f3.job, errorCode: 'ADAPT_ANALYSIS_FAILED' });
+});
+
+it('returns a safe failure code on detail, list and progress for all generation and Adapt jobs', async () => {
+  const { publishJobSnapshots } = await import('../../workers/gen/queue.ts');
+  for (const nodeId of ['image', 'video', 'audio', 'adapt_analyze', 'adapt_draft_script',
+    'adapt_regenerate_suggestions', 'adapt_replan', 'adapt_revise_shot', 'adapt_cast_generate']) {
+    const adapt = nodeId.startsWith('adapt_');
+    const projectId = adapt ? 'adapt-studio' : 'project';
+    for (const code of [null, adapt ? 'MODEL_TIMEOUT' : 'UPSTREAM_HTTP_429']) {
+      const row = { id: 'job', projectId, nodeId, status: 'failed', errorCode: code, errorMessage: null };
+      const db = { query: async () => ({ rows: [row] }) } as unknown as Pool;
+      const messages: string[] = [];
+      const client = {
+        get: async () => undefined,
+        publish: async (_channel: string, message: string) => { messages.push(message); return 1; },
+      } as unknown as Transport['client'];
+      const app = router();
+      app.use('*', async (c, next) => { c.set('actor', actor); await next(); });
+      app.route('/generation', generation(db, { client } as Transport));
+      const list = await (await app.request('/generation/jobs')).json() as unknown[];
+      const detail = await (await app.request('/generation/jobs/job')).json();
+      await publishJobSnapshots(db, client, 'ws', ['job']);
+      const expected = { ...row, errorCode: code ?? 'GENERATION_FAILED' };
+      assert.deepEqual(detail, expected);
+      assert.deepEqual(list, [expected]);
+      assert.deepEqual(JSON.parse(messages[0]).payload.job, expected);
+    }
+  }
+});
+
+it('signals a committed Adapt failure even without a safe hint and survives a notification outage', async () => {
+  const { db, api, history } = fixture();
+  api.generate = async () => { throw new Error('private diagnostic'); };
+  Object.assign(api, { publishFailure: async (job: Ticket) => {
+    history.push('publish:' + job.jobId);
+    throw new Error('offline');
+  } });
+  await assert.rejects(execute(db, ticket, api), { message: 'private diagnostic' });
+  assert.deepEqual(history, ['failed', 'publish:job']);
 });
