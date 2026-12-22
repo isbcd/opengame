@@ -1413,6 +1413,24 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.equal(tab1Ok.status, 200);
     const sessionToken = extractCookieValue(tab1Ok.headers.getSetCookie(), SESSION_COOKIE_NAME)!;
 
+    // Another tab has signed in since the automatic prompt started.
+    const activeHeaders = {
+      Origin: PUBLIC_ORIGIN, 'content-type': 'application/json',
+      Cookie: `${SESSION_COOKIE_NAME}=${sessionToken}; ${sharedJarCookie}`,
+    };
+    for (const path of ['/auth/one-tap/challenge', '/auth/one-tap']) {
+      const res = await app.request(path, {
+        method: 'POST',
+        headers: activeHeaders,
+        body: JSON.stringify(path.endsWith('challenge')
+          ? { attemptId: 'signed-in-tab' }
+          : { challengeId: tab2Challenge.challengeId, idToken: 'good_token' }),
+      });
+      assert.equal(res.status, 409);
+      assert.deepEqual(await res.json(), { code: 'SESSION_ACTIVE' });
+      assert.equal(extractCookieValue(res.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+    }
+
     // Logout clears om_session and every om_onetap_ctx* cookie
     const logoutRes = await app.request('/auth/logout', {
       method: 'POST',

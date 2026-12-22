@@ -12,6 +12,7 @@ import {
 } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
+import { pauseAutomaticOneTap } from './oneTapAccountCheck';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
 import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
@@ -277,6 +278,7 @@ function subscribeHostedAccount(listener: () => void) {
 const CLOUD_ACCOUNT_SUMMARY_FRESH_MS = 5_000;
 const CLOUD_BILLING_SUMMARY_FRESH_MS = 10_000;
 type CloudSummaryEpochStamp = {
+  resumeOneTap?: () => void;
   accountEpoch: number;
   billingEpoch: number;
   isBilling: boolean;
@@ -515,6 +517,7 @@ async function readHostedAccountSummaryWithRaw(
     }
   }
   const silentAttempt = !checkingLogout && startOdSilentSignInIfEligible();
+  if (silentAttempt && stamp) stamp.resumeOneTap = pauseAutomaticOneTap();
   if (silentAttempt && await silentAttempt) {
     if (!invalidatedSilentSignInPromises.has(silentAttempt)) {
       invalidatedSilentSignInPromises.add(silentAttempt);
@@ -645,6 +648,7 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
 export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummary | null> {
   const change = ++hostedAccountChange, pending = pendingGameLogout();
   invalidateCloudBillingSummary();
+  const resumeOneTap = pauseAutomaticOneTap();
   try {
     const raw = await gatewayRequest<CloudSummaryApiResponse>(
       'account/summary?refresh=true', 'GET', undefined, { suppressAuthRecovery: true },
@@ -668,6 +672,8 @@ export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummar
     return value;
   } catch {
     return null;
+  } finally {
+    resumeOneTap();
   }
 }
 
@@ -807,6 +813,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       }
       setError(true);
     } finally {
+      stamp.resumeOneTap?.();
       if (cloud && checkingLogout === pendingMergedSessionSignOut && !superseded()) pendingMergedSessionSignOut = null;
     }
   }, [cloud, setAccount]);

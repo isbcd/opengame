@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import { normalizeDesktopHandoffPlanTier } from '../../../shared/desktop-auth-handoff';
 import { isCloudOneTapDisabled, isEmbeddedAuthEnabled, setCloudAuthHint } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
-import { optOutOfOdSilentSignIn, isOdSilentSignInOptedOut, useOdSilentSignInPending } from './odSilentSignIn';
+import { isOneTapAccountCheckPending, useOneTapAccountCheckPending } from './oneTapAccountCheck';
+import { isOdSilentSignInPending, optOutOfOdSilentSignIn, isOdSilentSignInOptedOut, useOdSilentSignInPending } from './odSilentSignIn';
 import type { CloudAccountSummary } from './AccountSettings';
 import { campaignPricingHref, newCampaignEntryId, productCampaignSource } from './campaignAttribution';
 import { clearPrivateSwrCache } from './swrCache';
@@ -118,6 +119,8 @@ type StoredAttribution = {
   odConversionSource?: string;
 };
 
+// GIS is a page singleton. A retired run must never cancel a newer button or prompt.
+let promptOwner: (() => void) | null = null;
 let oneTapGeneration = 0;
 let suppressedAfterLogoutInPage = false;
 const activeCancelHooks = new Set<() => void>();
@@ -599,6 +602,7 @@ export function collectOneTapAttribution() {
 
 export interface UseMotionGoogleOneTapOptions {
   account: CloudAccountSummary | null;
+  readAccountState?: () => CloudAccountSummary['state'] | null;
   accountError: boolean;
   bfBannerVisible: boolean;
   refreshAccount: () => Promise<CloudAccountSummary | void>;
@@ -632,6 +636,7 @@ function currentPageAgeMs(): number {
 export function useMotionGoogleOneTap({
   account,
   accountError,
+  readAccountState,
   bfBannerVisible,
   refreshAccount,
   hostChrome = false,
@@ -722,6 +727,7 @@ export function useMotionGoogleOneTap({
   }, []);
 
   const silentSyncPending = useOdSilentSignInPending();
+  const confirmingAccount = useOneTapAccountCheckPending();
   const [modalOpen, setModalOpen] = useState(isEntitlementModalOpen);
   useEffect(() => {
     const update = () => setModalOpen(isEntitlementModalOpen());
@@ -735,7 +741,7 @@ export function useMotionGoogleOneTap({
   const stayOnPageRef = useRef(stayOnPage);
   stayOnPageRef.current = stayOnPage;
   const oneTapSupported =
-    (!silentSyncPending || Boolean(explicitButton)) &&
+    ((!silentSyncPending && !confirmingAccount) || Boolean(explicitButton)) &&
     (!isEmbeddedAuthEnabled() || !modalOpen || Boolean(explicitButton)) &&
     !hostChrome &&
     !isDesktopApp() &&
@@ -833,12 +839,20 @@ export function useMotionGoogleOneTap({
     const abortController = new AbortController();
 
     const cancelRun = () => {
+      if (disposed) return;
       disposed = true;
       if (timerId !== null) {
         window.clearTimeout(timerId);
         timerId = null;
       }
       abortController.abort();
+      if (promptOwner === cancelRun) {
+        promptOwner = null;
+        // Logout already cancels the entire GIS runtime.
+        if (generationAtStart === oneTapGeneration) {
+          try { window.google?.accounts?.id?.cancel?.(); } catch { /* GIS may be unavailable. */ }
+        }
+      }
     };
     const onPageHide = () => {
       leavingPage = true;
@@ -848,7 +862,19 @@ export function useMotionGoogleOneTap({
     window.addEventListener('pagehide', onPageHide);
 
     const isStale = () => disposed || leavingPage || generationAtStart !== oneTapGeneration;
+    const stillGuest = () => !isStale() && (Boolean(explicitButton) || (
+      !isDocumentHidden() && !isOdSilentSignInPending() && !isOneTapAccountCheckPending() &&
+      (isExplicitRetry || !isOdSilentSignInOptedOut()) &&
+      (!isEmbeddedAuthEnabled() || !isEntitlementModalOpen()) &&
+      accountRef.current?.state === 'signed-out' && accountRef.current.authMode !== 'dev' &&
+      (!readAccountState || readAccountState() === 'signed-out')
+    ));
     const settleWithoutSignIn = () => { if (!isStale()) onPromptSettledRef.current?.(true); };
+    const syncExistingSession = () => {
+      settleWithoutSignIn();
+      cancelRun();
+      void refreshRef.current();
+    };
     let credentialReceived = false;
     // Business pages prompt no earlier than `delayMs` after the page was entered (an explicit retry prompts at
     // once). The challenge and then the GIS script are fetched right away, so their round trips overlap that wait
@@ -873,6 +899,7 @@ export function useMotionGoogleOneTap({
               message?: string;
               error?: string;
             } | null;
+            if (!isStale() && !explicitButton && errData?.code === 'SESSION_ACTIVE') return syncExistingSession();
             if (!isStale()) {
               void trackMotion('onetap_prompt_observed', {
                 surface: 'motion_web',
@@ -957,6 +984,7 @@ export function useMotionGoogleOneTap({
 
       if (isStale()) return;
 
+      if (!stillGuest()) return settleWithoutSignIn();
       const isDesktopViewport = window.innerWidth >= ONETAP_DESKTOP_MIN_WIDTH;
       const currentDeviceType: 'desktop' | 'mobile' = isDesktopViewport ? 'desktop' : 'mobile';
       if (isDesktopViewport) {
@@ -1003,6 +1031,7 @@ export function useMotionGoogleOneTap({
       };
 
       // Initialize GIS (no deprecated use_fedcm_for_prompt; auto_select=false; cancel_on_tap_outside=false).
+      promptOwner?.();
       gis.initialize({
         ...(explicitButton ? { use_fedcm_for_button: true } : {}),
         client_id: challenge.clientId,
@@ -1011,7 +1040,7 @@ export function useMotionGoogleOneTap({
         cancel_on_tap_outside: false,
         ...(isDesktopViewport ? { prompt_parent_id: ONETAP_ANCHOR_ID } : {}),
         callback: (credentialResponse: GoogleCredentialResponse) => {
-          if (isStale()) return;
+          if (!stillGuest()) return;
           const idToken = credentialResponse?.credential?.trim();
           if (!idToken) { settleWithoutSignIn(); return; }
           credentialReceived = true;
@@ -1041,6 +1070,16 @@ export function useMotionGoogleOneTap({
                     attemptId,
                   })
                 : {};
+              if (!explicitButton) {
+                const session = await fetch('/auth/session', {
+                  credentials: 'same-origin', cache: 'no-store',
+                  signal: createFetchSignal(abortController.signal, exchangeTimeoutMs),
+                });
+                const state = session.ok ? await session.json() : null;
+                if (!stillGuest()) return;
+                if (state?.authenticated === true) return syncExistingSession();
+                if (state?.authenticated !== false) return settleWithoutSignIn();
+              }
               exchangeRes = await fetch('/auth/one-tap', {
                 method: 'POST',
                 credentials: 'same-origin',
@@ -1093,6 +1132,8 @@ export function useMotionGoogleOneTap({
               error?: string;
             } | null;
 
+            if (isStale()) return;
+            if (!explicitButton && data?.code === 'SESSION_ACTIVE') return syncExistingSession();
             if (!exchangeRes.ok || !data?.authenticated) {
               const errorCode = normalizeLoginErrorCode(data?.code);
               void trackMotion('onetap_login_failed', {
@@ -1204,6 +1245,8 @@ export function useMotionGoogleOneTap({
         }
         return;
       }
+      if (!stillGuest()) return settleWithoutSignIn();
+      promptOwner = cancelRun;
       gis.prompt((notification: GooglePromptMomentNotification) => {
         if (isStale()) return;
         if (notification?.isDisplayed?.()) {
@@ -1226,10 +1269,9 @@ export function useMotionGoogleOneTap({
       window.removeEventListener('pagehide', onPageHide);
       activeCancelHooks.delete(cancelRun);
       cancelRun();
-      if (explicitButton || isEmbeddedAuthEnabled()) window.google?.accounts?.id?.cancel?.();
       explicitButton?.replaceChildren();
     };
-  }, [eligible, oneTapSupported, delayMs, loadTimeoutMs, exchangeTimeoutMs, retrySeq, explicitButton]);
+  }, [eligible, oneTapSupported, delayMs, loadTimeoutMs, exchangeTimeoutMs, retrySeq, explicitButton, readAccountState]);
 }
 
 export function MotionGoogleOneTap(props: UseMotionGoogleOneTapOptions) {
