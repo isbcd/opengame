@@ -345,7 +345,7 @@ function EntitlementMarketingModal({
         // fail-open: COOP or cross-origin windows can disallow mutating opener; the tab is already open.
       }
     } else if (!pricingLinkTargetProps().target) {
-      window.location.assign(targetUrl);
+      window.location.assign(publicUrl(targetUrl));
     }
     setBusy(false);
     onClose();

@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { authPrefixes, mountAuthPrefix } from './publicBaseTestUtils';
+import * as accountOffer from './accountOffer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MouseEvent } from 'react';
 
@@ -435,3 +437,18 @@ it('drops a superseded guest click after an in-flight cloud probe resolves', asy
     fetchSpy.mockRestore();
   }
 });
+
+it.each(authPrefixes.flatMap(prefix => [false, true].map(signedIn => ({ prefix, signedIn }))))(
+  'preserves the same-tab upgrade handoff with auth prefix "$prefix" and signedIn=$signedIn',
+  async ({ prefix, signedIn }) => {
+    mountAuthPrefix(prefix);
+    setCachedCloudDisklessMode(true);
+    const build = vi.spyOn(accountOffer, 'buildCloudSubscriptionUrl');
+    routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'opengame_studio_free_gate', entryId, { signedIn });
+    await flush();
+    const target = new URL(build.mock.results[0]!.value);
+    expect(target.pathname).toBe('/auth/upgrade-handoff');
+    expect(window.open).toHaveBeenCalledTimes(signedIn ? 1 : 0);
+    expect(assign).toHaveBeenCalledExactlyOnceWith(target.origin + prefix + target.pathname + target.search);
+  },
+);
