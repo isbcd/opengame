@@ -12,6 +12,7 @@ import { gameShelf, listShelfFiles, type ShelfClient } from './cloud/shelf/clien
 import { accountDirectory } from './account-directory.ts';
 import { isLocalDirectEnabled } from './agent-runtimes.ts';
 import { chatOutputsRootKey, chatOutputsShelfProject, OUTPUTS_MOUNT } from './cloud/shelf/outputs.ts';
+import { isBareVisibleFilename, resolveBareDiskAssetFilename, resolveBareShelfFilename } from './super-agent-workspace-fallback.ts';
 import { SANDBOX_PROJECTS_DIR, SANDBOX_REFS_DIR } from '../shared/agent-projects.ts';
 import { detectGameAssetPreview, MAX_PREVIEW_JSON_BYTES } from '../shared/game-asset-preview.ts';
 import {
@@ -192,17 +193,16 @@ function shelfFileHandle(shelfProjectId: string, relPath: string, sizeBytes: num
   };
 }
 
+async function tryOpenShelfFile(root: TaskProjectRoot, relPath: string): Promise<OpenedWorkspaceFile | null> {
+  const meta = await fromGameShelf(shelf => shelf.stat({ projectId: root.shelfProjectId!, path: relPath }));
+  if (!meta) return null;
+  return { rootKey: root.key, path: relPath, sizeBytes: meta.size, mimeType: inferAttachmentMimeType(relPath), handle: shelfFileHandle(root.shelfProjectId!, relPath, meta.size) };
+}
+
 async function openShelfFile(root: TaskProjectRoot, relPath: string): Promise<OpenedWorkspaceFile> {
-  const shelfProjectId = root.shelfProjectId!;
-  const meta = await fromGameShelf(shelf => shelf.stat({ projectId: shelfProjectId, path: relPath }));
-  if (!meta) throw new Error('FILE_NOT_FOUND');
-  return {
-    rootKey: root.key,
-    path: relPath,
-    sizeBytes: meta.size,
-    mimeType: inferAttachmentMimeType(relPath),
-    handle: shelfFileHandle(shelfProjectId, relPath, meta.size),
-  };
+  const opened = await tryOpenShelfFile(root, relPath);
+  if (!opened) throw new Error('FILE_NOT_FOUND');
+  return opened;
 }
 
 /** The Shelf project of a game in this data directory, when the game keeps its files there. */
@@ -1533,6 +1533,17 @@ function isOutputsRoot(root: TaskProjectRoot): boolean {
   return root.kind === 'workspace' && Boolean(root.shelfProjectId);
 }
 
+async function openBareFallback(root: TaskProjectRoot, basename: string, policy: ProtectedPathPolicy | null) {
+  const res = root.shelfProjectId
+    ? await resolveBareShelfFilename(fromGameShelf, root.shelfProjectId, basename)
+    : await resolveBareDiskAssetFilename(root.dir, basename, isRelativeWithin);
+  if (res.kind !== 'found') return res;
+  const file = root.shelfProjectId
+    ? await tryOpenShelfFile(root, res.relPath)
+    : await openResolvedWorkspaceFile(root, res.relPath, res.rootReal!, res.targetReal!, policy);
+  return file ? { kind: 'found' as const, file } : { kind: 'missing' as const };
+}
+
 export async function openTaskWorkspaceFile(
   roots: TaskProjectRoot[],
   rootKey: string,
@@ -1540,56 +1551,42 @@ export async function openTaskWorkspaceFile(
   options: { storeDir?: string } = {},
 ): Promise<OpenedWorkspaceFile> {
   const trimmedRaw = typeof rawRelPath === 'string' ? rawRelPath.trim() : '';
-  if (!trimmedRaw || trimmedRaw.includes('\0')) {
-    throw new Error('INVALID_FILE_PATH');
-  }
-  const protectedPolicy = options.storeDir
-    ? await buildProtectedPathPolicy(options.storeDir)
-    : null;
+  if (!trimmedRaw || trimmedRaw.includes('\0')) throw new Error('INVALID_FILE_PATH');
+  const protectedPolicy = options.storeDir ? await buildProtectedPathPolicy(options.storeDir) : null;
   const explicitRootKey = typeof rootKey === 'string' ? rootKey.trim() : '';
   if (explicitRootKey) {
     const relPath = normalizeRelPath(trimmedRaw);
-    if (!relPath || relPath.split('/').some(seg => seg === '..')) {
-      throw new Error('INVALID_FILE_PATH');
-    }
+    if (!relPath || relPath.split('/').some(seg => seg === '..')) throw new Error('INVALID_FILE_PATH');
     const root = roots.find(item => item.key === explicitRootKey);
-    if (!root) {
-      throw new Error('FILE_ROOT_NOT_FOUND');
+    if (!root) throw new Error('FILE_ROOT_NOT_FOUND');
+    if (root.shelfProjectId) {
+      const exact = await tryOpenShelfFile(root, relPath);
+      if (exact) return exact;
+      const fallback = await openBareFallback(root, relPath, protectedPolicy);
+      if (fallback.kind === 'found') return fallback.file;
+      throw new Error('FILE_NOT_FOUND');
     }
-    if (root.shelfProjectId) return openShelfFile(root, relPath);
-
     const rootReal = await realpath(root.dir).catch(() => null);
     if (!rootReal) throw new Error('FILE_ROOT_NOT_FOUND');
-
-    const absTarget = path.join(rootReal, ...relPath.split('/'));
-    const targetReal = await realpath(absTarget).catch(() => null);
-    if (!targetReal) throw new Error('FILE_NOT_FOUND');
-
-    const relative = path.relative(rootReal, targetReal);
-    if (!relative || !isRelativeWithin(relative)) {
-      throw new Error('INVALID_FILE_PATH');
+    const targetReal = await realpath(path.join(rootReal, ...relPath.split('/'))).catch(() => null);
+    if (!targetReal) {
+      const fallback = await openBareFallback(root, relPath, protectedPolicy);
+      if (fallback.kind === 'found') return fallback.file;
+      throw new Error('FILE_NOT_FOUND');
     }
+    const relative = path.relative(rootReal, targetReal);
+    if (!relative || !isRelativeWithin(relative)) throw new Error('INVALID_FILE_PATH');
     return openResolvedWorkspaceFile(root, relPath, rootReal, targetReal, protectedPolicy);
   }
-
-  if (roots.length === 0) {
-    throw new Error('FILE_ROOT_NOT_FOUND');
-  }
-
+  if (roots.length === 0) throw new Error('FILE_ROOT_NOT_FOUND');
   const sandboxFile = sandboxProjectFile(trimmedRaw, roots);
   if (sandboxFile) return openShelfFile(sandboxFile.root, sandboxFile.path);
-
   if (path.isAbsolute(trimmedRaw)) {
-    // A conversation that can browse only its outputs project has no root for any other absolute path, as before the
-    // outputs project existed (OPEND-6755).
     if (roots.every(isOutputsRoot)) throw new Error('FILE_ROOT_NOT_FOUND');
-    if (trimmedRaw.replace(/\\/g, '/').split('/').some(seg => seg === '..')) {
-      throw new Error('INVALID_FILE_PATH');
-    }
+    if (trimmedRaw.replace(/\\/g, '/').split('/').some(seg => seg === '..')) throw new Error('INVALID_FILE_PATH');
     const targetReal = await realpath(trimmedRaw).catch(() => null);
     if (!targetReal) {
-      const lexicallyAllowed = roots.some(root => isWithinRootLexical(root.dir, trimmedRaw));
-      throw new Error(lexicallyAllowed ? 'FILE_NOT_FOUND' : 'INVALID_FILE_PATH');
+      throw new Error(roots.some(root => isWithinRootLexical(root.dir, trimmedRaw)) ? 'FILE_NOT_FOUND' : 'INVALID_FILE_PATH');
     }
     for (const root of roots) {
       if (root.shelfProjectId) continue;
@@ -1601,13 +1598,8 @@ export async function openTaskWorkspaceFile(
     }
     throw new Error('INVALID_FILE_PATH');
   }
-
   const relPath = normalizeRelPath(trimmedRaw);
-  if (!relPath || relPath.split('/').some(seg => seg === '..')) {
-    throw new Error('INVALID_FILE_PATH');
-  }
-  // The conversation's outputs project (OPEND-6755) is looked in last: a path the game or design project also has
-  // names the file the conversation works on now.
+  if (!relPath || relPath.split('/').some(seg => seg === '..')) throw new Error('INVALID_FILE_PATH');
   const outputsLast = [...roots.filter(root => !isOutputsRoot(root)), ...roots.filter(isOutputsRoot)];
   for (const root of outputsLast) {
     if (root.shelfProjectId) {
@@ -1620,14 +1612,19 @@ export async function openTaskWorkspaceFile(
     }
     const rootReal = await realpath(root.dir).catch(() => null);
     if (!rootReal) continue;
-    const absTarget = path.join(rootReal, ...relPath.split('/'));
-    const targetReal = await realpath(absTarget).catch(() => null);
+    const targetReal = await realpath(path.join(rootReal, ...relPath.split('/'))).catch(() => null);
     if (!targetReal) continue;
     const relative = path.relative(rootReal, targetReal);
     if (!relative || !isRelativeWithin(relative)) continue;
-    const st = await lstat(targetReal).catch(() => null);
-    if (st?.isFile()) {
+    if ((await lstat(targetReal).catch(() => null))?.isFile()) {
       return openResolvedWorkspaceFile(root, relPath, rootReal, targetReal, protectedPolicy);
+    }
+  }
+  if (isBareVisibleFilename(relPath)) {
+    for (const root of outputsLast) {
+      const fallback = await openBareFallback(root, relPath, protectedPolicy);
+      if (fallback.kind === 'found') return fallback.file;
+      if (fallback.kind === 'ambiguous') break;
     }
   }
   throw new Error('FILE_NOT_FOUND');

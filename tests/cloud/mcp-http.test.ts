@@ -300,7 +300,9 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
       'openmotion_media_use', 'openmotion_assets_use', projects, create, files, write, present,
     ]);
     assert.equal(listed.find((tool: { name: string }) => tool.name === 'openmotion_media_use')?.annotations.readOnlyHint, true);
-    assert.equal(listed.find((tool: { name: string }) => tool.name === 'openmotion_assets_use')?.annotations.destructiveHint, true);
+    const assetsTool = listed.find((tool: { name: string }) => tool.name === 'openmotion_assets_use');
+    assert.equal(assetsTool?.annotations.destructiveHint, true);
+    assert.match(assetsTool.description, /job\.errorCode.*error\.stopBatch=true.*insufficient_balance/);
     for (const name of [write, present]) {
       assert.equal(listed.find((tool: { name: string }) => tool.name === name)?.annotations.destructiveHint, true);
     }
@@ -1300,7 +1302,7 @@ it('reports the scoped NB3 Lite signup gift in MCP inspect without exposing the 
   gateway.listMediaModels = async () => [lite];
   gateway.getBillingSummary = async () => ({
     plan: 'free', mediaEntitlement: 'not-included', balanceUsd: '4.25', hasBalance: true,
-    signupGrant: { status: 'active', remainingUsd: '0.0937', expiresAt: new Date(Date.now() + 3600_000).toISOString(), allowedModels: [lite.modelId] },
+    signupGrant: { status: 'active', remainingUsd: '0.0937', expiresAt: new Date(Math.ceil((Date.now() + 3600_000) / 60_000) * 60_000).toISOString(), allowedModels: [lite.modelId] },
   });
   const dispatcher = new McpToolDispatcher(makeMcpConfig(), { gateway });
   const auth: AuthContext = { userId: randomUUID(), workspaceId: randomUUID(), role: 'owner', scopes: [...PAT_SCOPES], authMode: 'oidc', authMethod: 'pat' };

@@ -422,7 +422,7 @@ test('cloud Streamable HTTP guidance describes cloud media import and deferred o
   const cloudGuide = agentGuide(cloudInfo, 'codex');
   const grantPolicy = cloudGuide.split('\n').find(line => line.includes('requireSignupGrant=true'))!;
   assert.doesNotMatch(cloudGuide, /yellow flower/i);
-  for (const token of ['action=inspect', 'eligible model', 'user', 'once', 'unique requestId', 'same jobId', 'signupImageCredit', 'pricing']) {
+  for (const token of ['action=inspect', 'eligible model', 'user', 'once', 'unique requestId', 'same jobId', 'signupImageCredit', 'pricing', 'signup_grant_restricted', 'retryable=false', 'allowed', 'defaultValue', 'new requestId']) {
     assert.ok(grantPolicy.includes(token), token);
   }
   assert.ok(cloudGuide.includes(reviewCommentsPrompt({ dataDirectory: cloudInfo.dataDirectory, previewUrl: cloudInfo.previewUrl })));
@@ -480,11 +480,14 @@ test('Design Studio handbook documents applying a catalog design system with exp
 test('signup credit instructions use the hosted grant-only option and cover recovery in every locale', () => {
   const scenario = mcpScenarios.find(item => item.id === 'signup-credit')!;
   assert.match(scenario.prompt, /Generate one yellow flower/);
+  assert.match(scenario.description, /requireSignupGrant is omitted/);
+  assert.match(scenario.prompt, /signup_grant_restricted before enqueue, no job exists. Do not poll/);
+  assert.match(scenario.prompt, /retryable=false.*quality or size.*new requestId/);
   const assets = cloudPhase1Tools('https://example.test').find(tool => tool.name === 'openmotion_assets_use')!;
   assert.ok(JSON.stringify(assets.inputSchema).includes('requireSignupGrant'));
   for (const values of Object.values(loadMcpUiTranslations())) {
     assert.ok(values[scenario.title] && values[scenario.description]);
-    for (const token of ['action=inspect', 'requireSignupGrant=true', 'requestId', 'jobId', 'signupImageCredit']) {
+    for (const token of ['action=inspect', 'requireSignupGrant=true', 'requestId', 'jobId', 'signupImageCredit', 'signup_grant_restricted', 'retryable=false', 'allowed', 'defaultValue', 'quality', 'size']) {
       assert.ok(values[scenario.prompt]?.includes(token), token);
     }
   }

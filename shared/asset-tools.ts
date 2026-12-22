@@ -4,6 +4,7 @@ import { transcriptToolArguments, transcriptToolDescription } from './transcript
 import { scenarioToolArguments, scenarioToolDescription } from './scenario-runs.ts';
 import { batchToolArguments, batchToolDescription } from './content-batch.ts';
 import { triggerToolArguments, triggerToolDescription } from './triggers.ts';
+import { mediaStudioContextSchemaProperties } from './template-attribution.ts';
 import { webPublishToolArguments, webPublishToolDescription } from './web-publish.ts';
 
 const id = { type: 'string', pattern: '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$' };
@@ -25,16 +26,17 @@ export const assetLibraryTool = {
     capabilityId: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,80}$' }, capabilityOptions: { type: 'object', additionalProperties: true },
     references: { type: 'array', items: generationReference, description: 'Pinned image versions in prompt order. The selected model limits the count: image edits up to its maxInputImages; video models support first_frame, optional last_frame (when maxInputImages >= 2), or reference roles.' }, conversationId: id,
     changes: object({ name: { type: 'string', minLength: 1, maxLength: 200 }, trashed: { type: 'boolean' }, currentVersionId: id }),
+    ...mediaStudioContextSchemaProperties,
   }, ['action']),
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
 };
 
 export const assetUseTool = {
   ...assetLibraryTool, name: 'openmotion_assets_use', title: 'OpenMotion · Assets Use',
-  description: 'Preferred Agent route for new media: discover providers and full model IDs through openmotion_media_use inspect/reference/models, then generate, track jobs (use action=wait_all with jobIds to await parallel jobs in one call), inspect fixed versions and import only selected versions into a film project. No carrier project is needed. ' + assetLibraryTool.description + ' action=wait_all waits up to waitMs (default 120000, max 180000) for up to 20 jobIds to reach terminal state (mode="all" default, or "any") and returns compact { done, completed, failed, pending, jobs }. action=read accepts either assetId+versionId (single image preview, timestamped video frames, or mono 16 kHz WAV audio clip) or items (1–12 pinned image versions composited into one labeled contact sheet PNG to inspect whole sets without bloating context), with optional maxEdge (128–1024). get remains metadata-only. Read does not generate, create a project or change asset versions; retained trash is readable. Media interpretation/playback depends on the host.',
+  description: 'Preferred Agent route for new media: discover providers and full model IDs through openmotion_media_use inspect/reference/models, then generate, track jobs (use action=wait_all with jobIds to await parallel jobs in one call), inspect fixed versions and import only selected versions into a film project. No carrier project is needed. ' + assetLibraryTool.description + ' action=wait_all waits up to waitMs (default 120000, max 180000) for up to 100 jobIds to reach terminal state (mode="all" default, or "any") and returns compact { done, completed, failed, pending, jobs }. action=read accepts either assetId+versionId (single image preview, timestamped video frames, or mono 16 kHz WAV audio clip) or items (1–12 pinned image versions composited into one labeled contact sheet PNG to inspect whole sets without bloating context), with optional maxEdge (128–1024). get remains metadata-only. Read does not generate, create a project or change asset versions; retained trash is readable. Media interpretation/playback depends on the host.',
   inputSchema: { ...assetLibraryTool.inputSchema, properties: { ...assetLibraryTool.inputSchema.properties,
     action: { enum: [...assetLibraryTool.inputSchema.properties.action.enum, 'read', 'wait_all'] },
-    jobIds: { type: 'array', minItems: 1, maxItems: 20, items: id, description: 'wait_all only: 1–20 generation job UUIDs to await in a single blocking call.' },
+    jobIds: { type: 'array', minItems: 1, maxItems: 100, items: id, description: 'wait_all only: 1–100 generation job UUIDs to await in a single blocking call.' },
     waitMs: { type: 'integer', minimum: 0, maximum: 180000, description: 'wait_all only: maximum wait time in milliseconds (default 120000, max 180000).' },
     waitMode: { enum: ['all', 'any'], description: 'Alias for wait_all completion mode.' },
     items: { type: 'array', minItems: 1, maxItems: 12, items: reference, description: 'read batch contact sheet (images only): 1–12 pinned assetId+versionId references composited into one grid PNG.' },

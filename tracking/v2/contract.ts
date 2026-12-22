@@ -129,11 +129,7 @@ import type {
   V2WorkspaceType,
 } from './enums.ts';
 
-export type V2EventOwner =
-  | 'opendesign_client'
-  | 'opendesign_server'
-  | 'opendesign_offline'
-  | 'amr_server';
+export type V2EventOwner = 'opendesign_client' | 'opendesign_server' | 'opendesign_offline' | 'amr_server';
 
 export interface V2CommonEnvelope {
   // Meta
@@ -344,7 +340,7 @@ export interface V2GenerationFinishedProps {
   failure_stage?: V2GenerationFailureStage;
   failure_code?: V2GenerationFailureCode;
   failure_category?: V2FailureCategory;
-  upstream_error_code?: string;
+  upstream_error_code?: string; error_code?: string; invalid_field?: string; error_reason?: string;
   duration_ms: number;
   queue_ms?: number;
   work_id?: string;
@@ -821,6 +817,7 @@ export const V2_EVENT_SPECS: Readonly<Record<V2EventName, V2EventSpec>> = {
       failure_code: { type: 'enum', enumValues: V2_GENERATION_FAILURE_CODES, enumGroup: 'generation_failure_code' },
       failure_category: { type: 'enum', enumValues: V2_FAILURE_CATEGORIES, enumGroup: 'failure_category' },
       upstream_error_code: { type: 'string', maxLength: 64, pattern: V2_SNAKE_ENUM_RE },
+      error_code: { type: 'string', maxLength: 64, pattern: V2_SNAKE_ENUM_RE }, invalid_field: { type: 'string', maxLength: 64, pattern: V2_SNAKE_ENUM_RE }, error_reason: { type: 'string', maxLength: 64, pattern: V2_SNAKE_ENUM_RE },
       duration_ms: REQ_NONNEG_INT,
       queue_ms: NONNEG_INT,
       work_id: ID_FIELD,
@@ -1300,7 +1297,7 @@ const LEGACY_HOOK_MAP: Readonly<Record<string, V2HookId>> = {
   community_signin: 'onboarding_signin',
   game_remix_signin: 'share_remix',
   settings_subscription: 'workspace_upgrade',
-  mcp_oauth: 'cli_login',
+  mcp_oauth: 'cli_login', mcp_balance_low: 'insufficient_balance_gate', mcp_plan_upgrade: 'plan_tier_gate',
   session_expired_401: 'other_hook',
   silent_sync: 'other_hook',
   game_publish_signin: 'other_hook',

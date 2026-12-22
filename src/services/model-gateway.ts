@@ -1,6 +1,8 @@
 import { activeSignupGrant, signupGrantImageModel, NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, signupUsageState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
+import type { ObservedRemoteMediaTask, SuperAgentLiveMediaRemoteEndpoint } from '../../shared/live-media-types.ts';
 import { BILLING_ATTENTION_ERROR_CODES, CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
+import { mcpAccountRecoveryUrl } from '../../shared/product-identity.ts';
 import type { SignupGrantOffer, SignupGrantUsage } from '../../shared/signup-grant.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { WorkspaceDefaultModels } from '../db/schema/auth.ts';
@@ -90,6 +92,9 @@ export interface GatewayTaskPollResult {
   readonly error?: GatewayTaskError;
 }
 
+export type GatewayMediaTaskEndpoint = SuperAgentLiveMediaRemoteEndpoint;
+export type GatewayObservedMediaTask = ObservedRemoteMediaTask;
+
 export interface GatewayBillingSummary {
   readonly plan: string;
   readonly mediaEntitlement: 'included' | 'not-included' | 'unknown';
@@ -128,6 +133,10 @@ export interface PlatformModelGateway {
     ctx: GatewayCallContext,
     input: { modality: Modality; remoteTaskId: string },
   ): Promise<GatewayTaskPollResult>;
+  observeMediaTask?(
+    ctx: GatewayCallContext,
+    input: { endpoint: GatewayMediaTaskEndpoint; remoteTaskId: string },
+  ): Promise<GatewayObservedMediaTask>;
   downloadOutput(
     ctx: GatewayCallContext,
     output: GatewayTaskOutput,
@@ -152,6 +161,9 @@ export interface PlatformModelGateway {
 // Normalized Gateway Error Taxonomy (Aligned with OpenDesign Media API)
 // ---------------------------------------------------------------------------
 
+export const MCP_BALANCE_LOW_UPGRADE_URL = mcpAccountRecoveryUrl('mcp_balance_low');
+export const MCP_PLAN_UPGRADE_URL = mcpAccountRecoveryUrl('mcp_plan_upgrade');
+
 export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   unauthorized:
     'OpenDesign platform credentials were rejected. Contact your workspace administrator.',
@@ -159,17 +171,17 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   forbidden_api_key:
     'The OpenDesign platform API key is suspended or forbidden. Contact support@open-design.ai.',
   tier_model_not_entitled:
-    'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
+    `Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at ${MCP_PLAN_UPGRADE_URL}.`,
   tier_request_kind_not_entitled:
-    'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
+    `Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at ${MCP_PLAN_UPGRADE_URL}.`,
   model_access_denied:
-    'Your OpenDesign plan does not include this model. Choose another model or upgrade your plan.',
+    `Your OpenDesign plan does not include this model. Multimodal generation requires Plus or above — choose another model or upgrade at ${MCP_PLAN_UPGRADE_URL}.`,
   model_unavailable:
     'This model is no longer available on OpenDesign. Refresh models or choose another model.',
   insufficient_balance:
-    'Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.',
+    `Your OpenDesign balance is too low for this request. Top up or upgrade at ${MCP_BALANCE_LOW_UPGRADE_URL}, then try again.`,
   quota_exceeded:
-    'You have used up your OpenDesign plan quota. Check your usage or upgrade your plan.',
+    `You have used up your OpenDesign plan quota. Top up or upgrade at ${MCP_BALANCE_LOW_UPGRADE_URL}, then try again.`,
   billing_past_due:
     'Your OpenDesign payment is overdue. Open billing to resolve it before generating again.',
   signup_grant_exhausted: 'No active signup gift remains.',
@@ -177,6 +189,8 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   signup_grant_insufficient: 'Your remaining signup gift is not enough for this image. View pricing to continue.',
   tier_limit_exceeded:
     'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
+  provider_concurrency_exceeded:
+    'The model provider is temporarily at capacity. Wait a moment, then try again.',
   rate_limited:
     'Too many requests to OpenDesign. Wait for running tasks to finish, then try again.',
   upstream_timeout:
@@ -237,6 +251,8 @@ export class GatewayError extends Error {
   }
 }
 
+export class MissingSignupOptionsError extends GatewayError {}
+
 export function normalizeGatewayErrorCode(code: string): string {
   const normalized = code.toLowerCase();
   if (['insufficient_credits', 'credits_exhausted', 'balance_low', 'payment_required'].includes(normalized)) return 'insufficient_balance';
@@ -259,7 +275,17 @@ export function classifyGatewayError(
   const upstreamCode = rawCode ?? (status !== undefined ? `http_${status}` : undefined);
   let code = rawCode ? normalizeGatewayErrorCode(rawCode) : fallbackCode;
   if (status === 408 || status === 504) code = 'upstream_timeout';
-  if (status === 429 && !(code && (CONCURRENCY_GATE_ERROR_CODES.has(code) || code === 'model_limit_exceeded'))) {
+  if (
+    status === 429
+    && !(
+      code
+      && (
+        CONCURRENCY_GATE_ERROR_CODES.has(code)
+        || code === 'provider_concurrency_exceeded'
+        || code === 'model_limit_exceeded'
+      )
+    )
+  ) {
     code = 'rate_limited';
   }
   code ??= defaultGatewayErrorCode(status);
@@ -270,7 +296,7 @@ export function classifyGatewayError(
   return {
     code,
     message: normalizeGatewayErrorMessage(code, status),
-    retryable: retryable ?? false,
+    retryable: retryable ?? code === 'provider_concurrency_exceeded',
     outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
     ...(upstreamCode ? { upstreamCode } : {}),
     ...(validRetryAfterMs !== undefined ? { retryAfterMs: validRetryAfterMs } : {}),
