@@ -212,19 +212,22 @@ describe('merged host page fallback', () => {
   describe('chunk recovery during handoff', () => {
     const reload = vi.fn();
     let dispose: () => void;
-    const raise = () => window.dispatchEvent(new Event('vite:preloadError', { cancelable: true }));
-    const restore = () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    const preloadTarget = new EventTarget();
+    const raise = () => preloadTarget.dispatchEvent(new Event('vite:preloadError', { cancelable: true }));
+    function restoreFromPageCache(page: Window) {
+      page.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    }
 
     beforeEach(() => {
       useMergedSite();
       vi.useFakeTimers();
       reload.mockReset();
-      dispose = bindVitePreloadErrorReload(window, { reload });
+      dispose = bindVitePreloadErrorReload(preloadTarget, { reload });
     });
 
     afterEach(() => {
       dispose();
-      restore();
+      restoreFromPageCache(window);
     });
 
     it('lets a seven-second handoff finish despite four preload errors', async () => {
@@ -257,7 +260,7 @@ describe('merged host page fallback', () => {
       expect(navigations).toHaveLength(1);
       for (let i = 0; i < 4; i++) raise();
       expect(reload).not.toHaveBeenCalled();
-      if (reason === 'restore') restore();
+      if (reason === 'restore') restoreFromPageCache(window);
       await vi.advanceTimersByTimeAsync(reason === 'restore' ? 0 : 30000);
       expect(reload).toHaveBeenCalledOnce();
       raise();
@@ -278,7 +281,7 @@ describe('merged host page fallback', () => {
       if (reason === 'throw') odSilentSignInPage.navigate = () => { throw new Error('blocked'); };
       if (reason === 'throw') await expect(signedOutVisit()).rejects.toThrow('blocked');
       else await signedOutVisit();
-      if (reason === 'restore') restore();
+      if (reason === 'restore') restoreFromPageCache(window);
       if (reason === 'timeout') await vi.advanceTimersByTimeAsync(30000);
       raise();
       raise();
