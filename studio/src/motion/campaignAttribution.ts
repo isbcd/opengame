@@ -2,7 +2,6 @@ import { appendStudioReturnPage } from './billingReturn';
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { useCallback, useEffect, useState } from 'react';
 import { attributedEntryId, buildPlacementId, currentProductId, type MonetizationModality } from '../../../shared/product-identity';
-import { toPlacementContext } from '../../../shared/template-attribution';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
 import { pricingLocalePrefix } from '../../../shared/pricing-locales';
 import { isDesktopApp } from '../utils/platformHost';
@@ -284,9 +283,6 @@ export type CampaignPricingContext = {
   modality?: MonetizationModality;
   gameId?: string;
   templateId?: string;
-  hubId?: string;
-  skillId?: string;
-  subGate?: string;
   placementId?: string;
   recommendedPlan?: CampaignPricingPlan;
   billingInterval?: CampaignBillingIntervalInput;
@@ -366,7 +362,7 @@ export function campaignPricingUrl(
   entryId: string,
   atOrContext?: Date | CampaignPricingContext,
   campaignOverride?: boolean,
-  contextOverride?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'placementId'>,
+  contextOverride?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId'>,
 ) {
   const direct = publicCampaignPricingUrl(locale, source, entryId, atOrContext, campaignOverride, contextOverride);
   const context = atOrContext instanceof Date ? undefined : atOrContext;
@@ -380,33 +376,27 @@ function publicCampaignPricingUrl(
   entryId: string,
   atOrContext?: Date | CampaignPricingContext,
   campaignOverride?: boolean,
-  contextOverride?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'placementId'>,
+  contextOverride?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId'>,
 ) {
   const isDate = atOrContext instanceof Date;
   const context: CampaignPricingContext | undefined = isDate ? contextOverride : (atOrContext ?? contextOverride);
   const at = isDate ? atOrContext : (context?.at ?? new Date());
   const campaignId = context?.campaignId ?? YEAR_END_CAMPAIGN;
   const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
-  const { gameId, templateId, hubId, skillId } = resolveTemplateAttribution(context) ?? {};
+  const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
   const normalizedInterval = normalizeCampaignBillingInterval(context?.billingInterval);
-  const effectiveHookId = context?.hookId ?? entrySourceHookId[source];
-  const placementId =
-    context?.placementId && /^[A-Za-z0-9_-]{1,128}$/.test(context.placementId)
-      ? context.placementId
-      : buildPlacementId(
-          'gui',
-          'studio',
-          context?.studioId ?? defaultStudioForSource[source],
-          context?.modality ?? 'all',
-          toPlacementContext({ gameId, templateId, hubId, skillId, subGate: context?.subGate }),
-        );
   const url = new URL(publicPricingUrlForLocale(locale));
   const searchParams = new URLSearchParams({
     od_origin: currentProductId(),
-    od_entry_source: effectiveHookId,
+    od_entry_source: entrySourceHookId[source],
     od_entry_id: attributedEntryId(entryId),
     od_entry_at: at.toISOString(),
-    od_placement_id: placementId,
+    od_placement_id: context?.placementId || buildPlacementId(
+      'gui',
+      'studio',
+      context?.studioId ?? defaultStudioForSource[source],
+      context?.modality ?? 'all',
+    ),
     ...(campaign ? { od_campaign_id: campaignId } : {}),
     ...(context?.recommendedPlan ? { plan: context.recommendedPlan, plan_id: context.recommendedPlan } : {}),
     ...(normalizedInterval
@@ -418,11 +408,10 @@ function publicCampaignPricingUrl(
       : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),
-    ...(hubId ? { hub_id: hubId } : {}),
   });
   appendLandingAttribution(searchParams);
   appendV2CheckoutParams(searchParams, {
-    hookId: effectiveHookId,
+    hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
     studio: context?.studioId ?? defaultStudioForSource[source],
     workType: context?.modality === 'video' ? 'motion' : context?.studioId === 'game' ? 'game' : undefined,
@@ -475,27 +464,16 @@ export function campaignPricingHref(
  * console plans dialog (`/dashboard?billing=plan`) with the same `od_entry_source`, `od_entry_id` (product-prefixed) and
  * `od_placement_id` this entry's Pricing link carries.
  */
-export function campaignPlansAttribution(
-  source: CampaignEntrySource,
-  entryId: string,
-  context?: Pick<
-    CampaignPricingContext,
-    'studioId' | 'modality' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'placementId' | 'campaignId' | 'hookId'
-  >,
-) {
-  const { gameId, templateId, hubId, skillId } = resolveTemplateAttribution(context) ?? {};
+export function campaignPlansAttribution(source: CampaignEntrySource, entryId: string, context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId' | 'placementId'>) {
+  const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
   return {
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
     studioId: context?.studioId ?? defaultStudioForSource[source],
     modality: context?.modality ?? 'all',
+    ...(context?.placementId ? { placementId: context.placementId } : {}),
     ...(gameId ? { gameId } : {}),
     ...(templateId ? { templateId } : {}),
-    ...(hubId ? { hubId } : {}),
-    ...(skillId ? { skillId } : {}),
-    ...(context?.subGate ? { subGate: context.subGate } : {}),
-    ...(context?.placementId ? { placementId: context.placementId } : {}),
-    ...(context?.campaignId ? { campaignId: context.campaignId } : {}),
   };
 }
 
