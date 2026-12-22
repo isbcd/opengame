@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { it } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
+import { healthPaths } from '../../gateway/health-paths.ts';
+import { projectArchiveTool } from '../../shared/project-archive.ts';
+import { PREVIEW_BRIDGE_SOURCE, PREVIEW_BRIDGE_VERSION } from '../../studio/src/player/lib/previewAdapter.ts';
+import { buildProjectApiPath } from '../../studio/src/utils/projectRouting.ts';
+import { apiUrl } from '../../shared/api-paths.ts';
+import { buildProjectZip } from '../../src/services/project-archive-service.ts';
+import type { createApiFixture } from './api-integration.test.ts';
+
+export function registerArchiveOpenCases(fixture: typeof createApiFixture) {
+  it('keeps failed imported previews scoped to their project and allows opening another copy', async () => {
+    const studio = 'https://studio.test';
+    const { app } = fixture({ config: { APP_PUBLIC_ORIGIN: studio, PREVIEW_PUBLIC_ORIGIN: 'https://preview.test' } });
+    const post = (url: string, data = {}) => app.request(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    async function upload(index: string, child?: string) {
+      const files = new Map([['index.html', Buffer.from(index)]]);
+      if (child) files.set('compositions/scene.html', Buffer.from(child));
+      const response = await app.request(apiUrl('project-archives/import'), {
+        method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: new Uint8Array(buildProjectZip(files)),
+      });
+      assert.equal(response.status, 201);
+      return (await response.json()).imported[0].projectId as string;
+    }
+    async function preview(id: string) {
+      const grant = await post(studio + buildProjectApiPath(id, '/preview-token'));
+      assert.equal(grant.status, 200);
+      const url = new URL((await grant.json()).previewUrl);
+      return app.request(url.href, { headers: { host: url.host } });
+    }
+    const healthy = await upload('<main data-composition-id="root" data-duration="3">Healthy</main>');
+    const broken = await upload('<div data-composition-src="compositions/scene.html"></div>', '<!doctype html>');
+    const deep = await upload('<div>'.repeat(10_000));
+    const nested = await upload('<div>'.repeat(4_000));
+    for (const id of [broken, deep]) {
+      assert.equal((await post(apiUrl(`projects/${id}/open?view=editor`))).status, 200);
+      const response = await preview(id);
+      assert.equal(response.status, 500);
+      assert.match(await response.clone().text(), /Preview failed to load/);
+      assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+      const html = await response.text();
+      assert.doesNotMatch(html, /call stack|documentElement/i);
+      const script = parseHTMLContent(html).querySelector('script')?.textContent;
+      assert.ok(script);
+      const sent: unknown[] = [];
+      runInNewContext(script, {
+        URL, location: { href: 'https://preview.test/preview?pt=grant' },
+        window: { parent: { postMessage(message: object, origin: string) { sent.push([{ ...message }, origin]); } } },
+      });
+      assert.deepEqual(sent, [[{ source: PREVIEW_BRIDGE_SOURCE, version: PREVIEW_BRIDGE_VERSION, projectId: id,
+        token: 'grant', type: 'preview-build-failed' }, studio]]);
+    }
+    // A successful preview alone does not guarantee the full project can be checked or exported.
+    for (const id of [broken, deep, nested]) {
+      const reason = id === broken ? /Check the root element/ : /nested too deeply/;
+      const args = { action: 'export', projectIds: [id], requestId: randomUUID() };
+      for (const check of [
+        await app.request(buildProjectApiPath(id, '/lint?view=findings')),
+        await post(apiUrl('project-archives/export'), args),
+        await post(apiUrl('phase1/call'), { name: projectArchiveTool.name, arguments: args }),
+      ]) {
+        const data = await check.json();
+        assert.equal(check.status, 400, JSON.stringify(data).slice(0, 200));
+        assert.match(data.error, reason);
+        assert.doesNotMatch(data.error, /call stack|documentElement/i);
+      }
+      if (id === deep) {
+        const detail = await app.request(apiUrl('project?projectId=' + id));
+        assert.equal(detail.status, 400);
+        assert.match((await detail.json()).error, reason);
+      }
+      const list = await app.request(apiUrl('projects'));
+      assert.equal(list.status, 200);
+      const ids = (await list.json()).projects.map((project: { id: string }) => project.id);
+      assert.ok(ids.includes(healthy) && ids.includes(id));
+      assert.equal((await post(apiUrl(`projects/${healthy}/open?view=editor`))).status, 200);
+      assert.equal((await app.request(apiUrl('project?projectId=' + healthy))).status, 200);
+      const good = await preview(healthy);
+      assert.equal(good.status, 200);
+      assert.match(await good.text(), /Healthy/);
+      assert.equal((await app.request(buildProjectApiPath(healthy, '/lint'))).status, 200);
+      assert.equal((await app.request(healthPaths.live)).status, 200);
+    }
+    const ordinary = await upload('<div data-composition-id="root"></div>');
+    const lint = await app.request(buildProjectApiPath(ordinary, '/lint'));
+    assert.equal(lint.status, 200);
+    assert.ok((await lint.json()).errorCount > 0);
+    assert.equal((await post(apiUrl('project-archives/export'), { projectIds: [ordinary] })).status, 200);
+  });
+}

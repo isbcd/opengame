@@ -47,11 +47,18 @@ function scopedScript(configuration: string, body: string): string {
 })();`;
 }
 
+export function previewBuildFailureScript(projectId: string, studioOrigin?: string): string {
+  return previewStatusScript(projectId, studioOrigin, "post('preview-build-failed');");
+}
+
 export function previewBuildBusyScript(projectId: string, retryAfterSeconds: number, studioOrigin?: string): string {
+  return previewStatusScript(projectId, studioOrigin, `post('preview-build-busy',{retryAfterMs:${retryAfterSeconds * 1000}});`);
+}
+
+function previewStatusScript(projectId: string, studioOrigin: string | undefined, body: string): string {
   const safeProjectId = JSON.stringify(projectId).replace(/</g, '\\u003c');
   const safeStudioOrigin = JSON.stringify(studioOrigin ?? '').replace(/</g, '\\u003c');
-  return scopedScript(`var projectId=${safeProjectId}, studioOrigin=${safeStudioOrigin};`,
-    `post('preview-build-busy',{retryAfterMs:${retryAfterSeconds * 1000}});`);
+  return scopedScript(`var projectId=${safeProjectId}, studioOrigin=${safeStudioOrigin};`, body);
 }
 
 /**

@@ -9,6 +9,8 @@ import { Context } from 'hono';
 import type { CloudTrackingHandle } from '../../src/cloud-tracking.ts';
 import type { WorkUsableMilestoneService } from '../../src/services/work-usable-milestones.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
+import { PROJECT_ARCHIVE_LIMITS } from '../../shared/project-archive.ts';
+import { readProjectZip } from '../../shared/project-zip.ts';
 import { apiUrl } from '../../shared/api-paths.ts';
 import { ARCHIVE_MANIFEST_NAME, buildProjectZip } from '../../src/services/project-archive-service.ts';
 import { sha256Hex } from '../../src/studio/etag.ts';
@@ -273,6 +275,32 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
       assert.equal((await upload(html)).imported.length, 1);
     }
     assert.equal((await upload('<html></html>', '<!doctype html>')).imported.length, 1);
+  });
+
+  it('limits imports to 5,000 files and 500 MB across all expanded entries before any write', async () => {
+    const h = createHarness();
+    assert.deepEqual(PROJECT_ARCHIVE_LIMITS, { files: 5_000, bytes: 500_000_000, projects: 100 });
+    const files = new Map([['index.html', Buffer.from('x')]]);
+    for (let i = 1; i < 5_000; i++) files.set(i + '.txt', Buffer.alloc(0));
+    assert.equal(readProjectZip(buildProjectZip(files)).size, 5_000);
+    const tooMany = buildProjectZip(files.set('extra.txt', Buffer.alloc(0)));
+
+    // The first byte puts the combined declared size over budget. Fail before unpacking the second entry.
+    const expanded = buildProjectZip(new Map([['index.html', Buffer.from('x')], ['z.txt', Buffer.from('y')]]));
+    const first = expanded.readUInt32LE(expanded.length - 6);
+    const second = first + 46 + expanded.readUInt16LE(first + 28);
+    expanded.writeUInt32LE(500_000_000, expanded.readUInt32LE(second + 42) + 22);
+    expanded.writeUInt32LE(500_000_000, second + 24);
+    for (const [zipBytes, message] of [
+      [tooMany, /INVALID_PROJECT_ARCHIVE/],
+      [expanded, /PROJECT_ARCHIVE_TOO_LARGE: Expanded content exceeds/],
+    ] as const) {
+      await assert.rejects(h.archives.importProjects(h.authA, { requestId: randomUUID(), zipBytes }),
+        (e: unknown) => isCloudError(e) && e.status === 400 && message.test(e.message));
+    }
+    assert.equal(h.storage.objects.size, 0);
+    assert.equal(h.pgClient.rows('projects').length, 0);
+    assert.equal(h.pgClient.rows('idempotency_receipts').length, 0);
   });
 
   it('checks every archive entry and project before claiming a receipt or uploading blobs', async () => {

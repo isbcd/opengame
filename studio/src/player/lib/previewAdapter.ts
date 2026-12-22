@@ -15,6 +15,7 @@ export type PreviewBridgeMessageType =
   | "preview-document"
   | "preview-ready"
   | "preview-build-busy"
+  | "preview-build-failed"
   | "asset-readiness"
   | "retry-failed-assets"
   | "select-element"
