@@ -3,13 +3,109 @@ import { createHash } from 'node:crypto';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+
+/**
+ * Sniff actual binary magic bytes for media uploaded to AMR `/v1/media/uploads`.
+ *
+ * Some image providers (e.g. `opendesign:nano-banana-2`) return JPEG or WebP payloads
+ * even when upstream callers or S3 metadata recorded `image/png`. AMR's upload commit
+ * validates the declared `mime_type` against actual file headers and rejects mismatches
+ * with HTTP 415 `unsupported_media_type` (OPEND-8414).
+ */
+export function detectMediaMimeType(bytes: Uint8Array, fallback?: string): string {
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    bytes.byteLength >= 8
+    && bytes[0] === 0x89
+    && bytes[1] === 0x50
+    && bytes[2] === 0x4e
+    && bytes[3] === 0x47
+    && bytes[4] === 0x0d
+    && bytes[5] === 0x0a
+    && bytes[6] === 0x1a
+    && bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (
+    bytes.byteLength >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  if (
+    bytes.byteLength >= 6
+    && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+    && (bytes[4] === 0x37 || bytes[4] === 0x39)
+    && bytes[5] === 0x61
+  ) {
+    return 'image/gif';
+  }
+  if (
+    bytes.byteLength >= 12
+    && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
+  ) {
+    // ISO Base Media File Format (`ftyp`): distinguish QuickTime (`qt  `) from MP4.
+    if (bytes[8] === 0x71 && bytes[9] === 0x74 && bytes[10] === 0x20 && bytes[11] === 0x20) {
+      return 'video/quicktime';
+    }
+    return 'video/mp4';
+  }
+  if (
+    bytes.byteLength >= 4
+    && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3
+  ) {
+    return 'video/webm';
+  }
+  if (
+    bytes.byteLength >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45
+  ) {
+    return 'audio/wav';
+  }
+  if (
+    bytes.byteLength >= 4
+    && bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53
+  ) {
+    return 'audio/ogg';
+  }
+  if (
+    bytes.byteLength >= 4
+    && bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43
+  ) {
+    return 'audio/flac';
+  }
+  if (
+    (bytes.byteLength >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33)
+    || (bytes.byteLength >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)
+  ) {
+    return 'audio/mpeg';
+  }
+  const normalized = fallback?.split(';')[0]?.trim().toLowerCase();
+  return normalized || 'application/octet-stream';
+}
 export type Attribution = Pick<WorkspaceActor, 'workspaceId' | 'memberId' | 'role'>;
 export type AmrMediaModality = 'video' | 'image' | 'audio' | 'text';
+export class TransientAmrError extends Error {
+  readonly status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = 'TransientAmrError';
+    this.status = status;
+  }
+}
 const videoPath = standaloneApiPrefix + '/v1/media/videos/tasks';
 const imageGenPath = standaloneApiPrefix + '/v1/media/images/generations';
+const imageEditPath = standaloneApiPrefix + '/v1/media/images/edits';
 const imageTaskPath = standaloneApiPrefix + '/v1/media/images/tasks';
+const mediaUploadsPath = standaloneApiPrefix + '/v1/media/uploads';
 const audioSpeechPath = standaloneApiPrefix + '/v1/media/audio/speech';
 const audioMusicPath = standaloneApiPrefix + '/v1/media/audio/music';
+const audioSoundEffectsPath = standaloneApiPrefix + '/v1/media/audio/sound-effects';
 const audioTaskPath = standaloneApiPrefix + '/v1/media/audio/tasks';
 const chatCompletionsPath = '/v1/chat/completions';
 
@@ -27,9 +123,16 @@ export function amr(env: NodeJS.ProcessEnv, request = fetch) {
     throw new Error('Invalid AMR configuration');
   }
 
-  function video(actor: Attribution, path: string, key?: string, body?: string, origin: URL = base) {
+  function video(
+    actor: Attribution,
+    path: string,
+    key?: string,
+    body?: string,
+    origin: URL = base,
+    timeoutMs = 30_000,
+  ) {
     return request(new URL(path, origin), {
-      method: body ? 'POST' : 'GET', body, redirect: 'error', signal: AbortSignal.timeout(15000),
+      method: body ? 'POST' : 'GET', body, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       headers: {
         'x-internal-token': token!,
         'x-workspace-team-id': actor.workspaceId,
@@ -62,11 +165,19 @@ export function amr(env: NodeJS.ProcessEnv, request = fetch) {
     if (workspaceId !== undefined && !/^[\w-]+$/.test(workspaceId)) return null;
     const url = new URL(standaloneApiPrefix + '/internal/identity/' + authUserId, base);
     if (workspaceId) url.searchParams.set('workspaceId', workspaceId);
-    const response = await request(url, {
-      headers: { 'x-internal-token': token! }, redirect: 'error', signal: AbortSignal.timeout(5000),
-    });
+    let response: Response;
+    try {
+      response = await request(url, {
+        headers: { 'x-internal-token': token! }, redirect: 'error', signal: AbortSignal.timeout(8000),
+      });
+    } catch (err) {
+      throw new TransientAmrError(err instanceof Error ? err.message : 'AMR identity request failed');
+    }
     if (!response.ok) {
       await response.body?.cancel();
+      if (response.status === 429 || response.status >= 500) {
+        throw new TransientAmrError(`AMR identity transient HTTP ${response.status}`, response.status);
+      }
       return null;
     }
     const data = await response.json();
@@ -88,21 +199,96 @@ export function amr(env: NodeJS.ProcessEnv, request = fetch) {
       return data ? parseWorkspace(data, workspaceId) : null;
     },
     submit(actor: Attribution, key: string, body: string, modality: AmrMediaModality = 'video') {
-      if (modality === 'image') return video(actor, imageGenPath, key, body);
-      if (modality === 'text') return video(actor, chatCompletionsPath, key, body, linkBase);
+      if (modality === 'image') {
+        let hasReferenceImages = false;
+        try {
+          const parsed = JSON.parse(body) as { images?: unknown };
+          hasReferenceImages = Array.isArray(parsed.images) && parsed.images.length > 0;
+        } catch {
+          hasReferenceImages = false;
+        }
+        return video(actor, hasReferenceImages ? imageEditPath : imageGenPath, key, body, base, 120_000);
+      }
+      if (modality === 'text') return video(actor, chatCompletionsPath, key, body, linkBase, 120_000);
       if (modality === 'audio') {
-        let isSpeech = true;
+        let targetPath = audioSpeechPath;
         try {
           const parsed = JSON.parse(body) as Record<string, unknown>;
-          if (!parsed.voice && parsed.parameters && typeof (parsed.parameters as Record<string, unknown>).prompt === 'string') {
-            isSpeech = false;
+          const params = parsed.parameters && typeof parsed.parameters === 'object'
+            ? (parsed.parameters as Record<string, unknown>)
+            : undefined;
+          const modelStr = typeof parsed.model === 'string' ? parsed.model : '';
+          if (!parsed.voice && params) {
+            if (/sfx|sound[-_]?effect/i.test(modelStr) || (typeof params.text === 'string' && typeof params.prompt !== 'string')) {
+              targetPath = audioSoundEffectsPath;
+            } else if (typeof params.prompt === 'string') {
+              targetPath = audioMusicPath;
+            }
           }
         } catch {
           // default speech
         }
-        return video(actor, isSpeech ? audioSpeechPath : audioMusicPath, key, body);
+        return video(actor, targetPath, key, body, base, 120_000);
       }
-      return video(actor, videoPath, key, body);
+      return video(actor, videoPath, key, body, base, 30_000);
+    },
+    async uploadMedia(
+      actor: Attribution,
+      bytes: Uint8Array,
+      mimeType: string,
+      idempotencySeed: string,
+    ): Promise<string> {
+      const effectiveMimeType = detectMediaMimeType(bytes, mimeType);
+      const initKey = digest(JSON.stringify(['amr-upload-init', idempotencySeed]));
+      const commitKey = digest(JSON.stringify(['amr-upload-commit', idempotencySeed]));
+      const createRes = await video(
+        actor,
+        mediaUploadsPath,
+        initKey,
+        JSON.stringify({ size_bytes: bytes.byteLength, mime_type: effectiveMimeType }),
+        base,
+        30_000,
+      );
+      if (!createRes.ok) {
+        const errText = await createRes.text().catch(() => '');
+        if (createRes.status === 429 || createRes.status >= 500) {
+          throw new TransientAmrError(`AMR media upload init transient HTTP ${createRes.status}`, createRes.status);
+        }
+        throw new Error(`AMR media upload init failed (HTTP ${createRes.status}): ${errText.slice(0, 200)}`);
+      }
+      const created = (await createRes.json()) as { asset_id?: string; upload_url?: string };
+      if (!created.asset_id || !created.upload_url) {
+        throw new Error('AMR media upload init returned invalid payload');
+      }
+      const putRes = await request(created.upload_url, {
+        method: 'PUT',
+        headers: { 'Content-Type': effectiveMimeType, 'Content-Length': String(bytes.byteLength) },
+        body: bytes as unknown as BodyInit,
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!putRes.ok) {
+        await putRes.body?.cancel();
+        if (putRes.status === 429 || putRes.status >= 500) {
+          throw new TransientAmrError(`AMR media upload PUT transient HTTP ${putRes.status}`, putRes.status);
+        }
+        throw new Error(`AMR media upload PUT failed (HTTP ${putRes.status})`);
+      }
+      const commitRes = await video(
+        actor,
+        `${mediaUploadsPath}/${encodeURIComponent(created.asset_id)}/commit`,
+        commitKey,
+        '{}',
+        base,
+        30_000,
+      );
+      if (!commitRes.ok) {
+        const errText = await commitRes.text().catch(() => '');
+        if (commitRes.status === 429 || commitRes.status >= 500) {
+          throw new TransientAmrError(`AMR media upload commit transient HTTP ${commitRes.status}`, commitRes.status);
+        }
+        throw new Error(`AMR media upload commit failed (HTTP ${commitRes.status}): ${errText.slice(0, 200)}`);
+      }
+      return created.asset_id;
     },
     receipt(actor: Attribution, key: string, fingerprint: string, modality: AmrMediaModality = 'video') {
       if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error('Invalid fingerprint');

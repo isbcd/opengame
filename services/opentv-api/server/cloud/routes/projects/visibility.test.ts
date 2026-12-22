@@ -90,6 +90,16 @@ function createInMemoryTvDb() {
       );
       return { rows: matched, rowCount: matched.length };
     }
+    if (normalized.startsWith('SELECT p.owner_member_id, p.visibility FROM tv_projects p')) {
+      const [wsId, projectId, wsType, memberId] = params as [string, string, string, string];
+      const matched = projectRows.filter(
+        r => r.workspace_id === wsId && r.project_id === projectId && isVisible(r, wsType, memberId),
+      );
+      return {
+        rows: matched.map(r => ({ owner_member_id: r.owner_member_id, visibility: r.visibility })),
+        rowCount: matched.length,
+      };
+    }
     if (normalized.includes('FROM tv_projects WHERE workspace_id = $1 AND project_id = $2')) {
       const [wsId, projectId, wsType, memberId] = params as [string, string, string, string];
       const matched = projectRows.filter(

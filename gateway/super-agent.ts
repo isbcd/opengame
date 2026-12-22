@@ -254,6 +254,7 @@ import type {
 } from '../src/contracts/super-agent-cluster.ts';
 import { executeRemoteServiceRun } from './agent-service-adapter.ts';
 import { pilotFailureReason } from './cloud/pilot/failure-reason.ts';
+import { isTvPilotConversation, tightenMediaPolicyForTv } from './cloud/pilot/input.ts';
 import {
   cancelPilotInput,
   PILOT_MESSAGES,
@@ -290,7 +291,8 @@ import {
 } from './cloud/pilot/saved-delivery.ts';
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shouldNotifyPilotPresentFailure } from './cloud/pilot/delivery.ts';
 import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, recordPilotMediaJobModels, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
-import { chatProjectStoreFor } from './chat-project-bindings.ts';
+import { chatProjectStoreFor, pilotWriteAccessFor } from './chat-project-bindings.ts';
+import { promoteOutputsHtmlToDesignProject } from './cloud/pilot/outputs-design-recovery.ts';
 import { gameShelf } from './cloud/shelf/client.ts';
 import { libraryAccessFor } from './cloud/shelf/library-index.ts';
 import { motionProjectLookupFor } from './cloud/motion-projects.ts';
@@ -1563,6 +1565,9 @@ function sanitizeContextTags(raw: unknown): SuperAgentContextTag[] | undefined {
       ...(icon ? { icon } : {}),
       ...(tone ? { tone } : {}),
       ...(kind === 'mode' && isDesignScenario(obj.designScenario) ? { designScenario: obj.designScenario } : {}),
+      ...(obj.optionKey === 'designSystemId' && typeof obj.designSystemId === 'string' && /^[a-z0-9][a-z0-9._-]{0,127}$/i.test(obj.designSystemId.trim())
+        ? { designSystemId: obj.designSystemId.trim().toLowerCase() }
+        : {}),
     });
   }
   return out.length ? out : undefined;
@@ -8345,14 +8350,14 @@ export class SuperAgentConversations {
     active.turnId = (await submitted).turn.id;
   }
 
-  /** Resolve the current paid-media permission using the same hard forbid as local turns. */
+  /** Resolve the current paid-media permission using the same hard forbid as local turns, tightening TV chats to 'ask'. */
   private async resolvePilotMediaPolicy(active: ActiveSuperAgentChat): Promise<PilotMediaPolicy> {
     const prefs = await this.getPreferences();
     const paidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
     const mode = paidPolicy === 'forbid' ? 'forbid'
       : active.chat.generationAutoApproved || (this.resolveEffectivePermissionMode(active) === 'auto' && paidPolicy === 'auto') ? 'auto'
       : 'ask';
-    return { version: 1, mode };
+    return tightenMediaPolicyForTv({ version: 1, mode }, isTvPilotConversation(active.chat));
   }
 
   /**
@@ -9057,7 +9062,8 @@ export class SuperAgentConversations {
    */
   private async deliverPilotDesigns(active: ActiveSuperAgentChat, outcome: Extract<PilotTurnOutcome, { state: 'idle' }>) {
     const revisions = outcome.revisions ?? {};
-    const projects = await chatProjectStoreFor(this.store.directory).list(active.chat.id).catch(error => {
+    const chatProjects = chatProjectStoreFor(this.store.directory);
+    const projects = await chatProjects.list(active.chat.id).catch(error => {
       console.warn('[super-agent] Could not read the conversation projects for delivery', { chatId: active.chat.id, error: (error as Error)?.message });
       return [];
     });
@@ -9077,7 +9083,33 @@ export class SuperAgentConversations {
           traceId: active.v2TraceId ?? turnId ?? baseActor.traceId ?? active.chat.id,
         }
       : undefined;
-    for (const project of projects) {
+    const turnUserMessage = active.turnUserMessageId
+      ? active.chat.messages.find(item => item.role === 'user' && item.id === active.turnUserMessageId)
+      : [...active.chat.messages].reverse().find(item => item.role === 'user');
+    const promoted = await runWithCloudTrackingActor(deliveryActor, this.store.directory, () =>
+      promoteOutputsHtmlToDesignProject({
+        chat: active.chat,
+        turnUserMessage,
+        pilotRequestId: active.pilotRequestId,
+        revisions,
+        mountedProjects: projects,
+        turnArtifactIds: active.turnArtifactIds,
+        presentedArtifactIds: active.presentedArtifactIds,
+        canWrite: pilotWriteAccessFor(this.store.directory),
+        shelf: gameShelf(),
+        designs,
+        chatProjects,
+        log: (message, detail) => console.info(`[super-agent] ${message}`, detail ?? {}),
+      }),
+    ).catch(error => {
+      console.warn('[super-agent] Could not promote _outputs HTML deliverable into a Design project', {
+        chatId: active.chat.id,
+        error: (error as Error)?.message,
+      });
+      return null;
+    });
+    const deliveryProjects = promoted ? [...projects, promoted] : projects;
+    for (const project of deliveryProjects) {
       if (project.studio !== 'design') continue;
       const shown = active.chat.artifacts.some(item => item.kind === 'design-project' && item.projectId === project.projectId);
       const writableShelf = project.access === 'rw' && Boolean(project.shelfProjectId);
@@ -12192,6 +12224,27 @@ export class SuperAgentConversations {
         this.syncProjectDir(active.chat);
         await this.persist(active, true);
         return stored;
+      }
+      if (action === 'create' && typeof value.projectId === 'string' && value.projectId.trim()) {
+        const pid = value.projectId.trim();
+        active.touchedDesignIds ??= new Set();
+        active.touchedDesignIds.add(pid);
+        const resolved = await this.resolvePresentedArtifact({ kind: 'design-project', projectId: pid }).catch(() => {
+          const entry = typeof value.entry === 'string' && value.entry.trim() ? value.entry.trim() : 'index.html';
+          return {
+            id: `design:${pid}`,
+            kind: 'design-project' as const,
+            title: typeof value.title === 'string' && value.title.trim() ? value.title.trim() : 'Design Project',
+            subtitle: typeof value.scenario === 'string' ? value.scenario : undefined,
+            projectId: pid,
+            scenario: typeof value.scenario === 'string' ? value.scenario : undefined,
+            entry,
+            url: designRoutes.raw(pid, entry),
+            createdAt: now,
+            updatedAt: now,
+          };
+        });
+        return this.presentChatArtifact(active, resolved);
       }
       if (action === 'open' && value.projectId) {
         active.touchedDesignIds ??= new Set();

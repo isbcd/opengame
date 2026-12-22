@@ -1,103 +1,87 @@
-import { useEffect, useRef, useState } from 'react';
-import { Button as CloudButton } from 'open-design-ui-tabs/button';
-import { RiLink } from 'open-design-ui-tabs/icons';
-import { useI18n, type useT } from '../../i18n';
-import type {
-  DesignCloudClient,
-  DesignProjectCapabilities,
-  DesignPublicationRecord,
-} from '../../providers/design-cloud-client';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { Button } from 'open-design-ui-tabs/button';
+import { RiCloseLine, RiFileCopyLine, RiLink, RiMoreLine, RiRefreshLine, RiUpload2Line } from 'open-design-ui-tabs/icons';
+import { cloudLabels } from '../../collab/cloud-labels';
+import { cloudProjectAccess, type CloudProjectContext } from '../../collab/cloud-project';
+import { useI18n } from '../../i18n';
+import type { DesignPublicationRecord } from '../../providers/design-cloud-client';
+import { CloudToolbarButton, CloudToolbarMenu, useCloudToolbar } from '../cloud/CloudToolbarButton';
 import { cloudShareCopy } from './cloud-share-copy';
 import styles from './ShareTab.module.css';
 
-export interface CloudShareProps {
-  client: DesignCloudClient;
-  projectId: string;
-  capabilities: DesignProjectCapabilities;
-  currentRevision?: string;
-  currentVersionId?: string | null;
-  workspaceReadOnly?: boolean;
+type Command = 'publishProject' | 'updatePublication' | 'rotatePublication' | 'stopPublication' | 'resumePublication';
+
+export function CloudSharePanel({ cloud, revoked, trigger }: {
+  cloud: CloudProjectContext;
+  revoked: boolean;
+  trigger: ReactElement;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const PanelPopover = useCloudToolbar()?.PanelPopover;
+  if (!PanelPopover || revoked) return trigger;
+  return (
+    <PanelPopover trigger={trigger} label={t('common.share')} className={styles.popover}
+      open={open} onOpenChange={setOpen}>
+      <ShareSettings cloud={cloud} onClose={() => setOpen(false)} />
+    </PanelPopover>
+  );
 }
 
-type Command =
-  | 'publishProject'
-  | 'updatePublication'
-  | 'rotatePublication'
-  | 'stopPublication'
-  | 'resumePublication';
+function WorkspaceVisibility({ cloud }: { cloud: CloudProjectContext }) {
+  const { client, project, onVisibilityChange, workspaceType } = cloud;
+  const { locale, t } = useI18n();
+  const labels = cloudShareCopy(locale);
+  const [visibility, setVisibility] = useState(project.visibility);
+  const [pending, setPending] = useState(false);
+  const controls = useCloudToolbar();
+  const Select = controls?.Select;
+  useEffect(() => setVisibility(project.visibility), [project.visibility]);
+  if (!Select || workspaceType !== 'team' || !cloudProjectAccess(project).canChangeVisibility) return null;
 
-function PublishedLinkControls({
-  url,
-  copying,
-  feedback,
-  disabled = false,
-  onCopy,
-  t,
-}: {
-  url: string;
-  copying: boolean;
-  feedback: 'copied' | 'failed' | null;
-  disabled?: boolean;
-  onCopy: () => void;
-  t: ReturnType<typeof useT>;
-}) {
-  const copied = !copying && feedback === 'copied';
+  async function changeVisibility(next: string) {
+    if (pending || visibility === next || (next !== 'private' && next !== 'team')) return;
+    setPending(true);
+    try {
+      const updated = await client.updateProjectVisibility(project.projectId, next);
+      setVisibility(updated.visibility);
+      onVisibilityChange?.(updated);
+    } catch (cause) {
+      controls?.showToast(cause instanceof Error ? cause.message : String(cause), 'error');
+    } finally {
+      setPending(false);
+    }
+  }
+
   return (
-    <div className={`chrome-publish-plain ${styles.publishedLink}`}>
-      <div className={`chrome-publish-url ${styles.publishedUrl}`} title={url}>
-        <RiLink size={12} className={styles.publishedLinkIcon} />
-        <a
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ color: 'inherit', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis' }}
-        >
-          {url}
-        </a>
+    <div className={styles.scope}>
+      <div className={styles.row}>
+        <strong>{labels.scope}</strong>
+        <Select label={labels.scope} appearance="boxed" disabled={pending || cloud.workspaceReadOnly}
+          value={visibility} onCommit={changeVisibility}
+          options={[
+            { value: 'private', label: cloudLabels[locale][1] },
+            { value: 'team', label: t('pluginsView.tab.team') },
+          ]} />
       </div>
-      <div className={`chrome-publish-actions ${styles.publishedActions}`}>
-        <CloudButton
-          size="sm"
-          variant="primary"
-          disabled={disabled || copying}
-          aria-busy={copying || undefined}
-          onClick={onCopy}
-        >
-          {copying
-            ? t('fileViewer.copyingLink')
-            : copied
-              ? t('preview.shareCopied')
-              : t('fileViewer.copyShareLink')}
-        </CloudButton>
-      </div>
-      {feedback === 'failed' ? (
-        <p className={styles.copyHint} role="status">
-          {t('fileViewer.copyLinkManually')}
-        </p>
-      ) : null}
+      <p>{visibility === 'team' ? labels.teamHint : labels.privateHint}</p>
     </div>
   );
 }
 
-export function ShareTab({
-  cloudShare,
-  t,
-  copyShareLink,
-}: {
-  cloudShare: CloudShareProps;
-  t: ReturnType<typeof useT>;
-  copyShareLink: (url: string) => Promise<boolean>;
-}) {
-  const { client, projectId, capabilities, currentRevision, currentVersionId, workspaceReadOnly = false } = cloudShare;
-  const { locale } = useI18n();
+function ShareSettings({ cloud, onClose }: { cloud: CloudProjectContext; onClose: () => void }) {
+  const { client, project, workspaceReadOnly } = cloud;
+  const { projectId, currentVersionId, headRevision } = project;
+  const { canPublish, canStopShare } = cloudProjectAccess(project);
+  const { locale, t } = useI18n();
   const labels = cloudShareCopy(locale);
-  const { canPublish, canStopShare } = capabilities;
+  const controls = useCloudToolbar();
   const [publication, setPublication] = useState<DesignPublicationRecord | null>();
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState<Error | null>(null);
   const [pending, setPending] = useState<Command | null>(null);
+  const [prepareLink, setPrepareLink] = useState(true);
   const [copying, setCopying] = useState(false);
-  const [feedback, setFeedback] = useState<'copied' | 'failed' | null>(null);
   const sequence = useRef(0);
 
   useEffect(() => {
@@ -105,7 +89,6 @@ export function ShareTab({
     setPublication(undefined);
     setError(null);
     setPending(null);
-    setFeedback(null);
     setCopying(false);
     void client.getPublication(projectId).then(
       result => {
@@ -115,33 +98,26 @@ export function ShareTab({
         if (sequence.current === id) setError(reason instanceof Error ? reason : new Error());
       },
     );
-    return () => {
-      sequence.current++;
-    };
+    return () => { sequence.current++; };
   }, [client, projectId, retry]);
-
-  useEffect(() => {
-    if (feedback !== 'copied') return;
-    const timer = window.setTimeout(() => setFeedback(null), 1800);
-    return () => window.clearTimeout(timer);
-  }, [feedback]);
 
   async function copy(url: string) {
     const id = sequence.current;
     setCopying(true);
-    const ok = await copyShareLink(url).catch(() => false);
-    if (sequence.current === id) {
-      setCopying(false);
-      setFeedback(ok ? 'copied' : 'failed');
+    try {
+      await navigator.clipboard.writeText(url);
+      if (sequence.current === id) controls?.showToast(t('preview.shareCopied'), 'info');
+    } catch {
+      if (sequence.current === id) controls?.showToast(t('fileViewer.copyLinkManually'), 'error', 'feedback');
+    } finally {
+      if (sequence.current === id) setCopying(false);
     }
   }
 
   async function run(command: Command) {
-    if (pending) return;
+    if (pending || copying) return;
     const id = ++sequence.current;
     setPending(command);
-    setCopying(false);
-    setFeedback(null);
     setError(null);
     try {
       const requestId = crypto.randomUUID();
@@ -150,74 +126,96 @@ export function ShareTab({
           ? { requestId, versionId: currentVersionId ?? undefined }
           : { requestId };
       const result = await client[command](projectId, input);
-      if (sequence.current === id) setPublication(result);
+      if (sequence.current !== id) return;
+      setPublication(result);
+      if (command === 'publishProject' && result?.status === 'active') await copy(result.url);
     } catch (reason) {
-      if (sequence.current === id) setError(reason instanceof Error ? reason : new Error());
+      if (sequence.current === id) {
+        controls?.showToast(reason instanceof Error ? reason.message : t('fileViewer.publishFileConnectionFailed'), 'error');
+      }
     } finally {
       if (sequence.current === id) setPending(null);
     }
   }
 
-  function action(command: Command, label: string, primary = false) {
-    return (
-      <CloudButton
-        size="sm"
-        variant={primary ? 'primary' : 'secondary'}
-        disabled={!!pending}
-        aria-busy={pending === command}
-        onClick={() => void run(command)}
-      >
-        {label}
-      </CloudButton>
-    );
-  }
-
-  const outdated = Boolean(currentRevision && currentRevision !== publication?.sourceRevision);
+  if (!controls) return null;
+  const { MenuItem, Toggle } = controls;
+  const active = publication?.status === 'active';
+  const outdated = active && headRevision !== publication.sourceRevision;
+  const busy = Boolean(pending) || copying;
+  const allowPublish = canPublish && !workspaceReadOnly;
+  const canToggle = active ? canStopShare : allowPublish;
   return (
-    <div className={`chrome-unified-panel ${styles.panel} ${styles.cloud}`}>
-      {error && <div role="alert">{error.message || t('fileViewer.publishFileConnectionFailed')}</div>}
+    <div className={styles.panel}>
+      <div className={styles.heading}>
+        <strong>{t('common.share')}</strong>
+        {publication && allowPublish && (
+          <CloudToolbarMenu label={t('designs.menuMore')} trigger={
+            <Button size="xs" variant="ghost" icon={<RiMoreLine />} disabled={busy} aria-label={t('designs.menuMore')} />
+          }>
+            {active && <MenuItem icon={<RiRefreshLine />} onClick={() => void run('updatePublication')}>
+              {labels.update}
+            </MenuItem>}
+            <MenuItem icon={<RiLink />} onClick={() => void run('rotatePublication')}>
+              {active ? labels.reset : labels.replace}
+            </MenuItem>
+          </CloudToolbarMenu>
+        )}
+        <CloudToolbarButton label={t('common.close')} icon={<RiCloseLine />} onClick={onClose} />
+      </div>
+      <div className={styles.row}>
+        <strong>{labels.linkAccess}</strong>
+        {publication !== undefined && canToggle && (
+          <Toggle label={labels.linkAccess} checked={publication ? active : prepareLink} disabled={busy}
+            onCommit={enabled => {
+              // A new link is published only by the explicit generate-and-copy action.
+              if (!publication) setPrepareLink(enabled);
+              else void run(enabled ? 'resumePublication' : 'stopPublication');
+            }} />
+        )}
+      </div>
+      {error && <p role="alert">{error.message || t('fileViewer.publishFileConnectionFailed')}</p>}
       {publication === undefined ? (
-        error ? (
-          <CloudButton size="sm" variant="secondary" onClick={() => setRetry(value => value + 1)}>
-            {t('fileViewer.shareUpdateRetry')}
-          </CloudButton>
-        ) : (
-          <span role="status">{t('common.loading')}</span>
-        )
-      ) : publication === null ? (
-        canPublish ? (
-          <>
-            <span>{t('fileViewer.publishSingleFileDescription')}</span>
-            {action('publishProject', labels.publish, true)}
-          </>
-        ) : (
-          <span>{workspaceReadOnly ? labels.workspaceReadOnly : labels.restricted}</span>
-        )
-      ) : publication.status === 'stopped' ? (
-        <>
-          <span role="status">{labels.paused}</span>
-          {canPublish && action('resumePublication', labels.resume, true)}
-          {canPublish && action('rotatePublication', labels.replace)}
-        </>
+        error ? <Button size="sm" variant="secondary" onClick={() => setRetry(value => value + 1)}>
+          {t('fileViewer.shareUpdateRetry')}
+        </Button> : <p role="status">{t('common.loading')}</p>
+      ) : publication === null && !allowPublish ? (
+        <p>{workspaceReadOnly ? labels.workspaceReadOnly : labels.restricted}</p>
+      ) : publication?.status === 'stopped' ? (
+        <p role="status">{labels.paused}</p>
       ) : (
         <>
-          <PublishedLinkControls
-            url={publication.url}
-            copying={copying}
-            feedback={feedback}
-            disabled={!!pending}
-            onCopy={() => void copy(publication.url)}
-            t={t}
-          />
-          <div className={styles.linkAccessDescription} title={`${labels.generation} ${publication.generation}`}>
-            {labels.revision} <bdi>{publication.sourceRevision}</bdi>
-          </div>
-          {canPublish && outdated && <strong>{t('fileViewer.shareUpdateHint')}</strong>}
-          {canPublish && action('updatePublication', labels.update, outdated)}
-          {canPublish && action('rotatePublication', labels.reset)}
-          {(canStopShare || canPublish) && action('stopPublication', labels.stop)}
+          <p>{t('fileViewer.publishSingleFileDescription')}</p>
+          {publication && (
+            <div className={styles.link}>
+              <RiLink size={14} />
+              <a href={publication.url} target="_blank" rel="noopener noreferrer">{publication.url}</a>
+              <span>{labels.revision} <bdi>{publication.sourceRevision}</bdi></span>
+            </div>
+          )}
+          {active && (
+            <p>
+              {locale.startsWith('zh')
+                ? '访客打开链接可直接交互，并支持登录打点评论（自动同步回你的项目）。'
+                : 'Visitors can interact with the shared link and sign in to leave pinned comments that sync back to your project.'}
+            </p>
+          )}
+          <Button size="sm" variant="primary" className={styles.copy} aria-busy={busy}
+            disabled={busy || (!publication && !prepareLink)} icon={publication ? <RiFileCopyLine /> : <RiUpload2Line />}
+            onClick={() => publication ? void copy(publication.url) : void run('publishProject')}>
+            {copying ? t('fileViewer.copyingLink')
+              : publication ? t('fileViewer.copyShareLink') : labels.generate}
+          </Button>
+          {allowPublish && outdated && (
+            <>
+              <p>{t('fileViewer.shareUpdateHint')}</p>
+              <Button size="sm" variant="secondary" disabled={busy}
+                onClick={() => void run('updatePublication')}>{labels.update}</Button>
+            </>
+          )}
         </>
       )}
+      <WorkspaceVisibility cloud={cloud} />
     </div>
   );
 }

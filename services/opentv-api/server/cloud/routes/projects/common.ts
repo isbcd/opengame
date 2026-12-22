@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
+import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 
 export const name = z.string().trim().min(1).max(256).refine(s => !s.includes('\0'));
@@ -17,6 +18,23 @@ export const tvProjectReadableSql = (alias: string, wsTypeParam: string, memberP
 
 export const tvProjectWritableSql = (alias: string, wsTypeParam: string, memberParam: string) =>
   `(${wsTypeParam}::text <> 'team' OR ${alias}owner_member_id = ${memberParam})`;
+
+export async function checkTvProjectAccess(
+  db: Pick<Pool, 'query'> | Pick<PoolClient, 'query'>,
+  actor: Pick<WorkspaceActor, 'workspaceId' | 'workspaceType' | 'memberId'>,
+  projectId: string,
+): Promise<'writable' | 'readable' | 'hidden'> {
+  const wsType = actor.workspaceType ?? 'personal';
+  const { rows } = await db.query<{ owner_member_id: string; visibility: string }>(
+    `SELECT p.owner_member_id, p.visibility FROM tv_projects p
+    WHERE p.workspace_id = $1 AND p.project_id = $2
+      AND ${tvProjectReadableSql('p.', '$3', '$4')}`,
+    [actor.workspaceId, projectId, wsType, actor.memberId],
+  );
+  if (!rows.length) return 'hidden';
+  if (wsType !== 'team' || rows[0].owner_member_id === actor.memberId) return 'writable';
+  return 'readable';
+}
 
 class InvalidJson extends Error {}
 

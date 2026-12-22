@@ -1,8 +1,11 @@
 import { Worker } from 'bullmq';
+import { Redis } from 'ioredis';
 import { Pool } from 'pg';
+import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { metrics } from '../../metrics.ts';
 import { redis, runtime } from '../../runtime.ts';
 import { storage, temporaryKey } from '../../storage/index.ts';
+import { channel } from '../gen/queue.ts';
 import { processMedia, type MediaJob } from './jobs.ts';
 import { objects } from './objects.ts';
 import { mediaConfig } from './runtime.ts';
@@ -15,9 +18,80 @@ const store = storage(env, {
 });
 const monitor = metrics(env);
 const blobs = objects(store, env.S3_BUCKET!);
+const conn = redis(env);
+const events = new Redis(conn.url, { password: conn.password, maxRetriesPerRequest: 1 });
 const worker = new Worker<MediaJob | { workspaceId: string; uploadId: string }>('tv-worker-media', async job => {
   if ('kind' in job.data) {
-    return processMedia(db, blobs, config, job.data, job.attemptsMade + 1 < (job.opts.attempts ?? 1));
+    const retry = job.attemptsMade + 1 < (job.opts.attempts ?? 1);
+    const stitchJob = (job.data.kind === 'stitch' || job.data.kind === 'export') && job.data.writeToCanvas === true
+      ? job.data
+      : null;
+    try {
+      const result = await processMedia(db, blobs, config, job.data, retry);
+      if (result.updatedCanvas) {
+        await events.publish(
+          channel(result.workspaceId) + 'proj:' + result.updatedCanvas.projectId,
+          JSON.stringify({
+            type: 'canvas:updated',
+            projectId: result.updatedCanvas.projectId,
+            canvasId: result.updatedCanvas.canvasId,
+            timestamp: new Date().toISOString(),
+          }),
+        ).catch(() => {});
+      }
+      if (stitchJob && stitchJob.projectId && stitchJob.jobId) {
+        const canvasId = stitchJob.canvasId ?? result.updatedCanvas?.canvasId ?? '';
+        await events.publish(
+          channel(stitchJob.workspaceId) + 'proj:' + stitchJob.projectId,
+          JSON.stringify({
+            type: 'job:progress',
+            projectId: stitchJob.projectId,
+            canvasId,
+            nodeId: stitchJob.nodeId ?? '',
+            jobId: stitchJob.jobId,
+            payload: {
+              job: {
+                id: stitchJob.jobId,
+                runId: stitchJob.runId ?? '',
+                projectId: stitchJob.projectId,
+                canvasId,
+                nodeId: stitchJob.nodeId ?? '',
+                status: 'succeeded',
+              },
+            },
+            timestamp: new Date().toISOString(),
+          }),
+        ).catch(() => {});
+      }
+      return result;
+    } catch (error) {
+      if (stitchJob && stitchJob.projectId && stitchJob.jobId) {
+        const errorMessage = error instanceof Error ? sanitizeSafeText(error.message).slice(0, 500) : 'Media processing failed';
+        await events.publish(
+          channel(stitchJob.workspaceId) + 'proj:' + stitchJob.projectId,
+          JSON.stringify({
+            type: 'job:progress',
+            projectId: stitchJob.projectId,
+            canvasId: stitchJob.canvasId ?? '',
+            nodeId: stitchJob.nodeId ?? '',
+            jobId: stitchJob.jobId,
+            payload: {
+              job: {
+                id: stitchJob.jobId,
+                runId: stitchJob.runId ?? '',
+                projectId: stitchJob.projectId,
+                canvasId: stitchJob.canvasId ?? '',
+                nodeId: stitchJob.nodeId ?? '',
+                status: retry ? 'queued' : 'failed',
+                ...(retry ? {} : { errorCode: 'MEDIA_STITCH_FAILED', errorMessage }),
+              },
+            },
+            timestamp: new Date().toISOString(),
+          }),
+        ).catch(() => {});
+      }
+      throw error;
+    }
   }
   const { workspaceId, uploadId } = job.data;
   const { rows } = await db.query(`SELECT expected_sha256 FROM tv_upload_sessions
@@ -38,6 +112,7 @@ process.once('SIGTERM', async () => {
   try {
     await worker.close();
   } finally {
+    events.disconnect();
     store.client.destroy();
     await Promise.all([db.end(), monitor.close()]);
   }

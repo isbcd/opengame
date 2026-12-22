@@ -250,6 +250,24 @@ test(
           200,
         );
         assert.equal((await req(actor, 'GET', `/assets/${projP.id}/${assetPId}/file`)).status, 302);
+        const exportRes = await req(actor, 'GET', `/projects/${projP.id}/export`);
+        assert.equal(exportRes.status, 200);
+        assert.equal(exportRes.headers.get('content-type'), 'application/zip');
+      }
+      // While P is 'team': non-owner teammates & read-only actors cannot switch takes or trigger stitch on P (403).
+      for (const nonWriter of [admin, editorB, viewer, frozenOwnerA]) {
+        assert.equal(
+          (await req(nonWriter, 'POST', `/projects/${projP.id}/nodes/n1/takes/0`, {})).status,
+          403,
+        );
+        assert.equal(
+          (await req(nonWriter, 'POST', `/projects/${projP.id}/canvases/${canvasP.id}/nodes/n1/takes/0`, {})).status,
+          403,
+        );
+        assert.equal(
+          (await req(nonWriter, 'POST', `/projects/${projP.id}/canvases/${canvasP.id}/stitch`, {})).status,
+          403,
+        );
       }
       // Outsider in another workspace sees NOTHING (404).
       assert.equal((await req(outsider, 'GET', `/projects/${projP.id}`)).status, 404);
@@ -394,6 +412,24 @@ test(
           404,
         );
         assert.equal((await req(teammate, 'GET', `/assets/${projP.id}/${assetPId}/file`)).status, 404);
+        assert.equal((await req(teammate, 'GET', `/projects/${projP.id}/export`)).status, 404);
+        assert.equal((await req(teammate, 'POST', `/projects/${projP.id}/export`, { mode: 'full' })).status, 404);
+        assert.equal(
+          (await req(teammate, 'POST', `/projects/${projP.id}/nodes/n1/takes/0`, {})).status,
+          teammate.writable ? 404 : 403,
+        );
+        assert.equal(
+          (await req(teammate, 'POST', `/projects/${projP.id}/canvases/${canvasP.id}/nodes/n1/takes/0`, {})).status,
+          teammate.writable ? 404 : 403,
+        );
+        assert.equal(
+          (await req(teammate, 'POST', `/projects/${projP.id}/canvases/${canvasP.id}/stitch`, {})).status,
+          teammate.writable ? 404 : 403,
+        );
+        assert.equal(
+          (await req(teammate, 'GET', `/projects/${projP.id}/canvases/${canvasP.id}/stitch/${randomUUID()}`)).status,
+          404,
+        );
       }
 
       // Copy from now-private P into B's Q fails 404:

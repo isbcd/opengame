@@ -21,6 +21,7 @@ import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
 import { Tooltip } from '../components/ui/Tooltip';
 import { PlayableAdPreview } from './PlayableAdPreview';
+import { DesignSystemPalettePopover } from './DesignSystemPalettePopover';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -54,25 +55,8 @@ import type { SuperAgentCreationModeId, SuperAgentModeSpec } from './ModeResourc
 import { DESIGN_DECK_ITEMS, DesignDeckArtwork } from './DesignModuleDeck';
 import type { ResourceCategoryTab } from './ResourcePickerDialog';
 
-export type DesignModeFormat = 'html' | 'image';
-export type DesignViewportTarget = 'responsive' | 'desktop' | 'tablet' | 'mobile';
-export type ImageDesignScene = 'text-to-image' | 'image-edit' | 'remove-background' | 'relight' | 'image-blend';
-export type ImageDesignStyle = 'auto' | 'photorealistic' | 'editorial' | '3d-render' | 'illustration' | 'poster' | 'minimalist';
-export type ImageDesignLighting = 'auto' | 'studio' | 'natural' | 'dramatic' | 'neon' | 'warm';
-export type ImageDesignBackground = 'auto' | 'transparent' | 'solid';
-export type HtmlDesignStyle = 'auto' | 'minimal' | 'editorial' | 'saas' | 'bento' | 'brutalist';
-export type HtmlDesignTheme = 'auto' | 'light' | 'dark' | 'both';
-export type HtmlDesignMotion = 'subtle' | 'expressive';
-export type DocPaperFormat = 'a4' | 'letter' | 'report';
-export type WebCloneFidelity = 'faithful' | 'brand-remix' | 'responsive-refresh';
-export type LiveArtifactView = 'kpi' | 'charts' | 'table';
-export type WebglSceneType = 'particles' | 'product-3d' | 'shader' | 'hero';
-export type WebglInteractionType = 'pointer' | 'orbit' | 'scroll';
-export type ResearchDeliverableFormat = 'report' | 'decision-room' | 'deck' | 'memo';
-export type ResearchDepth = 'quick' | 'balanced' | 'deep';
-export type VisualizationType = 'dashboard' | 'chart' | 'infographic' | 'diagram' | 'webgl';
-export type VisualizationEngine = 'html-svg' | 'd3' | 'webgl';
-export type VisualizationStyle = 'editorial' | 'minimal' | 'dark-terminal' | 'bento';
+import type { DesignModeFormat, DesignViewportTarget, DocPaperFormat, HtmlDesignMotion, HtmlDesignStyle, HtmlDesignTheme, ImageDesignBackground, ImageDesignLighting, ImageDesignScene, ImageDesignStyle, LiveArtifactView, ResearchDeliverableFormat, ResearchDepth, VisualizationEngine, VisualizationStyle, VisualizationType, WebCloneFidelity, WebglInteractionType, WebglSceneType } from './modeComposerTypes';
+export type { DesignModeFormat, DesignViewportTarget, DocPaperFormat, HtmlDesignMotion, HtmlDesignStyle, HtmlDesignTheme, ImageDesignBackground, ImageDesignLighting, ImageDesignScene, ImageDesignStyle, LiveArtifactView, ResearchDeliverableFormat, ResearchDepth, VisualizationEngine, VisualizationStyle, VisualizationType, WebCloneFidelity, WebglInteractionType, WebglSceneType } from './modeComposerTypes';
 
 const MOTION_DURATIONS = ['5s', '8s', '10s', '12s', '15s', '20s', '30s'] as const;
 
@@ -88,6 +72,8 @@ export type ModeComposerOptions = {
   designViewport: DesignViewportTarget;
   designStyle: HtmlDesignStyle;
   designTheme: HtmlDesignTheme;
+  designSystemId: string | null;
+  designSystemName: string | null;
   designMotion: HtmlDesignMotion;
   deckSpeakerNotes: boolean;
   docPaper: DocPaperFormat;
@@ -236,6 +222,8 @@ export const DEFAULT_MODE_COMPOSER_OPTIONS: ModeComposerOptions = {
   designViewport: 'responsive',
   designStyle: 'auto',
   designTheme: 'auto',
+  designSystemId: null,
+  designSystemName: null,
   designMotion: 'subtle',
   deckSpeakerNotes: true,
   docPaper: 'a4',
@@ -653,6 +641,7 @@ export function buildDesignHiddenDirective(
   const detailNotes: string[] = [];
   if (options.designStyle !== 'auto') detailNotes.push(`style=${HTML_DESIGN_STYLE_LABELS[options.designStyle]}`);
   if (options.designTheme !== 'auto') detailNotes.push(`theme=${HTML_DESIGN_THEME_LABELS[options.designTheme]}`);
+  if (options.designSystemId) detailNotes.push(`designSystemId="${options.designSystemId}"`);
   if (hasDesignMotion(options.designScenario)) {
     detailNotes.push(`motion=${HTML_DESIGN_MOTION_LABELS[options.designMotion]}`);
   } else if (options.designScenario === 'deck') {
@@ -1165,6 +1154,15 @@ export function buildModeContextTags(
     }
     addChoice('designStyle', HTML_DESIGN_STYLE_LABELS[options.designStyle]);
     addChoice('designTheme', HTML_DESIGN_THEME_LABELS[options.designTheme]);
+    if (options.designSystemId) {
+      tags.push({
+        kind: 'param',
+        optionKey: 'designSystemId',
+        label: options.designSystemName || options.designSystemId,
+        designSystemId: options.designSystemId,
+        source: source('designSystemId'),
+      });
+    }
     add('webReferenceUrl', designReferenceUrl(options));
   } else if (mode.id === 'design' || mode.id === 'image') {
     if (mode.id === 'design') add('designFormat', t('Image design'));
@@ -1276,6 +1274,7 @@ export function ModeComposerTopBar({
     | 'design-viewport'
     | 'design-deck'
     | 'design-style'
+    | 'design-system-palette'
     | 'design-image-scene'
     | 'design-image-style'
     | 'research-format'
@@ -1668,6 +1667,8 @@ export function ModeComposerTopBar({
       t('Motion'), HTML_DESIGN_MOTION_LABELS, options.designMotion, designMotion => onChange({ designMotion }),
       'om-sa-two-column-choices',
     );
+
+    const renderDesignSystemMenu = () => <DesignSystemPalettePopover selectedId={options.designSystemId} selectedName={options.designSystemName} disabled={disabled} open={openMenu === 'design-system-palette'} onOpenChange={next => setOpenMenu(next ? 'design-system-palette' : null)} onSelect={sys => onChange({ designSystemId: sys?.id ?? null, designSystemName: sys?.name ?? null }, sys ? ['designSystemId'] : [])} />;
 
     const renderStyleMenu = () => (
       <Popover
@@ -2095,6 +2096,7 @@ export function ModeComposerTopBar({
           ) : renderViewportMenu()}
 
           {renderStyleMenu()}
+          {renderDesignSystemMenu()}
         </div>
       );
     }
@@ -2370,6 +2372,7 @@ export function ModeComposerTopBar({
 
             {/* Pill 4: Visual style & Theme */}
             {renderStyleMenu()}
+            {renderDesignSystemMenu()}
           </>
         ) : (
           <>

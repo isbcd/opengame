@@ -143,6 +143,11 @@ export const designClient = {
     const qs = search.toString();
     return requestJson<{ systems: DesignSystemSummary[] }>(`${designRoutes.catalogSystems}${qs ? `?${qs}` : ''}`);
   },
+  getSystem: (id: string, signal?: AbortSignal) =>
+    requestJson<{ system: DesignSystemSummary & { designMd: string; tokensCss: string | null } }>(
+      designRoutes.catalogSystem(id),
+      { signal },
+    ),
   listSkills: (params: { scenario?: string; q?: string } = {}) => {
     const key = designSkillsKey(params);
     if (isClientCacheEnabled()) {

@@ -1552,5 +1552,16 @@
   "Polish copy, layout details, or export format…": "Refinar textos, detalhes de layout ou formato de exportação…",
   "Saved unsent draft from previous workspace: {preview}": "Rascunho não enviado do espaço de trabalho anterior salvo: {preview}",
   "{count} unsent attachment(s) cleared after workspace switch": "{count} anexo(s) não enviado(s) limpo(s) após a troca de espaço de trabalho",
-  "Copy draft": "Copiar rascunho"
+  "Copy draft": "Copiar rascunho",
+  "Archived project — read-only. You can ask Super Agent to inspect or explain it.": "Projeto arquivado — somente leitura. Você pode pedir ao Super Agent para inspecioná-lo ou explicá-lo.",
+  "Read-only workspace — you can ask Super Agent questions, but edits are disabled.": "Espaço de trabalho somente leitura — você pode fazer perguntas ao Super Agent, mas edições estão desativadas.",
+  "Read-only project — Super Agent can inspect or explain it. Fork to make edits.": "Projeto somente leitura — o Super Agent pode inspecioná-lo ou explicá-lo. Faça um Fork para editar.",
+  "Read-only project — Super Agent can inspect or explain it, but cannot modify it directly.": "Projeto somente leitura — o Super Agent pode inspecioná-lo ou explicá-lo, mas não modificá-lo diretamente.",
+  "Fork to edit": "Fazer Fork para editar",
+  "Forking…": "Fazendo Fork…",
+  "Could not fork this project. Try again.": "Não foi possível fazer Fork deste projeto. Tente novamente.",
+  "Ask Super Agent about \"{title}\", or Fork first to request edits…": "Pergunte ao Super Agent sobre \"{title}\" ou faça um Fork primeiro para solicitar edições…",
+  "Ask Super Agent to inspect or explain \"{title}\"…": "Peça ao Super Agent para inspecionar ou explicar \"{title}\"…",
+  "Ask Super Agent about this project, or Fork first to request edits…": "Pergunte ao Super Agent sobre este projeto ou faça um Fork primeiro para solicitar edições…",
+  "Ask Super Agent to inspect or explain this read-only project…": "Peça ao Super Agent para inspecionar ou explicar este projeto somente leitura…"
 }

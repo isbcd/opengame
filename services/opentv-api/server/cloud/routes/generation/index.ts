@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { Pool } from 'pg';
+import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { adaptErrorCode, adaptErrorKey, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
 import { resolveSessionSecret, type CloudEnv } from '../../auth/session.ts';
@@ -9,7 +10,16 @@ import { InvalidGraph } from '../../workers/gen/plan.ts';
 import { channel, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import { cancel, start } from './runs.ts';
 
-export function generation(db: Pool, connection?: Transport) {
+export interface GenerationRoutesOptions {
+  /** Maximum lifetime of an SSE connection before emitting a graceful reconnect event (default 60s). */
+  readonly sseMaxLifetimeMs?: number;
+  /** Interval between SSE keepalive comments (default 15s). */
+  readonly sseHeartbeatMs?: number;
+}
+
+export function generation(db: Pool, connection?: Transport, options: GenerationRoutesOptions = {}) {
+  const sseMaxLifetimeMs = options.sseMaxLifetimeMs ?? 60000;
+  const sseHeartbeatMs = options.sseHeartbeatMs ?? 15000;
   // The shared router mounts generation(db). Defer opening Redis until the first use.
   function bus() {
     if (!connection) {
@@ -37,8 +47,19 @@ export function generation(db: Pool, connection?: Transport) {
       const { id: jobId, runId } = result.jobs[0];
       return c.json({ jobId, runId, jobs: result.jobs }, 202);
     } catch (error) {
-      if (error instanceof SyntaxError || error instanceof InvalidGraph) return c.json({ error: 'Invalid generation input' }, 422);
-      throw error;
+      if (error instanceof SyntaxError || error instanceof InvalidGraph) {
+        const message = 'Invalid generation input. / 生成参数无效。';
+        return c.json({ error: message, errorCode: 'INVALID_GENERATION_INPUT', message }, 422);
+      }
+      const raw = error instanceof Error ? sanitizeSafeText(error.message) : '';
+      console.error('[opentv-generation-dispatch-failed]', {
+        workspaceId: actor.workspaceId,
+        projectId: c.req.param('project'),
+        canvasId: c.req.param('canvas'),
+        ...(raw ? { detail: raw } : {}),
+      });
+      const message = 'Generation service temporarily unavailable. / 生成服务暂时不可用，请稍后重试。';
+      return c.json({ error: message, errorCode: 'GENERATION_DISPATCH_FAILED', message }, 503);
     }
   });
   app.get('/events', async c => {
@@ -48,20 +69,36 @@ export function generation(db: Pool, connection?: Transport) {
     const subscriber = bus().client.duplicate();
     return streamSSE(c, async stream => {
       const { promise, resolve } = Promise.withResolvers<void>();
-      stream.onAbort(resolve);
+      let expired = false;
+      let aborted = false;
+      stream.onAbort(() => {
+        aborted = true;
+        resolve();
+      });
       subscriber.on('error', resolve);
       subscriber.on('pmessage', (_pattern, topic, message) => {
         if (topic.startsWith(prefix) && (!project || topic === prefix + 'proj:' + project)) {
           void stream.writeSSE({ data: message });
         }
       });
-      // Bound membership lifetime even on idle streams. Reconnect rechecks the OIDC session.
-      const expiry = setTimeout(resolve, 60000);
-      const heartbeat = setInterval(() => void stream.write(': keepalive\n\n'), 15000);
+      // Bound membership lifetime even on idle streams. Emit a graceful reconnect event
+      // before closing so clients refresh the OIDC session without reporting a network drop.
+      const expiry = setTimeout(() => {
+        expired = true;
+        resolve();
+      }, sseMaxLifetimeMs);
+      const heartbeat = setInterval(() => void stream.write(': keepalive\n\n'), sseHeartbeatMs);
       try {
         await subscriber.psubscribe(prefix + '*');
         await stream.write(': connected\n\n');
         await promise;
+        if (expired && !aborted) {
+          await stream.writeSSE({
+            event: 'reconnect',
+            data: JSON.stringify({ type: 'reconnect', reason: 'session_refresh', retryMs: 1000 }),
+            retry: 1000,
+          });
+        }
       } finally {
         clearTimeout(expiry);
         clearInterval(heartbeat);

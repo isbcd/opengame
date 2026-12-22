@@ -1,10 +1,14 @@
-import { useId } from 'react';
+import { useEffect, useId, useState } from 'react';
+import { RiCheckLine } from 'open-design-ui-tabs/icons';
+import type { DesignCloudProjectController } from '../../providers/design-cloud-controller';
+import { useCloudToolbar } from './CloudToolbarButton';
 import { useI18n } from '../../i18n';
 import type { DesignCommentRecord, DesignVersionRecord } from '../../providers/design-cloud-client';
 import styles from './CloudVersionList.module.css';
 
-interface Props {
-  history?: DesignVersionRecord[];
+export interface CloudVersionListProps {
+  controller: Pick<DesignCloudProjectController, 'listVersions'>;
+  headRevision: string;
   versionId?: string;
   disabled: boolean;
   memberId?: string;
@@ -17,12 +21,30 @@ function readable(name: string | null | undefined, row: DesignVersionRecord) {
   return value !== row.created_by_member_id && value !== row.created_by_app_user_id ? value : undefined;
 }
 
-export function CloudVersionList({ history, versionId, disabled, memberId, authors, onSelect }: Props) {
+export function CloudVersionList({
+  controller, headRevision, versionId, disabled, memberId, authors, onSelect,
+}: CloudVersionListProps) {
   const { locale, t } = useI18n();
   const id = useId();
+  const MenuItem = useCloudToolbar()?.MenuItem;
+  const [history, setHistory] = useState<DesignVersionRecord[] | null>();
 
-  if (!history) return <>{t('fileViewer.versions.loading')}</>;
-  if (!history.length) return <>{t('fileViewer.versions.empty')}</>;
+  useEffect(() => {
+    const abort = new AbortController();
+    setHistory(undefined);
+    void controller.listVersions({ signal: abort.signal }).then(
+      rows => { if (!abort.signal.aborted) setHistory(rows); },
+      () => { if (!abort.signal.aborted) setHistory(null); },
+    );
+    return () => abort.abort();
+  }, [controller, headRevision]);
+
+  if (!MenuItem) return null;
+  if (!history?.length) {
+    const message = history === undefined ? t('fileViewer.versions.loading')
+      : history === null ? t('fileViewer.versions.loadFailed') : t('fileViewer.versions.empty');
+    return <div className={styles.status} role="status">{message}</div>;
+  }
 
   const zh = locale.startsWith('zh');
   const tw = locale === 'zh-TW';
@@ -56,7 +78,7 @@ export function CloudVersionList({ history, versionId, disabled, memberId, autho
   });
 
   return (
-    <div className={styles.list}>
+    <>
       {history.map(row => {
         const member = row.created_by_member_id;
         const self = Boolean(member && member === memberId);
@@ -64,42 +86,40 @@ export function CloudVersionList({ history, versionId, disabled, memberId, autho
           readable(row.created_by_display_name, row) ||
           readable(names.get(member), row) ||
           (self ? t('chat.you') : t('comment.authorRole.member') + (member ? ' · ' + member.slice(-4) : ''));
-        const label = row.label || row.summary;
         const title = t('fileViewer.versions.versionLabel', { version: row.shelf_revision });
+        const duplicate = 'v' + row.shelf_revision;
+        const label = [row.label, row.summary].map(value => value?.trim()).find(value =>
+          value && value !== title && value !== row.source && value.toLowerCase() !== duplicate.toLowerCase(),
+        );
         const date = Date.parse(row.created_at);
         const description = id + row.version_id;
+        const timestamp = Number.isFinite(date) ? description + '-time' : undefined;
+        const selected = versionId === row.version_id;
         return (
-          <button
+          <MenuItem
             key={row.version_id}
-            type="button"
+            className={styles.item}
             disabled={disabled}
-            aria-current={versionId === row.version_id}
+            aria-current={selected}
             aria-label={label ? title + ' ' + label : title}
-            aria-describedby={description}
+            aria-describedby={timestamp ? description + ' ' + timestamp : description}
             onClick={() => onSelect(row)}
           >
             <span className={styles.heading}>
               <strong>{title}</strong>
-              {label && (
-                <span className={styles.truncate} title={label}>
-                  {label}
-                </span>
+              {selected && <RiCheckLine aria-hidden="true" size={14} />}
+              {label && <span className={styles.truncate} dir="auto">{label}</span>}
+              {timestamp && (
+                <time id={timestamp} dateTime={row.created_at} aria-label={full.format(date)}>{compact.format(date)}</time>
               )}
             </span>
             <span id={description} className={styles.meta}>
-              {row.source && <span className={styles.badge}>{sources[row.source]}</span>}
-              <span className={styles.truncate} dir="auto" title={name}>
-                {name}
-              </span>
-              {Number.isFinite(date) && (
-                <time dateTime={row.created_at} title={full.format(date)}>
-                  {compact.format(date)}
-                </time>
-              )}
+              {row.source && <span>{sources[row.source]}</span>}
+              <span className={styles.truncate} dir="auto">{name}</span>
             </span>
-          </button>
+          </MenuItem>
         );
       })}
-    </div>
+    </>
   );
 }

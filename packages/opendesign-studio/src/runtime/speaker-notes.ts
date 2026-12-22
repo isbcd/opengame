@@ -40,7 +40,8 @@ export function normalizeSpeakerNotes(notes: readonly string[], slideCount = 0):
 export function extractSpeakerNotesFromHtml(source: string | null | undefined, slideCount = 0): string[] {
   if (!source) return normalizeSpeakerNotes([], slideCount);
   const jsonNotes = extractSpeakerNotesJson(source);
-  if (jsonNotes.length > 0) return normalizeSpeakerNotes(jsonNotes, slideCount);
+  // A saved empty array clears the last inline note. Only fall back when no valid JSON exists.
+  if (jsonNotes !== null) return normalizeSpeakerNotes(jsonNotes, slideCount);
   const inlineNotes = extractInlineSlideNotes(source);
   if (inlineNotes.length > 0) return normalizeSpeakerNotes(inlineNotes, slideCount);
   return normalizeSpeakerNotes([], slideCount);
@@ -52,35 +53,16 @@ export function removeSpeakerNotesFromHtml(source: string): string {
   return `${source.slice(0, block.start)}${source.slice(block.end)}`;
 }
 
-/**
- * Removes the speaker-notes block together with the whitespace that sits
- * directly around it. `upsertSpeakerNotesInHtml` pads its insertion with
- * newlines, so plain block removal is not its inverse — it leaves the padding
- * behind and a document that only gained notes no longer compares equal to the
- * one before. Consuming the adjacent whitespace makes the two round-trip.
- */
+// Undo exactly the two newlines inserted by upsertSpeakerNotesInHtml. Consuming
+// pre-existing whitespace too would reload decks on their first notes edit.
 function removeSpeakerNotesBlockAndPadding(source: string): string {
   const block = findSpeakerNotesScriptBlock(source);
   if (!block) return source;
-  let start = block.start;
-  let end = block.end;
-  while (start > 0 && /\s/.test(source[start - 1] ?? '')) start--;
-  while (end < source.length && /\s/.test(source[end] ?? '')) end++;
-  return `${source.slice(0, start)}${source.slice(end)}`;
+  const padded = source[block.start - 1] === '\n' && source[block.end] === '\n';
+  const padding = padded ? 1 : 0;
+  return source.slice(0, block.start - padding) + source.slice(block.end + padding);
 }
 
-/**
- * True when two versions of a document differ ONLY inside the speaker-notes
- * block. Notes live in a `<script type="application/json">` the browser never
- * renders, so such a difference is invisible on the page: callers that would
- * otherwise re-render or reload a preview can skip the work entirely.
- *
- * Both sides are reduced by the same block-and-padding removal and the
- * remainder must be byte-identical, so a real visual change can never be
- * mistaken for a notes-only one. The one theoretical blind spot is a
- * whitespace-only difference immediately around the block inside a `<pre>`,
- * where whitespace is significant — the notes script is never emitted there.
- */
 export function sourcesDifferOnlyInSpeakerNotes(a: string, b: string): boolean {
   if (a === b) return false;
   return removeSpeakerNotesBlockAndPadding(a) === removeSpeakerNotesBlockAndPadding(b);
@@ -585,11 +567,11 @@ export function buildSpeakerNotesPresenterHtml(options: {
 </html>`;
 }
 
-function extractSpeakerNotesJson(source: string): string[] {
+function extractSpeakerNotesJson(source: string): string[] | null {
   const block = findSpeakerNotesScriptBlock(source);
-  if (!block) return [];
+  if (!block) return null;
   const raw = block.body.trim();
-  if (!raw) return [];
+  if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) return parsed.map((item) => String(item ?? '').trim());
@@ -602,7 +584,7 @@ function extractSpeakerNotesJson(source: string): string[] {
     // the speaker-notes tag; treating that tail as plain text produced long
     // garbage notes in template-created decks.
   }
-  return [];
+  return null;
 }
 
 function findSpeakerNotesScriptBlock(source: string): ScriptBlock | null {
@@ -758,6 +740,13 @@ export function estimateHtmlSlideCount(html: string): number {
   return 1;
 }
 
+export const PREVIEW_SLIDE_SELECTORS = [
+  'deck-stage > section, deck-stage > [data-screen-label], deck-stage > .slide',
+  'section.slide, div.slide, article.slide, .deck-slide, .ppt-slide',
+  'section[data-slide], div[data-slide], article[data-slide], section[data-slide-id], div[data-slide-id], article[data-slide-id], section[data-slide-index], div[data-slide-index], article[data-slide-index]',
+  'section[data-screen-label]',
+] as const;
+
 /**
  * Collect top-level slide elements from a live preview document in DOM order,
  * excluding nested `.slide` wrappers and editor overlay nodes.
@@ -785,23 +774,10 @@ export function collectPreviewSlideElements(doc: Document): HTMLElement[] {
     return result;
   };
 
-  const stageSlides = filterTopLevel(
-    doc.querySelectorAll('deck-stage > section, deck-stage > [data-screen-label], deck-stage > .slide'),
-  );
-  if (stageSlides.length > 0) return stageSlides;
-
-  const classSlides = filterTopLevel(
-    doc.querySelectorAll('section.slide, div.slide, article.slide, .deck-slide, .ppt-slide'),
-  );
-  if (classSlides.length > 0) return classSlides;
-
-  const dataSlides = filterTopLevel(
-    doc.querySelectorAll('section[data-slide], div[data-slide], article[data-slide], section[data-slide-id], div[data-slide-id], article[data-slide-id], section[data-slide-index], div[data-slide-index], article[data-slide-index]'),
-  );
-  if (dataSlides.length > 0) return dataSlides;
-
-  const screenLabels = filterTopLevel(doc.querySelectorAll('section[data-screen-label]'));
-  if (screenLabels.length >= 2) return screenLabels;
+  for (const selector of PREVIEW_SLIDE_SELECTORS) {
+    const slides = filterTopLevel(doc.querySelectorAll(selector));
+    if (slides.length) return slides.length === 1 && selector === 'section[data-screen-label]' ? [] : slides;
+  }
   return [];
 }
 

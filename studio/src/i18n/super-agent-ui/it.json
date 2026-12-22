@@ -1552,5 +1552,16 @@
   "Polish copy, layout details, or export format…": "Rifinisci testi, dettagli di layout o formato di esportazione…",
   "Saved unsent draft from previous workspace: {preview}": "Bozza non inviata dello spazio di lavoro precedente salvata: {preview}",
   "{count} unsent attachment(s) cleared after workspace switch": "{count} allegato/i non inviato/i rimosso/i dopo il cambio di spazio di lavoro",
-  "Copy draft": "Copia bozza"
+  "Copy draft": "Copia bozza",
+  "Archived project — read-only. You can ask Super Agent to inspect or explain it.": "Progetto archiviato — sola lettura. Puoi chiedere a Super Agent di ispezionarlo o spiegarlo.",
+  "Read-only workspace — you can ask Super Agent questions, but edits are disabled.": "Area di lavoro in sola lettura — puoi fare domande a Super Agent, ma le modifiche sono disabilitate.",
+  "Read-only project — Super Agent can inspect or explain it. Fork to make edits.": "Progetto in sola lettura — Super Agent può ispezionarlo o spiegarlo. Fai un Fork per modificarlo.",
+  "Read-only project — Super Agent can inspect or explain it, but cannot modify it directly.": "Progetto in sola lettura — Super Agent può ispezionarlo o spiegarlo, ma non modificarlo direttamente.",
+  "Fork to edit": "Fork per modificare",
+  "Forking…": "Fork in corso…",
+  "Could not fork this project. Try again.": "Impossibile eseguire il Fork del progetto. Riprova.",
+  "Ask Super Agent about \"{title}\", or Fork first to request edits…": "Chiedi a Super Agent informazioni su \"{title}\" o fai prima un Fork per richiedere modifiche…",
+  "Ask Super Agent to inspect or explain \"{title}\"…": "Chiedi a Super Agent di ispezionare o spiegare \"{title}\"…",
+  "Ask Super Agent about this project, or Fork first to request edits…": "Chiedi a Super Agent informazioni su questo progetto o fai prima un Fork per richiedere modifiche…",
+  "Ask Super Agent to inspect or explain this read-only project…": "Chiedi a Super Agent di ispezionare o spiegare questo progetto in sola lettura…"
 }

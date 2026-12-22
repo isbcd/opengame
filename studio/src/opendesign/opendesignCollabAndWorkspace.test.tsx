@@ -2,7 +2,6 @@
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CloudProjectActions as CollabCloudProjectActions } from '../../../packages/opendesign-studio/src/collab/CloudProjectActions';
 import { cloudLabels } from '../../../packages/opendesign-studio/src/collab/cloud-labels';
 import { PresenceBar } from '../../../packages/opendesign-studio/src/collab/PresenceBar';
 import {
@@ -10,10 +9,13 @@ import {
   openBrowserMembersConsole,
 } from '../../../packages/opendesign-studio/src/collab/browser-workspace';
 import { isBrowserWorkspace } from '../../../packages/opendesign-studio/src/collab/workspace-identity';
+import { CloudComments } from '../../../packages/opendesign-studio/src/comments/CloudComments';
 import { CloudCommentStream } from '../../../packages/opendesign-studio/src/comments/CloudCommentStream';
 import { useCloudComments, type CloudCommentScope } from '../../../packages/opendesign-studio/src/comments/useCloudComments';
 import { teamConsoleUrl } from '../../../packages/opendesign-studio/src/components/EntryNavRail';
+import { CloudDesignLanding } from '../../../packages/opendesign-studio/src/components/cloud/CloudDesignLanding';
 import { CloudProjectActions } from '../../../packages/opendesign-studio/src/components/cloud/CloudProjectActions';
+import { CloudStudio } from '../../../packages/opendesign-studio/src/components/cloud/CloudStudio';
 import { projectMoveCopy } from '../../../packages/opendesign-studio/src/components/cloud/project-move-copy';
 import { CloudVisualEditPanel } from '../../../packages/opendesign-studio/src/components/cloud/CloudVisualEditPanel';
 import { CloudWorkspaceSwitcher } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspaceSwitcher';
@@ -26,15 +28,19 @@ import {
 } from '../../../packages/opendesign-studio/src/edit-mode/cloud-visual-engine';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
 import { OPEN_DESIGN_MESSAGES } from '../../../packages/opendesign-studio/src/i18n/messages';
-import type {
-  DesignCloudClient,
-  DesignCommentRecord,
-  DesignProjectDetail,
-  DesignProjectState,
-  DesignProjectSummary,
+import {
+  createDesignCloudClient,
+  type DesignCloudClient,
+  type DesignCommentRecord,
+  type DesignProjectDetail,
+  type DesignProjectState,
+  type DesignProjectSummary,
+  type DesignVersionRecord,
 } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import { createDesignCloudProjectController } from '../../../packages/opendesign-studio/src/providers/design-cloud-controller';
 import type { WorkspaceCollabContext } from '../../../packages/opendesign-studio/src/shims/contracts';
+import { OpenDesignToolbarProvider } from './openDesignToolbar';
+import { cloudExportMenuItems } from '../../../packages/opendesign-studio/src/components/FileViewer';
 
 const activeRoots: Array<{ root: Root; container: HTMLElement }> = [];
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -76,7 +82,7 @@ function setTextareaValue(textarea: HTMLTextAreaElement, value: string): void {
   textarea.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-function makeDualSessionResponse(activeWorkspaceId: string, includeTeam = true, teamWriteAccess: 'writable' | 'read_only' = 'writable') {
+function makeDualSessionResponse(activeWorkspaceId: string, includeTeam = true, teamWriteAccess: 'writable' | 'read_only' | 'unknown' = 'writable') {
   return {
     authenticated: true,
     user: {
@@ -115,6 +121,224 @@ function makeDualSessionResponse(activeWorkspaceId: string, includeTeam = true, 
     ],
   };
 }
+
+function mountEditorToolbar({
+  locale = 'zh-CN', visibility = 'team', workspaceType = 'team', manage = true,
+}: {
+  locale?: 'zh-CN' | 'en';
+  visibility?: DesignProjectDetail['visibility'];
+  workspaceType?: 'team' | 'personal';
+  manage?: boolean;
+} = {}) {
+  const client = createDesignCloudClient('team', undefined, 'owner');
+  const project: DesignProjectDetail = {
+    projectId: 'example', workspaceId: 'team', ownerMemberId: 'owner', isOwner: true,
+    title: 'Demo', entryPath: 'index.html', projectMode: 'editable', visibility, filesManifest: [],
+    createdAt: '', updatedAt: '', headRevision: '1', currentVersionId: null, templateId: null, description: '',
+    capabilities: {
+      canWrite: true, canComment: true, canExport: true, canFork: true,
+      canManageProject: manage, canPublish: manage, canRestoreVersion: true, canStopShare: manage,
+    },
+  };
+  const state = createDesignCloudProjectController({ client, projectId: project.projectId }).getState();
+  const toggle = vi.fn();
+  const reload = vi.fn();
+  const version: DesignVersionRecord = {
+    version_id: 'second', project_id: project.projectId, shelf_revision: '2', source: 'agent',
+    label: 'v2', summary: '', restored_from_version_id: null, request_id: null, created_by_app_user_id: 'u',
+    created_by_member_id: 'owner', files_manifest: [], created_at: '2026-12-21T06:15:00Z',
+  };
+  const listVersions = vi.fn(async () => [
+    version, { ...version, shelf_revision: '1', version_id: 'first', source: 'init' as const, label: '自定义名称' },
+  ]);
+  const onSelect = vi.fn();
+  const onExport = vi.fn();
+  const onOpenChange = vi.fn();
+  const onVisibilityChange = vi.fn();
+  function Editor() {
+    const comments = useCloudComments(undefined);
+    return <CloudStudio companion embedded cloud={{ client, project, workspaceType, onVisibilityChange, onForkSuccess: vi.fn() }}
+      comments={comments} state={state} manifest={project.filesManifest} path={project.entryPath}
+      versionMenu={{ controller: { listVersions }, versionId: version.version_id, onSelect }}
+      exportMenu={{ items: cloudExportMenuItems(project.capabilities), onOpenChange, onExport }}
+      toggle={toggle} onReload={reload} onSourceChange={vi.fn()} onSelectFile={vi.fn()} onFilesOpenChange={vi.fn()}
+      source={false} annotate={false} pending={false} dirty={false} revoked={false} historical={false}
+      notices={null} children={null} />;
+  }
+  const { container } = mount(
+    <OpenDesignLocaleProvider locale={locale}>
+      <OpenDesignToolbarProvider><Editor /></OpenDesignToolbarProvider>
+    </OpenDesignLocaleProvider>,
+  );
+  const header = container.querySelector('header')!;
+  return { header, toggle, reload, listVersions, onSelect, onExport, onOpenChange, version, client, project, onVisibilityChange };
+}
+
+it('shows a red badge only for new comments from others, isolated by project and viewer', () => {
+  function Trigger({ ids, viewer = 'me', projectId = 'badge-project', open = false }: {
+    ids: string[]; viewer?: string; projectId?: string; open?: boolean;
+  }) {
+    const controller = useCloudComments(undefined);
+    const rows = ids.map(commentId => ({
+      commentId, projectId, authorMemberId: commentId === 'mine' ? 'me' : 'external:guest',
+      status: 'open',
+    } as DesignCommentRecord));
+    return <OpenDesignLocaleProvider locale="zh-CN">
+      <CloudComments {...controller} comments={rows} workspaceId="badge-workspace" projectId={projectId}
+        viewerMemberId={viewer} streamOpen={open} onOpenStream={() => {}} />
+    </OpenDesignLocaleProvider>;
+  }
+  const { container, root } = mount(<Trigger ids={['old']} />);
+  const badge = () => container.querySelector('[data-slot="badge-indicator"]');
+  expect(badge()).toBeNull();
+  act(() => root.render(<Trigger ids={['old', 'mine']} />));
+  expect(badge()).toBeNull();
+  const ids = ['old', 'mine', 'new'];
+  act(() => root.render(<Trigger ids={ids} />));
+  expect(badge()?.textContent).toBe('1');
+  expect(badge()?.getAttribute('data-variant')).toBe('danger');
+  act(() => root.render(<Trigger ids={ids} viewer="someone-else" />));
+  expect(badge()).toBeNull();
+  act(() => root.render(<Trigger ids={ids} projectId="another-project" />));
+  expect(badge()).toBeNull();
+  act(() => root.render(<Trigger ids={ids} />));
+  expect(badge()?.textContent).toBe('1');
+  act(() => root.render(<Trigger ids={ids} open />));
+  expect(badge()).toBeNull();
+  act(() => root.render(<Trigger key="remount" ids={ids} />));
+  expect(badge()).toBeNull();
+});
+
+it('uses compact mode tabs and Studio tooltips for editor and collaboration controls', async () => {
+  const { header, toggle, reload } = mountEditorToolbar();
+  expect(header.querySelector('button[title]')).toBeNull();
+  expect(header.querySelector('[role="tablist"]')?.getAttribute('data-size')).toBe('mini');
+  expect(header.querySelector('button[aria-label="演讲者备注"]')).toBeNull();
+  for (const name of ['评论', '版本管理', '导出', '刷新', '创建副本']) {
+    const button = header.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+    await act(async () => button.focus());
+    const tip = document.querySelector('[role="tooltip"]');
+    expect(tip?.textContent).toBe(name);
+    expect(button.getAttribute('aria-describedby')).toBe(tip?.id);
+    await act(async () => button.blur());
+    await flushUi();
+  }
+  const comment = header.querySelector<HTMLButtonElement>('button[aria-label="评论"]')!;
+  const trigger = comment.parentElement!;
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      trigger.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+      trigger.dispatchEvent(new MouseEvent('mouseenter'));
+      comment.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(250);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(document.querySelector('.studio-tooltip[role="tooltip"]')?.textContent).toBe('评论');
+  await act(async () => comment.click());
+  expect(toggle).toHaveBeenCalledWith('comments');
+  await act(async () => header.querySelector<HTMLButtonElement>('button[aria-label="刷新"]')!.click());
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+it('offers eligible downloads in an anchored export menu and closes on selection', async () => {
+  const { header, onOpenChange, onExport, toggle } = mountEditorToolbar();
+  const exportButton = header.querySelector<HTMLButtonElement>('button[aria-label="导出"]')!;
+  expect(exportButton.textContent).toBe('导出');
+  expect(exportButton.querySelector('svg')).not.toBeNull();
+  expect(exportButton.getAttribute('aria-haspopup')).toBe('menu');
+  await act(async () => exportButton.click());
+  await flushUi();
+  expect(onOpenChange.mock.calls[0]?.[0]).toBe(true);
+  const menu = document.querySelector('[data-menu-panel][role="menu"][aria-label="导出"]')!;
+  const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items.map(item => item.textContent)).toEqual(['导出 HTML', '导出 ZIP', '导出 PDF', '打印 / 矢量 PDF', '导出 PPTX']);
+  expect(items.every(item => item.querySelector('.motion-menu-icon svg'))).toBe(true);
+  expect(items.at(-1)?.getAttribute('aria-disabled')).toBe('true');
+  expect(toggle).not.toHaveBeenCalledWith('export');
+  await act(async () => items[1]!.click());
+  await flushUi();
+  expect(onExport).toHaveBeenCalledWith('zip');
+  expect(exportButton.getAttribute('aria-expanded')).toBe('false');
+});
+
+it('loads versions on demand and shows one title per revision in the menu', async () => {
+  const { header, listVersions, version, onSelect, toggle } = mountEditorToolbar();
+  const versionsButton = header.querySelector<HTMLButtonElement>('button[aria-label="版本管理"]')!;
+  expect(listVersions).not.toHaveBeenCalled();
+  await act(async () => versionsButton.click());
+  await flushUi();
+  const history = document.querySelector('[data-menu-panel][role="menu"][aria-label="版本管理"]')!;
+  const versions = [...history.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(versions).toHaveLength(2);
+  expect(versions[0]!.getAttribute('aria-current')).toBe('true');
+  expect(versions[0]!.textContent).toContain('版本 2');
+  expect(versions[0]!.textContent).not.toContain('v2');
+  expect(versions[0]!.textContent).toContain('AI 编辑');
+  expect(versions[0]!.querySelector('time')?.dateTime).toBe(version.created_at);
+  expect(versions[1]!.textContent).toContain('自定义名称');
+  expect(toggle).not.toHaveBeenCalledWith('versions');
+  await act(async () => versions[1]!.click());
+  await flushUi();
+  expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ version_id: 'first' }));
+  expect(versionsButton.getAttribute('aria-expanded')).toBe('false');
+});
+
+it('distinguishes an empty history from a load failure and retries when reopened', async () => {
+  const { header, listVersions } = mountEditorToolbar();
+  listVersions.mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce([]);
+  const button = header.querySelector<HTMLButtonElement>('button[aria-label="版本管理"]')!;
+  for (const message of ['无法加载版本。', '暂无版本。']) {
+    await act(async () => button.click());
+    await flushUi();
+    expect(document.querySelector('[role="menu"] [role="status"]')?.textContent).toBe(message);
+    await act(async () => button.click());
+    await flushUi();
+  }
+  expect(listVersions).toHaveBeenCalledTimes(2);
+});
+
+it('hides My Designs in the embedded catalog and keeps categories available while searching systems', async () => {
+  const { container } = mount(
+    <OpenDesignLocaleProvider locale="zh-CN">
+      <CloudDesignLanding
+        catalogOnly hosted={false} pilotEnabled workspaceReadOnly={false}
+        client={{ buildTemplatePreviewUrl: () => 'about:blank' } as DesignCloudClient}
+        templates={[{ templateId: 'mobile-app', title: 'Mobile demo', entryPath: 'index.html' }]}
+        systems={[{ id: 'sample', name: 'Sample system', category: 'Brand', description: '', swatches: [], previewPages: [], readOnly: true }]}
+        projects={[]} create={vi.fn()} renderProject={() => null}
+      />
+    </OpenDesignLocaleProvider>,
+  );
+  expect(container.querySelector('h2')?.textContent).toBe('探索模板');
+  const filters = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'));
+  const systems = filters.at(-1)!;
+  expect(systems.textContent?.trim()).toBe('设计体系 1');
+  expect(filters.some(button => button.textContent?.includes('我的设计'))).toBe(false);
+  const category = () => Array.from(container.querySelectorAll('button[aria-pressed]'))
+    .find(item => item.textContent?.startsWith('移动应用')) as HTMLButtonElement;
+  const search = () => container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  await act(async () => category().click());
+  expect(container.textContent).toContain('Mobile demo');
+  await act(async () => systems.click());
+  expect(systems.getAttribute('aria-pressed')).toBe('true');
+  expect(category().getAttribute('aria-pressed')).toBe('false');
+  expect(container.textContent).not.toContain('Mobile demo');
+  expect(container.textContent).toContain('Sample system');
+  expect(search().placeholder).toContain('品牌');
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search(), 'missing');
+    search().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(container.textContent).not.toContain('Sample system');
+  await act(async () => category().click());
+  expect(systems.getAttribute('aria-pressed')).toBe('false');
+  expect(search().value).toBe('');
+  expect(category().getAttribute('aria-pressed')).toBe('true');
+  expect(container.textContent).toContain('Mobile demo');
+});
 
 describe('OPEND-7960 workspace switcher & single-project move entry points', () => {
   it('marks cloud session contexts as browser_oidc and exposes workspace switcher & move actions', async () => {
@@ -231,6 +455,96 @@ describe('OPEND-7960 workspace switcher & single-project move entry points', () 
     // Since Design Team is read_only, it must NOT be offered as an eligible move target.
     const options = [...document.body.querySelectorAll('option')];
     expect(options.some(opt => opt.value === 'ws_team')).toBe(false);
+  });
+
+  it('excludes unknown-write workspaces from both move targets and multi-workspace fork dialog', async () => {
+    const forkProject = vi.fn().mockResolvedValue({});
+    const fakeClient = {
+      workspaceId: 'ws_personal',
+      workspaceMemberId: 'mem_personal',
+      renameProject: vi.fn(),
+      moveProject: vi.fn(),
+      forkProject,
+      trashProject: vi.fn(),
+      deleteImportedCloudProject: vi.fn(),
+    } as unknown as DesignCloudClient;
+    const summary: DesignProjectSummary = {
+      projectId: 'proj_unknown_ws',
+      title: 'Unknown Access Project',
+      visibility: 'private',
+      projectMode: 'editable',
+      isOwner: true,
+      updatedAt: '2026-06-01T00:00:00Z',
+      capabilities: {
+        canWrite: true,
+        canComment: true,
+        canFork: true,
+        canRestoreVersion: true,
+        canExport: true,
+        canPublish: true,
+        canStopShare: true,
+        canManageProject: true,
+      },
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify(makeDualSessionResponse('ws_personal', true, 'unknown')), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+
+    const { container: actionsContainer } = mount(
+      <OpenDesignLocaleProvider locale="zh-CN">
+        <CloudProjectActions
+          client={fakeClient}
+          project={summary}
+          workspaceId="ws_personal"
+          workspaceType="personal"
+          oidc
+          onChanged={() => {}}
+        />
+      </OpenDesignLocaleProvider>,
+    );
+    await flushUi();
+
+    // 1. Move dialog must exclude the unknown-write team workspace.
+    await act(async () => {
+      actionsContainer.querySelector('button')!.click();
+    });
+    await flushUi();
+    const moveItem = [...document.body.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.includes('移动到团队空间'));
+    expect(moveItem).toBeDefined();
+    await act(async () => {
+      (moveItem as HTMLElement).click();
+    });
+    await flushUi();
+    expect([...document.body.querySelectorAll('option')].some(opt => opt.value === 'ws_team')).toBe(false);
+
+    // Close move dialog, then trigger Fork: since only 1 workspace is truly writable, it forks directly without opening the workspace picker dialog.
+    const cancelBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(el => el.textContent?.includes('取消'));
+    await act(async () => {
+      cancelBtn!.click();
+    });
+    await flushUi();
+
+    await act(async () => {
+      actionsContainer.querySelector('button')!.click();
+    });
+    await flushUi();
+    const forkItem = [...document.body.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.includes('复制到空间'));
+    expect(forkItem).toBeDefined();
+    await act(async () => {
+      (forkItem as HTMLElement).click();
+    });
+    await flushUi();
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(forkProject).toHaveBeenCalledTimes(1);
+    expect(forkProject).toHaveBeenCalledWith('proj_unknown_ws', expect.not.objectContaining({ destinationWorkspaceId: 'ws_team' }));
   });
 });
 
@@ -474,6 +788,100 @@ describe('OPEND-7964 PresenceBar zh-CN localization & complete i18n keys', () =>
   });
 });
 
+it('uses Motion color triggers, labeled CSS sides and percentage opacity in visual properties', async () => {
+  const doc = new DOMParser().parseFromString('<body><h1>Title</h1></body>', 'text/html');
+  const selected = describeVisualElement(doc.querySelector('h1')!, doc)!;
+  Object.assign(selected.styles, {
+    color: 'rgb(255, 224, 102)', backgroundColor: 'rgba(12, 34, 56, 0.5)',
+    padding: '0px 64px', margin: '2px auto -4px', opacity: '0.5', fontWeight: '400',
+  });
+  const onApplyPatch = vi.fn();
+  const { container } = mount(
+    <OpenDesignLocaleProvider locale="zh-CN">
+      <OpenDesignToolbarProvider>
+        <CloudVisualEditPanel selected={selected} syncVersion={1} writable dirty canUndo canRedo={false}
+          saving={false} conflict={false} busy={false} onApplyPatch={onApplyPatch} onUploadImage={async () => null}
+          onUndo={vi.fn()} onRedo={vi.fn()} onSave={vi.fn()} onDiscard={vi.fn()} onClose={vi.fn()} />
+      </OpenDesignToolbarProvider>
+    </OpenDesignLocaleProvider>,
+  );
+  expect(container.querySelector('input[type="color"]')).toBeNull();
+  expect([...container.querySelectorAll('[data-flat-color-trigger]')].map(el => el.textContent)).toEqual([
+    'FFE066100%', '0C223850%',
+  ]);
+  expect(container.querySelector('select')).toBeNull();
+  const weight = container.querySelector<HTMLElement>('[role="combobox"][aria-label="字重"]')!;
+  expect(weight.textContent).toContain('400');
+  await act(async () => weight.click());
+  await flushUi();
+  const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+  expect(options.map(option => option.textContent)).toEqual(['默认', '400', '500', '600', '700', '800']);
+  await act(async () => options[3]!.click());
+  expect(onApplyPatch).toHaveBeenCalledWith({ fontWeight: '600' });
+  const input = (label: string) => container.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"]`)!;
+  const sides = (label: string) => ['上', '右', '下', '左'].map(side => input(`${label} ${side}`).value);
+  expect(sides('内边距')).toEqual(['0px', '64px', '0px', '64px']);
+  expect(sides('外边距')).toEqual(['2px', 'auto', '-4px', 'auto']);
+  expect(container.querySelector<HTMLButtonElement>('button[aria-label="减少 内边距 上"]')?.disabled).toBe(true);
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="增加 内边距 左"]')!.click());
+  expect(onApplyPatch).toHaveBeenCalledWith({ padding: '0px 64px 0px 65px' }, expect.anything());
+  const opacity = input('透明度');
+  expect(opacity.value).toBe('50');
+  expect(opacity.nextElementSibling?.textContent).toBe('%');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(opacity, '25%');
+    opacity.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(onApplyPatch).toHaveBeenLastCalledWith({ opacity: '0.25' }, expect.anything());
+});
+
+it('keeps visual properties inside the canvas without changing the selection or discarding edits on drag', async () => {
+  const doc = new DOMParser().parseFromString('<body><main><section><h1>Title</h1><p>Body</p></section></main></body>', 'text/html');
+  const onApplyPatch = vi.fn();
+  const onDiscard = vi.fn();
+  const onClose = vi.fn();
+  const render = (selector: string) => (
+    <OpenDesignLocaleProvider locale="zh-CN">
+      <CloudVisualEditPanel
+        selected={describeVisualElement(doc.querySelector(selector)!, doc)!}
+        syncVersion={1} writable dirty canUndo canRedo={false} saving={false} conflict={false} busy={false}
+        onApplyPatch={onApplyPatch} onUploadImage={async () => null}
+        onUndo={vi.fn()} onRedo={vi.fn()} onSave={vi.fn()} onDiscard={onDiscard} onClose={onClose}
+      />
+    </OpenDesignLocaleProvider>
+  );
+  const { container, root } = mount(render('h1'));
+  const panel = container.querySelector<HTMLElement>('[data-testid="cloud-visual-edit-panel"]')!;
+  expect(panel.querySelector('nav, [aria-label="选父级"]')).toBeNull();
+  expect(panel.querySelector('textarea')?.value).toBe('Title');
+  const handle = panel.querySelector<HTMLElement>('[data-testid="cloud-visual-panel-handle"]')!;
+  Object.defineProperties(container, { clientWidth: { value: 700 }, clientHeight: { value: 600 } });
+  Object.defineProperties(panel, {
+    offsetWidth: { value: 320 }, offsetHeight: { value: 420 },
+    offsetLeft: { get: () => parseInt(panel.style.left) }, offsetTop: { get: () => parseInt(panel.style.top) },
+  });
+  handle.setPointerCapture = vi.fn();
+  const pointer = (type: string, clientX: number, clientY: number) =>
+    handle.dispatchEvent(new PointerEvent(type, { pointerId: 2, button: 0, clientX, clientY, bubbles: true }));
+  pointer('pointerdown', 10, 12);
+  expect(handle.setPointerCapture).toHaveBeenCalledWith(2);
+  pointer('pointermove', 190, 70);
+  expect([panel.style.left, panel.style.top]).toEqual(['180px', '58px']);
+  pointer('pointermove', 900, -30);
+  expect([panel.style.left, panel.style.top]).toEqual(['380px', '0px']);
+  pointer('pointercancel', 900, -30);
+  pointer('pointermove', 150, 100);
+  handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  expect([panel.style.left, panel.style.top]).toEqual(['380px', '8px']);
+  await act(async () => root.render(render('p')));
+  expect([panel.style.left, panel.style.top]).toEqual(['380px', '8px']);
+  expect(panel.querySelector('textarea')?.value).toBe('Body');
+  expect(onApplyPatch).not.toHaveBeenCalled();
+  await act(async () => panel.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(onDiscard).not.toHaveBeenCalled();
+});
+
 describe('OPEND-7910 last visible element delete guard in visual edit mode', () => {
   it('allows deleting earlier elements but blocks deleting the last visible element in flat or nested markup', () => {
     const startHtml = [
@@ -537,12 +945,12 @@ describe('OPEND-7910 last visible element delete guard in visual edit mode', () 
           conflict={false}
           busy={false}
           onApplyPatch={onApplyPatch}
-          onSelectAncestor={() => {}}
           onUploadImage={async () => null}
           onUndo={() => {}}
           onRedo={() => {}}
           onSave={() => {}}
           onDiscard={() => {}}
+          onClose={() => {}}
         />
       </OpenDesignLocaleProvider>,
     );
@@ -681,75 +1089,115 @@ describe('Team workspace private visibility label clarity', () => {
     expect(projectMoveCopy('zh-TW').moveHint).toContain('僅自己可見');
     expect(projectMoveCopy('en').moveHint).toContain('visible only to you');
 
-    const fakeProject: DesignProjectDetail = {
-      projectId: 'proj_team_priv',
-      workspaceId: 'ws_team',
-      title: 'Vellum Landing',
-      visibility: 'private',
-      projectMode: 'editable',
-      headRevision: '1',
-      currentVersionId: 'ver_1',
-      entryFile: 'index.html',
-      ownerMemberId: 'mem_owner',
-      isOwner: true,
-      isImported: false,
-      mcpEnabled: false,
-      capabilities: {
-        canWrite: true,
-        canComment: true,
-        canFork: true,
-        canRestoreVersion: true,
-        canExport: true,
-        canPublish: true,
-        canStopShare: true,
-        canManageProject: true,
-      },
-    };
-    const fakeClient = {
-      workspaceId: 'ws_team',
-      workspaceMemberId: 'mem_owner',
-      updateProjectVisibility: vi.fn(),
-      buildExportUrl: () => '/export',
-    } as unknown as DesignCloudClient;
-    const fakeComments = {
-      comments: [],
-      pending: false,
-      canComment: true,
-      reload: vi.fn(),
-      save: vi.fn(),
-      resolve: vi.fn(),
-      remove: vi.fn(),
-    } as unknown as ReturnType<typeof useCloudComments>;
+    for (const locale of ['zh-CN', 'en'] as const) {
+      const { client, header } = mountEditorToolbar({ visibility: 'private', locale });
+      vi.spyOn(client, 'getPublication').mockResolvedValue(null);
+      const trigger = header.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+      await act(async () => trigger.click());
+      await flushUi();
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dialog.querySelector('[role="combobox"]')?.textContent).toContain(cloudLabels[locale][1]);
+      await act(async () => trigger.click());
+      await flushUi();
+    }
+  });
+});
 
-    const { container: zhContainer } = mount(
-      <OpenDesignLocaleProvider locale="zh-CN">
-        <CollabCloudProjectActions
-          client={fakeClient}
-          project={fakeProject}
-          workspaceType="team"
-          header
-          comments={fakeComments}
-        />
-      </OpenDesignLocaleProvider>,
-    );
-    await flushUi();
-    const zhSwitch = zhContainer.querySelector('button[role="switch"]');
-    expect(zhSwitch?.textContent).toContain('仅自己可见');
-    expect(zhSwitch?.textContent).not.toContain('私有');
+it('separates workspace visibility from public links and keeps the canvas panel unchanged', async () => {
+  const { client, project, header, toggle, onVisibilityChange } = mountEditorToolbar();
+  const status = vi.spyOn(client, 'getPublication').mockResolvedValue(null);
+  const publish = vi.spyOn(client, 'publishProject').mockResolvedValue({
+    status: 'active', url: 'https://example.test/s/demo', publicToken: 'demo', generation: 1,
+    title: project.title, entryPath: project.entryPath, sourceVersionId: null, sourceRevision: '1',
+    publishedAt: '', stoppedAt: null,
+  });
+  const update = vi.spyOn(client, 'updateProjectVisibility').mockResolvedValue({ ...project, visibility: 'private' });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  expect(header.querySelector('[role="switch"]')).toBeNull();
+  expect(status).not.toHaveBeenCalled();
+  await act(async () => header.querySelector<HTMLButtonElement>('button[aria-label="分享"]')!.click());
+  await flushUi();
+  const panel = document.querySelector<HTMLElement>('[role="dialog"][aria-label="分享"]')!;
+  expect(status).toHaveBeenCalledWith(project.projectId);
+  const scope = panel.querySelector<HTMLElement>('[role="combobox"]')!;
+  expect(scope.textContent).toContain('团队');
+  await act(async () => scope.click());
+  await flushUi();
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent.includes('仅自己可见'));
+  await act(async () => option!.click());
+  await flushUi();
+  expect(update).toHaveBeenCalledWith(project.projectId, 'private');
+  expect(onVisibilityChange).toHaveBeenCalledWith(expect.objectContaining({ visibility: 'private' }));
+  expect(scope.textContent).toContain('仅自己可见');
+  expect(publish).not.toHaveBeenCalled();
+  const visitorHint = '访客打开链接可直接交互';
+  expect(panel.textContent).not.toContain(visitorHint);
+  const create = [...panel.querySelectorAll('button')].find(el => el.textContent.includes('生成并复制链接'))!;
+  const access = panel.querySelector<HTMLElement>('[role="switch"]')!;
+  await act(async () => access.click());
+  expect(create.disabled).toBe(true);
+  await act(async () => access.click());
+  await act(async () => create.click());
+  expect(publish).toHaveBeenCalledOnce();
+  expect(writeText).toHaveBeenCalledWith('https://example.test/s/demo');
+  expect(panel.querySelector('a')?.href).toBe('https://example.test/s/demo');
+  expect(panel.textContent).toContain(visitorHint);
+  await act(async () => panel.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
+  expect(toggle).not.toHaveBeenCalled();
+});
 
-    const { container: enContainer } = mount(
-      <OpenDesignLocaleProvider locale="en">
-        <CollabCloudProjectActions
-          client={fakeClient}
-          project={fakeProject}
-          workspaceType="team"
-          header
-          comments={fakeComments}
-        />
-      </OpenDesignLocaleProvider>,
-    );
-    await flushUi();
-    const enSwitch = enContainer.querySelector('button[role="switch"]');
-    expect(enSwitch?.textContent).toContain('Only me');
+it.each([{ workspaceType: 'personal' as const, manage: true }, { workspaceType: 'team' as const, manage: false }])(
+  'hides workspace visibility controls when not eligible (%j)', async options => {
+    const { header, client } = mountEditorToolbar(options);
+    vi.spyOn(client, 'getPublication').mockResolvedValue(null);
+    await act(async () => header.querySelector<HTMLButtonElement>('button[aria-label="分享"]')!.click());
+    const panel = document.querySelector<HTMLElement>('[role="dialog"][aria-label="分享"]')!;
+    expect(panel.querySelector('[role="combobox"]')).toBeNull();
+    expect(panel.textContent.includes('生成并复制链接')).toBe(options.manage);
+  },
+);
+
+describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => {
+  it('keeps visibility in Share and exposes export formats under More below 740px', async () => {
+    let observedWidth = 960;
+    const resizeCallbacks: Array<() => void> = [];
+    vi.stubGlobal('ResizeObserver', class FakeResizeObserver {
+      private cb: () => void;
+      constructor(cb: () => void) { this.cb = cb; }
+      observe() { resizeCallbacks.push(this.cb); }
+      disconnect() {}
+    });
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === 'HEADER') {
+        return {
+          width: observedWidth, height: 40, top: 0, left: 0, right: observedWidth, bottom: 40, x: 0, y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return { width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+
+    try {
+      const { header } = mountEditorToolbar();
+      expect(header.getAttribute('data-compact')).toBeNull();
+      expect(header.querySelector('button[role="switch"]')).toBeNull();
+      expect(header.querySelector('button[aria-label="导出"]')).not.toBeNull();
+      observedWidth = 780;
+      await act(async () => { for (const cb of resizeCallbacks) cb(); });
+      expect(header.getAttribute('data-compact')).toBe('true');
+      expect(header.getAttribute('data-tight')).toBeNull();
+      expect(header.querySelector('button[aria-label="导出"]')).not.toBeNull();
+      observedWidth = 640;
+      await act(async () => { for (const cb of resizeCallbacks) cb(); });
+      expect(header.getAttribute('data-tight')).toBe('true');
+      expect(header.querySelector('button[aria-label="导出"]')).toBeNull();
+      await act(async () => header.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click());
+      await flushUi();
+      expect(document.querySelector('[data-testid="cloud-export-html"]')).not.toBeNull();
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 });

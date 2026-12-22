@@ -1,22 +1,57 @@
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import { TV_PROJECT_ASPECT_RATIOS } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
 import { projectAssets } from '../assets/project-assets.ts';
-import { canvases } from './canvases.ts';
-import { body, name, router, transaction, tvProjectReadableSql, tvProjectWritableSql } from './common.ts';
+import type { Media } from '../../pilot/media.ts';
+import type { Storage } from '../../storage/index.ts';
+import { canvases, selectCanvasNodeTake, type StitchQueueLike } from './canvases.ts';
+import { body, checkTvProjectAccess, name, router, transaction, tvProjectReadableSql } from './common.ts';
+import { exportCloudProjectBundle, type CloudProjectExportOptions } from './export.ts';
 import { createCanvas, createProject, projectFields, templates } from './templates.ts';
 
 const internalProjectId = 'adapt-studio';
-const title = z.object({ title: name }).transform(input => input.title)
-  .or(z.object({ name }).transform(input => input.name));
+const aspectRatio = z.enum(TV_PROJECT_ASPECT_RATIOS);
+const projectKind = z.enum(['short-drama', 'comic-drama', 'video', 'commercial', 'music-video', 'custom']);
+const projectCreate = z.object({
+  title: name.optional(),
+  name: name.optional(),
+  aspectRatio: aspectRatio.optional(),
+  kind: projectKind.optional(),
+}).refine(input => Boolean(input.title || input.name), {
+  message: 'title or name is required',
+}).transform(input => ({
+  title: (input.title ?? input.name)!,
+  aspectRatio: input.aspectRatio,
+  kind: input.kind,
+}));
+const projectPatch = z.object({
+  title: name.optional(),
+  name: name.optional(),
+  aspectRatio: aspectRatio.optional(),
+  canvasId: name.optional(),
+}).refine(input => Boolean(input.title || input.name || input.aspectRatio), {
+  message: 'At least one of title, name, or aspectRatio is required',
+});
 const visibilityBody = z.object({
   visibility: z.enum(['private', 'team']),
   expectedVisibility: z.enum(['private', 'team']).optional(),
 });
 
-export function projects(db: Pool) {
+export interface ProjectRouteOptions {
+  storage?: Storage;
+  env?: NodeJS.ProcessEnv;
+  stitchQueue?: StitchQueueLike;
+}
+
+export function projects(
+  db: Pool,
+  fetchTemplates = fetch,
+  cloudMedia?: Pick<Media, 'catalog'>,
+  opts: ProjectRouteOptions = {},
+) {
   const app = router();
-  app.route('/', templates(db));
-  app.route('/', canvases(db));
+  app.route('/', templates(db, fetchTemplates, cloudMedia));
+  app.route('/', canvases(db, { env: opts.env, stitchQueue: opts.stitchQueue }));
   app.route('/', projectAssets(db));
 
   app.get('/', async c => {
@@ -34,11 +69,21 @@ export function projects(db: Pool) {
   app.post('/', async c => {
     const { workspaceId, memberId, workspaceType, writable } = c.get('actor');
     if (!writable) return c.json({ error: 'read_only' }, 403);
-    const value = await body(c, title);
+    const value = await body(c, projectCreate);
     return transaction(db, async client => {
-      const project = await createProject(client, workspaceId, memberId, value, workspaceType);
-      const { canvas } = await createCanvas(client, workspaceId, project.id);
-      return c.json({ project, canvas }, 201);
+      const project = await createProject(client, workspaceId, memberId, value.title, workspaceType);
+      const { canvas } = await createCanvas(client, workspaceId, project.id, undefined, undefined, {
+        aspectRatio: value.aspectRatio,
+        kind: value.kind,
+      });
+      return c.json({
+        project: {
+          ...project,
+          ...(value.aspectRatio ? { aspectRatio: value.aspectRatio } : {}),
+          ...(value.kind ? { kind: value.kind } : {}),
+        },
+        canvas,
+      }, 201);
     });
   });
 
@@ -96,22 +141,83 @@ export function projects(db: Pool) {
     if (projectId === internalProjectId) return c.notFound();
     const actor = c.get('actor');
     if (!actor.writable) return c.json({ error: 'read_only' }, 403);
-    const value = await body(c, title);
-    const wsType = actor.workspaceType ?? 'personal';
-    const { rows } = await db.query(
-      `UPDATE tv_projects SET title = $3
-      WHERE workspace_id = $1 AND project_id = $2
-        AND ${tvProjectWritableSql('', '$4', '$5')}
-      RETURNING ${projectFields}`,
-      [actor.workspaceId, projectId, value, wsType, actor.memberId],
+    const patch = await body(c, projectPatch);
+    const nextTitle = patch.title ?? patch.name;
+    const workspaceId = actor.workspaceId;
+    return transaction(db, async client => {
+      const access = await checkTvProjectAccess(client, actor, projectId);
+      if (access === 'hidden') return c.notFound();
+      if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
+      if (patch.aspectRatio && patch.canvasId) {
+        const targetCanvas = await client.query(
+          `SELECT 1 FROM tv_canvases WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
+          [workspaceId, projectId, patch.canvasId],
+        );
+        if (!targetCanvas.rowCount) return c.notFound();
+      }
+      const { rows } = nextTitle
+        ? await client.query(`UPDATE tv_projects SET title = $3
+            WHERE workspace_id = $1 AND project_id = $2 RETURNING ${projectFields}`,
+            [workspaceId, projectId, nextTitle])
+        : await client.query(`SELECT ${projectFields} FROM tv_projects
+            WHERE workspace_id = $1 AND project_id = $2`,
+            [workspaceId, projectId]);
+      if (!rows.length) return c.notFound();
+      if (patch.aspectRatio) {
+        // The tv_canvas_revision BEFORE UPDATE trigger automatically bumps revision when graph changes.
+        await client.query(
+          `UPDATE tv_canvases
+           SET graph = jsonb_set(COALESCE(graph, '{}'::jsonb), '{aspectRatio}', to_jsonb($3::text), true)
+           WHERE workspace_id = $1 AND project_id = $2 AND ($4::text IS NULL OR canvas_id = $4)`,
+          [workspaceId, projectId, patch.aspectRatio, patch.canvasId ?? null],
+        );
+      }
+      return c.json({
+        project: {
+          ...rows[0],
+          ...(patch.aspectRatio ? { aspectRatio: patch.aspectRatio } : {}),
+        },
+      });
+    });
+  });
+
+  // Compatibility alias when callers omit the canvasId segment for node take switching.
+  app.post('/:project/nodes/:node/takes/:index', async c => {
+    const projectId = c.req.param('project');
+    if (projectId === internalProjectId) return c.notFound();
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
+    const access = await checkTvProjectAccess(db, actor, projectId);
+    if (access === 'hidden') return c.notFound();
+    if (access !== 'writable') return c.json({ error: 'forbidden' }, 403);
+    const nodeId = c.req.param('node');
+    const { rows } = await db.query<{ canvasId: string; graph: { nodes?: Array<{ id?: string }> } | null }>(
+      `SELECT canvas_id AS "canvasId", graph FROM tv_canvases
+       WHERE workspace_id = $1 AND project_id = $2
+       ORDER BY canvas_id`,
+      [actor.workspaceId, projectId],
     );
-    if (rows.length) return c.json({ project: rows[0] });
-    const readable = await db.query(
-      `SELECT 1 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2
-        AND ${tvProjectReadableSql('', '$3', '$4')}`,
-      [actor.workspaceId, projectId, wsType, actor.memberId],
+    const match = rows.find(row =>
+      Array.isArray(row.graph?.nodes) && row.graph.nodes.some(node => node?.id === nodeId),
     );
-    return readable.rowCount ? c.json({ error: 'forbidden' }, 403) : c.notFound();
+    if (!match) return c.notFound();
+    return selectCanvasNodeTake(c, db, projectId, match.canvasId, nodeId, c.req.param('index'));
+  });
+
+  app.on(['POST', 'GET'], '/:project/export', async c => {
+    const projectId = c.req.param('project');
+    if (projectId === internalProjectId) return c.notFound();
+    const rawBody = c.req.method === 'POST'
+      ? ((await c.req.json().catch(() => ({}))) as { mode?: unknown; includeSessions?: unknown })
+      : {};
+    const rawMode = rawBody.mode ?? c.req.query('mode');
+    const rawIncludeSessions = rawBody.includeSessions ?? c.req.query('includeSessions');
+    const exportOpts: CloudProjectExportOptions = {};
+    if (rawMode === 'lightweight' || rawMode === 'full') exportOpts.mode = rawMode;
+    if (typeof rawIncludeSessions === 'boolean') exportOpts.includeSessions = rawIncludeSessions;
+    else if (rawIncludeSessions === '0' || rawIncludeSessions === 'false') exportOpts.includeSessions = false;
+    else if (rawIncludeSessions === '1' || rawIncludeSessions === 'true') exportOpts.includeSessions = true;
+    return exportCloudProjectBundle(c, db, projectId, exportOpts, opts.storage, opts.env);
   });
 
   app.delete('/:project', async c => {
@@ -134,9 +240,37 @@ export function projects(db: Pool) {
       if (wsType === 'team' && project.rows[0].owner_member_id !== actor.memberId) {
         return c.json({ error: 'forbidden' }, 403);
       }
+      await client.query(`UPDATE tv_upload_sessions SET project_id = NULL, expires_at = now()
+        WHERE workspace_id = $1 AND project_id = $2`, key);
+      // Clean up child tables whose foreign keys do not specify ON DELETE CASCADE
+      // (tv_video_orders -> tv_jobs -> tv_dag_runs -> tv_canvases, tv_quote_confirmations, tv_adapt_runs).
       await client.query(
-        `UPDATE tv_upload_sessions SET project_id = NULL, expires_at = now()
-        WHERE workspace_id = $1 AND project_id = $2`,
+        `DELETE FROM tv_video_orders
+         WHERE workspace_id = $1 AND job_id IN (
+           SELECT j.job_id FROM tv_jobs j
+           JOIN tv_dag_runs r USING (workspace_id, run_id)
+           WHERE r.workspace_id = $1 AND r.project_id = $2
+         )`,
+        key,
+      );
+      await client.query(
+        `DELETE FROM tv_jobs
+         WHERE workspace_id = $1 AND run_id IN (
+           SELECT run_id FROM tv_dag_runs
+           WHERE workspace_id = $1 AND project_id = $2
+         )`,
+        key,
+      );
+      await client.query(
+        `DELETE FROM tv_dag_runs WHERE workspace_id = $1 AND project_id = $2`,
+        key,
+      );
+      await client.query(
+        `DELETE FROM tv_quote_confirmations WHERE workspace_id = $1 AND project_id = $2`,
+        key,
+      );
+      await client.query(
+        `DELETE FROM tv_adapt_runs WHERE workspace_id = $1 AND project_id = $2`,
         key,
       );
       await client.query('DELETE FROM tv_projects WHERE workspace_id = $1 AND project_id = $2', key);
