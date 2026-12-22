@@ -1,0 +1,11 @@
+# Direct project ZIP import
+
+Hosted Studio requests a short-lived upload from the authenticated archive router, PUTs the File to storage without application credentials, then submits an opaque ticket. Only control requests reach the API. Local and desktop clients retain the raw route. Both hosted endpoints require project write access. Redis binds each random ticket to the workspace, account, request ID and exact signed length for 15 minutes. Storage keys are server-generated. A signed PUT is a bearer capability, so clients must never log it. Require create-only PUT and verify the actual stream length before processing.
+
+The completion request waits in a replica-local FIFO with a 60-second deadline. A renewable Redis lease reserves one waiting or running position per account across replicas. One job per replica reads storage, validates the archive and creates projects. Waiting disconnects release their position. Abort reads before writes. Once persistence begins, finish under the existing receipt lease even if the browser disconnects. Retry with the same request ID and a fresh upload to recover a committed result. Duplicate work cannot claim the same import receipt. A restart drops pending requests and leases expire.
+
+Cap the ZIP at 200,000,000 bytes and 5,000 files. Stream into one bounded allocation. Reuse ZIP record, path and CRC checks, inflate asynchronously into bounded buffers, and yield during hashing. Count actual output including metadata. Log crossings of 300,000,000 bytes by default. Enforce only when explicitly configured after reviewing three days of import logs. Keep the existing 500 MB safety ceiling. Measure peak RSS against 1.5 GB with incompressible and high-expansion fixtures.
+
+Track staging keys in a Redis sorted set before signing. A periodic sweep deletes abandoned uploads after expiry with grace for in-flight writes and retries failed deletes. Keep successful objects until URL expiry to prevent overwrites. No bucket, deployment or rollout settings change here. Verify storage CORS and conditional PUT support before rollout.
+
+Studio keeps its current busy state and retry action. The web limit changes to 200 MB. Dedicated queue and failure wording awaits product review.
