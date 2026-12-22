@@ -1015,7 +1015,7 @@ describe('console logout account binding', () => {
     assert.deepEqual(f.stoppedPilotSessions, []);
   });
 
-  it('ODSM-073 returns 409 without repeating revocation when the logout response is lost', async () => {
+  it('ODSM-073 returns 200 no_session without repeating revocation when the logout response is lost', async () => {
     const gateway = 'gateway.example.test';
     const f = await fixture({ config: makeConfig({
       APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: gateway,
@@ -1034,8 +1034,8 @@ describe('console logout account binding', () => {
     assert.equal(await signedIn(f, session.token), null);
     assert.deepEqual(f.stoppedPilotSessions, [session.tokenHash]);
     const retry = await logout();
-    assert.equal(retry.status, 409);
-    assert.deepEqual(await retry.json(), { ok: false, code: 'ACCOUNT_MISMATCH' });
+    assert.equal(retry.status, 200);
+    assert.deepEqual(await retry.json(), { ok: true, status: 'no_session' });
     assert.equal(retry.headers.has('set-cookie'), false);
     assert.equal(await signedIn(f, session.token), null);
     assert.deepEqual(f.stoppedPilotSessions, [session.tokenHash]);

@@ -61,7 +61,7 @@ async function mountSessionConsumer() {
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
   setPrivateSwrIdentity(null);
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ current: null })));
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ current: { appUserId: 'app-a', sessionId: 'S1' } })));
   hooks.request.mockReset().mockResolvedValueOnce(signedIn);
   const accounts: Array<string | undefined> = [];
   const Consumer = () => {
