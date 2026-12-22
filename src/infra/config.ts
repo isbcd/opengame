@@ -280,6 +280,10 @@ const rawConfigSchema = z.object({
   ),
 });
 
+export function maintenanceDatabaseUrl(env = new RuntimeEnv().source): string {
+  return rawConfigSchema.shape.DATABASE_URL.parse(env.DATABASE_URL);
+}
+
 export type AppConfig = z.infer<typeof rawConfigSchema> & {
   readonly gameTestVerifier?: GameTestConfig;
   readonly objectStorageConfigured?: boolean;
