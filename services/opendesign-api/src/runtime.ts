@@ -231,7 +231,8 @@ function disabled(setting: string) {
 }
 
 function externalMcp(env: NodeJS.ProcessEnv, db: TransactionalDb, shelf: ShelfClient,
-  integration: DesignRuntime['integration'], baseUrl: string, resolver: DesignRuntime['identityResolver']) {
+  integration: DesignRuntime['integration'], baseUrl: string, resolver: DesignRuntime['identityResolver'],
+  metrics?: CloudObservability['metrics']) {
   if (env.DESIGN_EXTERNAL_MCP_ENABLED !== 'true') return;
   if (env.AUTH_MODE !== 'oidc') return disabled('AUTH_MODE');
   // OpenGame owns OIDC on unified deployments. Pin the public authority independently of the request.
@@ -265,14 +266,14 @@ function externalMcp(env: NodeJS.ProcessEnv, db: TransactionalDb, shelf: ShelfCl
   }
   const credentials = integration?.mcpCredentials;
   const bindTool = integration?.bindTool;
-  const requests = createMcpRequests(db);
+  const requests = createMcpRequests(db, metrics);
   if (!credentials || !bindTool || ![credentials.create, credentials.list, credentials.revoke,
     credentials.authenticate, credentials.resolveCredential, credentials.lockForPublication, bindTool,
     db.query, db.withTransaction, shelf.listFiles, shelf.commitEntry, shelf.readFileStream,
     requests.claim, requests.assertWritable, requests.assertHeld, requests.complete, requests.fail]
     .every(fn => typeof fn === 'function')) return disabled('MCP dependencies');
   const handlers = createMcpHandlers({ db, shelf, credentials, bindTool, requests, allowsProject,
-    maxConcurrentWrites: Number(limit) });
+    maxConcurrentWrites: Number(limit), ...(metrics && { metrics }) });
   return {
     allowsProject, trustedProxyCidrs, bindTool, handlers,
     credentials: {
@@ -367,7 +368,7 @@ export function createRuntimeFromEnv(
       )
     : undefined;
   const designDb = integration?.mcpCredentials ? withMcpRevocations(db) : db;
-  const mcp = externalMcp(env, designDb, shelf, integration, baseUrl, identityResolver);
+  const mcp = externalMcp(env, designDb, shelf, integration, baseUrl, identityResolver, observability?.metrics);
   if (integration?.mcpCredentials) {
     // Retain revocation and lookup even when endpoint configuration prevents new issuance.
     const { create } = integration.mcpCredentials;

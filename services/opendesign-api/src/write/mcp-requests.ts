@@ -5,6 +5,7 @@ import { ExternalMcpError, type McpBinding } from '../contracts/external-mcp.js'
 import { validId } from '../auth/design-authorize.js';
 import { busy, clock, lockedProject, pending, request, type RequestRow } from '../db/mcp-requests.js';
 import type { DesignVersionRecord, Queryable, TransactionalDb } from '../db/types.js';
+import type { DesignBackendMetrics } from '../observability/metrics.js';
 
 export type McpWriteBinding = McpBinding<'design_write_entry'>;
 
@@ -128,7 +129,7 @@ function recoveryDeadline(row: RequestRow, now: Date) {
   return new Date(Math.min(now.getTime() + leaseMs, row.replay_until.getTime()));
 }
 
-export function createMcpRequests(db: TransactionalDb): McpRequests {
+export function createMcpRequests(db: TransactionalDb, metrics?: DesignBackendMetrics): McpRequests {
   return {
     // B authenticates before claim and rechecks before returning any replay.
     async claim(original, { requestId, expectedRevision, path, content }) {
@@ -259,6 +260,10 @@ export function createMcpRequests(db: TransactionalDb): McpRequests {
           AND ($4 <> 'not_applied' OR expires_at > clock_timestamp())`,
         [projectId, lease.key, lease.generation, state, code, project.head_revision, project.current_version_id, shelf]);
         if (saved.rowCount === 1 && !release) {
+          const reason = state === 'committed' && lostAuthority({ ...row, failure_code: code })
+            ? 'lost_authority'
+            : 'reconciliation_required';
+          metrics?.recordDraftLossConfirmed(reason);
           console.warn('External MCP write requires reconciliation', { projectId, requestId: lease.requestId,
             generation: lease.generation, outcome: state, code });
         }

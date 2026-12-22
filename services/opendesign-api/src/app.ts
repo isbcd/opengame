@@ -351,6 +351,7 @@ export function createApp(
         shelf: design.shelf,
         serviceToken: superAgentToken,
         ...(design.presence && { presence: design.presence }),
+        metrics: obs.metrics,
       })
     : undefined;
   const mcpPath = design?.identityResolver ? '/api/design/mcp' : '/mcp';
@@ -421,6 +422,7 @@ export function createApp(
             previewPublicOrigin: origin,
             sharePublicOrigin: shareShellOrigin ?? undefined,
             appPublicOrigin: design.appPublicOrigin,
+            metrics: obs.metrics,
           });
           return;
         }
@@ -439,6 +441,7 @@ export function createApp(
           shareShellOrigin,
           previewPublicOrigin: previewOrigin,
           ...(design.shareWebDistDir && { distDir: design.shareWebDistDir }),
+          metrics: obs.metrics,
         });
         return;
       }
@@ -664,7 +667,7 @@ export function createApp(
           if (/^\/api\/design\/projects\/[^/]+\/export$/.test(path) && get) {
             const workspaceId = resolveWorkspaceId(url, req);
             if (await handleProjectExport(req, res, {
-              workspaceId, authorizeDesign: authorize, db: design.db, shelf: design.shelf,
+              workspaceId, authorizeDesign: authorize, db: design.db, shelf: design.shelf, metrics: obs.metrics,
             })) return;
           }
 
@@ -695,6 +698,20 @@ export function createApp(
                 total += chunk.length;
                 if (total > 16 * 1024 * 1024) {
                   req.resume();
+                  const op = path.endsWith('/snapshot')
+                    ? 'snapshot'
+                    : path.endsWith('/agent-changes')
+                      ? 'agent_change'
+                      : path.endsWith('/restore')
+                        ? 'restore'
+                        : null;
+                  if (op) {
+                    obs.metrics.recordProjectSave({
+                      operation: op,
+                      outcome: 'client_error',
+                      failureCode: 'payload_too_large',
+                    });
+                  }
                   throw new CloudError('PAYLOAD_TOO_LARGE', 'Snapshot request too large');
                 }
                 chunks.push(chunk);
@@ -707,7 +724,10 @@ export function createApp(
               ),
               ...(chunks.length > 0 && { body: Buffer.concat(chunks) }),
             });
-            const webRes = await handleWriteRequest({ db: design.db, authorize, shelf: design.shelf, presence: design.presence }, webReq);
+            const webRes = await handleWriteRequest(
+              { db: design.db, authorize, shelf: design.shelf, presence: design.presence, metrics: obs.metrics },
+              webReq,
+            );
             await sendWebResponse(res, webRes);
             return;
           }
