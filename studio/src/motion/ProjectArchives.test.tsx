@@ -95,6 +95,15 @@ it('explains an unparseable composition and offers retry without downloading a Z
   expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
 });
 
+it('translates the composition diagnostic inside the export failure toast', async () => {
+  await act(async () => root.render(<I18nProvider key="zh" initialLocale="zh-CN"><Harness /></I18nProvider>));
+  const reason = 'The project HTML is nested too deeply. Reduce the nesting and try again.';
+  vi.mocked(motionApi).mockRejectedValueOnce(new Error(reason));
+  await act(async () => button('Manage').click());
+  await act(async () => button('导出全部项目').click());
+  expect(document.querySelector('.motion-feedback-layer')?.textContent).toContain('项目导出失败：项目的 HTML 嵌套过深');
+});
+
 it('uploads ZIP bytes and reads the imported result without opening the new project', async () => {
   vi.mocked(motionApi).mockResolvedValue({ imported: [{ projectId: 'new' }] });
   const input = document.querySelector<HTMLInputElement>('input[type=file]')!;

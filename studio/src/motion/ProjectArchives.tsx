@@ -3,6 +3,7 @@ import * as tracking from './pageTracking';
 import { useRef, useState } from 'react';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
+import { compositionErrorMessage } from '../i18n/importMessages';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Menu, MenuItem } from '../components/ui/Menu';
@@ -59,7 +60,7 @@ export function useProjectArchives(
     const message = (error as Error).message;
     return message.startsWith(PROJECT_ARCHIVE_VALIDATION_UNAVAILABLE)
       ? t('Project validation is temporarily unavailable. Try again when OpenMotion is ready.')
-      : message;
+      : compositionErrorMessage(message, t);
   };
   const toast = useToast();
   const input = useRef<HTMLInputElement>(null);
