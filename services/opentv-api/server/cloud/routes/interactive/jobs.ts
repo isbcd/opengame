@@ -40,7 +40,7 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
     const ids = new Set(selected.map(n => n.media.sourceCanvasNodeId));
     if (!canvasId || ids.has(undefined) || ids.size !== selected.length ||
         selected.some(n => n.media.sourceCanvasId !== canvasId)) fail(422, 'link_canvas_nodes_first');
-    const { rows: [quote] } = await tx.query(`SELECT q.execution_id, q.input_fingerprint, q.batch_id,
+    const { rows: [quote] } = await tx.query(`SELECT q.execution_id, q.input_fingerprint, q.batch_id, q.video_resolutions,
       c.revision::text, c.graph::text FROM tv_quote_confirmations q
       JOIN tv_auth_sessions s USING(workspace_id,auth_user_id)
       JOIN tv_dag_runs r ON r.workspace_id=q.workspace_id AND r.project_id=q.project_id AND r.run_id=q.execution_id
@@ -57,7 +57,7 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
     const nodeId = one ? selected[0].media.sourceCanvasNodeId : undefined;
     if (fingerprint(project, { ...binding, nodeId }, quote.graph) !== quote.input_fingerprint) return;
     const graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] } = JSON.parse(quote.graph);
-    const steps = planSteps(graph, nodeId);
+    const steps = planSteps(graph, nodeId, quote.video_resolutions);
     const { rows } = await tx.query(`SELECT job_id, node_id, status FROM tv_jobs
       WHERE workspace_id=$1 AND run_id=$2 AND amr_workspace_member_id=$3 FOR UPDATE`,
       [ws, run, c.get('actor').memberId]);

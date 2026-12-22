@@ -87,3 +87,10 @@ it('keeps shared lighting and location across cuts without importing a different
   assert.match(prompts[2], /warm dawn.*wooden bench/s);
   assert.doesNotMatch(prompts[2], /steel counter/);
 });
+
+it('prefers the lowest priced Kling tier when 720p is unavailable', () => {
+  const [kling] = videoOptions([{ ...model, model: 'kling-4.5-preview', capabilities: {
+    ...model.capabilities, resolutions: { values: ['1080p', '480p'] },
+  } }]);
+  assert.equal(kling.resolution, '480p');
+});

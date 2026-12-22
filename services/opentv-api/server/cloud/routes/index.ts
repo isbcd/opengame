@@ -222,7 +222,7 @@ export function cloudApp(
                     appUserId: actor.memberId,
                     writable: true,
                   },
-                  estimateInputs(node, graph),
+                  estimateInputs(node, graph, context.planned),
                   context,
                   node.id,
                 ),

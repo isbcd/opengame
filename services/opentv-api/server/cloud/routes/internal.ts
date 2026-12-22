@@ -1,5 +1,4 @@
-import { defaultVideoResolution } from '../../../../../packages/opentv-shared/video-resolutions.ts';
-import { normalizeCloudMediaModel, type QuoteContext } from '../pilot/media.ts';
+import type { QuoteContext } from '../pilot/media.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
@@ -48,7 +47,7 @@ import {
   selectQuotedNodes,
   signQuoteCard,
 } from '../pilot/quotes.ts';
-import { orderKey } from '../workers/gen/plan.ts';
+import { orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
 import { channel, transport, type Transport } from '../workers/gen/queue.ts';
 import {
   draftSchema as adaptDraftSchema,
@@ -1575,7 +1574,7 @@ export function internalSuperAgentRoutes(
     type DispatchPlan = {
       runId: string;
       sessionHash: string;
-      steps: Array<{ nodeId: string; parents: string[]; body: string }>;
+      steps: Step[];
       enqueueJobs: Array<{ id: string; nodeId: string }>;
     };
     const dispatchRef: { current: DispatchPlan | null } = { current: null };
@@ -1701,18 +1700,24 @@ export function internalSuperAgentRoutes(
         throw new Denied(403, 'SESSION_REVOKED');
       };
 
-      const buildNodeBody = (node: { id: string; type?: string; data?: Record<string, unknown> }) =>
-        JSON.stringify({
-          model: String(node.data?.model ?? ''),
-          prompt: String(node.data?.prompt ?? ''),
-          ...(typeof node.data?.aspectRatio === 'string' ? { aspectRatio: node.data.aspectRatio } : {}),
-          resolution: (node.type ?? node.data?.nodeType) === 'video'
-            ? context.resolutions.get(node.id) ?? quoteRow.video_resolutions?.[node.id]
-              ?? defaultVideoResolution(normalizeCloudMediaModel(String(node.data?.model ?? '')),
-                typeof node.data?.resolution === 'string' ? node.data.resolution : undefined)
-            : node.data?.resolution,
-          ...(typeof node.data?.durationSec === 'number' ? { durationSec: node.data.durationSec } : {}),
-        });
+      const buildStep = (node: TvCanvasGraphDocument['nodes'][number]): Step => {
+        const kind = node.type ?? node.data.nodeType;
+        if (kind === 'video' || kind === 'image') {
+          const resolutions = isRetake ? Object.fromEntries(context.resolutions) : quoteRow.video_resolutions;
+          return planSteps(canvas.graph as Parameters<typeof planSteps>[0], node.id, resolutions)[0];
+        }
+        return {
+          nodeId: node.id,
+          parents: [],
+          body: JSON.stringify({
+            model: String(node.data?.model ?? ''),
+            prompt: String(node.data?.prompt ?? ''),
+            ...(typeof node.data?.aspectRatio === 'string' ? { aspectRatio: node.data.aspectRatio } : {}),
+            ...(typeof node.data?.resolution === 'string' ? { resolution: node.data.resolution } : {}),
+            ...(typeof node.data?.durationSec === 'number' ? { durationSec: node.data.durationSec } : {}),
+          }),
+        };
+      };
 
       if (isRetake) {
         const targetNodeId = input.targetNodeId!;
@@ -1767,7 +1772,7 @@ export function internalSuperAgentRoutes(
           }
           const jobId = randomUUID();
           const targetNode = graphNodes.find(n => n.id === targetNodeId)!;
-          const stepBody = buildNodeBody(targetNode);
+          const step = buildStep(targetNode);
           const orderSeq = String(++seq);
           await client.query(
             `INSERT INTO tv_jobs (workspace_id, job_id, run_id, node_id, amr_workspace_member_id, amr_workspace_role)
@@ -1786,7 +1791,7 @@ export function internalSuperAgentRoutes(
               targetNodeId,
               orderSeq,
               orderKey(input.workspaceId, jobId, orderSeq),
-              digest(stepBody),
+              digest(step.body),
               input.quoteId,
               runId,
             ],
@@ -1795,7 +1800,7 @@ export function internalSuperAgentRoutes(
           dispatchRef.current = {
             runId,
             sessionHash: confirmedSessionHash,
-            steps: [{ nodeId: targetNodeId, parents: [], body: stepBody }],
+            steps: [step],
             enqueueJobs: [{ id: jobId, nodeId: targetNodeId }],
           };
         } else {
@@ -1853,12 +1858,12 @@ export function internalSuperAgentRoutes(
           );
           const selectedSet = new Set(selectedNodes.map(n => n.id));
           const parentsByNode = computeTransitiveParents(graphEdges, selectedSet);
-          const steps: Array<{ nodeId: string; parents: string[]; body: string }> = [];
+          const steps: Step[] = [];
           const enqueueJobs: Array<{ id: string; nodeId: string }> = [];
           for (const node of selectedNodes) {
             const jobId = randomUUID();
             const orderSeq = String(++seq);
-            const stepBody = buildNodeBody(node);
+            const step = buildStep(node);
             const parents = parentsByNode.get(node.id) ?? [];
             await client.query(
               `INSERT INTO tv_jobs (workspace_id, job_id, run_id, node_id, amr_workspace_member_id, amr_workspace_role)
@@ -1877,13 +1882,13 @@ export function internalSuperAgentRoutes(
                 node.id,
                 orderSeq,
                 orderKey(input.workspaceId, jobId, orderSeq),
-                digest(stepBody),
+                digest(step.body),
                 input.quoteId,
                 quoteRow.execution_id,
               ],
             );
             jobIds.push(jobId);
-            steps.push({ nodeId: node.id, parents, body: stepBody });
+            steps.push({ ...step, parents });
             if (parents.length === 0) enqueueJobs.push({ id: jobId, nodeId: node.id });
           }
           dispatchRef.current = {
@@ -1904,12 +1909,12 @@ export function internalSuperAgentRoutes(
           const nodeById = new Map(graphNodes.map(n => [n.id, n]));
           const selectedSet = new Set(undispatched.map(r => r.node_id));
           const parentsByNode = computeTransitiveParents(graphEdges, selectedSet);
-          const steps: Array<{ nodeId: string; parents: string[]; body: string }> = [];
+          const steps: Step[] = [];
           const enqueueJobs: Array<{ id: string; nodeId: string }> = [];
           for (const row of undispatched) {
             const node = nodeById.get(row.node_id) ?? { id: row.node_id, data: {} };
             const orderSeq = String(++seq);
-            const stepBody = buildNodeBody(node);
+            const step = buildStep(node);
             const parents = parentsByNode.get(row.node_id) ?? [];
             await client.query(
               `INSERT INTO tv_video_orders (workspace_id, job_id, project_id, canvas_id, node_id, order_seq, idempotency_key, request_body_sha256, quote_id, execution_id, status, inspect_at)
@@ -1923,12 +1928,12 @@ export function internalSuperAgentRoutes(
                 row.node_id,
                 orderSeq,
                 orderKey(input.workspaceId, row.job_id, orderSeq),
-                digest(stepBody),
+                digest(step.body),
                 input.quoteId,
                 quoteRow.execution_id,
               ],
             );
-            steps.push({ nodeId: row.node_id, parents, body: stepBody });
+            steps.push({ ...step, parents });
             if (parents.length === 0) enqueueJobs.push({ id: row.job_id, nodeId: row.node_id });
           }
           dispatchRef.current = {

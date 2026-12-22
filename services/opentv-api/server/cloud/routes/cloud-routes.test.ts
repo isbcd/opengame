@@ -891,8 +891,8 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
       () => mediaTrunc.estimate(TEST_ACTOR, { model: 'happywan-i2v' }),
       (err: unknown) => err instanceof Denied && err.status === 422 && !String(err.detail ?? '').startsWith('{'),
     );
-    const media500 = pilotMedia(amrEnv, async () =>
-      new Response(
+    const media500 = pilotMedia(amrEnv, async (_, init) =>
+      !init?.body ? Response.json({ models: [] }) : new Response(
         JSON.stringify({ code: 'model_unpriced', message: 'No pricing rule for model at https://amr.internal/p' }),
         { status: 500, headers: { 'content-type': 'application/json' } },
       ),

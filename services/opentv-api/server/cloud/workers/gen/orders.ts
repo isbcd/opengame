@@ -1,3 +1,4 @@
+import { mediaReferences } from './references.ts';
 import type { Pool } from 'pg';
 import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { parseUpstreamErrorBody } from '../../pilot/media.ts';
@@ -205,32 +206,15 @@ async function buildRuntimeMediaBody(
     return { body: step.body };
   }
 
-  const pendingAssets: Array<{ assetId: string; role: 'first_frame' | 'last_frame' | 'reference' | 'video_ref'; slot: string }> = [];
-  const seenKey = new Set<string>();
-  const addRef = (assetId: string, role: 'first_frame' | 'last_frame' | 'reference' | 'video_ref', slot: string) => {
-    const key = `${role}:${assetId}`;
-    if (seenKey.has(key)) return;
-    seenKey.add(key);
-    pendingAssets.push({ assetId, role, slot });
-  };
-
-  for (const [idx, input] of (step.mediaInputs ?? []).entries()) {
-    const srcData = canvas.nodes.get(input.sourceNodeId);
-    const resolved = resolveNodeOutputAssetId(srcData);
-    if (!resolved) {
-      return {
-        failure: {
-          code: 'MISSING_UPSTREAM_ASSET',
-          message: `Upstream node "${input.sourceNodeId}" has no generated media asset for "${input.role}".`,
-        },
-      };
-    }
-    addRef(resolved.assetId, input.role, `edge-${idx}-${input.role}`);
+  const { assets: pendingAssets, missing } = mediaReferences(step, canvas.nodes);
+  if (missing) {
+    return {
+      failure: {
+        code: 'MISSING_UPSTREAM_ASSET',
+        message: `Upstream node "${missing.sourceNodeId}" has no generated media asset for "${missing.role}".`,
+      },
+    };
   }
-  for (const [idx, item] of (step.staticAssets ?? []).entries()) {
-    addRef(item.assetId, item.role, `static-${idx}-${item.role}`);
-  }
-
   if (pendingAssets.length === 0) return { body: step.body };
 
   const uploadedImageIds: string[] = [];

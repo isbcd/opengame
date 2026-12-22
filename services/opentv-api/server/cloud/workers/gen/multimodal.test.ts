@@ -1,3 +1,6 @@
+import { getAllowedResolutions, reconcileNodeParamsForModel } from '../../../../../../packages/opentv-shared/model-capabilities.ts';
+import { estimateInputs } from '../../pilot/estimate-inputs.ts';
+import { signQuoteCard } from '../../pilot/quotes.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Pool } from 'pg';
@@ -127,7 +130,7 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     const imgEstimateBody = calls.at(-1)!.body!;
     assert.equal(imgEstimateBody.size, '1K');
     assert.equal(imgEstimateBody.resolution, '1K');
-    assert.equal('operation' in imgEstimateBody, false);
+    assert.equal(imgEstimateBody.operation, 'generations');
   });
 
   it('dispatches sync image, sync audio bytes, and text chat completions to AMR and writes takes + canvas:updated SSE', async () => {
@@ -1519,5 +1522,109 @@ describe('OPEND-8361 generation recovery', () => {
       false,
     );
     assert.equal(magiAlwaysAudio.generate_audio, undefined, 'magi-2 must omit generate_audio: false');
+  });
+});
+
+describe('Catalog pricing and generation parity', () => {
+  const actor = { workspaceId: 'ws', memberId: 'member', role: 'editor', appUserId: 'user', writable: true };
+  const kling = 'opendesign:kling-4.5-preview';
+
+  function setup() {
+    const requests: Record<string, unknown>[] = [];
+    let catalogs = 0;
+    const media = createPilotMedia({ AMR_API_INTERNAL_URL: 'https://amr.invalid', AMR_INTERNAL_TOKEN: 'fixture' },
+      async (_, init) => {
+        if (!init?.body) {
+          catalogs++;
+          return Response.json({ models: [
+            { model: 'kling-4.5-preview', kind: 'video', capabilities: { resolutions: { values: ['1080p', '480p'] } } },
+            { model: 'other', kind: 'video', capabilities: { resolutions: ['1080p', '540p'] } },
+            { model: 'standard', kind: 'video', capabilities: { resolutions: ['480p', '720p'] } },
+          ] });
+        }
+        const request = JSON.parse(String(init.body));
+        requests.push(request);
+        return Response.json(request.operation === 'generations'
+          ? { exact: true, credits: 0 }
+          : { exact: false, range: false, credits: 504 });
+      });
+    return { media, requests, catalogCalls: () => catalogs };
+  }
+
+  it('shares a quote catalog, prefers 720p then the lowest tier, and binds the tier even at the same price', async () => {
+    const { media, requests, catalogCalls } = setup();
+    const context = { resolutions: new Map<string, string>() };
+    for (const model of [kling, 'other', 'standard', 'minimax-h3']) {
+      await media.estimate(actor, { model, nodeType: 'video' }, context, model);
+    }
+    assert.equal(catalogCalls(), 1);
+    assert.deepEqual(requests.map(r => r.resolution), ['480p', '540p', '720p', '768p']);
+    const costs = new Map([['other', 504n]]);
+    const signature = signQuoteCard('fixture', actor, 'graph', costs, context.resolutions);
+    const graph = { nodes: [{ id: 'other', type: 'video', data: { model: 'other' } }] };
+    const [step] = planSteps(graph as never, 'other', Object.fromEntries(context.resolutions));
+    assert.equal(JSON.parse(step.body).resolution, requests[1].resolution);
+    context.resolutions.set('other', '1080p');
+    assert.notEqual(signQuoteCard('fixture', actor, 'graph', costs, context.resolutions), signature);
+  });
+
+  it('rejects explicit unsupported tiers before pricing and preserves a supported choice', async () => {
+    const { media, requests } = setup();
+    await assert.rejects(media.estimate(actor, { model: kling, resolution: '720p' }),
+      { status: 400, message: 'INVALID_RESOLUTION', detail: /480p, 1080p/ });
+    assert.equal(requests.length, 0);
+    await media.estimate(actor, { model: kling, resolution: '1080p' });
+    assert.equal(requests[0].resolution, '1080p');
+  });
+
+  it('offers only priced Kling tiers in the Studio dock even before capabilities arrive', () => {
+    const model = { id: kling, providerKind: 'opendesign-account', providerId: 'opendesign-account',
+      name: 'Kling', displayName: 'Kling', categories: [], costTier: 'standard', modality: 'video' } as const;
+    for (const resolutions of [undefined, ['1080p', '720p', '480p']]) {
+      const descriptor = { ...model, categories: [], capabilities: { resolutions, defaultResolution: '1080p' } };
+      assert.deepEqual(getAllowedResolutions('video', descriptor), ['480p', '1080p']);
+      assert.equal(reconcileNodeParamsForModel('video', { resolution: '720p' }, descriptor).resolution, '480p');
+      assert.equal(reconcileNodeParamsForModel('video', { resolution: '1080p' }, descriptor).resolution, undefined);
+    }
+  });
+
+  it('quotes the same 2K image as a generation or an edit, counting planned character frames and unique attachments', async () => {
+    const { media, requests } = setup();
+    const target = { id: 'target', type: 'image', data: { model: 'nano-banana-3', resolution: '2K', inputImages: 99 } };
+    const hero = { id: 'hero', type: 'image', data: { model: 'nano-banana-3' } };
+    const edge = { source: hero.id, target: target.id, targetHandle: 'character' };
+    const nodes = [target, hero];
+    const quote = () => media.estimate(actor, estimateInputs(target, { nodes, edges: [] }));
+    assert.equal(await quote(), 0n);
+    const withCharacter = () => media.estimate(actor, estimateInputs(target,
+      { nodes, edges: [edge, edge] }, new Set(['hero', 'target'])));
+    assert.equal(await withCharacter(), 504n);
+    Object.assign(target.data, { inputAssets: [{ kind: 'image', id: 'still' }], referenceImages: ['still'] });
+    assert.equal(await quote(), 504n);
+    Object.assign(target.data, { model: 'seedream-5.5' });
+    await withCharacter();
+    assert.deepEqual(requests.map(r => [r.operation, r.input_images, r.has_video_input, r.size]), [
+      ['generations', 0, false, '2K'], ['edits', 1, false, '2K'], ['edits', 1, false, '2K'], ['edits', 2, false, '2K'],
+    ]);
+  });
+
+  it('prices frame roles and reference video metadata without substituting the output duration', async () => {
+    const { media, requests } = setup();
+    const video = { id: 'vid', type: 'video', data: { model: kling, durationSec: 10,
+      inputAssets: [{ kind: 'image', role: 'reference', id: 'still' }] } };
+    const clip = { id: 'clip', type: 'video', data: { durationSec: 30, outputAssets: [{ id: 'clip-input', kind: 'video', durationSec: 2.1 }] } };
+    const graph = { nodes: [video, clip, { id: 'frame', type: 'image', data: {} }], edges: [
+      { source: 'clip', target: video.id },
+      ...['first_frame', 'last_frame'].map(targetHandle => ({ source: 'frame', target: video.id, targetHandle })),
+    ] };
+    await media.estimate(actor, estimateInputs(video, graph));
+    assert.equal(requests[0].input_images, 3);
+    assert.equal(requests[0].has_video_input, true);
+    assert.equal(requests[0].input_video_seconds, 3);
+    clip.data.outputAssets[0].durationSec = 0;
+    assert.throws(() => estimateInputs(video, graph), { status: 400, message: 'INPUT_VIDEO_DURATION_REQUIRED' });
+    await media.estimate(actor, { model: kling });
+    assert.equal(requests[1].has_video_input, false);
+    assert.equal('input_video_seconds' in requests[1], false);
   });
 });

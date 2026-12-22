@@ -345,6 +345,7 @@ export function planSteps(
   graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
   target?: string,
   catalog: readonly CloudCatalogModelEntry[] = [],
+  quotedResolutions?: Record<string, string>,
 ): Step[] {
   if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) throw new InvalidGraph();
   const nodes = new Map<string, CanvasNode>();

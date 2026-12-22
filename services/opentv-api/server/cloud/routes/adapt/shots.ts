@@ -1,3 +1,4 @@
+import { cloudVideoResolutions } from '../../../../../../packages/opentv-shared/video-resolutions.ts';
 import { z } from 'zod';
 import { Denied } from '../../pilot/access.ts';
 import type { Step } from '../../workers/gen/plan.ts';
@@ -39,7 +40,7 @@ export function videoOptions(raw: unknown) {
     const parsed = profile.safeParse(row);
     if (!parsed.success || parsed.data.kind !== 'video' || parsed.data.enabled === false) return [];
     const { model, display_name, capabilities: caps } = parsed.data;
-    const resolution = ['720p', '1080p', '480p'].find(r => caps.resolutions.values.includes(r));
+    const resolution = cloudVideoResolutions(model, caps.resolutions).find(r => caps.resolutions.values.includes(r));
     if (!resolution) return [];
     return [{ model, label: display_name || model, resolution, ratios: caps.ratios.values,
       durations: caps.durations.values, audio: caps.supports_audio_toggle === true }];

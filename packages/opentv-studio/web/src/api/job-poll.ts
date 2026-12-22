@@ -5,7 +5,9 @@ export class ApiError extends Error {
   body?: unknown;
 
   constructor(message: string, status: number, body?: unknown) {
-    super(message);
+    const pricingDetail = ['MODEL_UNPRICED', 'INVALID_RESOLUTION', 'INPUT_VIDEO_DURATION_REQUIRED'].includes(message)
+      && body && typeof body === 'object' && 'message' in body ? body.message : undefined;
+    super(typeof pricingDetail === 'string' && pricingDetail.trim() ? pricingDetail : message);
     this.name = 'ApiError';
     this.status = status;
     this.body = body;

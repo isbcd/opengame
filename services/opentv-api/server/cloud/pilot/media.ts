@@ -31,7 +31,7 @@ const mediaInput = z.object({
   model: z.string().min(1).max(256),
   nodeType: z.string().optional(),
   mode: z.string().optional(),
-  resolution: z.string().min(1).max(32).optional(),
+  resolution: z.string().trim().min(1).max(32).optional(),
   durationSec: z.number().int().positive().optional(),
   aspectRatio: z.string().optional(),
   generateAudio: z.boolean().optional(),

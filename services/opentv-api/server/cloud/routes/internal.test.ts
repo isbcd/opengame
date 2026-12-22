@@ -1830,6 +1830,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
               execution_id: workerFp,
               auth_user_id: 'auth-worker-1',
               session_sha256: realSessionHash,
+              video_resolutions: { 'shot-1': '480p' },
             }],
             rowCount: 1,
           };
@@ -1939,6 +1940,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     const producedBody = (await produceOkRes.json()) as { executedRunId: string; jobIds: string[] };
     assert.equal(producedBody.jobIds.length, 1);
     const plan = savedPlans.get(`ws-w1:${producedBody.executedRunId}`);
+    assert.equal(JSON.parse(plan!.steps[0].body).resolution, '480p');
     assert.equal(plan?.sessionHash, realSessionHash, 'dispatch plan must carry confirming user real session_sha256, never digest(quoteId)');
 
     let amrSubmitted = 0;
