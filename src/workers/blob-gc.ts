@@ -18,6 +18,7 @@ import type { Database } from '../db/client.ts';
 import { transitionUpload } from '../services/upload-ticket-transition.ts';
 import { createTextCheckpoints } from '../services/text-checkpoints.ts';
 import { uploadTickets } from '../db/schema/blobs-assets.ts';
+import type { QueueService } from '../infra/queues.ts';
 import type { Logger } from '../infra/logger.ts';
 import {
   blobDerivedPrefix,
@@ -41,6 +42,7 @@ export interface BlobGcCasOps {
 export interface BlobGcDeps {
   readonly db: Database;
   readonly libraryQuotaHardBlockEnabled?: boolean;
+  readonly queues?: Pick<QueueService, 'mediaIngest'>;
   readonly storage: Pick<StoragePort, 'abortMultipartUpload' | 'deleteObject' | 'deletePrefix' | 'ensureTextCheckpoint'>;
   readonly logger: Logger;
   readonly casOps?: BlobGcCasOps;
@@ -177,7 +179,7 @@ export async function sweepExpiredUploads(
   const expiredTickets = await deps.db
     .select()
     .from(uploadTickets)
-    .where(and(inArray(uploadTickets.state, enforce ? ['issued'] : ['issued', 'uploaded']), lte(uploadTickets.expiresAt, sql`clock_timestamp()`)))
+    .where(and(inArray(uploadTickets.state, ['issued', 'uploaded']), lte(uploadTickets.expiresAt, sql`clock_timestamp()`)))
     .limit(payload.batchSize);
 
   let swept = 0;
@@ -185,7 +187,7 @@ export async function sweepExpiredUploads(
 
   for (const ticket of expiredTickets) {
     try {
-      const result = await transitionUpload(deps.db, deps.storage, ticket.id, enforce, { candidate: ticket });
+      const result = await transitionUpload(deps.db, deps.storage, ticket.id, enforce, { candidate: ticket, queues: deps.queues });
       if (result.changed) swept += 1;
     } catch (error) {
       failed += 1;

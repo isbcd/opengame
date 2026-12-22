@@ -85,8 +85,10 @@ async function fixture(t: TestContext, enforce = true) {
     AND r.request_id='upload:'||t.id WHERE t.id=$1`, [id])).rows[0];
   const cancel = () => routes.request('/uploads/' + id, { method: 'DELETE' });
   const prepare = () => post(id + '/parts');
-  const sweepDeps = { db, storage, queues, libraryQuotaHardBlockEnabled: enforce, logger: createLogger() };
-  const sweep = () => sweepExpiredUploads(sweepDeps, { batchSize: 100 });
+  const sweep = () => sweepExpiredUploads({
+    db, storage, libraryQuotaHardBlockEnabled: enforce, logger: createLogger(),
+    queues: queues.mediaIngest ? { mediaIngest: queues.mediaIngest } : undefined,
+  }, { batchSize: 100 });
   return { auth, db, pool, storage, queues, id, key, complete, confirm, issue, state, cancel, prepare, sweep };
 }
 
@@ -196,7 +198,7 @@ for (const first of actions) {
             assert.equal((await result.json()).aborted, first !== 'sweep');
           } else if (current.state === 'expired') {
             assert.equal(result.status, 410);
-          } else if (action === 'prepare' && current.state === 'uploaded') {
+          } else if ((action === 'prepare' || action === 'complete') && current.state === 'uploaded') {
             assert.ok([200, 410].includes(result.status));
           } else {
             assert.equal(result.status, action === 'confirm' ? 202 : 200);
@@ -346,4 +348,65 @@ test('sweep after process exit frees the hold only after a definitive queue miss
     { ticket: released, staged: false, next: 201 });
   assert.equal((await f.job()).state, 'failed');
   assert.equal((await f.confirm()).status, 410);
+});
+
+test('a late assembly returns 410 when confirmation has already taken ownership', options, async t => {
+  const f = await fixture(t);
+  f.storage.completeMultipartUpload = async () => {
+    await f.storage.putObject(f.key, 'assembled', 'image/png');
+    assert.equal((await f.confirm()).status, 202);
+  };
+  assert.equal((await f.complete()).status, 410);
+  assert.deepEqual(await f.state(), uploaded);
+  assert.equal(f.storage.objects.has(f.key), true);
+});
+
+test('an active BullMQ consumer owns staging while a lost receipt, retries and a sweep race', withQueue, async t => {
+  const f = await queueFixture(t);
+  const library = new FakeLibraryFileStore();
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const read = f.storage.getObjectStream.bind(f.storage);
+  f.storage.getObjectStream = async (...args) => {
+    started.resolve();
+    await resume.promise;
+    return read(...args);
+  };
+  let runs = 0;
+  const worker = new Worker(f.queue.name, async job => {
+    runs++;
+    return handleUploadCommitJob({
+      db: f.db, storage: f.storage, library, workerId: 'consumer', logger: createLogger(),
+      eventBus: { publish: async () => 1 },
+      probeMedia: async () => ({ modality: 'image', mimeType: 'image/jpeg', extension: 'jpg', sizeBytes: 13 }),
+      generateThumbnailBuffer: async () => null,
+    }, job.data);
+  }, { connection: f.connection });
+  const completed = Promise.withResolvers<void>();
+  worker.on('completed', () => completed.resolve());
+  worker.on('failed', (_job, error) => completed.reject(error));
+  f.queues.enqueueMediaIngest = async (...args) => {
+    await f.enqueue(...args);
+    throw new Error('Receipt lost');
+  };
+  try {
+    assert.equal((await f.confirm()).status, 500);
+    f.queues.enqueueMediaIngest = f.enqueue;
+    await Promise.race([started.promise, completed.promise]);
+    await f.expire();
+    await Promise.all([f.sweep(), f.confirm(), f.confirm()]);
+    assert.deepEqual(await f.state(), { ...uploaded, state: 'processing' });
+    assert.equal(f.storage.objects.has(f.key), true);
+    resume.resolve();
+    await completed.promise;
+    assert.equal((await f.confirm()).status, 200);
+    assert.equal(runs, 1);
+    assert.equal(library.files.size, 1);
+    assert.equal((await f.pool.query('SELECT id FROM asset_versions WHERE workspace_id=$1', [f.auth.workspaceId])).rowCount, 1);
+    assert.deepEqual(await f.state(), { state: 'committed', hold: 'committed', bytes: 0 });
+    assert.equal(f.storage.objects.has(f.key), false);
+  } finally {
+    resume.resolve();
+    await worker.close();
+  }
 });

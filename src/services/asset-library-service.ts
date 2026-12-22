@@ -18,6 +18,7 @@ import type { ProjectEvent } from '../contracts/events.ts';
 import type { BlobMetadata, MultipartPartInfo, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
 import type { Database, DbTransaction } from '../db/client.ts';
+import { recoverUploadDispatch } from './upload-dispatch.ts';
 import { transitionUpload, type UploadAction } from './upload-ticket-transition.ts';
 import { createLibraryQuotaGuard, settleLibraryQuotaReservation, type LibraryQuotaGuard } from './library-quota-ledger.ts';
 import { requireUuid, validateMimeType, validateSafeFilename } from './asset-library-validation.ts';
@@ -1290,13 +1291,18 @@ export class AssetLibraryService {
     }
 
     const { ticket } = await this.transition(ctx, uploadId, { kind: 'checkConfirm' });
-    const replay = (current: typeof ticket): ConfirmUploadTicketResponse => ({
-      ticketId: current.id,
-      jobId: typeof current.resultPayload?.jobId === 'string' ? current.resultPayload.jobId : null,
-      state: current.state,
-      replayed: true,
-      result: current.resultPayload ?? null,
-    });
+    const dispatch = (current: typeof ticket) => this.db.transaction(tx =>
+      recoverUploadDispatch(tx, current, { kind: 'dispatch', queues: this.queues }));
+    const replay = async (current: typeof ticket): Promise<ConfirmUploadTicketResponse> => {
+      if (current.state === 'uploaded') await dispatch(current);
+      return {
+        ticketId: current.id,
+        jobId: typeof current.resultPayload?.jobId === 'string' ? current.resultPayload.jobId : null,
+        state: current.state,
+        replayed: true,
+        result: current.resultPayload ?? null,
+      };
+    };
     if (ticket.state !== 'issued') return replay(ticket);
 
     assertTenantScopedKey(ctx.workspaceId, ticket.s3StagingKey);
@@ -1343,32 +1349,11 @@ export class AssetLibraryService {
     const jobId = randomUUID();
     const { changed, ticket: current } = await this.transition(ctx, uploadId, {
       kind: 'confirm', name: effectiveName, requestId: effectiveRequestId, jobId,
+      userId: ctx.userId, parentVersionId: input.parentVersionId, expectedSha256: effectiveExpectedSha256,
     });
     if (!changed) return replay(current);
 
-    try {
-      await this.queues.enqueueMediaIngest('upload_commit', {
-        jobId,
-        workspaceId: ctx.workspaceId,
-        uploadId: current.id,
-        userId: ctx.userId,
-        purpose: current.purpose,
-        ...(current.targetProjectId ? { targetProjectId: current.targetProjectId } : {}),
-        ...(current.targetAssetId ? { targetAssetId: current.targetAssetId } : {}),
-        ...(input.parentVersionId ? { parentVersionId: input.parentVersionId } : {}),
-        ...(current.targetPath ? { targetPath: current.targetPath } : {}),
-        name: effectiveName,
-        ...(effectiveRequestId ? { requestId: effectiveRequestId } : {}),
-        ...(current.expectedModality ? { expectedModality: current.expectedModality } : {}),
-        ...(effectiveExpectedSha256 ? { expectedSha256: effectiveExpectedSha256 } : {}),
-      });
-    } catch (error) {
-      await this.transition(ctx, uploadId, {
-        kind: 'queueFailed', jobId,
-        message: error instanceof Error ? error.message : 'Failed to enqueue upload_commit job',
-      });
-      throw error;
-    }
+    await dispatch({ ...current, state: 'uploaded', resultPayload: { ...current.resultPayload, jobId } });
 
     return {
       ticketId: uploadId,
