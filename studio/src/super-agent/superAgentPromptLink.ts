@@ -6,7 +6,7 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
  * reviews it and presses send. External Agents use this to hand a task (for
  * example a game Remix from an Open Design Cloud share) to Super Agent.
  */
-export const SUPER_AGENT_PROMPT_PARAMS = ['prompt', 'mode'] as const;
+export const SUPER_AGENT_PROMPT_PARAMS = ['prompt', 'mode', 'model', 'source', 'new_session', 'auto_send'] as const;
 const MAX_PROMPT = 8000;
 const MODES = new Set<NonNullable<SuperAgentHandoffPayload['mode']>>(['game', 'website', 'motion', 'deck', 'image', 'media', 'audio']);
 
@@ -15,7 +15,11 @@ export function readSuperAgentPromptLink(search: string): SuperAgentHandoffPaylo
   const prompt = params.get('prompt')?.trim();
   if (!prompt) return null;
   const mode = params.get('mode') as SuperAgentHandoffPayload['mode'] | null;
+  const model = params.get('model')?.trim();
+  // Neither new_session nor auto_send can create or dispatch a conversation.
   return {
+    ...(model ? { model } : {}),
+    ...(params.get('source') === 'landing_home' ? { source: 'landing_home' as const } : {}),
     prompt: prompt.slice(0, MAX_PROMPT),
     ...(mode && MODES.has(mode) ? { mode } : {}),
     newChat: true,

@@ -246,6 +246,10 @@ export type SuperAgentMotionHandoffOptions = {
 };
 
 export type SuperAgentHandoffPayload = {
+  /** Untrusted URL hints. Only the active Pilot directory can grant a model. */
+  model?: string;
+  source?: 'landing_home';
+  promptLinkId?: string;
   prompt: string;
   /** Optional Skill/workflow execution context passed to the Agent behind the scenes without cluttering the user's visible message. */
   hiddenInstructions?: string;
