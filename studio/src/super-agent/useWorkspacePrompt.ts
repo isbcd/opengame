@@ -5,7 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import type { AgentSelection, DraftStudio } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 import { resolvePromptModel } from './promptDraft';
-import type { PromptLink } from './superAgentPromptLink';
+import type { SuperAgentDraftSeed } from './optimisticHandoff';
 import { usePromptClaim } from './usePromptClaim';
 
 export function useWorkspacePrompt({
@@ -24,7 +24,7 @@ export function useWorkspacePrompt({
   cloudGuest: boolean;
   showToast: ReturnType<typeof useToast>['showToast'];
   onChatIdChange: (id: string | null, replace?: boolean, mode?: SuperAgentCreationModeId | null) => void;
-  onApply: (link: PromptLink) => void;
+  onApply: (link: Pick<SuperAgentDraftSeed, 'text' | 'mode' | 'designModule'>) => void;
 }) {
   const { t } = useI18n();
   const applyLink = useEffectEvent(onApply);

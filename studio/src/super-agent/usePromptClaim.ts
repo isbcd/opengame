@@ -7,9 +7,11 @@ import {
 import { consumeSuperAgentHandoffEntry } from '../motion/superAgentHandoff';
 import { discardGuestSendDraft } from '../utils/guestSendDraftSession';
 import { claimPromptLink, type PromptDraft } from './promptDraft';
-import type { PromptLink } from './superAgentPromptLink';
-import { openPendingPromptLink } from './pendingPromptLink';
+import type { SuperAgentDraftSeed } from './optimisticHandoff';
+import { openPendingPromptLink, type PendingPromptEdits } from './pendingPromptLink';
 
+type PendingPrompt = NonNullable<ReturnType<typeof openPendingPromptLink>>;
+type LinkedSeed = Pick<SuperAgentDraftSeed, 'text' | 'mode' | 'designModule'>;
 type Visit = {
   visitId: string;
   epoch: number;
@@ -21,8 +23,8 @@ type Visit = {
 };
 type Claim =
   | { phase: 'cancelled' }
-  | (Visit & { phase: 'pending' })
-  | (Visit & { phase: 'claimed'; draft: PromptDraft; link?: PromptLink });
+  | (Visit & { phase: 'pending'; entry?: PendingPrompt })
+  | (Visit & { phase: 'claimed'; draft: PromptDraft; link?: LinkedSeed });
 
 function ownsVisit(visit: Visit) {
   return visit.epoch === getPrivateAccountLeaveEpoch()
@@ -58,24 +60,32 @@ export function usePromptClaim(active: boolean, homeVisit: number | undefined, r
     };
   }, [cancel]);
 
-  const begin = useCallback((input: PromptLink | PromptDraft, restore?: () => void, retire?: () => void, visitId = generateId()) => {
+  const begin = useCallback((input: PendingPrompt | PromptDraft, restore?: () => void, retire?: () => void) => {
     cancel();
+    const entry = 'link' in input ? input : undefined;
+    const visitId = entry?.visit ?? generateId();
+    const key = 'link' in input ? input.link : input.id;
+    const original = 'link' in input ? input.link : input;
     const visit: Visit = {
       visitId, epoch: getPrivateAccountLeaveEpoch(),
       storageEpoch: getPrivateStorageEpoch(), owner: getPrivateSwrIdentity(),
-      controller: new AbortController(), retire, model: input.model,
+      controller: new AbortController(), retire: entry?.retire ?? retire,
+      model: entry?.edits.model === undefined ? original.model : entry.edits.model ?? undefined,
     };
-    live.current = { ...visit, phase: 'pending' };
+    live.current = { ...visit, phase: 'pending', entry };
     const pending = () => live.current.phase === 'pending' && live.current.visitId === visitId && !visit.controller.signal.aborted && ownsVisit(visit);
-    const key = 'id' in input ? input.id : input;
     void claimPromptLink(key, visit.controller.signal, pending).then(id => {
       const current = live.current;
       if (current.phase !== 'pending' || current.visitId !== visitId || visit.controller.signal.aborted) return;
       if (!id || !ownsVisit(current)) return cancel();
-      const link = 'prompt' in input ? input : undefined;
-      if (link) retire?.();
-      const draft = { id, model: current.model, source: input.source };
-      live.current = { ...current, phase: 'claimed', draft, link };
+      const link = entry && {
+        text: entry.edits.text ?? entry.link.prompt,
+        mode: entry.edits.mode === undefined ? entry.link.mode : entry.edits.mode ?? undefined,
+        designModule: entry.edits.designModule ?? undefined,
+      };
+      entry?.retire();
+      const draft = { id, model: current.model, source: original.source };
+      live.current = { ...visit, phase: 'claimed', draft, link };
       setClaimed(live.current);
       restore?.();
     });
@@ -90,19 +100,24 @@ export function usePromptClaim(active: boolean, homeVisit: number | undefined, r
     // The explicit URL supersedes staged internal actions and older return drafts.
     consumeSuperAgentHandoffEntry();
     discardGuestSendDraft();
-    begin(pending.link, undefined, pending.retire, pending.visit);
+    begin(pending);
   }, [active, homeVisit, route, mode, begin, cancel]);
 
-  const edit = useCallback(() => {
-    if (live.current.phase === 'pending') cancel();
+  const edit = useCallback((patch: PendingPromptEdits | null) => {
+    const current = live.current;
+    if (current.phase !== 'pending') return;
+    if (!patch || !ownsVisit(current)) return cancel();
+    if (!current.entry && patch.model === undefined) return cancel();
+    current.entry?.update(patch);
+    if (patch.model !== undefined) current.model = patch.model ?? undefined;
   }, [cancel]);
   const pick = useCallback((model?: string) => {
     const current = live.current;
-    if (current.phase === 'pending') current.model = model;
+    if (current.phase === 'pending') edit({ model: model ?? null });
     if (current.phase === 'claimed') {
       live.current = { ...current, draft: { ...current.draft, model } };
       setClaimed(live.current);
     }
-  }, []);
+  }, [edit]);
   return { claimed, cancel, edit, pick, restore: begin };
 }

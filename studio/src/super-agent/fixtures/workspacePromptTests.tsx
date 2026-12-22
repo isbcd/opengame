@@ -345,6 +345,62 @@ export function registerWorkspacePromptTests(
     }
   });
 
+  it.each(['/agent', '/studio/agent'].flatMap(path =>
+    ['model', 'text', 'mode'].map(edit => ({ path, edit })),
+  ))('keeps a pending $edit edit through reload on $path without changing the link lock', async ({ path, edit }) => {
+    openPromptLink('provider/c');
+    history.replaceState(null, '', path + location.search);
+    const gate = Promise.withResolvers<void>();
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const keys: string[] = [];
+    vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (algorithm, data) => {
+      keys.push(new TextDecoder().decode(data));
+      await gate.promise;
+      return digest(algorithm, data);
+    });
+    const create = vi.fn();
+    const render = () => renderCloudModelPicker(undefined, { gameMode: false, onCreate: create });
+    const { triggerName } = await render();
+    await vi.waitFor(() => expect(triggerName()).toBe('Model A'));
+    const initial = JSON.parse(readStorage('session', pendingLinkKey)!);
+    const mode = () => current().container.querySelector('.om-sa-stream')?.getAttribute('data-mode');
+    if (edit === 'model') {
+      await act(async () => current().container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
+      const option = [...document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row [role="option"]')]
+        .find(el => el.textContent?.includes('Model B'));
+      await act(async () => option!.click());
+      expect(triggerName()).toBe('Model B');
+    } else if (edit === 'text') {
+      await typeInComposer(getComposerEditor(), 'My own idea');
+      expect(getComposerEditor().textContent).toBe('My own idea');
+    } else {
+      await act(async () => current().container.querySelector<HTMLButtonElement>('[data-starter="motion"]')!.click());
+      expect(mode()).toBe('motion');
+    }
+    expect.soft(JSON.parse(readStorage('session', pendingLinkKey)!)).toMatchObject({
+      visit: initial.visit, params: initial.params,
+    });
+    await act(async () => current().root.render(null));
+    const restored = await render();
+    await act(async () => gate.resolve());
+    await flush();
+    expect.soft(keys).toEqual([keys[0], keys[0]]);
+    expect.soft(getComposerEditor().textContent).toBe(edit === 'text' ? 'My own idea' : 'Linked draft');
+    expect.soft(mode()).toBe(edit === 'mode' ? 'motion' : 'design');
+    expect.soft(restored.triggerName()).toBe(edit === 'model' ? 'Model B' : 'Model C');
+    expect.soft(JSON.parse(readStorage('session', linkBackupKey)!)).toMatchObject({
+      text: edit === 'text' ? 'My own idea' : 'Linked draft',
+      modeId: edit === 'mode' ? 'motion' : 'design',
+      promptLink: { model: edit === 'model' ? 'provider/b' : 'provider/c' },
+    });
+    expect(create).not.toHaveBeenCalled();
+    if (edit === 'model') {
+      await act(async () => current().container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+      await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+      expect(create.mock.calls[0][0]).toMatchObject({ model: 'provider/b', turn: { model: 'provider/b' } });
+    }
+  });
+
   it('keeps the linked URL until settlement when pending storage is blocked', async () => {
     openPromptLink('provider/c');
     const storage = await import('../../gameHostBoundary/storage');

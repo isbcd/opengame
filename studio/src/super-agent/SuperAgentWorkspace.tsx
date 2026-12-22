@@ -856,7 +856,7 @@ export function SuperAgentWorkspace({
       isCloudOnly, availableRuntimes, cloudGuest, showToast, onChatIdChange,
       onApply(link) {
         setAttachments([]);
-        setDraftSeed(buildHandoffDraftSeed(++handoffSeqRef.current, link));
+        setDraftSeed({ id: ++handoffSeqRef.current, ...link });
       },
     });
   const userPickedEngineRef = useRef(false);

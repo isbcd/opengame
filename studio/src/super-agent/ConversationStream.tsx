@@ -169,6 +169,7 @@ import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-
 import { resolveCreationModeEntry } from './creationModeEntry';
 import { CreationHome } from './CreationHome';
 import { saveGuestSendDraft, takeGuestSendDraft } from '../utils/guestSendDraftSession';
+import type { PendingPromptEdits } from './pendingPromptLink';
 import type { PromptDraft } from './promptDraft';
 import { guestAttachments, type GuestSendDraft } from './guestSendDraft';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -478,7 +479,7 @@ export function ConversationStream({
   waitingForPromptModel?: boolean;
   onRestorePromptDraft?: (draft: PromptDraft, restore: () => void, cancel?: () => void) => void;
   onClearPromptDraft?: () => void;
-  onComposerEdit?: () => void;
+  onComposerEdit?: (change: PendingPromptEdits | null) => void;
   draftSeed?: {
     id: number;
     text: string;
@@ -1817,7 +1818,8 @@ export function ConversationStream({
       }
       if (handoff && !handoff.consumed && handoff.submit !== snap.text) handoff.submit = null;
       // Lexical publishes an empty snapshot on mount, before a link claim can settle.
-      if (snap.text || snap.mentions.length) onComposerEdit?.();
+      if (snap.mentions.length || (!snap.text && text)) onComposerEdit?.(null);
+      else if (snap.text) onComposerEdit?.({ text: snap.text });
       setText(snap.text);
       setSegments(snap.segments);
       setInlineMentions(snap.mentions);
@@ -1838,7 +1840,7 @@ export function ConversationStream({
         updatePickedResources([...filtered, ...added]);
       }
     },
-    [clearHomeStarterForTemplate, handoff, updatePickedResources, onComposerEdit],
+    [clearHomeStarterForTemplate, handoff, updatePickedResources, onComposerEdit, text],
   );
 
   const handleComposerTriggerChange = useCallback((trig: ComposerMentionTrigger) => {
@@ -1961,9 +1963,10 @@ export function ConversationStream({
     setActiveModeId(null);
     resetModeOptions();
     pendingContextTagsRef.current = undefined;
+    onComposerEdit?.({ mode: null, designModule: null });
     if (requestedMode) onChangeRequestedMode?.(null);
     focusComposerAfterModeChange();
-  }, [requestedMode, onChangeRequestedMode, resetModeOptions, focusComposerAfterModeChange]);
+  }, [requestedMode, onChangeRequestedMode, resetModeOptions, focusComposerAfterModeChange, onComposerEdit]);
 
   const applyPickedPromptMeta = useCallback((meta?: PickPromptMeta) => {
     const seq = ++sampleAttachSeqRef.current;
@@ -2073,6 +2076,7 @@ export function ConversationStream({
     }
     updateModeOptions({}, ['mode']);
     setActiveModeId(mode.id);
+    onComposerEdit?.({ mode: mode.id, designModule: null });
     onChangeRequestedMode?.(mode.id);
     focusComposerAfterModeChange();
   };
@@ -3022,6 +3026,9 @@ export function ConversationStream({
       return;
     }
     const hasRemix = Boolean(modeOptionsRef.current.gameTemplate);
+    if (patch.designFormat === 'image' || patch.designScenario) {
+      onComposerEdit?.({ mode: 'design', designModule: patch.designFormat === 'image' ? 'image' : patch.designScenario });
+    }
     updateModeOptions(patch, explicitKeys);
     if (patch.gameTemplate) {
       firstSendRef.current = null;
@@ -3503,6 +3510,7 @@ export function ConversationStream({
               )}
               onOpenModelHub={onOpenModelHub}
               onEnterMode={(mode, designModule, options) => {
+                onComposerEdit?.({ mode, designModule: designModule ?? null });
                 if (mode === 'game' && onOpenGameStudio && onChangeRequestedMode) {
                   onOpenGameStudio();
                   return;

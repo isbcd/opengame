@@ -1,3 +1,4 @@
+import { SUPER_AGENT_DESIGN_MODULES, SUPER_AGENT_MODE_IDS, type SuperAgentDesignModuleId, type SuperAgentModeId } from '../../../shared/super-agent';
 import { currentGameUrl, replaceGameUrl } from '../gameHostBoundary/chrome';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
@@ -5,7 +6,16 @@ import { generateId } from '../utils/generateId';
 import { guestLogoutRevision, PENDING_PROMPT_LINK_KEY } from '../utils/guestSendDraftSession';
 import { readSuperAgentPromptLink, SUPER_AGENT_PROMPT_PARAMS, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 
+// Keep the original URL parameters immutable. They identify the shared tab lock.
+export type PendingPromptEdits = {
+  model?: string | null;
+  text?: string;
+  mode?: SuperAgentModeId | null;
+  designModule?: SuperAgentDesignModuleId | null;
+};
+
 type PendingLink = {
+  edits?: PendingPromptEdits;
   visit: string;
   owner: string | null;
   logout: string | null;
@@ -33,6 +43,16 @@ function storePending(record: PendingLink | null) {
   }
 }
 
+function readEdits(edits?: PendingPromptEdits): PendingPromptEdits {
+  if (!edits) return {};
+  return {
+    model: typeof edits.model === 'string' || edits.model === null ? edits.model : undefined,
+    text: typeof edits.text === 'string' ? edits.text : undefined,
+    mode: edits.mode === null || (edits.mode && SUPER_AGENT_MODE_IDS.includes(edits.mode)) ? edits.mode : undefined,
+    designModule: edits.designModule && SUPER_AGENT_DESIGN_MODULES.includes(edits.designModule) ? edits.designModule : undefined,
+  };
+}
+
 function promptParams(url: URL) {
   const params = new URLSearchParams();
   for (const key of SUPER_AGENT_PROMPT_PARAMS) {
@@ -48,7 +68,7 @@ export function openPendingPromptLink() {
   const logout = guestLogoutRevision();
   // Mode alone selects a Studio page. Only an explicit link supersedes a reload.
   const fresh = SUPER_AGENT_PROMPT_PARAMS.some(key => key !== 'mode' && url.searchParams.has(key));
-  const record = fresh
+  const record: PendingLink | null = fresh
     ? { visit: generateId(), owner, logout, path: url.pathname, params: promptParams(url) }
     : readPending();
   if (!record) return;
@@ -75,5 +95,12 @@ export function openPendingPromptLink() {
       replaceGameUrl(withoutSuperAgentPromptLink(current.href));
     }
   };
-  return { link, retire, visit: record.visit };
+  const edits = readEdits(record.edits);
+  const update = (patch: PendingPromptEdits) => {
+    Object.assign(edits, patch);
+    if (!stored || readPending()?.visit !== record.visit) return;
+    // If a quota error prevents updating the record, never replay a stale choice.
+    if (!storePending({ ...record, edits })) retire();
+  };
+  return { link, retire, visit: record.visit, edits, update };
 }
