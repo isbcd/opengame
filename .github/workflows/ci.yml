@@ -298,7 +298,7 @@ jobs:
         if: needs.policy.outputs.full == 'true'
         run: |
           npm run models:test
-          (npm run check && npm run design:test && node --test --test-concurrency=4 tests/source-build-state.test.ts tests/runtime-env.test.ts tests/legacy-data-dir.test.ts tests/cloud-models.test.ts) &
+          (npm run check && npm run design:test && node --test --test-concurrency=4 tests/source-build-state.test.ts tests/runtime-env.test.ts tests/legacy-data-dir.test.ts tests/cloud-models.test.ts tests/cloud-pilot-outputs-design-recovery.test.ts) &
           p1=$!
           npm run typecheck:studio &
           p2=$!
