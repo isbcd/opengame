@@ -197,6 +197,16 @@ export function isSafeOpenDesignHandoffUrl(rawUrl: string, config: AppConfig): b
         // Ignore an unparseable configured URL.
       }
     }
+    if (config.AMR_EMBEDDED_AUTH_ORIGIN) {
+      try {
+        const embedded = new URL(config.AMR_EMBEDDED_AUTH_ORIGIN);
+        if (embedded.protocol === 'https:') {
+          allowedOrigins.add(embedded.origin);
+        }
+      } catch {
+        // Ignore an unparseable configured embedded auth origin.
+      }
+    }
     if (parsed.protocol !== 'https:' && !(allowHttp && parsed.protocol === 'http:')) {
       return false;
     }

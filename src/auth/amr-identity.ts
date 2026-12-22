@@ -188,6 +188,8 @@ export interface AmrIdentityClientOptions {
   cache?: AuthKeyValueCache;
   cacheTtlSec?: number;
   timeoutMs?: number;
+  /** Optional short backoff (ms) before one bounded retry on transient handoff-ticket 503/network errors. */
+  transientRetryDelayMs?: number;
   fetcher?: typeof fetch;
   logger?: Pick<Logger, 'warn'>;
 }
@@ -236,6 +238,7 @@ export class AmrIdentityClient {
   private readonly cache?: AuthKeyValueCache;
   private readonly cacheTtlSec: number;
   private readonly timeoutMs: number;
+  private readonly transientRetryDelayMs: number;
   private readonly fetcher: typeof fetch;
   private readonly logger: Pick<Logger, 'warn'>;
 
@@ -252,6 +255,7 @@ export class AmrIdentityClient {
       Math.max(1, Math.floor(options.cacheTtlSec ?? MAX_AMR_IDENTITY_CACHE_TTL_SEC)),
     );
     this.timeoutMs = options.timeoutMs ?? 5_000;
+    this.transientRetryDelayMs = options.transientRetryDelayMs ?? 150;
     this.fetcher = options.fetcher ?? fetch;
     this.logger = options.logger ?? createLogger();
   }
@@ -575,6 +579,7 @@ export class AmrIdentityClient {
     payload: unknown,
     actionLabel: string,
     extraHeaders?: Record<string, string>,
+    options?: { retryTransient?: boolean },
   ): Promise<Record<string, unknown>> {
     if (!this.oneTapApiUrl || !this.oneTapInternalToken) {
       throw new AmrOneTapError(
@@ -583,78 +588,95 @@ export class AmrIdentityClient {
         'Dedicated internal One Tap service URL and token are required.',
       );
     }
+    const maxAttempts = options?.retryTransient ? 2 : 1;
     const url = `${this.oneTapApiUrl}${path}`;
-    const signal = AbortSignal.timeout(this.timeoutMs);
-    let response: Response;
-    try {
-      response = await this.fetcher(url, {
-        method: 'POST',
-        headers: {
-          'x-internal-token': this.oneTapInternalToken,
-          'content-type': 'application/json',
-          Accept: 'application/json',
-          ...(extraHeaders ?? {}),
-        },
-        body: JSON.stringify(payload),
-        signal,
-      });
-    } catch (cause) {
-      const diagnosticId = randomUUID();
-      this.logger.warn(`AMR ${actionLabel} unavailable`, {
-        diagnosticId,
-        reason: signal.aborted ? 'timeout' : 'transport',
-      });
-      throw new AmrOneTapError(
-        503,
-        'AUTH_UNAVAILABLE',
-        'Temporarily unable to reach OpenDesign authentication service.',
-        cause,
-      );
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (attempt > 0 && this.transientRetryDelayMs > 0) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, this.transientRetryDelayMs);
+          timer.unref?.();
+        });
+      }
+      const signal = AbortSignal.timeout(this.timeoutMs);
+      let response: Response;
+      try {
+        response = await this.fetcher(url, {
+          method: 'POST',
+          headers: {
+            'x-internal-token': this.oneTapInternalToken,
+            'content-type': 'application/json',
+            Accept: 'application/json',
+            ...(extraHeaders ?? {}),
+          },
+          body: JSON.stringify(payload),
+          signal,
+        });
+      } catch (cause) {
+        if (attempt + 1 < maxAttempts) continue;
+        const diagnosticId = randomUUID();
+        this.logger.warn(`AMR ${actionLabel} unavailable`, {
+          diagnosticId,
+          reason: signal.aborted ? 'timeout' : 'transport',
+        });
+        throw new AmrOneTapError(
+          503,
+          'AUTH_UNAVAILABLE',
+          'Temporarily unable to reach OpenDesign authentication service.',
+          cause,
+        );
+      }
+
+      const rawBody = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      const rawCode = typeof rawBody?.code === 'string' && rawBody.code.trim() ? rawBody.code.trim() : null;
+      const rawMessage =
+        (typeof rawBody?.message === 'string' && rawBody.message.trim()
+          ? rawBody.message.trim()
+          : typeof rawBody?.error === 'string' && rawBody.error.trim()
+            ? rawBody.error.trim()
+            : null) ?? `OpenDesign authentication service failed with HTTP ${response.status}.`;
+
+      if (response.status === 400 || response.status === 403 || response.status === 409) {
+        const fallbackCode =
+          response.status === 400
+            ? 'INVALID_ID_TOKEN'
+            : response.status === 403
+              ? 'FORBIDDEN'
+              : 'LINK_CONFIRM_REQUIRED';
+        throw new AmrOneTapError(response.status, rawCode ?? fallbackCode, rawMessage);
+      }
+
+      // Terminal handoff-ticket rejections keep their status and code so callers can ask for a fresh
+      // sign-in. A bare 401 (internal token rejected) or 404 stays a transient service failure below.
+      if (
+        (response.status === 401 && rawCode === 'SESSION_PROOF_INVALID') ||
+        (response.status === 404 && rawCode === 'USER_NOT_FOUND')
+      ) {
+        throw new AmrOneTapError(response.status, rawCode, rawMessage);
+      }
+
+      if (response.status === 503) {
+        const code = rawCode === 'ONE_TAP_UNAVAILABLE' ? 'ONE_TAP_UNAVAILABLE' : 'AUTH_UNAVAILABLE';
+        throw new AmrOneTapError(503, code, rawMessage);
+      }
+
+      if (!response.ok || !rawBody) {
+        if ((response.status === 502 || response.status === 504) && attempt + 1 < maxAttempts) continue;
+        const diagnosticId = randomUUID();
+        this.logger.warn(`AMR ${actionLabel} failed`, {
+          diagnosticId,
+          upstreamStatus: response.status,
+        });
+        throw new AmrOneTapError(503, 'AUTH_UNAVAILABLE', rawMessage);
+      }
+
+      return rawBody;
     }
 
-    const rawBody = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-    const rawCode = typeof rawBody?.code === 'string' && rawBody.code.trim() ? rawBody.code.trim() : null;
-    const rawMessage =
-      (typeof rawBody?.message === 'string' && rawBody.message.trim()
-        ? rawBody.message.trim()
-        : typeof rawBody?.error === 'string' && rawBody.error.trim()
-          ? rawBody.error.trim()
-          : null) ?? `OpenDesign authentication service failed with HTTP ${response.status}.`;
-
-    if (response.status === 400 || response.status === 403 || response.status === 409) {
-      const fallbackCode =
-        response.status === 400
-          ? 'INVALID_ID_TOKEN'
-          : response.status === 403
-            ? 'FORBIDDEN'
-            : 'LINK_CONFIRM_REQUIRED';
-      throw new AmrOneTapError(response.status, rawCode ?? fallbackCode, rawMessage);
-    }
-
-    // Terminal handoff-ticket rejections keep their status and code so callers can ask for a fresh
-    // sign-in. A bare 401 (internal token rejected) or 404 stays a transient service failure below.
-    if (
-      (response.status === 401 && rawCode === 'SESSION_PROOF_INVALID') ||
-      (response.status === 404 && rawCode === 'USER_NOT_FOUND')
-    ) {
-      throw new AmrOneTapError(response.status, rawCode, rawMessage);
-    }
-
-    if (response.status === 503) {
-      const code = rawCode === 'ONE_TAP_UNAVAILABLE' ? 'ONE_TAP_UNAVAILABLE' : 'AUTH_UNAVAILABLE';
-      throw new AmrOneTapError(503, code, rawMessage);
-    }
-
-    if (!response.ok || !rawBody) {
-      const diagnosticId = randomUUID();
-      this.logger.warn(`AMR ${actionLabel} failed`, {
-        diagnosticId,
-        upstreamStatus: response.status,
-      });
-      throw new AmrOneTapError(503, 'AUTH_UNAVAILABLE', rawMessage);
-    }
-
-    return rawBody;
+    throw new AmrOneTapError(
+      503,
+      'AUTH_UNAVAILABLE',
+      'Temporarily unable to reach OpenDesign authentication service.',
+    );
   }
 
   async requestOneTapChallenge(input: AmrOneTapChallengeRequest): Promise<AmrOneTapChallengeResponse> {
@@ -742,6 +764,8 @@ export class AmrIdentityClient {
         ...(input.billingReturnTo ? { billingReturnTo: input.billingReturnTo } : {}),
       },
       'one-tap handoff ticket',
+      undefined,
+      { retryTransient: true },
     );
 
     const ticket = typeof raw.ticket === 'string' ? raw.ticket.trim() : '';

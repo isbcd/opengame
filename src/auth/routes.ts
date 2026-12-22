@@ -12,7 +12,12 @@ import { normalizeStudio, normalizeWorkType, sanitizeV2EntityId, sanitizeV2Short
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
 import { resolveTrustedClientIp, type WindowedRateLimiter } from '../infra/request-rate-limit.ts';
-import { recordPilotGrantToken } from '../observability/metrics.ts';
+import {
+  recordPilotGrantToken,
+  recordUpgradeHandoffFailure,
+  type UpgradeHandoffFailureKind,
+  type UpgradeHandoffFailureStage,
+} from '../observability/metrics.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
 import { applyOAuthConsentSecurityHeaders, applyOAuthRedirectSecurityHeaders, storeOAuthConsentToken, verifyAndConsumeOAuthConsentToken } from './oauth-consent-security.ts';
@@ -1962,8 +1967,27 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const isUnavailableView = c.req.query('unavailable') === '1';
       const reproofStage = readReproofStage(parsedReqUrl);
       const requestsFreshSignIn = c.req.query('prompt') === 'login';
-      const cancelledFreshSignIn =
-        (requestsFreshSignIn || reproofStage === 'login') && c.req.query('auth_cancelled') === '1';
+      const cancelledSignIn =
+        (requestsFreshSignIn || reproofStage === 'login' || requireAuth) && c.req.query('auth_cancelled') === '1';
+      let firstFailureRecorded = false;
+      const recordFirstFailure = (
+        stage: UpgradeHandoffFailureStage,
+        kind: UpgradeHandoffFailureKind,
+        status: number,
+        extra?: { upstreamCode?: string },
+      ) => {
+        if (firstFailureRecorded) return;
+        firstFailureRecorded = true;
+        const observedAtMs = Date.now();
+        recordUpgradeHandoffFailure({ stage, kind, status });
+        oauthLog.warn('upgrade handoff failure', {
+          stage,
+          kind,
+          status,
+          observedAtMs,
+          ...(extra?.upstreamCode ? { upstreamCode: extra.upstreamCode } : {}),
+        });
+      };
       const signUpgradeSessionBinding = (sessionToken: string): string =>
         createHmac('sha256', trackingAttestationSecret)
           .update(`upgrade-retry:${sha256Hex(sessionToken)}`)
@@ -1998,12 +2022,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const buildReauthReturnToPath = (): string => {
         const reauthUrl = new URL(parsedReqUrl.toString());
         reauthUrl.searchParams.set('requireAuth', '1');
-        reauthUrl.searchParams.delete('expectedSession');
-        reauthUrl.searchParams.delete('expectedAppUserId');
-        reauthUrl.searchParams.delete('unavailable');
-        reauthUrl.searchParams.delete('expectedExternalWorkspaceId');
-        if (requestsFreshSignIn) reauthUrl.searchParams.delete('auth_cancelled');
-        for (const key of REPROOF_QUERY_KEYS) reauthUrl.searchParams.delete(key);
+        for (const key of ['expectedSession', 'expectedAppUserId', 'unavailable', 'expectedExternalWorkspaceId', 'expectedWorkspaceId', 'auth_cancelled', ...REPROOF_QUERY_KEYS]) {
+          reauthUrl.searchParams.delete(key);
+        }
         return `${reauthUrl.pathname}${reauthUrl.search}`;
       };
       const buildLoginHref = (options?: { promptLogin?: boolean; switchAccount?: boolean; returnTo?: string }): string => {
@@ -2027,7 +2048,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         });
         if (prefersHtml) {
           const mustReopenSubscription = !options?.loginHref && consoleTarget && Boolean(expectedWorkspaceParam || externalWorkspaceId);
-          if (deps.oidc && !mustReopenSubscription && !cancelledFreshSignIn && !options?.terminal) {
+          if (deps.oidc && !mustReopenSubscription && !cancelledSignIn && !options?.terminal) {
             return c.redirect(loginHref, 302);
           }
           return htmlNoticeResponse(
@@ -2097,7 +2118,13 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         }
         return c.json({ code: 'ACCOUNT_MISMATCH', error: errorMessage }, 409);
       };
-      const unavailableResponse = (boundAppUserId?: string | null) => {
+      const unavailableResponse = (
+        boundAppUserId?: string | null,
+        failure?: { stage: UpgradeHandoffFailureStage; kind: UpgradeHandoffFailureKind; upstreamCode?: string },
+      ) => {
+        if (failure) {
+          recordFirstFailure(failure.stage, failure.kind, 503, { upstreamCode: failure.upstreamCode });
+        }
         // Before displaying a 503 page on an unbound URL, navigate the browser via same-origin
         // 303 to the session-bound URL so reloading the 503 page FOREVER preserves requireAuth +
         // expectedSession in the URL itself (never relying on an expiring cookie).
@@ -2109,7 +2136,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         return htmlNoticeResponse(503, renderUpgradeHandoffUnavailableHtml(boundRetryPath));
       };
 
-      if (cancelledFreshSignIn) {
+      if (cancelledSignIn) {
         const retryUrl = new URL(parsedReqUrl.toString());
         retryUrl.searchParams.delete('auth_cancelled');
         return authRequiredResponse(
@@ -2155,13 +2182,17 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       // Render the bound 503 page directly on the post-303 URL without re-hitting a down DB/AMR;
       // clicking Retry strips unavailable=1 while keeping requireAuth + expectedSession.
       if (isUnavailableView && expectedSessionParam) {
-        return unavailableResponse(expectedAppUserIdParam);
+        return unavailableResponse(expectedAppUserIdParam, {
+          stage: 'unavailable_redisplay',
+          kind: 'error_page_redisplay',
+        });
       }
 
       let authUserId: string | null = null;
       let appUserId: string | null = null;
       let localUserId: string | null = null;
       let sessionExternalWorkspaceId: string | null = null;
+      let lookupStage: UpgradeHandoffFailureStage = 'session_resolve';
 
       try {
         let resolved = await resolveBrowserSession(deps.store, rawSession, {
@@ -2184,6 +2215,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         localUserId = resolved.auth.userId;
         sessionExternalWorkspaceId = resolved.auth.externalWorkspaceId ?? null;
         externalWorkspaceId = sessionExternalWorkspaceId;
+        lookupStage = 'identity_enrich';
         const enriched = await amrIdentity.verifyAndEnrichAuthContext(deps.store, resolved.auth);
         authUserId = enriched.authUserId ?? null;
         appUserId = enriched.appUserId ?? null;
@@ -2205,7 +2237,25 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
             'Your session is no longer active. Please sign in again before upgrading.',
           );
         }
-        return unavailableResponse(appUserId);
+        if (isCloudError(error) && error.status === 404) {
+          // Missing workspace or revoked membership is deterministic; never amplify it into a retryable 503.
+          recordFirstFailure('workspace_not_found', 'raw_error', 403, { upstreamCode: error.code });
+          const message = 'You no longer have access to this workspace. Select another workspace in Studio.';
+          return prefersHtml
+            ? htmlNoticeResponse(403, renderUpgradeHandoffNoticeHtml({
+                title: 'Workspace unavailable',
+                heading: 'Workspace unavailable',
+                message,
+                primaryHref: '/settings/subscription',
+                primaryLabel: 'Back to Studio',
+              }))
+            : c.json({ code: 'WORKSPACE_FORBIDDEN', error: message }, 403);
+        }
+        return unavailableResponse(appUserId, {
+          stage: lookupStage,
+          kind: 'raw_error',
+          upstreamCode: isCloudError(error) ? error.code : undefined,
+        });
       }
 
       // Pricing checkouts bill a workspace too, so console and pricing targets share the stale-workspace guard.
@@ -2232,7 +2282,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       try {
         sessionProof = await readSessionProof(sha256Hex(rawSession));
       } catch {
-        return unavailableResponse(appUserId);
+        return unavailableResponse(appUserId, { stage: 'session_proof_read', kind: 'raw_error' });
       }
 
       if (!sessionProof) {
@@ -2241,7 +2291,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       }
 
       if (consoleTarget && !externalWorkspaceId) {
-        return unavailableResponse(appUserId);
+        return unavailableResponse(appUserId, { stage: 'workspace_missing', kind: 'raw_error' });
       }
 
       // AMR Dashboard and the Pricing page select workspaces by AMR's own ID, not
@@ -2266,6 +2316,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         if (isSafeOpenDesignHandoffUrl(ticket.handoffUrl, deps.config)) {
           return c.redirect(ticket.handoffUrl, 302);
         }
+        return unavailableResponse(appUserId, { stage: 'unsafe_handoff_url', kind: 'raw_error' });
       } catch (error) {
         if (isAmrOneTapError(error)) {
           if (isTerminalSessionProofRejection(error)) {
@@ -2276,10 +2327,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           if (error.code === 'ACCOUNT_BANNED' || error.code === 'ACCOUNT_FROZEN') {
             return forbiddenResponse('Your OpenDesign account is no longer active, so billing cannot be opened.');
           }
-          if (billingReturnTo && error.code === 'CHALLENGE_INVALID' && (error.status === 400 || error.status === 403)) {
+          if (error.code === 'CHALLENGE_INVALID' && (error.status === 400 || error.status === 403)) {
             const denied = error.status === 403;
-            // A 400 here means AMR rejected the return address or billing target, which a retry cannot fix.
-            if (!denied) oauthLog.warn('AMR rejected the OpenGame billing return handoff', { status: error.status, code: error.code });
+            // A 400/403 here means AMR rejected the billing target, return address, or workspace membership.
+            recordFirstFailure('handoff_ticket', 'raw_error', error.status, { upstreamCode: error.code });
             const message = denied
               ? 'You no longer have access to this workspace. Select another workspace in Studio.'
               : 'Subscription management cannot be opened from Studio right now. Contact support if this continues.';
@@ -2293,9 +2344,12 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         }
         // Transient failures (network, timeouts, 5xx, unknown errors) keep the session-bound retry page and
         // never redirect to an unbound Pricing page where another AMR browser session could be billed.
+        return unavailableResponse(appUserId, {
+          stage: 'handoff_ticket',
+          kind: 'raw_error',
+          upstreamCode: isAmrOneTapError(error) ? error.code : undefined,
+        });
       }
-
-      return unavailableResponse(appUserId);
     });
   } else {
     // When handoff is not configured, keep public Pricing and development
@@ -2328,6 +2382,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         Boolean(c.req.query('expectedWorkspaceId')?.trim()) ||
         Boolean(readBrowserSessionToken(parseCookies(c.req.header('cookie'))));
       if (deps.config.AUTH_MODE === 'oidc' && (requiresBinding || !isPublicPricingTargetPath(targetPath))) {
+        recordUpgradeHandoffFailure({ stage: 'not_configured', kind: 'raw_error', status: 503 });
         const message = 'Subscription management is unavailable because this environment cannot verify your billing account and workspace.';
         return prefersHtmlResponse(c.req.header('accept'))
           ? htmlNoticeResponse(503, renderUpgradeHandoffNoticeHtml({
