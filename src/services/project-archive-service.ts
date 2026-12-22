@@ -74,7 +74,10 @@ export interface ArchiveExportResult {
   readonly replayed: boolean;
 }
 
+export type ArchiveImportPhase = 'receive' | 'hash' | 'lookup' | 'unzip' | 'validate' | 'create' | 'storage';
+
 export interface ArchiveImportInput {
+  readonly onPhase?: (phase: ArchiveImportPhase) => void;
   readonly requestId: string;
   readonly zipBytes: Buffer;
   readonly filename?: string;
@@ -634,6 +637,7 @@ export class ProjectArchiveService {
     const scope = 'archive:import';
     const inputHash = canonicalInputHash({ zipSha, bytes: input.zipBytes.byteLength });
 
+    input.onPhase?.('lookup');
     const existingReceipt = await this.db
       .select()
       .from(idempotencyReceipts)
@@ -674,6 +678,7 @@ export class ProjectArchiveService {
       }
     }
 
+    input.onPhase?.('unzip');
     let rawFiles: Map<string, Buffer>;
     try {
       rawFiles = readProjectZip(input.zipBytes);
@@ -685,6 +690,7 @@ export class ProjectArchiveService {
       );
     }
 
+    input.onPhase?.('validate');
     const extractedProjects = this.extractProjectsFromZip(rawFiles, input.filename);
     if (extractedProjects.length === 0) {
       throw new CloudError('INVALID_ARGUMENT', 'Archive does not contain any valid project with index.html.', {
@@ -732,6 +738,7 @@ export class ProjectArchiveService {
     // Claim the idempotency receipt atomically with a unique lease token before creating any
     // projects so overlapping upload retries cannot create duplicate projects while an active
     // import periodically refreshes its lease, whereas a genuinely quiet/crashed claim can be reclaimed.
+    input.onPhase?.('create');
     const leaseToken = randomUUID();
     const claimed = await this.db
       .insert(idempotencyReceipts)
@@ -870,7 +877,7 @@ export class ProjectArchiveService {
           namingLanguage: proj.namingLanguage,
           initialFiles,
           selectActive: false,
-        });
+        }, input.onPhase);
 
         imported.push({
           projectId: created.projectId,
