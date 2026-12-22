@@ -1,3 +1,4 @@
+import { captureDraftOwner, useDraftOwner } from './studioDraftSession';
 import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
@@ -5,7 +6,7 @@ import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { AuthRecoveryNotice } from './authRecovery';
-import { clearAuthPendingDraft, currentReturnToPath, hasPreservedUnsavedDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, currentReturnToPath, hasPreservedUnsavedDraft, isCurrentDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { ArtifactViewActive } from './ArtifactViewState';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -526,7 +527,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     // Opening existing work is not generation; only creation actions report `studio_generate`.
     const hookId: EntitlementHookId = intent.hookId
       ?? (intent.action === 'use_template' ? 'template_use' : intent.action === 'open_editor' ? 'other_hook' : 'studio_generate');
-    const persistDraft = () => saveAuthPendingDraft({
+    const current = captureDraftOwner();
+    const persistDraft = () => current() && saveAuthPendingDraft({
       action: intent.action,
       templateId: intent.templateId,
       instruction: intent.instruction,
@@ -554,7 +556,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       window.location.assign(loginUrl);
     }
   }, [cloudWeb]);
+  const owner = useDraftOwner();
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
+    if (!isCurrentDraft(draft)) return false;
     // Home drafts are restored by the original composer, never replayed.
     if (isHomeBriefDraftAction(draft.action)) return false;
     if (draft.action === 'game_reaction' || draft.action === 'game_favorite') {
@@ -580,6 +584,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       if (draft.action === 'game_favorite' && draft.favoriteValue === undefined) return true;
       try {
         const { gameApi } = await import('./game/gameCatalogRuntime');
+        if (!isCurrentDraft(draft)) return false;
         if (draft.action === 'game_reaction') {
           await gameApi.react(draft.gameId, draft.reactionValue!, draft.gameSource, { suppressAuthRecovery: true });
         } else {
@@ -635,7 +640,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => () => window.clearTimeout(autoResumeTimer.current), []);
   useEffect(() => {
     const pending = readAuthPendingDraft();
-    if (!pending?.autoResume) return;
+    if (!owner || owner === 'guest' || !pending?.autoResume) return;
     const isGameDraft = pending.action === 'game_reaction' || pending.action === 'game_favorite';
     const hostedSignedOut =
       hostedAccount?.state === 'signed-out' || hostedAccount?.state === 'reauth-required';
@@ -653,15 +658,16 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       }
       if (pending.action === 'open_editor' && !workspace.catalogLoaded) return;
     }
-    const previous = autoResumeRef.current?.key === pending.idempotencyKey ? autoResumeRef.current : null;
+    const key = JSON.stringify([owner, pending.idempotencyKey, pending.savedAt]);
+    const previous = autoResumeRef.current?.key === key ? autoResumeRef.current : null;
     if (previous?.waiting) return;
-    const attempt = { key: pending.idempotencyKey, failures: previous?.failures ?? 0, waiting: true };
+    const attempt = { key, failures: previous?.failures ?? 0, waiting: true };
     autoResumeRef.current = attempt;
     // A finished chain must not block a later sign-in that re-saves the same intent and key.
     const release = () => { if (autoResumeRef.current === attempt) autoResumeRef.current = null; };
     void resumePendingDraft(pending).then(ok => {
       const latest = readAuthPendingDraft();
-      if (!latest || latest.idempotencyKey !== pending.idempotencyKey) {
+      if (!latest || !isCurrentDraft(pending)) {
         release();
         return;
       }
@@ -690,20 +696,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
           ? workspacePageHref(location.href, { template: null })
           : latest.returnTo;
         saveAuthPendingDraft({
-          action: latest.action,
-          returnTo: retryReturnTo,
-          idempotencyKey: latest.idempotencyKey,
-          templateId: latest.templateId,
-          instruction: latest.instruction,
-          projectId: latest.projectId,
-          homeDraftSnapshot: latest.homeDraftSnapshot,
+          ...latest, returnTo: retryReturnTo,
           autoResume: false,
         });
         // The template detail is a modal dialog that makes the Continue prompt behind it inert.
         if (retryReturnTo !== latest.returnTo) writeWorkspaceHistory(retryReturnTo, true);
       }
     });
-  }, [workspace.status, workspace.catalogLoaded, hostedAccount?.state, guestMode, workspace.busy, resumePendingDraft, autoResumeRetry, routerLocation.pathname, routerLocation.search, routerLocation.hash]);
+  }, [owner, workspace.status, workspace.catalogLoaded, hostedAccount?.state, guestMode, workspace.busy, resumePendingDraft, autoResumeRetry, routerLocation.pathname, routerLocation.search, routerLocation.hash]);
   const libraryBusy = workspace.busy || blocked || Boolean(editorState?.blocked);
   const switchingDisabled = libraryBusy || (!workspace.status && !guestMode);
   const canReturnToBlockedEditor = Boolean(editorState?.blocked && projectId && !workspace.busy && !blocked);
@@ -1461,9 +1461,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             {cloudWeb && <AuthRecoveryNotice
               signedIn={!guestMode && Boolean(workspace.status)}
               onRetry={workspace.retryConnection}
-              onResumePendingDraft={resumePendingDraft}
+              onResumePendingDraft={owner && owner !== 'guest' ? resumePendingDraft : undefined}
             />}
-            <div className="om-app-stage-body">
+            <div className="om-app-stage-body" key={owner}>
               {!hostChrome && !showTopHeader && !showHomeTopNav && <DesktopWindowControls floating />}
               {!hostChrome && !showTopHeader && !showHomeTopNav && !editorRoute && <StageTopRightBar trackingPage={navTrackingPage}>
                 <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={navTrackingPage} />

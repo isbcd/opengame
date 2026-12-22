@@ -26,6 +26,16 @@ const privateStorageListeners = new Set<(leavingAccount: boolean) => void>();
 let privateStorageEpoch = 0;
 let privateAccountLeaveEpoch = 0;
 let scopeVerifiedInTab = false;
+let draftIdentity: string | null | undefined;
+
+export function verifiedDraftIdentity() {
+  return draftIdentity;
+}
+
+export function suspendDraftIdentity() {
+  draftIdentity = undefined;
+  notifyPrivateIdentityChanged();
+}
 type RemoteAccountChange = 'account-changed' | 'signed-out' | 'scope-cleared' | 'scope-changed';
 const remoteAccountListeners = new Set<(change: RemoteAccountChange) => void>();
 let privateCacheEpoch = 0;
@@ -190,17 +200,20 @@ export function getPrivateSwrIdentity(): string | null {
  * data is never restored from storage.
  */
 export function setPrivateSwrIdentity(
-  identity: { userId?: string | null; workspaceId?: string | null } | null,
+  identity: { verified?: boolean; userId?: string | null; workspaceId?: string | null } | null,
 ): boolean {
   const userPart = identity?.userId?.trim() || '';
   const workspacePart = identity?.workspaceId?.trim() || '';
   const nextScope = userPart || workspacePart ? `${userPart}:${workspacePart}` : null;
   const currentScope = getPrivateSwrIdentity();
   const wasVerified = scopeVerifiedInTab;
+  const previous = draftIdentity;
+  draftIdentity = !identity ? null : userPart && workspacePart && identity.verified !== false ? nextScope : undefined;
   // Mark verified before the no-op early return so a returning tab whose persisted
   // scope already matches the live account still retires drafts on a later sign-out.
   if (nextScope !== null) scopeVerifiedInTab = true;
   if (currentScope === nextScope) {
+    if (previous !== draftIdentity) notifyPrivateIdentityChanged();
     return false;
   }
   if (nextScope === null) scopeVerifiedInTab = false;
@@ -330,6 +343,7 @@ export function clearPrivateSwrCache(): void {
   const previousScope = getPrivateSwrIdentity();
   const wasVerified = scopeVerifiedInTab;
   scopeVerifiedInTab = false;
+  draftIdentity = undefined;
   activePrivateScope = null;
   const storage = getStorage();
   if (storage) {
@@ -367,7 +381,7 @@ if (typeof window !== 'undefined') {
     // Ordinary account events also cover balance/plan refreshes. Persistent task
     // state is retired on a verified identity change or confirmed sign-out only.
     const confirmedSignOut = change?.signedOut === true;
-    if (confirmedSignOut) scopeVerifiedInTab = false;
+    if (confirmedSignOut) { scopeVerifiedInTab = false; suspendDraftIdentity(); }
     invalidatePrivateAccountCaches(false, confirmedSignOut, confirmedSignOut, confirmedSignOut);
     try {
       lastAccountChange = JSON.stringify({
@@ -393,6 +407,7 @@ if (typeof window !== 'undefined') {
       const raw = storage.getItem(ACCOUNT_CHANGE_STORAGE_KEY);
       const accountChanged = raw !== null && raw !== lastAccountChange;
       lastAccountChange = raw;
+      if (accountChanged || scopeChanged || (event.oldValue && event.oldValue !== event.newValue)) suspendDraftIdentity();
       if (accountChanged) {
         const change = JSON.parse(raw) as { signedOut?: boolean };
         const signedOut = nextScope === null && change.signedOut === true;

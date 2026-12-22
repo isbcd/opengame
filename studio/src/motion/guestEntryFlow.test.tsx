@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { I18nProvider } from '../i18n/I18n';
 import { MotionStudioPage } from './MotionStudioPage';
 import { TemplateLibraryDialog } from './TemplateLibraryDialog';
+import { setPrivateSwrIdentity } from './swrCache';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { preloadEntitlementPromoModal } from './EntitlementModalHost';
 import * as trackingV2 from './trackingV2';
@@ -51,6 +52,7 @@ beforeEach(() => {
   setCachedCloudDisklessMode(true);
   window.sessionStorage.clear();
   window.localStorage.clear();
+  setPrivateSwrIdentity(null);
   window.history.replaceState(null, '', '/motion');
   host = document.createElement('div');
   document.body.append(host);
@@ -223,6 +225,7 @@ describe('Guest creation entry points (OPEND-5648)', () => {
       autoResume: true,
     });
 
+    setPrivateSwrIdentity({ userId: 'a', workspaceId: 'w' });
     let resolveCatalog!: (response: Response) => void;
     const catalogPromise = new Promise<Response>((resolve) => {
       resolveCatalog = resolve;
@@ -233,6 +236,7 @@ describe('Guest creation entry points (OPEND-5648)', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       const method = (init?.method ?? 'GET').toUpperCase();
       requests.push({ url, method });
+      if (url.includes('account/summary')) return Response.json({ authenticated: true, user: { id: 'a' }, activeWorkspace: { id: 'w' } });
       if (url.includes('/motion-api/project/status')) {
         return new Response(
           JSON.stringify({ projectId: 'proj-existing', projectTitle: 'Existing', revision: 'rev-1', exportJob: null }),
@@ -299,6 +303,7 @@ describe('Guest creation entry points (OPEND-5648)', () => {
       autoResume: true,
     });
 
+    setPrivateSwrIdentity({ userId: 'a', workspaceId: 'w' });
     let artifactAttempts = 0;
     const artifactBodies: Array<Record<string, unknown>> = [];
 
@@ -311,6 +316,7 @@ describe('Guest creation entry points (OPEND-5648)', () => {
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
+      if (url.includes('account/summary')) return Response.json({ authenticated: true, user: { id: 'a' }, activeWorkspace: { id: 'w' } });
       if (url.endsWith('/motion-api/projects') && method === 'GET') {
         return new Response(
           JSON.stringify({ activeId: 'proj-1', projects: [{ id: 'proj-1', title: 'P1' }], sessions: [] }),

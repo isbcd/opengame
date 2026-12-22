@@ -185,9 +185,9 @@ import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/en
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 
-// A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
 const GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
 type GuestSendDraft = {
+  owner: 'guest';
   text: string;
   example: boolean;
   gameTemplate: GameCard | null;
@@ -1495,6 +1495,7 @@ export function ConversationStream({
       }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
     }
     const draft: GuestSendDraft = {
+      owner: 'guest',
       text,
       example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
       gameTemplate,
@@ -1747,9 +1748,6 @@ export function ConversationStream({
     restoredStudioRef.current = false;
   });
 
-  // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
-  // with its picked template and, for a prefilled "make a game based on …", the same replaceable example.
-  // Authentication only restores the draft. The next Send must be an explicit user action.
   // A hosted redirect can mount before the account summary arrives. Wait for the owner
   // reset before consuming the draft. A confirmed guest can also return after cancellation.
   const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
@@ -1758,7 +1756,7 @@ export function ConversationStream({
     let saved: GuestSendDraft | null = null;
     try {
       const raw = readStorage('session', GUEST_SEND_DRAFT_KEY);
-      if (raw === null) return;
+      if (raw === null || !captureStorageScope(true)!.current()) return;
       saved = JSON.parse(raw) as GuestSendDraft;
       if (!saved || (saved.returnTo && !matchesAuthReturnPath(saved.returnTo))) return;
       writeStorage('session', GUEST_SEND_DRAFT_KEY, null);
@@ -2189,7 +2187,8 @@ export function ConversationStream({
   };
 
   const handleSubmit = async (overrideBehavior?: SuperAgentFollowUpMode) => {
-    if (!canSubmit || submittingRef.current) return;
+    const currentOwner = captureStorageScope(true)!.current;
+    if (!canSubmit || submittingRef.current || !currentOwner()) return;
     submittingRef.current = true;
     const scopeAtStart = effectiveScopeKeyRef.current;
     const submittedDraftRequest = pendingDraftRequestIdRef.current;
@@ -2199,7 +2198,7 @@ export function ConversationStream({
     try {
       if (pendingSampleUploadRef.current) {
         await pendingSampleUploadRef.current;
-        if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
+        if (!currentOwner() || !mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       }
       const homeDesign = homeTemplate?.kind === 'design-template' ? homeTemplate : null;
       const homeMotion = homeTemplate?.kind === 'motion-template' ? homeTemplate : null;
@@ -2270,7 +2269,7 @@ export function ConversationStream({
         } catch {
           // Offline handoff lookups fall back to a plain in-place edit; the attachment still names the copy.
         }
-        if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
+        if (!currentOwner() || !mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
         const trimmedInput = snapText.trim();
         const hasCustomInputText = Boolean(trimmedInput) && !matchesDefaultGameDescription(remixCopy, trimmedInput);
         const displayTitle = localizedGameTitle(remixCopy, locale);
@@ -2347,7 +2346,7 @@ export function ConversationStream({
         await briefs;
         if (scope && !scope.current()) return;
       }
-      if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
+      if (!currentOwner() || !mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       const templatePrompt = submitMode?.id === 'game' && selectedGameTemplate ? getGameRemixPrompt(selectedGameTemplate) : '';
       // Only a local template copy is made before the first turn in the cloud: the cloud Agent creates every other
       // game itself, with the composer's options in its turn context. Local agents also scaffold community remixes.
@@ -2445,9 +2444,9 @@ export function ConversationStream({
                       requestId: firstSendId,
                     },
               );
+          if (!currentOwner() || !mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
           createdGameId = created.game.id;
           rememberInstruction(created.game.id, created.agentInstruction);
-          if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
           const displayTitle = localizedGameTitle(created.game, locale);
           const ready = created.game.status === 'ready' || created.game.status === 'published' || isPlayableRemixDraft(created.game);
           const userVisiblePrompt = snapText.trim() || templatePrompt || buildGameUserPrompt(created.game, locale);
@@ -2557,7 +2556,7 @@ export function ConversationStream({
             return;
           }
           reportGameCreate(createRoute, { error: error instanceof TypeError ? 'service_unavailable' : 'rejected' }, trackedCreate);
-          if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
+          if (!currentOwner() || !mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
           if (selectedTemplate?.templatePublicationId) {
             onError(error instanceof Error ? error.message : t('Could not remix template'));
             return;
@@ -2714,6 +2713,7 @@ export function ConversationStream({
           if (statusRes.ok) {
             const status = (await statusRes.json()) as { revision?: string; projectId?: string };
             if (typeof status?.revision === 'string' && /^[a-f0-9]{64}$/.test(status.revision)) {
+              if (!currentOwner()) return;
               const createRes = await gameFetch('/motion-api/projects', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -2780,7 +2780,7 @@ export function ConversationStream({
         ? buildModeContextTags(settingsMode, promptModeOptions, mediaModelsRef.current, t, locale, mediaExtra)
         : [];
       const contextTags = mergeSeededOptionTags(pendingContextTagsRef.current, builtTags, editedOptionKeys.current, Boolean(editingQueuedId));
-      if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
+      if (!currentOwner() || !mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       if (editingQueuedId && onUpdateQueued) {
         const targetQueuedId = editingQueuedId;
         const patch = {

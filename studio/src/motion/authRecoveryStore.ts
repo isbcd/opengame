@@ -1,4 +1,4 @@
-import { GUEST_STUDIO_AUTOSUBMIT_KEY, STUDIO_DRAFTS_STORAGE_KEY, revokeStudioIntent, studioSessionStorage } from './studioDraftSession';
+import { composerKey, draftOwner, GUEST_STUDIO_AUTOSUBMIT_KEY, STUDIO_DRAFTS_STORAGE_KEY, revokeStudioIntent, studioSessionStorage } from './studioDraftSession';
 import { localizedModelHubRedirect, parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
 import { studioPathname, studioHref } from '../utils/publicBase';
 
@@ -8,7 +8,8 @@ export { STUDIO_DRAFTS_STORAGE_KEY };
 export const HAD_AUTH_SESSION_KEY = 'openmotion.auth.had-session.v1';
 export const AUTH_RECOVERY_EVENT = 'motion:auth-recovery';
 export const AUTH_PENDING_DRAFT_CHANGED_EVENT = 'motion:auth-pending-draft-changed';
-export const PENDING_DRAFT_TTL_MS = 30 * 60_000;
+export { PENDING_DRAFT_TTL_MS };
+import { PENDING_DRAFT_TTL_MS } from '../../../shared/draft-carry';
 
 function notifyAuthPendingDraftChanged(): void {
   if (typeof window === 'undefined') return;
@@ -24,6 +25,7 @@ export type AuthRecoveryKind = 'auth_required' | 'auth_unavailable';
 export type PendingGameInteractionSource = 'template' | 'mine' | 'community';
 
 export interface AuthPendingDraft {
+  readonly owner?: string;
   readonly returnTo: string;
   readonly action:
     | 'create_project'
@@ -92,7 +94,8 @@ export function readPersistedStudioDrafts<T = Record<string, unknown>>(): Record
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return parsed as Record<string, T>;
+    const owner = draftOwner();
+    return Object.fromEntries(Object.entries(parsed).filter(([, draft]) => draft?.owner === owner)) as Record<string, T>;
   } catch {
     return {};
   }
@@ -130,7 +133,7 @@ export function savePersistedStudioDraft(key: string, draft: unknown): void {
       const record = draft as Record<string, unknown>;
       // Persist only serializable creation fields (drop heavy Asset objects in `target`).
       const serializable: Record<string, unknown> = {
-        modality: record.modality,
+        owner: draftOwner(), modality: record.modality,
         prompt: typeof record.prompt === 'string' ? record.prompt : '',
         references: Array.isArray(record.references) ? record.references : [],
       };
@@ -187,7 +190,7 @@ export function hasPreservedUnsavedDraft(
   if (pendingDraft?.homeDraftSnapshot?.trim()) return true;
   if (typeof window !== 'undefined') {
     try {
-      if (window.localStorage.getItem(HOME_DRAFT_STORAGE_KEY)?.trim()) return true;
+      if (window.localStorage.getItem(composerKey(HOME_DRAFT_STORAGE_KEY))?.trim()) return true;
     } catch {
       // Ignore storage failures.
     }
@@ -264,10 +267,11 @@ export function saveAuthPendingDraft(
     homeDraftSnapshot?: string | null;
   },
 ): AuthPendingDraft {
+  const owner = draftOwner();
   let homeDraftSnapshot = input.homeDraftSnapshot;
   if (homeDraftSnapshot === undefined && typeof window !== 'undefined') {
     try {
-      homeDraftSnapshot = window.localStorage.getItem(HOME_DRAFT_STORAGE_KEY);
+      homeDraftSnapshot = window.localStorage.getItem(composerKey(HOME_DRAFT_STORAGE_KEY));
     } catch {
       homeDraftSnapshot = null;
     }
@@ -285,6 +289,7 @@ export function saveAuthPendingDraft(
     existing.favoriteValue === input.favoriteValue;
 
   const draft: AuthPendingDraft = {
+    owner,
     returnTo: input.returnTo ?? currentReturnToPath(),
     action: input.action,
     idempotencyKey: input.idempotencyKey ?? (sameIntent ? existing.idempotencyKey : crypto.randomUUID()),
@@ -299,11 +304,14 @@ export function saveAuthPendingDraft(
     ...(input.autoResume && !isHomeBriefDraftAction(input.action) ? { autoResume: true } : {}),
     savedAt: Date.now(),
   };
-  if (typeof window !== 'undefined') {
+  if (owner && (!input.owner || input.owner === owner)) {
     try {
-      window.sessionStorage.setItem(AUTH_PENDING_DRAFT_KEY, JSON.stringify(draft));
+      const storage = studioSessionStorage();
+      const previous = storage?.getItem(AUTH_PENDING_DRAFT_KEY);
+      if (previous && !existing) storage?.setItem(AUTH_PENDING_DRAFT_KEY + ':legacy', previous);
+      storage?.setItem(AUTH_PENDING_DRAFT_KEY, JSON.stringify(draft));
     } catch {
-      // Ignore storage quota / private mode failures.
+      // fail-open: a quota error must not prevent sign-in.
     }
     notifyAuthPendingDraftChanged();
   }
@@ -313,10 +321,10 @@ export function saveAuthPendingDraft(
 export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.sessionStorage.getItem(AUTH_PENDING_DRAFT_KEY);
+    const raw = studioSessionStorage()?.getItem(AUTH_PENDING_DRAFT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AuthPendingDraft>;
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.idempotencyKey !== 'string') return null;
+    if (!parsed?.owner || parsed.owner !== draftOwner() || typeof parsed.idempotencyKey !== 'string') return null;
     if (typeof parsed.savedAt !== 'number' || nowMs - parsed.savedAt > PENDING_DRAFT_TTL_MS) {
       window.sessionStorage.removeItem(AUTH_PENDING_DRAFT_KEY);
       return null;
@@ -330,6 +338,7 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
         ? parsed.reactionValue
         : undefined;
     return {
+      owner: parsed.owner,
       returnTo: typeof parsed.returnTo === 'string' && parsed.returnTo.startsWith('/') ? parsed.returnTo : '/',
       action: parsed.action ?? 'generic',
       idempotencyKey: parsed.idempotencyKey,
@@ -349,11 +358,16 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
   }
 }
 
+export function isCurrentDraft(draft: AuthPendingDraft): boolean {
+  const current = readAuthPendingDraft();
+  return !!current && current.owner === draft.owner && current.idempotencyKey === draft.idempotencyKey && current.savedAt === draft.savedAt;
+}
+
 export function restoreHomeDraftIfMissing(draft: AuthPendingDraft | null): void {
-  if (!draft?.homeDraftSnapshot || typeof window === 'undefined') return;
+  if (!draft?.homeDraftSnapshot || !isCurrentDraft(draft) || typeof window === 'undefined') return;
   try {
-    if (!window.localStorage.getItem(HOME_DRAFT_STORAGE_KEY)) {
-      window.localStorage.setItem(HOME_DRAFT_STORAGE_KEY, draft.homeDraftSnapshot);
+    if (!window.localStorage.getItem(composerKey(HOME_DRAFT_STORAGE_KEY))) {
+      window.localStorage.setItem(composerKey(HOME_DRAFT_STORAGE_KEY), draft.homeDraftSnapshot);
     }
   } catch {
     // Ignore storage failures.
@@ -363,7 +377,7 @@ export function restoreHomeDraftIfMissing(draft: AuthPendingDraft | null): void 
 export function clearAuthPendingDraft(): void {
   if (typeof window === 'undefined') return;
   try {
-    window.sessionStorage.removeItem(AUTH_PENDING_DRAFT_KEY);
+    if (readAuthPendingDraft()) window.sessionStorage.removeItem(AUTH_PENDING_DRAFT_KEY);
   } catch {
     // Ignore storage failures.
   }

@@ -219,7 +219,7 @@ it('keeps the picked template and its replaceable example prompt across the sign
 });
 
 it('puts the saved prompt back once and forgets it', async () => {
-  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ text: 'Make a game like Turbo Kart', example: false, gameTemplate: null }));
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'guest', text: 'Make a game like Turbo Kart', example: false, gameTemplate: null }));
   cloudState.guest = false;
   render();
   await flush();
@@ -230,7 +230,7 @@ it('puts the saved prompt back once and forgets it', async () => {
 it('keeps a live standalone prompt when embedded login completes in place', async () => {
   render('Live prompt', undefined, { key: 1 });
   await flush();
-  writeStorage('session', DRAFT_KEY, JSON.stringify({ text: 'Redirect backup' }));
+  writeStorage('session', DRAFT_KEY, JSON.stringify({ owner: 'guest', text: 'Redirect backup' }));
   cloudState.guest = false;
   const { onSend } = render(undefined, undefined, { key: 1 });
   await flush();
@@ -245,7 +245,7 @@ it('keeps a newer prompt when the shell recovers a redirect draft after mount', 
   try {
     render('New prompt while reconnecting', undefined, { key: 1 });
     await flush();
-    writeStorage('session', DRAFT_KEY, JSON.stringify({ text: 'Older redirect prompt' }));
+    writeStorage('session', DRAFT_KEY, JSON.stringify({ owner: 'guest', text: 'Older redirect prompt' }));
     ready.mockReturnValue(true);
     const { onSend } = render(undefined, undefined, { key: 1 });
     await flush();
@@ -344,7 +344,7 @@ it('opens the guest onboarding modal instead of redirecting directly when the mo
 });
 
 it('restores the saved prompt and requires an explicit Send even for legacy auto-send drafts', async () => {
-  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'guest',
     text: 'Make a retro arcade shooter',
     example: false,
     gameTemplate: null,
@@ -389,7 +389,7 @@ it('restores the saved prompt and requires an explicit Send even for legacy auto
 });
 
 it('restores the prompt without auto-submitting when the guest returns after cancelling sign-in', async () => {
-  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'guest',
     text: 'Make a neon rhythm runner',
     example: false,
     gameTemplate: null,
@@ -432,7 +432,7 @@ it('restores the prompt without auto-submitting when the guest returns after can
 });
 
 it('does not auto-submit a stale saved draft older than 30 minutes', async () => {
-  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'guest',
     text: 'Old prompt from yesterday',
     example: false,
     gameTemplate: null,
@@ -469,7 +469,7 @@ it('does not auto-submit a stale saved draft older than 30 minutes', async () =>
 });
 
 it('leaves a redirect draft untouched on a different route', async () => {
-  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ owner: 'guest',
     text: 'Route-specific prompt', example: false, gameTemplate: null,
     modeId: 'game', returnTo: '/studios/game', savedAt: Date.now(),
   }));

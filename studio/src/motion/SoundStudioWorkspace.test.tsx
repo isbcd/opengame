@@ -11,6 +11,7 @@ import { languages } from '../i18n/messages';
 import soundStudioUi from '../i18n/sound-studio-ui.json';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
+import { setPrivateSwrIdentity } from './swrCache';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from './monetization/monetizationGateBus';
 import { subscribeEntitlementModal } from './entitlementModalBus';
@@ -345,6 +346,8 @@ describe('SoundStudioWorkspace', () => {
     host.remove();
     setCloudFeatureOverridesForTest(null);
     setCachedCloudDisklessMode(null);
+    setPrivateSwrIdentity(null);
+    resetAccountSummaryCacheForTest();
     playSpy.mockRestore();
     pauseSpy.mockRestore();
     vi.restoreAllMocks();
@@ -1319,9 +1322,9 @@ describe('SoundStudioWorkspace', () => {
       expect(assetRequestMock).toHaveBeenCalledWith(expect.objectContaining({ action: 'generate', model: model.id }));
     }
   });
-
   it('signs in directly from the SFX generate shortcut and keeps the cue for auto-submit', async () => {
     setCachedCloudDisklessMode(true);
+    setPrivateSwrIdentity(null);
     const studio = makeStudio('sfx', falSfx.id);
     studio.guestPreview = true;
     const modal = vi.fn();
@@ -1347,7 +1350,6 @@ describe('SoundStudioWorkspace', () => {
       startAccountLogin.mockClear();
     }
   });
-
   it.each(['music', 'sfx', 'speech'] as const)('disables %s generation when a free account has no compatible models', async tab => {
     setCachedCloudDisklessMode(true);
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ state: 'signed-in', plan: 'free' }));
@@ -1377,12 +1379,11 @@ describe('SoundStudioWorkspace', () => {
       unsubscribe();
     }
   });
-
   it('honors hosted audio entitlement ahead of the cached account summary and guest fallback', async () => {
     setCachedCloudDisklessMode(true);
     let signedIn = true;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(
-      signedIn ? { state: 'signed-in', plan: 'free' } : { state: 'signed-out' },
+      signedIn ? { state: 'signed-in', plan: 'free', user: { id: 'a' }, activeWorkspace: { id: 'w' } } : { state: 'signed-out' },
     ));
     const modal = vi.fn();
     const unsubscribe = subscribeEntitlementModal(modal);
@@ -1412,12 +1413,10 @@ describe('SoundStudioWorkspace', () => {
       });
       expect(modal).not.toHaveBeenCalled();
       expect(assetRequestMock).not.toHaveBeenCalled();
-
       setCatalog('not-included', true);
       await renderSound(studio, options);
       expect(host.textContent).toContain('Retry loading models');
       expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
-
       setCatalog('included');
       await renderSound(studio, options);
       expect(submit().disabled).toBe(false);
@@ -1500,7 +1499,7 @@ describe('SoundStudioWorkspace', () => {
 
       await act(async () => { root.unmount(); });
       root = createRoot(host);
-      fetchSpy.mockImplementation(async () => Response.json({ state: 'signed-in', plan: 'plus' }));
+      fetchSpy.mockImplementation(async () => Response.json({ state: 'signed-in', plan: 'plus', user: { id: 'a' }, activeWorkspace: { id: 'w' } }));
       resetAccountSummaryCacheForTest();
       setCloudAuthHint('authenticated');
       const restoredPrompt = readPersistedStudioDrafts<AssetDraft>()['sound/music']?.prompt ?? '';
@@ -1526,7 +1525,8 @@ describe('SoundStudioWorkspace', () => {
     setCachedCloudDisklessMode(true);
     resetAccountSummaryCacheForTest();
     setCloudAuthHint('authenticated');
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ state: 'signed-in', plan: 'plus' }));
+    setPrivateSwrIdentity({ userId: 'a', workspaceId: 'w' });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ state: 'signed-in', plan: 'plus', user: { id: 'a' }, activeWorkspace: { id: 'w' } }));
     const voiceField = elevenSpeech.generationOptions?.fields.find(field => field.key === 'voice');
     const nonDefaultVoice = voiceField?.choices?.find(choice => choice.value !== voiceField.default)?.value ?? voiceField?.choices?.[1]?.value;
     expect(nonDefaultVoice).toBeTruthy();

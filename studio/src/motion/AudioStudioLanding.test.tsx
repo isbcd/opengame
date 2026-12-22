@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Model } from '../../../shared/gateway';
 import { I18nProvider, type Locale } from '../i18n/I18n';
+import { setPrivateSwrIdentity } from './swrCache';
 import { MotionApp } from './MotionApp';
 import { sceneExamples } from './sceneShowcase';
 import { savePersistedStudioDraft } from './authRecoveryStore';
@@ -23,6 +24,7 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'w' });
   generate.mockClear();
   musicRoute = music;
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -39,13 +41,14 @@ beforeEach(() => {
       return Response.json({ jobs: [], assets: [], total: 0, nextOffset: null });
     }
     if (pathname.endsWith('/projects')) return Response.json({ projects: [], sessions: [] });
-    return Response.json({ state: 'signed-in', plan: 'pro', agents: [], defaults: {} });
+    return Response.json({ state: 'signed-in', user: { id: 'a' }, activeWorkspace: { id: 'w' }, plan: 'pro', agents: [], defaults: {} });
   });
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  setPrivateSwrIdentity(null);
   sessionStorage.clear();
   setCachedCloudDisklessMode(null);
   vi.unstubAllGlobals();

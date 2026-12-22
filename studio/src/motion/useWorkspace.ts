@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { captureDraftOwner, composerKey, draftOwner } from './studioDraftSession';
 import { newMotionTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
 import { confirmedRoute, projectHref, requestedProject, sessionHref, type OpenedPreview, type WorkspaceRoute } from './workspaceRouting';
@@ -472,8 +473,10 @@ export function useWorkspace(
   const transition = useCallback(async (path?: string, options?: { instruction?: string; mode?: string; templateId?: string; projectId?: string; requestId?: string; refShareId?: string }, route: { session?: boolean; revealArtifact?: boolean; existing?: OpenTarget } = {}) => {
     if (acting.current) return false;
     acting.current = true; setBusy(true); setError('');
+    const currentOwner = captureDraftOwner();
     try {
       await waitForSaves();
+      if (!currentOwner()) return false;
       if (!path) { navigate('/'); return true; }
       if (path === '/projects' && !options?.instruction) {
         const target = newMotionTarget();
@@ -482,6 +485,7 @@ export function useWorkspace(
       // A supporting cloud server checks the source and activates the target in one request.
       if (route.existing && navigate !== navigateWorkspace && document.head.querySelector('meta[name="openmotion-runtime"][data-editor-open="1"]')) {
         const opened = await request<OpenedPreview>(path + '?view=editor', { method: 'POST', ...jsonBody(options ?? {}) });
+        if (!currentOwner()) return false;
         const target = route.existing;
         if ((target.projectId && target.projectId !== opened.projectId) || (target.sessionId && target.sessionId !== opened.sessionId)) {
           throw new Error('项目状态与当前页面不匹配，请重新打开对应项目。');
@@ -499,15 +503,18 @@ export function useWorkspace(
         return true;
       }
       const current = await request<WorkspaceStatus>(workspaceStatusPath);
+      if (!currentOwner()) return false;
       if (effectiveProjectId && current.projectId !== effectiveProjectId) throw new Error('当前项目已切换，请刷新后重试。');
       const next = await request<WorkspaceStatus>(path, {
         method: 'POST', ...jsonBody({ expectedRevision: current.revision, expectedProjectId: current.projectId, ...options }),
       });
-      if (options?.instruction) { try { localStorage.removeItem('motion.home.draft.v1'); } catch {} }
+      if (!currentOwner()) return false;
+      if (options?.instruction) { try { localStorage.removeItem(composerKey('motion.home.draft.v1')); } catch {} }
       clearAuthPendingDraft();
       navigate(route.session && next.sessionId ? sessionHref(next.sessionId, next.projectId, route.revealArtifact ?? true) : projectHref(next.projectId));
       return true;
     } catch (err) {
+      if (!currentOwner()) return false;
       const apiErr = err as Error & { status?: number; errorCode?: string; code?: string };
       if (apiErr.status === 401 && (apiErr.errorCode === 'auth_required' || apiErr.code === 'UNAUTHORIZED')) {
         const draft = saveAuthPendingDraft({
@@ -543,8 +550,12 @@ export function useWorkspace(
     if (acting.current) return false;
     acting.current = true; setBusy(true); setError('');
     let createdId: string | undefined;
+    function complete() {
+      try { localStorage.removeItem(composerKey('motion.home.draft.v1')); } catch {}
+      clearAuthPendingDraft();
+    }
     const options = { mode, ...(instruction?.trim() ? { instruction: instruction.trim() } : {}), ...(templateId ? { templateId } : {}) };
-    const key = JSON.stringify(options);
+    const key = JSON.stringify([draftOwner(), options]);
     const preserved = readAuthPendingDraft();
     const preservedId =
       requestId ??
@@ -554,20 +565,22 @@ export function useWorkspace(
     if (pendingSession.current?.key !== key || (requestId && pendingSession.current.id !== requestId)) {
       pendingSession.current = { key, id: preservedId ?? crypto.randomUUID() };
     }
+    const currentOwner = captureDraftOwner();
     try {
       await waitForSaves();
+      if (!currentOwner()) return false;
       if (!options.instruction && !templateId && mode === 'motion') {
         const target = newMotionTarget();
         if (target) { location.assign(publicUrl(target)); return true; }
       }
       const shareReferral = readV2ShareReferral();
       const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }) });
+      if (!currentOwner()) return false;
       createdId = created.sessionId;
-      try { localStorage.removeItem('motion.home.draft.v1'); } catch {}
-      clearAuthPendingDraft();
       const existing = created.session?.artifacts.find(item => item.id === created.session.activeArtifactId) ?? created.session?.artifacts[0];
-      if (existing) { navigate(sessionHref(createdId, existing.projectId, true)); return true; }
+      if (existing) { complete(); navigate(sessionHref(createdId, existing.projectId, true)); return true; }
       const current = await request<WorkspaceStatus>(workspaceStatusPath);
+      if (!currentOwner()) return false;
       const next = await request<WorkspaceStatus>(`/sessions/${createdId}/artifacts`, {
         method: 'POST',
         ...jsonBody({
@@ -578,8 +591,11 @@ export function useWorkspace(
           ...(templateId ? { templateId, projectType: 'template' } : {}),
         }),
       });
+      if (!currentOwner()) return false;
+      complete();
       navigate(sessionHref(createdId, next.projectId, true)); return true;
     } catch (err) {
+      if (!currentOwner()) return false;
       const apiErr = err as Error & { status?: number; errorCode?: string; code?: string };
       if (apiErr.status === 401 && (apiErr.errorCode === 'auth_required' || apiErr.code === 'UNAUTHORIZED')) {
         const draft = saveAuthPendingDraft({
@@ -591,6 +607,7 @@ export function useWorkspace(
         notifyAuthRecovery({ kind: 'auth_required', status: 401, message: apiErr.message, draft });
       }
       if (createdId) {
+        complete();
         try { sessionStorage.setItem(`opendesign.session-error:${createdId}`, (err as Error).message); } catch {}
         navigate(sessionHref(createdId)); return true;
       }

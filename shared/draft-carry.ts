@@ -20,6 +20,7 @@ const DRAFT_CARRY_VERSION = 1;
 /** Upper bound for the encoded fragment value (base64url characters). */
 export const DRAFT_CARRY_MAX_BYTES = 32 * 1024;
 
+export const PENDING_DRAFT_TTL_MS = 30 * 60_000;
 export const CARRY_PENDING_DRAFT_KEY = 'openmotion.auth.pending-draft.v1';
 export const CARRY_GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
 export const STUDIO_DRAFT_OWNER_KEY = 'om:studio-draft-owner';
