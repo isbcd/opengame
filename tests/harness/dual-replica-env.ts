@@ -23,6 +23,7 @@ import { promisify } from 'node:util';
 import { Redis as IORedis } from 'ioredis';
 import pg from 'pg';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
+import { runMigrations } from '../../src/db/migrate.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -327,8 +328,9 @@ export async function startDualReplicaEnv(options?: {
     ]);
 
     const applyMigrations = async (migrationsDir = DEFAULT_MIGRATIONS_DIR): Promise<ApplyMigrationsResult> => {
+      await runMigrations({ connectionString: databaseUrl, migrationsFolder: migrationsDir });
       const entries = await fs.readdir(migrationsDir);
-      const sqlFiles = entries
+      const appliedFiles = entries
         .filter((f) => f.endsWith('.sql'))
         .sort((a, b) => {
           const numA = Number.parseInt(a.split('_')[0] ?? '0', 10);
@@ -338,25 +340,19 @@ export async function startDualReplicaEnv(options?: {
           }
           return a.localeCompare(b);
         });
-
       const client = new pg.Client({ connectionString: databaseUrl });
       await client.connect();
-      let statementCount = 0;
-      const appliedFiles: string[] = [];
+      let statementCount = appliedFiles.length;
       try {
-        for (const file of sqlFiles) {
-          const fullPath = path.join(migrationsDir, file);
-          const rawSql = await fs.readFile(fullPath, 'utf8');
-          const statements = rawSql
-            .split('--> statement-breakpoint')
-            .map((s) => s.trim())
-            .filter((s) => s.length > 0);
-          for (const stmt of statements) {
-            await client.query(stmt);
-            statementCount += 1;
-          }
-          appliedFiles.push(file);
+        const { rows } = await client.query<{ count: number }>(
+          'SELECT COUNT(*)::int AS count FROM drizzle.__drizzle_migrations',
+        );
+        if (typeof rows[0]?.count === 'number') {
+          statementCount = rows[0].count;
         }
+      } catch (err) {
+        // fail-open: fall back to SQL file count if journal table is inspected on a custom migrationsDir
+        void err;
       } finally {
         await client.end();
       }

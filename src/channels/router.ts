@@ -5,7 +5,8 @@ import { getChannelAdapter } from './adapters/index.ts';
 import { downloadInboundAttachment } from './attachment-downloader.ts';
 import { OPENDESIGN_BRAND } from './brand.ts';
 import { runWithChannelInboundContext } from './cloud-turn-job-bridge.ts';
-import { CHANNEL_STATIC_COPY, channelMessages, formatChannelTemplate } from './i18n.ts';
+import { buildChannelErrorOutbound, toChannelErrorSimulateReply } from './error-presenter.ts';
+import { channelMessages, formatChannelTemplate } from './i18n.ts';
 import { createChannelInteraction, isChinesePrompt } from './interaction.ts';
 import {
   enforceChannelAccessPolicy,
@@ -85,11 +86,52 @@ function buildPersonalAgentBaseTurnInput(
   };
 }
 
+function toSimulateReply(outbound: OutboundChannelMessage) {
+  return {
+    ...(outbound.title ? { title: outbound.title } : {}),
+    text: outbound.text,
+    ...(outbound.links && outbound.links.length > 0 ? { links: outbound.links } : {}),
+    ...(outbound.media && outbound.media.length > 0 ? { mediaCount: outbound.media.length } : {}),
+    ...(outbound.actions && outbound.actions.length > 0 ? { actions: outbound.actions } : {}),
+  };
+}
+
 export function createChannelRouter(deps: ChannelRouterDeps) {
   const { store, coordinator, runner, logger } = deps;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const chatTurnSeq = new Map<string, number>();
   const activeTurns = new Map<string, Set<ActiveTurnRecord>>();
+
+  async function handleTurnError(params: {
+    channel: DecryptedChannel;
+    event: InboundChannelEvent;
+    isZh: boolean;
+    error: unknown;
+    interaction: ReturnType<typeof createChannelInteraction>;
+    logLabel: string;
+  }): Promise<ChannelSimulateResult> {
+    const { channel, event, isZh, error, interaction, logLabel } = params;
+    const errOutbound = buildChannelErrorOutbound({
+      platform: channel.platform,
+      chatId: event.chatId,
+      threadId: event.threadId,
+      replyToMessageId: event.messageId,
+      isZh,
+      publicOrigin: deps.publicOrigin,
+      error,
+      contextMeta: event.contextMeta,
+    });
+    logger?.warn(logLabel, {
+      channelId: channel.id,
+      errorCode: errOutbound.contextMeta?.errorCode,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    await interaction.fail(errOutbound);
+    return {
+      handled: true,
+      replies: [toChannelErrorSimulateReply(errOutbound)],
+    };
+  }
 
   function registerActiveTurn(channelId: string, record: ActiveTurnRecord): () => void {
     let set = activeTurns.get(channelId);
@@ -219,13 +261,20 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     if (policyBlock) return policyBlock;
 
     if (event.contextMeta?.nonTextAttachment === true) {
-      const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{
+      const isZhAttachment = event.text.trim()
+        ? isChinesePrompt(event.text)
+        : (channel.platform === 'feishu' && channel.config.domain !== 'lark');
+      const outbound = buildChannelErrorOutbound({
+        platform: channel.platform,
         chatId: event.chatId,
         threadId: event.threadId,
         replyToMessageId: event.messageId,
-        text: CHANNEL_STATIC_COPY.phase1AttachmentUnsupported,
+        isZh: isZhAttachment,
+        publicOrigin: deps.publicOrigin,
+        code: 'ATTACHMENT_UNSUPPORTED_IN_PHASE1',
         contextMeta: event.contextMeta,
-      }], dryRun, adapter);
+      });
+      const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [outbound], dryRun, adapter);
       return { handled: true, replies };
     }
 
@@ -459,22 +508,17 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
           handled: true,
           command: paRes.command ?? cmd,
           superAgentChatId: paRes.activeWorkerChatId ?? undefined,
-          replies: [{
-            ...(outbound.title ? { title: outbound.title } : {}),
-            text: outbound.text,
-            ...(outbound.links && outbound.links.length > 0 ? { links: outbound.links } : {}),
-            ...(outbound.media && outbound.media.length > 0 ? { mediaCount: outbound.media.length } : {}),
-            ...(outbound.actions && outbound.actions.length > 0 ? { actions: outbound.actions } : {}),
-          }],
+          replies: [toSimulateReply(outbound)],
         };
       } catch (error) {
-        const errMsg = error instanceof Error ? error.message : 'Something went wrong while handling your message.';
-        logger?.warn('Personal Agent channel turn failed', { channelId: channel.id, error: errMsg });
-        await interaction.fail(errMsg);
-        return {
-          handled: true,
-          replies: [{ text: errMsg }],
-        };
+        return handleTurnError({
+          channel,
+          event,
+          isZh: isChinesePrompt(event.text),
+          error,
+          interaction,
+          logLabel: 'Personal Agent channel turn failed',
+        });
       } finally {
         unregisterTurn();
       }
@@ -651,18 +695,17 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       return {
         handled: true,
         superAgentChatId: result.chatId,
-        replies: [{
-          ...(outbound.title ? { title: outbound.title } : {}),
-          text: outbound.text,
-          ...(outbound.links && outbound.links.length > 0 ? { links: outbound.links } : {}),
-          ...(outbound.media && outbound.media.length > 0 ? { mediaCount: outbound.media.length } : {}),
-          ...(outbound.actions && outbound.actions.length > 0 ? { actions: outbound.actions } : {}),
-        }],
+        replies: [toSimulateReply(outbound)],
       };
     } catch (error) {
-      const errMsg = error instanceof Error ? error.message : 'Super Agent could not finish this request.';
-      await directInteraction.fail(errMsg);
-      return { handled: true, replies: [{ text: errMsg }] };
+      return handleTurnError({
+        channel,
+        event,
+        isZh: isZhPrompt,
+        error,
+        interaction: directInteraction,
+        logLabel: 'Direct channel turn failed',
+      });
     } finally {
       unregisterDirect();
     }

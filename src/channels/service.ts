@@ -14,6 +14,7 @@ import {
 import { CloudError } from '../contracts/errors.ts';
 import { getChannelAdapter } from './adapters/index.ts';
 import { generatePairingCode, maskChannelCredentials } from './crypto.ts';
+import { enrichChannelTestFailure } from './error-presenter.ts';
 import type { ChannelGatewayManager } from './gateway-manager.ts';
 import type { ChannelRouter } from './router.ts';
 import {
@@ -226,12 +227,14 @@ export function createChannelService(deps: ChannelServiceDeps) {
         updatedAt: new Date().toISOString(),
         credentials: sanitizeCredentials(input.credentials),
       };
-      return getChannelAdapter(draft.platform).testConnection(draft, fetchImpl);
+      const result = await getChannelAdapter(draft.platform).testConnection(draft, fetchImpl);
+      return enrichChannelTestFailure(draft.platform, result);
     },
 
     async testSaved(owner: ChannelOwner, id: string): Promise<ChannelTestResult> {
       const channel = await requireOwned(owner, id);
-      const result = await getChannelAdapter(channel.platform).testConnection(channel, fetchImpl);
+      const rawResult = await getChannelAdapter(channel.platform).testConnection(channel, fetchImpl);
+      const result = enrichChannelTestFailure(channel.platform, rawResult);
       if (result.ok) {
         await store.updateRuntimeState(channel.id, {
           ...(result.botIdentity ? { botIdentity: result.botIdentity } : {}),

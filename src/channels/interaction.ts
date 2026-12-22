@@ -486,7 +486,16 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
       await swapReaction(tone);
     },
 
-    async fail(errorText: string): Promise<void> {
+    async fail(errorOrPayload: string | OutboundChannelMessage): Promise<void> {
+      if (typeof errorOrPayload !== 'string') {
+        const tone = errorOrPayload.cardTone === 'approval'
+          ? 'approval'
+          : errorOrPayload.cardTone === 'info'
+            ? 'done'
+            : 'error';
+        await this.finish(errorOrPayload, { tone });
+        return;
+      }
       await this.finish(
         {
           chatId: event.chatId,
@@ -494,7 +503,7 @@ export function createChannelInteraction(opts: ChannelInteractionOptions) {
           replyToMessageId: event.messageId,
           title: formatChannelTemplate(copy.failTitle, { assistantName }),
           statusLabel: copy.statusAttention,
-          text: errorText,
+          text: errorOrPayload,
           footer: copy.failFooter,
           cardTone: 'error',
           forceCard: true,

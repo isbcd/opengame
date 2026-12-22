@@ -13,7 +13,7 @@ import {
   type ChannelErrorSeverity,
 } from './codes.ts';
 
-export const SUPPORTED_ERROR_LOCALES = [
+const SUPPORTED_ERROR_LOCALES = [
   'zh-CN', 'en-US', 'zh-TW', 'ja', 'ko', 'es', 'fr', 'de', 'pt', 'ru',
 ] as const;
 

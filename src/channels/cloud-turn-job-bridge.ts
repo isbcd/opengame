@@ -18,7 +18,7 @@ import {
   encodeTurnJobBytes,
   MAX_TURN_JOB_MEDIA_BYTES,
 } from './codecs/turn-job-media.ts';
-import { channelMessages } from './i18n.ts';
+import { buildChannelErrorOutbound } from './error-presenter.ts';
 import { isChinesePrompt } from './interaction.ts';
 import {
   formatDirectTurnResult,
@@ -404,15 +404,17 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
         const reason = authz.reason ?? 'forbidden';
         await turnJobs.failJob?.(job.id, reason);
         if (isCallbackEligible && inboundCtx) {
-          const copy = channelMessages(isChinesePrompt(promptText));
-          const forbiddenOutbound: OutboundChannelMessage = ensureOdiWorkspaceLink({
+          const forbiddenOutbound: OutboundChannelMessage = ensureOdiWorkspaceLink(buildChannelErrorOutbound({
+            platform: inboundCtx.platform,
             chatId: inboundCtx.chatId,
             threadId: inboundCtx.threadId,
             replyToMessageId: inboundCtx.messageId,
-            text: copy.directAuthzForbidden,
-            cardTone: 'error',
+            isZh: isChinesePrompt(promptText),
+            publicOrigin: routerDeps.publicOrigin,
+            code: reason === 'owner_only' ? 'DEPLOY_OWNER_ONLY' : 'WORKSPACE_WRITE_FORBIDDEN',
+            httpStatus: 403,
             contextMeta: inboundCtx.contextMeta,
-          });
+          }));
           await turnJobs.enqueueCallback?.({
             deliveryId: `cb-${job.id}`,
             jobId: job.id,
@@ -594,18 +596,16 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
       logger?.warn('Turn job execution failed', { jobId: job.id, kind: payload.kind, error: errMsg });
       await turnJobs.failJob?.(job.id, errMsg);
       if (isCallbackEligible && inboundCtx) {
-        const copy = channelMessages(isChinesePrompt(promptText));
-        const failOutbound: OutboundChannelMessage = ensureOdiWorkspaceLink({
+        const failOutbound: OutboundChannelMessage = ensureOdiWorkspaceLink(buildChannelErrorOutbound({
+          platform: inboundCtx.platform,
           chatId: inboundCtx.chatId,
           threadId: inboundCtx.threadId,
           replyToMessageId: inboundCtx.messageId,
-          title: copy.turnFailedTitle,
-          statusLabel: copy.statusAttention,
-          cardTone: 'error',
-          text: errMsg || copy.turnFailedDefaultText,
-          footer: copy.turnFailedFooter,
+          isZh: isChinesePrompt(promptText),
+          publicOrigin: routerDeps.publicOrigin,
+          error,
           contextMeta: inboundCtx.contextMeta,
-        });
+        }));
         await turnJobs.enqueueCallback?.({
           deliveryId: `cb-${job.id}`,
           jobId: job.id,

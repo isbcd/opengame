@@ -229,6 +229,7 @@ export type ChannelTestResult = {
   botIdentity?: ChannelBotIdentity;
   message?: string;
   error?: string;
+  errorCode?: string;
 };
 
 export type ChannelSessionRecord = {

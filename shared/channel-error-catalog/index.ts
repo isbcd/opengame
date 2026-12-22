@@ -5,7 +5,6 @@
 
 export {
   CHANNEL_ERROR_CODES,
-  isChannelErrorCode,
   type ChannelErrorCode,
   type ChannelErrorSeverity,
 } from './codes.ts';
@@ -17,7 +16,6 @@ export {
 } from './classifier.ts';
 
 export {
-  SUPPORTED_ERROR_LOCALES,
   interpolateTemplate,
   listMissingCatalogCodes,
   normalizeErrorLocale,
@@ -37,7 +35,6 @@ export {
 } from './schema.ts';
 
 export {
-  CHANNEL_ERROR_CATALOG_RESOURCE_ID,
   getSeedChannelErrorCatalog,
   loadChannelErrorCatalog,
   resetChannelErrorCatalogCacheForTests,
@@ -71,7 +68,6 @@ export {
 
 export {
   renderWebError,
-  renderWebErrorFromResolved,
   type WebChannelErrorAlert,
   type WebErrorTone,
 } from './renderers/web.ts';

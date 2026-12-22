@@ -14,7 +14,6 @@ import {
 import { createPgChannelActorAuthorizer } from '../src/channels/cloud-runtime-helpers.ts';
 import { buildChannelCredentialAad, ChannelCredentialCipher, fetchWithRetryAfter } from '../src/channels/crypto.ts';
 import { createChannelGatewayManager } from '../src/channels/gateway-manager.ts';
-import { CHANNEL_STATIC_COPY } from '../src/channels/i18n.ts';
 import {
   buildPersonalAgentOutboundMessage,
   type ChannelRouterDeps,
@@ -808,10 +807,18 @@ test('Feishu non-text fast-path enforces group mention and access policy before 
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
+  let runTurnCalls = 0;
+  const baseRunner = makeStubRunner();
   const router = createChannelRouter({
     store: makeMemoryChannelStore([channel]),
     coordinator: createLocalChannelCoordinator(),
-    runner: makeStubRunner(),
+    runner: {
+      ...baseRunner,
+      runTurn: async (...args) => {
+        runTurnCalls += 1;
+        return baseRunner.runTurn(...args);
+      },
+    },
     publicOrigin: 'https://cloud.example.test',
     fetchImpl: okFeishuFetch,
   });
@@ -847,11 +854,11 @@ test('Feishu non-text fast-path enforces group mention and access policy before 
   }, { dryRun: false });
   assert.equal(unauthorizedDm.handled, false);
   assert.equal(
-    unauthorizedDm.replies.some((r) => r.text === CHANNEL_STATIC_COPY.phase1AttachmentUnsupported),
+    unauthorizedDm.replies.some((r) => r.title?.includes('暂不支持该类型附件') || r.title?.includes('not yet supported')),
     false,
   );
 
-  // Authorized sender with @mention in group DOES receive the 0-token friendly guidance
+  // Authorized sender with @mention in group DOES receive the 0-token friendly guidance card
   const allowedGroup = await router.handleInbound(channel, {
     channelId: channel.id,
     platform: 'feishu',
@@ -865,7 +872,10 @@ test('Feishu non-text fast-path enforces group mention and access policy before 
     contextMeta: { nonTextAttachment: true, feishuMessageType: 'image' },
   }, { dryRun: false });
   assert.equal(allowedGroup.handled, true);
-  assert.equal(allowedGroup.replies[0]?.text, CHANNEL_STATIC_COPY.phase1AttachmentUnsupported);
+  assert.equal(allowedGroup.replies[0]?.title, '暂不支持该类型附件');
+  assert.ok(allowedGroup.replies[0]?.text.includes('PNG/JPEG/WebP'));
+  assert.ok(allowedGroup.replies[0]?.links?.some((link) => link.url === 'https://cloud.example.test/studio'));
+  assert.equal(runTurnCalls, 0);
 });
 
 test('Redis rate limiter, multi-slot session concurrency, and bounded fallback inboundWindows eviction work as expected', async () => {

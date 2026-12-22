@@ -220,6 +220,8 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
       setTestResult(result);
       if (result.ok) {
         toast.showToast(result.message || t('Connection verified'), 'info');
+      } else if (result.errorCode) {
+        setTestErrorMeta({ code: result.errorCode });
       }
     } catch (err) {
       if (!mountedRef.current) return;
@@ -328,6 +330,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
           ...prev,
           [channel.id]: {
             message: result.error || result.message || t('Connection test failed.'),
+            ...(result.errorCode ? { code: result.errorCode } : {}),
           },
         }));
       }

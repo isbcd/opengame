@@ -17,7 +17,7 @@ export type WebChannelErrorAlert = Omit<ResolvedChannelError, 'requestedLocale' 
   tone: WebErrorTone;
 };
 
-export function renderWebErrorFromResolved(resolved: ResolvedChannelError): WebChannelErrorAlert {
+function renderWebErrorFromResolved(resolved: ResolvedChannelError): WebChannelErrorAlert {
   const { requestedLocale: _requestedLocale, defaultHttpStatus: _defaultHttpStatus, ...rest } = resolved;
   return { ...rest, tone: resolved.severity };
 }

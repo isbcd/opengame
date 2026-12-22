@@ -18,6 +18,15 @@ import {
   sanitizeActionUrl,
   sanitizeCatalogDocument,
 } from '../../shared/channel-error-catalog/index.ts';
+import { buildFeishuCardPayload } from '../../src/channels/adapters/feishu-cards.ts';
+import { buildDiscordMessagePayload } from '../../src/channels/adapters/discord.ts';
+import { buildSlackBlocks } from '../../src/channels/adapters/slack.ts';
+import { buildChannelErrorOutbound, enrichChannelTestFailure } from '../../src/channels/error-presenter.ts';
+import { createChannelRouter } from '../../src/channels/router.ts';
+import { createChannelService } from '../../src/channels/service.ts';
+import { createLocalChannelCoordinator } from '../../src/channels/stores/redis-coord.ts';
+import type { DecryptedChannel } from '../../src/channels/types.ts';
+import { CloudError } from '../../src/contracts/errors.ts';
 
 const VALID_PUB_ID = '11111111-2222-3333-4444-555555558148';
 
@@ -314,4 +323,198 @@ test('loadChannelErrorCatalog fetches Prism publication, caches within 5m TTL, a
   assert.ok(sanitized);
   assert.equal(Object.keys(sanitized.entries).length, 1);
   assert.equal(sanitized.entries.TURN_TIMEOUT?.locales['en-US']?.actions?.[0]?.url, undefined);
+});
+
+test('error-presenter renders localized 422 BILLING_DAILY_LIMIT_EXCEEDED cards with CTA links and strips raw debug text', () => {
+  const rawDebug = 'Workspace daily usage limit exceeded (internal-quota-bucket:ws_secret_123)';
+  const billingErr = new CloudError('QUOTA_EXCEEDED', rawDebug, {
+    status: 422,
+    retryable: false,
+    details: {
+      billingGate: 'amr_preflight',
+      billingCode: 'usage_limit_exceeded',
+      errorCode: 'BILLING_DAILY_LIMIT_EXCEEDED',
+      httpStatus: 422,
+    },
+  });
+
+  const localeCases = [
+    { isZh: true, expectedTitle: '已达到今日额度上限', expectedReset: 'UTC 00:00' },
+    { isZh: false, expectedTitle: 'Daily workspace limit reached', expectedReset: '00:00 UTC' },
+  ] as const;
+
+  for (const platform of ['feishu', 'discord', 'slack'] as const) {
+    for (const localeCase of localeCases) {
+      const outbound = buildChannelErrorOutbound({
+        platform,
+        chatId: 'chat-1',
+        isZh: localeCase.isZh,
+        publicOrigin: 'https://cloud.example.test',
+        error: billingErr,
+      });
+
+      assert.equal(outbound.contextMeta?.errorCode, 'BILLING_DAILY_LIMIT_EXCEEDED');
+      assert.equal(outbound.cardTone, 'approval');
+      assert.equal(outbound.forceCard, true);
+      assert.equal(outbound.footer, 'Code: BILLING_DAILY_LIMIT_EXCEEDED');
+      assert.ok(outbound.title?.includes(localeCase.expectedTitle));
+      assert.ok(outbound.text.includes(localeCase.expectedReset));
+      assert.equal(outbound.text.includes(rawDebug), false);
+      assert.equal(outbound.text.includes('ws_secret_123'), false);
+      assert.ok(outbound.links?.some((link) => link.url === 'https://cloud.example.test/settings/billing'));
+      assert.ok(outbound.links?.some((link) => link.url === 'https://cloud.example.test/studio'));
+
+      if (platform === 'feishu') {
+        const card = buildFeishuCardPayload(outbound);
+        assert.equal(card.schema, '2.0');
+        assert.ok(JSON.stringify(card).includes('https://cloud.example.test/settings/billing'));
+        assert.equal(JSON.stringify(card).includes(rawDebug), false);
+      } else if (platform === 'discord') {
+        const payload = buildDiscordMessagePayload(outbound);
+        assert.ok(payload.embeds?.[0]);
+        assert.ok(JSON.stringify(payload.components).includes('https://cloud.example.test/settings/billing'));
+        assert.equal(JSON.stringify(payload).includes(rawDebug), false);
+      } else {
+        const blocks = buildSlackBlocks(outbound);
+        assert.ok(blocks.some((block) => block.type === 'header'));
+        assert.ok(blocks.some((block) => block.type === 'actions'));
+        assert.ok(JSON.stringify(blocks).includes('https://cloud.example.test/settings/billing'));
+        assert.equal(JSON.stringify(blocks).includes(rawDebug), false);
+      }
+    }
+  }
+});
+
+test('service.testDraft enriches Feishu "app do not have bot" with FEISHU_BOT_NOT_ENABLED while preserving ok/error fields', async () => {
+  const enriched = enrichChannelTestFailure('feishu', { ok: false, error: 'app do not have bot' });
+  assert.equal(enriched.ok, false);
+  assert.equal(enriched.error, 'app do not have bot');
+  assert.equal(enriched.errorCode, 'FEISHU_BOT_NOT_ENABLED');
+
+  const coordinator = createLocalChannelCoordinator();
+  const mockStore = {} as never;
+  const mockRouter = { handleInbound: async () => ({ handled: false, replies: [] }), abortChannelTurns: () => 0 };
+  const service = createChannelService({
+    store: mockStore,
+    coordinator,
+    router: mockRouter,
+    publicOrigin: 'https://cloud.example.test',
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url.includes('tenant_access_token')) {
+        return Response.json({ code: 0, tenant_access_token: 'tok-test', expire: 7200 });
+      }
+      if (url.includes('/bot/v3/info')) {
+        return Response.json({ code: 100028, msg: 'app do not have bot' }, { status: 400 });
+      }
+      return Response.json({ code: 0 });
+    },
+  });
+
+  const result = await service.testDraft(
+    { workspaceId: 'ws-1', ownerId: 'owner-1' },
+    {
+      platform: 'feishu',
+      name: 'My Feishu Bot',
+      config: { domain: 'feishu' },
+      credentials: { appId: 'cli_test', appSecret: 'sec_test' },
+    },
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'app do not have bot');
+  assert.equal(result.errorCode, 'FEISHU_BOT_NOT_ENABLED');
+});
+
+test('router emits 0-token ATTACHMENT_UNSUPPORTED_IN_PHASE1 rich card for Feishu inbound image', async () => {
+  let turnCalls = 0;
+  let sentPayload: Record<string, unknown> | null = null;
+  const channel: DecryptedChannel = {
+    id: 'ch-feishu-err-1',
+    workspaceId: 'ws-1',
+    ownerId: 'owner-1',
+    platform: 'feishu',
+    name: 'Feishu Bot',
+    enabled: true,
+    transport: 'feishu_ws',
+    config: {
+      domain: 'feishu',
+      accessPolicy: 'allowlist',
+      allowedSenders: ['ou_allowed'],
+      collaboratorSenders: [],
+      groupRequireMention: true,
+      paidGenerationPolicy: 'ask',
+      allowWebDeploy: false,
+      requireDeployApproval: true,
+    },
+    credentialsKeyVersion: 1,
+    credentialsEncrypted: '',
+    webhookSecretHash: null,
+    botIdentity: { botId: 'bot_1', botName: 'Odi' },
+    status: 'connected',
+    lastError: null,
+    lastConnectedAt: null,
+    lastEventAt: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    credentials: { appId: 'cli_1', appSecret: 'sec_1' },
+  };
+  const router = createChannelRouter({
+    store: {
+      getSession: async () => null,
+      upsertSession: async () => ({}) as never,
+      recordMessage: async () => ({}) as never,
+      updateRuntimeState: async () => {},
+    } as never,
+    coordinator: createLocalChannelCoordinator(),
+    runner: {
+      runTurn: async () => {
+        turnCalls += 1;
+        return { chatId: 'c1', state: 'idle', assistantText: '', artifacts: [], approvals: [] };
+      },
+      stopTurn: async () => {},
+      answerApproval: async () => ({ chatId: 'c1', state: 'idle', assistantText: '', artifacts: [], approvals: [] }),
+      getChat: async () => null,
+    },
+    personalAgent: {
+      handleChannelTurn: async () => {
+        turnCalls += 1;
+        return { replies: [] } as never;
+      },
+    } as never,
+    publicOrigin: 'https://cloud.example.test',
+    fetchImpl: async (input, init) => {
+      const url = String(input);
+      if (url.includes('tenant_access_token')) {
+        return Response.json({ code: 0, tenant_access_token: 'tok-1', expire: 7200 });
+      }
+      if (url.includes('/im/v1/messages')) {
+        sentPayload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return Response.json({ code: 0, data: { message_id: 'om_reply_1' } });
+      }
+      return Response.json({ code: 0 });
+    },
+  });
+
+  const sim = await router.handleInbound(channel, {
+    channelId: channel.id,
+    platform: 'feishu',
+    eventId: 'ev-img-phase1',
+    chatId: 'oc_dm_1',
+    threadKey: 'oc_dm_1',
+    messageId: 'om_in_1',
+    senderId: 'ou_allowed',
+    chatType: 'dm',
+    isMentioned: true,
+    text: '该类型消息暂不支持处理。',
+    contextMeta: { nonTextAttachment: true, feishuMessageType: 'image' },
+  }, { dryRun: false });
+
+  assert.equal(sim.handled, true);
+  assert.equal(turnCalls, 0);
+  assert.equal(sim.replies[0]?.title, '暂不支持该类型附件');
+  assert.ok(sim.replies[0]?.links?.some((link) => link.url === 'https://cloud.example.test/studio'));
+  assert.ok(sentPayload);
+  assert.equal((sentPayload as { msg_type?: string }).msg_type, 'interactive');
+  const cardJson = JSON.parse(String((sentPayload as { content?: string }).content ?? '{}')) as { schema?: string };
+  assert.equal(cardJson.schema, '2.0');
 });

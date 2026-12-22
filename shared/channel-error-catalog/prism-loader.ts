@@ -18,7 +18,7 @@ import seedCatalogJson from './seed.json' with { type: 'json' };
  * Default Prism resource ID slot for the Channel Error Catalog.
  * Override via options.resourceId once the resource is created in Prism CMS.
  */
-export const CHANNEL_ERROR_CATALOG_RESOURCE_ID = '00000000-0000-4000-8000-000000008148';
+const CHANNEL_ERROR_CATALOG_RESOURCE_ID = '00000000-0000-4000-8000-000000008148';
 
 export type LoadedChannelErrorCatalog = {
   resourceId: string;
