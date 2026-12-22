@@ -41,6 +41,27 @@ type ActiveTurnRecord = {
   senderId: string;
 };
 
+function resolveRequiredActorAction(
+  cmd: string | undefined,
+  cmdArgs: string,
+  actionKind: InboundChannelEvent['interactionAction'] extends infer T
+    ? T extends { kind: infer K }
+      ? K | undefined
+      : undefined
+    : undefined,
+  shouldRoutePersonalAgent: boolean,
+): ChannelActorAction {
+  if (shouldRoutePersonalAgent) return 'write';
+  if (actionKind === 'deploy') return 'deploy_write';
+  if (actionKind === 'approve' || actionKind === 'reject') return 'write';
+  if (cmd === 'invite') return 'invite';
+  if (cmd === 'deploy') {
+    return cmdArgs.trim().toLowerCase().startsWith('status') ? 'deploy_read' : 'deploy_write';
+  }
+  if (cmd === 'help' || cmd === 'status') return 'read';
+  return 'write';
+}
+
 function buildPersonalAgentBaseTurnInput(
   channel: DecryptedChannel,
   event: InboundChannelEvent,
@@ -161,17 +182,6 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       });
     }
 
-    if (event.contextMeta?.nonTextAttachment === true) {
-      const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{
-        chatId: event.chatId,
-        threadId: event.threadId,
-        replyToMessageId: event.messageId,
-        text: CHANNEL_STATIC_COPY.phase1AttachmentUnsupported,
-        contextMeta: event.contextMeta,
-      }], dryRun, adapter);
-      return { handled: true, replies };
-    }
-
     const parsed = parseSlashCommand(event.text);
     const isJoinCommand = parsed?.command === 'join' || parsed?.command === 'claim';
 
@@ -202,6 +212,17 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     });
     if (policyBlock) return policyBlock;
 
+    if (event.contextMeta?.nonTextAttachment === true) {
+      const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{
+        chatId: event.chatId,
+        threadId: event.threadId,
+        replyToMessageId: event.messageId,
+        text: CHANNEL_STATIC_COPY.phase1AttachmentUnsupported,
+        contextMeta: event.contextMeta,
+      }], dryRun, adapter);
+      return { handled: true, replies };
+    }
+
     if (!dryRun) {
       await store.recordMessage({
         channelId: channel.id,
@@ -226,6 +247,30 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
       && cmd !== 'invite'
       && !isCollaborator
       && (dryRun || channel.config.accessPolicy !== 'open');
+
+    if (deps.authorizeActor) {
+      const requiredAction = resolveRequiredActorAction(cmd, cmdArgs, actionKind, shouldRoutePersonalAgent);
+      const authz = await deps.authorizeActor(owner, event, requiredAction);
+      if (!authz.allowed) {
+        const authCopy = channelMessages(isChinesePrompt(event.text));
+        const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{
+          chatId: event.chatId,
+          threadId: event.threadId,
+          replyToMessageId: event.messageId,
+          text: authCopy.directAuthzForbidden,
+          contextMeta: event.contextMeta,
+        }], dryRun, adapter, existingSession?.superAgentChatId);
+        return { handled: false, ignoredReason: 'forbidden', replies };
+      }
+    }
+
+    const activeWorkerSessionId = typeof existingSession?.contextMeta?.activeWorkerChatId === 'string'
+      ? existingSession.contextMeta.activeWorkerChatId
+      : undefined;
+    const paActionSessionId = event.interactionAction?.sessionId || activeWorkerSessionId;
+    const paCmdArgs = (actionKind === 'approve' || actionKind === 'reject') && paActionSessionId && event.interactionAction?.targetId
+      ? `${paActionSessionId} ${event.interactionAction.targetId}`
+      : cmdArgs;
 
     if (shouldRoutePersonalAgent && deps.personalAgent) {
       const seqKey = `${channel.id}:${event.chatId}`;
@@ -273,7 +318,7 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         });
       };
 
-      const baseTurnInput = buildPersonalAgentBaseTurnInput(channel, event, cmd, cmdArgs);
+      const baseTurnInput = buildPersonalAgentBaseTurnInput(channel, event, cmd, paCmdArgs);
 
       if (dryRun) {
         const dryAssistantName = (await deps.personalAgent.getAssistantName?.(owner).catch(() => {
@@ -451,19 +496,6 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     const isZhPrompt = isChinesePrompt(promptText);
     const promptCopy = channelMessages(isZhPrompt);
 
-    if (deps.authorizeActor && !dryRun) {
-      const authz = await deps.authorizeActor(owner, event, 'write');
-      if (!authz.allowed) {
-        const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{
-          chatId: event.chatId,
-          threadId: event.threadId,
-          replyToMessageId: event.messageId,
-          text: promptCopy.directAuthzForbidden,
-          contextMeta: event.contextMeta,
-        }], dryRun, adapter, activeChatId);
-        return { handled: false, ignoredReason: 'forbidden', replies };
-      }
-    }
     if (dryRun) {
       const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{
         chatId: event.chatId,
@@ -532,6 +564,17 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         model: channel.config.defaultModel,
         paidGenerationPolicy: channel.config.paidGenerationPolicy,
         ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
+        inboundContext: {
+          platform: channel.platform,
+          chatId: event.chatId,
+          threadKey: event.threadKey,
+          threadId: event.threadId,
+          messageId: event.messageId,
+          senderId: event.senderId,
+          senderName: event.senderName,
+          chatType: event.chatType,
+          contextMeta: event.contextMeta,
+        },
         onProgress: (label: string) => directInteraction.reportProgress(label),
         signal: directAbort.signal,
       });
@@ -546,6 +589,31 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         superAgentChatId: result.chatId,
         contextMeta: sanitizeSessionContextMeta(event.contextMeta),
       });
+
+      const isAsyncTurnHandoff = result.state === 'running'
+        && !result.assistantText.trim()
+        && result.artifacts.length === 0
+        && result.approvals.length === 0;
+      if (isAsyncTurnHandoff) {
+        await directInteraction.handOffBackground(
+          {
+            chatId: event.chatId,
+            threadId: event.threadId,
+            replyToMessageId: event.messageId,
+            title: formatChannelTemplate(promptCopy.progressTitle, { assistantName: DEFAULT_PERSONAL_AGENT_NAME }),
+            statusLabel: promptCopy.statusWorking,
+            cardTone: 'working',
+            text: promptCopy.progressReading,
+            contextMeta: event.contextMeta,
+          },
+          { releaseTimers: true },
+        );
+        return {
+          handled: true,
+          superAgentChatId: result.chatId,
+          replies: [],
+        };
+      }
 
       const outbound = await formatDirectTurnResult(deps, owner, event, result, dryRun);
       const tone = result.state === 'failed'

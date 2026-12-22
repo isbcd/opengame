@@ -350,8 +350,8 @@ export async function formatDirectTurnResult(
       }),
       footer: copy.turnApprovalFooter,
       actions: [
-        { id: approval.id, label: copy.btnConfirm, kind: 'approve' },
-        { id: approval.id, label: copy.btnCancel, kind: 'reject' },
+        { id: approval.id, label: copy.btnConfirm, kind: 'approve', sessionId: result.chatId },
+        { id: approval.id, label: copy.btnCancel, kind: 'reject', sessionId: result.chatId },
       ],
       links: [{ label: copy.linkViewTask, url: taskLinkUrl }],
       contextMeta: baseMeta,
@@ -473,6 +473,7 @@ export async function buildPersonalAgentOutboundMessage(params: {
       a.kind === 'approve' || a.kind === 'reject' || a.kind === 'deploy')
     .map((a) => ({
       id: a.targetId || a.chatId,
+      ...(a.chatId ? { sessionId: a.chatId } : {}),
       label: a.label,
       kind: a.kind,
     }))

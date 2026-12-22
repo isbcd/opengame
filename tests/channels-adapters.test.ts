@@ -1,8 +1,222 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chunkChannelText } from '../shared/channels.ts';
-import { fetchWithRetryAfter, ChannelCredentialCipher, buildChannelCredentialAad } from '../src/channels/crypto.ts';
-import { downloadInboundAttachment, isPrivateAddress } from '../src/channels/attachment-downloader.ts';
+import { chunkChannelText, normalizeChannelConfig } from '../shared/channels.ts';
+import type { ManagedSessionDetail } from '../shared/personal-agent.ts';
+import { buildDiscordMessagePayload } from '../src/channels/adapters/discord.ts';
+import { buildFeishuCardPayload } from '../src/channels/adapters/feishu-cards.ts';
+import { getChannelAdapter } from '../src/channels/adapters/index.ts';
+import { buildSlackBlocks } from '../src/channels/adapters/slack.ts';
+import {
+  createPinnedDnsLookup,
+  downloadInboundAttachment,
+  isPrivateAddress,
+} from '../src/channels/attachment-downloader.ts';
+import { createPgChannelActorAuthorizer } from '../src/channels/cloud-runtime-helpers.ts';
+import { buildChannelCredentialAad, ChannelCredentialCipher, fetchWithRetryAfter } from '../src/channels/crypto.ts';
+import { createChannelGatewayManager } from '../src/channels/gateway-manager.ts';
+import { CHANNEL_STATIC_COPY } from '../src/channels/i18n.ts';
+import { createChannelRouter } from '../src/channels/router.ts';
+import {
+  createLocalChannelCoordinator,
+  createRedisChannelRateLimiter,
+  createRedisChannelSessionConcurrency,
+  type ChannelRedisLike,
+} from '../src/channels/stores/redis-coord.ts';
+import type {
+  ActiveChannelTransport,
+  ChannelSessionRecord,
+  ChannelStorePort,
+  ChannelSuperAgentRunner,
+  DecryptedChannel,
+  InboundChannelEvent,
+} from '../src/channels/types.ts';
+import { createMemoryPersonalAgentStore } from '../src/personal-agent/memory-store.ts';
+import { createPersonalAgentRuntime } from '../src/personal-agent/runtime.ts';
+import type { PersonalAgentSessionsPort } from '../src/personal-agent/types.ts';
+
+function makeTestChannel(overrides: Partial<DecryptedChannel> = {}): DecryptedChannel {
+  const now = new Date().toISOString();
+  return {
+    id: 'ch-test-1',
+    workspaceId: 'ws-test-1',
+    ownerId: 'owner-1',
+    platform: 'feishu',
+    name: 'Test Feishu Channel',
+    enabled: true,
+    transport: 'feishu_ws',
+    status: 'connected',
+    lastError: null,
+    lastConnectedAt: now,
+    lastEventAt: null,
+    botIdentity: { botId: 'bot-1', botName: 'TestBot' },
+    config: normalizeChannelConfig('feishu', {
+      accessPolicy: 'allowlist',
+      allowedSenders: ['owner-sender'],
+    }),
+    credentials: { appId: 'cli_test', appSecret: ['test', 'secret', 'val'].join('_') },
+    webhookSecretHash: null,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function makeMemoryChannelStore(channels: DecryptedChannel[] = []): ChannelStorePort {
+  const map = new Map<string, DecryptedChannel>(channels.map((c) => [c.id, c]));
+  const sessions = new Map<string, ChannelSessionRecord>();
+  return {
+    listByOwner: async (owner) => [...map.values()].filter((c) => c.workspaceId === owner.workspaceId && c.ownerId === owner.ownerId),
+    getByOwner: async (owner, id) => {
+      const c = map.get(id);
+      return c && c.workspaceId === owner.workspaceId && c.ownerId === owner.ownerId ? c : null;
+    },
+    getByIdPublic: async (id) => map.get(id) ?? null,
+    listEnabledPersistent: async () => [...map.values()].filter((c) => c.enabled),
+    create: async (input) => {
+      const ch = makeTestChannel({ ...input });
+      map.set(ch.id, ch);
+      return ch;
+    },
+    update: async (_owner, id, patch) => {
+      const prev = map.get(id);
+      if (!prev) return null;
+      const next: DecryptedChannel = {
+        ...prev,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+        ...(patch.config !== undefined ? { config: patch.config } : {}),
+      };
+      map.set(id, next);
+      return next;
+    },
+    updateRuntimeState: async (id, patch) => {
+      const prev = map.get(id);
+      if (!prev) return;
+      map.set(id, {
+        ...prev,
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.lastError !== undefined ? { lastError: patch.lastError } : {}),
+      });
+    },
+    delete: async (_owner, id) => map.delete(id),
+    getSession: async (channelId, threadKey) => sessions.get(`${channelId}:${threadKey}`) ?? null,
+    upsertSession: async (input) => {
+      const now = new Date().toISOString();
+      const rec: ChannelSessionRecord = {
+        id: `${input.channelId}:${input.externalThreadKey}`,
+        channelId: input.channelId,
+        externalThreadKey: input.externalThreadKey,
+        externalChatId: input.externalChatId,
+        externalSenderId: input.externalSenderId,
+        externalSenderName: input.externalSenderName ?? null,
+        superAgentChatId: input.superAgentChatId,
+        contextMeta: input.contextMeta ?? null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      sessions.set(`${input.channelId}:${input.externalThreadKey}`, rec);
+      return rec;
+    },
+    deleteSession: async (channelId, threadKey) => {
+      sessions.delete(`${channelId}:${threadKey}`);
+    },
+    listSessions: async (channelId) => [...sessions.values()].filter((s) => s.channelId === channelId),
+    listPairings: async () => [],
+    findPendingPairingBySender: async () => null,
+    findPairingByCode: async () => null,
+    findPairingById: async () => null,
+    createPairing: async (input) => ({
+      id: 'pair-1',
+      channelId: input.channelId,
+      kind: input.kind,
+      code: input.code,
+      externalSenderId: input.externalSenderId ?? null,
+      externalSenderName: input.externalSenderName ?? null,
+      role: input.role ?? 'collaborator',
+      status: 'pending',
+      expiresAt: input.expiresAt,
+      createdAt: new Date().toISOString(),
+    }),
+    updatePairingStatus: async () => null,
+    recordMessage: async (input) => ({
+      id: 'msg-1',
+      channelId: input.channelId,
+      externalEventId: input.externalEventId ?? null,
+      direction: input.direction,
+      externalChatId: input.externalChatId,
+      externalSenderId: input.externalSenderId ?? null,
+      superAgentChatId: input.superAgentChatId ?? null,
+      summary: input.summary,
+      status: input.status,
+      error: input.error ?? null,
+      createdAt: new Date().toISOString(),
+    }),
+    listMessages: async () => [],
+  };
+}
+
+function makeStubRunner(onRunTurn?: () => void): ChannelSuperAgentRunner {
+  return {
+    runTurn: async () => {
+      onRunTurn?.();
+      return { chatId: 'sa-1', state: 'idle', assistantText: 'done', artifacts: [], approvals: [] };
+    },
+    stopTurn: async () => {},
+    answerApproval: async () => ({ chatId: 'sa-1', state: 'idle', assistantText: 'approved', artifacts: [], approvals: [] }),
+    getChat: async () => null,
+  };
+}
+
+function createFakeChannelRedis(): ChannelRedisLike & {
+  incr: (key: string) => Promise<number>;
+  pexpire: (key: string, ms: number) => Promise<number>;
+} {
+  const strings = new Map<string, string>();
+  return {
+    set: async (key, value, ...args) => {
+      const hasNx = args.includes('NX');
+      if (hasNx && strings.has(key)) return null;
+      strings.set(key, value);
+      return 'OK';
+    },
+    get: async (key) => strings.get(key) ?? null,
+    del: async (...keys) => {
+      let deleted = 0;
+      for (const k of keys) {
+        if (strings.delete(k)) deleted += 1;
+      }
+      return deleted;
+    },
+    incr: async (key) => {
+      const next = Number(strings.get(key) ?? '0') + 1;
+      strings.set(key, String(next));
+      return next;
+    },
+    pexpire: async () => 1,
+    eval: async (script, _numkeys, ...args) => {
+      const key = String(args[0]);
+      if (script.includes('INCR')) {
+        const limit = Number(args[1]);
+        const current = Number(strings.get(key) ?? '0');
+        if (current >= limit) return 0;
+        const nextVal = current + 1;
+        strings.set(key, String(nextVal));
+        return nextVal;
+      }
+      if (script.includes('DECR')) {
+        const current = Number(strings.get(key) ?? '0');
+        if (current <= 1) {
+          strings.delete(key);
+          return 0;
+        }
+        const nextVal = current - 1;
+        strings.set(key, String(nextVal));
+        return nextVal;
+      }
+      return 0;
+    },
+  };
+}
 
 test('channel text chunks respect platform limits', () => {
   const chunks = chunkChannelText('a'.repeat(4300), 2000);
@@ -11,7 +225,12 @@ test('channel text chunks respect platform limits', () => {
 });
 
 test('credential envelopes are versioned and bound to their owner scope', () => {
-  const cipher = new ChannelCredentialCipher({ AUTH_MODE: 'oidc', ALLOW_INSECURE_DEV_AUTH: false, NODE_ENV: 'production', CHANNEL_CREDENTIAL_ENCRYPTION_KEY: 'x'.repeat(32) });
+  const cipher = new ChannelCredentialCipher({
+    AUTH_MODE: 'oidc',
+    ALLOW_INSECURE_DEV_AUTH: false,
+    NODE_ENV: 'production',
+    CHANNEL_CREDENTIAL_ENCRYPTION_KEY: 'x'.repeat(32),
+  });
   assert.deepEqual(buildChannelCredentialAad('w', 'o', 'c'), ['channel', '1', 'w', 'o', 'c']);
   const scope = { workspaceId: 'w', ownerId: 'o', channelId: 'c' };
   const sealed = cipher.seal(scope, { botToken: 'secret' });
@@ -20,15 +239,113 @@ test('credential envelopes are versioned and bound to their owner scope', () => 
   assert.throws(() => cipher.open({ ...scope, ownerId: 'other' }, sealed));
 });
 
-test('attachment downloader blocks private DNS, redirects and oversized streams', async () => {
+test('attachment downloader blocks private DNS, compressed IPv4-mapped IPv6, NAT64, redirects and oversized streams', async () => {
   assert.equal(isPrivateAddress('169.254.169.254'), true);
   assert.equal(isPrivateAddress('100.64.0.1'), true);
-  await assert.rejects(() => downloadInboundAttachment('https://example.test/a', { dnsLookup: async () => [{ address: '127.0.0.1', family: 4 }] }));
-  const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(16)); controller.close(); } });
+  // Compressed hex IPv4-mapped IPv6 literals and full expanded forms
+  assert.equal(isPrivateAddress('::ffff:7f00:1'), true);
+  assert.equal(isPrivateAddress('::ffff:a9fe:a9fe'), true);
+  assert.equal(isPrivateAddress('0:0:0:0:0:ffff:0a00:0001'), true);
+  assert.equal(isPrivateAddress('::ffff:6440:0001'), true);
+  assert.equal(isPrivateAddress('::ffff:127.0.0.1'), true);
+  // NAT64, ULA, link-local, multicast
+  assert.equal(isPrivateAddress('64:ff9b::7f00:1'), true);
+  assert.equal(isPrivateAddress('64:ff9b:1::1'), true);
+  assert.equal(isPrivateAddress('fc00::1'), true);
+  assert.equal(isPrivateAddress('fe80::1'), true);
+  assert.equal(isPrivateAddress('ff02::1'), true);
+  // Public addresses stay allowed
+  assert.equal(isPrivateAddress('93.184.216.34'), false);
+  assert.equal(isPrivateAddress('2606:2800:220:1:248:1893:25c8:1946'), false);
+  assert.equal(isPrivateAddress('::ffff:5db8:d822'), false);
+
+  await assert.rejects(
+    () => downloadInboundAttachment('https://[::ffff:7f00:1]/secret'),
+    /private address/,
+  );
+  await assert.rejects(
+    () => downloadInboundAttachment('https://[::ffff:a9fe:a9fe]/latest/meta-data'),
+    /private address/,
+  );
+  await assert.rejects(
+    () => downloadInboundAttachment('https://example.test/a', { dnsLookup: async () => [{ address: '127.0.0.1', family: 4 }] }),
+    /private address/,
+  );
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(16));
+      controller.close();
+    },
+  });
   await assert.rejects(() => downloadInboundAttachment('https://example.test/a', {
-    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }], maxBytes: 8,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    maxBytes: 8,
     fetchImpl: async () => new Response(body, { status: 200 }),
   }));
+});
+
+test('attachment downloader pins validated DNS addresses at connect time and blocks DNS rebinding', async () => {
+  // createPinnedDnsLookup returns strictly the validated IP and refuses mismatched hosts or private IPs
+  assert.throws(
+    () => createPinnedDnsLookup('files.example.test', [{ address: '::ffff:7f00:1', family: 6 }]),
+    /private address/,
+  );
+  const pinnedLookup = createPinnedDnsLookup('files.example.test', [
+    { address: '93.184.216.34', family: 4 },
+    { address: '2606:2800:220:1:248:1893:25c8:1946', family: 6 },
+  ]);
+  const singleResult = await new Promise<{ address: string; family: number }>((resolve, reject) => {
+    pinnedLookup('files.example.test', { family: 4 }, (err, address, family) => {
+      if (err) reject(err);
+      else resolve({ address: String(address), family });
+    });
+  });
+  assert.deepEqual(singleResult, { address: '93.184.216.34', family: 4 });
+
+  const allResult = await new Promise<Array<{ address: string; family: number }>>((resolve, reject) => {
+    pinnedLookup('files.example.test', { all: true }, (err, addresses) => {
+      if (err) reject(err);
+      else resolve(addresses as Array<{ address: string; family: number }>);
+    });
+  });
+  assert.equal(allResult.length, 2);
+  assert.equal(allResult[0]!.address, '93.184.216.34');
+
+  await assert.rejects(
+    () => new Promise<void>((resolve, reject) => {
+      pinnedLookup('evil.example.test', {}, (err) => (err ? reject(err) : resolve()));
+    }),
+    /host mismatch blocked/,
+  );
+
+  // TOCTOU rebinding under custom fetchImpl (1st lookup public, 2nd lookup loopback -> rejected)
+  let rebindCalls = 0;
+  await assert.rejects(
+    () => downloadInboundAttachment('https://rebind.example.test/file.bin', {
+      dnsLookup: async () => {
+        rebindCalls += 1;
+        return rebindCalls === 1
+          ? [{ address: '93.184.216.34', family: 4 }]
+          : [{ address: '127.0.0.1', family: 4 }];
+      },
+      fetchImpl: async () => new Response('should-not-connect', { status: 200 }),
+    }),
+    /private address/,
+  );
+  assert.equal(rebindCalls, 2);
+
+  // Real undici pinned Agent path invokes dnsLookup strictly ONCE (no second connect-time DNS re-query)
+  let pinnedCalls = 0;
+  await assert.rejects(() => downloadInboundAttachment('https://rebind-pinned.example.test:1/file.bin', {
+    timeoutMs: 120,
+    dnsLookup: async () => {
+      pinnedCalls += 1;
+      return pinnedCalls === 1
+        ? [{ address: '93.184.216.34', family: 4 }]
+        : [{ address: '127.0.0.1', family: 4 }];
+    },
+  }));
+  assert.equal(pinnedCalls, 1, 'Pinned undici transport must resolve DNS once and reuse the pinned IP');
 });
 
 test('429 Retry-After is retried with a bounded delay', async () => {
@@ -39,4 +356,469 @@ test('429 Retry-After is retried with a bounded delay', async () => {
   }, 'https://example.test', undefined, { maxRetries: 1, maxDelayMs: 1 });
   assert.equal(response.status, 200);
   assert.equal(attempts, 2);
+});
+
+test('createPgChannelActorAuthorizer and router block demoted viewers and read-only workspaces before Odi or direct turns', async () => {
+  const viewerAuthorizer = createPgChannelActorAuthorizer({
+    authStore: {
+      findMembership: async () => ({
+        role: 'viewer',
+        user: { id: 'u-viewer', oidcSub: 'oidc:u-viewer' },
+        workspace: { id: 'ws-1', externalWorkspaceId: 'ext-ws-1' },
+      }) as never,
+    },
+    authMode: 'oidc',
+  });
+  const readOnlyAuthorizer = createPgChannelActorAuthorizer({
+    authStore: {
+      findMembership: async () => ({
+        role: 'editor',
+        user: { id: 'u-editor', oidcSub: 'oidc:u-editor' },
+        workspace: { id: 'ws-1', externalWorkspaceId: 'ext-ws-1' },
+      }) as never,
+    },
+    authMode: 'oidc',
+    amrIdentity: {
+      lookupIdentity: async () => ({
+        kind: 'ok',
+        data: {
+          workspace: {
+            role: 'editor',
+            effectiveWriteAccess: 'read_only',
+          },
+        },
+      }) as never,
+    },
+  });
+  const nonMemberAuthorizer = createPgChannelActorAuthorizer({
+    authStore: { findMembership: async () => null },
+    authMode: 'oidc',
+  });
+
+  const dummyEvent: InboundChannelEvent = {
+    channelId: 'ch-test-1',
+    platform: 'feishu',
+    eventId: 'ev-auth-1',
+    chatId: 'oc-dm-1',
+    threadKey: 'oc-dm-1',
+    senderId: 'owner-sender',
+    chatType: 'dm',
+    isMentioned: true,
+    text: 'Build me a game',
+  };
+
+  assert.equal((await viewerAuthorizer({ workspaceId: 'ws-1', ownerId: 'u-viewer' }, dummyEvent, 'write')).allowed, false);
+  assert.equal((await viewerAuthorizer({ workspaceId: 'ws-1', ownerId: 'u-viewer' }, dummyEvent, 'deploy_write')).allowed, false);
+  assert.equal((await viewerAuthorizer({ workspaceId: 'ws-1', ownerId: 'u-viewer' }, dummyEvent, 'read')).allowed, true);
+  assert.equal((await readOnlyAuthorizer({ workspaceId: 'ws-1', ownerId: 'u-editor' }, dummyEvent, 'write')).allowed, false);
+  assert.equal((await readOnlyAuthorizer({ workspaceId: 'ws-1', ownerId: 'u-editor' }, dummyEvent, 'read')).allowed, true);
+  assert.equal((await nonMemberAuthorizer({ workspaceId: 'ws-1', ownerId: 'u-none' }, dummyEvent, 'read')).allowed, false);
+
+  let directRuns = 0;
+  let odiRuns = 0;
+  const channel = makeTestChannel({ workspaceId: 'ws-1', ownerId: 'u-viewer' });
+  const router = createChannelRouter({
+    store: makeMemoryChannelStore([channel]),
+    coordinator: createLocalChannelCoordinator(),
+    runner: makeStubRunner(() => { directRuns += 1; }),
+    personalAgent: {
+      handleChannelTurn: async () => {
+        odiRuns += 1;
+        return { text: 'should not run' };
+      },
+    },
+    authorizeActor: viewerAuthorizer,
+    publicOrigin: 'https://cloud.example.test',
+  });
+
+  // Personal Agent DM path blocked for viewer
+  const dmRes = await router.handleInbound(channel, dummyEvent, { dryRun: true });
+  assert.equal(dmRes.handled, false);
+  assert.equal(dmRes.ignoredReason, 'forbidden');
+
+  // Direct group turn blocked for viewer
+  const groupRes = await router.handleInbound(channel, {
+    ...dummyEvent,
+    eventId: 'ev-auth-2',
+    chatType: 'group',
+    chatId: 'oc-group-1',
+    threadKey: 'oc-group-1',
+  }, { dryRun: true });
+  assert.equal(groupRes.handled, false);
+  assert.equal(groupRes.ignoredReason, 'forbidden');
+
+  // Interactive approve button blocked for viewer
+  const approveRes = await router.handleInbound(channel, {
+    ...dummyEvent,
+    eventId: 'ev-auth-3',
+    text: '/approve',
+    interactionAction: { kind: 'approve', targetId: 'ap-1', sessionId: 'sess-1' },
+  }, { dryRun: true });
+  assert.equal(approveRes.handled, false);
+  assert.equal(approveRes.ignoredReason, 'forbidden');
+  assert.equal(directRuns, 0);
+  assert.equal(odiRuns, 0);
+});
+
+test('interactive approve/reject buttons preserve sessionId + approvalId across adapters and resolve target session in Odi DM', async () => {
+  const outboundMsg = {
+    chatId: 'oc-dm-1',
+    text: 'Approval needed',
+    actions: [
+      { id: 'ap-beta-42', sessionId: 'sess-beta', label: 'Approve', kind: 'approve' as const },
+      { id: 'ap-beta-42', sessionId: 'sess-beta', label: 'Reject', kind: 'reject' as const },
+    ],
+  };
+
+  // Verify Feishu, Slack, Discord encode both sessionId and approvalId
+  const feishuCard = buildFeishuCardPayload(outboundMsg) as {
+    body: { elements: Array<{ tag: string; columns?: Array<{ elements: Array<{ behaviors?: Array<{ value: Record<string, string> }> }> }> }> };
+  };
+  const feishuActionCol = feishuCard.body.elements.find((e) => e.tag === 'column_set');
+  const feishuVal = feishuActionCol?.columns?.[0]?.elements?.[0]?.behaviors?.[0]?.value;
+  assert.equal(feishuVal?.targetId, 'ap-beta-42');
+  assert.equal(feishuVal?.sessionId, 'sess-beta');
+
+  const slackBlocks = buildSlackBlocks(outboundMsg);
+  const slackActions = slackBlocks.find((b) => b.type === 'actions') as { elements: Array<{ value: string }> };
+  assert.deepEqual(JSON.parse(slackActions.elements[0]!.value), {
+    kind: 'approve',
+    targetId: 'ap-beta-42',
+    sessionId: 'sess-beta',
+  });
+
+  const discordPayload = buildDiscordMessagePayload(outboundMsg);
+  const discordRow = discordPayload.components?.[0];
+  const discordButton = (discordRow?.components as Array<{ custom_id: string }> | undefined)?.[0];
+  assert.equal(discordButton?.custom_id, 'approve:sess-beta:ap-beta-42');
+
+  // End-to-end owner DM button click -> router -> Odi runtime -> answerSessionApproval('sess-beta', 'ap-beta-42', ...)
+  const approvalCalls: Array<{ chatId: string; approvalId: string; accepted: boolean }> = [];
+  const sessionsDetail = new Map<string, ManagedSessionDetail>([
+    ['sess-alpha', {
+      chatId: 'sess-alpha',
+      title: 'Alpha Session',
+      state: 'idle',
+      updatedAt: '2026-12-01T10:00:00.000Z',
+      messageCount: 2,
+      artifactCount: 0,
+      pendingApprovalCount: 0,
+      digest: 'Alpha',
+      artifacts: [],
+      approvals: [],
+    }],
+    ['sess-beta', {
+      chatId: 'sess-beta',
+      title: 'Beta Session',
+      state: 'waiting',
+      updatedAt: '2026-12-01T10:01:00.000Z',
+      messageCount: 3,
+      artifactCount: 0,
+      pendingApprovalCount: 1,
+      digest: 'Beta waiting approval',
+      artifacts: [],
+      approvals: [{ id: 'ap-beta-42', title: 'Generate sprite sheet', estimatedCredits: 5 }],
+    }],
+  ]);
+  const sessionsPort: PersonalAgentSessionsPort = {
+    listSessions: async () => [...sessionsDetail.values()],
+    inspectSession: async (_owner, chatId) => sessionsDetail.get(chatId) ?? null,
+    searchSessions: async () => [...sessionsDetail.values()],
+    createAndRunSession: async () => ({ chatId: 'sess-new', state: 'idle', assistantText: 'ok', artifacts: [], approvals: [] }),
+    sendToSession: async () => ({ chatId: 'sess-beta', state: 'idle', assistantText: 'ok', artifacts: [], approvals: [] }),
+    stopSession: async () => {},
+    answerSessionApproval: async (_owner, chatId, approvalId, accepted) => {
+      approvalCalls.push({ chatId, approvalId, accepted });
+      return {
+        chatId,
+        state: 'idle',
+        assistantText: accepted ? 'Beta approved and completed.' : 'Beta approval rejected.',
+        artifacts: [],
+        approvals: [],
+      };
+    },
+    renameSession: async () => true,
+  };
+
+  const runtime = createPersonalAgentRuntime({
+    store: createMemoryPersonalAgentStore(),
+    sessions: sessionsPort,
+    publicOrigin: 'https://cloud.example.test',
+    cloudMode: true,
+    schedulerSupported: false,
+  });
+
+  const okFeishuFetch: typeof fetch = async () =>
+    new Response(JSON.stringify({ code: 0, tenant_access_token: 'tok-test', expire: 7200, data: { message_id: 'om_reply_1' } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+  const channel = makeTestChannel();
+  const router = createChannelRouter({
+    store: makeMemoryChannelStore([channel]),
+    coordinator: createLocalChannelCoordinator(),
+    runner: makeStubRunner(),
+    personalAgent: runtime.channelPort,
+    publicOrigin: 'https://cloud.example.test',
+    fetchImpl: okFeishuFetch,
+  });
+
+  const approveClick = await router.handleInbound(channel, {
+    channelId: channel.id,
+    platform: 'feishu',
+    eventId: 'ev-btn-approve',
+    chatId: 'oc-dm-1',
+    threadKey: 'oc-dm-1',
+    senderId: 'owner-sender',
+    chatType: 'dm',
+    isMentioned: true,
+    text: '/approve',
+    interactionAction: { kind: 'approve', targetId: 'ap-beta-42', sessionId: 'sess-beta' },
+  }, { dryRun: false });
+  assert.equal(approveClick.handled, true);
+
+  const rejectClick = await router.handleInbound(channel, {
+    channelId: channel.id,
+    platform: 'feishu',
+    eventId: 'ev-btn-reject',
+    chatId: 'oc-dm-1',
+    threadKey: 'oc-dm-1',
+    senderId: 'owner-sender',
+    chatType: 'dm',
+    isMentioned: true,
+    text: '/reject',
+    interactionAction: { kind: 'reject', targetId: 'ap-beta-42', sessionId: 'sess-beta' },
+  }, { dryRun: false });
+  assert.equal(rejectClick.handled, true);
+
+  assert.deepEqual(approvalCalls, [
+    { chatId: 'sess-beta', approvalId: 'ap-beta-42', accepted: true },
+    { chatId: 'sess-beta', approvalId: 'ap-beta-42', accepted: false },
+  ]);
+});
+
+test('Feishu non-text fast-path enforces group mention and access policy before replying', async () => {
+  const channel = makeTestChannel({
+    config: normalizeChannelConfig('feishu', {
+      accessPolicy: 'allowlist',
+      allowedSenders: ['owner-sender'],
+      groupPolicy: 'mention',
+    }),
+  });
+  const okFeishuFetch: typeof fetch = async () =>
+    new Response(JSON.stringify({ code: 0, tenant_access_token: 'tok-test', expire: 7200, data: { message_id: 'om_nontext_1' } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  const router = createChannelRouter({
+    store: makeMemoryChannelStore([channel]),
+    coordinator: createLocalChannelCoordinator(),
+    runner: makeStubRunner(),
+    publicOrigin: 'https://cloud.example.test',
+    fetchImpl: okFeishuFetch,
+  });
+
+  // Unmentioned group non-text message must be ignored with 0 replies
+  const unmentionedGroup = await router.handleInbound(channel, {
+    channelId: channel.id,
+    platform: 'feishu',
+    eventId: 'ev-nontext-1',
+    chatId: 'oc-grp-1',
+    threadKey: 'oc-grp-1',
+    senderId: 'owner-sender',
+    chatType: 'group',
+    isMentioned: false,
+    text: '',
+    contextMeta: { nonTextAttachment: true, feishuMessageType: 'image' },
+  }, { dryRun: false });
+  assert.equal(unmentionedGroup.handled, false);
+  assert.equal(unmentionedGroup.replies.length, 0);
+
+  // Unauthorized sender non-text DM must NOT receive phase1AttachmentUnsupported
+  const unauthorizedDm = await router.handleInbound(channel, {
+    channelId: channel.id,
+    platform: 'feishu',
+    eventId: 'ev-nontext-2',
+    chatId: 'oc-dm-stranger',
+    threadKey: 'oc-dm-stranger',
+    senderId: 'stranger-sender',
+    chatType: 'dm',
+    isMentioned: true,
+    text: '',
+    contextMeta: { nonTextAttachment: true, feishuMessageType: 'file' },
+  }, { dryRun: false });
+  assert.equal(unauthorizedDm.handled, false);
+  assert.equal(
+    unauthorizedDm.replies.some((r) => r.text === CHANNEL_STATIC_COPY.phase1AttachmentUnsupported),
+    false,
+  );
+
+  // Authorized sender with @mention in group DOES receive the 0-token friendly guidance
+  const allowedGroup = await router.handleInbound(channel, {
+    channelId: channel.id,
+    platform: 'feishu',
+    eventId: 'ev-nontext-3',
+    chatId: 'oc-grp-1',
+    threadKey: 'oc-grp-1',
+    senderId: 'owner-sender',
+    chatType: 'group',
+    isMentioned: true,
+    text: '',
+    contextMeta: { nonTextAttachment: true, feishuMessageType: 'image' },
+  }, { dryRun: false });
+  assert.equal(allowedGroup.handled, true);
+  assert.equal(allowedGroup.replies[0]?.text, CHANNEL_STATIC_COPY.phase1AttachmentUnsupported);
+});
+
+test('Redis rate limiter, multi-slot session concurrency, and bounded fallback inboundWindows eviction work as expected', async () => {
+  const fakeRedis = createFakeChannelRedis();
+  const rl = createRedisChannelRateLimiter(fakeRedis);
+  assert.equal((await rl.consume('sender', 'u-1', 2, 60_000)).allowed, true);
+  assert.equal((await rl.consume('sender', 'u-1', 2, 60_000)).allowed, true);
+  assert.equal((await rl.consume('sender', 'u-1', 2, 60_000)).allowed, false);
+
+  const conc = createRedisChannelSessionConcurrency(fakeRedis);
+  assert.equal(await conc.acquire('ch-1', 'chat-1', 2), true);
+  assert.equal(await conc.acquire('ch-1', 'chat-1', 2), true);
+  assert.equal(await conc.acquire('ch-1', 'chat-1', 2), false);
+  await conc.release('ch-1', 'chat-1');
+  assert.equal(await conc.acquire('ch-1', 'chat-1', 2), true);
+
+  // Gateway fallback inboundWindows enforces maxInboundWindowKeys cap & TTL pruning
+  const channel = makeTestChannel({ id: 'ch-rl-fallback' });
+  const store = makeMemoryChannelStore([channel]);
+  const coordinator = createLocalChannelCoordinator();
+  const adapter = getChannelAdapter('feishu');
+  const origStart = adapter.startTransport;
+  let capturedInbound: ((ev: InboundChannelEvent) => Promise<void>) | null = null;
+  let handledCount = 0;
+
+  adapter.startTransport = async (_ch, callbacks) => {
+    capturedInbound = callbacks.onInbound;
+    return { stop: async () => {} };
+  };
+  try {
+    const gm = createChannelGatewayManager({
+      store,
+      coordinator,
+      router: {
+        handleInbound: async () => {
+          handledCount += 1;
+          return { handled: true, replies: [] };
+        },
+        handleWebhook: async () => ({ status: 200, body: {} }),
+        abortChannelTurns: () => 0,
+      },
+      rateLimitMax: 100,
+      rateLimitWindowMs: 5_000,
+      maxInboundWindowKeys: 8,
+    });
+    await gm.reconcile();
+    assert.ok(capturedInbound);
+    for (let i = 0; i < 6; i += 1) {
+      await capturedInbound!({
+        channelId: channel.id,
+        platform: 'feishu',
+        eventId: `ev-win-${i}`,
+        chatId: `chat-${i}`,
+        threadKey: `chat-${i}`,
+        senderId: `sender-${i}`,
+        chatType: 'dm',
+        isMentioned: true,
+        text: 'hi',
+      });
+    }
+    assert.equal(handledCount, 6);
+    assert.ok(gm.inboundWindowSize() <= 8, `Expected bounded inboundWindows <= 8, got ${gm.inboundWindowSize()}`);
+    gm.pruneInboundWindows(Date.now() + 10_000);
+    assert.equal(gm.inboundWindowSize(), 0, 'Expired inbound window entries must be evicted');
+    await gm.close();
+  } finally {
+    adapter.startTransport = origStart;
+  }
+});
+
+test('gateway manager cancels in-flight channel starts on stop or reload without spawning duplicate instances', async () => {
+  const channel = makeTestChannel({ id: 'ch-inflight-1' });
+  const store = makeMemoryChannelStore([channel]);
+  const coordinator = createLocalChannelCoordinator();
+  const adapter = getChannelAdapter('feishu');
+  const origStart = adapter.startTransport;
+
+  type DeferredStart = {
+    signal?: AbortSignal;
+    stopped: boolean;
+    resolve: (transport: ActiveChannelTransport) => void;
+  };
+  const starts: DeferredStart[] = [];
+
+  adapter.startTransport = async (_ch, _cb, opts) => new Promise<ActiveChannelTransport>((resolve) => {
+    starts.push({ signal: opts?.signal, stopped: false, resolve });
+  });
+
+  try {
+    const gm = createChannelGatewayManager({
+      store,
+      coordinator,
+      router: {
+        handleInbound: async () => ({ handled: true, replies: [] }),
+        handleWebhook: async () => ({ status: 200, body: {} }),
+        abortChannelTurns: () => 0,
+      },
+    });
+
+    // 1. Start in-flight, then stopChannel before startTransport resolves
+    const firstReconcile = gm.reconcile();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(starts.length, 1);
+
+    await gm.stopChannel(channel.id);
+    assert.equal(starts[0]!.signal?.aborted, true, 'stopChannel must abort in-flight start signal');
+
+    starts[0]!.resolve({
+      stop: async () => {
+        starts[0]!.stopped = true;
+      },
+    });
+    await firstReconcile;
+    assert.equal(starts[0]!.stopped, true, 'Stale in-flight transport must be stopped immediately upon resolving');
+    assert.equal(gm.activeCount(), 0);
+
+    // 2. Start gen-2 in-flight, then reloadChannel spawns gen-3 before gen-2 resolves
+    const secondReconcile = gm.reconcile();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(starts.length, 2);
+
+    const reloadPromise = gm.reloadChannel(channel.id);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(starts.length, 3);
+    assert.equal(starts[1]!.signal?.aborted, true, 'reloadChannel must abort prior in-flight start');
+
+    // Resolve the newer gen-3 first, then resolve stale gen-2 late
+    starts[2]!.resolve({
+      stop: async () => {
+        starts[2]!.stopped = true;
+      },
+    });
+    await reloadPromise;
+    assert.equal(gm.activeCount(), 1);
+    assert.equal(starts[2]!.stopped, false);
+
+    starts[1]!.resolve({
+      stop: async () => {
+        starts[1]!.stopped = true;
+      },
+    });
+    await secondReconcile;
+    assert.equal(starts[1]!.stopped, true, 'Late-resolving stale generation must stop itself');
+    assert.equal(starts[2]!.stopped, false, 'Active generation must remain running');
+    assert.equal(gm.activeCount(), 1, 'Must never hold duplicate transport instances');
+
+    await gm.close();
+    assert.equal(starts[2]!.stopped, true);
+    assert.equal(gm.activeCount(), 0);
+  } finally {
+    adapter.startTransport = origStart;
+  }
 });

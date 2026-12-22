@@ -1,5 +1,6 @@
 import type { Hono, MiddlewareHandler } from 'hono';
 import type { Redis } from 'ioredis';
+import type { AmrIdentityClient } from '../auth/amr-identity.ts';
 import type { AuthEnv } from '../auth/middleware.ts';
 import type { AuthStore } from '../auth/store.ts';
 import {
@@ -8,8 +9,13 @@ import {
   type CloudPublicationPort,
   type CloudPublishApprovalPort,
 } from '../channels/cloud-adapters.ts';
+import {
+  createCloudAmrBrainPort,
+  createPgChannelActorAuthorizer,
+} from '../channels/cloud-runtime-helpers.ts';
+import { createTurnJobConsumerHandler } from '../channels/cloud-turn-job-bridge.ts';
 import { ChannelCredentialCipher, type ChannelCipherConfig } from '../channels/crypto.ts';
-import { createChannelRouter } from '../channels/router.ts';
+import { createChannelRouter, type ChannelRouterDeps } from '../channels/router.ts';
 import { createChannelRoutes } from '../channels/routes.ts';
 import { createChannelService, type ChannelService } from '../channels/service.ts';
 import { createPgChannelStore } from '../channels/stores/pg-store.ts';
@@ -23,13 +29,16 @@ import {
   createInMemoryCloudTurnJobPort,
   createRedisCloudTurnJobPort,
   type CloudTurnJobPort,
+  type TurnJobConsumerHandle,
 } from '../channels/turn-job-port.ts';
-import type { ChannelCoordinatorPort, ChannelStorePort } from '../channels/types.ts';
+import type {
+  ChannelCoordinatorPort,
+  ChannelStorePort,
+  ChannelSuperAgentRunner,
+} from '../channels/types.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { Database } from '../db/client.ts';
 import type { RateLimiter } from '../infra/redis.ts';
-import { createAmrGatedBrainPort } from '../personal-agent/amr-billing.ts';
-import { createHttpLlmBrainPort } from '../personal-agent/llm-client.ts';
 import { createPgPersonalAgentStore } from '../personal-agent/pg-store.ts';
 import { createPersonalAgentRoutes } from '../personal-agent/routes.ts';
 import { createPersonalAgentRuntime, type PersonalAgentRuntime } from '../personal-agent/runtime.ts';
@@ -44,6 +53,8 @@ export interface ChannelsOdiApiDeps {
   readonly channelStore?: ChannelStorePort;
   readonly channelCoordinator?: ChannelCoordinatorPort;
   readonly channelTurnJobPort?: CloudTurnJobPort;
+  readonly channelRunner?: ChannelSuperAgentRunner;
+  readonly channelTurnJobPollMs?: number;
   readonly channelFetch?: typeof fetch;
   readonly personalAgentStore?: PersonalAgentStorePort;
   readonly personalAgentBrain?: PersonalAgentBrainPort;
@@ -54,6 +65,7 @@ export interface ChannelsOdiApiServices {
   readonly channelCoordinator: ChannelCoordinatorPort;
   readonly channelTurnJobPort: CloudTurnJobPort;
   readonly personalAgentRuntime: PersonalAgentRuntime;
+  readonly closeChannelsOdi: () => Promise<void>;
 }
 
 export type ChannelsReadinessStatus = {
@@ -71,6 +83,7 @@ export type CreateChannelsAndOdiWiringInput = {
     PREVIEW_PUBLIC_ORIGIN?: string | null;
   };
   internalServiceToken?: string;
+  amrIdentity?: Pick<AmrIdentityClient, 'lookupIdentity'>;
   db: Database;
   eventBus: unknown;
   defaultFetch: typeof fetch;
@@ -98,6 +111,7 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
     authWithWelcome: MiddlewareHandler<AuthEnv>,
     rateLimiter?: RateLimiter,
   ) => void;
+  close: () => Promise<void>;
 } {
   const { deps, config, db, logger } = input;
   const channelFetch = deps.channelFetch ?? input.defaultFetch;
@@ -138,40 +152,29 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
     motionPublication: input.motionPublication,
   });
 
+  const effectiveRunner = deps.channelRunner ?? cloudChannelAdapters.channelRunner;
+  const authorizeActor = createPgChannelActorAuthorizer({
+    authStore: input.authStore,
+    authMode: config.AUTH_MODE,
+    amrIdentity: input.amrIdentity,
+  });
+
   const personalAgentStore = deps.personalAgentStore ?? createPgPersonalAgentStore(db);
-  const amrInternalToken = input.internalServiceToken || '';
-  const gatewayPath = ['', 'api', 'v1', 'model-gateway', 'v1'].join('/');
-  const personalAgentBrain: PersonalAgentBrainPort | undefined = deps.personalAgentBrain ?? (
-    config.AMR_API_INTERNAL_URL && amrInternalToken
-      ? createAmrGatedBrainPort({
-          inner: createHttpLlmBrainPort(
-            () => ({
-              provider: 'amr-gateway',
-              protocol: 'openai',
-              baseUrl: `${config.AMR_API_INTERNAL_URL!.replace(/\/+$/, '')}${gatewayPath}`,
-              apiKey: amrInternalToken,
-              model: 'gpt-4o-mini',
-              authMode: 'internal-token',
-            }),
-            channelFetch,
-            { cloudMode: true },
-          ),
-          amrBaseUrl: config.AMR_API_INTERNAL_URL,
-          internalToken: amrInternalToken,
-          fetchImpl: channelFetch,
-          onPreflightBlocked: (ev) => {
-            logger.warn('Odi AMR billing preflight blocked', {
-              workspaceId: ev.workspaceId,
-              ownerId: ev.ownerId,
-              requestId: ev.requestId,
-              status: ev.status,
-              code: ev.code,
-              reason: ev.reason,
-            });
-          },
-        })
-      : undefined
-  );
+  const personalAgentBrain: PersonalAgentBrainPort | undefined = deps.personalAgentBrain ?? createCloudAmrBrainPort({
+    amrApiInternalUrl: config.AMR_API_INTERNAL_URL,
+    internalToken: input.internalServiceToken,
+    fetchImpl: channelFetch,
+    onPreflightBlocked: (ev) => {
+      logger.warn('Odi AMR billing preflight blocked', {
+        workspaceId: ev.workspaceId,
+        ownerId: ev.ownerId,
+        requestId: ev.requestId,
+        status: ev.status,
+        code: ev.code,
+        reason: ev.reason,
+      });
+    },
+  });
 
   const personalAgentRuntime = createPersonalAgentRuntime({
     store: personalAgentStore,
@@ -183,12 +186,13 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
     schedulerSupported: false,
   });
 
-  const channelRouter = createChannelRouter({
+  const routerDeps: ChannelRouterDeps = {
     store: channelStore,
     coordinator: channelCoordinator,
-    runner: cloudChannelAdapters.channelRunner,
+    runner: effectiveRunner,
     deploy: cloudChannelAdapters.channelDeploy,
     personalAgent: personalAgentRuntime.channelPort,
+    authorizeActor,
     publicOrigin: input.appOrigin,
     previewOrigin: config.PREVIEW_PUBLIC_ORIGIN ?? undefined,
     fetchImpl: channelFetch,
@@ -197,7 +201,43 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
       warn: (msg, meta) => logger.warn(msg, meta),
       error: (msg, meta) => logger.error(msg, meta),
     },
-  });
+  };
+
+  const channelRouter = createChannelRouter(routerDeps);
+
+  // Consume durable turn jobs dispatched by standalone `worker-channels` replicas.
+  let turnJobConsumer: TurnJobConsumerHandle | null = null;
+  if (channelTurnJobPort.startConsumer && (deps.channelRedis || deps.channelTurnJobPort)) {
+    const handler = createTurnJobConsumerHandler({
+      turnJobs: channelTurnJobPort,
+      routerDeps,
+      runner: effectiveRunner,
+      deploy: cloudChannelAdapters.channelDeploy,
+      sessions: cloudChannelAdapters.personalAgentSessions,
+      authorizeActor,
+      logger: {
+        warn: (msg, meta) => logger.warn(msg, meta),
+        error: (msg, meta) => logger.error(msg, meta),
+      },
+    });
+    turnJobConsumer = channelTurnJobPort.startConsumer(handler, {
+      pollIntervalMs: deps.channelTurnJobPollMs ?? 150,
+      onError: (err, job) => {
+        logger.warn('Channel turn-job consumer error', {
+          jobId: job?.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      },
+    });
+  }
+
+  const close = async (): Promise<void> => {
+    if (turnJobConsumer) {
+      const active = turnJobConsumer;
+      turnJobConsumer = null;
+      await active.stop();
+    }
+  };
 
   // Persistent WS gateways run exclusively in standalone `worker-channels` replicas.
   const channelService = createChannelService({
@@ -218,6 +258,7 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
       channelCoordinator,
       channelTurnJobPort,
       personalAgentRuntime,
+      closeChannelsOdi: close,
     },
     getReadiness: (redisHealthy: boolean): ChannelsReadinessStatus => {
       const encryptionReady = channelCipher.hasActiveKey();
@@ -241,5 +282,6 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
       app.route('/motion-api/personal-agent', personalAgentRouter);
       app.route('/cloud-api/personal-agent', personalAgentRouter);
     },
+    close,
   };
 }

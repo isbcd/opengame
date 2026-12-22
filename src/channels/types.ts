@@ -103,6 +103,7 @@ export type InboundAttachment = {
 export type InboundInteractionAction = {
   kind: 'approve' | 'reject' | 'deploy';
   targetId?: string;
+  sessionId?: string;
 };
 
 export type InboundChannelEvent = {
@@ -135,6 +136,7 @@ export type OutboundActionItem = {
   id: string;
   label: string;
   kind: 'approve' | 'reject' | 'deploy';
+  sessionId?: string;
 };
 
 export type OutboundLinkItem = {
@@ -371,6 +373,18 @@ export type ChannelUploadedAttachment = {
   modality?: string;
 };
 
+export type ChannelTurnInboundContext = {
+  platform: ChannelPlatform;
+  chatId: string;
+  threadKey: string;
+  threadId?: string;
+  messageId?: string;
+  senderId: string;
+  senderName?: string;
+  chatType: 'dm' | 'group';
+  contextMeta?: Record<string, unknown>;
+};
+
 export type ChannelSuperAgentRunner = {
   runTurn: (
     owner: ChannelOwner,
@@ -384,6 +398,7 @@ export type ChannelSuperAgentRunner = {
       model?: string;
       paidGenerationPolicy?: 'auto' | 'ask' | 'forbid';
       attachments?: ChannelUploadedAttachment[];
+      inboundContext?: ChannelTurnInboundContext;
       onProgress?: (label: string) => Promise<void>;
       signal?: AbortSignal;
     },

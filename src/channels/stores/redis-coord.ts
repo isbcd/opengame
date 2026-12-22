@@ -165,26 +165,62 @@ export function createRedisChannelRateLimiter(redis: ChannelRedisLike): ChannelR
   };
 }
 
+const SESSION_CONCURRENCY_ACQUIRE_LUA = `
+local current = tonumber(redis.call("GET", KEYS[1]) or "0")
+local limit = tonumber(ARGV[1])
+if current >= limit then
+  return 0
+end
+local nextVal = redis.call("INCR", KEYS[1])
+redis.call("PEXPIRE", KEYS[1], ARGV[2])
+return nextVal
+`;
+
+const SESSION_CONCURRENCY_RELEASE_LUA = `
+local current = tonumber(redis.call("GET", KEYS[1]) or "0")
+if current <= 1 then
+  redis.call("DEL", KEYS[1])
+  return 0
+end
+return redis.call("DECR", KEYS[1])
+`;
+
 export type ChannelSessionConcurrency = { acquire: (channelId: string, chatId: string, limit?: number) => Promise<boolean>; release: (channelId: string, chatId: string) => Promise<void> };
-/** L2 single-session gate. A lease key makes concurrent turns converge across worker replicas. */
+/** L2 cross-replica session concurrency gate backed by Redis. */
 export function createRedisChannelSessionConcurrency(redis: ChannelRedisLike): ChannelSessionConcurrency {
-  const held = new Set<string>();
+  const heldCounts = new Map<string, number>();
+  const ttlMs = 15 * 60_000;
   return {
     async acquire(channelId, chatId, limit = 1) {
-      if (limit !== 1) return true;
+      const safeLimit = Math.max(1, Math.floor(limit));
       const key = `og:channel:session:${channelId}:${chatId}`;
-      const result = await redis.set(key, '1', 'PX', 15 * 60_000, 'NX');
-      if (result === 'OK') { held.add(key); return true; }
+      if (safeLimit === 1) {
+        const result = await redis.set(key, '1', 'PX', ttlMs, 'NX');
+        if (result === 'OK') {
+          heldCounts.set(key, (heldCounts.get(key) ?? 0) + 1);
+          return true;
+        }
+        return false;
+      }
+      const nextVal = Number(await redis.eval(SESSION_CONCURRENCY_ACQUIRE_LUA, 1, key, safeLimit, ttlMs));
+      if (nextVal > 0) {
+        heldCounts.set(key, (heldCounts.get(key) ?? 0) + 1);
+        return true;
+      }
       return false;
     },
     async release(channelId, chatId) {
       const key = `og:channel:session:${channelId}:${chatId}`;
-      if (held.has(key)) {
+      const count = heldCounts.get(key) ?? 0;
+      if (count <= 0) return;
+      if (count === 1) heldCounts.delete(key);
+      else heldCounts.set(key, count - 1);
+      await redis.eval(SESSION_CONCURRENCY_RELEASE_LUA, 1, key).catch(async () => {
+        // fail-open: fallback to direct DEL if Lua release fails transiently.
         await redis.del(key).catch(() => {
           // fail-open: session lock expires via TTL if explicit release fails.
         });
-        held.delete(key);
-      }
+      });
     },
   };
 }

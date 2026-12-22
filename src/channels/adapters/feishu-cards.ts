@@ -323,7 +323,12 @@ export function buildFeishuCardPayload(
             behaviors: [
               {
                 type: 'callback',
-                value: { kind: act.kind, targetId: act.id, chatId: message.chatId },
+                value: {
+                  kind: act.kind,
+                  targetId: act.id,
+                  ...(act.sessionId ? { sessionId: act.sessionId } : {}),
+                  chatId: message.chatId,
+                },
               },
             ],
           },
