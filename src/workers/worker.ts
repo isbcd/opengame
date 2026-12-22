@@ -428,6 +428,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
             {
               db,
               storage,
+              libraryQuotaHardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED,
               logger: logger.child({ queue: QUEUE_NAMES.blobGc, bullJobId: job.id, jobName: name }),
             },
             name,

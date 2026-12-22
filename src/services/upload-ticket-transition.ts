@@ -1,0 +1,136 @@
+import { and, eq, sql } from 'drizzle-orm';
+import type { AuthContext } from '../contracts/auth.ts';
+import { CloudError } from '../contracts/errors.ts';
+import type { StoragePort } from '../contracts/storage.ts';
+import type { Database } from '../db/client.ts';
+import { asInsert, asUpdate } from '../db/helpers.ts';
+import { uploadTickets } from '../db/schema/blobs-assets.ts';
+import { jobs } from '../db/schema/jobs.ts';
+import { assertTenantScopedKey } from '../infra/storage.ts';
+
+type Ticket = typeof uploadTickets.$inferSelect;
+type Storage = Pick<StoragePort, 'deleteObject' | 'abortMultipartUpload'>;
+export type UploadAction =
+  | { kind: 'prepare' | 'inspect' | 'complete' | 'checkConfirm' | 'cancel' }
+  | { kind: 'confirm'; jobId: string; requestId?: string; name: string }
+  | { kind: 'queueFailed'; jobId: string; message: string };
+
+function authorize(ticket: Ticket | undefined, ctx: AuthContext) {
+  if (!ticket) throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404, applied: false });
+  if (ticket.userId && ticket.userId !== ctx.userId && ctx.role !== 'owner' && ctx.role !== 'admin') {
+    throw new CloudError('FORBIDDEN', 'Upload ticket belongs to another workspace member', { status: 403, applied: false });
+  }
+  return ticket;
+}
+
+async function cleanup(storage: Storage, ticket: Ticket, mode: 'cancel' | 'sweep' | 'settled' | 'assembled') {
+  assertTenantScopedKey(ticket.workspaceId, ticket.s3StagingKey);
+  const mp = ticket.resultPayload;
+  if ((mode === 'cancel' || (mode === 'settled' && !mp?.multipartCompleted)) &&
+      mp?.mode === 'multipart' && typeof mp.s3UploadId === 'string') {
+    await storage.abortMultipartUpload?.(ticket.s3StagingKey, mp.s3UploadId).catch(() => {});
+  }
+  await storage.deleteObject(ticket.s3StagingKey).catch(() => {});
+  if (mode !== 'cancel' && ticket.licenseS3StagingKey) {
+    assertTenantScopedKey(ticket.workspaceId, ticket.licenseS3StagingKey);
+    await storage.deleteObject(ticket.licenseS3StagingKey).catch(() => {});
+  }
+}
+
+type Command = { ctx: AuthContext; action: UploadAction } | { candidate: Ticket };
+
+/** Only an issued ticket belongs to the uploader. Confirmation transfers it to the ingest job.
+ * The terminal state trigger settles the reservation in this transaction. Storage never runs under lock. */
+export async function transitionUpload(
+  db: Database, storage: Storage, id: string, enforce: boolean, command: Command,
+) {
+  const action = 'action' in command ? command.action : { kind: 'sweep' as const };
+  const workspaceId = 'ctx' in command ? command.ctx.workspaceId : command.candidate.workspaceId;
+  const match = and(eq(uploadTickets.id, id), eq(uploadTickets.workspaceId, workspaceId));
+
+  // Observe-only cancellation and sweeping have always removed staging before writing the ticket.
+  if (!enforce) {
+    if ('candidate' in command) await cleanup(storage, command.candidate, 'sweep');
+    else if (action.kind === 'cancel') {
+      const [snapshot] = await db.select().from(uploadTickets).where(match).limit(1);
+      if (authorize(snapshot, command.ctx).state !== 'committed') await cleanup(storage, snapshot, 'cancel');
+    }
+  }
+
+  const outcome = await db.transaction(async tx => {
+    const [ticket] = await tx.select().from(uploadTickets).where(match).for('update').limit(1);
+    if ('ctx' in command) authorize(ticket, command.ctx);
+    const unchanged = { ticket, changed: false, expired: false, remainingMs: 0 };
+    if (!ticket) return unchanged;
+
+    const write = async (values: Parameters<typeof asUpdate<typeof uploadTickets>>[1]) => {
+      await tx.update(uploadTickets).set(asUpdate(uploadTickets, { ...values, updatedAt: sql`clock_timestamp()` })).where(match);
+      return { ...unchanged, changed: true };
+    };
+    if (action.kind === 'queueFailed') {
+      if (ticket.state !== 'uploaded' || ticket.resultPayload?.jobId !== action.jobId) return unchanged;
+      await tx.update(jobs).set(asUpdate(jobs, {
+        state: 'failed', stage: 'failed', errorCode: 'QUEUE_ENQUEUE_FAILED', errorMessage: action.message,
+        terminalAt: sql`now()`, updatedAt: sql`now()`,
+      })).where(and(eq(jobs.id, action.jobId), eq(jobs.workspaceId, workspaceId)));
+      return write(enforce ? { state: 'failed' } : { state: 'issued', resultPayload: null });
+    }
+    if (action.kind === 'cancel') {
+      if (enforce ? ticket.state !== 'issued' : ticket.state === 'committed') return unchanged;
+      return write({ state: 'expired' });
+    }
+    if (ticket.state !== 'issued' && !(action.kind === 'sweep' && !enforce && ticket.state === 'uploaded')) {
+      return { ...unchanged, expired: ticket.state === 'expired' };
+    }
+
+    // A projection in SELECT FOR UPDATE can be evaluated before a lock wait. Read the clock
+    // in a separate statement and keep the deadline at PostgreSQL's native precision.
+    const { rows } = await tx.execute<{ remaining: number }>(sql`
+      SELECT extract(epoch FROM (expires_at - clock_timestamp()))::float8 * 1000 AS remaining
+      FROM upload_tickets WHERE id = ${id} AND workspace_id = ${workspaceId}
+    `);
+    const remainingMs = rows[0].remaining;
+    if (remainingMs <= 0) {
+      if (!enforce && action.kind === 'complete') return write({ resultPayload: { ...ticket.resultPayload, multipartCompleted: true } });
+      const settle = enforce || action.kind === 'sweep' || action.kind === 'checkConfirm';
+      return { ...(settle ? await write({ state: 'expired' }) : unchanged), expired: true };
+    }
+    if (action.kind === 'complete') {
+      return write({ resultPayload: { ...ticket.resultPayload, multipartCompleted: true } });
+    }
+    if (action.kind !== 'confirm') return { ...unchanged, remainingMs };
+    const { jobId, name, requestId } = action;
+    await tx.insert(jobs).values(asInsert(jobs, {
+      id: jobId, workspaceId, projectId: ticket.targetProjectId, kind: 'media_ingest',
+      state: 'queued', stage: 'queued', progress: 0, requestId: requestId ?? null,
+      inputPayload: {
+        operation: 'upload_commit', source: ticket.resultPayload?.source === 'mcp_upload' ? 'mcp_upload' : 'web_upload',
+        uploadId: id, purpose: ticket.purpose, name, targetAssetId: ticket.targetAssetId,
+        targetProjectId: ticket.targetProjectId, targetPath: ticket.targetPath,
+      },
+    }));
+    return write({ state: 'uploaded', resultPayload: { ...ticket.resultPayload, jobId } });
+  });
+
+  const { ticket, changed, expired } = outcome;
+  if (enforce && changed && (expired || action.kind === 'cancel' || action.kind === 'queueFailed')) {
+    await cleanup(storage, ticket, 'settled');
+  } else if (enforce && expired && action.kind === 'complete') {
+    // A cancellation may have deleted staging before the in-flight assembly created the object.
+    await cleanup(storage, ticket, 'assembled');
+  }
+  if (action.kind === 'sweep' || action.kind === 'cancel' || action.kind === 'queueFailed') return outcome;
+  if (action.kind === 'checkConfirm' || action.kind === 'confirm') {
+    if (expired) throw new CloudError('INVALID_ARGUMENT', 'Upload ticket has expired', { status: 410, applied: false });
+    if (ticket.state === 'failed') {
+      throw new CloudError('INVALID_ARGUMENT', ticket.error ?? 'Upload ticket has already failed', { status: 400, applied: false });
+    }
+  } else {
+    const replay = action.kind !== 'prepare' && ticket.resultPayload?.multipartCompleted &&
+      (!enforce || ['uploaded', 'processing', 'committed'].includes(ticket.state));
+    if ((expired || ticket.state !== 'issued') && !replay) {
+      throw new CloudError('INVALID_ARGUMENT', 'Upload ticket is expired or no longer active', { status: 410, applied: false });
+    }
+  }
+  return outcome;
+}

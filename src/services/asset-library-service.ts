@@ -18,7 +18,8 @@ import type { ProjectEvent } from '../contracts/events.ts';
 import type { BlobMetadata, MultipartPartInfo, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
 import type { Database, DbTransaction } from '../db/client.ts';
-import { createLibraryQuotaGuard, type LibraryQuotaGuard } from './library-quota-ledger.ts';
+import { transitionUpload, type UploadAction } from './upload-ticket-transition.ts';
+import { createLibraryQuotaGuard, settleLibraryQuotaReservation, type LibraryQuotaGuard } from './library-quota-ledger.ts';
 import { requireUuid, validateMimeType, validateSafeFilename } from './asset-library-validation.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import {
@@ -667,12 +668,13 @@ export class AssetLibraryService {
     }
 
     const uploadId = randomUUID();
-    await this.libraryQuota.gateUpload(ctx, uploadId, {
-      purpose,
-      mimeType,
-      sizeBytes: input.sizeBytes,
-      instantCommit: input.allowInstantCommit === true,
-    });
+    const reserve = (contentType: string, instantCommit: boolean) =>
+      this.libraryQuota.gateUpload(ctx, uploadId, { purpose, mimeType: contentType, sizeBytes: input.sizeBytes, instantCommit });
+    const release = async () => {
+      if (!this.libraryQuota.settings.hardBlockEnabled || (purpose !== 'project_asset' && purpose !== 'library_asset')) return;
+      const prefix = purpose === 'project_asset' ? 'project-upload' : 'upload';
+      await settleLibraryQuotaReservation(this.db, ctx.workspaceId, `${prefix}:${uploadId}`, 'released');
+    };
     const s3StagingKey = uploadStagingKey(ctx.workspaceId, uploadId);
     const licenseS3StagingKey = hasLicense ? uploadLicenseStagingKey(ctx.workspaceId, uploadId) : null;
     const expiresAt = new Date(Date.now() + this.presignPutTtlSec * 1000);
@@ -702,6 +704,9 @@ export class AssetLibraryService {
         const casKey = workspaceBlobKey(ctx.workspaceId, blob.sha256);
         const head = await this.storage.headObject(casKey).catch(() => null);
         if (head && head.contentLength === input.sizeBytes) {
+          const resolvedMime = blob.mimeType || mimeType;
+          const needsCopy = /^(image|video|audio)\//.test(resolvedMime);
+          if (needsCopy) await reserve(resolvedMime, true);
           const committed = await this.db.transaction(async (tx) => {
             const lockedProject = await tx
               .select()
@@ -731,7 +736,6 @@ export class AssetLibraryService {
                 ),
               );
             const replaced = existingFiles.find((f) => f.path === validatedTargetPath);
-            const resolvedMime = blob.mimeType || mimeType;
 
             await tx
               .insert(projectFiles)
@@ -863,6 +867,9 @@ export class AssetLibraryService {
             );
 
             return { nextRevision, versionId: snapshot.versionId, historySeq: snapshot.historySeq };
+          }).catch(async (error) => {
+            if (needsCopy) await release();
+            throw error;
           });
 
           if (this.eventBus) {
@@ -891,7 +898,7 @@ export class AssetLibraryService {
           }
           // An instant upload skips the media worker, so queue its library copy here (OPEND-6773). The project file
           // is committed either way; the copy job probes the bytes and skips anything that is not media.
-          if (/^(image|video|audio)\//.test(blob.mimeType || mimeType)) {
+          if (needsCopy) {
             await this.queues
               .enqueueMediaIngest('library_copy', {
                 workspaceId: ctx.workspaceId,
@@ -899,7 +906,7 @@ export class AssetLibraryService {
                 sourceId: uploadId,
                 name: libraryCopyName(filename),
               })
-              .catch(() => {});
+              .catch(release);
           }
 
           return {
@@ -921,30 +928,93 @@ export class AssetLibraryService {
       }
     }
 
-    // S3 Multipart upload mode for large files (resumable via ListParts + concurrent chunk upload).
-    const useMultipart =
-      input.multipart === true &&
-      !hasLicense &&
-      typeof this.storage.createMultipartUpload === 'function' &&
-      typeof this.storage.presignUploadPart === 'function' &&
-      typeof this.storage.completeMultipartUpload === 'function';
+    await reserve(mimeType, false);
+    let multipartId: string | undefined;
+    const issue = async (): Promise<UploadTicketResponse> => {
+      // S3 Multipart upload mode for large files (resumable via ListParts + concurrent chunk upload).
+      const useMultipart =
+        input.multipart === true &&
+        !hasLicense &&
+        typeof this.storage.createMultipartUpload === 'function' &&
+        typeof this.storage.presignUploadPart === 'function' &&
+        typeof this.storage.completeMultipartUpload === 'function';
 
-    if (useMultipart) {
-      const requestedPartSize =
-        typeof input.partSize === 'number' && Number.isFinite(input.partSize)
-          ? Math.floor(input.partSize)
-          : MULTIPART_DEFAULT_PART_BYTES;
-      const partSize = Math.max(
-        MULTIPART_MIN_PART_BYTES,
-        Math.min(MULTIPART_MAX_PART_BYTES, requestedPartSize),
-      );
-      const totalParts = Math.max(1, Math.ceil(input.sizeBytes / partSize));
-      if (totalParts > 10_000) {
-        throw new CloudError('INVALID_ARGUMENT', 'Multipart upload exceeds S3 10,000-part limit', {
-          status: 400,
-        });
+      if (useMultipart) {
+        const requestedPartSize =
+          typeof input.partSize === 'number' && Number.isFinite(input.partSize)
+            ? Math.floor(input.partSize)
+            : MULTIPART_DEFAULT_PART_BYTES;
+        const partSize = Math.max(
+          MULTIPART_MIN_PART_BYTES,
+          Math.min(MULTIPART_MAX_PART_BYTES, requestedPartSize),
+        );
+        const totalParts = Math.max(1, Math.ceil(input.sizeBytes / partSize));
+        if (totalParts > 10_000) {
+          throw new CloudError('INVALID_ARGUMENT', 'Multipart upload exceeds S3 10,000-part limit', {
+            status: 400,
+          });
+        }
+        const mp = await this.storage.createMultipartUpload!(s3StagingKey, mimeType);
+        multipartId = mp.uploadId;
+        await this.db.insert(uploadTickets).values(
+          asInsert(uploadTickets, {
+            id: uploadId,
+            workspaceId: ctx.workspaceId,
+            userId: ctx.userId,
+            purpose,
+            targetProjectId,
+            targetAssetId,
+            targetPath: validatedTargetPath,
+            filename,
+            expectedMimeType: mimeType,
+            expectedModality: input.expectedModality ?? null,
+            expectedSha256: input.expectedSha256 ?? null,
+            maxBytes: input.sizeBytes,
+            s3StagingKey,
+            state: 'issued',
+            requestId: input.requestId ?? null,
+            resultPayload: {
+              mode: 'multipart',
+              s3UploadId: mp.uploadId,
+              partSize,
+              totalParts,
+            },
+            expiresAt,
+          }),
+        );
+        return {
+          ticketId: uploadId,
+          uploadId,
+          purpose,
+          s3StagingKey,
+          uploadUrl: '',
+          method: 'PUT',
+          headers: {
+            'Content-Type': mimeType,
+          },
+          expiresAt: expiresAt.toISOString(),
+          maxBytes: input.sizeBytes,
+          mode: 'multipart',
+          partSize,
+          totalParts,
+        };
       }
-      const mp = await this.storage.createMultipartUpload!(s3StagingKey, mimeType);
+
+      const [uploadUrl, licenseUploadUrl] = await Promise.all([
+        this.storage.presignPut(s3StagingKey, {
+          contentType: mimeType,
+          contentLength: input.sizeBytes,
+          expiresInSec: this.presignPutTtlSec,
+        }),
+        licenseS3StagingKey && licenseMaxBytes !== null
+          ? this.storage.presignPut(licenseS3StagingKey, {
+              contentType: 'text/plain; charset=utf-8',
+              contentLength: licenseMaxBytes,
+              expiresInSec: this.presignPutTtlSec,
+            })
+          : Promise.resolve(null),
+      ]);
+
       await this.db.insert(uploadTickets).values(
         asInsert(uploadTickets, {
           id: uploadId,
@@ -960,104 +1030,57 @@ export class AssetLibraryService {
           expectedSha256: input.expectedSha256 ?? null,
           maxBytes: input.sizeBytes,
           s3StagingKey,
+          licenseS3StagingKey,
+          licenseFilename,
+          licenseMaxBytes,
           state: 'issued',
           requestId: input.requestId ?? null,
-          resultPayload: {
-            mode: 'multipart',
-            s3UploadId: mp.uploadId,
-            partSize,
-            totalParts,
-          },
           expiresAt,
         }),
       );
+
       return {
         ticketId: uploadId,
         uploadId,
         purpose,
         s3StagingKey,
-        uploadUrl: '',
+        uploadUrl,
         method: 'PUT',
         headers: {
           'Content-Type': mimeType,
+          'Content-Length': String(input.sizeBytes),
         },
         expiresAt: expiresAt.toISOString(),
         maxBytes: input.sizeBytes,
-        mode: 'multipart',
-        partSize,
-        totalParts,
-      };
-    }
-
-    const [uploadUrl, licenseUploadUrl] = await Promise.all([
-      this.storage.presignPut(s3StagingKey, {
-        contentType: mimeType,
-        contentLength: input.sizeBytes,
-        expiresInSec: this.presignPutTtlSec,
-      }),
-      licenseS3StagingKey && licenseMaxBytes !== null
-        ? this.storage.presignPut(licenseS3StagingKey, {
-            contentType: 'text/plain; charset=utf-8',
-            contentLength: licenseMaxBytes,
-            expiresInSec: this.presignPutTtlSec,
-          })
-        : Promise.resolve(null),
-    ]);
-
-    await this.db.insert(uploadTickets).values(
-      asInsert(uploadTickets, {
-        id: uploadId,
-        workspaceId: ctx.workspaceId,
-        userId: ctx.userId,
-        purpose,
-        targetProjectId,
-        targetAssetId,
-        targetPath: validatedTargetPath,
-        filename,
-        expectedMimeType: mimeType,
-        expectedModality: input.expectedModality ?? null,
-        expectedSha256: input.expectedSha256 ?? null,
-        maxBytes: input.sizeBytes,
-        s3StagingKey,
-        licenseS3StagingKey,
-        licenseFilename,
-        licenseMaxBytes,
-        state: 'issued',
-        requestId: input.requestId ?? null,
-        expiresAt,
-      }),
-    );
-
-    return {
-      ticketId: uploadId,
-      uploadId,
-      purpose,
-      s3StagingKey,
-      uploadUrl,
-      method: 'PUT',
-      headers: {
-        'Content-Type': mimeType,
-        'Content-Length': String(input.sizeBytes),
-      },
-      expiresAt: expiresAt.toISOString(),
-      maxBytes: input.sizeBytes,
-      mode: 'single',
-      ...(licenseS3StagingKey && licenseUploadUrl && licenseFilename && licenseMaxBytes !== null
-        ? {
-            licenseUpload: {
-              s3StagingKey: licenseS3StagingKey,
-              filename: licenseFilename,
-              uploadUrl: licenseUploadUrl,
-              method: 'PUT',
-              headers: {
-                'Content-Type': 'text/plain; charset=utf-8',
-                'Content-Length': String(licenseMaxBytes),
+        mode: 'single',
+        ...(licenseS3StagingKey && licenseUploadUrl && licenseFilename && licenseMaxBytes !== null
+          ? {
+              licenseUpload: {
+                s3StagingKey: licenseS3StagingKey,
+                filename: licenseFilename,
+                uploadUrl: licenseUploadUrl,
+                method: 'PUT',
+                headers: {
+                  'Content-Type': 'text/plain; charset=utf-8',
+                  'Content-Length': String(licenseMaxBytes),
+                },
+                maxBytes: licenseMaxBytes,
               },
-              maxBytes: licenseMaxBytes,
-            },
-          }
-        : {}),
+            }
+          : {}),
+      };
     };
+    return issue().catch(async error => {
+      await release();
+      if (multipartId && this.libraryQuota.settings.hardBlockEnabled) {
+        await this.storage.abortMultipartUpload?.(s3StagingKey, multipartId).catch(() => {});
+      }
+      throw error;
+    });
+  }
+
+  private transition(ctx: AuthContext, id: string, action: UploadAction) {
+    return transitionUpload(this.db, this.storage, id, this.libraryQuota.settings.hardBlockEnabled, { ctx, action });
   }
 
   /**
@@ -1080,33 +1103,7 @@ export class AssetLibraryService {
       });
     }
 
-    const rows = await this.db
-      .select()
-      .from(uploadTickets)
-      .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    const ticket = rows[0];
-    if (!ticket) {
-      throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404, applied: false });
-    }
-    if (
-      ticket.userId &&
-      ticket.userId !== ctx.userId &&
-      ctx.role !== 'owner' &&
-      ctx.role !== 'admin'
-    ) {
-      throw new CloudError('FORBIDDEN', 'Upload ticket belongs to another workspace member', {
-        status: 403,
-        applied: false,
-      });
-    }
-    if (ticket.state !== 'issued' || ticket.expiresAt.getTime() <= Date.now()) {
-      throw new CloudError('INVALID_ARGUMENT', 'Upload ticket is expired or no longer active', {
-        status: 410,
-        applied: false,
-      });
-    }
-
+    const { ticket, remainingMs } = await this.transition(ctx, uploadId, { kind: 'prepare' });
     const mp = ticket.resultPayload as {
       mode?: string;
       s3UploadId?: string;
@@ -1146,7 +1143,7 @@ export class AssetLibraryService {
     const totalBytes = Number(ticket.maxBytes);
     const remainingTtl = Math.max(
       60,
-      Math.min(this.presignPutTtlSec, Math.floor((ticket.expiresAt.getTime() - Date.now()) / 1000)),
+      Math.min(this.presignPutTtlSec, Math.floor(remainingMs / 1000)),
     );
     const urls = await Promise.all(
       requested.map(async (partNumber) => {
@@ -1162,6 +1159,7 @@ export class AssetLibraryService {
       }),
     );
 
+    if (this.libraryQuota.settings.hardBlockEnabled) await this.transition(ctx, uploadId, { kind: 'prepare' });
     return {
       uploadId: ticket.id,
       partSize: mp.partSize,
@@ -1188,27 +1186,7 @@ export class AssetLibraryService {
       });
     }
 
-    const rows = await this.db
-      .select()
-      .from(uploadTickets)
-      .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    const ticket = rows[0];
-    if (!ticket) {
-      throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404, applied: false });
-    }
-    if (
-      ticket.userId &&
-      ticket.userId !== ctx.userId &&
-      ctx.role !== 'owner' &&
-      ctx.role !== 'admin'
-    ) {
-      throw new CloudError('FORBIDDEN', 'Upload ticket belongs to another workspace member', {
-        status: 403,
-        applied: false,
-      });
-    }
-
+    const { ticket } = await this.transition(ctx, uploadId, { kind: 'inspect' });
     const mp = ticket.resultPayload as {
       mode?: string;
       s3UploadId?: string;
@@ -1218,12 +1196,6 @@ export class AssetLibraryService {
     } | null;
     if (mp?.multipartCompleted) {
       return { uploadId: ticket.id, completed: true, partsCount: mp.totalParts ?? 0 };
-    }
-    if (ticket.state !== 'issued' || ticket.expiresAt.getTime() <= Date.now()) {
-      throw new CloudError('INVALID_ARGUMENT', 'Upload ticket is expired or no longer active', {
-        status: 410,
-        applied: false,
-      });
     }
     if (!mp || mp.mode !== 'multipart' || typeof mp.s3UploadId !== 'string' || typeof mp.totalParts !== 'number') {
       throw new CloudError('INVALID_ARGUMENT', 'Upload ticket is not a multipart upload', {
@@ -1272,18 +1244,7 @@ export class AssetLibraryService {
 
     await this.storage.completeMultipartUpload(ticket.s3StagingKey, mp.s3UploadId, ordered);
 
-    await this.db
-      .update(uploadTickets)
-      .set(
-        asUpdate(uploadTickets, {
-          resultPayload: {
-            ...mp,
-            multipartCompleted: true,
-          },
-          updatedAt: new Date(),
-        }),
-      )
-      .where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, ctx.workspaceId)));
+    await this.transition(ctx, uploadId, { kind: 'complete' });
 
     return {
       uploadId: ticket.id,
@@ -1297,43 +1258,8 @@ export class AssetLibraryService {
    */
   async abortUploadTicket(ctx: AuthContext, uploadId: string): Promise<{ uploadId: string; aborted: boolean }> {
     requireUuid(uploadId, 'uploadId');
-    const rows = await this.db
-      .select()
-      .from(uploadTickets)
-      .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    const ticket = rows[0];
-    if (!ticket) {
-      throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404, applied: false });
-    }
-    if (
-      ticket.userId &&
-      ticket.userId !== ctx.userId &&
-      ctx.role !== 'owner' &&
-      ctx.role !== 'admin'
-    ) {
-      throw new CloudError('FORBIDDEN', 'Upload ticket belongs to another workspace member', {
-        status: 403,
-        applied: false,
-      });
-    }
-    if (ticket.state === 'committed') {
-      return { uploadId: ticket.id, aborted: false };
-    }
-
-    assertTenantScopedKey(ctx.workspaceId, ticket.s3StagingKey);
-    const mp = ticket.resultPayload as { mode?: string; s3UploadId?: string } | null;
-    if (mp?.mode === 'multipart' && typeof mp.s3UploadId === 'string' && this.storage.abortMultipartUpload) {
-      await this.storage.abortMultipartUpload(ticket.s3StagingKey, mp.s3UploadId).catch(() => {});
-    }
-    await this.storage.deleteObject(ticket.s3StagingKey).catch(() => {});
-
-    await this.db
-      .update(uploadTickets)
-      .set(asUpdate(uploadTickets, { state: 'expired', updatedAt: new Date() }))
-      .where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, ctx.workspaceId)));
-
-    return { uploadId: ticket.id, aborted: true };
+    const { changed } = await this.transition(ctx, uploadId, { kind: 'cancel' });
+    return { uploadId, aborted: changed };
   }
 
   /**
@@ -1355,71 +1281,15 @@ export class AssetLibraryService {
       });
     }
 
-    // Read ticket outside tx first so S3 HEAD never holds a PostgreSQL row lock.
-    const initialRows = await this.db
-      .select()
-      .from(uploadTickets)
-      .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)))
-      .limit(1);
-
-    if (initialRows.length === 0) {
-      throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404, applied: false });
-    }
-    const ticket = initialRows[0];
-
-    // Enforce ticket creator ownership unless caller is a workspace admin/owner.
-    if (
-      ticket.userId &&
-      ticket.userId !== ctx.userId &&
-      ctx.role !== 'owner' &&
-      ctx.role !== 'admin'
-    ) {
-      throw new CloudError('FORBIDDEN', 'Upload ticket belongs to another workspace member', {
-        status: 403,
-        applied: false,
-      });
-    }
-
-    if (ticket.state === 'committed') {
-      return {
-        ticketId: ticket.id,
-        jobId: typeof ticket.resultPayload?.jobId === 'string' ? ticket.resultPayload.jobId : null,
-        state: 'committed',
-        replayed: true,
-        result: ticket.resultPayload ?? null,
-      };
-    }
-
-    if (ticket.state === 'uploaded' || ticket.state === 'processing') {
-      return {
-        ticketId: ticket.id,
-        jobId: typeof ticket.resultPayload?.jobId === 'string' ? ticket.resultPayload.jobId : null,
-        state: ticket.state,
-        replayed: true,
-        result: ticket.resultPayload ?? null,
-      };
-    }
-
-    if (ticket.state === 'expired' || ticket.expiresAt.getTime() <= Date.now()) {
-      await this.db
-        .update(uploadTickets)
-        .set(asUpdate(uploadTickets, { state: 'expired', updatedAt: new Date() }))
-        .where(
-          and(
-            eq(uploadTickets.id, ticket.id),
-            eq(uploadTickets.workspaceId, ctx.workspaceId),
-            eq(uploadTickets.state, 'issued'),
-          ),
-        );
-      throw new CloudError('INVALID_ARGUMENT', 'Upload ticket has expired', { status: 410, applied: false });
-    }
-
-    if (ticket.state === 'failed') {
-      throw new CloudError('INVALID_ARGUMENT', ticket.error ?? 'Upload ticket has already failed', {
-        status: 400,
-        applied: false,
-      });
-    }
+    const { ticket } = await this.transition(ctx, uploadId, { kind: 'checkConfirm' });
+    const replay = (current: typeof ticket): ConfirmUploadTicketResponse => ({
+      ticketId: current.id,
+      jobId: typeof current.resultPayload?.jobId === 'string' ? current.resultPayload.jobId : null,
+      state: current.state,
+      replayed: true,
+      result: current.resultPayload ?? null,
+    });
+    if (ticket.state !== 'issued') return replay(ticket);
 
     assertTenantScopedKey(ctx.workspaceId, ticket.s3StagingKey);
     const stagedHead = await this.storage.headObject(ticket.s3StagingKey);
@@ -1458,135 +1328,39 @@ export class AssetLibraryService {
     const effectiveRequestId = input.requestId ?? ticket.requestId ?? undefined;
     const effectiveExpectedSha256 = input.expectedSha256 ?? ticket.expectedSha256 ?? undefined;
 
-    const txOutcome = await this.db.transaction(async (tx) => {
-      const locked = await tx
-        .select()
-        .from(uploadTickets)
-        .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)))
-        .for('update')
-        .limit(1);
-
-      if (locked.length === 0) {
-        throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404, applied: false });
-      }
-      const current = locked[0];
-      if (current.state === 'committed' || current.state === 'uploaded' || current.state === 'processing') {
-        return {
-          replayed: true,
-          state: current.state,
-          jobId: typeof current.resultPayload?.jobId === 'string' ? current.resultPayload.jobId : null,
-          result: current.resultPayload ?? null,
-          ticket: current,
-        };
-      }
-      if (current.state !== 'issued' || current.expiresAt.getTime() <= Date.now()) {
-        throw new CloudError('INVALID_ARGUMENT', 'Upload ticket is no longer confirmable', {
-          status: 410,
-          applied: false,
-        });
-      }
-
-      const jobId = randomUUID();
-      const now = new Date();
-      const existingTicketPayload = (current.resultPayload ?? {}) as Record<string, unknown>;
-      const ingestSource: 'mcp_upload' | 'web_upload' =
-        existingTicketPayload.source === 'mcp_upload' ? 'mcp_upload' : 'web_upload';
-      await tx.insert(jobs).values(
-        asInsert(jobs, {
-          id: jobId,
-          workspaceId: ctx.workspaceId,
-          projectId: current.targetProjectId ?? null,
-          kind: 'media_ingest',
-          state: 'queued',
-          stage: 'queued',
-          progress: 0,
-          requestId: effectiveRequestId ?? null,
-          inputPayload: {
-            operation: 'upload_commit',
-            source: ingestSource,
-            uploadId: current.id,
-            purpose: current.purpose,
-            name: effectiveName,
-            targetAssetId: current.targetAssetId,
-            targetProjectId: current.targetProjectId,
-            targetPath: current.targetPath,
-          },
-          createdAt: now,
-          updatedAt: now,
-        }),
-      );
-
-      await tx
-        .update(uploadTickets)
-        .set(
-          asUpdate(uploadTickets, {
-            state: 'uploaded',
-            resultPayload: { ...existingTicketPayload, jobId },
-            updatedAt: now,
-          }),
-        )
-        .where(and(eq(uploadTickets.id, current.id), eq(uploadTickets.workspaceId, ctx.workspaceId)));
-
-      return {
-        replayed: false,
-        state: 'queued' as const,
-        jobId,
-        result: null,
-        ticket: current,
-      };
+    const jobId = randomUUID();
+    const { changed, ticket: current } = await this.transition(ctx, uploadId, {
+      kind: 'confirm', name: effectiveName, requestId: effectiveRequestId, jobId,
     });
-
-    if (txOutcome.replayed || !txOutcome.jobId) {
-      return {
-        ticketId: uploadId,
-        jobId: txOutcome.jobId,
-        state: txOutcome.state,
-        replayed: true,
-        result: txOutcome.result,
-      };
-    }
+    if (!changed) return replay(current);
 
     try {
       await this.queues.enqueueMediaIngest('upload_commit', {
-        jobId: txOutcome.jobId,
+        jobId,
         workspaceId: ctx.workspaceId,
-        uploadId: txOutcome.ticket.id,
+        uploadId: current.id,
         userId: ctx.userId,
-        purpose: txOutcome.ticket.purpose,
-        ...(txOutcome.ticket.targetProjectId ? { targetProjectId: txOutcome.ticket.targetProjectId } : {}),
-        ...(txOutcome.ticket.targetAssetId ? { targetAssetId: txOutcome.ticket.targetAssetId } : {}),
+        purpose: current.purpose,
+        ...(current.targetProjectId ? { targetProjectId: current.targetProjectId } : {}),
+        ...(current.targetAssetId ? { targetAssetId: current.targetAssetId } : {}),
         ...(input.parentVersionId ? { parentVersionId: input.parentVersionId } : {}),
-        ...(txOutcome.ticket.targetPath ? { targetPath: txOutcome.ticket.targetPath } : {}),
+        ...(current.targetPath ? { targetPath: current.targetPath } : {}),
         name: effectiveName,
         ...(effectiveRequestId ? { requestId: effectiveRequestId } : {}),
-        ...(txOutcome.ticket.expectedModality ? { expectedModality: txOutcome.ticket.expectedModality } : {}),
+        ...(current.expectedModality ? { expectedModality: current.expectedModality } : {}),
         ...(effectiveExpectedSha256 ? { expectedSha256: effectiveExpectedSha256 } : {}),
       });
     } catch (error) {
-      // Revert ticket back to issued and mark job failed if queue dispatch fails.
-      await this.db
-        .update(jobs)
-        .set(
-          asUpdate(jobs, {
-            state: 'failed',
-            stage: 'failed',
-            errorCode: 'QUEUE_ENQUEUE_FAILED',
-            errorMessage: error instanceof Error ? error.message : 'Failed to enqueue upload_commit job',
-            terminalAt: new Date(),
-            updatedAt: new Date(),
-          }),
-        )
-        .where(and(eq(jobs.id, txOutcome.jobId), eq(jobs.workspaceId, ctx.workspaceId)));
-      await this.db
-        .update(uploadTickets)
-        .set(asUpdate(uploadTickets, { state: 'issued', resultPayload: null, updatedAt: new Date() }))
-        .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)));
+      await this.transition(ctx, uploadId, {
+        kind: 'queueFailed', jobId,
+        message: error instanceof Error ? error.message : 'Failed to enqueue upload_commit job',
+      });
       throw error;
     }
 
     return {
       ticketId: uploadId,
-      jobId: txOutcome.jobId,
+      jobId,
       state: 'queued',
       replayed: false,
     };

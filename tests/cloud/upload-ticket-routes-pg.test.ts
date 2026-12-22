@@ -19,7 +19,7 @@ async function fixture(t: TestContext) {
   const { db, pool } = handle;
   const workspaceId = randomUUID();
   const userId = randomUUID();
-  const auth = { workspaceId, userId, role: 'owner', scopes: ['assets:write'] } as AuthContext;
+  const auth: AuthContext = { workspaceId, userId, role: 'owner', scopes: ['assets:write'], authMode: 'dev', authMethod: 'dev_bypass' };
   t.after(async () => {
     await pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
     await pool.query('DELETE FROM users WHERE id=$1', [userId]);

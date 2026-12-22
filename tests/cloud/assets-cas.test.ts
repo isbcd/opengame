@@ -216,6 +216,7 @@ function createScriptedDb(handlers: {
       };
       return chain;
     },
+    execute: async () => ({ rows: [{ remaining: 600_000 }] }),
     async transaction<T>(fn: (tx: Database) => Promise<T>): Promise<T> {
       return fn(executor as unknown as Database);
     },
@@ -2070,7 +2071,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     storage.multiparts.get(s3UploadId)!.parts.set(1, { etag: '"e1"', size: 8 * 1024 * 1024 });
 
     const { db: resumeDb } = createScriptedDb({
-      selectQueue: [[savedTicketRow], [savedTicketRow]],
+      selectQueue: [[savedTicketRow], [savedTicketRow], [savedTicketRow]],
     });
     const resumeSvc = new AssetLibraryService({
       db: resumeDb,
@@ -2101,8 +2102,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     // Abort an active multipart upload cleans up S3 multipart state
     const mp2 = await storage.createMultipartUpload(uploadStagingKey(WID_A, JID_A), 'video/mp4');
     const { db: abortDb } = createScriptedDb({
-      selectQueue: [
-        [
+      selectQueue: Array.from({ length: 2 }, () => [
           {
             id: JID_A,
             workspaceId: WID_A,
@@ -2112,8 +2112,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
             resultPayload: { mode: 'multipart', s3UploadId: mp2.uploadId, partSize: 8 * 1024 * 1024, totalParts: 2 },
             expiresAt: new Date(Date.now() + 600_000),
           },
-        ],
-      ],
+      ]),
     });
     const abortSvc = new AssetLibraryService({
       db: abortDb,
