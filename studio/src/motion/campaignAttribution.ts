@@ -1,3 +1,4 @@
+import { siteOrigin } from './navigationUrls';
 import { appendStudioReturnPage } from './billingReturn';
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { useCallback, useEffect, useState } from 'react';
@@ -297,12 +298,6 @@ export type CampaignPricingContext = {
   account?: HostedSubscriptionAccount | null;
 };
 
-const PUBLIC_PRICING_ORIGIN = 'https://open-design.ai';
-
-function publicPricingUrlForLocale(locale: string | undefined): string {
-  return `${PUBLIC_PRICING_ORIGIN}${pricingLocalePrefix(locale)}/pricing/`;
-}
-
 function pricingTargetPath(locale: string | undefined) {
   return `${pricingLocalePrefix(locale)}/pricing`;
 }
@@ -385,7 +380,7 @@ function publicCampaignPricingUrl(
   const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
   const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
   const normalizedInterval = normalizeCampaignBillingInterval(context?.billingInterval);
-  const url = new URL(publicPricingUrlForLocale(locale));
+  const url = new URL(pricingTargetPath(locale) + '/', siteOrigin());
   const searchParams = new URLSearchParams({
     od_origin: currentProductId(),
     od_entry_source: entrySourceHookId[source],

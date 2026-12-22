@@ -29,7 +29,7 @@ const motionDocuments: Record<string, string> = Object.fromEntries(Object.entrie
   .map(([path, url]) => [path.split('/').pop()!.replace(/\.md$/, ''), url]));
 
 /** The X mark tinted by the surrounding text color. */
-const xMark = <span className="om-hub-x-mark" aria-hidden="true" style={{ ['--mark' as string]: `url(${designSystemAsset(platformIcons.x)})` }} />;
+const xMark = <span className="om-hub-x-mark" aria-hidden="true" style={{ ['--mark' as string]: `url(${publicUrl(designSystemAsset(platformIcons.x))})` }} />;
 
 /** Same clamp as template cards so the waterfall keeps their rhythm. */
 const aspect = (video: HubVideo) => { const [w, h] = video.ratio.split('/').map(Number); return Math.max(0.8, Math.min(1.9, w / h)); };
@@ -154,6 +154,7 @@ export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { h
 
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
+import { publicUrl } from '../utils/publicBase';
 
 /** Recreation brief in the same shape as template handoffs, pointing at the public post instead of a catalog resource. */
 export function hubVideoPrompt(video: HubVideo, model: string, locale: string) {

@@ -89,6 +89,12 @@ spec:
                   name: openmotion-config
                   key: PREVIEW_PUBLIC_ORIGIN
                   optional: true
+            - name: APP_MERGED_SITE_ORIGIN
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: APP_MERGED_SITE_ORIGIN
+                  optional: true
             - name: PREVIEW_TOKEN_TTL_SEC
               valueFrom:
                 configMapKeyRef:
