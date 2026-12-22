@@ -26,11 +26,11 @@ import {
   listWorkspaceCustomTemplates,
   type WorkspaceCustomTemplate,
 } from '../templates/index.ts';
-import { body, name, router, transaction } from './common.ts';
+import { body, name, router, transaction, tvProjectReadableSql } from './common.ts';
 import { canvasFields } from './canvases.ts';
 
 export const projectFields =
-  'project_id AS id, title, title AS name, created_at AS "createdAt", active_canvas_id AS "activeCanvasId", aspect_ratio AS "aspectRatio", kind';
+  'project_id AS id, title, title AS name, visibility, owner_member_id AS "ownerMemberId", created_at AS "createdAt", active_canvas_id AS "activeCanvasId", aspect_ratio AS "aspectRatio", kind';
 
 const MAX_TEMPLATE_BUNDLE_BYTES = 128 * 1024 * 1024;
 const MAX_IMPORT_ARCHIVE_BYTES = 64 * 1024 * 1024;
@@ -249,6 +249,7 @@ export interface CloudProjectMetadataInit {
   aspectRatio?: TvProjectAspectRatio;
   kind?: string;
   activeCanvasId?: string;
+  workspaceType?: 'personal' | 'team';
 }
 
 export async function createProject(
@@ -256,22 +257,40 @@ export async function createProject(
   workspace: string,
   member: string,
   title: string,
-  metadata?: CloudProjectMetadataInit,
+  options?: CloudProjectMetadataInit | 'personal' | 'team',
 ) {
+  const metadata: CloudProjectMetadataInit =
+    typeof options === 'string' ? { workspaceType: options } : (options ?? {});
+  const visibility = metadata.workspaceType === 'personal' ? 'private' : 'team';
   const { rows } = await client.query(
-    `INSERT INTO tv_projects(workspace_id, project_id, owner_member_id, title, aspect_ratio, kind, active_canvas_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${projectFields}`,
+    `INSERT INTO tv_projects(workspace_id, project_id, owner_member_id, title, aspect_ratio, kind, active_canvas_id, visibility)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${projectFields}`,
     [
       workspace,
       randomUUID(),
       member,
       title,
-      metadata?.aspectRatio ?? null,
-      metadata?.kind ?? null,
-      metadata?.activeCanvasId ?? null,
+      metadata.aspectRatio ?? null,
+      metadata.kind ?? null,
+      metadata.activeCanvasId ?? null,
+      visibility,
     ],
   );
   return rows[0];
+}
+
+export const INITIAL_BRIEF_NODE_ID = 'node-initial-prompt';
+
+export function buildInitialBriefNode(initialPrompt: string, label?: string) {
+  return {
+    id: INITIAL_BRIEF_NODE_ID,
+    type: 'text' as const,
+    position: { x: 160, y: 160 },
+    data: {
+      label: label?.trim() || 'Initial Brief',
+      prompt: initialPrompt.trim(),
+    },
+  };
 }
 
 export async function createCanvas(
@@ -280,7 +299,12 @@ export async function createCanvas(
   project: string,
   template?: WorkflowTemplate,
   extracted?: ExtractedBundle,
-  options?: { aspectRatio?: TvProjectAspectRatio; kind?: string },
+  options?: {
+    aspectRatio?: TvProjectAspectRatio;
+    kind?: string;
+    initialPrompt?: string;
+    initialBriefLabel?: string;
+  },
 ) {
   if (extracted && extracted.canvases.length > 0) {
     const persistedAssets: Array<{ assetId: string; kind: string }> = [];
@@ -350,8 +374,21 @@ export async function createCanvas(
     : undefined;
   const templateNodes = remapped ? remapped.nodes : template?.nodes;
   const templateEdges = remapped ? remapped.edges : template?.edges;
-  const { nodes, positions } = templateNodes
-    ? splitPositions(templateNodes)
+  const trimmedInitialPrompt = options?.initialPrompt?.trim() || '';
+  const fallbackTemplatePrompt =
+    template && (!templateNodes || templateNodes.length === 0) && typeof template.creationPrompt === 'string'
+      ? template.creationPrompt.trim()
+      : '';
+  const starterNodes =
+    templateNodes && templateNodes.length > 0
+      ? templateNodes
+      : fallbackTemplatePrompt
+        ? [buildInitialBriefNode(fallbackTemplatePrompt, template?.name)]
+        : !template && trimmedInitialPrompt
+          ? [buildInitialBriefNode(trimmedInitialPrompt, options?.initialBriefLabel)]
+          : undefined;
+  const { nodes, positions } = starterNodes
+    ? splitPositions(starterNodes as CanvasNode[])
     : { nodes: [], positions: {} };
   const graph = template
     ? {
@@ -365,6 +402,7 @@ export async function createCanvas(
         name: 'Canvas 1',
         ...(options?.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
         ...(options?.kind ? { projectKind: options.kind } : {}),
+        ...(nodes.length > 0 ? { nodes, edges: [] } : {}),
       };
   const { rows } = await client.query(
     `INSERT INTO tv_canvases(workspace_id, project_id, canvas_id, graph, node_positions)
@@ -443,31 +481,47 @@ export function mergeBuiltinWithPrismTemplates(
 export function createCloudTemplateCatalog(request = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
   let cached: ReturnType<typeof publication> | undefined;
   let refreshAt = 0;
+  let adaptedCache = new Map<string, WorkflowTemplate[]>();
+  const MAX_ADAPTED_VARIANTS = 32;
+
   return async function catalog(locale?: string, actor?: WorkspaceActor): Promise<WorkflowTemplate[]> {
     if (!cached || Date.now() >= refreshAt) {
       refreshAt = Date.now() + 300000;
+      adaptedCache = new Map();
       cached = publication(request).catch(error => {
         cached = undefined;
+        adaptedCache = new Map();
         throw error;
       });
     }
-    let prismTemplates: WorkflowTemplate[] = [];
-    try {
-      prismTemplates = mapPrismPublicationToTemplates(await cached, locale);
-    } catch {
-      // fail-open: preserve built-in workflow templates when Prism catalog is unavailable
-      prismTemplates = [];
-    }
+    const pubPromise = cached;
     let liveCatalog: CloudCatalogModelEntry[] | undefined;
-    if (cloudMedia && actor) {
-      try {
-        liveCatalog = await cloudMedia.catalog(actor);
-      } catch {
-        // fail-open: fall back to deterministic cloud model aliases when live catalog is unavailable
-        liveCatalog = undefined;
-      }
+    const [pubOutcome, catalogOutcome] = await Promise.allSettled([
+      pubPromise,
+      cloudMedia && actor ? cloudMedia.catalog(actor) : Promise.resolve(undefined),
+    ]);
+    const prismTemplates =
+      pubOutcome.status === 'fulfilled'
+        ? mapPrismPublicationToTemplates(pubOutcome.value, locale)
+        : [];
+    if (catalogOutcome.status === 'fulfilled') {
+      liveCatalog = catalogOutcome.value;
     }
-    return mergeBuiltinWithPrismTemplates(prismTemplates, liveCatalog);
+    const catalogSig = liveCatalog ? liveCatalog.map(m => m.id).join(',') : '';
+    const cacheKey = `${locale ?? ''}\0${catalogSig}`;
+    const hit = adaptedCache.get(cacheKey);
+    if (hit) return hit;
+
+    const merged = mergeBuiltinWithPrismTemplates(prismTemplates, liveCatalog);
+    // Only cache when Prism publication actually resolved so transient Prism hiccups can recover.
+    if (pubOutcome.status === 'fulfilled') {
+      if (adaptedCache.size >= MAX_ADAPTED_VARIANTS) {
+        const oldest = adaptedCache.keys().next().value;
+        if (oldest !== undefined) adaptedCache.delete(oldest);
+      }
+      adaptedCache.set(cacheKey, merged);
+    }
+    return merged;
   };
 }
 
@@ -487,6 +541,8 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
   const catalog = createCloudTemplateCatalog(request, cloudMedia);
 
   app.post('/import', async c => {
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
     const contentLength = Number(c.req.header('content-length') ?? 0);
     if (Number.isFinite(contentLength) && contentLength > MAX_IMPORT_ARCHIVE_BYTES) {
       return c.json({ error: 'archive_too_large' }, 413);
@@ -546,11 +602,11 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
     if (!extracted.canvases.length) {
       return c.json({ error: 'invalid_archive', message: 'Archive contains no canvas documents' }, 400);
     }
-    const { workspaceId, memberId } = c.get('actor');
+    const { workspaceId, memberId, workspaceType } = actor;
     let liveCatalog: CloudCatalogModelEntry[] | undefined;
     if (cloudMedia) {
       try {
-        liveCatalog = await cloudMedia.catalog(c.get('actor'));
+        liveCatalog = await cloudMedia.catalog(actor);
       } catch {
         // fail-open: fall back to deterministic cloud model mappings when live catalog is unavailable
         liveCatalog = undefined;
@@ -570,7 +626,7 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
     }
     const title = parsedName ?? extracted.projectName ?? 'Imported TV Project';
     return transaction(db, async client => {
-      const project = await createProject(client, workspaceId, memberId, title);
+      const project = await createProject(client, workspaceId, memberId, title, workspaceType);
       return c.json({ project, ...await createCanvas(client, workspaceId, project.id, undefined, extracted) }, 201);
     });
   });
@@ -588,7 +644,22 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
   app.on('POST', ['/from-template', '/:project/canvases/from-template'], async c => {
     const input = await body(c, z.object({ templateId: name, name: name.optional(), locale: name.optional() }));
     const actor = c.get('actor');
-    const { workspaceId, memberId } = actor;
+    const { workspaceId, memberId, workspaceType, writable } = actor;
+    if (!writable) return c.json({ error: 'read_only' }, 403);
+    const wsType = workspaceType ?? 'personal';
+    const id = c.req.param('project');
+    if (id) {
+      const precheck = await db.query<{ owner_member_id: string }>(
+        `SELECT owner_member_id FROM tv_projects
+        WHERE workspace_id = $1 AND project_id = $2
+          AND ${tvProjectReadableSql('', '$3', '$4')}`,
+        [workspaceId, id, wsType, memberId],
+      );
+      if (!precheck.rows.length) return c.notFound();
+      if (wsType === 'team' && precheck.rows[0].owner_member_id !== memberId) {
+        return c.json({ error: 'forbidden' }, 403);
+      }
+    }
     const customTemplate = await getWorkspaceCustomTemplate(db, workspaceId, input.templateId);
     const template = customTemplate ?? (await catalog(input.locale, actor)).find(t => t.id === input.templateId);
     if (!template) return c.notFound();
@@ -618,7 +689,6 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
       }
     }
 
-    const id = c.req.param('project');
     return transaction(db, async client => {
       const templateRatio =
         template.aspectRatio && ['9:16', '16:9', '1:1', '4:3', '3:4', '21:9'].includes(template.aspectRatio)
@@ -626,11 +696,17 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
           : undefined;
       const project = id
         ? (await client.query(`SELECT ${projectFields} FROM tv_projects
-            WHERE workspace_id = $1 AND project_id = $2 FOR KEY SHARE`, [workspaceId, id])).rows[0]
+            WHERE workspace_id = $1 AND project_id = $2
+              AND ${tvProjectReadableSql('', '$3', '$4')}
+            FOR KEY SHARE`, [workspaceId, id, wsType, memberId])).rows[0]
         : await createProject(client, workspaceId, memberId, input.name ?? template.name, {
             aspectRatio: templateRatio,
+            workspaceType,
           });
       if (!project) return c.notFound();
+      if (id && wsType === 'team' && project.ownerMemberId !== memberId) {
+        return c.json({ error: 'forbidden' }, 403);
+      }
       const created = await createCanvas(client, workspaceId, project.id, template, extracted);
       return c.json({
         project: {

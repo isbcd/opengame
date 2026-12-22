@@ -1,6 +1,6 @@
 // The hosted frame loads the app without the Next layout.
 import 'open-design-ui-tabs/styles.css';
-import { Ellipsis, Minimize, RefreshCw } from '../../shims/lucide-icons';
+import { Minimize, RefreshCw } from '../../shims/lucide-icons';
 import { Button } from 'open-design-ui-tabs/button';
 import {
   RiArrowLeftLine, RiCodeLine, RiDownloadLine, RiEyeLine,
@@ -44,7 +44,6 @@ type StudioProps = Pick<CloudEditorProps, 'cloud' | 'state' | 'comments' | 'sour
   pending: boolean;
   revoked: boolean;
   historical: boolean;
-  versionBadge?: string;
   notices: ReactNode;
   children: ReactNode;
 };
@@ -53,7 +52,7 @@ const compact = '(max-width: 900px)';
 
 export function CloudStudio({
   editorRef, onFilesOpenChange, companion, embedded, theme, onToggleFullscreen, onReload, cloud, state, comments, source, onSourceChange, onSelectFile, manifest, path, panel, toggle,
-  dirty, pending, revoked, historical, versionBadge, notices, children, exportMenu, versionMenu,
+  dirty, pending, revoked, historical, notices, children, exportMenu, versionMenu,
 }: StudioProps) {
   const { t, locale } = useI18n();
   const { project, client, onForkSuccess } = cloud;
@@ -151,7 +150,7 @@ export function CloudStudio({
         {!revoked && <CloudProjectActions {...cloud} header comments={comments}
           commentsOpen={panel === 'comments'} onOpenComments={() => toggle('comments')} />}
         <CloudToolbarMenu label={versionsLabel} className={styles.versionsMenu} trigger={
-          <Button size="xs" variant="ghost" icon={<RiHistoryLine />} aria-label={versionsLabel} disabled={revoked} className={styles.versionTrigger}>{versionBadge}</Button>
+          <Button size="xs" variant="ghost" icon={<RiHistoryLine />} aria-label={versionsLabel} disabled={revoked} />
         }>
           <CloudVersionList {...versionMenu} headRevision={project.headRevision} disabled={pending || revoked}
             memberId={client.workspaceMemberId} authors={comments.comments} />
@@ -166,8 +165,8 @@ export function CloudStudio({
         <div className={styles.actionPair}>
           <CloudExportMenu {...exportMenu} label={exportLabel} pending={pending || revoked} trigger={
             <Button size="sm" variant="secondary" className={styles.exportAction}
-              icon={tightHeader ? <Ellipsis size={16} /> : <RiDownloadLine />}
-              aria-label={tightHeader ? t('designs.menuMore') : exportLabel} disabled={revoked}>
+              icon={<RiDownloadLine />}
+              aria-label={exportLabel} disabled={revoked}>
               {tightHeader ? null : exportLabel}
             </Button>
           } />

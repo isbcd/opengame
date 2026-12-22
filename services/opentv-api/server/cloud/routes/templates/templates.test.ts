@@ -63,7 +63,7 @@ function makeTemplateDb() {
 
   const queryImpl = async (sql: string, params: unknown[] = []) => {
     if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
-    if (sql.includes('SELECT 1 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2')) {
+    if (sql.replace(/\s+/g, ' ').includes('SELECT 1 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2')) {
       const ok = ownedProjects.has(key(String(params[0]), String(params[1])));
       return ok ? { rows: [{ '?column?': 1 }], rowCount: 1 } : { rows: [], rowCount: 0 };
     }

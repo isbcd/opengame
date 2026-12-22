@@ -74,7 +74,7 @@ export async function build(tx: PoolClient, actor: WorkspaceActor, doc: Document
   const edges = nodes.slice(1).map((node, i) => ({ id: 'cut-' + i, source: nodes[i].id, target: node.id }));
   const graph = { nodes, edges };
   planSteps(graph);
-  const project = await createProject(tx, ws, memberId, adaptedTitle);
+  const project = await createProject(tx, ws, memberId, adaptedTitle, actor.workspaceType);
   const canvasId = randomUUID();
   await tx.query('INSERT INTO tv_canvases(workspace_id,project_id,canvas_id,graph) VALUES ($1,$2,$3,$4)',
     [ws, project.id, canvasId, graph]);

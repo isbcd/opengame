@@ -107,6 +107,7 @@ export function materials(db: Pool) {
 
   app.post('/presets', async (c) => {
     const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
     const input = await body(c, createPresetSchema);
     const { rows: [countRow] } = await db.query<{ count: string | number }>(
       'SELECT count(*)::int AS count FROM tv_material_presets WHERE workspace_id = $1',
@@ -145,7 +146,9 @@ export function materials(db: Pool) {
   });
 
   app.patch('/presets/:presetId', async (c) => {
-    const ws = c.get('actor').workspaceId;
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
+    const ws = actor.workspaceId;
     const presetId = c.req.param('presetId');
     const patch = await body(c, updatePresetSchema);
     const existing = await db.query<PresetRow>(
@@ -180,7 +183,9 @@ export function materials(db: Pool) {
   });
 
   app.delete('/presets/:presetId', async (c) => {
-    const ws = c.get('actor').workspaceId;
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
+    const ws = actor.workspaceId;
     const presetId = c.req.param('presetId');
     const { rowCount } = await db.query(
       'DELETE FROM tv_material_presets WHERE workspace_id = $1 AND preset_id = $2',
@@ -195,6 +200,8 @@ export function materials(db: Pool) {
     return c.json({ materials: rows });
   });
   app.post('/', async c => {
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
     const input = await body(c, z.object({ name, blobSha256: digest }));
     const { rows } = await db.query(`INSERT INTO tv_materials(workspace_id, material_id, blob_sha256, name)
       SELECT workspace_id, $2, sha256, $4 FROM tv_workspace_blobs WHERE workspace_id = $1 AND sha256 = $3
@@ -208,8 +215,10 @@ export function materials(db: Pool) {
     return c.req.path.endsWith('/file') ? file(c, db, rows[0]) : c.json(rows[0]);
   });
   app.delete('/:id', async c => {
+    const actor = c.get('actor');
+    if (!actor.writable) return c.json({ error: 'read_only' }, 403);
     const { rowCount } = await db.query('DELETE FROM tv_materials WHERE workspace_id = $1 AND material_id = $2',
-      [c.get('actor').workspaceId, c.req.param('id')]);
+      [actor.workspaceId, c.req.param('id')]);
     return rowCount ? c.body(null, 204) : c.notFound();
   });
   return app;

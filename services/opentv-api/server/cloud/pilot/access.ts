@@ -136,8 +136,9 @@ function pilotBinding(sessionHash: string, credentialId: string) {
   return digest(JSON.stringify(['pilot-v1', sessionHash, credentialId]));
 }
 export async function issue(db: Pool, c: Context<CloudEnv>, projectId: string, kind: 'pilot' | 'pat', write: boolean) {
-  const { workspaceId, memberId, appUserId, writable } = c.get('actor');
+  const { workspaceId, memberId, appUserId, writable, workspaceType } = c.get('actor');
   if (write && !writable) throw new Denied(403, 'READ_ONLY');
+  const wsType = workspaceType ?? 'personal';
   const sessionHash = cookieHash(c);
   const token = kind === 'pat' ? randomBytes(32).toString('base64url') : undefined;
   const credentialId = kind + '-' + randomUUID();
@@ -148,6 +149,7 @@ export async function issue(db: Pool, c: Context<CloudEnv>, projectId: string, k
     FROM tv_auth_sessions s JOIN tv_projects p USING (workspace_id)
     WHERE s.session_sha256=$5 AND s.workspace_id=$6 AND s.app_user_id=$7 AND p.project_id=$8
       AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+      AND ($9::text <> 'team' OR p.owner_member_id=$3 OR (NOT $4::boolean AND p.visibility='team'))
     RETURNING expires_at AS "expiresAt"`,
     [
       credentialId,
@@ -158,6 +160,7 @@ export async function issue(db: Pool, c: Context<CloudEnv>, projectId: string, k
       workspaceId,
       appUserId,
       projectId,
+      wsType,
     ],
   );
   if (!rows.length) throw new Denied(403, 'PROJECT_FORBIDDEN');
@@ -166,51 +169,64 @@ export async function issue(db: Pool, c: Context<CloudEnv>, projectId: string, k
 
 export async function subject(db: Pool, c: Context<CloudEnv>, pilotSession?: string): Promise<Subject> {
   const actor = c.get('actor');
+  const wsType = actor.workspaceType ?? 'personal';
   const sessionHash = pilotSession ? cookieHash(c) : undefined;
   const bearer = /^Bearer (\S+)$/.exec(c.req.header('authorization') ?? '')?.[1];
   if (!pilotSession && (!bearer || !c.get('projectId'))) throw new Denied(403, 'PAT_REQUIRED');
   const {
     rows: [row],
   } = await db.query(
-    `SELECT credential_id, credential_revision::text, auth_user_id,
-    project_id, can_write FROM tv_mcp_credentials m
-    WHERE workspace_id=$1 AND workspace_member_id=$2 AND app_user_id=$3
-      AND revoked_at IS NULL AND expires_at>clock_timestamp()
+    `SELECT m.credential_id, m.credential_revision::text, m.auth_user_id,
+    m.project_id, m.can_write, p.owner_member_id, p.visibility
+    FROM tv_mcp_credentials m
+    JOIN tv_projects p ON p.workspace_id = m.workspace_id AND p.project_id = m.project_id
+    WHERE m.workspace_id=$1 AND m.workspace_member_id=$2 AND m.app_user_id=$3
+      AND m.revoked_at IS NULL AND m.expires_at>clock_timestamp()
+      AND (${pilotSession ? '$7' : '$6'}::text <> 'team' OR p.owner_member_id=$2 OR p.visibility='team')
       AND ${
         pilotSession
-          ? `credential_id=$4 AND credential_id LIKE 'pilot-%' AND token_sha256=$6 AND EXISTS
+          ? `m.credential_id=$4 AND m.credential_id LIKE 'pilot-%' AND m.token_sha256=$6 AND EXISTS
         (SELECT 1 FROM tv_auth_sessions s WHERE session_sha256=$5 AND s.auth_user_id=m.auth_user_id
          AND s.workspace_id=m.workspace_id AND s.app_user_id=m.app_user_id AND s.revoked_at IS NULL
          AND s.expires_at>clock_timestamp())`
-          : `token_sha256=$4 AND project_id=$5 AND credential_id NOT LIKE 'pilot-%'`
+          : `m.token_sha256=$4 AND m.project_id=$5 AND m.credential_id NOT LIKE 'pilot-%'`
       }`,
     [
       actor.workspaceId,
       actor.memberId,
       actor.appUserId,
       ...(pilotSession && sessionHash
-        ? [pilotSession, sessionHash, pilotBinding(sessionHash, pilotSession)]
-        : [digest(bearer!), c.get('projectId')]),
+        ? [pilotSession, sessionHash, pilotBinding(sessionHash, pilotSession), wsType]
+        : [digest(bearer!), c.get('projectId'), wsType]),
     ],
   );
   if (!row) throw new Denied(403, 'CREDENTIAL_REVOKED');
+  const ownerCanWrite = wsType !== 'team' || row.owner_member_id === actor.memberId;
   return {
     ...actor,
     projectId: row.project_id,
     credentialId: row.credential_id,
     credentialRevision: row.credential_revision,
     authUserId: row.auth_user_id,
-    writable: actor.writable && row.can_write,
+    writable: actor.writable && row.can_write && ownerCanWrite,
     sessionHash,
   };
 }
 
-// Recheck after waiting for the canvas. Hold both bindings through commit.
+// Recheck after waiting for the canvas. Hold credential, session, and project visibility bindings through commit.
 export async function fenceCredential(client: PoolClient, actor: Subject) {
+  const wsType = actor.workspaceType ?? 'personal';
   const result = await client.query(
-    `SELECT 1 FROM tv_mcp_credentials WHERE credential_id=$1
-    AND credential_revision=$2 AND can_write AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`,
-    [actor.credentialId, actor.credentialRevision],
+    `SELECT 1 FROM tv_mcp_credentials m
+    JOIN tv_projects p ON p.workspace_id = m.workspace_id AND p.project_id = m.project_id
+    WHERE m.credential_id=$1
+      AND m.credential_revision=$2
+      AND m.can_write
+      AND m.revoked_at IS NULL
+      AND m.expires_at>clock_timestamp()
+      AND ($3::text <> 'team' OR p.owner_member_id=$4)
+    FOR SHARE`,
+    [actor.credentialId, actor.credentialRevision, wsType, actor.memberId],
   );
   if (!result.rowCount || !actor.writable) throw new Denied(403, 'CREDENTIAL_REVOKED');
   if (actor.sessionHash) {

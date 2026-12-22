@@ -40,7 +40,7 @@ import {
   normalizeMotionKernelArgs,
   preparePilotMotionOperation,
 } from './pilot-motion-kernel.ts';
-import { dispatchPilotTvTool, type PilotTvPort } from './pilot-tv-kernel.ts';
+import { dispatchPilotTvTool, normalizeTvKernelArgs, type PilotTvPort } from './pilot-tv-kernel.ts';
 import { gameToolAnnotations } from '../../shared/game-tools.ts';
 import {
   finalVideoTool,
@@ -551,7 +551,7 @@ export class McpToolDispatcher {
       const studioArg = typeof argsObj.studio === 'string' ? argsObj.studio : undefined;
       const isGameTool =
         isPilotGameCall ||
-        Boolean(ctx.externalGame && ctx.externalGame.definition.name === name && studioArg !== 'design') ||
+        Boolean(ctx.externalGame && ctx.externalGame.definition.name === name && studioArg !== 'design' && studioArg !== 'tv') ||
         name.startsWith('openmotion_game_') ||
         ((name === 'openmotion_assets_use' || name === 'openmotion_assets') &&
           (argsObj.action === 'search_game_props' ||
@@ -759,11 +759,12 @@ export class McpToolDispatcher {
         }
 
         if (argsObj.studio === 'tv' && name !== 'opendesign_publish') {
-          validateInput(pilotToolDef.inputSchema, argsObj);
+          const tvInput = normalizeTvKernelArgs(argsObj);
+          validateInput(pilotToolDef.inputSchema, tvInput);
           accepted = true;
           const { result: rawResult, workId } = await dispatchPilotTvTool(
             name,
-            argsObj,
+            tvInput,
             ctx.auth,
             this.ports.pilotTv,
           );

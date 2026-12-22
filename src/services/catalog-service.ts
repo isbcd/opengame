@@ -4,6 +4,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mimeTypeForPath, normalizeCatalogAssetPath } from './catalog-template-source.ts';
 import { and, asc, eq } from 'drizzle-orm';
 import {
+  canReadWorkspaceResource,
+  canWriteWorkspaceResource,
+  defaultVisibilityForWorkspace,
+} from '../auth/resource-visibility.ts';
+import {
   hasMinRole,
   hasScope,
   type AuthContext,
@@ -1198,7 +1203,27 @@ export class CatalogService implements CatalogPort {
             applied: false,
           });
         }
-        // The clone is auto-granted, so it must not open someone else's conversation to the agent.
+        // The clone is auto-granted, so it must not open someone else's conversation to the agent
+        // or let a teammate attach a readable clone to another member's private/unowned session (OPEND-8266).
+        const existingSessionProjects = await tx
+          .select()
+          .from(projects)
+          .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, options.sessionId)));
+        if (existingSessionProjects.length > 0) {
+          const readable = existingSessionProjects.filter((row) => canReadWorkspaceResource(ctx, row));
+          if (readable.length === 0) {
+            throw new CloudError('SESSION_NOT_FOUND', `Session '${options.sessionId}' not found in workspace`, {
+              status: 404,
+              applied: false,
+            });
+          }
+          if (!readable.some((row) => canWriteWorkspaceResource(ctx, row))) {
+            throw new CloudError('FORBIDDEN', 'Only the session owner can attach a project to this session.', {
+              status: 403,
+              applied: false,
+            });
+          }
+        }
         await assertAgentSessionAccess(tx, ctx, options.sessionId);
         sessionId = options.sessionId;
         await tx
@@ -1243,6 +1268,8 @@ export class CatalogService implements CatalogPort {
           id: projectId,
           workspaceId: ctx.workspaceId,
           ownerUserId: ctx.userId,
+          ownerMemberId: ctx.amrWorkspaceMemberId ?? null,
+          visibility: defaultVisibilityForWorkspace(ctx.workspaceType),
           sessionId,
           artifactId,
           title,

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { Storage } from '../../storage/index.ts';
-import { body, digest, name, router } from '../projects/common.ts';
+import { body, digest, name, router, tvProjectReadableSql } from '../projects/common.ts';
 import { assetFile, listAssets, normalizeGeneratedAssetId, signed, stores, type Media } from './media.ts';
 import { scheduleCleanup } from './objects.ts';
 import { uploads } from './uploads.ts';
@@ -16,10 +16,11 @@ export function assets(db: Pool, storage: Storage) {
     scheduleCleanup(db, storage);
   }
   app.route('/uploads', uploads(db, storage));
-  app.get('/', async c => c.json({ assets: await listAssets(db, c.get('actor').workspaceId) }));
+  app.get('/', async c => c.json({ assets: await listAssets(db, c.get('actor')) }));
 
   app.post('/sign', async c => {
-    const { workspaceId } = c.get('actor');
+    const actor = c.get('actor');
+    const { workspaceId } = actor;
     const { projectId, assetIds, download, filename } = await body(c, z.object({
       projectId: name,
       assetIds: z.array(name).min(1).max(100),
@@ -32,9 +33,14 @@ export function assets(db: Pool, storage: Storage) {
       const normalized = normalizeGeneratedAssetId(id);
       return normalized !== id ? [id, normalized] : [id];
     }))];
-    const { rows } = await db.query<Media & { asset_id: string }>(`SELECT asset_id, blob_sha256, remote_cdn_url
-      FROM tv_project_assets WHERE workspace_id = $1 AND project_id = $2 AND asset_id = ANY($3::text[])`,
-      [workspaceId, projectId, lookupIds]);
+    const { rows } = await db.query<Media & { asset_id: string }>(
+      `SELECT a.asset_id, a.blob_sha256, a.remote_cdn_url
+      FROM tv_project_assets a
+      JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
+      WHERE a.workspace_id = $1 AND a.project_id = $2 AND a.asset_id = ANY($3::text[])
+        AND ${tvProjectReadableSql('p.', '$4', '$5')}`,
+      [workspaceId, projectId, lookupIds, actor.workspaceType ?? 'personal', actor.memberId],
+    );
     const byId = new Map(rows.map(row => [row.asset_id, row]));
     const resolved = uniqueIds.map(id => [id, byId.get(id) ?? byId.get(normalizeGeneratedAssetId(id))] as const);
     if (resolved.some(([, row]) => !row)) return c.notFound();

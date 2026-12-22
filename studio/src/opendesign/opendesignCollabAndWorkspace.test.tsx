@@ -14,6 +14,7 @@ import { CloudCommentStream } from '../../../packages/opendesign-studio/src/comm
 import { useCloudComments, type CloudCommentScope } from '../../../packages/opendesign-studio/src/comments/useCloudComments';
 import { teamConsoleUrl } from '../../../packages/opendesign-studio/src/components/EntryNavRail';
 import { CloudDesignLanding } from '../../../packages/opendesign-studio/src/components/cloud/CloudDesignLanding';
+import { category as classifyDesignLandingCategory } from '../../../packages/opendesign-studio/src/components/cloud/design-landing-catalog';
 import { CloudProjectActions } from '../../../packages/opendesign-studio/src/components/cloud/CloudProjectActions';
 import { CloudStudio } from '../../../packages/opendesign-studio/src/components/cloud/CloudStudio';
 import { projectMoveCopy } from '../../../packages/opendesign-studio/src/components/cloud/project-move-copy';
@@ -228,7 +229,7 @@ it('uses compact mode tabs and Studio tooltips for editor and collaboration cont
   expect(header.querySelector('button[title]')).toBeNull();
   expect(header.querySelector('[role="tablist"]')?.getAttribute('data-size')).toBe('mini');
   expect(header.querySelector('button[aria-label="演讲者备注"]')).toBeNull();
-  for (const name of ['评论', '版本管理', '导出', '刷新', '创建副本']) {
+  for (const name of ['评论', '版本历史', '导出', '刷新', '创建副本']) {
     const button = header.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
     await act(async () => button.focus());
     const tip = document.querySelector('[role="tooltip"]');
@@ -280,11 +281,13 @@ it('offers eligible downloads in an anchored export menu and closes on selection
 
 it('loads versions on demand and shows one title per revision in the menu', async () => {
   const { header, listVersions, version, onSelect, toggle } = mountEditorToolbar();
-  const versionsButton = header.querySelector<HTMLButtonElement>('button[aria-label="版本管理"]')!;
+  const versionsButton = header.querySelector<HTMLButtonElement>('button[aria-label="版本历史"]')!;
+  expect(versionsButton.textContent).toBe('');
+  expect(versionsButton.querySelector('svg')).not.toBeNull();
   expect(listVersions).not.toHaveBeenCalled();
   await act(async () => versionsButton.click());
   await flushUi();
-  const history = document.querySelector('[data-menu-panel][role="menu"][aria-label="版本管理"]')!;
+  const history = document.querySelector('[data-menu-panel][role="menu"][aria-label="版本历史"]')!;
   const versions = [...history.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   expect(versions).toHaveLength(2);
   expect(versions[0]!.getAttribute('aria-current')).toBe('true');
@@ -303,7 +306,7 @@ it('loads versions on demand and shows one title per revision in the menu', asyn
 it('distinguishes an empty history from a load failure and retries when reopened', async () => {
   const { header, listVersions } = mountEditorToolbar();
   listVersions.mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce([]);
-  const button = header.querySelector<HTMLButtonElement>('button[aria-label="版本管理"]')!;
+  const button = header.querySelector<HTMLButtonElement>('button[aria-label="版本历史"]')!;
   for (const message of ['无法加载版本。', '暂无版本。']) {
     await act(async () => button.click());
     await flushUi();
@@ -667,7 +670,18 @@ describe('OPEND-7963 automatic comment sync without losing local draft', () => {
     };
 
     let remoteCommentCount = 0;
-    const remoteComments: DesignCommentRecord[] = [];
+    const remoteComments: DesignCommentRecord[] = [{
+      commentId: 'cmt_from_b',
+      projectId: 'proj_sync_1',
+      authorMemberId: 'mem_b',
+      authorDisplayName: 'Author B',
+      body: 'Original comment',
+      filePath: 'index.html',
+      status: 'open',
+      createdAt: '2026-12-19T11:00:00.000Z',
+      updatedAt: '2026-12-19T11:00:00.000Z',
+      canManage: true,
+    }];
     const listComments = vi.fn(async () => [...remoteComments]);
 
     const mockClient = {
@@ -687,7 +701,7 @@ describe('OPEND-7963 automatic comment sync without losing local draft', () => {
       createComment: vi.fn(),
       updateComment: vi.fn(),
       deleteComment: vi.fn(),
-      batchUpdateCommentStatus: vi.fn(),
+      batchUpdateCommentsStatus: vi.fn(),
       buildCommentPreviewUrl: () => '',
     } as unknown as DesignCloudClient;
 
@@ -709,18 +723,22 @@ describe('OPEND-7963 automatic comment sync without losing local draft', () => {
     expect(observedCounts).toContain(1);
     controller.dispose();
 
+    const locateComment = vi.fn();
     // 2. useCloudComments + CloudCommentStream auto-refresh on openCommentCount change without clearing unsaved draft.
     function CommentSyncHarness(props: { scope: CloudCommentScope }) {
       const comments = useCloudComments(props.scope);
       return (
         <OpenDesignLocaleProvider locale="zh-CN">
-          <CloudCommentStream
-            comments={comments}
-            workspaceId="ws_team"
-            projectId="proj_sync_1"
-            headRevision="1"
-            canWrite
-          />
+          <OpenDesignToolbarProvider>
+            <CloudCommentStream
+              comments={comments}
+              workspaceId="ws_team"
+              projectId="proj_sync_1"
+              headRevision="1"
+              onLocateComment={locateComment}
+              canWrite
+            />
+          </OpenDesignToolbarProvider>
         </OpenDesignLocaleProvider>
       );
     }
@@ -731,7 +749,7 @@ describe('OPEND-7963 automatic comment sync without losing local draft', () => {
       canComment: true,
       authorityKey: 'k1',
       syncRevision: '1',
-      openCommentCount: 0,
+      openCommentCount: 1,
       liveSync: true,
       liveSyncIntervalMs: 60_000,
     };
@@ -739,15 +757,35 @@ describe('OPEND-7963 automatic comment sync without losing local draft', () => {
     await flushUi();
     expect(listComments).toHaveBeenCalledTimes(1);
 
-    // Member B starts typing a local unsaved comment draft.
-    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
-    expect(textarea).not.toBeNull();
+    expect(container.querySelector('textarea')).toBeNull();
+    const card = container.querySelector('[data-testid="cloud-comment-card-cmt_from_b"]')!;
+    expect(card.textContent).not.toContain('index.html');
+    expect(card.querySelector('time')?.dateTime).toBe(remoteComments[0]!.createdAt);
+    expect(card.querySelector('button[aria-label="交给 AI 修改"]')).not.toBeNull();
+    expect(card.querySelector('button[aria-label="编辑"]')).toBeNull();
+
+    // Member B edits an existing comment while the list refreshes.
+    async function startEdit() {
+      await act(async () => card.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click());
+      await flushUi();
+      const actions = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      expect(actions.map(item => item.textContent)).toEqual(['编辑', '删除']);
+      await act(async () => actions[0]!.click());
+    }
+    await startEdit();
+    const textarea = card.querySelector('textarea')!;
+    expect(textarea.dataset.formControl).toBe('boxed');
+    expect(textarea.value).toBe('Original comment');
+    expect(document.activeElement).toBe(textarea);
+    expect(card.querySelector('p')).toBeNull();
+    expect(card.querySelector('button[type="submit"]')?.textContent).toBe('保存');
     act(() => {
+      textarea.click();
       setTextareaValue(textarea, 'B is still drafting feedback...');
     });
     expect(textarea.value).toBe('B is still drafting feedback...');
 
-    // Member A posts a comment remotely; poll reports openCommentCount=1.
+    // Member A posts a comment remotely; poll reports openCommentCount=2.
     remoteComments.push({
       commentId: 'cmt_from_a',
       projectId: 'proj_sync_1',
@@ -760,14 +798,104 @@ describe('OPEND-7963 automatic comment sync without losing local draft', () => {
       canManage: false,
     });
     act(() => {
-      root.render(<CommentSyncHarness scope={{ ...baseScope, openCommentCount: 1 }} />);
+      root.render(<CommentSyncHarness scope={{ ...baseScope, openCommentCount: 2 }} />);
     });
     await flushUi();
 
     expect(listComments).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain('SYNC-09 feedback from A');
-    // Local composer draft MUST be preserved untouched.
-    expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('B is still drafting feedback...');
+    const selectAll = container.querySelector<HTMLInputElement>('label input[type="checkbox"]')!;
+    const boxes = container.querySelectorAll<HTMLInputElement>('article input[type="checkbox"]');
+    expect(boxes).toHaveLength(2);
+    const resolveSelected = () => container.querySelector<HTMLButtonElement>('[data-testid="cloud-comments-resolve-selected"]');
+    expect(resolveSelected()).toBeNull();
+    act(() => selectAll.click());
+    expect(Array.from(boxes, box => box.checked)).toEqual([true, true]);
+    act(() => boxes[0]!.click());
+    expect(selectAll.checked).toBe(false);
+    expect(selectAll.indeterminate).toBe(true);
+    expect(container.textContent).toContain('已选 1 条');
+    expect(Array.from(boxes, box => box.checked)).toEqual([false, true]);
+
+    // Repeat authors keep separate shortcuts. The overflow count follows the current filter.
+    for (let i = 0; i < 6; i++) {
+      remoteComments.push({
+        ...remoteComments[1]!, commentId: `extra-${i}`, body: `Extra ${i}`,
+        status: i === 5 ? 'resolved' : 'open', canManage: i === 5,
+      });
+    }
+    act(() => root.render(<CommentSyncHarness scope={{ ...baseScope, openCommentCount: 7 }} />));
+    await flushUi();
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="收起评论区"]')!.click());
+    const rail = container.querySelector('[data-testid="cloud-comment-rail"]')!;
+    expect(rail.querySelectorAll('[data-slot="avatar"]')).toHaveLength(5);
+    expect(rail.querySelectorAll('button[aria-label^="Author A ·"]')).toHaveLength(4);
+    const more = rail.querySelector<HTMLButtonElement>('button[aria-label="展开评论区 (+2)"]')!;
+    expect(more.textContent).toBe('+2');
+    await act(async () => more.click());
+    expect(card.closest('aside')?.hidden).toBe(false);
+    expect(boxes[1]!.checked).toBe(true);
+
+    // Local edit draft MUST be preserved untouched.
+    expect(card.querySelector('textarea')?.value).toBe('B is still drafting feedback...');
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('textarea')).toBeNull();
+    expect(card.querySelector('p')?.textContent).toBe('Original comment');
+    expect(locateComment).not.toHaveBeenCalled();
+    expect(mockClient.updateComment).not.toHaveBeenCalled();
+
+    await flushUi();
+    await startEdit();
+    const updated = { ...remoteComments[0]!, body: 'Edited feedback' };
+    vi.mocked(mockClient.updateComment).mockResolvedValueOnce(updated);
+    act(() => setTextareaValue(card.querySelector('textarea')!, updated.body));
+    await act(async () => card.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    await flushUi();
+    expect(mockClient.updateComment).toHaveBeenCalledWith('proj_sync_1', 'cmt_from_b', { body: updated.body });
+    expect(card.querySelector('textarea')).toBeNull();
+    expect(card.querySelector('p')?.textContent).toBe(updated.body);
+    expect(container.textContent).toContain('SYNC-09 feedback from A');
+    const allTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find(tab => tab.textContent?.includes('全部'))!;
+    await act(async () => allTab.click());
+    const resolvedCard = () => container.querySelector('[data-testid="cloud-comment-card-extra-5"]');
+    expect(resolvedCard()?.textContent).toContain('已解决');
+    const resolvedTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find(tab => tab.textContent?.startsWith('已解决'))!;
+    await act(async () => resolvedTab.click());
+    const resolved = resolvedCard()!;
+    expect(resolved.textContent).not.toContain('已解决');
+    expect([...resolved.querySelectorAll('button')].map(button => button.getAttribute('aria-label')))
+      .toEqual(['更多操作']);
+    await act(async () => resolved.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click());
+    await flushUi();
+    const resolvedActions = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(resolvedActions.map(item => item.textContent)).toEqual(['重新打开', '删除']);
+    vi.mocked(mockClient.updateComment).mockResolvedValueOnce({ ...remoteComments[7]!, status: 'open' });
+    await act(async () => resolvedActions[0]!.click());
+    await flushUi();
+    expect(mockClient.updateComment).toHaveBeenLastCalledWith('proj_sync_1', 'extra-5', { status: 'open' });
+    expect(resolvedCard()).toBeNull();
+    await act(async () => allTab.click());
+    expect(resolvedCard()?.querySelector('button[aria-label="更多操作"]')).not.toBeNull();
+    expect(resolveSelected()?.disabled).toBe(true);
+    const currentBoxes = container.querySelectorAll<HTMLInputElement>('article input[type="checkbox"]');
+    act(() => currentBoxes[0]!.click());
+    expect(resolveSelected()?.getAttribute('aria-label')).toBe('标为已解决');
+    vi.mocked(mockClient.batchUpdateCommentsStatus).mockResolvedValueOnce({
+      updatedIds: [updated.commentId],
+      comments: [{ ...updated, status: 'resolved' }],
+    });
+    await act(async () => resolveSelected()!.click());
+    await flushUi();
+    expect(mockClient.batchUpdateCommentsStatus).toHaveBeenCalledWith('proj_sync_1', {
+      commentIds: ['cmt_from_b'], status: 'resolved',
+    });
+    expect(currentBoxes[1]!.checked).toBe(true);
+    expect(resolveSelected()?.disabled).toBe(true);
+    expect(locateComment).not.toHaveBeenCalled();
   });
 });
 
@@ -835,7 +963,8 @@ it('uses Motion color triggers, labeled CSS sides and percentage opacity in visu
   const selected = describeVisualElement(doc.querySelector('h1')!, doc)!;
   Object.assign(selected.styles, {
     color: 'rgb(255, 224, 102)', backgroundColor: 'rgba(12, 34, 56, 0.5)',
-    padding: '0px 64px', margin: '2px auto -4px', opacity: '0.5', fontWeight: '400',
+    lineHeight: '1.5',
+    padding: '0px', margin: '2px auto -4px', opacity: '0.5', fontWeight: '400',
   });
   const onApplyPatch = vi.fn();
   const { container } = mount(
@@ -847,6 +976,12 @@ it('uses Motion color triggers, labeled CSS sides and percentage opacity in visu
       </OpenDesignToolbarProvider>
     </OpenDesignLocaleProvider>,
   );
+  const heading = container.querySelector('[data-testid="cloud-visual-panel-handle"]')!;
+  expect(heading.textContent).toContain('Title');
+  expect(heading.textContent).not.toContain('<h1>');
+  for (const placeholder of ['16', '24', '8']) {
+    expect(container.querySelector(`input[placeholder="${placeholder}"]`)?.getAttribute('data-form-control')).toBe('boxed');
+  }
   expect(container.querySelector('input[type="color"]')).toBeNull();
   expect([...container.querySelectorAll('[data-flat-color-trigger]')].map(el => el.textContent)).toEqual([
     'FFE066100%', '0C223850%',
@@ -860,14 +995,61 @@ it('uses Motion color triggers, labeled CSS sides and percentage opacity in visu
   expect(options.map(option => option.textContent)).toEqual(['默认', '400', '500', '600', '700', '800']);
   await act(async () => options[3]!.click());
   expect(onApplyPatch).toHaveBeenCalledWith({ fontWeight: '600' });
+  const alignment = container.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="对齐方式"] button');
+  expect([...alignment].map(button => button.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
+  await act(async () => alignment[1]!.click());
+  expect(onApplyPatch).toHaveBeenCalledWith({ textAlign: 'center' });
   const input = (label: string) => container.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"]`)!;
   const sides = (label: string) => ['上', '右', '下', '左'].map(side => input(`${label} ${side}`).value);
-  expect(sides('内边距')).toEqual(['0px', '64px', '0px', '64px']);
+  expect(input('内边距 上').dataset.formControl).toBe('embedded');
+  expect(input('外边距 左').dataset.formControl).toBe('embedded');
+  expect(sides('内边距')).toEqual(['0px', '0px', '0px', '0px']);
   expect(sides('外边距')).toEqual(['2px', 'auto', '-4px', 'auto']);
   expect(container.querySelector<HTMLButtonElement>('button[aria-label="减少 内边距 上"]')?.disabled).toBe(true);
   await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="增加 内边距 左"]')!.click());
-  expect(onApplyPatch).toHaveBeenCalledWith({ padding: '0px 64px 0px 65px' }, expect.anything());
+  expect(onApplyPatch).toHaveBeenCalledWith({ padding: '0px 0px 0px 1px' }, expect.anything());
+  for (const label of ['内边距', '外边距']) {
+    const group = container.querySelector(`[role="group"][aria-label="${label}"]`)!;
+    const toggle = group.previousElementSibling as HTMLButtonElement;
+    await act(async () => toggle.click());
+    expect(input(label).closest('[data-spacing-layout="single"]')).toBe(toggle.parentElement);
+    await act(async () => toggle.click());
+    expect(toggle.parentElement?.dataset.spacingLayout).toBe('sides');
+    expect(sides(label)).toHaveLength(4);
+  }
+  const sizeField = (name: string) => [...container.querySelectorAll('label')]
+    .find(label => label.firstElementChild?.textContent === name)!.querySelector('input')!;
+  const originalHeight = sizeField('行高');
+  onApplyPatch.mockClear();
+  act(() => { originalHeight.focus(); originalHeight.blur(); });
+  expect(originalHeight.value).toBe('1.5');
+  expect(onApplyPatch).not.toHaveBeenCalled();
+  for (const [name, prop, raw] of [
+    ['字号', 'fontSize', '36.5'],
+    ['行高', 'lineHeight', '42'],
+    ['圆角', 'borderRadius', '.5'],
+  ] as const) {
+    const field = sizeField(name);
+    const change = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => field.focus());
+    change(raw);
+    expect(field.value).toBe(raw);
+    expect(field.nextElementSibling?.textContent).toBe('px');
+    expect(onApplyPatch).toHaveBeenLastCalledWith({ [prop]: `${raw}px` }, expect.anything());
+    onApplyPatch.mockClear();
+    for (const invalid of ['2em', '150%', '8px', '36..5', '3.4.5', '-1', '+', '1e3', '中文']) {
+      change(invalid);
+      expect(field.value).toBe(raw);
+    }
+    expect(onApplyPatch).not.toHaveBeenCalled();
+    act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(field.value).toBe(raw === '.5' ? '0.5' : raw);
+  }
   const opacity = input('透明度');
+  expect(opacity.dataset.formControl).toBe('boxed');
   expect(opacity.value).toBe('50');
   expect(opacity.nextElementSibling?.textContent).toBe('%');
   await act(async () => {
@@ -1173,8 +1355,8 @@ it('separates workspace visibility from public links and keeps the canvas panel 
   expect(onVisibilityChange).toHaveBeenCalledWith(expect.objectContaining({ visibility: 'private' }));
   expect(scope.textContent).toContain('仅自己可见');
   expect(publish).not.toHaveBeenCalled();
-  const visitorHint = '访客打开链接可直接交互';
-  expect(panel.textContent).not.toContain(visitorHint);
+  const visitorHint = '任何人都可通过链接查看和交互，登录后可评论。';
+  expect(panel.textContent).toContain(visitorHint);
   const create = [...panel.querySelectorAll('button')].find(el => el.textContent.includes('生成并复制链接'))!;
   const access = panel.querySelector<HTMLElement>('[role="switch"]')!;
   await act(async () => access.click());
@@ -1184,7 +1366,9 @@ it('separates workspace visibility from public links and keeps the canvas panel 
   expect(publish).toHaveBeenCalledOnce();
   expect(writeText).toHaveBeenCalledWith('https://example.test/s/demo');
   expect(panel.querySelector('a')?.href).toBe('https://example.test/s/demo');
-  expect(panel.textContent).toContain(visitorHint);
+  expect(panel.querySelector('a')?.parentElement?.previousElementSibling?.textContent).toBe(visitorHint);
+  expect(panel.textContent).not.toContain('任何拿到链接的人都可在线查看');
+  expect(panel.textContent).not.toContain('自动同步回你的项目');
   await act(async () => panel.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click());
   expect(toggle).not.toHaveBeenCalled();
 });
@@ -1201,7 +1385,7 @@ it.each([{ workspaceType: 'personal' as const, manage: true }, { workspaceType: 
 );
 
 describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => {
-  it('keeps visibility in Share and exposes export formats under More below 740px', async () => {
+  it('keeps visibility in Share and shows an icon-only export trigger below 740px', async () => {
     let observedWidth = 960;
     const resizeCallbacks: Array<() => void> = [];
     vi.stubGlobal('ResizeObserver', class FakeResizeObserver {
@@ -1226,16 +1410,32 @@ describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => 
       expect(header.getAttribute('data-compact')).toBeNull();
       expect(header.querySelector('button[role="switch"]')).toBeNull();
       expect(header.querySelector('button[aria-label="导出"]')).not.toBeNull();
-      observedWidth = 780;
+      observedWidth = 740;
       await act(async () => { for (const cb of resizeCallbacks) cb(); });
       expect(header.getAttribute('data-compact')).toBe('true');
       expect(header.getAttribute('data-tight')).toBeNull();
-      expect(header.querySelector('button[aria-label="导出"]')).not.toBeNull();
+      const full = header.querySelector<HTMLButtonElement>('button[aria-label="导出"]')!;
+      expect(full.textContent).toBe('导出');
+      const downloadIcon = full.querySelector('svg')!.innerHTML;
       observedWidth = 640;
       await act(async () => { for (const cb of resizeCallbacks) cb(); });
       expect(header.getAttribute('data-tight')).toBe('true');
-      expect(header.querySelector('button[aria-label="导出"]')).toBeNull();
-      await act(async () => header.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click());
+      const compact = header.querySelector<HTMLButtonElement>('button[aria-label="导出"]')!;
+      expect(compact.textContent).toBe('');
+      expect(compact.querySelector('svg')!.innerHTML).toBe(downloadIcon);
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          compact.parentElement!.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+          compact.parentElement!.dispatchEvent(new MouseEvent('mouseenter'));
+          compact.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+          await vi.advanceTimersByTimeAsync(250);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('导出');
+      await act(async () => compact.click());
       await flushUi();
       expect(document.querySelector('[data-testid="cloud-export-html"]')).not.toBeNull();
     } finally {
@@ -1746,8 +1946,8 @@ describe('OPEND-8435 Companion fullscreen does not oscillate when host bridge up
   });
 });
 
-describe('OPEND-8427 / OPEND-8423 / OPEND-8422 Comment sidebar tabs, edit collapse, and portaled lightbox', () => {
-  it('hides Send to AI when switching to empty Resolved tab, collapses edit composer after save in annotateMode, and opens thumbnail preview in a viewport-portaled Dialog', async () => {
+describe('OPEND-8427 / OPEND-8423 Comment sidebar tabs and inline editing', () => {
+  it('hides batch actions on Resolved and closes the inline editor after saving', async () => {
     const initialComment = {
       commentId: 'cmt_open_1',
       projectId: 'proj_cmt_1',
@@ -1793,7 +1993,6 @@ describe('OPEND-8427 / OPEND-8423 / OPEND-8422 Comment sidebar tabs, edit collap
             projectId="proj_cmt_1"
             headRevision="1"
             canWrite
-            annotateMode
           />
         </OpenDesignLocaleProvider>
       );
@@ -1802,10 +2001,10 @@ describe('OPEND-8427 / OPEND-8423 / OPEND-8422 Comment sidebar tabs, edit collap
     const { container } = mount(<CommentHarness />);
     await flushUi();
 
-    // OPEND-8423: In annotateMode, no persistent bottom composer textarea initially.
+    // OPEND-8423: The sidebar has no persistent composer.
     expect(container.querySelector('textarea')).toBeNull();
 
-    // Click Edit -> bottom composer appears prefilled with comment body.
+    // Click Edit -> inline editor appears prefilled with comment body.
     const editBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Edit"]')!;
     expect(editBtn).not.toBeNull();
     await act(async () => { editBtn.click(); });
@@ -1813,7 +2012,7 @@ describe('OPEND-8427 / OPEND-8423 / OPEND-8422 Comment sidebar tabs, edit collap
     expect(textarea).not.toBeNull();
     expect(textarea.value).toBe('Original feedback');
 
-    // Modify and click Save -> updates comment and collapses bottom composer automatically.
+    // Modify and click Save -> updates comment and collapses the inline editor automatically.
     act(() => { setTextareaValue(textarea, 'Updated feedback'); });
     const saveBtn = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     await act(async () => { saveBtn.click(); });
@@ -1824,7 +2023,8 @@ describe('OPEND-8427 / OPEND-8423 / OPEND-8422 Comment sidebar tabs, edit collap
     // OPEND-8427: Check the open comment -> Send to AI (1) appears on Open tab, hides on Resolved (0), reappears on All (1).
     const cardCheckbox = container.querySelector<HTMLInputElement>('article input[type="checkbox"]')!;
     await act(async () => { cardCheckbox.click(); });
-    expect(container.querySelector('[data-testid="cloud-comments-send-to-ai"]')?.textContent).toContain('(1)');
+    expect(container.querySelector('[data-testid="cloud-comments-send-to-ai"]')).not.toBeNull();
+    expect(container.textContent).toContain('1 selected');
 
     const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     const resolvedTab = tabs.find(t => t.textContent?.includes('Resolved'))!;
@@ -1836,23 +2036,16 @@ describe('OPEND-8427 / OPEND-8423 / OPEND-8422 Comment sidebar tabs, edit collap
     expect(openTab.getAttribute('aria-selected')).toBe('false');
     expect(container.querySelectorAll('article')).toHaveLength(0);
     expect(container.querySelector('[data-testid="cloud-comments-send-to-ai"]')).toBeNull();
+    expect(container.querySelector('[data-testid="cloud-comments-resolve-selected"]')).toBeNull();
 
     await act(async () => { allTab.click(); });
     expect(allTab.getAttribute('aria-selected')).toBe('true');
     expect(resolvedTab.getAttribute('aria-selected')).toBe('false');
     expect(container.querySelectorAll('article')).toHaveLength(1);
-    expect(container.querySelector('[data-testid="cloud-comments-send-to-ai"]')?.textContent).toContain('(1)');
+    expect(container.querySelector('[data-testid="cloud-comments-send-to-ai"]')).not.toBeNull();
+    expect(container.textContent).toContain('1 selected');
 
-    // OPEND-8422: Clicking thumbnail opens a viewport-portaled Dialog in document.body with visible close button.
-    const thumbBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-comment-thumb-cmt_open_1"]')!;
-    expect(thumbBtn).not.toBeNull();
-    await act(async () => { thumbBtn.click(); });
-    const backdrop = document.body.querySelector('.od-cloud-dialog-backdrop');
-    expect(backdrop).not.toBeNull();
-    const closeBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="cloud-comment-preview-close"]')!;
-    expect(closeBtn).not.toBeNull();
-    await act(async () => { closeBtn.click(); });
-    expect(document.body.querySelector('.od-cloud-dialog-backdrop')).toBeNull();
+    expect(container.querySelector('[data-testid="cloud-comment-thumb-cmt_open_1"]')).toBeNull();
   });
 });
 
@@ -1953,5 +2146,28 @@ describe('OPEND-8490 & OPEND-8489 Design catalog SWR cache, Remix seed reuse, an
       clearDesignCloudCaches();
       fetchSpy.mockRestore();
     }
+  });
+
+  it('classifies web-clone templates under web-clone instead of prototype when scenario is web-clone (OPEND-8501)', () => {
+    expect(
+      classifyDesignLandingCategory({
+        templateId: 'web-clone',
+        title: 'Web Clone',
+        entryPath: 'index.html',
+        builtIn: true,
+        mode: 'prototype',
+        scenario: 'web-clone',
+      }),
+    ).toBe('web-clone');
+    expect(
+      classifyDesignLandingCategory({
+        templateId: 'saas-landing',
+        title: 'SaaS Landing',
+        entryPath: 'index.html',
+        builtIn: true,
+        mode: 'prototype',
+        scenario: 'marketing',
+      }),
+    ).toBe('prototype');
   });
 });

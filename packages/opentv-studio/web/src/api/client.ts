@@ -244,6 +244,7 @@ export const api = {
     initialPrompt?: string; draftId?: string; source?: 'seedance_banner'; entryId?: string;
   }, includeDraftScope = false): Promise<{ project: ProjectMetadata; canvas?: CanvasDocument; draftScope?: string }> {
     if (isCloud()) {
+      const trimmedPrompt = input.initialPrompt?.trim();
       return createdProject(
         await request('/projects', {
           method: 'POST',
@@ -251,6 +252,7 @@ export const api = {
             name: input.name,
             ...(input.kind ? { kind: input.kind } : {}),
             ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
+            ...(trimmedPrompt ? { initialPrompt: trimmedPrompt } : {}),
           }),
         }),
       );
@@ -787,6 +789,9 @@ export const api = {
     projectId: string,
     input: { text: string; canvasId?: string; nodeId?: string; createCharacterNodes?: boolean },
   ): Promise<{ entities: StoryEntity[]; project?: ProjectMetadata; canvas?: CanvasDocument }> {
+    if (isCloud() && !cloudEnabled('CanvasDirector')) {
+      throw new ApiError('Entity extraction is handled through SuperAgent in cloud mode.', 403);
+    }
     return requestJob(`/projects/${encodeURIComponent(projectId)}/extract-entities`, {
       method: 'POST',
       body: JSON.stringify(input),
