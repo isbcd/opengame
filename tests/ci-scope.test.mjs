@@ -8,7 +8,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { classifyChanges, checkDocs, documentationContract } from '../.github/scripts/ci-scope.mjs';
+import { classifyChanges, checkDocs, collectGamePackageClosure, documentationContract } from '../.github/scripts/ci-scope.mjs';
 import { planStudioTestRun } from '../.github/scripts/run-changed-studio-tests.mjs';
 import { evaluateBudget, evaluateWorkflowBudget, fetchWorkflowAttemptJobs } from '../.github/scripts/ci-timing.mjs';
 
@@ -46,8 +46,32 @@ test('presentation documents and game template content skip product regressions'
   assert.equal(classifyChanges(['src/auth/middleware.ts', 'src/db/migrations/0029_workspace_resource_visibility.sql']).cloudApiChecks, true, 'Cloud auth/db changes run fast cloud ownership & TV kernel checks in Source checks');
   assert.equal(classifyChanges(['src/auth/middleware.ts', 'src/db/migrations/0029_workspace_resource_visibility.sql']).studioMode, 'none', 'Pure backend auth/db changes skip Studio Vitest on integration PRs');
   assert.equal(classifyChanges(['src/services/opendesign-adapter.ts']).opengameRuntime, true, 'opendesign-adapter.ts is imported by runtime browser tests and retains opengameRuntime');
-  assert.equal(classifyChanges(['shared/workspace-visibility.ts']).gamePackage, false, 'Non-game workspace visibility helper does not trigger Game contracts');
-  assert.equal(classifyChanges(['shared/workspace-visibility.ts']).opengameRuntime, false, 'Workspace visibility helper stays on cloud integration path');
+  assert.equal(classifyChanges(['shared/design-catalog.ts']).gamePackage, false, 'Non-game shared design catalog does not trigger Game contracts');
+  assert.equal(classifyChanges(['shared/design-catalog.ts']).opengameRuntime, true, 'shared/design-catalog.ts is imported by gateway/super-agent.ts and retains opengameRuntime');
+  assert.equal(classifyChanges(['shared/deleted-module.ts']).gamePackage, true, 'Deleted/unknown shared modules fail closed to Game contracts');
+  assert.equal(classifyChanges(['shared/workspace-switch-guard.ts']).gamePackage, true, 'Workspace switch guard is in packages/game import closure and retains Game contracts');
+  assert.equal(classifyChanges(['studio/src/super-agent/superAgentClient.ts']).opengameRuntime, true, 'superAgentClient is imported by distribution cross-tab browser test');
+  assert.equal(classifyChanges(['studio/src/super-agent/useReadTaskResults.ts']).opengameRuntime, true, 'useReadTaskResults is imported by distribution cross-tab browser test');
+  for (const gameDep of [
+    'studio/src/gameHostBoundary/account.ts',
+    'studio/src/super-agent/SuperAgentWorkspace.tsx',
+    'studio/src/super-agent/ComposerPromptEditor.tsx',
+    'studio/src/super-agent/ComposerHandoff.ts',
+    'studio/src/components/StudioToastViewport.tsx',
+    'studio/src/hooks/useToast.ts',
+    'studio/src/motion/EntitlementPromoView.tsx',
+  ]) {
+    assert.equal(classifyChanges([gameDep]).gamePackage, true, `${gameDep} is imported by packages/game and must retain Game contracts`);
+  }
+  const gameClosure = collectGamePackageClosure();
+  assert.ok(gameClosure.size > 100, 'Expected non-trivial packages/game transitive import closure');
+  for (const protectedTarget of [true]) {
+    const protectedOpenTv = classifyChanges(['packages/opentv-shared/cloud-contracts.ts'], { protectedTarget });
+    assert.equal(protectedOpenTv.full, true, 'Protected PR targets must enforce full gate on OpenTV-only changes');
+    assert.equal(protectedOpenTv.opentvOnly, false, 'Protected PR targets must not route OpenTV-only changes to opentv_only');
+    assert.equal(protectedOpenTv.opengameRuntime, true, 'Protected PR targets must retain opengameRuntime');
+    assert.equal(protectedOpenTv.studioMode, 'full', 'Protected PR targets must retain full Studio suite');
+  }
   assert.equal(classifyChanges(['studio/src/motion/AppSidebar.tsx']).studioMode, 'changed', 'Targeted Studio component edit uses changed Vitest mode');
   assert.equal(classifyChanges(['studio/vitest.config.ts']).studioMode, 'full', 'Vitest config edit forces full Studio suite');
   assert.equal(classifyChanges(['packages/design-system/tokens.css']).studioMode, 'full', 'Design system edit forces full Studio suite');
@@ -116,11 +140,11 @@ test('Git selection covers all push commits, renames, missing history and manual
   await writeFile(path.join(dir, 'README.md'), 'Updated\n');
   const docs = commit();
   const script = fileURLToPath(new URL('../.github/scripts/ci-scope.mjs', import.meta.url));
-  const select = async (revision, event = 'push') => {
+  const select = async (revision, event = 'push', baseRef = '') => {
     const output = path.join(dir, '.git', 'ci-output');
     await writeFile(output, '');
     const result = JSON.parse(execFileSync(process.execPath, [script], { cwd: dir, encoding: 'utf8',
-      env: { ...process.env, BASE_SHA: revision, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output },
+      env: { ...process.env, BASE_SHA: revision, GITHUB_EVENT_NAME: event, PR_BASE_REF: baseRef, GITHUB_BASE_REF: baseRef, GITHUB_OUTPUT: output },
     }));
     const emitted = await readFile(output, 'utf8');
     assert(emitted.includes(`full=${result.full}\n`));
@@ -153,6 +177,23 @@ test('Git selection covers all push commits, renames, missing history and manual
   assert.equal(instructionsScope.full, true, 'README command changes keep the full gate');
   assert.equal(instructionsScope.gamePackage, true, 'README command promotion enables gamePackage');
   assert.equal(instructionsScope.windowsShim, true, 'README command promotion enables windowsShim');
+  // Protected PR branches (main, cloud/main, pilot/mfe) must force full gate even for OpenTV-only changes.
+  git('checkout', '-b', 'opentv-pr');
+  await mkdir(path.join(dir, 'packages/opentv-shared'), { recursive: true });
+  await writeFile(path.join(dir, 'packages/opentv-shared/cloud-contracts.ts'), 'export const v = 1;\n');
+  commit();
+  git('checkout', 'main');
+  git('merge', '--no-ff', 'opentv-pr', '-m', 'merge opentv-pr');
+  const integrationOpenTv = await select(base, 'pull_request', 'cloud/opendesign');
+  assert.equal(integrationOpenTv.opentvOnly, true, 'Integration PR keeps fast opentvOnly scope');
+  assert.equal(integrationOpenTv.full, false);
+  for (const protectedRef of ['main', 'cloud/main', 'pilot/mfe']) {
+    const protectedOpenTv = await select(base, 'pull_request', protectedRef);
+    assert.equal(protectedOpenTv.full, true, `${protectedRef} PR must force full scope on OpenTV-only changes`);
+    assert.equal(protectedOpenTv.opentvOnly, false, `${protectedRef} PR must disable opentvOnly`);
+    assert.equal(protectedOpenTv.opengameRuntime, true, `${protectedRef} PR must enforce opengameRuntime`);
+    assert.equal(protectedOpenTv.studioMode, 'full', `${protectedRef} PR must enforce full Studio suite`);
+  }
 });
 
 const ciPath = new URL('../.github/workflows/ci.yml', import.meta.url);

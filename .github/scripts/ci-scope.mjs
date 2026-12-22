@@ -1,10 +1,14 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { checkDocument } from '../../scripts/check-readme-resources.mjs';
 import { validateMediaManifest } from '../../shared/repository-media.ts';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+export const PROTECTED_PR_BASES = new Set(['main', 'cloud/main', 'pilot/mfe']);
 
 const presentationDocs = new Set([
   'README.md', 'README.zh-CN.md', 'README.REVERSE-ENGINEERING.md',
@@ -22,25 +26,110 @@ const nonProductMetadata = file => (
   || file === 'LICENSE'
 );
 
-const nonGameSharedFiles = new Set([
-  'shared/workspace-visibility.ts',
-  'shared/workspace-switch-guard.ts',
-  'shared/tv-capabilities.ts',
-  'shared/design-catalog.ts',
-  'shared/design-catalog-http.ts',
-  'shared/design-skill-cover.ts',
-  'shared/design-system-audit.ts',
-]);
+const RESOLVE_EXTS = [
+  '', '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json', '.css',
+  '/index.ts', '/index.tsx', '/index.js', '/index.jsx', '/index.mjs',
+];
+const IMPORT_SPEC_RE = /(?:^|[\s;])(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|@import\s+(?:url\(\s*)?['"]([^'"]+)['"]/g;
+const HOST_MAPPING_FROM_RE = /\bfrom\s*:\s*['"]([^'"]+)['"]/g;
+const gameClosureCache = new Map();
 
-const gamePackagePath = file => (
+function resolveGameImport(repoRoot, fromAbs, rawSpec) {
+  const spec = rawSpec.split(/[?#]/, 1)[0];
+  if (!spec) return null;
+  let base = null;
+  if (spec.startsWith('.')) {
+    base = path.resolve(path.dirname(fromAbs), spec);
+  } else if (spec === '@openmotion/observability') {
+    base = path.resolve(repoRoot, 'packages/observability/index.ts');
+  } else if (spec.startsWith('@openmotion/observability/')) {
+    base = path.resolve(repoRoot, 'packages/observability', `${spec.slice('@openmotion/observability/'.length)}.ts`);
+  } else if (spec.startsWith('/design-system/')) {
+    base = path.resolve(repoRoot, 'packages/design-system', spec.slice('/design-system/'.length));
+  } else if (spec === 'canvas') {
+    base = path.resolve(repoRoot, 'studio/src/shims/canvasBrowserStub.js');
+  } else {
+    return null;
+  }
+  const stripped = base.replace(/\.[cm]?js$/, '');
+  for (const candidate of [base, ...RESOLVE_EXTS.map(ext => stripped + ext), ...RESOLVE_EXTS.map(ext => base + ext)]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) {
+      const rel = path.relative(repoRoot, candidate).replaceAll('\\', '/');
+      if (!rel.startsWith('..')) return rel;
+    }
+  }
+  return null;
+}
+
+export function collectGamePackageClosure(repoRoot = REPO_ROOT) {
+  if (gameClosureCache.has(repoRoot)) return gameClosureCache.get(repoRoot);
+  const gameDir = path.join(repoRoot, 'packages/game');
+  const visited = new Set();
+  const queue = [];
+
+  if (existsSync(gameDir) && statSync(gameDir).isDirectory()) {
+    const walk = dir => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'out' || entry.name === 'build') continue;
+        const abs = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(abs);
+        } else if (/\.(?:[cm]?[jt]sx?|css)$/.test(entry.name) && !entry.name.endsWith('.d.ts')) {
+          const rel = path.relative(repoRoot, abs).replaceAll('\\', '/');
+          if (!visited.has(rel)) {
+            visited.add(rel);
+            queue.push(rel);
+          }
+        }
+      }
+    };
+    walk(gameDir);
+  }
+
+  while (queue.length > 0) {
+    const rel = queue.shift();
+    const abs = path.join(repoRoot, rel);
+    if (!/\.(?:[cm]?[jt]sx?|css)$/.test(rel)) continue;
+    let source = '';
+    try {
+      source = readFileSync(abs, 'utf8');
+    } catch {
+      continue;
+    }
+    if (/^packages\/game\/src\/host\/[^/]+\/mappings\.ts$/.test(rel)) {
+      for (const match of source.matchAll(HOST_MAPPING_FROM_RE)) {
+        const mapped = match[1].replaceAll('\\', '/');
+        if (!visited.has(mapped)) {
+          visited.add(mapped);
+          if (existsSync(path.join(repoRoot, mapped))) queue.push(mapped);
+        }
+      }
+    }
+    for (const match of source.matchAll(IMPORT_SPEC_RE)) {
+      const spec = match[1] || match[2] || match[3];
+      if (!spec) continue;
+      const target = resolveGameImport(repoRoot, abs, spec);
+      if (target && !visited.has(target)) {
+        visited.add(target);
+        queue.push(target);
+      }
+    }
+  }
+
+  gameClosureCache.set(repoRoot, visited);
+  return visited;
+}
+
+const gamePackageStaticPath = file => (
   file.startsWith('packages/game/')
+  || file.startsWith('packages/design-system/')
   || file.startsWith('studio/src/motion/game/')
   || file.startsWith('studio/src/super-agent/gamePublish/')
+  || file.startsWith('studio/src/gameHostBoundary/')
   || file.startsWith('studio/src/router/')
   || file === 'studio/package.json'
   || file === 'studio/vite.config.ts'
   || file === 'studio/tsconfig.json'
-  || (file.startsWith('shared/') && !nonGameSharedFiles.has(file))
   || file === 'package.json'
   || file === 'package-lock.json'
   || file === 'tsconfig.json'
@@ -50,6 +139,14 @@ const gamePackagePath = file => (
   || file === '.github/workflows/ci.yml'
   || file === '.github/scripts/ci-scope.mjs'
 );
+
+const gamePackagePath = (file, repoRoot = REPO_ROOT) => {
+  if (gamePackageStaticPath(file)) return true;
+  if (collectGamePackageClosure(repoRoot).has(file)) return true;
+  // Fail closed when a shared/ module was deleted or does not exist in the current tree.
+  if (file.startsWith('shared/') && !existsSync(path.join(repoRoot, file))) return true;
+  return false;
+};
 
 // Strictly isolated OpenTV surfaces (enforced on every PR by tests/opentv-architecture-boundary.test.ts).
 // Excludes packages/opentv-contracts/ because OpenGame MCP (src/mcp/pilot-tv-kernel.ts) imports it.
@@ -83,11 +180,16 @@ const cloudStudioOnlyPath = file => (
   || file.startsWith('src/routes/design')
   || file === 'shared/tv-studio-host.ts'
   || file === 'shared/tv-capabilities.ts'
-  || file === 'shared/workspace-visibility.ts'
   || file === 'shared/workspace-switch-guard.ts'
   || file.startsWith('studio/src/opendesign/')
   || file.startsWith('studio/src/design/')
-  || (file.startsWith('studio/src/super-agent/') && !file.startsWith('studio/src/super-agent/gamePublish/'))
+  || (
+    file.startsWith('studio/src/super-agent/')
+    && !file.startsWith('studio/src/super-agent/gamePublish/')
+    // Imported directly by tests/account-cache-cross-tab-browser.mjs in distribution (runtime).
+    && file !== 'studio/src/super-agent/superAgentClient.ts'
+    && file !== 'studio/src/super-agent/useReadTaskResults.ts'
+  )
   || file.startsWith('studio/src/i18n/')
   || file === 'studio/src/motion/AssetDesignCover.tsx'
   || file === 'studio/src/motion/StudioProjectsSection.tsx'
@@ -103,7 +205,6 @@ const cloudStudioOnlyPath = file => (
 const cloudApiCheckPath = file => (
   file.startsWith('src/')
   || file.startsWith('packages/opentv-contracts/')
-  || file === 'shared/workspace-visibility.ts'
   || file === 'shared/workspace-switch-guard.ts'
   || /^tests\/cloud\/[^/]+\.test\.[cm]?[jt]sx?$/.test(file)
 );
@@ -206,16 +307,16 @@ const dockerSmokePath = file => (
   || /(?:^|\/)(?:[^/]*(?:chromium|sandbox|browser|playtest)[^/]*)\.[cm]?[jt]sx?$/i.test(file)
 );
 
-export function classifyChanges(files) {
+export function classifyChanges(files, { protectedTarget = false, repoRoot = REPO_ROOT } = {}) {
   const productFiles = files.filter(file => !file.startsWith('templates/games/') && file !== 'templates/game-sdk-baseline.json');
   const activeProductFiles = productFiles.filter(file => !presentationDocs.has(file) && !nonProductMetadata(file));
-  const opentvOnly = activeProductFiles.length > 0 && activeProductFiles.every(opentvOnlyPath);
+  const opentvOnly = !protectedTarget && activeProductFiles.length > 0 && activeProductFiles.every(opentvOnlyPath);
   const full = files.length === 0 || (activeProductFiles.length > 0 && !opentvOnly);
-  const opengameRuntime = full && (files.length === 0 || !activeProductFiles.every(cloudStudioOnlyPath));
+  const opengameRuntime = full && (protectedTarget || files.length === 0 || !activeProductFiles.every(cloudStudioOnlyPath));
   const cloudApiChecks = full && !opengameRuntime && activeProductFiles.some(cloudApiCheckPath);
   const studioMode = !full
     ? 'none'
-    : (files.length === 0 || files.some(studioFullTriggerPath))
+    : (protectedTarget || files.length === 0 || files.some(studioFullTriggerPath))
       ? 'full'
       : files.some(studioInputPath)
         ? 'changed'
@@ -233,7 +334,7 @@ export function classifyChanges(files) {
     documents: files.filter(file => presentationDocs.has(file)),
     gameRules: files.some(file => /^templates\/games\/.*\.(?:html?|[cm]?js|ts)$/.test(file)),
     dockerSmoke: full && (files.length === 0 || files.some(dockerSmokePath)),
-    gamePackage: full && (files.length === 0 || files.some(gamePackagePath)),
+    gamePackage: full && (files.length === 0 || files.some(file => gamePackagePath(file, repoRoot))),
     windowsShim: full && (files.length === 0 || files.some(windowsShimPath)),
   };
 }
@@ -269,7 +370,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (process.argv[2] === '--check-docs') {
     await checkDocs(JSON.parse(process.env.CHANGED_DOCS));
   } else {
-    let scope = classifyChanges([]);
+    const baseRef = process.env.PR_BASE_REF || process.env.GITHUB_BASE_REF || '';
+    const protectedTarget = process.env.GITHUB_EVENT_NAME !== 'pull_request' || PROTECTED_PR_BASES.has(baseRef);
+    let scope = classifyChanges([], { protectedTarget });
     const base = process.env.GITHUB_EVENT_NAME === 'pull_request'
       ? execFileSync('git', ['rev-parse', 'HEAD^1'], { encoding: 'utf8' }).trim()
       : process.env.BASE_SHA;
@@ -277,7 +380,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const available = spawnSync('git', ['cat-file', '-e', `${base}^{commit}`]).status === 0;
       const files = available ? execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
         .split('\0').filter(Boolean) : [];
-      scope = classifyChanges(files);
+      scope = classifyChanges(files, { protectedTarget });
       const initialFull = scope.full;
       if (!scope.full) {
         for (const file of scope.documents) {
