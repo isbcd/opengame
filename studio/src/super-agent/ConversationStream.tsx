@@ -1026,7 +1026,7 @@ export function ConversationStream({
   const getGameRemixPrompt = useCallback((game: GameCard) => (
     t('Make a game based on {title}.', { title: localizedGameTitle(game, locale) })
   ), [locale, t]);
-  const fillExampleDraft = useCallback((next: string, source: 'game' | 'suggestion' = 'suggestion') => {
+  const fillExampleDraft = useCallback((next: string, source: 'game' | 'suggestion' | 'template' = 'suggestion') => {
     exampleDraftRef.current = next ? { text: next, source } : null;
     setText(next);
     composerRef.current?.setPlainText(next);
@@ -1040,10 +1040,18 @@ export function ConversationStream({
     fillExampleDraft(next, 'game');
   }, [fillExampleDraft, text]);
 
-  const applyDraftExample = useCallback((next: string, action: 'append' | 'remix' = 'append') => {
+  const applyDraftExample = useCallback((next: string, action: 'append' | 'remix' | 'template' = 'append') => {
     const editor = composerRef.current;
     if (!editor) return '';
     const draft = editor.getSnapshot();
+    if (action === 'template') {
+      const example = exampleDraftRef.current;
+      if (draft.mentions.length || (draft.text.trim() && !(example?.source === 'template' && hasUntouchedExample(draft, example)))) {
+        return draft.text;
+      }
+      fillExampleDraft(next, 'template');
+      return next;
+    }
     const manual = manualDraft(draft, exampleDraftRef.current);
     if (!manual.text.trim() && !manual.mentions.length) {
       fillExampleDraft(next, action === 'remix' ? 'game' : 'suggestion');
@@ -1918,6 +1926,10 @@ export function ConversationStream({
     }
     if (!updatePickedResources([...current, item]).includes(item)) return false;
     clearHomeStarterForTemplate([item]);
+    if (activeModeId === 'design' && item.kind === 'design-template') {
+      const prompt = item.examplePrompt?.trim() || t('Adapt the "{title}" template for my project.', { title: item.title });
+      applyDraftExample(prompt, 'template');
+    }
     if (item.kind === 'motion-template') {
       if (activeModeId === 'motion') updateModeOptions({ motionEngine: 'motion' });
       else if (activeModeId === 'media') updateModeOptions({ mediaSubMode: 'motion' });

@@ -1,7 +1,7 @@
 import type { ComposerSnapshot } from './ComposerPromptEditor';
 
 export type ComposerExample = {
-  source: 'game' | 'suggestion' | 'appended';
+  source: 'game' | 'suggestion' | 'template' | 'appended';
   text: string;
   addedBreak?: boolean;
 };
