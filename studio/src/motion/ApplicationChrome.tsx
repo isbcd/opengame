@@ -177,10 +177,33 @@ export function ApplicationAccountMenu({
   const activeWorkspace = signedIn ? account?.activeWorkspace ?? null : null;
   const workspaces = signedIn ? (account?.workspaces ?? (activeWorkspace ? [activeWorkspace] : [])) : [];
   const canInviteMembers = Boolean(activeWorkspace) && canInviteWorkspaceMembers(signedIn, activeWorkspace);
-  const switchWorkspace = async (workspaceId: string) => {
+  const lastObservedWorkspaceIdRef = useRef<string | null>(null);
+  const manualSwitchInFlightRef = useRef(false);
+  useEffect(() => {
+    const currentId = activeWorkspace?.id ?? null;
+    if (!signedIn || !currentId) {
+      lastObservedWorkspaceIdRef.current = null;
+      return;
+    }
+    const previousId = lastObservedWorkspaceIdRef.current;
+    lastObservedWorkspaceIdRef.current = currentId;
+    if (!previousId || previousId === currentId || manualSwitchInFlightRef.current) return;
+    // Server recovered a revoked/removed workspace back to personal workspace (OPEND-8359):
+    // leave any stale workspace-scoped entity route cleanly and notify mounted surfaces.
+    const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
+    void (async () => {
+      if (exitHref) {
+        await navigateWorkspaceHistory(exitHref, true);
+      }
+      window.dispatchEvent(new Event('motion:account-changed'));
+      notifyProvidersChanged();
+    })();
+  }, [signedIn, activeWorkspace?.id]);
+  const switchWorkspace = async (workspaceId: string, _externalWorkspaceId?: string | null) => {
     if (!workspaceId || workspaceId === activeWorkspace?.id) return;
     if (!confirmWorkspaceSwitchIfDirty(locale.toLowerCase().startsWith('zh'))) return;
     trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
+    manualSwitchInFlightRef.current = true;
     try {
       // Single authoritative session write with CAS guard against concurrent cross-tab switches
       // (OPEND-8266 review #01, decoupled at `/api/account/*` per architecture review 2/3).
@@ -199,17 +222,24 @@ export function ApplicationAccountMenu({
         // broadcasting a false switch success.
         const conflict = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
         if (conflict?.activeWorkspace?.id) {
+          lastObservedWorkspaceIdRef.current = conflict.activeWorkspace.id;
           syncHostedActiveWorkspace(conflict.activeWorkspace);
         }
         window.dispatchEvent(new Event('motion:account-resync'));
         return;
       }
-      if (!res.ok) return;
+      if (!res.ok) {
+        // Stale/removed team clicked (403/404): refresh account state so removed team disappears and UI recovers.
+        manualSwitchInFlightRef.current = false;
+        void refresh(true, true);
+        return;
+      }
       const payload = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
       const nextWorkspace = payload?.activeWorkspace?.id
         ? payload.activeWorkspace
         : workspaces.find(w => w.id === workspaceId) ?? null;
       if (nextWorkspace) {
+        lastObservedWorkspaceIdRef.current = nextWorkspace.id;
         syncHostedActiveWorkspace(nextWorkspace);
       }
       const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
@@ -220,6 +250,8 @@ export function ApplicationAccountMenu({
       notifyProvidersChanged();
     } catch {
       // Keep menu resilient on transient network errors.
+    } finally {
+      manualSwitchInFlightRef.current = false;
     }
   };
   const openTeamConsole = (intent: 'members' | 'invite' | 'create') => {

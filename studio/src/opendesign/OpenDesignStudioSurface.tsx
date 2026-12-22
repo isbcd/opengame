@@ -61,6 +61,8 @@ export interface OpenDesignStudioSurfaceProps {
   onNavigateDesign: (next: { scene: DesignSceneTarget; projectId: string | null }, replace?: boolean) => void;
   onOpenSuperAgentDesign?: (moduleId: SuperAgentDesignModuleId) => void;
   onAttachResource?: (attachment: SuperAgentResourceAttachment) => void;
+  onSelectImageCategory?: () => void;
+  onSelectScenarioCategory?: (scenario: string) => void;
   onAttachAnnotations?: (attachments: SuperAgentResourceAttachment[]) => boolean | void;
   onActiveProjectAccessChange?: (access: ActiveDesignProjectAccess | null) => void;
   onToggleFullscreen?: (fullscreen: boolean) => void;
@@ -120,6 +122,8 @@ export default function OpenDesignStudioSurface({
   onNavigateDesign,
   onOpenSuperAgentDesign,
   onAttachResource,
+  onSelectImageCategory,
+  onSelectScenarioCategory,
   onAttachAnnotations,
   onActiveProjectAccessChange,
   onToggleFullscreen,
@@ -358,6 +362,11 @@ export default function OpenDesignStudioSurface({
   const handleAttachTemplate = useCallback(
     (item: DesignTemplate) => {
       if (!onAttachResource) return;
+      const isZh = locale.toLowerCase().startsWith('zh');
+      const desc = item.description?.trim();
+      const prompt = isZh
+        ? (desc ? `基于「${item.title}」模板进行创作：${desc}` : `基于「${item.title}」模板进行创作。`)
+        : (desc ? `Adapt the "${item.title}" template: ${desc}` : `Adapt the "${item.title}" template for my project.`);
       onAttachResource({
         id: item.templateId,
         kind: 'design-template',
@@ -366,9 +375,10 @@ export default function OpenDesignStudioSurface({
         scenario: item.scenario ?? undefined,
         previewUrl: item.previewPosterUrl ?? undefined,
         tags: item.tags ? [...item.tags] : undefined,
+        prompt,
       });
     },
-    [onAttachResource],
+    [locale, onAttachResource],
   );
 
   const handleAttachSystem = useCallback(
@@ -436,6 +446,8 @@ export default function OpenDesignStudioSurface({
                 externalReloadKey={externalReloadKey}
                 onAttachTemplate={onAttachResource ? handleAttachTemplate : undefined}
                 onAttachSystem={onAttachResource ? handleAttachSystem : undefined}
+                onSelectImageCategory={onSelectImageCategory}
+                onSelectScenarioCategory={onSelectScenarioCategory}
                 workspaceRevoked={workspaceRevoked}
                 onUnsavedDraftChange={setHasUnsavedDraft}
                 onActiveProjectAccessChange={onActiveProjectAccessChange}

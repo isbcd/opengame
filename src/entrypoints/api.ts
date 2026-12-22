@@ -5965,14 +5965,16 @@ export function createApiApp(deps: CreateApiAppDeps): {
           authPassed = true;
         });
         if (!authPassed) {
-          if (authRes && (!isGuestFallbackRoute || authRes.status !== 401)) {
+          const canDegradeStatus = authRes?.status === 401 || authRes?.status === 404;
+          if (authRes && (!isGuestFallbackRoute || !canDegradeStatus)) {
             return authRes;
           }
           await next();
           return;
         }
       } catch (err) {
-        if (!isGuestFallbackRoute || !isCloudError(err) || err.status !== 401) {
+        const canDegradeErr = isCloudError(err) && (err.status === 401 || err.code === 'PROJECT_NOT_FOUND');
+        if (!isGuestFallbackRoute || !canDegradeErr) {
           throw err;
         }
         await next();

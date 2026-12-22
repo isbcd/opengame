@@ -15,7 +15,11 @@ import {
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
-import { mapAmrRoleToMotionRole, type AmrIdentityClient } from './amr-identity.ts';
+import {
+  mapAmrRoleToMotionRole,
+  type AmrIdentityClient,
+} from './amr-identity.ts';
+import { syncAmrPilotSessionWorkspaceCache } from './amr-pilot-auth.ts';
 import { createDevTenantProvisioner, verifyDevPat } from './dev-auth.ts';
 import {
   buildOAuth21Config,
@@ -33,6 +37,7 @@ import {
   isMutatingMethod,
   parseCookies,
   resolveBrowserSession,
+  sessionCacheKey,
   verifyCsrfOrigin,
 } from './session.ts';
 import {
@@ -390,10 +395,24 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
     const sessionCookie = readBrowserSessionToken(cookies);
     if (sessionCookie) {
       try {
+        let missingTeamWorkspaceId: string | undefined;
+        const canAutoRecoverRevokedTeam =
+          !requestedWorkspaceId &&
+          (c.req.method === 'GET' ||
+            c.req.method === 'HEAD' ||
+            c.req.path === '/motion-api/account/workspaces/switch' ||
+            c.req.path === '/api/account/workspaces/switch');
         const resolved = await resolveBrowserSession(deps.store, sessionCookie, {
           authMode: deps.config.AUTH_MODE,
           requestedWorkspaceId,
           cache: deps.cache,
+          onMissingSelection: canAutoRecoverRevokedTeam
+            ? async (userId, workspaceId) => {
+                missingTeamWorkspaceId = workspaceId;
+                const remaining = await deps.store.listUserWorkspaces(userId);
+                return (remaining.find((w) => w.workspaceType !== 'team') ?? remaining[0])?.id;
+              }
+            : undefined,
         });
         if (!resolved) {
           return c.json(
@@ -412,16 +431,20 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
             403,
           );
         }
-        const canAutoRecoverRevokedTeam =
-          !requestedWorkspaceId &&
-          (c.req.method === 'GET' ||
-            c.req.method === 'HEAD' ||
-            c.req.path === '/motion-api/account/workspaces/switch' ||
-            c.req.path === '/api/account/workspaces/switch');
         let auth: AuthContext;
         try {
           auth = await finalizeAuthContext(deps, resolved.auth, 'web');
-          if (
+          if (missingTeamWorkspaceId && auth.sessionId && auth.workspaceId !== missingTeamWorkspaceId) {
+            await deps.store
+              .updateSessionWorkspace(auth.sessionId, auth.workspaceId, missingTeamWorkspaceId)
+              .catch(() => {});
+            await syncSessionCachesAfterWorkspaceSwitch(
+              deps.cache,
+              resolved.tokenHash,
+              auth.externalWorkspaceId,
+            );
+            c.header('X-OpenMotion-Workspace-Recovered', '1');
+          } else if (
             canAutoRecoverRevokedTeam &&
             resolved.auth.workspaceType === 'team' &&
             auth.workspaceType === 'personal' &&
@@ -436,6 +459,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
               resolved.tokenHash,
               auth.externalWorkspaceId,
             );
+            c.header('X-OpenMotion-Workspace-Recovered', '1');
           }
         } catch (finalizeError) {
           if (
@@ -454,6 +478,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
             );
             if (!recovered) throw finalizeError;
             auth = { ...recovered, entry: 'web' };
+            c.header('X-OpenMotion-Workspace-Recovered', '1');
           } else {
             throw finalizeError;
           }

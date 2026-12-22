@@ -216,6 +216,7 @@ function toSavedProject(row: typeof projects.$inferSelect): SavedProject {
     ...(row.templateId ? { templateId: row.templateId } : {}),
     visibility: row.visibility ?? 'team',
     ownerUserId: row.ownerUserId ?? null,
+    ...(row.revision?.trim() ? { revision: row.revision.trim() } : {}),
     createdAt: row.createdAt.getTime(),
     openedAt: row.openedAt.getTime(),
     ...(row.trashedAt ? { trashedAt: row.trashedAt.getTime() } : {}),
