@@ -2,6 +2,7 @@ import type { ExploreCampaign } from '../motion/campaignAttribution';
 import { Suspense, useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
 import { usePrivateCacheEpoch } from '../utils/cloudRuntime';
+import { ShortDramaPreview } from './ShortDramaPreview';
 import type { GameCard } from '../../../shared/game-contract';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { ScenarioId } from '../../../shared/scenarios';
@@ -413,13 +414,7 @@ export function RouteViewport({
 
       {page.shortDrama && !templatesPage && !settings && (
         <div className="om-explore-host om-route-surface">
-          <iframe
-            className="om-short-drama-preview"
-            title={t('Short Drama Studio')}
-            sandbox="allow-scripts"
-            allow="autoplay"
-            src="/short-drama-preview/index.html"
-          />
+          <ShortDramaPreview title={t('Short Drama Studio')} />
         </div>
       )}
 
