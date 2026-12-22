@@ -400,9 +400,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         ...(workId ? { work_id: workId } : {}),
         ...(chatId ? { chat_id: chatId } : {}),
         ...(turnId ? { turn_id: turnId } : {}),
-      },
-      claimedJob?.inputPayload?.attemptNo === attemptNo ? undefined : { generationGap: 'invalid_attempt' },
-    );
+      }, claimedJob?.inputPayload?.attemptNo === attemptNo ? undefined : { generationGap: 'invalid_attempt' });
   };
   const publishProgress = async (
     state: JobProgressEvent['state'],
