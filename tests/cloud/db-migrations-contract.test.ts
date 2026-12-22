@@ -11,12 +11,15 @@ import { createDbHandle, createDbPool } from '../../src/db/client.ts';
 import { createMigrationPool, runMigrations } from '../../src/db/migrate.ts';
 import { createPgStudioProductStore } from '../../src/services/studio-products.ts';
 import { createBrowserSession, resolveBrowserSession, revokeSessionLineage } from '../../src/auth/session.ts';
+import { registerQuotaMigrationTests } from './quota-migration-cases.ts';
 import { sessionLineageRoot } from '../../src/auth/session-lineage-store.ts';
 import { createPgAuthStore, InMemoryAuthCache } from '../../src/auth/store.ts';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('../../src/db/migrations', import.meta.url));
 const JOURNAL_PATH = path.join(MIGRATIONS_DIR, 'meta', '_journal.json');
 const ONLINE_DB_URL = process.env.OPENMOTION_TEST_DATABASE_URL || process.env.TEST_DATABASE_URL;
+
+registerQuotaMigrationTests(ONLINE_DB_URL);
 
 const CORE_CLOUD_TABLES = [
   'users',

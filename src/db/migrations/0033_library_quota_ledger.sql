@@ -1,23 +1,26 @@
--- Writers can reach workspace foreign keys in different orders. A failed attempt releases every partial lock.
+-- A failed attempt must release every partial lock before retrying, regardless of writer order.
 DO $lock$
 DECLARE
   deadline timestamptz := clock_timestamp() + interval '5 seconds';
+  target text;
 BEGIN
   LOOP
     BEGIN
-      LOCK TABLE assets, asset_versions, upload_tickets IN SHARE ROW EXCLUSIVE MODE NOWAIT;
-      IF to_regclass('public.library_quota_ledger') IS NOT NULL THEN
-        LOCK TABLE library_quota_ledger IN SHARE ROW EXCLUSIVE MODE NOWAIT;
-      END IF;
-      IF to_regclass('public.library_quota_reservations') IS NOT NULL THEN
-        LOCK TABLE library_quota_reservations IN ACCESS EXCLUSIVE MODE NOWAIT;
-      END IF;
-      LOCK TABLE workspaces IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      FOREACH target IN ARRAY ARRAY['assets', 'asset_versions', 'upload_tickets', 'library_quota_ledger', 'workspaces'] LOOP
+        IF to_regclass('public.' || target) IS NOT NULL THEN
+          EXECUTE format('LOCK TABLE public.%I IN SHARE ROW EXCLUSIVE MODE NOWAIT', target);
+        END IF;
+      END LOOP;
+      FOREACH target IN ARRAY ARRAY['library_quota_reservations'] LOOP
+        IF to_regclass('public.' || target) IS NOT NULL THEN
+          EXECUTE format('LOCK TABLE public.%I IN ACCESS EXCLUSIVE MODE NOWAIT', target);
+        END IF;
+      END LOOP;
       EXIT;
     EXCEPTION WHEN lock_not_available THEN
       IF clock_timestamp() >= deadline THEN RAISE; END IF;
     END;
-    PERFORM pg_sleep(0.025);
+    PERFORM pg_sleep(0.010);
   END LOOP;
 END;
 $lock$;

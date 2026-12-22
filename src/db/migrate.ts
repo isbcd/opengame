@@ -55,6 +55,10 @@ export async function runMigrations(options: RunMigrationsOptions = {}): Promise
     try {
       const client = await pool.connect();
       try {
+        const { rows } = await client.query('SHOW server_version_num');
+        if (Number(rows[0].server_version_num) < 140000) {
+          throw new Error('PostgreSQL 14 or later is required for CREATE OR REPLACE TRIGGER.');
+        }
         // Bound DDL lock waits without timing out replicas waiting for the startup advisory lock.
         await client.query("SET lock_timeout = '5s'");
         await migrate(drizzle(client), { migrationsFolder });
