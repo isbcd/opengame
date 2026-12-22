@@ -102,6 +102,49 @@ describe('freeAssetPrompt', () => {
     expect(onApplyTemplate).not.toHaveBeenCalled();
   });
 
+  it('does not delete unrelated draft lines that mention an asset id', () => {
+    const manualText = `make a game\nKeep ${knight.id} in this note`;
+    const manual: ComposerSnapshot = {
+      text: manualText,
+      segments: [{ type: 'text', text: manualText }],
+      mentions: [],
+    };
+
+    expect(removeFreeAssetPromptFromSnapshot(manual, knightPrompt, knight.id)).toBe(manual);
+
+    const onToggleAttachment = vi.fn(() => false);
+    const onPickPrompt = vi.fn();
+    toggleFreeGameAssetSelection({
+      prompt: knightPrompt,
+      asset: knight,
+      composerText: manualText,
+      onToggleAttachment,
+      onPickPrompt,
+      onApplyTemplate: vi.fn(),
+    });
+
+    expect(onPickPrompt).not.toHaveBeenCalled();
+  });
+
+  it('preserves paragraph breaks around mentions when removing a prompt line', () => {
+    const snapshot: ComposerSnapshot = {
+      text: `@Knight\nmake a game\n${knightPrompt}`,
+      segments: [
+        { type: 'mention', attachmentKey: 'asset:note-1', label: 'Knight', kind: 'asset' },
+        { type: 'text', text: `\nmake a game\n${knightPrompt}` },
+      ],
+      mentions: [{ id: 'note-1', kind: 'asset', title: 'Knight' }],
+    };
+
+    const result = removeFreeAssetPromptFromSnapshot(snapshot, knightPrompt, knight.id);
+
+    expect(result.text).toBe('@Knight\nmake a game');
+    expect(result.segments).toEqual([
+      { type: 'mention', attachmentKey: 'asset:note-1', label: 'Knight', kind: 'asset' },
+      { type: 'text', text: '\nmake a game' },
+    ]);
+  });
+
   it('localizes follow-up placeholders in non-English locales', async () => {
     await ensureLocaleNamespaces('ja', ['core', 'super-agent']);
     const jaPlaceholders = getFollowUpPlaceholders('design', (msg, vals, ctx) => translate('ja', msg, vals, ctx));
