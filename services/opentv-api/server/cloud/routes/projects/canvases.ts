@@ -23,11 +23,43 @@ export function canvases(db: Pool) {
   });
 
   app.post(list, async c => {
-    const input = await body(c, z.object({ graph: graph.optional(), nodePositions: positions.optional() }));
+    const input = await body(
+      c,
+      z.object({
+        name: z.string().trim().min(1).max(120).optional(),
+        graph: graph.optional(),
+        nodePositions: positions.optional(),
+      }),
+    );
+    const workspaceId = c.get('actor').workspaceId;
+    const projectId = c.req.param('project');
+    const rawGraph = input.graph ?? {};
+    const providedName =
+      typeof rawGraph.name === 'string' && rawGraph.name.trim()
+        ? rawGraph.name.trim()
+        : input.name;
+    let resolvedName = providedName;
+    if (!resolvedName) {
+      const existing = await db.query<{ graph: { name?: unknown } | null }>(
+        `SELECT graph FROM tv_canvases WHERE workspace_id = $1 AND project_id = $2`,
+        [workspaceId, projectId],
+      );
+      const usedNames = new Set(
+        existing.rows
+          .map(row => (typeof row.graph?.name === 'string' ? row.graph.name.trim().toLowerCase() : ''))
+          .filter(Boolean),
+      );
+      let index = Math.max(1, existing.rows.length + 1);
+      while (usedNames.has(`canvas ${index}`)) {
+        index += 1;
+      }
+      resolvedName = `Canvas ${index}`;
+    }
+    const nextGraph = { ...rawGraph, name: resolvedName };
     const { rows } = await db.query(`INSERT INTO tv_canvases(workspace_id, project_id, canvas_id, graph, node_positions)
       SELECT workspace_id, project_id, $3, $4, $5 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2
-      RETURNING ${canvasFields}`, [c.get('actor').workspaceId, c.req.param('project'), randomUUID(),
-      input.graph ?? {}, input.nodePositions ?? {}]);
+      RETURNING ${canvasFields}`, [workspaceId, projectId, randomUUID(),
+      nextGraph, input.nodePositions ?? {}]);
     return rows.length ? c.json(rows[0], 201) : c.notFound();
   });
 
