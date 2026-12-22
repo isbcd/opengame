@@ -347,7 +347,12 @@ export function CloudDocument(props: Props) {
     setError('');
   }, [writable, saving, agentBusy, controller]);
 
-  const save = useCallback(async (content: string, manual = visual, overwrite = false) => {
+  const save = useCallback(async (
+    content: string,
+    manual = visual,
+    overwrite = false,
+    telemetrySaveMode?: 'visual' | 'manual',
+  ) => {
     if (!writable || saving || agentBusy) return false;
     if (!overwrite && hasConflict) return false;
     if (html && !hasVisibleBodyContent(content)) {
@@ -387,6 +392,7 @@ export function CloudDocument(props: Props) {
         source: manual ? 'visual' : 'manual',
         label: path,
         ...(expectedRevision !== undefined && { expectedRevision }),
+        ...(telemetrySaveMode !== undefined && { telemetrySaveMode }),
       });
       stagedAssetsRef.current = new Map();
       setStagedAssets(stagedAssetsRef.current);
@@ -1142,7 +1148,9 @@ export function CloudDocument(props: Props) {
             slideIndex={Math.min(speakerNotes.slideIndex, slideCount - 1)}
             slideCount={slideCount}
             readOnly={!canSave || Boolean(cloud.workspaceReadOnly) || state.hasUnsavedChanges}
-            onSave={updated => save(updated, true)}
+            // Keep wire source='visual' so saving notes does not bump documentRevision and remount the deck iframe,
+            // while classifying failure/lost-draft telemetry as 'manual' to match unsavedNotes tracking.
+            onSave={updated => save(updated, true, false, 'manual')}
           />
         )}
         {writable && !visualEditing && !showAnnotateControls && (source || state.hasUnsavedChanges) && (

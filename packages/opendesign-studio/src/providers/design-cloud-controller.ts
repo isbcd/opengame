@@ -17,6 +17,8 @@ type RemoteState = DesignProjectState & { projectMode?: ProjectMode };
 type Draft = Omit<DesignSnapshotInput, 'expectedRevision' | 'requestId'> & {
   expectedRevision?: string | number;
   requestId?: string;
+  /** Local-only telemetry mode when wire `source` stays `'visual'` to avoid document remounts. */
+  telemetrySaveMode?: 'visual' | 'manual';
 };
 
 export interface DesignCloudConflict {
@@ -319,6 +321,7 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
     write: () => Promise<DesignSnapshotResult>,
     onSuccess: DesignCloudControllerOptions['onSaved'],
     save?: DesignSnapshotInput,
+    telemetrySaveMode?: 'visual' | 'manual',
   ) {
     if (disposed || !state.project) throw new Error('Project session is not active');
     if (state.projectMode === 'archived' || state.project.projectMode === 'archived') {
@@ -340,7 +343,7 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
       result = await write();
     } catch (error) {
       if (save) {
-        const saveMode: 'visual' | 'manual' = save.source === 'visual' ? 'visual' : 'manual';
+        const saveMode: 'visual' | 'manual' = telemetrySaveMode ?? (save.source === 'visual' ? 'visual' : 'manual');
         const { statusCode, errorCode } = classifyDesignSaveError(error);
         if (!disposed) {
           lastSaveFailure = {
@@ -401,7 +404,7 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
 
   async function saveSnapshot(draft: Draft) {
     if (disposed || !state.headRevision || mutating) throw new Error('Project session cannot save now');
-    const { requestId, expectedRevision = state.headRevision, ...changes } = draft;
+    const { requestId, expectedRevision = state.headRevision, telemetrySaveMode, ...changes } = draft;
     // A changed payload or base is a different operation, even after a lost response.
     const key = JSON.stringify({ expectedRevision: String(expectedRevision), ...changes }, (_, value) =>
       value && typeof value === 'object' && !Array.isArray(value)
@@ -410,7 +413,7 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
     const id = requestId ?? (retry?.key === key ? retry.requestId : crypto.randomUUID());
     retry = { key, requestId: id };
     const input = { ...changes, expectedRevision, requestId: id };
-    return mutate(() => client.saveSnapshot(projectId, input), options.onSaved, input);
+    return mutate(() => client.saveSnapshot(projectId, input), options.onSaved, input, telemetrySaveMode);
   }
 
   function restoreVersion(versionId: string, opts: { requestId?: string; message?: string } = {}) {
