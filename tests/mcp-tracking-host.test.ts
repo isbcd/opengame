@@ -408,17 +408,41 @@ test('Design Studio tool & SuperAgent scenario extraction covers all 9 tasks and
     false,
   );
 
-  // Mixed chat regression: old design project MUST NOT leak into a later game turn or game feedback
+  // Mixed chat regression: old design project MUST NOT leak into later non-design turns or feedback,
+  // and realistic stored Design Studio Image Artwork messages (marker in hiddenInstructions) resolve cleanly.
   const mixedArtifacts = [
     { kind: 'design-project', projectId: 'd1', scenario: 'deck', createdAt: 1000 },
     { kind: 'game-project', projectId: 'g1', createdAt: 2000 },
   ];
+  const hiddenBoilerplate =
+    'If this workflow matches the current user request, use its settings according to the structured option sources. An untouched setting is only a fallback.';
   const mixedMessages = [
-    { id: 'u1', role: 'user', text: '[Mode: Design Studio · Slide deck]\nCreate a pitch deck', createdAt: 900 },
+    {
+      id: 'u1',
+      role: 'user',
+      text: 'Create a pitch deck',
+      mode: 'design',
+      hiddenInstructions: `${hiddenBoilerplate}\n[Mode: Design Studio · HTML Design | Module: Slide deck (scenario=deck) | Format: Slides (16:9)]`,
+      createdAt: 900,
+    },
     { id: 'a1', role: 'assistant', text: 'Done deck', createdAt: 1100 },
-    { id: 'u2', role: 'user', text: '[Mode: Game]\nNow build a space shooter', createdAt: 1900 },
+    {
+      id: 'u2',
+      role: 'user',
+      text: 'Now build a space shooter',
+      mode: 'game',
+      hiddenInstructions: `${hiddenBoilerplate}\n[Mode: Game Studio | Genre: Shooter]`,
+      createdAt: 1900,
+    },
     { id: 'a2', role: 'assistant', text: 'Done game', createdAt: 2100 },
-    { id: 'u3', role: 'user', text: '[Mode: Design Studio · Format: Image]\nGenerate a minimalist icon', createdAt: 3000 },
+    {
+      id: 'u3',
+      role: 'user',
+      text: 'Generate a minimalist icon',
+      mode: 'design',
+      hiddenInstructions: `${hiddenBoilerplate}\n[Mode: Design Studio · Image Artwork | Scene: Text to Image | Style: Minimalist]`,
+      createdAt: 3000,
+    },
     { id: 'a3', role: 'assistant', text: 'Done image', createdAt: 3100 },
   ];
 
@@ -443,14 +467,24 @@ test('Design Studio tool & SuperAgent scenario extraction covers all 9 tasks and
     { design_scenario: 'deck' },
   );
   assert.deepEqual(
-    resolveSuperAgentFeedbackDesignScenario({
-      rawTurnId: 'a1',
-      messages: mixedMessages,
+    await resolveSuperAgentTurnDesignScenario({
+      touchedDesignIds: [],
       artifacts: mixedArtifacts,
-      inferredScene: 'slides',
-      safeIntent: 'game',
+      messages: mixedMessages,
+      turnUserMessageId: 'u3',
+      safeIntent: 'image',
     }),
-    { design_scenario: 'deck' },
+    { design_scenario: 'image' },
+  );
+  assert.deepEqual(
+    await resolveSuperAgentTurnDesignScenario({
+      touchedDesignIds: [],
+      artifacts: [],
+      messages: mixedMessages.slice(0, 2),
+      turnUserMessageId: 'u1',
+      safeIntent: 'image',
+    }),
+    {},
   );
   assert.deepEqual(
     resolveSuperAgentFeedbackDesignScenario({
@@ -467,10 +501,82 @@ test('Design Studio tool & SuperAgent scenario extraction covers all 9 tasks and
       rawTurnId: 'a3',
       messages: mixedMessages,
       artifacts: mixedArtifacts,
-      inferredScene: 'image',
+      inferredScene: 'general',
       safeIntent: 'image',
     }),
     { design_scenario: 'image' },
+  );
+  assert.deepEqual(
+    resolveSuperAgentFeedbackDesignScenario({
+      rawTurnId: 'a-bare-img',
+      messages: [
+        { id: 'u-bare-img', role: 'user', text: 'Create a poster', hiddenInstructions: `${hiddenBoilerplate}\n[Mode: Design Studio]`, createdAt: 4000 },
+        { id: 'a-bare-img', role: 'assistant', text: 'Done poster', createdAt: 4100 },
+      ],
+      artifacts: [],
+      inferredScene: 'general',
+      safeIntent: 'image',
+    }),
+    { design_scenario: 'image' },
+  );
+
+  // Mixed chat with real gateway feedback scenes ('game' | 'general') and coding/video follow-ups
+  const deckOnlyArtifacts = [
+    { kind: 'design-project', projectId: 'd1', scenario: 'deck', createdAt: 1000 },
+  ];
+  const deckThenCodingMessages = [
+    mixedMessages[0]!,
+    mixedMessages[1]!,
+    { id: 'u-code', role: 'user', text: 'Refactor the parser tests', createdAt: 1900 },
+    { id: 'a-code', role: 'assistant', text: 'Updated tests', createdAt: 2100 },
+  ];
+  assert.deepEqual(
+    resolveSuperAgentFeedbackDesignScenario({
+      rawTurnId: 'a-code',
+      messages: deckThenCodingMessages,
+      artifacts: deckOnlyArtifacts,
+      inferredScene: 'general',
+      safeIntent: 'coding',
+    }),
+    {},
+  );
+  assert.deepEqual(
+    resolveSuperAgentFeedbackDesignScenario({
+      rawTurnId: 'a-code',
+      messages: deckThenCodingMessages,
+      artifacts: deckOnlyArtifacts,
+      inferredScene: 'general',
+      safeIntent: 'video',
+    }),
+    {},
+  );
+  assert.deepEqual(
+    resolveSuperAgentFeedbackDesignScenario({
+      rawTurnId: 'a1',
+      messages: deckThenCodingMessages,
+      artifacts: deckOnlyArtifacts,
+      inferredScene: 'general',
+      safeIntent: 'coding',
+    }),
+    { design_scenario: 'deck' },
+  );
+  const deckThenCodingThenImageMessages = [
+    mixedMessages[0]!,
+    mixedMessages[1]!,
+    { id: 'u-code-mode', role: 'user', text: 'Fix the CLI script', mode: 'coding', createdAt: 1900 },
+    { id: 'a-code-mode', role: 'assistant', text: 'Fixed script', createdAt: 2100 },
+    mixedMessages[4]!,
+    mixedMessages[5]!,
+  ];
+  assert.deepEqual(
+    resolveSuperAgentFeedbackDesignScenario({
+      rawTurnId: 'a-code-mode',
+      messages: deckThenCodingThenImageMessages,
+      artifacts: deckOnlyArtifacts,
+      inferredScene: 'general',
+      safeIntent: 'image',
+    }),
+    {},
   );
 
   // End-to-end DesignProjectService create + duplicate threads workSubCategory to Cloud Tracking bridge

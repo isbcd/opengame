@@ -12,11 +12,20 @@ interface MinimalChatMessage {
   readonly id: string;
   readonly role: string;
   readonly text?: string;
+  readonly hiddenInstructions?: string;
+  readonly mode?: string;
+  readonly contextTags?: readonly {
+    readonly kind?: string;
+    readonly optionKey?: string;
+    readonly designScenario?: string;
+  }[];
   readonly trackingTurnId?: string;
   readonly createdAt?: number;
 }
 
 const NON_DESIGN_SCENES = new Set(['game', 'video', 'motion', 'audio', 'coding', 'research']);
+const NON_DESIGN_MODES = new Set(['game', 'video', 'motion', 'media', 'audio', 'coding', 'research']);
+const DESIGN_STUDIO_MODE_LINE_RE = /^\[Mode:\s*Design Studio([^\]]*)\]/im;
 
 function isPrimaryWorkArtifact(artifact: MinimalChatArtifact): boolean {
   return artifact.kind === 'game-project'
@@ -24,10 +33,37 @@ function isPrimaryWorkArtifact(artifact: MinimalChatArtifact): boolean {
     || artifact.kind === 'design-project';
 }
 
-function isDesignStudioImagePrompt(userText: string | undefined, intentOrScene: string | undefined): boolean {
-  const trimmed = (userText ?? '').trim();
-  if (!/^\[Mode:\s*Design Studio\b/i.test(trimmed)) return false;
-  return intentOrScene === 'image' || /\bFormat:\s*Image\b/i.test(trimmed);
+function isNonDesignMode(mode: string | undefined): boolean {
+  return Boolean(mode && NON_DESIGN_MODES.has(mode.trim().toLowerCase()));
+}
+
+function hasDesignStudioImageContextTags(tags: MinimalChatMessage['contextTags']): boolean {
+  if (!tags?.length) return false;
+  if (tags.some(tag => Boolean(tag.designScenario) || tag.optionKey === 'designScenario')) return false;
+  return tags.some(tag => tag.optionKey === 'designFormat') && tags.some(tag => tag.optionKey === 'imageScene');
+}
+
+function isDesignStudioImagePrompt(
+  userMsg: MinimalChatMessage | undefined,
+  intentOrScene: string | undefined,
+): boolean {
+  if (!userMsg) return false;
+  for (const source of [userMsg.hiddenInstructions, userMsg.text]) {
+    if (!source) continue;
+    const match = DESIGN_STUDIO_MODE_LINE_RE.exec(source);
+    if (!match) continue;
+    const details = match[1] ?? '';
+    if (/\bImage Artwork\b/i.test(details) || /\bFormat:\s*Image\b/i.test(details)) {
+      return true;
+    }
+    if (/\bHTML Design\b/i.test(details)) {
+      return false;
+    }
+    if (intentOrScene === 'image') {
+      return true;
+    }
+  }
+  return userMsg.mode === 'design' && hasDesignStudioImageContextTags(userMsg.contextTags);
 }
 
 async function safeLookupScenario(
@@ -72,16 +108,20 @@ export async function resolveSuperAgentTurnDesignScenario(input: {
     if (isDesignScenario(scenario)) return { design_scenario: scenario };
   }
 
-  if (input.safeIntent && NON_DESIGN_SCENES.has(input.safeIntent)) {
-    return {};
-  }
-
   const turnUserMsg = input.turnUserMessageId
     ? input.messages.find(m => m.id === input.turnUserMessageId)
     : [...input.messages].reverse().find(m => m.role === 'user');
 
-  if (isDesignStudioImagePrompt(turnUserMsg?.text, input.safeIntent)) {
+  if (isNonDesignMode(turnUserMsg?.mode)) {
+    return {};
+  }
+
+  if (isDesignStudioImagePrompt(turnUserMsg, input.safeIntent)) {
     return { design_scenario: 'image' };
+  }
+
+  if (input.safeIntent && NON_DESIGN_SCENES.has(input.safeIntent)) {
+    return {};
   }
 
   const latestPrimary = [...input.artifacts].reverse().find(isPrimaryWorkArtifact);
@@ -140,17 +180,33 @@ export function resolveSuperAgentFeedbackDesignScenario(input: {
   }
 
   const ratedUserMsg = ratedUserIdx >= 0 ? messages[ratedUserIdx] : undefined;
+  let hasLaterUserTurn = false;
   let nextUserCreatedAt: number | undefined;
   if (ratedUserIdx >= 0) {
     for (let i = ratedUserIdx + 1; i < messages.length; i += 1) {
-      if (messages[i]?.role === 'user' && typeof messages[i]?.createdAt === 'number') {
-        nextUserCreatedAt = messages[i]!.createdAt;
+      if (messages[i]?.role === 'user') {
+        hasLaterUserTurn = true;
+        if (typeof messages[i]?.createdAt === 'number') {
+          nextUserCreatedAt = messages[i]!.createdAt;
+        }
         break;
       }
     }
   }
 
-  if (isDesignStudioImagePrompt(ratedUserMsg?.text, input.inferredScene ?? input.safeIntent)) {
+  if (isNonDesignMode(ratedUserMsg?.mode)) {
+    return {};
+  }
+  if (!hasLaterUserTurn && input.safeIntent && NON_DESIGN_SCENES.has(input.safeIntent)) {
+    return {};
+  }
+
+  const effectiveIntent =
+    input.inferredScene && input.inferredScene !== 'general'
+      ? input.inferredScene
+      : input.safeIntent;
+
+  if (isDesignStudioImagePrompt(ratedUserMsg, effectiveIntent)) {
     return { design_scenario: 'image' };
   }
 
