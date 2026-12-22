@@ -22,6 +22,7 @@ import { AdsCinemaLightbox } from './AdsCinemaLightbox';
 import { AdsEditorialBlueprint } from './AdsEditorialBlueprint';
 import { AdsTemplateCollection } from './AdsTemplateCollection';
 import { AdsTemplateRecreateDialog } from './AdsTemplateRecreateDialog';
+import { reportAdsClick, resolveAdsV2WorkType } from './adsTracking';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 import { ScenarioHub } from './ScenarioHub';
 import * as scenarioClientModule from './scenarioClient';
@@ -298,13 +299,13 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
       await act(async () => {
         vi.advanceTimersByTime(30_000);
       });
-      const tabButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-ads-collection-tabs button'));
+      const tabButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-ads-collection-tabs button.om-nav-item'));
       expect(tabButtons.length).toBeGreaterThan(1);
       await act(async () => {
         tabButtons[1]!.click();
       });
       await act(async () => {
-        vi.advanceTimersByTime(500);
+        vi.advanceTimersByTime(1000);
       });
       expect(searchSpy).toHaveBeenCalledTimes(1);
       expect(clickSpy).toHaveBeenCalledWith(
@@ -480,6 +481,51 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
       kind: 'balance',
       studioId: 'ads',
     });
+  });
+
+  it('derives work_type from modality and preserves slot id for workbench blueprint previews', () => {
+    const clickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
+
+    expect(resolveAdsV2WorkType({ modality: 'image' })).toBe('design');
+    expect(resolveAdsV2WorkType({ modality: 'video' })).toBe('motion');
+    expect(resolveAdsV2WorkType({ modality: 'landing' })).toBe('website');
+    expect(resolveAdsV2WorkType({})).toBe('none');
+
+    reportAdsClick('ads_workbench', 'expand_preview', {
+      sceneId: 'design-full-chain',
+      filterValue: 'cover-hero',
+      modality: 'image',
+    });
+    reportAdsClick('ads_hero', 'expand_preview', { filterValue: 'coffee-mug' });
+    reportAdsClick('ads_hero', 'restore_preview', { filterValue: 'coffee-mug' });
+
+    expect(clickSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        area: 'studio_toolbar',
+        element: 'open_detail',
+        option_value: 'cover_hero',
+      }),
+      expect.objectContaining({ studio: 'motion', workType: 'design' }),
+    );
+    expect(clickSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        area: 'hero',
+        element: 'fullscreen_toggle',
+        option_value: 'on',
+      }),
+      expect.objectContaining({ studio: 'motion', workType: 'none' }),
+    );
+    expect(clickSpy).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        area: 'hero',
+        element: 'fullscreen_toggle',
+        option_value: 'off',
+      }),
+      expect.objectContaining({ studio: 'motion', workType: 'none' }),
+    );
   });
 
   it('produces zero v2 egress when tracking is disabled or opted out without breaking dialog interaction', async () => {

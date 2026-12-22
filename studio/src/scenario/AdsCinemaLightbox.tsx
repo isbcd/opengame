@@ -82,7 +82,7 @@ export function AdsCinemaLightbox({
       const currentItem = state.items[state.index];
       const currentModality = currentItem?.isVideo ? 'video' : 'image';
       if (event.key === 'Escape') {
-        reportAdsDismiss('modal', 'escape_key', { modality: currentModality });
+        reportAdsDismiss('modal', 'escape_key', { sceneId: scenarioId, modality: currentModality });
         onChange(null);
       } else if (event.key === 'ArrowLeft' && state.items.length > 1) {
         event.preventDefault();
@@ -144,7 +144,7 @@ export function AdsCinemaLightbox({
       aria-modal="true"
       aria-label={activeMedia.channel}
       onClick={() => {
-        reportAdsDismiss('modal', 'backdrop', { modality: activeModality });
+        reportAdsDismiss('modal', 'backdrop', { sceneId: scenarioId, modality: activeModality });
         onChange(null);
       }}
     >
@@ -207,7 +207,7 @@ export function AdsCinemaLightbox({
             className="om-ads-cinema-icon-btn om-ads-cinema-close"
             aria-label={t('Close')}
             onClick={() => {
-              reportAdsDismiss('modal', 'close_button', { modality: activeModality });
+              reportAdsDismiss('modal', 'close_button', { sceneId: scenarioId, modality: activeModality });
               onChange(null);
             }}
           >

@@ -780,6 +780,28 @@ for (const [path, target] of [
   });
 }
 
+test("without a host API prefix the packaged mount keeps every gateway request on the product default", async (t) => {
+  // src/host/api/prefix-mount.test.mjs covers a host prefix in its own process.
+  const prefix = productApiPrefix(manifest.name);
+  const window = browser(t, productBasePath(manifest.name) + "/?templatePublicationId=release&game=trial");
+  const element = window.document.body.appendChild(window.document.createElement("div"));
+  const host = createFakeHost({ product: manifest.name, state: { account: { state: "signed-out" } } });
+  const context = host.context();
+  assert.equal("apiPrefix" in context, false);
+  const { mount } = await import(entry);
+  const start = release.requests.length;
+  let handle;
+  await act(async () => { handle = await mount(element, context); });
+  try {
+    await act(async () => { await delay(100); });
+    const paths = release.requests.slice(start).map(url => url.pathname);
+    assert.ok(paths.includes(prefix + "/games/trial/card"), paths.join(", "));
+    for (const path of paths) assert.ok(path.startsWith(prefix + "/"), path);
+  } finally {
+    await act(async () => handle.unmount());
+  }
+});
+
 test("the artifact scan rejects shared runtimes and browser side effects in lazy chunks", async (t) => {
   const directory = temporaryDirectory(t);
   writeFileSync(join(directory, "App.js"), "export {};");

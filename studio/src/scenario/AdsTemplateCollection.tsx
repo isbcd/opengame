@@ -131,7 +131,6 @@ export function AdsTemplateCollection({
   const [industry, setIndustry] = useState<KitIndustryCategoryId>('all');
   const [query, setQuery] = useState('');
   const lastTrackedQueryRef = useRef<string>('');
-  const currentItemCountRef = useRef<number>(0);
   const [recreateTarget, setRecreateTarget] = useState<{
     template: CuratedAdTemplate;
     aspect: string;
@@ -266,7 +265,10 @@ export function AdsTemplateCollection({
   const activeIndustryOption =
     KIT_INDUSTRY_OPTIONS.find(opt => opt.id === industry) ?? KIT_INDUSTRY_OPTIONS[0];
 
-  currentItemCountRef.current = currentItems.length;
+  const latestQueryRef = useRef(query);
+  latestQueryRef.current = query;
+  const latestResultCountRef = useRef(currentItems.length);
+  latestResultCountRef.current = currentItems.length;
 
   useEffect(() => {
     if (!normalizedQuery) {
@@ -275,14 +277,13 @@ export function AdsTemplateCollection({
     }
     if (!active) return;
     if (lastTrackedQueryRef.current === normalizedQuery) return;
-    const trimmedQuery = query.trim();
     const timer = window.setTimeout(() => {
       lastTrackedQueryRef.current = normalizedQuery;
       // Local synchronous catalog filtering settles immediately; avoid counting debounce or idle time.
-      reportAdsTemplateSearch(trimmedQuery, currentItemCountRef.current, 0);
+      reportAdsTemplateSearch(latestQueryRef.current.trim(), latestResultCountRef.current, 0);
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [active, normalizedQuery, query]);
+  }, [active, normalizedQuery]);
 
   const justifiedRows = useMemo(() => {
     const formatted: FormattedItem[] = currentItems.map(item => ({

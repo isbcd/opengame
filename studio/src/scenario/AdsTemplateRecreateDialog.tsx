@@ -69,8 +69,8 @@ export function AdsTemplateRecreateDialog({
   const isZh = locale.toLowerCase().startsWith('zh');
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const shownTemplateRef = useRef<string | null>(null);
-  const isVideoTemplate = Boolean(template.previewVideo);
-  const templateModality = isVideoTemplate ? 'video' : 'image';
+  const isVideoTemplate = Boolean(template.previewVideo) || template.createModality === 'video';
+  const templateModality: 'image' | 'video' = isVideoTemplate ? 'video' : 'image';
   const dismissWith = useCallback((reason: 'close_button' | 'backdrop' | 'escape_key') => {
     reportAdsDismiss('template_detail', reason, { templateId: template.id, modality: templateModality });
     onClose();

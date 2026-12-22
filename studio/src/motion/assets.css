@@ -686,10 +686,10 @@
 .om-placeholder-progress-bar[data-active] { animation: om-segment-pulse 1.8s ease-in-out infinite; }
 @keyframes om-segment-pulse { 0%, 100% { opacity: .65; } 50% { opacity: 1; } }
 .om-placeholder-tile[data-aspect="wide"] .om-asset-preview { aspect-ratio: 16 / 9; }
+/* A short video tile must still fit the balance message and its action. */
+.om-placeholder-tile .om-asset-preview:has([data-monetization-gate="balance"]) { aspect-ratio: auto; }
 @container (max-width: 150px) {
-  .om-placeholder-download,
-  .om-placeholder-error,
-  .om-placeholder-meta-sub { display: none; }
+  .om-placeholder-download, .om-placeholder-error, .om-placeholder-meta-sub { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .om-placeholder-aura,

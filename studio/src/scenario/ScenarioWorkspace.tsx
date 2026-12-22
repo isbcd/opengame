@@ -621,16 +621,13 @@ export function ScenarioWorkspace({
       }
       const instructions = scenarioConcisePrompt(scenario, ensuredRun, { locale, integration });
       const { prompt: promptText, title: taskTitle } = buildScenarioHandoffPromptAndTitle({ scenario, run: ensuredRun, idea, t });
-      const payload = buildSuperAgentHandoff(
-        { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, ...(ensuredRun ? { runId: ensuredRun.id } : {}) },
-        {
-          prompt: promptText,
-          hiddenInstructions: instructions,
-          locale,
-          autoSend: true,
-          newChat: true,
-        },
-      );
+      const payload = {
+        ...buildSuperAgentHandoff(
+          { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, ...(ensuredRun ? { runId: ensuredRun.id } : {}) },
+          { prompt: promptText, hiddenInstructions: instructions, locale, autoSend: true, newChat: true },
+        ),
+        sourceStudio: 'ads' as const,
+      };
       try {
         const started = await startBackgroundSuperAgentTask(
           { ...payload, title: taskTitle },

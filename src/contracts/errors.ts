@@ -17,6 +17,7 @@ export const CLOUD_ERROR_CODES = [
   'ASSET_VERSION_UNAVAILABLE',
   'ASSET_TOO_LARGE',
   'LIBRARY_STORAGE_LIMIT',
+  'LIBRARY_QUOTA_EXCEEDED',
   'EXPORT_BUSY',
   'PROJECT_AGENT_ACTIVE',
   'AGENT_TURN_CHECK_UNAVAILABLE',
@@ -120,6 +121,7 @@ export function defaultStatusForErrorCode(code: CloudErrorCode): number {
       return 404;
     case 'ASSET_TOO_LARGE':
     case 'LIBRARY_STORAGE_LIMIT':
+    case 'LIBRARY_QUOTA_EXCEEDED':
       return 413;
     case 'GAME_LOCKED':
       return 423;

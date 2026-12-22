@@ -17,23 +17,30 @@ export type AdsArea = Extract<
 >;
 
 const ADS_PAGE = { page_name: 'creative_studio', studio_id: 'ads' } as const;
+const ADS_V2_STUDIO = 'motion' as const;
 
-function resolveAdsV2WorkType(options?: {
-  modality?: Click['modality'] | 'all' | string;
+export type AdsWorkTypeHint = {
+  modality?: Click['modality'] | 'landing' | 'all';
+  filterValue?: string;
+  sceneId?: string;
   workType?: V2WorkType;
-}): V2WorkType {
-  if (options?.workType) return options.workType;
-  if (options?.modality === 'video') return 'motion';
-  if (options?.modality === 'image') return 'design';
-  if (options?.modality === 'audio') return 'other';
+};
+
+export function resolveAdsV2WorkType(hints: AdsWorkTypeHint = {}): V2WorkType {
+  if (hints.workType) return hints.workType;
+  if (hints.modality === 'image') return 'design';
+  if (hints.modality === 'video') return 'motion';
+  if (hints.modality === 'landing') return 'website';
+  if (hints.modality === 'audio') return 'other';
+  const tag = (hints.filterValue ?? hints.sceneId ?? '').toLowerCase();
+  if (tag === 'landing' || tag.includes('landing') || tag.includes('website') || tag.includes('shopify')) return 'website';
+  if (tag === 'video' || tag.includes('video') || tag.includes('reel') || tag.includes('cinema')) return 'motion';
+  if (tag === 'image' || tag.includes('poster') || tag.includes('photo') || tag.includes('image') || tag.includes('design')) return 'design';
   return 'none';
 }
 
-function adsV2Context(options?: {
-  modality?: Click['modality'] | 'all' | string;
-  workType?: V2WorkType;
-}): { studio: 'motion'; workType: V2WorkType } {
-  return { studio: 'motion', workType: resolveAdsV2WorkType(options) };
+function adsV2Context(hints: AdsWorkTypeHint = {}): { studio: typeof ADS_V2_STUDIO; workType: V2WorkType } {
+  return { studio: ADS_V2_STUDIO, workType: resolveAdsV2WorkType(hints) };
 }
 
 /** One page_view per Ads Studio hub activation (v2 page_viewed is centralized in WorkspaceFrame.tsx). */
@@ -86,6 +93,9 @@ function resolveAdsV2Element(area: AdsArea, element: Click['element']): string {
   if (element === 'start_use') {
     return area === 'ads_recreate' ? 'recreate_template' : 'start_entry';
   }
+  if (element === 'expand_preview' && area === 'ads_workbench') {
+    return 'open_detail';
+  }
   return ADS_V2_ELEMENT_MAP[element] ?? sanitizeSnakeEnum(element) ?? 'other';
 }
 
@@ -95,7 +105,7 @@ export type AdsDismissReason = 'close_button' | 'backdrop' | 'escape_key';
 export function reportAdsDismiss(
   area: 'template_detail' | 'modal',
   reason: AdsDismissReason,
-  fields: { templateId?: string; modality?: Click['modality'] | 'all'; workType?: V2WorkType } = {},
+  fields: { templateId?: string } & AdsWorkTypeHint = {},
 ): void {
   const templateId = sanitizeV2EntityId(fields.templateId);
   trackV2ElementClicked({
@@ -108,7 +118,12 @@ export function reportAdsDismiss(
 }
 
 /** Pure OpenDesign 2.0 local template search settlement for Marketing Studio. */
-export function reportAdsTemplateSearch(queryText: string, resultCount: number, durationMs = 0): void {
+export function reportAdsTemplateSearch(
+  queryText: string,
+  resultCount: number,
+  durationMs = 0,
+  workType: V2WorkType = 'none',
+): void {
   trackV2SearchFinished({
     search_id: newTrackingId(),
     search_scope: 'template',
@@ -116,23 +131,26 @@ export function reportAdsTemplateSearch(queryText: string, resultCount: number, 
     result_count: resultCount,
     filter_category: 'marketing',
     duration_ms: durationMs,
-  }, adsV2Context());
+  }, { studio: ADS_V2_STUDIO, workType });
 }
 
 /** Pure OpenDesign 2.0 filter clear event for Marketing Studio template collection. */
-export function reportAdsTemplateFilterClear(): void {
+export function reportAdsTemplateFilterClear(workType: V2WorkType = 'none'): void {
   trackV2ElementClicked({
     page: 'studio',
     area: 'template_library',
     element: 'filter_clear',
-  }, adsV2Context());
+  }, { studio: ADS_V2_STUDIO, workType });
 }
 
 /** One surface_view when the "Recreate this template" modal opens for a curated template slug. */
 export function reportAdsRecreateModalShown(
   templateId: string,
-  options: { modality?: Click['modality'] | 'all'; workType?: V2WorkType } = {},
+  modalityOrOptions?: Click['modality'] | 'landing' | 'all' | AdsWorkTypeHint,
 ): void {
+  const hints: AdsWorkTypeHint = typeof modalityOrOptions === 'string'
+    ? { modality: modalityOrOptions }
+    : (modalityOrOptions ?? {});
   send('surface_view', {
     ...ADS_PAGE,
     area: 'ads_recreate',
@@ -147,7 +165,7 @@ export function reportAdsRecreateModalShown(
     ...(validTemplateId ? { template_id: validTemplateId } : {}),
   }, {
     viewKey: `ads_recreate:${validTemplateId ?? 'default'}`,
-    ...adsV2Context(options),
+    ...adsV2Context(hints),
   });
 }
 
@@ -156,7 +174,7 @@ export function reportAdsWorkbenchSurfaceShown(
   element: 'modal' | 'detail',
   filterValue?: string,
   sceneId?: string,
-  options: { modality?: Click['modality'] | 'all'; workType?: V2WorkType } = {},
+  options: AdsWorkTypeHint = {},
 ): void {
   send('surface_view', {
     ...ADS_PAGE,
@@ -172,7 +190,12 @@ export function reportAdsWorkbenchSurfaceShown(
     element: element === 'detail' ? 'detail' : 'open',
   }, {
     viewKey: `ads_workbench:${element}:${sanitizeSnakeEnum(filterValue) ?? sanitizeSnakeEnum(sceneId) ?? 'default'}`,
-    ...adsV2Context({ modality: inferredModality, workType: options.workType }),
+    ...adsV2Context({
+      filterValue,
+      sceneId,
+      ...options,
+      ...(inferredModality ? { modality: inferredModality } : {}),
+    }),
   });
 }
 
@@ -224,12 +247,10 @@ export function reportAdsClick(
   const v2Area = ADS_V2_AREA_MAP[area];
   const v2Element = resolveAdsV2Element(area, element);
   const validTemplateId = sanitizeV2EntityId(templateId);
-  const optionValue =
-    element === 'expand_preview'
-      ? 'on'
-      : element === 'restore_preview'
-        ? 'off'
-        : sanitizeSnakeEnum(resolvedFilter ?? templateAction ?? sceneId);
+  const isHeroPinToggle = area === 'ads_hero' && (element === 'expand_preview' || element === 'restore_preview');
+  const optionValue = isHeroPinToggle
+    ? (element === 'expand_preview' ? 'on' : 'off')
+    : sanitizeSnakeEnum(resolvedFilter ?? templateAction ?? sceneId);
   const v2Position = typeof position === 'number' && Number.isFinite(position)
     ? Math.max(0, Math.floor(position)) + 1
     : undefined;
@@ -240,7 +261,7 @@ export function reportAdsClick(
     ...(validTemplateId ? { template_id: validTemplateId } : {}),
     ...(optionValue ? { option_value: optionValue } : {}),
     ...(v2Position !== undefined ? { position: v2Position } : {}),
-  }, adsV2Context({ modality, workType }));
+  }, adsV2Context({ modality, workType, filterValue: resolvedFilter, sceneId }));
 }
 
 /** Observed reference upload outcome in Ads Studio recreate modal or 3-step workbench. */
