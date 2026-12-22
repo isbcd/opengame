@@ -42,10 +42,11 @@ describe('Round-2 Tracking v2 coverage (Ads, onboarding, templates & navigation)
   });
 
   it('bridges Ads Studio recreate modal view and template clicks to v2 events without duplicating page_viewed', async () => {
-    reportAdsRecreateModalShown('ad_tpl_coffee_01');
+    reportAdsRecreateModalShown('ad_tpl_coffee_01', 'image');
     reportAdsClick('ads_templates', 'open_template', {
       templateId: 'ad_tpl_coffee_01',
       filterValue: 'product-launch',
+      modality: 'video',
       position: 2,
     });
 
@@ -55,7 +56,7 @@ describe('Round-2 Tracking v2 coverage (Ads, onboarding, templates & navigation)
     expect(sentPackets.some(p =>
       p.event_name === 'element_viewed'
       && p.studio === 'motion'
-      && p.work_type === 'motion'
+      && p.work_type === 'design'
       && p.properties.area === 'template_detail'
       && p.properties.element === 'detail'
       && p.properties.template_id === 'ad_tpl_coffee_01',

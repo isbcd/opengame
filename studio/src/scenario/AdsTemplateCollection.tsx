@@ -270,20 +270,29 @@ export function AdsTemplateCollection({
   const activeIndustryOption =
     KIT_INDUSTRY_OPTIONS.find(opt => opt.id === industry) ?? KIT_INDUSTRY_OPTIONS[0];
 
+  const latestQueryRef = useRef(query);
+  latestQueryRef.current = query;
+  const latestResultCountRef = useRef(currentItems.length);
+  latestResultCountRef.current = currentItems.length;
+
   useEffect(() => {
     if (!normalizedQuery) {
       lastTrackedSearchRef.current = '';
       return;
     }
     if (!active) return;
-    const key = `${tab}::${industry}::${normalizedQuery}::${currentItems.length}`;
-    if (lastTrackedSearchRef.current === key) return;
+    if (lastTrackedSearchRef.current === normalizedQuery) return;
+    const startedAt = searchStartedAtRef.current;
     const timer = window.setTimeout(() => {
-      lastTrackedSearchRef.current = key;
-      reportAdsTemplateSearch(query.trim(), currentItems.length, Math.max(0, Date.now() - searchStartedAtRef.current));
+      lastTrackedSearchRef.current = normalizedQuery;
+      reportAdsTemplateSearch(
+        latestQueryRef.current.trim(),
+        latestResultCountRef.current,
+        Math.max(0, Date.now() - startedAt),
+      );
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [active, currentItems.length, industry, normalizedQuery, query, tab]);
+  }, [active, normalizedQuery]);
 
   const justifiedRows = useMemo(() => {
     const formatted: FormattedItem[] = currentItems.map(item => ({

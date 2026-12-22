@@ -69,13 +69,14 @@ export function AdsTemplateRecreateDialog({
   const isZh = locale.toLowerCase().startsWith('zh');
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const shownTemplateRef = useRef<string | null>(null);
+  const isVideoTemplate = Boolean(template.previewVideo) || template.createModality === 'video';
+  const templateModality: 'image' | 'video' = isVideoTemplate ? 'video' : 'image';
   const dismissWith = useCallback((reason: 'close_button' | 'backdrop' | 'escape_key') => {
-    reportAdsDismiss('template_detail', reason, { templateId: template.id });
+    reportAdsDismiss('template_detail', reason, { templateId: template.id, modality: templateModality });
     onClose();
-  }, [onClose, template.id]);
+  }, [onClose, template.id, templateModality]);
   const dismissByEscape = useCallback(() => dismissWith('escape_key'), [dismissWith]);
   useDialogBehavior({ open: true, containerRef: dialogRef, onClose: dismissByEscape });
-  const isVideoTemplate = Boolean(template.previewVideo);
   const localizedTitle = t(template.titleEn);
   const kitStyleTitle = (isVideoTemplate || MARKETPLACE_TEMPLATE_IDS.has(template.id))
     ? localizedTitle
@@ -95,18 +96,19 @@ export function AdsTemplateRecreateDialog({
   useEffect(() => {
     if (shownTemplateRef.current === template.id) return;
     shownTemplateRef.current = template.id;
-    reportAdsRecreateModalShown(template.id);
-  }, [template.id]);
+    reportAdsRecreateModalShown(template.id, templateModality);
+  }, [template.id, templateModality]);
 
   const canCycle = Boolean(onStep && totalCount && totalCount > 1);
 
   const stepShowcase = useCallback((delta: -1 | 1) => {
     reportAdsClick('ads_recreate', delta < 0 ? 'detail_previous' : 'detail_next', {
       templateId: template.id,
+      modality: templateModality,
       ...(typeof currentIndex === 'number' ? { position: currentIndex } : {}),
     });
     onStep?.(delta);
-  }, [currentIndex, onStep, template.id]);
+  }, [currentIndex, onStep, template.id, templateModality]);
 
   useEffect(() => {
     if (!canCycle) return;
@@ -130,6 +132,7 @@ export function AdsTemplateRecreateDialog({
     if (!promptText.trim()) return;
     reportAdsClick('ads_recreate', 'copy_prompt', {
       templateId: template.id,
+      modality: templateModality,
       promptEdited: promptText !== defaultPrompt,
     });
     void navigator.clipboard?.writeText(promptText).then(() => {

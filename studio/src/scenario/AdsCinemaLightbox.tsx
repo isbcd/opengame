@@ -80,7 +80,8 @@ export function AdsCinemaLightbox({
     if (!state) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        reportAdsDismiss('modal', 'escape_key');
+        const current = state.items[state.index];
+        reportAdsDismiss('modal', 'escape_key', { sceneId: scenarioId, modality: current?.isVideo ? 'video' : 'image' });
         onChange(null);
       } else if (event.key === 'ArrowLeft' && state.items.length > 1) {
         event.preventDefault();
@@ -98,7 +99,7 @@ export function AdsCinemaLightbox({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [state, onChange]);
+  }, [state, onChange, scenarioId]);
 
   if (!state) return null;
   const activeMedia = state.items[state.index];
@@ -107,12 +108,20 @@ export function AdsCinemaLightbox({
 
   const goPrev = () => {
     const nextIndex = (state.index - 1 + total) % total;
-    reportAdsClick('ads_workbench', 'detail_previous', { sceneId: scenarioId, position: nextIndex });
+    reportAdsClick('ads_workbench', 'detail_previous', {
+      sceneId: scenarioId,
+      modality: activeMedia.isVideo ? 'video' : 'image',
+      position: nextIndex,
+    });
     onChange({ ...state, index: nextIndex });
   };
   const goNext = () => {
     const nextIndex = (state.index + 1) % total;
-    reportAdsClick('ads_workbench', 'detail_next', { sceneId: scenarioId, position: nextIndex });
+    reportAdsClick('ads_workbench', 'detail_next', {
+      sceneId: scenarioId,
+      modality: activeMedia.isVideo ? 'video' : 'image',
+      position: nextIndex,
+    });
     onChange({ ...state, index: nextIndex });
   };
 
@@ -123,7 +132,7 @@ export function AdsCinemaLightbox({
       aria-modal="true"
       aria-label={activeMedia.channel}
       onClick={() => {
-        reportAdsDismiss('modal', 'backdrop');
+        reportAdsDismiss('modal', 'backdrop', { sceneId: scenarioId, modality: activeMedia.isVideo ? 'video' : 'image' });
         onChange(null);
       }}
     >
@@ -186,7 +195,7 @@ export function AdsCinemaLightbox({
             className="om-ads-cinema-icon-btn om-ads-cinema-close"
             aria-label={t('Close')}
             onClick={() => {
-              reportAdsDismiss('modal', 'close_button');
+              reportAdsDismiss('modal', 'close_button', { sceneId: scenarioId, modality: activeMedia.isVideo ? 'video' : 'image' });
               onChange(null);
             }}
           >
