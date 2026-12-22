@@ -31,10 +31,19 @@ export type BillingDailyQuota = {
   remaining?: number;
 };
 
+export type BillingErrorCode =
+  | 'BILLING_DAILY_LIMIT_EXCEEDED'
+  | 'BILLING_INSUFFICIENT_CREDITS'
+  | 'BILLING_WORKSPACE_FORBIDDEN'
+  | 'BILLING_RATE_LIMITED'
+  | 'BILLING_SERVICE_UNAVAILABLE'
+  | 'BILLING_PREFLIGHT_REJECTED';
+
 export type BillingPreflightResult = {
   allowed: boolean;
   status: number;
   code?: string;
+  errorCode?: BillingErrorCode;
   message?: string;
   requestId: string;
   dailyQuota?: BillingDailyQuota;
@@ -47,6 +56,7 @@ export type BillingPreflightBlockedEvent = {
   requestId: string;
   status: number;
   code: string;
+  errorCode: BillingErrorCode;
   reason: 'free_tier_blocked' | 'daily_limit_exceeded' | 'insufficient_balance' | 'rate_limited' | 'upstream_error' | 'rejected';
   result: BillingPreflightResult;
 };
@@ -69,6 +79,17 @@ export type AmrGatedBrainPortDeps = {
   preflightTimeoutMs?: number;
   onPreflightBlocked?: (event: BillingPreflightBlockedEvent) => void;
 };
+
+export function resolveBillingErrorCode(status: number, code?: string): BillingErrorCode {
+  if (status === 422 || code === 'usage_limit_exceeded') return 'BILLING_DAILY_LIMIT_EXCEEDED';
+  if (status === 402 || code === 'insufficient_balance') return 'BILLING_INSUFFICIENT_CREDITS';
+  if (status === 403 || code === 'free_tier_not_allowed') return 'BILLING_WORKSPACE_FORBIDDEN';
+  if (status === 429) return 'BILLING_RATE_LIMITED';
+  if (status >= 500 || code === 'billing_preflight_unavailable' || code === 'billing_upstream_error') {
+    return 'BILLING_SERVICE_UNAVAILABLE';
+  }
+  return 'BILLING_PREFLIGHT_REJECTED';
+}
 
 function classifyBlockReason(status: number, code?: string): BillingPreflightBlockedEvent['reason'] {
   if (status === 422 || code === 'usage_limit_exceeded') return 'daily_limit_exceeded';
@@ -158,11 +179,13 @@ export async function preflightWorkspaceBilling(
       }
     }
 
+    const errorCode = allowed ? undefined : resolveBillingErrorCode(status, code);
     return {
       allowed,
       status,
       requestId,
       ...(code ? { code } : {}),
+      ...(errorCode ? { errorCode } : {}),
       ...(message ? { message } : {}),
       ...(quota ? { dailyQuota: quota } : {}),
       ...(typeof payload.plan === 'string' ? { plan: payload.plan } : {}),
@@ -199,6 +222,8 @@ export function createAmrGatedBrainPort(deps: AmrGatedBrainPortDeps): PersonalAg
         details: {
           billingGate: 'amr_preflight',
           billingCode: 'billing_preflight_unavailable',
+          errorCode: 'BILLING_SERVICE_UNAVAILABLE' satisfies BillingErrorCode,
+          httpStatus: 503,
           requestId,
         },
       });
@@ -220,6 +245,7 @@ export function createAmrGatedBrainPort(deps: AmrGatedBrainPortDeps): PersonalAg
               ? 'billing_upstream_error'
               : 'billing_preflight_rejected'
     );
+    const errorCode = resolveBillingErrorCode(status, billingCode);
 
     deps.onPreflightBlocked?.({
       workspaceId,
@@ -227,8 +253,9 @@ export function createAmrGatedBrainPort(deps: AmrGatedBrainPortDeps): PersonalAg
       requestId: result.requestId,
       status,
       code: billingCode,
+      errorCode,
       reason: classifyBlockReason(status, billingCode),
-      result,
+      result: { ...result, errorCode },
     });
 
     const errCode: CloudErrorCode = status === 403
@@ -248,6 +275,7 @@ export function createAmrGatedBrainPort(deps: AmrGatedBrainPortDeps): PersonalAg
         details: {
           billingGate: 'amr_preflight',
           billingCode,
+          errorCode,
           httpStatus: status,
           requestId: result.requestId,
           ...(result.dailyQuota ? { dailyQuota: result.dailyQuota } : {}),

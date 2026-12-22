@@ -215,3 +215,25 @@ export function derivePgAdvisoryLockKeys(namespace: string, resourceKey: string)
   const digest = createHash('sha256').update(`${namespace}\0${resourceKey}`).digest();
   return [digest.readInt32BE(0), digest.readInt32BE(4)];
 }
+
+export const DEFAULT_PG_ADVISORY_LOCK_WAIT_MS = 60_000;
+export const DEFAULT_PG_ADVISORY_LOCK_RETRY_MIN_MS = 15;
+export const DEFAULT_PG_ADVISORY_LOCK_RETRY_MAX_MS = 100;
+
+/**
+ * Computes a bounded exponential backoff delay with jitter for polling
+ * `pg_try_advisory_lock` without holding a pooled client while waiting.
+ */
+export function computePgLockRetryDelayMs(
+  attempt: number,
+  minMs = DEFAULT_PG_ADVISORY_LOCK_RETRY_MIN_MS,
+  maxMs = DEFAULT_PG_ADVISORY_LOCK_RETRY_MAX_MS,
+  random: () => number = Math.random,
+): number {
+  const safeMin = Math.max(1, minMs);
+  const safeMax = Math.max(safeMin, maxMs);
+  const expCap = Math.min(safeMax, safeMin * Math.pow(1.5, Math.max(0, attempt)));
+  const span = expCap - safeMin;
+  const jitter = Math.max(0, Math.min(1, random()));
+  return Math.round(safeMin + span * jitter);
+}

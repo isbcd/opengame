@@ -23,7 +23,10 @@ import {
 import { createPgPersonalAgentStore } from '../../src/personal-agent/pg-store.ts';
 import { createPersonalAgentRoutes } from '../../src/personal-agent/routes.ts';
 import { createPersonalAgentRuntime } from '../../src/personal-agent/runtime.ts';
-import { derivePgAdvisoryLockKeys } from '../../src/personal-agent/store-helpers.ts';
+import {
+  computePgLockRetryDelayMs,
+  derivePgAdvisoryLockKeys,
+} from '../../src/personal-agent/store-helpers.ts';
 import type {
   PersonalAgentOwner,
   PersonalAgentSessionsPort,
@@ -522,6 +525,149 @@ test(
     } finally {
       await handleA.pool.end();
       await handleB.pool.end();
+    }
+  },
+);
+
+test('computePgLockRetryDelayMs returns bounded jittered backoff', () => {
+  assert.equal(computePgLockRetryDelayMs(0, 15, 100, () => 0), 15);
+  assert.equal(computePgLockRetryDelayMs(0, 15, 100, () => 1), 15);
+  assert.equal(computePgLockRetryDelayMs(2, 15, 100, () => 0), 15);
+  assert.equal(computePgLockRetryDelayMs(2, 15, 100, () => 1), 34);
+  assert.equal(computePgLockRetryDelayMs(20, 15, 100, () => 1), 100);
+});
+
+test(
+  'PG advisory locks avoid pool starvation on max:3 pool with 6+ concurrent owners, preserve strict FIFO per owner, and release clients while waiting or timing out',
+  { skip: !ONLINE_DB_URL },
+  async () => {
+    await runMigrations({ connectionString: ONLINE_DB_URL });
+    const smallHandle = createDbHandle({
+      connectionString: ONLINE_DB_URL,
+      max: 3,
+      connectionTimeoutMs: 2_000,
+    });
+    const blockerHandle = createDbHandle({
+      connectionString: ONLINE_DB_URL,
+      max: 2,
+      connectionTimeoutMs: 2_000,
+    });
+
+    const owners: PersonalAgentOwner[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      owners.push({ workspaceId: randomUUID(), ownerId: randomUUID() });
+    }
+
+    try {
+      for (const owner of owners) {
+        await smallHandle.pool.query(
+          'INSERT INTO users(id,oidc_sub,display_name) VALUES ($1,$2,$2)',
+          [owner.ownerId, owner.ownerId],
+        );
+        await smallHandle.pool.query(
+          'INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES ($1,$2,$2,$3)',
+          [owner.workspaceId, owner.workspaceId, owner.ownerId],
+        );
+      }
+
+      const store = createPgPersonalAgentStore(smallHandle.db, {
+        lockOptions: { waitMs: 5_000, retryMinMs: 10, retryMaxMs: 30 },
+      });
+
+      // 1. Six distinct owners plus four serialized calls on owner[0] (9 concurrent lock requests)
+      //    all execute real DB reads/writes inside the lock on a max:3 pool with 0 timeouts/deadlocks.
+      const sameOwnerTimeline: string[] = [];
+      const tasks: Promise<void>[] = [];
+
+      for (let seq = 1; seq <= 4; seq += 1) {
+        tasks.push(store.withOwnerLock!(owners[0]!, async () => {
+          sameOwnerTimeline.push(`same:${seq}:enter`);
+          await store.getProfile(owners[0]!);
+          await new Promise((r) => setTimeout(r, 35));
+          await store.updateProfile(owners[0]!, { name: `Owner0-Seq${seq}` });
+          sameOwnerTimeline.push(`same:${seq}:exit`);
+        }));
+      }
+
+      for (let i = 1; i < owners.length; i += 1) {
+        const owner = owners[i]!;
+        tasks.push(store.withOwnerLock!(owner, async () => {
+          await store.getProfile(owner);
+          await new Promise((r) => setTimeout(r, 45));
+          await store.updateProfile(owner, { name: `Owner${i}-Done` });
+        }));
+      }
+
+      // Concurrent non-blocking compaction probe must never deadlock the max:3 pool.
+      tasks.push(store.tryWithCompactionLock!(owners[1]!, async () => {
+        await store.getProfile(owners[1]!);
+      }).then(() => undefined));
+
+      await Promise.all(tasks);
+
+      assert.deepEqual(sameOwnerTimeline, [
+        'same:1:enter', 'same:1:exit',
+        'same:2:enter', 'same:2:exit',
+        'same:3:enter', 'same:3:exit',
+        'same:4:enter', 'same:4:exit',
+      ]);
+      assert.equal((await store.getProfile(owners[0]!)).name, 'Owner0-Seq4');
+      for (let i = 1; i < owners.length; i += 1) {
+        assert.equal((await store.getProfile(owners[i]!)).name, `Owner${i}-Done`);
+      }
+
+      // 2. While waiting on a cross-replica advisory lock, waiter pool releases its client
+      //    between pg_try_advisory_lock probes instead of occupying a pooled connection.
+      const contendedOwner = owners[2]!;
+      const [lockKey1, lockKey2] = derivePgAdvisoryLockKeys(
+        'pa:owner-turn',
+        `${contendedOwner.workspaceId}::${contendedOwner.ownerId}`,
+      );
+      const blockerClient = await blockerHandle.pool.connect();
+      try {
+        const held = await blockerClient.query<{ acquired: boolean }>(
+          'SELECT pg_try_advisory_lock($1::int4, $2::int4) AS acquired',
+          [lockKey1, lockKey2],
+        );
+        assert.equal(held.rows[0]?.acquired, true);
+
+        const timeoutStore = createPgPersonalAgentStore(smallHandle.db, {
+          lockOptions: { waitMs: 120, retryMinMs: 25, retryMaxMs: 35 },
+        });
+        const waitPromise = timeoutStore.withOwnerLock!(contendedOwner, async () => {
+          assert.fail('must not enter lock while held by blocker replica');
+        });
+
+        // While waiter is sleeping between retries, all clients remain idle and queries still succeed.
+        await new Promise((r) => setTimeout(r, 40));
+        const busyClients = smallHandle.pool.totalCount - smallHandle.pool.idleCount;
+        assert.equal(busyClients, 0, 'waiting advisory lock must not hold a pooled client');
+        const profileDuringWait = await store.getProfile(owners[3]!);
+        assert.equal(profileDuringWait.name, 'Owner3-Done');
+
+        await assert.rejects(
+          () => waitPromise,
+          (err: unknown) => err instanceof Error && (err as { code?: string }).code === 'PROCESS_LOCK_TIMEOUT',
+        );
+      } finally {
+        await blockerClient.query('SELECT pg_advisory_unlock($1::int4, $2::int4)', [lockKey1, lockKey2]);
+        blockerClient.release();
+      }
+
+      // Verify no advisory lock leaked on the small pool after completion & timeout.
+      const leakedLocks = await blockerHandle.pool.query<{ count: string }>(
+        `SELECT count(*)::text AS count
+         FROM pg_locks
+         WHERE locktype = 'advisory'
+           AND classid = $1::int4
+           AND objid = $2::int4`,
+        [lockKey1, lockKey2],
+      );
+      assert.equal(Number(leakedLocks.rows[0]?.count ?? 0), 0);
+      assert.equal(smallHandle.pool.totalCount - smallHandle.pool.idleCount, 0);
+    } finally {
+      await smallHandle.pool.end();
+      await blockerHandle.pool.end();
     }
   },
 );
