@@ -56,13 +56,42 @@ const batch = 24;
 
 // A fixed two-row selection from Explore's “Play Hot Games, Remix in 1 Click” rail.
 // The live gallery is paginated and its first page does not contain all of these picks.
-const featuredGames = [
+const featuredGameIds = [
   'plants-vs-zombies', 'fire-water-duo', 'big-hero-squad', 'dream-kitchen-chef',
   'hoop-dunk-master', 'gold-miner', 'fruit-slash-frenzy', 'billiards-3d-pro',
-].flatMap(id => {
+] as const;
+
+const featuredGames = featuredGameIds.flatMap(id => {
   const game = bundledGames.find(item => item.id === id);
   return game ? [{ ...game, cover: 'cover.webp' }] : [];
 });
+
+/**
+ * Selects up to `limit` recommended games for the home gallery.
+ * In cloud Docker builds `templates/games/<id>/game.json` is stripped before `vite build`,
+ * leaving `bundledFeatured` empty or truncated (OPEND-8529); backfill from the live
+ * cloud gallery while prioritizing curated spotlight IDs first.
+ */
+export function selectRecommendedGames(
+  bundledFeatured: readonly GameCard[],
+  liveGames: readonly GameCard[],
+  cloud: boolean,
+  limit: number,
+): GameCard[] {
+  if (cloud && bundledFeatured.length < limit && liveGames.length > 0) {
+    const liveById = new Map(liveGames.map(item => [item.id, item]));
+    const curatedLive = featuredGameIds.flatMap(fid => {
+      const match = liveById.get(fid);
+      return match ? [match] : [];
+    });
+    const seen = new Set(curatedLive.map(item => item.id));
+    const bundledExtra = bundledFeatured.filter(item => !seen.has(item.id));
+    for (const item of bundledExtra) seen.add(item.id);
+    const backfill = liveGames.filter(item => !seen.has(item.id));
+    return [...curatedLive, ...bundledExtra, ...backfill].slice(0, limit);
+  }
+  return bundledFeatured.slice(0, limit);
+}
 
 type MediaTemplate = ReturnType<typeof buildImageCardsByCategory>[number] & {
   community?: { hubId: ModelHubId; aspectRatio: number; video?: string; durationSec?: number };
@@ -330,7 +359,17 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const designEnabled = useCloudFeatureEnabled('designStudio');
   const browseGames = filter === 'game' || (filter === 'recommended' && Boolean(query));
-  const games = useGameGallery(enabled && gamesEnabled && cloud && browseGames, 'all', query, 'relevance', locale);
+  // Cloud Docker builds strip `templates/games/*/game.json` before `vite build`, leaving
+  // `featuredGames` empty or truncated. Fetch live cloud games on the Recommended tab too so
+  // the 2-row 8-card Game shelf stays populated instead of rendering 0-1 cards (OPEND-8529).
+  const loadCloudRecommendedGames = cloud && filter === 'recommended' && !query && featuredGames.length < 8;
+  const games = useGameGallery(
+    enabled && gamesEnabled && cloud && (browseGames || loadCloudRecommendedGames),
+    'all',
+    query,
+    'relevance',
+    locale,
+  );
   const [localGames, setLocalGames] = useState<GameCard[]>(bundledGames);
   const motion = useCoveredTemplates(locale, enabled, {
     showFirstPage: true, covered: false, firstPageSize: batch,
@@ -376,12 +415,14 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
 
   function group(id: Category): Group {
     if (id === 'game') {
-      const list = !browseGames ? featuredGames : cloud ? games.page.games : [...communityGames, ...localGames].filter(game =>
-        matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
+      const list = !browseGames
+        ? selectRecommendedGames(featuredGames, games.page.games, cloud, size)
+        : cloud ? games.page.games : [...communityGames, ...localGames].filter(game =>
+          matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
       return {
-        count: list.length, pending: games.pending,
-        retry: games.error ? games.fetchPage : undefined,
-        loadMore: cloud && games.page.nextOffset != null ? games.fetchPage : undefined,
+        count: list.length, pending: games.pending && list.length === 0,
+        retry: games.error && list.length === 0 ? games.fetchPage : undefined,
+        loadMore: browseGames && cloud && games.page.nextOffset != null ? games.fetchPage : undefined,
         grid: <div className="om-home-template-grid">
           {list.slice(0, size).map((game, index) => (
             <HomeGameCard key={game.id} game={game} locale={locale} onOpen={() => {

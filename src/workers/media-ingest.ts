@@ -621,7 +621,14 @@ export async function probeMediaFile(
   }
 
   // Verify at least 1 frame/packet decodes cleanly (guards against spoofed headers).
+  // For single-frame piped images (staged.bin detected as png_pipe/jpeg_pipe/webp_pipe), force
+  // single-image demux (`-f image2 -c:v <codec>`) so benign trailing metadata bytes after IEND/EOI
+  // do not falsely trigger multi-frame stream errors (OPEND-8531), while corrupt images still fail.
   const streamIndex = Number(primary.index ?? 0);
+  const singleFrameImageInputArgs =
+    imageMatch && /_pipe$/.test(formatName) && (primaryCodec === 'png' || primaryCodec === 'mjpeg' || primaryCodec === 'webp')
+      ? ['-f', 'image2', '-c:v', primaryCodec]
+      : [];
   const decodeCheck = await runCmd(
     'ffmpeg',
     [
@@ -630,6 +637,7 @@ export async function probeMediaFile(
       '-xerror',
       '-err_detect',
       'explode',
+      ...singleFrameImageInputArgs,
       '-i',
       filePath,
       '-map',

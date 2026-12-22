@@ -155,7 +155,7 @@ export function I18nProvider({ children, initialLocale, initialRouteLocale }: {
       if (event.storageArea && event.storageArea !== localStorage) return;
       if (event.key === LOCALE_STORAGE_KEY || event.key === null) {
         const detected = isLocale(event.newValue) ? event.newValue : browserLocale();
-        const preferred = { locale: detected ?? 'zh-CN', explicit: Boolean(detected) };
+        const preferred = { locale: detected ?? 'en', explicit: Boolean(detected) };
         preferredChoice.current = preferred;
         if (routeOverride.current) return;
         setLocaleExplicit(preferred.explicit);

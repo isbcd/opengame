@@ -23,7 +23,7 @@ export function readLocaleChoice(): { locale: Locale; explicit: boolean } {
     if (isLocale(saved)) return { locale: saved, explicit: true };
   } catch { /* Private browsing can deny storage. */ }
   const detected = browserLocale();
-  return { locale: detected ?? 'zh-CN', explicit: Boolean(detected) };
+  return { locale: detected ?? 'en', explicit: Boolean(detected) };
 }
 
 export function readLocale(): Locale {

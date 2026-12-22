@@ -4087,3 +4087,48 @@ it('reads canonical { page, scene } from V2RouteContext and suppresses sign-in g
     vi.unstubAllGlobals();
   }
 });
+
+it('recovers from a stale guest preview model pin (wan-2.7 -> happywan) and surfaces submitError in the video sidebar (OPEND-8523)', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const happywanLive: Model = {
+    id: 'opendesign:happywan',
+    modelId: 'happywan',
+    label: 'HappyWan',
+    provider: 'opendesign',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+  };
+  generate.mockRejectedValueOnce(new Error('HappyWan upstream rejected this prompt'));
+
+  await act(async () => root.render(
+    <AssetComposer
+      {...props}
+      draft={{ modality: 'video', prompt: 'A cinematic ocean wave at sunrise', preferredModel: 'hub:happywan', model: 'opendesign:wan-2.7', references: [] }}
+      studio={{
+        catalog: {
+          catalog: {
+            models: [happywanLive],
+            mode: 'opendesign',
+            status: { routes: { video: happywanLive.id }, providers: [unifiedCloudProvider], agents: [], capabilities: [] },
+          },
+          failed: false,
+          retry: vi.fn(),
+        },
+        chooseModel: vi.fn(),
+        remember: vi.fn(),
+        destination: mediaEditorDestination('text-to-video', 'opendesign:wan-2.7'),
+      }}
+    />,
+  ));
+
+  const submitBtn = container.querySelector<HTMLButtonElement>('.om-video-sidebar-submit .om-creation-submit-button')!;
+  expect(submitBtn).not.toBeNull();
+  expect(submitBtn.disabled).toBe(false);
+
+  await act(async () => submitBtn.click());
+  expect(generate).toHaveBeenCalledTimes(1);
+  const errorAlert = container.querySelector('.om-composer-submit-error[role="alert"]');
+  expect(errorAlert).not.toBeNull();
+  expect(errorAlert?.textContent).toContain('HappyWan upstream rejected this prompt');
+});

@@ -167,8 +167,9 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
         loadWorkspaceDefaults(auth.workspaceId),
       ]);
       let models = liveModels;
+      const missingVideoModels = !liveModels.some((m) => m.modality === 'video');
       if (
-        liveModels.length === 0 &&
+        (liveModels.length === 0 || missingVideoModels) &&
         deps.gateway.mode === 'opendesign' &&
         deps.gateway.getBillingSummary
       ) {
@@ -177,7 +178,17 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
         const isNonEntitled =
           billing?.mediaEntitlement === 'not-included' || plan === 'free' || plan === 'go';
         if (isNonEntitled) {
-          models = buildOpenDesignPreviewModels();
+          const previewModels = buildOpenDesignPreviewModels();
+          if (liveModels.length === 0) {
+            models = previewModels;
+          } else {
+            const existingIds = new Set(liveModels.map((m) => m.id));
+            const existingModalities = new Set(liveModels.map((m) => m.modality));
+            models = [
+              ...liveModels,
+              ...previewModels.filter((m) => !existingIds.has(m.id) && !existingModalities.has(m.modality)),
+            ];
+          }
         }
       }
       return c.json({

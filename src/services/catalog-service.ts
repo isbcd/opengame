@@ -992,7 +992,8 @@ export class CatalogService implements CatalogPort {
     let transformed = false;
     if (normalizedPath === 'preview.html') {
       if (!options.raw) {
-        const gallery = projectRowToGalleryTemplate(row, options.locale ?? this.defaultLocale);
+        const resolvedLocale = options.locale ?? this.defaultLocale;
+        const gallery = projectRowToGalleryTemplate(row, resolvedLocale);
         const motionDocument =
           !authoredTemplateGuide(text) && row.motionMd !== null ? row.motionMd : undefined;
         text = upgradeTemplateGuidePage(text, {
@@ -1004,7 +1005,7 @@ export class CatalogService implements CatalogPort {
           posterUrl: gallery.posterUrl,
           hasHtmlProject: gallery.hasHtmlProject,
           ...(motionDocument !== undefined ? { motionDocument } : {}),
-        });
+        }, resolvedLocale);
         transformed = true;
       } else if (options.stage) {
         text = compactNativeGuideStage(text);
