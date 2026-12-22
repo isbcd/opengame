@@ -39,15 +39,19 @@ try {
   const origin = 'http://127.0.0.1:' + server.address().port;
   const integration = await (await fetch(origin + '/api/integration')).json();
   const guide = await (await fetch(origin + '/connect/guide?host=codex')).text();
+  // Anonymous loopback clients only see read tools. Validate the full legacy registry in this temporary workspace.
+  const { McpTokenStore } = await import(${url('gateway/mcp-http.ts')});
+  const { token } = await new McpTokenStore(store.directory).create('Package test', 'admin', origin + '/mcp');
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + token };
   const initRes = await fetch(origin + '/mcp', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers,
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', clientInfo: { name: 'codex', version: '1.0' }, capabilities: {} } }),
   });
   const sessionId = initRes.headers.get('mcp-session-id');
   const listRes = await fetch(origin + '/mcp', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}) },
+    headers: { ...headers, ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}) },
     body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
   });
   const listed = await listRes.json();

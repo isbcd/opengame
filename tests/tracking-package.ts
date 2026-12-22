@@ -11,6 +11,7 @@ assert(root && ['test', 'stable', 'local'].includes(mode));
 for (const key of ['APP_TELEMETRY', 'DO_NOT_TRACK', 'APP_POSTHOG_HOST', 'APP_POSTHOG_KEY', 'APP_POSTHOG_TOKEN']) delete process.env[key];
 process.env.APP_POSTHOG_HOST = 'https://us.i.posthog.com';
 process.env.APP_POSTHOG_KEY = 'phc_test_fixture';
+process.env.APP_TRACERT_SPM_A = '3';
 process.env.APP_TRACKING_ENV = 'test'; process.env.APP_TRACKING_TEST_RUN_ID = crypto.randomUUID();
 const directory = await mkdtemp(path.join(tmpdir(), 'motion-tracking-package-'));
 process.env.APP_DATA_DIR = directory;
