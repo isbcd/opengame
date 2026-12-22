@@ -33,6 +33,7 @@ import type {
   CanvasDocument,
   CanvasEdge,
   CanvasNode,
+  CanvasNodeData,
   ImportedBlockedNode,
   LocalAgentInfo,
   LocalH3DoctorReport,
@@ -1361,3 +1362,33 @@ export const api = {
     });
   },
 };
+
+export type ProductionModel = { model: string; label: string; resolution: string; durations: number[]; ratios: string[] };
+export type ProductionSnapshot = {
+  projectId: string; videoModel?: string; busy: boolean; film?: { asset?: string; status: string };
+  reviewEnabled?: boolean; review?: FilmReview; previousFilm?: string;
+  shots: { id: string; title?: string; durationSec: number; asset?: string; status: string }[];
+};
+type StoredReview = NonNullable<CanvasNodeData['adaptFilmReview']>;
+export type FilmReview = Pick<StoredReview, 'status'> & {
+  issues: Array<StoredReview['issues'][number] & { shotNumber: number }>;
+};
+export type FilmBatch = { model: string; batchId: string; preview: boolean; retake?: { nodeId: string; asset: string } };
+export type FilmQuote = FilmBatch & { expiresAt: number; quoteId: string; credits: string; count: number; estimated: boolean };
+export function cloudProduction(source: string, run: string) {
+  const base = '/remake/adapt/' + encodeURIComponent(source) + '/' + encodeURIComponent(run) + '/production';
+  const post = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) });
+  return {
+    read: () => request<ProductionSnapshot>(base, { cache: 'no-store' }),
+    models: () => request<{ models: ProductionModel[] }>(base + '/models'),
+    quote: async (batch: FilmBatch): Promise<FilmQuote> => ({
+      ...batch, ...await request<Pick<FilmQuote, 'credits'|'count'|'estimated'|'quoteId'|'expiresAt'>>(base + '/quote', post(batch)),
+    }),
+    confirm: ({ model, batchId, preview, retake, quoteId, expiresAt, estimated }: FilmQuote) =>
+      request(base + '/quote', post({ model, batchId, preview, retake, quoteId, expiresAt, acceptEstimate: estimated })),
+    stitch: () => request(base + '/stitch', post({})),
+    review: (asset: string) => request<FilmReview>(base + '/review', post({ asset })),
+    signVideos: (project: string, ids: string[]) => signAssets(request, project, ids),
+    video: signedUrl,
+  };
+}

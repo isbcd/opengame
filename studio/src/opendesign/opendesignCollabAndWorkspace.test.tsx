@@ -82,7 +82,7 @@ function setTextareaValue(textarea: HTMLTextAreaElement, value: string): void {
   textarea.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-function makeDualSessionResponse(activeWorkspaceId: string, includeTeam = true, teamWriteAccess: 'writable' | 'read_only' = 'writable') {
+function makeDualSessionResponse(activeWorkspaceId: string, includeTeam = true, teamWriteAccess: 'writable' | 'read_only' | 'unknown' = 'writable') {
   return {
     authenticated: true,
     user: {
@@ -237,6 +237,96 @@ describe('OPEND-7960 workspace switcher & single-project move entry points', () 
     // Since Design Team is read_only, it must NOT be offered as an eligible move target.
     const options = [...document.body.querySelectorAll('option')];
     expect(options.some(opt => opt.value === 'ws_team')).toBe(false);
+  });
+
+  it('excludes unknown-write workspaces from both move targets and multi-workspace fork dialog', async () => {
+    const forkProject = vi.fn().mockResolvedValue({});
+    const fakeClient = {
+      workspaceId: 'ws_personal',
+      workspaceMemberId: 'mem_personal',
+      renameProject: vi.fn(),
+      moveProject: vi.fn(),
+      forkProject,
+      trashProject: vi.fn(),
+      deleteImportedCloudProject: vi.fn(),
+    } as unknown as DesignCloudClient;
+    const summary: DesignProjectSummary = {
+      projectId: 'proj_unknown_ws',
+      title: 'Unknown Access Project',
+      visibility: 'private',
+      projectMode: 'editable',
+      isOwner: true,
+      updatedAt: '2026-06-01T00:00:00Z',
+      capabilities: {
+        canWrite: true,
+        canComment: true,
+        canFork: true,
+        canRestoreVersion: true,
+        canExport: true,
+        canPublish: true,
+        canStopShare: true,
+        canManageProject: true,
+      },
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify(makeDualSessionResponse('ws_personal', true, 'unknown')), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+
+    const { container: actionsContainer } = mount(
+      <OpenDesignLocaleProvider locale="zh-CN">
+        <CloudProjectActions
+          client={fakeClient}
+          project={summary}
+          workspaceId="ws_personal"
+          workspaceType="personal"
+          oidc
+          onChanged={() => {}}
+        />
+      </OpenDesignLocaleProvider>,
+    );
+    await flushUi();
+
+    // 1. Move dialog must exclude the unknown-write team workspace.
+    await act(async () => {
+      actionsContainer.querySelector('button')!.click();
+    });
+    await flushUi();
+    const moveItem = [...document.body.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.includes('移动到团队空间'));
+    expect(moveItem).toBeDefined();
+    await act(async () => {
+      (moveItem as HTMLElement).click();
+    });
+    await flushUi();
+    expect([...document.body.querySelectorAll('option')].some(opt => opt.value === 'ws_team')).toBe(false);
+
+    // Close move dialog, then trigger Fork: since only 1 workspace is truly writable, it forks directly without opening the workspace picker dialog.
+    const cancelBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(el => el.textContent?.includes('取消'));
+    await act(async () => {
+      cancelBtn!.click();
+    });
+    await flushUi();
+
+    await act(async () => {
+      actionsContainer.querySelector('button')!.click();
+    });
+    await flushUi();
+    const forkItem = [...document.body.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.includes('复制到空间'));
+    expect(forkItem).toBeDefined();
+    await act(async () => {
+      (forkItem as HTMLElement).click();
+    });
+    await flushUi();
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(forkProject).toHaveBeenCalledTimes(1);
+    expect(forkProject).toHaveBeenCalledWith('proj_unknown_ws', expect.not.objectContaining({ destinationWorkspaceId: 'ws_team' }));
   });
 });
 

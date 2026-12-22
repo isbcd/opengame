@@ -1535,5 +1535,18 @@
   "Generate scenario media": "Создать медиа сценария",
   "Submit transcription": "Отправить транскрипцию",
   "Run content batch (may generate paid media)": "Запустить пакет контента (может создать платные медиа)",
-  "Run or enable automation (may generate paid media)": "Запустить или включить автоматизацию (может создать платные медиа)"
+  "Run or enable automation (may generate paid media)": "Запустить или включить автоматизацию (может создать платные медиа)",
+  "Find reference visuals or color palettes for this design…": "Подобрать референсы или цветовые палитры для этого дизайна…",
+  "Switch this page to dark mode…": "Переключить эту страницу в тёмную тему…",
+  "Add mobile responsiveness and micro-interactions…": "Добавить адаптивность для мобильных и микроинтеракции…",
+  "Refine typography hierarchy and button contrast…": "Улучшить иерархию типографики и контраст кнопок…",
+  "Speed up the intro transition with snappier easing…": "Ускорить вступительный переход и добавить более резкий easing…",
+  "Swap the soundtrack and adjust caption timing…": "Заменить саундтрек и скорректировать тайминг субтитров…",
+  "Adapt the ending scene to vertical 9:16…": "Адаптировать финальную сцену под вертикальный формат 9:16…",
+  "Add level difficulty progression and combo effects…": "Добавить рост сложности уровней и эффекты комбо…",
+  "Tighten player controls and collision feedback…": "Улучшить отзывчивость управления и отклик столкновений…",
+  "Add sound effects and a victory summary modal…": "Добавить звуковые эффекты и окно итогов победы…",
+  "Describe your next refinement or iteration…": "Опишите следующую доработку или идею улучшения…",
+  "Try a different visual style or palette…": "Попробовать другой визуальный стиль или палитру…",
+  "Polish copy, layout details, or export format…": "Доработать тексты, детали верстки или формат экспорта…"
 }

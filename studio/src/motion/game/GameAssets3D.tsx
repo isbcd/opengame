@@ -53,10 +53,11 @@ export async function loadGameAssets(signal?: AbortSignal): Promise<GameAsset[]>
  */
 type GameAssetProps = {
   onUse: (prompt: string, asset: GameAsset) => void;
+  selectedIds?: ReadonlySet<string>;
   load?: typeof loadGameAssets;
 };
 
-export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
+export function GameAssets3D({ onUse, selectedIds, load = loadGameAssets }: GameAssetProps) {
   const { t } = useI18n();
   const useInChat = t('Use in chat');
   const [assets, setAssets] = useState<GameAsset[] | null>(null);
@@ -149,9 +150,11 @@ export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
       {assets && !matches.length ? <p className="om-muted">{t(assets.length ? 'No assets found' : 'No free assets yet.')}</p> : (
         <ul className="om-game-assets-grid">
           {!assets && Array.from({ length: 10 }, (_, index) => <li key={index}><Skeleton /></li>)}
-          {matches.map((asset, index) => (
+          {matches.map((asset, index) => {
+            const isSelected = Boolean(selectedIds?.has(asset.id));
+            return (
             <li key={asset.id}>
-              <Button variant="plain" type="button" className="om-game-asset" title={asset.title} aria-label={`${useInChat} · ${asset.title}`} onClick={() => {
+              <Button variant="plain" type="button" className="om-game-asset" data-selected={isSelected || undefined} aria-pressed={selectedIds ? isSelected : undefined} title={asset.title} aria-label={`${useInChat} · ${asset.title}`} onClick={() => {
                 // `environment/brazier_pillar` reports as `environment-brazier-pillar` (tracking slugs allow letters, digits and hyphens).
                 send('ui_click', { ...track, element: 'open_asset', position: index + 1, ...slugField('resource_id', asset.id.replace(/^opengame-kits:/, '').replace(/[/_]/g, '-')) });
                 trackV2ElementClicked(
@@ -169,7 +172,7 @@ export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
               }}>
                 <span className="om-game-asset-preview">
                   <img src={asset.thumbnailUrl} alt="" loading="lazy" />
-                  <span className="om-game-asset-action">{useInChat}</span>
+                  <span className="om-game-asset-action">{isSelected ? t('Selected') : useInChat}</span>
                 </span>
                 <span className="om-game-asset-details">
                   <strong>{asset.title}</strong>
@@ -177,7 +180,8 @@ export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
                 </span>
               </Button>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </section>

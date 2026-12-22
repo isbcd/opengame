@@ -826,7 +826,8 @@ export function internalSuperAgentRoutes(
        LEFT JOIN LATERAL (
          SELECT canvas_id, graph, revision FROM tv_canvases
          WHERE workspace_id = p.workspace_id AND project_id = p.project_id
-         ORDER BY canvas_id LIMIT 1
+         ORDER BY CASE WHEN jsonb_typeof(graph->'nodes') = 'array' THEN jsonb_array_length(graph->'nodes') ELSE 0 END DESC, revision DESC, canvas_id ASC
+         LIMIT 1
        ) c ON true
        WHERE p.workspace_id = $1 AND p.project_id <> 'adapt-studio'
        ORDER BY p.created_at DESC, p.project_id
@@ -1007,7 +1008,9 @@ export function internalSuperAgentRoutes(
         revision: string;
       }>(
         `SELECT canvas_id, graph, graph::text AS graph_text, revision::text FROM tv_canvases
-         WHERE workspace_id = $1 AND project_id = $2 ORDER BY canvas_id LIMIT 1`,
+         WHERE workspace_id = $1 AND project_id = $2
+         ORDER BY CASE WHEN jsonb_typeof(graph->'nodes') = 'array' THEN jsonb_array_length(graph->'nodes') ELSE 0 END DESC, revision DESC, canvas_id ASC
+         LIMIT 1`,
         [workspaceId, projectId],
       );
       if (!rows.length) return c.json({ error: 'CANVAS_NOT_FOUND' }, 404);
@@ -1298,7 +1301,7 @@ export function internalSuperAgentRoutes(
     return c.json(authored.body, authored.status);
   });
 
-  function mapRouteError(error: unknown): { status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 423 | 503; body: Record<string, unknown> } | null {
+  function mapRouteError(error: unknown): { status: Denied['status'] | 413 | 422; body: Record<string, unknown> } | null {
     if (error instanceof z.ZodError) {
       return { status: 400, body: invalidInputBody(error) };
     }
@@ -1392,7 +1395,7 @@ export function internalSuperAgentRoutes(
     const QUOTE_CONCURRENCY = 6;
     const orderedResults: Array<
       | { ok: true; nodeId: string; cost: bigint }
-      | { ok: false; status: 400 | 401 | 403 | 404 | 409 | 413 | 422 | 423 | 503; body: Record<string, unknown> }
+      | { ok: false; status: Denied['status'] | 413; body: Record<string, unknown> }
     > = new Array(selected.length);
     try {
       for (let start = 0; start < selected.length; start += QUOTE_CONCURRENCY) {
