@@ -132,7 +132,6 @@
 .agent svg { color: var(--studio-accent); }
 .ideas { justify-content: center; flex-wrap: wrap; margin-top: 10px; }
 .hero .ideas button { padding: 4px 10px 4px 4px; border-radius: 8px; background: var(--tint); min-height: 36px; }
-.hero .ideas button:last-child { padding-left: 10px; background: transparent; }
 .hero .ideas button:hover, .hero .toolbar button:hover:not(.send) { background: var(--line); }
 .ideas span { width: 28px; height: 28px; border-radius: 5px; background: linear-gradient(150deg, #fafafa 35%, #bbb 36% 42%, #ddd 43% 55%, #eee 56%); }
 .ideas [data-art="1"] { background: linear-gradient(138deg, #122134 42%, #2266ac 45%, #142439 53%, #296baf 67%, #112239 70%); }
