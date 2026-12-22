@@ -15,7 +15,7 @@ import { runMigrations } from '../../src/db/migrate.ts';
 
 const migrations = fileURLToPath(new URL('../../src/db/migrations', import.meta.url));
 
-async function setup(t: TestContext, base: string) {
+async function setup(t: TestContext, base: string, length = 30) {
   const admin = createDbPool({ connectionString: base, max: 1 });
   const name = 'quota_' + randomUUID().replaceAll('-', '');
   const url = new URL(base);
@@ -37,7 +37,7 @@ async function setup(t: TestContext, base: string) {
   const meta = path.join(folder, 'meta/_journal.json');
   const original = await readFile(meta, 'utf8');
   const journal = JSON.parse(original);
-  journal.entries.length = 30;
+  journal.entries.length = length;
   await writeFile(meta, JSON.stringify(journal));
   await runMigrations({ connectionString, migrationsFolder: folder });
   await writeFile(meta, original);
@@ -51,6 +51,39 @@ async function setup(t: TestContext, base: string) {
 }
 
 export function registerQuotaMigrationTests(base: string | undefined) {
+  test('0034 drains a legacy upload writer and reconciles its missed release', { skip: !base }, async t => {
+    const { pool, connectionString } = await setup(t, base!, 34);
+    const id = randomUUID();
+    await pool.query(`INSERT INTO upload_tickets(id,workspace_id,purpose,filename,max_bytes,s3_staging_key,expires_at)
+      SELECT $1,id,'project_asset','a.png',42,'stage',now() FROM workspaces`, [id]);
+    await pool.query(`INSERT INTO library_quota_reservations(workspace_id,request_id,reserved_bytes,expires_at)
+      SELECT id,$1,42,now()+interval '1 hour' FROM workspaces`, ['project-upload:' + id]);
+    const writer = await pool.connect();
+    let finished = false;
+    let migration: Promise<void> | undefined;
+    try {
+      await writer.query('BEGIN');
+      await writer.query("UPDATE upload_tickets SET state='expired' WHERE id=$1", [id]);
+      migration = runMigrations({ connectionString }).finally(() => { finished = true; });
+      await t.waitFor(async () => {
+        const result = await pool.query(`SELECT 1 FROM pg_stat_activity
+          WHERE datname=current_database() AND wait_event='PgSleep' AND query LIKE '%NOWAIT%'`);
+        assert.ok(finished || result.rowCount);
+      }, { timeout: 5000 });
+      assert.equal(finished, false, 'migration passed the uncommitted writer');
+      // A retry must release its partial locks so a writer can take them in reverse order.
+      await writer.query("SET LOCAL lock_timeout = '2s'");
+      await writer.query('LOCK TABLE assets IN ROW EXCLUSIVE MODE');
+      await writer.query('COMMIT');
+      await migration;
+      assert.equal((await pool.query('SELECT state FROM library_quota_reservations')).rows[0].state, 'released');
+    } finally {
+      await writer.query('ROLLBACK');
+      writer.release();
+      await migration;
+    }
+  });
+
   test('a blocked quota migration rolls back the entire batch and releases the startup lock for retry', { skip: !base }, async t => {
     const { pool, connectionString, history } = await setup(t, base!);
     const writer = await pool.connect();

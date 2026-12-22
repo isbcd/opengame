@@ -1,3 +1,4 @@
+import { expireIssuedUpload } from './upload-ticket-expiry.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { and, asc, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
@@ -1113,6 +1114,7 @@ export class AssetLibraryService {
       });
     }
     if (ticket.state !== 'issued' || ticket.expiresAt.getTime() <= Date.now()) {
+      await expireIssuedUpload(this.db, this.storage, ticket, 'timeout');
       throw new CloudError('INVALID_ARGUMENT', 'Upload ticket is expired or no longer active', {
         status: 410,
         applied: false,
@@ -1232,6 +1234,7 @@ export class AssetLibraryService {
       return { uploadId: ticket.id, completed: true, partsCount: mp.totalParts ?? 0 };
     }
     if (ticket.state !== 'issued' || ticket.expiresAt.getTime() <= Date.now()) {
+      await expireIssuedUpload(this.db, this.storage, ticket, 'timeout');
       throw new CloudError('INVALID_ARGUMENT', 'Upload ticket is expired or no longer active', {
         status: 410,
         applied: false,
@@ -1329,23 +1332,8 @@ export class AssetLibraryService {
         applied: false,
       });
     }
-    if (ticket.state === 'committed') {
-      return { uploadId: ticket.id, aborted: false };
-    }
-
-    assertTenantScopedKey(ctx.workspaceId, ticket.s3StagingKey);
-    const mp = ticket.resultPayload as { mode?: string; s3UploadId?: string } | null;
-    if (mp?.mode === 'multipart' && typeof mp.s3UploadId === 'string' && this.storage.abortMultipartUpload) {
-      await this.storage.abortMultipartUpload(ticket.s3StagingKey, mp.s3UploadId).catch(() => {});
-    }
-    await this.storage.deleteObject(ticket.s3StagingKey).catch(() => {});
-
-    await this.db
-      .update(uploadTickets)
-      .set(asUpdate(uploadTickets, { state: 'expired', updatedAt: new Date() }))
-      .where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, ctx.workspaceId)));
-
-    return { uploadId: ticket.id, aborted: true };
+    const aborted = await expireIssuedUpload(this.db, this.storage, ticket, 'cancel');
+    return { uploadId: ticket.id, aborted };
   }
 
   /**
@@ -1413,16 +1401,7 @@ export class AssetLibraryService {
     }
 
     if (ticket.state === 'expired' || ticket.expiresAt.getTime() <= Date.now()) {
-      await this.db
-        .update(uploadTickets)
-        .set(asUpdate(uploadTickets, { state: 'expired', updatedAt: new Date() }))
-        .where(
-          and(
-            eq(uploadTickets.id, ticket.id),
-            eq(uploadTickets.workspaceId, ctx.workspaceId),
-            eq(uploadTickets.state, 'issued'),
-          ),
-        );
+      await expireIssuedUpload(this.db, this.storage, ticket, 'timeout');
       throw new CloudError('INVALID_ARGUMENT', 'Upload ticket has expired', { status: 410, applied: false });
     }
 
@@ -1592,7 +1571,8 @@ export class AssetLibraryService {
       await this.db
         .update(uploadTickets)
         .set(asUpdate(uploadTickets, { state: 'issued', resultPayload: null, updatedAt: new Date() }))
-        .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)));
+        .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId),
+          eq(uploadTickets.state, 'uploaded'), sql`${uploadTickets.resultPayload}->>'jobId' = ${txOutcome.jobId}`));
       throw error;
     }
 

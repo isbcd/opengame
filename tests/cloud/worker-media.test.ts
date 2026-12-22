@@ -2700,7 +2700,7 @@ describe('worker-media: Two-Phase CAS blob-gc & Expired Upload Sweeper', () => {
         if (table === uploadTickets && (values as Record<string, unknown>).state === 'expired') {
           updatedToExpired = true;
         }
-        return [];
+        return [{ id: UID_A }];
       },
     });
 
