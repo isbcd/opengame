@@ -9,9 +9,15 @@ import { trackFontCacheWrites } from '../../infra/font-cache-activity.ts';
 // At ~70 KiB per encoded CJK face this keeps a typical build below 9 MiB,
 // leaving room for several previews in the 64 MiB document cache.
 const MAX_PREVIEW_FONT_FACES = 128;
+// Allow a cache miss and a round trip to Google, but keep the entire lookup
+// below the two-second media wait used by thumbnail capture.
+const STYLESHEET_TIMEOUT_MS = 1000;
 const WOFF2_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-function stylesheetUrls(html: string): { urls: Set<string>; missing: string[] } {
+const STYLESHEET_LINK = 'link[rel~="stylesheet"][href]:not([disabled])';
+const GOOGLE_IMPORT = /@import\s+(?:url\(\s*)?['"]?(https:\/\/fonts\.googleapis\.com\/css2?\?[^'"\s)]+)['"]?\s*\)?\s*(?:screen|all)?\s*;/gi;
+
+function stylesheetUrls(html: string) {
   const document = parseHTMLContent(html);
   // Hyperframes requests a small text= subset until the encoded alphabet exceeds 1,700 bytes.
   const chars = new Set(html);
@@ -21,7 +27,7 @@ function stylesheetUrls(html: string): { urls: Set<string>; missing: string[] } 
   }
   const urls = new Set<string>();
   const missing: string[] = [];
-  if (encodeURIComponent([...chars].join('')).length <= 1700) return { urls, missing };
+  if (encodeURIComponent([...chars].join('')).length <= 1700) return { urls, missing, document };
 
   const authored = new Map<string, Set<string>>();
   function record(href: string) {
@@ -34,11 +40,11 @@ function stylesheetUrls(html: string): { urls: Set<string>; missing: string[] } 
       }
     }
   }
-  for (const link of document.querySelectorAll('link[rel~="stylesheet"][href]:not([disabled])')) {
+  for (const link of document.querySelectorAll(STYLESHEET_LINK)) {
     record(link.getAttribute('href')!);
   }
   for (const style of document.querySelectorAll('style')) {
-    for (const match of (style.textContent ?? '').matchAll(/@import\s+(?:url\(\s*)?['"]?([^'"\s);]+(?:;[0-9,]+)*)/gi)) record(match[1]);
+    for (const match of (style.textContent ?? '').matchAll(GOOGLE_IMPORT)) record(match[1]);
   }
   const local = new Set(Array.from(html.matchAll(/@font-face\s*\{[^}]*?font-family\s*:\s*['"]?([^'";}]+)/gi),
     match => match[1].trim().toLowerCase()));
@@ -58,7 +64,21 @@ function stylesheetUrls(html: string): { urls: Set<string>; missing: string[] } 
       }
     }
   }
-  return { urls, missing };
+  return { urls, missing, document };
+}
+
+// Chromium prefers a remote single-weight rule over an embedded variable range.
+// Remove only stylesheets whose files are all present in the capture document.
+function withoutEmbeddedStylesheets(document: Document, sheets: ReadonlyMap<string, string>): string {
+  for (const link of document.querySelectorAll(STYLESHEET_LINK)) {
+    if (sheets.has(link.getAttribute('href')!)) link.remove();
+  }
+  for (const style of document.querySelectorAll('style')) {
+    const css = style.textContent ?? '';
+    const remaining = css.replace(GOOGLE_IMPORT, (rule, href) => sheets.has(href) ? '' : rule);
+    if (remaining !== css) style.textContent = remaining;
+  }
+  return document.toString();
 }
 
 // Capture frames have a limited time to wait for document.fonts.ready. Keep the
@@ -105,29 +125,59 @@ async function captureStyles(sheets: Map<string, string>, fetchImpl: typeof fetc
   return `<style data-hyperframes-deterministic-fonts="true">${rules.join('\n')}</style>`;
 }
 
+async function readStylesheets(urls: Set<string>, fetchImpl: typeof fetch) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  // Bound the whole operation, including a cache read that cannot be aborted.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Font stylesheet timeout')), STYLESHEET_TIMEOUT_MS);
+  });
+  try {
+    const entries = [...urls];
+    const sheets = new Map<string, string>();
+    let count = 0;
+    for (let i = 0; i < entries.length; i += 8) {
+      const batch = entries.slice(i, i + 8).map(async url => {
+        const response = await fetchImpl(url, { signal, headers: { 'User-Agent': WOFF2_USER_AGENT } });
+        if (!response.ok) throw new Error('Font stylesheet unavailable');
+        const css = await response.text();
+        const faces = css.match(/@font-face\s*\{/gi)?.length ?? 0;
+        if (!faces) throw new Error('Empty font stylesheet');
+        return { url, css, faces };
+      });
+      for (const { url, css, faces } of await Promise.race([Promise.all(batch), deadline])) {
+        sheets.set(url, css);
+        count += faces;
+      }
+    }
+    return { sheets, count };
+  } catch {
+    console.warn('[Preview] Font stylesheet lookup failed or timed out. Using remote stylesheets.');
+    return null;
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
 // Check before calling Hyperframes: its process and disk caches can bypass fetchImpl
 // entirely, including when an earlier capture has already populated both caches.
 async function previewFontBudget(html: string, fetchImpl: typeof fetch, capture: boolean) {
-  const { urls, missing } = stylesheetUrls(html);
-  const sheets = new Map<string, string>();
-  let count = 0;
-  for (const url of urls) {
-    const response = await fetchImpl(url, { headers: { 'User-Agent': WOFF2_USER_AGENT } });
-    if (!response.ok) continue;
-    const css = await response.text();
-    sheets.set(url, css);
-    count += css.match(/@font-face\s*\{/gi)?.length ?? 0;
-    if (!capture && count > MAX_PREVIEW_FONT_FACES) break;
-  }
+  const { urls, missing, document } = stylesheetUrls(html);
+  if (!urls.size) return { tags: null, fetchImpl };
+  // Preserve the original links and supply any missing CSS-only declarations.
+  const links = missing.map(href => `<link rel="stylesheet" href="${href}">`).join('');
+  const result = await readStylesheets(urls, fetchImpl);
+  if (!result) return { html, tags: links, fetchImpl };
+  const { sheets, count } = result;
   if (count > MAX_PREVIEW_FONT_FACES) {
-    // Existing links and imports stay in place. CSS-only family declarations
-    // need the same Google stylesheet the compiler would otherwise request.
-    const links = missing.map(href => `<link rel="stylesheet" href="${href}">`).join('');
     const style = capture ? await captureStyles(sheets, fetchImpl).catch(() => {
       console.warn('[Preview] Font embedding failed for capture. Using remote stylesheets.');
       return null;
     }) : null;
-    return { tags: style ?? links, fetchImpl };
+    if (style) return { html: withoutEmbeddedStylesheets(document, sheets), tags: style, fetchImpl };
+    return { html, tags: links, fetchImpl };
   }
   const reuse: typeof fetch = async (input, init) => {
     const css = sheets.get(input instanceof Request ? input.url : String(input));
@@ -140,7 +190,7 @@ export async function preparePreviewFonts(html: string, fetchImpl: typeof fetch,
   try {
     const budget = await previewFontBudget(html, fetchImpl, capture);
     // Keep large capture data URIs out of subsequent HTML scans.
-    if (budget.tags !== null) return { html, tags: budget.tags };
+    if (budget.tags !== null) return { html: budget.html, tags: budget.tags };
     const embedded = await trackFontCacheWrites(({ logger, wrapFetch }) => injectDeterministicFontFaces(html, {
       allowSystemFontCapture: false, failClosedFontFetch: false,
       fetchImpl: wrapFetch(budget.fetchImpl),

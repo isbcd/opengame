@@ -66,3 +66,43 @@ it('adds a stylesheet for same-origin previews without a link and embeds shared 
   assert.equal(capture?.match(/data:font\/woff2;base64,/g)?.length, 30);
   assert.equal(capture?.match(/font-weight: 100 500/g)?.length, 30);
 });
+
+it('never enters the compiler cache on an unavailable full stylesheet', async () => {
+  for (const failure of ['http', 'offline', 'timeout']) {
+    const source = project('<p style="font-family: Another Probe">text</p>', 'Probe ' + failure);
+    await Promise.all([{}, { bridgeOrigin: 'https://preview.test' }, { capture: true }].map(async mode => {
+      let requests = 0;
+      const html = await bundlePreviewInMemory(source, {
+        ...mode,
+        fetchImpl: async (_url, init) => {
+          requests++;
+          if (failure === 'http') return new Response(null, { status: 503 });
+          if (failure === 'offline') throw new Error('offline');
+          assert.ok(init?.signal);
+          return new Promise<Response>(() => {});
+        },
+      });
+      assert.equal(requests, 2, 'both requests start together without retrying through the compiler');
+      assert.equal(html?.match(/https:\/\/fonts.googleapis.com\/css2/g)?.length, 2);
+      assert.ok(html && html.length < 32 * 1024 && !html.includes('data:font/woff2'));
+    }));
+  }
+});
+
+it('preserves authored styles and falls back atomically if a capture file is unavailable', async () => {
+  const url = 'https://fonts.googleapis.com/css2?family=Subset+Probe&display=swap';
+  const styles = `<style>@import url("${url}"); @import url("https://example.test/theme.css");
+    @font-face {font-family: Local; src: url(local.woff2)}</style>`;
+  const css = Array.from({ length: 150 }, (_, i) => face(i)).join('\n');
+  for (const ok of [true, false]) {
+    const html = await bundlePreviewInMemory(project(styles), {
+      capture: true,
+      fetchImpl: async input => String(input).includes('googleapis') ? new Response(css)
+        : new Response('woff2', { status: ok ? 200 : 503 }),
+    });
+    assert.ok(html?.includes('https://example.test/theme.css'));
+    assert.ok(html?.includes('local.woff2'));
+    assert.equal(html?.includes(url), !ok);
+    assert.equal(html?.includes('data:font/woff2'), ok);
+  }
+});
