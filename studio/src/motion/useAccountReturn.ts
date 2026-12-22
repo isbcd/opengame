@@ -2,8 +2,6 @@ import { useEffect } from 'react';
 import type { CloudAccountSummary } from './cloudAccountTypes';
 import { hasAccountHistory } from './confirmedAccount';
 
-const RETURN_INTERVAL_MS = 1000;
-
 export function useAccountReturn(
   enabled: boolean, state: CloudAccountSummary['state'] | undefined, cloud: boolean,
   recheckOnReturn: boolean | undefined, refresh: () => Promise<unknown>,
@@ -18,28 +16,14 @@ export function useAccountReturn(
       reading = true;
       try { await refresh(); } finally { reading = false; }
     };
-    let nextRead = 0;
-    let trailing: ReturnType<typeof setTimeout> | undefined;
     const onReturn = () => {
-      if (document.visibilityState !== 'visible' || reading) return;
-      // Check immediately, then verify once more if focus bounced through the preview.
-      if (!authorizing) {
-        clearTimeout(trailing);
-        const now = Date.now();
-        if (now < nextRead) {
-          trailing = setTimeout(onReturn, nextRead - now);
-          return;
-        }
-        nextRead = now + RETURN_INTERVAL_MS;
-      }
-      void readStatus();
+      if (document.visibilityState === 'visible') void readStatus();
     };
     const timer = authorizing ? setInterval(readStatus, 1500) : undefined;
     window.addEventListener('focus', onReturn);
     document.addEventListener('visibilitychange', onReturn);
     return () => {
       clearInterval(timer);
-      clearTimeout(trailing);
       window.removeEventListener('focus', onReturn);
       document.removeEventListener('visibilitychange', onReturn);
     };
