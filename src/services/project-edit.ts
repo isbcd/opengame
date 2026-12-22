@@ -1,5 +1,6 @@
 import { createTextPatch } from '../../shared/create-text-patch.ts';
-import { stampHfIdsInPlace, walkCompositionDescendants } from '@hyperframes/parsers/hf-ids';
+import { stampHfIdsInPlace } from '../../packages/edit-core/hf-ids.ts';
+import { walkCompositionDescendants } from '@hyperframes/parsers/hf-ids';
 import { parseSourceDocument, type SourceMutationTarget } from '@hyperframes/studio-server/source-mutation';
 import { projectEditInputs } from '../../packages/edit-core/project-inputs.ts';
 import { applyProjectEdit, type CompositionEdit, type EditRequest } from '../../packages/edit-core/commands.ts';

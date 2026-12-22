@@ -1580,5 +1580,17 @@
   "Confirming…": "Onaylanıyor…",
   "Confirm & run": "Onayla ve çalıştır",
   "Open canvas": "Tuvali aç",
-  "Open canvas to confirm": "Onaylamak için tuvali aç"
+  "Open canvas to confirm": "Onaylamak için tuvali aç",
+  "Generated · waiting to save…": "Üretildi · kaydedilmeyi bekliyor…",
+  "Full-kit deliverables": "Tam kit çıktıları",
+  "Full kit ready": "Tam kit hazır",
+  "Full-channel kit": "Çok kanallı kit",
+  "{count} deliverables": "{count} çıktı",
+  "Kit visual previews": "Kit görsel önizlemeleri",
+  "Previewing": "Önizleme",
+  "Download full kit (ZIP)": "Tüm kiti indir (ZIP)",
+  "Downloading…": "İndiriliyor…",
+  "Preview kit": "Kiti önizle",
+  "Full kit · {count} items": "Tam kit · {count} öğe",
+  "Download ZIP": "ZIP indir"
 }

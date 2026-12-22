@@ -5,10 +5,10 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { describeExternalMcpOrigin } from '../../../shared/external-mcp-origin';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
-import {
-  superAgentIntentMeta,
-  type SuperAgentChatSummary,
-  type SuperAgentExternalTaskSummary,
+import { superAgentIntentMeta } from '../../../shared/super-agent-shell';
+import type {
+  SuperAgentChatSummary,
+  SuperAgentExternalTaskSummary,
 } from '../../../shared/super-agent';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { SettingsDialog } from '../motion/settingsPrimitives';

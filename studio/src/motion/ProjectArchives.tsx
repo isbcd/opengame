@@ -14,12 +14,14 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { SettingsDialog } from './settingsPrimitives';
 import { motionApi, type useWorkspace } from './useWorkspace';
+import { apiUrl } from '../../../shared/api-paths';
+import { apiPath, readPublicBase } from '../../../shared/public-base';
 import { PROJECT_ARCHIVE_LIMITS, PROJECT_ARCHIVE_VALIDATION_UNAVAILABLE } from '../../../shared/project-archive';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { ProjectLocation, ProjectManagementInput } from '../../../shared/project-management';
 
 type Workspace = ReturnType<typeof useWorkspace>;
-type ExportResult = { downloadUrl: string; filename: string; projects: { projectId: string }[] };
+type ExportResult = { archiveId: string; downloadUrl: string; filename: string; projects: { projectId: string }[] };
 type LifecycleAction = 'trash' | 'restore' | 'delete';
 type ProjectTarget = { projectId: string; title: string };
 type LifecycleRequest = ProjectTarget & { requestId: string };
@@ -66,7 +68,12 @@ export function useProjectArchives(
   const chooseImport = () => input.current?.click();
   const download = (result: ExportResult) => {
     const link = document.createElement('a');
-    link.href = result.downloadUrl; link.download = result.filename;
+    // The tool's absolute URL can point to a different host without the current Studio session.
+    const base = readPublicBase();
+    link.href = base
+      ? apiPath(apiUrl(`project-archives/${encodeURIComponent(result.archiveId)}/file`), base)
+      : result.downloadUrl;
+    link.download = result.filename;
     document.body.append(link); link.click(); link.remove();
   };
   const exportProject = (projectId?: string) => exportProjects(projectId ? [projectId] : undefined);

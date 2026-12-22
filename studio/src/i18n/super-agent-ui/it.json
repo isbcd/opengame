@@ -1586,5 +1586,17 @@
   "Confirming…": "Conferma in corso…",
   "Confirm & run": "Conferma ed esegui",
   "Open canvas": "Apri canvas",
-  "Open canvas to confirm": "Apri canvas per confermare"
+  "Open canvas to confirm": "Apri canvas per confermare",
+  "Generated · waiting to save…": "Generato · in attesa di salvataggio…",
+  "Full-kit deliverables": "Materiali del kit completo",
+  "Full kit ready": "Kit completo pronto",
+  "Full-channel kit": "Kit multicanale",
+  "{count} deliverables": "{count} materiali",
+  "Kit visual previews": "Anteprime visive del kit",
+  "Previewing": "Anteprima",
+  "Download full kit (ZIP)": "Scarica tutto il kit (ZIP)",
+  "Downloading…": "Download…",
+  "Preview kit": "Anteprima kit",
+  "Full kit · {count} items": "Kit completo · {count} elementi",
+  "Download ZIP": "Scarica ZIP"
 }

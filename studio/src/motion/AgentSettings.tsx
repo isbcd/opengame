@@ -18,13 +18,14 @@ import { gatewayRequest } from './gatewayClient';
 import { notifyAgentsChanged, openAgentSettings, useLocalAgents } from './useLocalAgents';
 import { AgentRuntimeSettings } from './AgentRuntimeSettings';
 import { consumePendingRuntimesView, useAgentRuntimes } from './useAgentRuntimes';
+import { studioPathname } from '../utils/publicBase';
 
 const RUNTIMES_VIEW_ID = '__runtimes__';
 
 const authLabel = { 'signed-in': 'Signed in', 'signed-out': 'Sign-in required', unknown: 'Sign-in managed by Agent' };
 const agentIcon = (agent: LocalAgent) => ({ id: agent.icon, custom: false });
 const projectScope = () => {
-  const pathId = editorProjectIdFromPath(location.pathname);
+  const pathId = editorProjectIdFromPath(studioPathname());
   if (pathId) return `?projectId=${encodeURIComponent(pathId)}`;
   const query = new URLSearchParams(location.search).get('project');
   if (query) return `?projectId=${encodeURIComponent(query)}`;

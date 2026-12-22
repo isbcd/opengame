@@ -12,6 +12,8 @@ import { publicToolName } from '../../shared/public-names.mjs';
 import { PRODUCT_ID, parseProductId } from '../../shared/product-identity.ts';
 import { QUEUE_NAMES, type QueueName } from '../contracts/jobs.ts';
 import { createBullMqJobWaitHistogram, observeBullMqJobWait, type BullMqClaimedJobTiming } from './bullmq-job-wait.ts';
+import { collectBullMqQueueDepth, type BullMqQueueCollectorTarget } from './bullmq-queue-depth.ts';
+export type { BullMqQueueCollectorTarget } from './bullmq-queue-depth.ts';
 
 export const metricsRegistry = new Registry();
 export const METRICS_CONTENT_TYPE = metricsRegistry.contentType;
@@ -201,7 +203,7 @@ export type PilotRequestOp =
   | 'update_settings';
 export type BinaryOutcome = 'ok' | 'error';
 export type PilotGrantTokenOp = 'issue' | 'refresh';
-export type BullMqQueueState = 'waiting' | 'active' | 'delayed' | 'failed';
+export type BullMqQueueState = 'waiting' | 'active' | 'delayed' | 'failed' | 'prioritized';
 export type BullMqJobOutcome = 'completed' | 'failed';
 export type DependencyName = 'pg' | 'redis' | 's3';
 export type McpCallerSource = 'internal_pilot' | 'external_mcp';
@@ -511,15 +513,6 @@ export const oauthTokenRevocationsTotal = new Counter({
   labelNames: ['reason'] as const,
   registers: [metricsRegistry],
 });
-
-export interface BullMqQueueCollectorTarget {
-  readonly name: string;
-  getJobCounts(...types: string[]): Promise<Record<string, number>>;
-  getWaiting(start?: number, end?: number): Promise<Array<{ timestamp?: number } | undefined>>;
-}
-
-const BULLMQ_TRACKED_STATES: readonly BullMqQueueState[] = ['waiting', 'active', 'delayed', 'failed'];
-const BULLMQ_COLLECT_TIMEOUT_MS = 2_000;
 const registeredBullMqQueues = new Map<string, BullMqQueueCollectorTarget>();
 let activeRegisteredQueuesCollection: Promise<void> | null = null;
 
@@ -757,28 +750,21 @@ export function instrumentBullMqWorker(queue: QueueName | string, worker: BullMq
   worker.on('completed', () => {
     bullMqJobsCompletedTotal.inc({ queue: queueLabel });
   });
-  worker.on('failed', () => {
-    bullMqJobsFailedTotal.inc({ queue: queueLabel });
-  });
-  worker.on('stalled', () => {
-    bullMqJobsStalledTotal.inc({ queue: queueLabel });
-  });
+  worker.on('failed', () => bullMqJobsFailedTotal.inc({ queue: queueLabel }));
+  worker.on('stalled', () => bullMqJobsStalledTotal.inc({ queue: queueLabel }));
 }
 
-function isBullMqDelayedControlError(error: unknown): boolean {
-  return Boolean(error && typeof error === 'object' && (error as { name?: unknown }).name === 'DelayedError');
-}
+const isBullMqDelayedControlError = (error: unknown): boolean =>
+  Boolean(error && typeof error === 'object' && (error as { name?: unknown }).name === 'DelayedError');
 
-export async function runWithBullMqJobDuration<T>(queue: QueueName | string, fn: () => Promise<T>): Promise<T> {
+export async function runWithBullMqJobDuration<T>(queue: QueueName | string, fn: () => Promise<T>, options?: { isYieldResult?: (result: T) => boolean }): Promise<T> {
   const startNs = process.hrtime.bigint();
   try {
     const result = await fn();
-    recordBullMqJobDuration(queue, 'completed', elapsedSecondsSince(startNs));
+    if (!options?.isYieldResult?.(result)) recordBullMqJobDuration(queue, 'completed', elapsedSecondsSince(startNs));
     return result;
   } catch (error) {
-    if (!isBullMqDelayedControlError(error)) {
-      recordBullMqJobDuration(queue, 'failed', elapsedSecondsSince(startNs));
-    }
+    if (!isBullMqDelayedControlError(error)) recordBullMqJobDuration(queue, 'failed', elapsedSecondsSince(startNs));
     throw error;
   }
 }
@@ -796,62 +782,13 @@ export function registerBullMqQueuesForMetrics(queues: readonly BullMqQueueColle
   };
 }
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  if (timeoutMs <= 0) return promise;
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`Timed out after ${timeoutMs}ms`));
-    }, timeoutMs);
-    timer.unref?.();
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
+export function collectBullMqQueueMetrics(queues: readonly BullMqQueueCollectorTarget[], options: { nowMs?: number; timeoutMs?: number } = {}): Promise<void> {
+  return collectBullMqQueueDepth(queues, {
+    ...options,
+    normalizeQueue: normalizeBullMqQueueLabel,
+    setCount: (queue, state, value) => bullMqQueueJobs.set({ queue, state }, value),
+    setOldest: (queue, value) => bullMqOldestWaitingSeconds.set({ queue }, value),
   });
-}
-
-export async function collectBullMqQueueMetrics(
-  queues: readonly BullMqQueueCollectorTarget[],
-  options: { nowMs?: number; timeoutMs?: number } = {},
-): Promise<void> {
-  const nowMs = options.nowMs ?? Date.now();
-  const timeoutMs = options.timeoutMs ?? BULLMQ_COLLECT_TIMEOUT_MS;
-
-  await Promise.all(
-    queues.map(async (queue) => {
-      const queueLabel = normalizeBullMqQueueLabel(queue.name);
-      try {
-        const [counts, oldestWaiting] = await withTimeout(
-          Promise.all([
-            queue.getJobCounts(...BULLMQ_TRACKED_STATES),
-            queue.getWaiting(0, 0),
-          ]),
-          timeoutMs,
-        );
-        for (const state of BULLMQ_TRACKED_STATES) {
-          const count = counts[state];
-          bullMqQueueJobs.set(
-            { queue: queueLabel, state },
-            typeof count === 'number' && Number.isFinite(count) ? count : 0,
-          );
-        }
-        const oldestTimestamp = oldestWaiting[0]?.timestamp;
-        const oldestAgeSec =
-          typeof oldestTimestamp === 'number' && Number.isFinite(oldestTimestamp)
-            ? Math.max(0, (nowMs - oldestTimestamp) / 1000)
-            : 0;
-        bullMqOldestWaitingSeconds.set({ queue: queueLabel }, oldestAgeSec);
-      } catch {
-        // Keep /metrics available even if a queue count query times out or Redis blips.
-      }
-    }),
-  );
 }
 
 export function recordDependencyOperation(params: {

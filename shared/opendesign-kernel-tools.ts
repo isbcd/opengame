@@ -27,7 +27,14 @@ import {
   OPENDESIGN_TEMPLATE_APP_NAME,
 } from './opendesign-kernel-tool-names.ts';
 import { ToolInputError } from './tool-input-error.ts';
+import {
+  GAME_STUDIO_ACTION_HOIST_KEYS,
+  hoistTopLevelIntoParams,
+  inferGameStudioActionSubAction,
+  inferGameTuneSubAction,
+} from './kernel-arg-normalization.ts';
 export { OPENDESIGN_TEMPLATE_APP_NAME } from './opendesign-kernel-tool-names.ts';
+export { inferGameTuneSubAction };
 
 export type KernelToolAnnotations = {
   readOnlyHint: boolean;
@@ -446,7 +453,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_job_read',
     title: 'OpenDesign · Job Read',
     description:
-      'Read-only async job list/status (multimodal, Motion export, TV) and wait_all for multimodal generation jobs only (<=20 jobIds, waitMs 120000..180000, mode all|any; use status for Motion exports/TV). readOnlyHint=true; mutate via opendesign_job_write.',
+      'Read-only async job listing and status polling across multimodal, Motion export, and TV jobs, plus batch wait_all for multimodal generation jobs only (<=100 jobIds, waitMs default 120000 max 180000, mode all|any; use status for Motion exports/TV). readOnlyHint=true; use opendesign_job_write for cancel/retry_save/resume.',
     inputSchema: obj(
       {
         action: { enum: ['list', 'status', 'wait_all'] },
@@ -454,7 +461,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
         jobIds: {
           type: 'array',
           minItems: 1,
-          maxItems: 20,
+          maxItems: 100,
           items: idStr,
           description: 'Multimodal generation job IDs for wait_all.',
         },
@@ -610,14 +617,6 @@ export function getKernelTool(name: string): KernelToolDefinition | undefined {
 }
 
 const CONTROL_PARAM_KEYS = ['action', 'subAction', 'command', 'operation'] as const;
-
-const GAME_STUDIO_ACTION_HOIST_KEYS: Readonly<Record<string, readonly string[]>> = {
-  tune: ['subAction', 'patch', 'focusIds', 'presets', 'presetId', 'note', 'simulateBroken'],
-  trailer: ['subAction', 'mode'],
-  export: ['format', 'network', 'ios', 'android', 'lang', 'difficulty', 'ctaText', 'startLevel', 'mode', 'outputPath'],
-  capture_cover: ['room', 'actions', 'delayMs', 'waitForReadyMs'],
-};
-
 const GAME_UPDATE_META_HOIST_KEYS = ['description', 'controls', 'cover', 'gameplayScreenshots', 'ads', 'i18n'] as const;
 const GAME_FILE_WRITE_HOIST_KEYS = ['deletePaths', 'replaceAll'] as const;
 
@@ -689,56 +688,6 @@ export function assertProjectWriteMetaFieldScope(input: Record<string, unknown>)
     field,
     'invalid_combination',
   );
-}
-
-function hoistTopLevelIntoParams(
-  out: Record<string, unknown>,
-  keys: readonly string[],
-): void {
-  const rawParams = out.params;
-  if (rawParams !== undefined && rawParams !== null && !isPlainRecord(rawParams)) return;
-  const baseParams = isPlainRecord(rawParams) ? rawParams : undefined;
-  let nextParams: Record<string, unknown> | undefined;
-  for (const key of keys) {
-    if (!Object.hasOwn(out, key) || out[key] === undefined) continue;
-    const paramsObj = nextParams ?? (baseParams ? { ...baseParams } : {});
-    if (key === 'subAction') {
-      const existingControl = paramsObj.subAction ?? paramsObj.action;
-      if (existingControl === undefined) {
-        paramsObj.subAction = out[key];
-        delete out[key];
-        nextParams = paramsObj;
-      } else if (existingControl === out[key]) {
-        delete out[key];
-      }
-      // Contradictory top-level subAction vs params.subAction/action is left in place to fail validation.
-      continue;
-    }
-    if (paramsObj[key] === undefined) {
-      paramsObj[key] = out[key];
-      delete out[key];
-      nextParams = paramsObj;
-    } else if (paramsObj[key] === out[key]) {
-      delete out[key];
-    }
-  }
-  if (nextParams) out.params = nextParams;
-}
-
-/**
- * Unambiguously infer the Game Studio `tune` sub-action when omitted without
- * overriding explicit or contradictory control fields.
- */
-export function inferGameTuneSubAction(
-  params: Record<string, unknown>,
-): 'get' | 'apply_draft' | 'propose_presets' | undefined {
-  for (const key of CONTROL_PARAM_KEYS) {
-    if (params[key] !== undefined) return undefined;
-  }
-  if (params.presets !== undefined) return 'propose_presets';
-  if (params.patch !== undefined || params.presetId !== undefined) return 'apply_draft';
-  const hasDefinedKeys = Object.entries(params).some(([, value]) => value !== undefined);
-  return hasDefinedKeys ? undefined : 'get';
 }
 
 /**
@@ -930,7 +879,7 @@ export function kernelToolAnnotations(name: string, args: unknown): KernelToolAn
           : typeof params.action === 'string'
             ? params.action
             : '';
-        const subAction = explicitSub || (studio === 'game' && action === 'tune' ? (inferGameTuneSubAction(params) ?? '') : '');
+        const subAction = explicitSub || (studio === 'game' ? (inferGameStudioActionSubAction(action, params) ?? '') : '');
         if (
           op.readOnlySubActions.includes(subAction)
           && !hasConflictingControlParams(params, ['subAction', 'action'], explicitSub || undefined)

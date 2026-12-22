@@ -1586,5 +1586,17 @@
   "Confirming…": "Confirmando…",
   "Confirm & run": "Confirmar e executar",
   "Open canvas": "Abrir canvas",
-  "Open canvas to confirm": "Abrir canvas para confirmar"
+  "Open canvas to confirm": "Abrir canvas para confirmar",
+  "Generated · waiting to save…": "Gerado · aguardando salvamento…",
+  "Full-kit deliverables": "Entregas do kit completo",
+  "Full kit ready": "Kit completo pronto",
+  "Full-channel kit": "Kit multicanal",
+  "{count} deliverables": "{count} entregas",
+  "Kit visual previews": "Prévias visuais do kit",
+  "Previewing": "Vendo",
+  "Download full kit (ZIP)": "Baixar kit completo (ZIP)",
+  "Downloading…": "Baixando…",
+  "Preview kit": "Visualizar kit",
+  "Full kit · {count} items": "Kit completo · {count} itens",
+  "Download ZIP": "Baixar ZIP"
 }

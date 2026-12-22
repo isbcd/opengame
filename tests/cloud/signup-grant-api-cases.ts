@@ -108,7 +108,15 @@ export function registerSignupGrantCases(createApiFixture: typeof createFixture,
     assert.equal(restricted.isError, true);
     assert.equal(enqueue.mock.callCount(), 2);
     const ordinary = await generate(larger);
-    assert.ok(!ordinary.isError, JSON.stringify(ordinary));
+    assert.equal(ordinary.isError, true);
+    assert.equal(ordinary.structuredContent.error.code, 'signup_grant_restricted');
+    assert.equal(ordinary.structuredContent.error.retryable, false);
+    assert.match(ordinary.content[0].text, /size: 1K .default: 1K/);
+    assert.equal(enqueue.mock.callCount(), 2);
+    included = true;
+    const paidLarge = await generate(larger);
+    assert.ok(!paidLarge.isError, JSON.stringify(paidLarge));
+    included = false;
     assert.equal((pgClient.rows('jobs')[2].input_payload as Record<string, unknown>).requireSignupGrant, undefined);
     assert.equal(enqueue.mock.callCount(), 3);
     const versionEdit = { requestId: 'version-edit', assetId, parentVersionId: versionId };
@@ -208,8 +216,11 @@ export function registerSignupGrantCases(createApiFixture: typeof createFixture,
       assert.equal(c.req.header('x-vela-require-signup-grant'), 'true');
       assert.equal(request.model, defaultModel.modelId);
       assert.equal(request.size, '1024x1024');
-      if (request.quality !== 'low') {
-        return c.json({ error: 'invalid_request' }, 403);
+      assert.equal(request.quality, 'low');
+      if (submitted) {
+        return c.json({ error: 'invalid_request', issues: [
+          { path: 'quality', message: 'quality is not available for signup credit' },
+        ] }, 403);
       }
       submitted++;
       return c.json({ task_id: 'trial-image-task' }, 202);
@@ -242,7 +253,7 @@ export function registerSignupGrantCases(createApiFixture: typeof createFixture,
       apiUrl: origin, linkUrl: origin, internalToken, billingSyncEnabled: true, fetcher: fetch,
     });
     const amrIdentity = new AmrIdentityClient({ apiUrl: origin, internalToken });
-    const { app, authStore, db, storage, library, eventBus, config } = createApiFixture({
+    const { app, authStore, db, storage, library, eventBus, config, pgClient } = createApiFixture({
       config: { AUTH_MODE: 'oidc', APP_PRODUCT: product },
       deps: { gateway, amrIdentity },
     });
@@ -275,16 +286,22 @@ export function registerSignupGrantCases(createApiFixture: typeof createFixture,
       db, storage, library, eventBus, gateway, logger: logger, workerId: 'signup-media-test',
       generateThumbnailBuffer: async () => null,
     };
-    async function generate(quality: string) {
+    async function generate(quality: string, requestId = `signup-image-${quality}`) {
       const response = await app.request(phaseOneCallPath, {
         method: 'POST',
         headers: { ...headers, Origin: config.APP_PUBLIC_ORIGIN, 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: externalMediaTools[1].name, channel: 'gui', arguments: { action: 'generate',
           modality: 'image', model: `opendesign:${defaultModel.modelId}`, prompt: 'Yellow flower',
-          requestId: `signup-image-${quality}`, requireSignupGrant: true, parameters: { size: '1024x1024', quality },
+          requestId, requireSignupGrant: true, parameters: { size: '1024x1024', quality },
         } }),
       });
       const body = await response.json();
+      if (quality === 'high') {
+        assert.equal(response.status, 403, JSON.stringify(body));
+        assert.match(JSON.stringify(body), /quality: low .default: low/);
+        assert.match(JSON.stringify(body), /signup_grant_restricted/);
+        return { state: 'restricted' };
+      }
       assert.equal(response.status, 200, JSON.stringify(body));
       return processMediaGenerateJob(worker, 'generate_media', { jobId: body.job.id, workspaceId });
     }
@@ -293,10 +310,15 @@ export function registerSignupGrantCases(createApiFixture: typeof createFixture,
     const updated = await app.request(accountPaths.refreshSummary, { headers });
     assert.equal(updated.status, 200);
     assert.equal((await updated.json()).billing.signupGrantUsage.balanceUsd, '0.0850');
-    assert.equal(billingReads, 2);
-    await assert.rejects(generate('high'), /OpenDesign rejected this request/);
+    assert.equal(billingReads, 3);
+    assert.equal((await generate('high')).state, 'restricted');
+    assert.equal(pgClient.rows('jobs').length, 1);
     assert.equal(submitted, 1);
     assert.equal(balanceUsd, '0.0850');
+
+    // The upstream rules may change after admission. Recover the public offer for legacy errors.
+    await assert.rejects(generate('low', 'legacy-rejection'), /quality: low \(default: low\)/);
+    assert.equal(pgClient.rows('jobs')[1].error_code, 'signup_grant_restricted');
   });
 
 }

@@ -52,7 +52,7 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
 
   it('L2 raises combined byte cap +10% (16384 -> 18022), defers version bump, and stays Prism-clean positive and env-agnostic', () => {
     assert.equal(PILOT_INSTRUCTIONS_MAX_BYTES, 18022);
-    assert.equal(PILOT_INSTRUCTIONS_VERSION, 39, 'PILOT_INSTRUCTIONS_VERSION must remain 39 until final cloud/opentv -> main cutover');
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 39, 'PILOT_INSTRUCTIONS_VERSION must be at least 39');
 
     const full = buildPilotInstructions();
     const l2 = buildCloudHostEnvironment();

@@ -182,11 +182,11 @@ export function ScenarioHeader({
               variant="ghost"
               size="sm"
               type="button"
-              aria-label={t('Ads Studio')}
+              aria-label={t('Marketing Studio')}
               icon={<RemixIcon name="arrow-left-line" size={14} />}
               onClick={onOpenHub}
             >
-              {t('Ads Studio')}
+              {t('Marketing Studio')}
             </Button>
           )}
         </div>
@@ -479,7 +479,7 @@ export function ScenarioHeader({
               icon={<RemixIcon name="apps-2-line" size={14} />}
               onClick={onOpenHub}
             >
-              {t('Ads Studio')}
+              {t('Marketing Studio')}
             </MenuItem>
           </Menu>
         </div>

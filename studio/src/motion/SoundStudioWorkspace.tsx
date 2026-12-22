@@ -4,7 +4,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { assetMediaUrl, assetVersion, type AssetVersion, type LibraryAsset } from '../../../shared/asset-library';
 import { classifyAudioKind, type AudioKind } from '../../../shared/audio-kind';
-import { hasSavedGeneration, matchesGenerationQuery } from './assetTasks';
+import { externalBalanceCards, hasSavedGeneration, isExternalBalanceFailure, matchesGenerationQuery, rememberActiveJobs } from './assetTasks';
 import { resumableJob, type GenerationJob, type Model } from '../../../shared/gateway';
 import { generationOptions, sanitizeSpeechVoiceParameters } from '../../../shared/generation-options';
 import { formatDuration } from '../components/sidebar/assetHelpers';
@@ -437,6 +437,7 @@ export function SoundStudioWorkspace({
   setDraft,
   browser,
   jobs,
+  observedJobIds,
   uploading,
   updatingAssets,
   mobileView,
@@ -463,6 +464,7 @@ export function SoundStudioWorkspace({
   setDraft: Dispatch<SetStateAction<AssetDraft>>;
   browser: ReturnType<typeof useAssetBrowser>;
   jobs: GenerationJob[];
+  observedJobIds?: readonly string[];
   uploading: boolean;
   updatingAssets: Set<string>;
   mobileView: 'library' | 'create';
@@ -565,14 +567,7 @@ export function SoundStudioWorkspace({
   // Track any active audio job observed on screen so reload-recovered jobs transition cleanly
   // in-place to either their completed track row (with New badge) or an inline failed row.
   useEffect(() => {
-    const activeIds = jobs
-      .filter(job => job.modality === 'audio' && (job.state === 'queued' || job.state === 'running'))
-      .map(job => job.id);
-    if (activeIds.length === 0) return;
-    setSessionJobIds(current => {
-      const missing = activeIds.filter(id => !current.includes(id));
-      return missing.length > 0 ? [...missing, ...current] : current;
-    });
+    setSessionJobIds(current => rememberActiveJobs(current, jobs, 'audio'));
   }, [jobs]);
 
   const featuredRecipe = SOUND_MUSIC_RECIPES[0];
@@ -619,16 +614,18 @@ export function SoundStudioWorkspace({
   const streamJobs = useMemo(() => {
     if (browser.page !== 0 || browser.source === 'upload') return [];
     const sessionSet = new Set(sessionJobIds);
+    const balanceCards = externalBalanceCards(jobs, observedJobIds ? new Set(observedJobIds) : sessionSet);
     return jobs.filter(job => {
       if (job.modality !== 'audio' || hasSavedGeneration(job)) return false;
       if (dismissedJobIds.has(job.id)) return false;
       if (!matchesGenerationQuery(job, browser.query)) return false;
       if (typeFilter !== 'all' && classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`) !== typeFilter) return false;
       if (job.state === 'queued' || job.state === 'running') return true;
+      if (isExternalBalanceFailure(job)) return balanceCards.has(job.id);
       if (job.savePending || resumableJob(job)) return true;
       return sessionSet.has(job.id);
     });
-  }, [jobs, sessionJobIds, dismissedJobIds, browser.page, browser.source, browser.query, typeFilter]);
+  }, [jobs, sessionJobIds, observedJobIds, dismissedJobIds, browser.page, browser.source, browser.query, typeFilter]);
 
   const streamEntries = useMemo<StreamEntry[]>(() => {
     const jobEntries: StreamEntry[] = streamJobs.map(job => ({

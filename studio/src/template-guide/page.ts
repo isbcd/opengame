@@ -4,6 +4,10 @@ import { handleGuideAction, type GuideAction } from './actions';
 import { readStudioUiPreferences } from '../utils/studioUiPreferences';
 import { isLocale } from '../i18n/manifest';
 import { readLocale } from '../i18n/localePreference';
+import { installPublicBaseRouting, publicUrl } from '../utils/publicBase';
+
+// A guide document served under the merged-site prefix translates its own requests and links; otherwise a no-op.
+installPublicBaseRouting();
 
 type Label = keyof typeof labels.en;
 declare const __OPENMOTION_GUIDE_ICONS__: Record<string, string>;
@@ -192,7 +196,7 @@ async function mount() {
   open.onclick = async () => {
     report('open_editor');
     try { open.disabled = true; copy.disabled = true; open.textContent = t('opening'); const result = await host('open', values());
-      if (parent === window) { await report('open_editor', { outcome: 'success', project_id: result.projectId }); location.assign(result.url); }
+      if (parent === window) { await report('open_editor', { outcome: 'success', project_id: result.projectId }); location.assign(publicUrl(result.url)); }
     } catch { notice(t('failed')); if (parent === window) report('open_editor', { outcome: 'failure' }); } finally { open.disabled = false; copy.disabled = false; open.textContent = t('edit'); }
   };
   controls?.querySelectorAll('button').forEach(node => node.classList.add('ui-button', 'ui-button--ghost'));

@@ -1,0 +1,97 @@
+/* Three-corner apps chrome entries using OpenDesign design-system tokens only (zero colour literals). */
+
+.routerLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--motion-radius-full);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--motion-text);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.routerLink:hover {
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
+  color: var(--motion-strong);
+}
+
+/* Bottom-left sidebar download button */
+.sidebarDownloadLink {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-6);
+  width: 100%;
+  min-height: var(--motion-space-40);
+  box-sizing: border-box;
+  padding-inline: var(--motion-space-8);
+  border-radius: var(--motion-radius-md);
+  background: color-mix(in srgb, var(--motion-text) 8%, var(--design-shell));
+  color: var(--motion-text);
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-medium);
+  text-align: start;
+  text-decoration: none;
+}
+
+.sidebarDownloadLink svg {
+  flex: none;
+}
+
+.sidebarDownloadLink:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--motion-text) 14%, var(--design-shell));
+  color: var(--motion-strong);
+}
+
+/* Bottom-right Intercom-style floating help button */
+.floatingHelpRoot {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.floatingHelpFab {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--motion-radius-full);
+  border: 1px solid var(--motion-border);
+  background: var(--design-surface, var(--motion-bg));
+  color: var(--motion-text);
+  box-shadow: var(--motion-shadow-md, 0 4px 14px color-mix(in srgb, var(--motion-strong) 14%, transparent));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.floatingHelpFab:hover {
+  color: var(--motion-strong);
+  transform: translateY(-1px);
+}
+
+/* Persistent borderless top header row for expanded-sidebar workspace views (prevents scroll overlap) */
+.stageTopRightBar {
+  flex: 0 0 auto;
+  height: 48px;
+  min-height: 48px;
+  width: 100%;
+  padding: 0 16px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  background: var(--design-bg, var(--motion-bg));
+  z-index: 20;
+}

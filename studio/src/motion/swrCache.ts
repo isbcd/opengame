@@ -1,4 +1,4 @@
-import { clearPrivateAccountStorage } from './privateAccountStorage';
+import { clearPrivateAccountStorage, PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
 
 export type SwrCacheScope = 'public' | 'private';
 
@@ -10,7 +10,6 @@ type SwrEnvelope<T> = {
 };
 
 const STORAGE_PREFIX = 'om:swr:v1:';
-const PRIVATE_SCOPE_STORAGE_KEY = 'om:swr:v1:private-scope';
 const ACCOUNT_CHANGE_STORAGE_KEY = 'om:account-change';
 const DEFAULT_PUBLIC_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_PRIVATE_TTL_MS = 12 * 60 * 60 * 1000;

@@ -26,7 +26,7 @@ export const socialImage = Object.freeze({
 export function pageMetadata(locale = 'en', cloudDiskless = false) {
   const [ossIntro, cloudIntro, details, ogLocale] = copy[locale] ?? copy.en;
   const description = (cloudDiskless ? cloudIntro : ossIntro) + details;
-  const tagline = cloudDiskless ? copy.en[1] : brand.website.tagline;
+  const tagline = cloudDiskless ? cloudIntro : brand.website.tagline;
   const title = `${brand.website.name} — ${tagline}`;
   const shareTitle = `${brand.website.name} — Create with your AI agent`;
   return {
@@ -43,6 +43,21 @@ export function pageMetadata(locale = 'en', cloudDiskless = false) {
 }
 
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+const supportedLocales = Object.keys(copy);
+
+export function matchStudioLocale(preferred) {
+  for (const value of preferred) {
+    if (!value) continue;
+    const normalized = value.replaceAll('_', '-').toLowerCase();
+    const exact = supportedLocales.find(locale => locale.toLowerCase() === normalized);
+    if (exact) return exact;
+    const primary = normalized.split('-')[0];
+    const match = supportedLocales.find(locale => locale.toLowerCase().split('-')[0] === primary);
+    if (match) return match;
+  }
+  return undefined;
+}
+
 /** Replace the product copy and document locale in the built Studio head before it is served by Cloud. */
 export function injectCloudPageMetadata(html, locale = 'en') {
   const resolvedLocale = Object.hasOwn(copy, locale) ? locale : 'en';

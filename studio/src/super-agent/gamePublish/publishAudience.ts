@@ -21,7 +21,7 @@ import { ENABLED_PUBLISH_PLATFORMS, gamePublishPlatform, type GamePublishPlatfor
 export type PublishMarket = 'cn' | 'global';
 
 export interface PublishAudienceEnv {
-  /** Whether `locale` came from an explicit user/browser preference rather than `readLocale()`'s `'zh-CN'` fallback. */
+  /** Whether `locale` came from an explicit user/browser preference rather than the deployment default. */
   localeExplicit?: boolean;
   ipCountry?: string | null;
   timeZone?: string | null;
