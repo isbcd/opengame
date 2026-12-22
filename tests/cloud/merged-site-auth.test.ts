@@ -178,6 +178,25 @@ describe('merged-host sign-in routes', () => {
     assert.ok(old.headers.getSetCookie().some(cookie => cookie.startsWith('om_oidc_tx=fixed-transaction; Path=/auth;')));
   });
 
+  it('preserves studio modes and rejects off-site sign-in destinations on both hosts', async () => {
+    const api = createMergedSiteTestApp(runtimeRoot, { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
+    for (const headers of [GATEWAY, undefined]) {
+      for (const [path, expected] of [
+        ['/agent?mode=motion', '/agent?mode=motion'],
+        ['/studios/game', '/studios/game'],
+        ['/agent?mode=design&scene=prototype', '/agent?mode=design&scene=prototype'],
+        ['//outside.test', '/'],
+        ['https://outside.test', '/'],
+      ] as const) {
+        const login = await api.request('/auth/login?' + new URLSearchParams({ returnTo: path }), { headers });
+        assert.equal(login.status, 302);
+        const destination = new URL(login.headers.get('location')!).searchParams.get('return');
+        assert.equal(destination, expected);
+        assert.equal(publicPageFor(config, headers ? merged() : plain)(destination), headers ? '/studio' + expected : expected);
+      }
+    }
+  });
+
   it('accept merged-host logout and clear its session path; refuse it without the gateway', async () => {
     const api = createMergedSiteTestApp(runtimeRoot, { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
     const viaGateway = await api.request('/auth/logout', { method: 'POST', headers: { ...GATEWAY, origin: MERGED_ORIGIN } });
