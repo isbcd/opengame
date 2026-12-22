@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { Hono } from 'hono';
+import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
+import { MERGED_SITE_ORIGIN_HEADER } from '../../src/infra/merged-site.ts';
 import { AmrEmbeddedAuthClient, createEmbeddedAuthRoutes, embeddedAuthConfigured } from '../../src/auth/embedded-auth.ts';
 import { InMemoryAuthCache, InMemoryAuthStore, sha256Hex } from '../../src/auth/store.ts';
 import { parseConfig } from '../../src/infra/config.ts';
@@ -302,6 +305,102 @@ describe('First-party embedded authentication BFF', () => {
     assert.equal(await f.cache.get(oneTapSessionProofCacheKey(sha256Hex(token))), null);
   });
 
+  function mountedAuth(settings: ReturnType<typeof config>, store: InMemoryAuthStore, cache: InMemoryAuthCache) {
+    const amrIdentity = {
+      verifyAndEnrichAuthContext: async (_store: unknown, auth: object) => ({ ...auth, ...identity }),
+      isOneTapConfigured: () => false,
+      resolveAndProjectLogin: async () => ({
+        membership: await store.projectAmrUserAndWorkspace({
+          oidcSub: identity.authUserId, appUserId: identity.appUserId, email, displayName: identity.name,
+          externalWorkspaceId: 'workspace-fixture', workspaceName: 'Fixture', workspaceType: 'personal', role: 'owner',
+        }),
+        identity,
+      }),
+    } as unknown as AmrIdentityClient;
+    const routes = createAuthRoutes({
+      config: settings, store, cache, amrIdentity, oidc: {} as OidcService,
+      amrPilotAuth: { resolveIdentity: async () => ({ actor: 'actor-fixture', workspace: 'workspace-fixture' }) } as never,
+    });
+    const app = new Hono();
+    installMergedSite(app, settings);
+    return app.route('/', routes);
+  }
+
+  for (const prefix of ['', '/studio', '/workspace']) {
+    it(`scopes embedded sign-in, session reload and logout to ${prefix || '/'}`, async t => {
+      const site = prefix ? 'https://merged.example.test' : origin;
+      const host = prefix ? 'gateway.example.test' : new URL(origin).host;
+      const settings = config(prefix ? {
+        APP_MERGED_SITE_ORIGIN: site, APP_MERGED_SITE_PAGE_PREFIX: prefix, APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: host,
+      } : {});
+      const forwarded: string[] = [];
+      t.mock.method(globalThis, 'fetch', async (input: string | URL, init: RequestInit) => {
+        const path = new URL(input).pathname;
+        forwarded.push(JSON.parse(String(init.body)).expectedOrigin);
+        if (path.endsWith('/providers')) return Response.json({ providers: ['email'], turnstile: { enabled: false } });
+        if (path.endsWith('/start')) return Response.json({ kind: 'password' });
+        return Response.json(result);
+      });
+      const app = mountedAuth(settings, new InMemoryAuthStore(), new InMemoryAuthCache());
+      const headers = new Headers({
+        host, origin: site, 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', 'x-forwarded-for': '192.0.2.1',
+      });
+      if (prefix) headers.set(MERGED_SITE_ORIGIN_HEADER, site);
+      const url = `https://${host}${prefix}/auth`;
+      const post = (path: string, body = {}) => app.request(`${url}/${path}`, {
+        method: 'POST', headers, body: JSON.stringify(body),
+      });
+      headers.set('origin', 'https://other.example.test');
+      assert.equal((await post('embedded/begin')).status, 403);
+      if (prefix) {
+        headers.set('origin', origin);
+        assert.equal((await post('embedded/begin')).status, 403);
+        assert.equal((await app.request(origin + '/auth/embedded/begin', {
+          method: 'POST', headers: { origin, 'x-forwarded-for': '192.0.2.1' },
+        })).status, 403);
+        headers.set(MERGED_SITE_ORIGIN_HEADER, 'https://other.example.test');
+        headers.set('origin', 'https://other.example.test');
+        assert.equal((await post('embedded/begin')).status, 403);
+        headers.set(MERGED_SITE_ORIGIN_HEADER, site);
+      }
+      assert.deepEqual(forwarded, []);
+      headers.set('origin', site);
+      function scopedCookie(response: Response, name: string, path: string) {
+        const value = response.headers.getSetCookie().find(cookie => cookie.startsWith(name + '='));
+        assert.ok(value);
+        assert.ok(value.includes(`; Path=${path};`));
+        assert.doesNotMatch(value, /; Domain=/i);
+        assert.match(value, /HttpOnly/);
+        assert.match(value, /Secure/);
+        return value.split(';')[0]!;
+      }
+      const begin = await post('embedded/begin');
+      assert.equal(begin.status, 200);
+      const attempt = scopedCookie(begin, 'om_embedded_attempt', prefix + '/auth');
+      headers.set('cookie', attempt);
+      headers.set('x-embedded-attempt', (await begin.json()).attemptId);
+      assert.equal((await post('embedded/start', { email })).status, 200);
+      const login = await post('embedded/password', { password: 'fixture-password' });
+      assert.equal(login.status, 200);
+      assert.deepEqual(forwarded, [site, site, site]);
+      const session = scopedCookie(login, 'om_session', prefix || '/');
+      assert.equal(scopedCookie(login, 'om_embedded_attempt', prefix + '/auth'), attempt);
+      headers.set('cookie', attempt + '; ' + session);
+      const finish = await post('embedded/finish');
+      assert.equal(scopedCookie(finish, 'om_embedded_attempt', prefix + '/auth'), 'om_embedded_attempt=');
+      headers.set('cookie', session);
+      const reload = () => app.request(url + '/me', { headers });
+      assert.equal((await (await reload()).json()).user.appUserId, identity.appUserId);
+      const pending = await post('embedded/begin');
+      headers.set('cookie', session + '; ' + scopedCookie(pending, 'om_embedded_attempt', prefix + '/auth'));
+      const logout = await post('logout');
+      assert.equal(scopedCookie(logout, 'om_embedded_attempt', prefix + '/auth'), 'om_embedded_attempt=');
+      assert.equal(logout.status, 200);
+      assert.equal(scopedCookie(logout, 'om_session', prefix || '/'), 'om_session=');
+      assert.equal((await reload()).status, 401);
+    });
+  }
+
   it('stores the embedded proof through the mounted auth routes with the One Tap expiry rules', async t => {
     for (const [expiresAt, stored] of [
       [new Date(Date.now() + 10 * 60_000).toISOString(), true],
@@ -315,20 +414,7 @@ describe('First-party embedded authentication BFF', () => {
         if (action === 'start') return Response.json({ kind: 'password' });
         return Response.json({ ...result, sessionProof: 'mounted-proof', sessionProofExpiresAt: expiresAt });
       });
-      const amrIdentity = {
-        isOneTapConfigured: () => false,
-        resolveAndProjectLogin: async () => ({
-          membership: await store.projectAmrUserAndWorkspace({
-            oidcSub: identity.authUserId, appUserId: identity.appUserId, email, displayName: identity.name,
-            externalWorkspaceId: 'workspace-fixture', workspaceName: 'Fixture', workspaceType: 'personal', role: 'owner',
-          }),
-          identity,
-        }),
-      } as unknown as AmrIdentityClient;
-      const app = createAuthRoutes({
-        config: config(), store, cache, amrIdentity, oidc: {} as OidcService,
-        amrPilotAuth: { resolveIdentity: async () => ({ actor: 'actor-fixture', workspace: 'workspace-fixture' }) } as never,
-      });
+      const app = mountedAuth(config(), store, cache);
       let cookie = '';
       let attemptId = '';
       const post = (action: string, body: object = {}) => app.request(`${origin}/auth/embedded/${action}`, {

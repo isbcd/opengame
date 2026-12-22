@@ -3707,11 +3707,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
     amrSessionSyncOrigin: amrSessionSyncFrameOrigin(config),
     clarityEnabled: Boolean(cloudTracking.browserConfig().clarityProjectId),
   };
-  const studioDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders(studioDocumentSecurityHeaderOptions);
-  const studioEmbeddedDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders({
-    ...studioDocumentSecurityHeaderOptions,
-    allowSameOriginEmbed: true,
-  });
+  const documentPolicies = (embeddedAuth: boolean) => {
+    const options = { ...studioDocumentSecurityHeaderOptions, embeddedAuth };
+    return {
+      standard: buildStudioDocumentSecurityHeaders(options),
+      framed: buildStudioDocumentSecurityHeaders({ ...options, allowSameOriginEmbed: true }),
+    };
+  };
+  const hostedPolicies = documentPolicies(false);
+  const embeddedPolicies = studioDocumentSecurityHeaderOptions.embeddedAuth ? documentPolicies(true) : hostedPolicies;
   const corsAllowedOrigins = resolveApiCorsAllowedOrigins(config);
   const corsAllowedOriginSet = new Set(corsAllowedOrigins);
   const previewHostRequests = new WeakSet<Request>();
@@ -5947,7 +5951,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
       // fetches for guests without delaying sign-in transitions.
       // Validate the selected browser session before including authenticated editor preloads.
       const { cookies: browserCookies, hasSession: hasValidBrowserSession, cloudAuthState } = page;
-      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuthConfigured(config) && embeddedAuthOrigin(config, c.req.raw) && authDeps.cache?.getdel && authDeps.amrIdentity ? '1' : '0'}"${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
+      const embeddedEnabled = embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity &&
+        embeddedAuthOrigin(config, c.req.raw) !== null;
+      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedEnabled ? '1' : '0'}"${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.
       const projectId = editorProjectIdFromPath(pathname) ?? requestUrl.searchParams.get('project');
@@ -5988,9 +5994,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
         Vary: page.vary,
       };
       const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
-      const documentSecurityHeaders = allowSameOriginEmbed
-        ? studioEmbeddedDocumentSecurityHeaders
-        : studioDocumentSecurityHeaders;
+      const policies = embeddedEnabled ? embeddedPolicies : hostedPolicies;
+      const documentSecurityHeaders = allowSameOriginEmbed ? policies.framed : policies.standard;
       if (!notFoundRoute && matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
         return page.finish(new Response(null, {
           status: 304,

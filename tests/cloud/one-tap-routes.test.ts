@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it, mock } from 'node:test';
 import { Hono } from 'hono';
+import { installMergedSite } from '../../src/entrypoints/merged-site-middleware.ts';
+import { MERGED_SITE_ORIGIN_HEADER } from '../../src/infra/merged-site.ts';
 import { SignJWT } from 'jose';
 import {
   AmrIdentityClient,
@@ -3061,8 +3063,14 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
   });
 });
 
-it('retains the explicit GIS context until confirmation, cancels an unconfirmed session and preserves a confirmed one', async () => {
+it('retains the explicit GIS context until confirmation, cancels an unconfirmed session and preserves a confirmed one', () => checkExplicitGoogle(''));
+it('uses the merged origin for explicit Google challenge and exchange under Studio', () => checkExplicitGoogle('/studio'));
+
+async function checkExplicitGoogle(prefix: string) {
+  const site = prefix ? 'https://site.example.test' : PUBLIC_ORIGIN;
+  const gateway: Record<string, string> = prefix ? { host: 'gateway.example.test', [MERGED_SITE_ORIGIN_HEADER]: site } : { host: new URL(site).host };
   const config = makeConfig({
+    ...(prefix ? { APP_MERGED_SITE_ORIGIN: site, APP_MERGED_SITE_GATEWAY_HOST: gateway.host, APP_MERGED_SITE_PASSTHROUGH: 'true' } : {}),
     STUDIO_CSP_ENFORCE: 'true', PREVIEW_PUBLIC_ORIGIN: 'https://preview.open-design.ai',
     AMR_EMBEDDED_AUTH_ENABLED: 'true', AMR_EMBEDDED_AUTH_ORIGIN: AMR_API_URL,
     AMR_EMBEDDED_AUTH_CLIENT_ID: 'fixture-client', AMR_EMBEDDED_AUTH_CLIENT_SECRET: 'a'.repeat(32),
@@ -3075,8 +3083,11 @@ it('retains the explicit GIS context until confirmation, cancels an unconfirmed 
     apiUrl: AMR_API_URL, internalToken: INTERNAL_TOKEN,
     oneTapApiUrl: AMR_INTERNAL_ONE_TAP_URL, oneTapInternalToken: ONE_TAP_INTERNAL_TOKEN,
     cache,
-    fetcher: async input => {
+    fetcher: async (input, init) => {
       const pathname = new URL(String(input)).pathname;
+      if (pathname.endsWith('/challenge') || pathname.endsWith('/exchange')) {
+        assert.equal(JSON.parse(String(init?.body)).expectedOrigin, site);
+      }
       if (pathname.endsWith('/challenge')) return Response.json({
         challengeId: `fixture-${++attempt}`, nonce: 'fixture-nonce', clientId: 'fixture-client', expiresAt: new Date(Date.now() + 300_000).toISOString(),
       });
@@ -3095,10 +3106,12 @@ it('retains the explicit GIS context until confirmation, cancels an unconfirmed 
     baseUrl: AMR_API_URL, serviceToken: 'fixture-service',
     fetch: async () => Response.json({ actor: 'actor_fixture', workspace: 'ws_fixture', status: 'active' }),
   });
-  const app = createAuthRoutes({ config, store, cache, amrIdentity, amrPilotAuth: pilot });
+  const app = new Hono();
+  installMergedSite(app, config);
+  app.route('/', createAuthRoutes({ config, store, cache, amrIdentity, amrPilotAuth: pilot }));
   const post = (path: string, body: object, cookie = '', challengeId?: string) =>
-    app.request(path, { method: 'POST', headers: {
-      Origin: PUBLIC_ORIGIN, 'content-type': 'application/json', Cookie: cookie,
+    app.request(prefix + path, { method: 'POST', headers: {
+      ...gateway, Origin: site, 'content-type': 'application/json', Cookie: cookie,
       ...(challengeId ? { 'x-one-tap-challenge': challengeId } : {}),
     }, body: JSON.stringify(body) });
 
@@ -3119,8 +3132,8 @@ it('retains the explicit GIS context until confirmation, cancels an unconfirmed 
       // Stale modal cleanup must not revoke a session whose confirmation completed.
       assert.equal((await post('/auth/one-tap/cancel', {}, cookie, challengeId)).status, 204);
     }
-    const probe = await app.request('/auth/session', { headers: { Cookie: `${SESSION_COOKIE_NAME}=${session}` } });
+    const probe = await app.request(prefix + '/auth/session', { headers: { ...gateway, Cookie: `${SESSION_COOKIE_NAME}=${session}` } });
     const status = await probe.json() as { authenticated: boolean };
     assert.equal(status.authenticated, terminal === 'finish');
   }
-});
+}
