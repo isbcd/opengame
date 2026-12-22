@@ -25,6 +25,7 @@ import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { queryHostedCommunityFeed } from '../services/game-community.ts';
 import {
   assertNotSandboxMountedFileTool,
+  inferPilotToolStudio,
   isPilotGameTool,
   pilotDesignCreation,
   pilotGameCreation,
@@ -408,9 +409,10 @@ export class McpToolDispatcher {
     const startNs = process.hrtime.bigint();
     const callId = randomUUID();
     const name: string = publicToolName(rawToolName);
-    let argsObj = isArgumentObject(rawArgs) ? { ...rawArgs } : {};
-    let accepted = false;
     const pilotTurn = ctx.auth.authMethod === 'pilot_turn' ? ctx.auth.pilotTurn : undefined;
+    const rawArgsObj = isArgumentObject(rawArgs) ? { ...rawArgs } : {};
+    let argsObj = pilotTurn ? inferPilotToolStudio(name, rawArgsObj) : rawArgsObj;
+    let accepted = false;
     const externalTool = ctx.externalGame?.definition;
     const definition = pilotTurn ? pilotTurnToolsByName.get(name)
       : externalTool?.name === name ? externalTool : this.phase1ByName.get(name);

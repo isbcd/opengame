@@ -61,6 +61,7 @@ import { initialModels } from '../platform/initialModels';
 import { DEFAULT_MODEL_BY_MODALITY } from '@shared/model-defaults';
 import { atlasUpscalerId } from '@shared/atlas-upscaler';
 import { formatUserError as standaloneError } from '../utils/errorDisplay';
+import { defaultNodeMediaSpecs } from '../utils/nodeParamVisibility';
 import {
   isModelAvailable,
   matchOpenDesignModel,
@@ -655,12 +656,7 @@ function makeDefaultNodeData(
     label: labels[nodeType],
     nodeType,
     status: 'idle',
-    ...(nodeType === 'audio'
-      ? {}
-      : {
-          aspectRatio,
-          resolution: nodeType === 'image' ? '1K' : '720p',
-        }),
+    ...defaultNodeMediaSpecs(nodeType, aspectRatio),
   };
 
   const atlasHasKey = providers.some(
