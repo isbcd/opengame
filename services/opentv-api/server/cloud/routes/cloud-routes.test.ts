@@ -12,7 +12,7 @@ import { media as pilotMedia } from '../pilot/media.ts';
 import { canonicalQuoteNodeScope, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
 import type { Storage } from '../storage/index.ts';
 import type { Transport } from '../workers/gen/queue.ts';
-import { classifyAdaptError, execute, failed as markAdaptFailed, readRecordedJobFailure, sanitizeFailureText, type Ticket } from './adapt/jobs.ts';
+import { classifyAdaptError, execute, failed as markAdaptFailed, sanitizeFailureText, type Ticket } from './adapt/jobs.ts';
 import { initial, session as adaptSession } from './adapt/store.ts';
 import { services as adaptServices } from './adapt/worker.ts';
 import { stores } from './assets/media.ts';
@@ -606,6 +606,8 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     doc.runs[runId] = {};
     let persistedSourceText = JSON.stringify(doc);
     let jobStatus = 'queued';
+    let persistedJobErrorCode: string | null = null;
+    let persistedJobErrorMessage: string | null = null;
     let adaptRunStatus = 'queued';
 
     const client = {
@@ -618,8 +620,10 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
         if (sql.includes("SELECT 1 FROM tv_jobs") && sql.includes("status='running'")) {
           return jobStatus === 'running' ? { rows: [{ '?column?': 1 }], rowCount: 1 } : { rows: [], rowCount: 0 };
         }
-        if (sql.includes("UPDATE tv_jobs SET status=CASE WHEN status='cancelling'")) {
+        if (sql.includes('UPDATE tv_jobs') && sql.includes("CASE WHEN status='cancelling'")) {
           jobStatus = 'failed';
+          persistedJobErrorCode = typeof params[2] === 'string' ? params[2] : null;
+          persistedJobErrorMessage = typeof params[3] === 'string' ? params[3] : null;
           return { rows: [{ status: 'failed' }], rowCount: 1 };
         }
         if (sql.includes('UPDATE tv_dag_runs SET status=$3')) return { rows: [], rowCount: 1 };
@@ -658,6 +662,8 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
               canvasId: 'adapt-studio',
               nodeId: 'adapt_analyze',
               status: jobStatus,
+              errorCode: persistedJobErrorCode,
+              errorMessage: persistedJobErrorMessage,
             }],
             rowCount: 1,
           };
@@ -795,6 +801,21 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
       () => mediaTrunc.estimate(TEST_ACTOR, { model: 'happywan-i2v' }),
       (err: unknown) => err instanceof Denied && err.status === 422 && !String(err.detail ?? '').startsWith('{'),
     );
+    const media500 = pilotMedia(amrEnv, async () =>
+      new Response(
+        JSON.stringify({ code: 'model_unpriced', message: 'No pricing rule for model at https://amr.internal/p' }),
+        { status: 500, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    await assert.rejects(
+      () => media500.estimate(TEST_ACTOR, { model: 'happywan-i2v' }),
+      (err: unknown) =>
+        err instanceof Denied
+        && err.status === 503
+        && err.message === 'MEDIA_UNAVAILABLE'
+        && String(err.detail ?? '').includes('MODEL_UNPRICED')
+        && !String(err.detail ?? '').includes('amr.internal'),
+    );
 
     // 3. canonicalQuoteNodeScope & parseQuoteNodeScope fail closed on nodeIds: [], non-array, malformed subset:
     assert.throws(() => canonicalQuoteNodeScope(undefined, [], ['n1']), (err: unknown) => err instanceof Denied && err.status === 400);
@@ -830,13 +851,14 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.deepEqual(subsetSteps.map(s => s.nodeId), ['n-a', 'n-c']);
     assert.deepEqual(subsetSteps[1].parents, ['n-a'], 'subset {A, C} must retain transitive parent A via unquoted B');
 
-    // 5. adapt/jobs.ts failed() commits tv_jobs='failed' in TX1 before diagnostic doc TX2 (no 25P02 rollback)
+    // 5. adapt/jobs.ts failed() persists error_code & error_message directly on tv_jobs in TX1 before diagnostic doc TX2 (no 25P02 rollback)
     let txCount = 0;
     let tx1Committed = false;
-    let cacheWrittenBeforeTx1Commit = false;
     let persistedJobStatus = 'running';
+    let persistedErrorCode: string | null = null;
+    let persistedErrorMessage: string | null = null;
     const splitTxClient = {
-      async query(sql: string) {
+      async query(sql: string, params: unknown[] = []) {
         if (sql === 'BEGIN') {
           txCount += 1;
           return { rows: [], rowCount: 0 };
@@ -846,9 +868,10 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
           return { rows: [], rowCount: 0 };
         }
         if (sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
-        if (sql.includes('UPDATE tv_jobs SET status=CASE')) {
-          if (readRecordedJobFailure('ws-1', 'job-tx-split')) cacheWrittenBeforeTx1Commit = true;
+        if (sql.includes('UPDATE tv_jobs') && sql.includes("CASE WHEN status='cancelling'")) {
           persistedJobStatus = 'failed';
+          persistedErrorCode = typeof params[2] === 'string' ? params[2] : null;
+          persistedErrorMessage = typeof params[3] === 'string' ? params[3] : null;
           return { rows: [{ status: 'failed' }], rowCount: 1 };
         }
         if (sql.includes('UPDATE tv_dag_runs') || sql.includes('UPDATE tv_adapt_runs')) {
@@ -872,44 +895,32 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
       new Error('upstream failed'),
     );
     assert.equal(persistedJobStatus, 'failed');
+    assert.equal(persistedErrorCode, 'ADAPT_JOB_FAILED');
+    assert.equal(typeof persistedErrorMessage, 'string');
+    assert.ok(String(persistedErrorMessage).length > 0);
     assert.equal(tx1Committed, true);
-    assert.equal(cacheWrittenBeforeTx1Commit, false, 'memory cache must not be written before TX1 commits');
-    assert.ok(readRecordedJobFailure('ws-1', 'job-tx-split'));
 
-    // 6. GET /generation/jobs uses at most 1 batched tv_adapt_sources query ordered by latest run, GET /:id skips adapt scan for normal jobs, and 503 hides raw errors
+    // 6. GET /generation/jobs & GET /:id read error_code/error_message directly from tv_jobs (zero tv_adapt_sources full-text scans) and 503 hides raw errors
     let adaptSourceScans = 0;
-    let lastAdaptSourceSql = '';
-    const batchDoc = JSON.stringify({
-      version: 1,
-      analysis: { id: 'an-b', sourceTitle: 'S', sourceKind: 'story', aspectRatio: '9:16' },
-      media: {},
-      runs: {},
-      jobErrors: {
-        'job-adapt-1': { jobId: 'job-adapt-1', code: 'RATE_LIMITED', message: 'Rate limited', failedAt: '2026-01-01T00:00:00Z' },
-        'job-adapt-2': { jobId: 'job-adapt-2', code: 'ADAPT_JOB_TIMEOUT', message: 'Timed out', failedAt: '2026-01-01T00:00:00Z' },
-      },
-      updatedAt: '2026-01-01T00:00:00Z',
-    });
     const genDb = {
       async query(sql: string, params: unknown[] = []) {
         if (sql.includes('FROM tv_jobs j JOIN tv_dag_runs r')) {
           return {
             rows: [
-              { id: 'job-adapt-1', runId: 'r1', projectId: 'adapt-studio', canvasId: 'adapt-studio', nodeId: 'adapt_analyze', status: 'failed' },
-              { id: 'job-adapt-2', runId: 'r2', projectId: 'adapt-studio', canvasId: 'adapt-studio', nodeId: 'adapt_analyze', status: 'failed' },
-              { id: 'job-normal-1', runId: 'r3', projectId: 'proj-user', canvasId: 'c1', nodeId: 'n1', status: 'failed' },
-              { id: 'job-normal-2', runId: 'r4', projectId: 'proj-user', canvasId: 'c1', nodeId: 'n2', status: 'failed' },
+              { id: 'job-adapt-1', runId: 'r1', projectId: 'adapt-studio', canvasId: 'adapt-studio', nodeId: 'adapt_analyze', status: 'failed', errorCode: 'RATE_LIMITED', errorMessage: 'Rate limited' },
+              { id: 'job-adapt-2', runId: 'r2', projectId: 'adapt-studio', canvasId: 'adapt-studio', nodeId: 'adapt_analyze', status: 'failed', errorCode: 'ADAPT_JOB_TIMEOUT', errorMessage: 'Timed out' },
+              { id: 'job-normal-1', runId: 'r3', projectId: 'proj-user', canvasId: 'c1', nodeId: 'n1', status: 'failed', errorCode: null, errorMessage: null },
+              { id: 'job-normal-2', runId: 'r4', projectId: 'proj-user', canvasId: 'c1', nodeId: 'n2', status: 'failed', errorCode: null, errorMessage: null },
             ],
             rowCount: 4,
           };
         }
         if (sql.includes('FROM tv_adapt_sources')) {
           adaptSourceScans += 1;
-          lastAdaptSourceSql = sql;
-          return { rows: [{ source_text: batchDoc }], rowCount: 1 };
+          return { rows: [], rowCount: 0 };
         }
-        if (sql.includes('LEFT JOIN tv_dag_runs r')) {
-          return { rows: [{ job_id: String(params[1]), run_id: 'r3', status: 'failed', project_id: 'proj-user' }], rowCount: 1 };
+        if (sql.includes('FROM tv_jobs') && sql.includes('error_code')) {
+          return { rows: [{ job_id: String(params[1]), run_id: 'r3', status: 'failed', error_code: null, error_message: null }], rowCount: 1 };
         }
         throw new Error('ECONNREFUSED postgres://secret:pass@db.internal:5432/tv');
       },
@@ -923,15 +934,14 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     const listRes = await genApp.request('/generation/jobs');
     assert.equal(listRes.status, 200);
     const listed = (await listRes.json()) as Array<{ id: string; errorCode?: string }>;
-    assert.equal(adaptSourceScans, 1, 'GET /jobs must batch adapt lookups into at most 1 query');
-    assert.match(lastAdaptSourceSql, /ORDER BY r\.latest_at DESC NULLS LAST, s\.source_id DESC/);
+    assert.equal(adaptSourceScans, 0, 'GET /jobs must read error_code/error_message from tv_jobs without scanning tv_adapt_sources');
     assert.equal(listed.find(j => j.id === 'job-adapt-1')?.errorCode, 'RATE_LIMITED');
     assert.equal(listed.find(j => j.id === 'job-adapt-2')?.errorCode, 'ADAPT_JOB_TIMEOUT');
     assert.equal(listed.find(j => j.id === 'job-normal-1')?.errorCode, 'JOB_EXECUTION_FAILED');
 
     const nonAdaptSingle = await genApp.request('/generation/job-normal-1');
     assert.equal(nonAdaptSingle.status, 200);
-    assert.equal(adaptSourceScans, 1, 'GET /:id must NOT scan tv_adapt_sources for non-adapt projects');
+    assert.equal(adaptSourceScans, 0, 'GET /:id must NOT scan tv_adapt_sources');
 
     const fail503 = await genApp.request('/generation/projects/p1/canvases/c1/run', {
       method: 'POST',
@@ -984,6 +994,22 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.equal(created16x9.project.kind, 'video');
     assert.equal((insertedCanvasGraph as { aspectRatio?: string } | null)?.aspectRatio, '16:9');
     assert.equal((insertedCanvasGraph as { projectKind?: string } | null)?.projectKind, 'video');
+
+    const create4x3 = await projApp.request('/projects', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Classic 4:3 Drama', aspectRatio: '4:3', kind: 'short-drama' }),
+    });
+    assert.equal(create4x3.status, 201, 'POST /projects must accept client-supported 4:3 aspect ratio');
+    assert.equal((insertedCanvasGraph as { aspectRatio?: string } | null)?.aspectRatio, '4:3');
+
+    const create3x4 = await projApp.request('/projects', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Portrait 3:4 Clip', aspectRatio: '3:4', kind: 'video' }),
+    });
+    assert.equal(create3x4.status, 201, 'POST /projects must accept client-supported 3:4 aspect ratio');
+    assert.equal((insertedCanvasGraph as { aspectRatio?: string } | null)?.aspectRatio, '3:4');
 
     const patchMissingCanvas = await projApp.request('/projects/p-16x9', {
       method: 'PATCH',

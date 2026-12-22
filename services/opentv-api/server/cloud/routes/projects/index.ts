@@ -1,12 +1,14 @@
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import { TV_PROJECT_ASPECT_RATIOS } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
 import { projectAssets } from '../assets/project-assets.ts';
+import type { Media } from '../../pilot/media.ts';
 import { canvases } from './canvases.ts';
 import { body, name, router, transaction } from './common.ts';
 import { createCanvas, createProject, projectFields, templates } from './templates.ts';
 
 const internalProjectId = 'adapt-studio';
-const aspectRatio = z.enum(['9:16', '16:9', '1:1']);
+const aspectRatio = z.enum(TV_PROJECT_ASPECT_RATIOS);
 const projectKind = z.enum(['short-drama', 'comic-drama', 'video', 'commercial', 'music-video', 'custom']);
 const projectCreate = z.object({
   title: name.optional(),
@@ -29,9 +31,9 @@ const projectPatch = z.object({
   message: 'At least one of title, name, or aspectRatio is required',
 });
 
-export function projects(db: Pool, fetchTemplates = fetch) {
+export function projects(db: Pool, fetchTemplates = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
   const app = router();
-  app.route('/', templates(db, fetchTemplates));
+  app.route('/', templates(db, fetchTemplates, cloudMedia));
   app.route('/', canvases(db));
   app.route('/', projectAssets(db));
 

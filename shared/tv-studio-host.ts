@@ -108,10 +108,35 @@ export function isRemoteWebArtifact(
   return Boolean(artifact?.kind === 'web' && !isTvCanvasArtifact(artifact));
 }
 
-export const TV_HANDOFF_MAX_FILES = 30;
-export const TV_HANDOFF_MAX_FILE_BYTES = 50 * 1024 * 1024;
-export const TV_HANDOFF_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
-export const TV_HANDOFF_UPLOAD_TIMEOUT_MS = 55_000;
+export interface TvHandoffLimits {
+  readonly maxFiles: number;
+  readonly maxFileBytes: number;
+  readonly maxTotalBytes: number;
+  readonly uploadTimeoutMs: number;
+}
+
+export const DEFAULT_TV_HANDOFF_LIMITS: TvHandoffLimits = {
+  maxFiles: 30,
+  maxFileBytes: 50 * 1024 * 1024,
+  maxTotalBytes: 100 * 1024 * 1024,
+  uploadTimeoutMs: 55_000,
+};
+
+export const TV_HANDOFF_MAX_FILES = DEFAULT_TV_HANDOFF_LIMITS.maxFiles;
+export const TV_HANDOFF_MAX_FILE_BYTES = DEFAULT_TV_HANDOFF_LIMITS.maxFileBytes;
+export const TV_HANDOFF_MAX_TOTAL_BYTES = DEFAULT_TV_HANDOFF_LIMITS.maxTotalBytes;
+export const TV_HANDOFF_UPLOAD_TIMEOUT_MS = DEFAULT_TV_HANDOFF_LIMITS.uploadTimeoutMs;
+
+export function resolveTvHandoffLimits(overrides?: Partial<TvHandoffLimits>): TvHandoffLimits {
+  const positiveInt = (val: unknown, fallback: number): number =>
+    typeof val === 'number' && Number.isFinite(val) && val > 0 ? Math.floor(val) : fallback;
+  return {
+    maxFiles: positiveInt(overrides?.maxFiles, DEFAULT_TV_HANDOFF_LIMITS.maxFiles),
+    maxFileBytes: positiveInt(overrides?.maxFileBytes, DEFAULT_TV_HANDOFF_LIMITS.maxFileBytes),
+    maxTotalBytes: positiveInt(overrides?.maxTotalBytes, DEFAULT_TV_HANDOFF_LIMITS.maxTotalBytes),
+    uploadTimeoutMs: positiveInt(overrides?.uploadTimeoutMs, DEFAULT_TV_HANDOFF_LIMITS.uploadTimeoutMs),
+  };
+}
 
 const TV_HANDOFF_BLOCKED_EXTENSIONS = new Set([
   'svg', 'svgz', 'xml', 'xhtml', 'htm', 'html', 'mhtml',
@@ -180,15 +205,19 @@ function extractHandoffFileExtension(name: string): string {
   return base.slice(dot + 1).toLowerCase();
 }
 
-export function isAllowedTvHandoffFile(file: { name: string; size?: number; type?: string }): {
+export function isAllowedTvHandoffFile(
+  file: { name: string; size?: number; type?: string },
+  limits?: Partial<TvHandoffLimits>,
+): {
   ok: true;
 } | {
   ok: false;
   reason: 'empty' | 'too_large' | 'unsupported_type';
 } {
+  const maxFileBytes = resolveTvHandoffLimits(limits).maxFileBytes;
   if (typeof file.size === 'number') {
     if (!Number.isFinite(file.size) || file.size <= 0) return { ok: false, reason: 'empty' };
-    if (file.size > TV_HANDOFF_MAX_FILE_BYTES) return { ok: false, reason: 'too_large' };
+    if (file.size > maxFileBytes) return { ok: false, reason: 'too_large' };
   }
   const mime = (file.type || '').split(';')[0].trim().toLowerCase();
   if (isBlockedTvHandoffMime(mime)) {

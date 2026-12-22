@@ -1601,10 +1601,17 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(patchAspectBody.aspectRatio, '16:9');
     assert.equal(updatedAspectRatio, '16:9');
 
-    const badAspectPatch = await app.request('/projects/p1', {
+    const aspect4x3Patch = await app.request('/projects/p1', {
       method: 'PATCH',
       headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
       body: JSON.stringify({ workspaceId: 'ws-1', aspectRatio: '4:3' }),
+    });
+    assert.equal(aspect4x3Patch.status, 200);
+
+    const badAspectPatch = await app.request('/projects/p1', {
+      method: 'PATCH',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', aspectRatio: '21:9' }),
     });
     assert.equal(badAspectPatch.status, 400);
 

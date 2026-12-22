@@ -5,12 +5,13 @@
  * Respects `tests/opentv-architecture-boundary.test.ts` (imports pure types from
  * `packages/opentv-contracts` only).
  */
-import type {
-  TvCanvasGraphDocument,
-  TvCanvasGraphEdge,
-  TvCanvasGraphNode,
-  TvInternalInteractiveScene,
-  TvInternalInteractiveStoryGraph,
+import {
+  CANONICAL_TV_NODE_TYPES,
+  type TvCanvasGraphDocument,
+  type TvCanvasGraphEdge,
+  type TvCanvasGraphNode,
+  type TvInternalInteractiveScene,
+  type TvInternalInteractiveStoryGraph,
 } from '../../packages/opentv-contracts/index.ts';
 
 export type TvAuditSeverity = 'error' | 'warning';
@@ -28,6 +29,7 @@ export interface TvAuditIssue {
 export interface TvModelCapabilityHint {
   readonly id: string;
   readonly modality?: 'image' | 'video' | 'audio' | '3d';
+  readonly audioSubKind?: 'tts' | 'music' | 'sfx';
   readonly supportedModes?: readonly string[];
   readonly supportsImageReference?: boolean;
   readonly supportsFirstLastFrame?: boolean;
@@ -84,16 +86,7 @@ export interface TvInteractiveAuditReport {
 
 const DEFAULT_MAX_SHOT_DURATION_SEC = 60;
 
-export const CANONICAL_TV_NODE_TYPES: ReadonlySet<string> = new Set([
-  'text',
-  'script',
-  'image',
-  'video',
-  'audio',
-  'director',
-  'editor',
-  'stage3d',
-]);
+export { CANONICAL_TV_NODE_TYPES };
 
 const BGM_OR_SFX_TRACK_KINDS = new Set([
   'bgm',
@@ -781,11 +774,16 @@ export function runTvCanvasAudit(
         || str(data.role)
       ).toLowerCase();
       const audioModelLower = str(data.model).toLowerCase();
+      const audioHint = audioModelLower ? modelHints.get(audioModelLower) : undefined;
+      const hintAudioSubKind = audioHint?.audioSubKind;
       const isBgmOrSfx =
         BGM_OR_SFX_TRACK_KINDS.has(trackKind)
         || BGM_OR_SFX_MODES.has(mode)
+        || hintAudioSubKind === 'music'
+        || hintAudioSubKind === 'sfx'
         || (
-          !VOICEOVER_TRACK_KINDS.has(trackKind)
+          hintAudioSubKind !== 'tts'
+          && !VOICEOVER_TRACK_KINDS.has(trackKind)
           && !VOICEOVER_MODES.has(mode)
           && !str(data.dialogueText)
           && !str(data.dialogue)
@@ -794,7 +792,8 @@ export function runTvCanvasAudit(
       const isVoiceoverNode =
         !isBgmOrSfx
         && (
-          VOICEOVER_TRACK_KINDS.has(trackKind)
+          hintAudioSubKind === 'tts'
+          || VOICEOVER_TRACK_KINDS.has(trackKind)
           || VOICEOVER_MODES.has(mode)
           || Boolean(str(data.dialogueText) || str(data.dialogue))
           || VOICEOVER_MODEL_RE.test(audioModelLower)

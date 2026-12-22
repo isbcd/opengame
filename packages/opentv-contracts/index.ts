@@ -307,3 +307,7 @@ export type TvStudioEmbedMessage =
   | TvStudioNavigateMessage
   | TvStudioRouteMessage
   | TvStudioSuperAgentLaunchMessage;
+
+export * from './canvas-nodes.ts';
+export * from './quote-scope.ts';
+export * from './text-sanitize.ts';

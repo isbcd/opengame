@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { digest } from '../../auth/amr.ts';
 import { register, type Output } from '../../workers/media/db.ts';
@@ -67,38 +68,10 @@ export class AdaptJobError extends Error {
   }
 }
 
-const MAX_RECORDED_JOB_ERRORS = 500;
 const MAX_DOC_JOB_ERRORS = 20;
-const recentJobFailures = new Map<string, AdaptJobFailure>();
-
-function jobFailureKey(workspaceId: string, jobId: string): string {
-  return `${workspaceId}:${jobId}`;
-}
-
-export function recordJobFailure(workspaceId: string, jobId: string, failure: AdaptJobFailure): void {
-  const key = jobFailureKey(workspaceId, jobId);
-  recentJobFailures.delete(key);
-  recentJobFailures.set(key, failure);
-  if (recentJobFailures.size > MAX_RECORDED_JOB_ERRORS) {
-    const oldestKey = recentJobFailures.keys().next().value;
-    if (oldestKey) recentJobFailures.delete(oldestKey);
-  }
-}
-
-export function readRecordedJobFailure(workspaceId: string, jobId: string): AdaptJobFailure | undefined {
-  return recentJobFailures.get(jobFailureKey(workspaceId, jobId));
-}
 
 export function sanitizeFailureText(raw: string): string {
-  return raw
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[redacted-uri]')
-    .replace(/\b(?:Bearer|Basic)\s+\S+/gi, '[redacted-auth]')
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]')
-    .replace(/\b(?:AMR_INTERNAL_TOKEN|DATABASE_URL|REDIS_URL|SESSION_SECRET|OPENTV_\w+)\b/g, '[redacted-config]')
-    .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 240);
+  return sanitizeSafeText(raw);
 }
 
 export function classifyAdaptError(error: unknown): { code: string; message: string } {
@@ -204,9 +177,15 @@ export async function failed(db: Pool, ticket: Ticket, error?: unknown): Promise
     ...(rawDetail ? { detail: rawDetail } : {}),
   });
   const finalStatus = await transaction(db, async tx => {
-    const { rows: [row] } = await tx.query<{ status: string }>(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
-      THEN 'cancelled' ELSE 'failed' END WHERE workspace_id=$1 AND job_id=$2 AND status IN ('queued','running','cancelling')
-      RETURNING status`, [ws, jobId]);
+    const { rows: [row] } = await tx.query<{ status: string }>(
+      `UPDATE tv_jobs
+       SET status = CASE WHEN status='cancelling' THEN 'cancelled' ELSE 'failed' END,
+           error_code = CASE WHEN status='cancelling' THEN NULL ELSE $3 END,
+           error_message = CASE WHEN status='cancelling' THEN NULL ELSE $4 END
+       WHERE workspace_id=$1 AND job_id=$2 AND status IN ('queued','running','cancelling')
+       RETURNING status`,
+      [ws, jobId, failure.code, failure.message],
+    );
     if (!row) return undefined;
     await tx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, jobId, row.status]);
     await tx.query(`UPDATE tv_adapt_runs SET status=$4 WHERE workspace_id=$1 AND run_id=$2 AND source_id=$3
@@ -214,29 +193,26 @@ export async function failed(db: Pool, ticket: Ticket, error?: unknown): Promise
     return row.status;
   });
 
-  // Update in-memory failure cache and best-effort diagnostic document strictly AFTER the job
-  // transition commits, preventing PostgreSQL 25P02 rollbacks and lock-order deadlocks with complete().
-  if (finalStatus === 'failed') {
-    recordJobFailure(ws, jobId, failure);
-    if (analysisId) {
-      try {
-        await transaction(db, async tx => {
-          const state = await session(tx, ws, analysisId, runId, true);
-          if (!state) return;
-          const entries = Object.entries(state.doc.jobErrors ?? {}).slice(-(MAX_DOC_JOB_ERRORS - 1));
-          state.doc.jobErrors = { ...Object.fromEntries(entries), [jobId]: failure };
-          const runAlreadySucceeded = ['analyzed', 'drafted', 'ready'].includes(state.row.status);
-          if (!runAlreadySucceeded) {
-            state.doc.lastError = failure;
-            if (runId) {
-              state.doc.runs[runId] = { ...(state.doc.runs[runId] ?? {}), error: failure };
-            }
+  // Update best-effort adapt session diagnostic document strictly AFTER the job transition commits,
+  // preventing PostgreSQL 25P02 rollbacks and lock-order deadlocks with complete().
+  if (finalStatus === 'failed' && analysisId) {
+    try {
+      await transaction(db, async tx => {
+        const state = await session(tx, ws, analysisId, runId, true);
+        if (!state) return;
+        const entries = Object.entries(state.doc.jobErrors ?? {}).slice(-(MAX_DOC_JOB_ERRORS - 1));
+        state.doc.jobErrors = { ...Object.fromEntries(entries), [jobId]: failure };
+        const runAlreadySucceeded = ['analyzed', 'drafted', 'ready'].includes(state.row.status);
+        if (!runAlreadySucceeded) {
+          state.doc.lastError = failure;
+          if (runId) {
+            state.doc.runs[runId] = { ...(state.doc.runs[runId] ?? {}), error: failure };
           }
-          await save(tx, ws, state.doc);
-        });
-      } catch {
-        // fail-open: job failure state transition has already committed independently
-      }
+        }
+        await save(tx, ws, state.doc);
+      });
+    } catch {
+      // fail-open: job failure state transition and tv_jobs.error_code/error_message already committed independently
     }
   }
   return failure;

@@ -14,6 +14,13 @@ import {
   INTERNAL_SERVICE_TOKEN_HEADER,
   OPENTV_APP_PREFIX,
   OPENTV_INTERNAL_PREFIX,
+  QuoteScopeValidationError,
+  SUBSET_SCOPE_PREFIX as TV_QUOTE_SUBSET_PREFIX,
+  TV_PROJECT_ASPECT_RATIOS,
+  TV_QUOTE_MAX_NODES,
+  TV_QUOTE_NODE_ID_RE as TV_NODE_ID_RE,
+  canonicalQuoteNodeScope as sharedCanonicalQuoteNodeScope,
+  parseQuoteNodeScope as sharedParseQuoteNodeScope,
   type TvCanvasGraphDocument,
   type TvCanvasGraphEdge,
   type TvCanvasGraphNode,
@@ -150,104 +157,38 @@ export function canonicalTvGraphJson(graph: TvCanvasGraphDocument): string {
   return JSON.stringify(graph ?? { nodes: [], edges: [] }, canonicalJsonReplacer);
 }
 
-const TV_NODE_ID_RE = /^[\w-]{1,128}$/;
-const TV_QUOTE_SUBSET_PREFIX = 'subset:';
-const TV_QUOTE_MAX_NODES = 100;
-
 /**
  * Parses an internal quote node scope (single node ID or `subset:id1,id2,...`) into its member node IDs.
  * Returns `undefined` for full-canvas batch quotes (`scope === undefined`).
  */
 export function parseQuoteNodeScopeIds(scope: string | undefined): string[] | undefined {
-  if (scope === undefined || scope === '') return undefined;
-  if (scope.startsWith(TV_QUOTE_SUBSET_PREFIX)) {
-    const rawParts = scope.slice(TV_QUOTE_SUBSET_PREFIX.length).split(',');
-    if (rawParts.length === 0 || rawParts.some(part => !TV_NODE_ID_RE.test(part.trim()))) {
-      throw new ToolInputError(
-        'INVALID_BATCH: Malformed subset quote scope; every node ID must match 1-128 word/hyphen characters.',
-        'nodeIds',
-        'invalid_format',
-      );
+  try {
+    return sharedParseQuoteNodeScope(scope);
+  } catch (err) {
+    if (err instanceof QuoteScopeValidationError) {
+      throw new ToolInputError(err.message, err.field, err.reason);
     }
-    return [...new Set(rawParts.map(part => part.trim()))].sort();
+    throw err;
   }
-  if (!TV_NODE_ID_RE.test(scope)) {
-    throw new ToolInputError(
-      'INVALID_BATCH: Malformed quote nodeId; must match 1-128 word/hyphen characters.',
-      'nodeId',
-      'invalid_format',
-    );
-  }
-  return [scope];
 }
 
 /**
  * Computes the canonical internal quote scope key used in the fingerprint tuple and
- * `tv_quote_confirmations.node_id` (byte-aligned with `services/opentv-api` `pilot/quotes.ts`):
- * - No explicit subset or full priced set -> `undefined`
- * - Single node -> original `nodeId`
- * - Strict multi-node subset (`2 <= k < full`) -> `"subset:" + sortedUnique.join(",")`
+ * `tv_quote_confirmations.node_id` via the shared `packages/opentv-contracts` SSOT.
  */
 export function canonicalQuoteNodeScope(
   nodeId: string | undefined,
   nodeIds: readonly string[] | undefined,
   allPricedIds: readonly string[],
 ): string | undefined {
-  let trimmedNodeId: string | undefined;
-  if (nodeId !== undefined) {
-    if (typeof nodeId !== 'string' || !TV_NODE_ID_RE.test(nodeId.trim())) {
-      throw new ToolInputError(
-        'INVALID_BATCH: nodeId must be a valid single node ID (1-128 word/hyphen characters).',
-        'nodeId',
-        'invalid_format',
-      );
+  try {
+    return sharedCanonicalQuoteNodeScope(nodeId, nodeIds, allPricedIds);
+  } catch (err) {
+    if (err instanceof QuoteScopeValidationError) {
+      throw new ToolInputError(err.message, err.field, err.reason);
     }
-    trimmedNodeId = nodeId.trim();
+    throw err;
   }
-  let sortedUnique: string[] = [];
-  if (nodeIds !== undefined) {
-    if (!Array.isArray(nodeIds) || nodeIds.length === 0) {
-      throw new ToolInputError(
-        'INVALID_BATCH: nodeIds must be a non-empty array of node IDs; omit nodeIds to quote the full canvas.',
-        'nodeIds',
-        'invalid_format',
-      );
-    }
-    const cleaned: string[] = [];
-    for (const value of nodeIds) {
-      if (typeof value !== 'string' || !TV_NODE_ID_RE.test(value.trim())) {
-        throw new ToolInputError(
-          'INVALID_BATCH: Every entry in nodeIds must be a valid node ID (1-128 word/hyphen characters).',
-          'nodeIds',
-          'invalid_format',
-        );
-      }
-      cleaned.push(value.trim());
-    }
-    sortedUnique = [...new Set(cleaned)].sort();
-  }
-  if (trimmedNodeId && sortedUnique.length > 0) {
-    if (sortedUnique.length !== 1 || sortedUnique[0] !== trimmedNodeId) {
-      throw new ToolInputError(
-        'INVALID_BATCH: nodeId and nodeIds cannot specify conflicting node scopes.',
-        'nodeIds',
-        'invalid_combination',
-      );
-    }
-    return trimmedNodeId;
-  }
-  if (trimmedNodeId) return trimmedNodeId;
-  if (sortedUnique.length === 0) return undefined;
-  if (sortedUnique.length === 1) return sortedUnique[0];
-  const pricedSet = new Set(allPricedIds);
-  if (
-    pricedSet.size > 0
-    && sortedUnique.length === pricedSet.size
-    && sortedUnique.every(id => pricedSet.has(id))
-  ) {
-    return undefined;
-  }
-  return `${TV_QUOTE_SUBSET_PREFIX}${sortedUnique.join(',')}`;
 }
 
 /**
@@ -603,7 +544,7 @@ function assertNoConfirmationBypass(params: Args): void {
 const TV_REVISION_RE = /^[0-9]{1,19}$/;
 const TV_INTERACTIVE_SUB_ACTIONS = new Set(['get', 'list', 'create', 'replace', 'update', 'link_node', 'import_canvas']);
 const TV_INTERACTIVE_ASPECT_RATIOS = new Set(['9:16', '16:9']);
-const TV_META_ASPECT_RATIOS = new Set(['9:16', '16:9', '1:1']);
+const TV_META_ASPECT_RATIOS: ReadonlySet<string> = new Set(TV_PROJECT_ASPECT_RATIOS);
 
 function assertTvRevision(raw: unknown, field = 'expectedRevision'): string {
   const trimmed =
@@ -826,7 +767,7 @@ export async function dispatchPilotTvTool(
             : undefined;
       if (rawAspectRatio && !TV_META_ASPECT_RATIOS.has(rawAspectRatio)) {
         throw new ToolInputError(
-          `TV project aspectRatio must be "9:16", "16:9", or "1:1" (received "${rawAspectRatio}").`,
+          `TV project aspectRatio must be one of ${TV_PROJECT_ASPECT_RATIOS.map(r => `"${r}"`).join(', ')} (received "${rawAspectRatio}").`,
           'aspectRatio',
           'invalid_enum',
         );

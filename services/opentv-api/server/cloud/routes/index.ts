@@ -207,7 +207,7 @@ export function cloudApp(
 
   const adaptRoutes = adapt(db);
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
-  app.route(cloudPrefix + '/projects', projects(db));
+  app.route(cloudPrefix + '/projects', projects(db, undefined, cloudMedia));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db));
   app.route(cloudPrefix + '/materials', materials(db));

@@ -290,6 +290,12 @@ describe('T1-10: Template model formatting and garbled node label sanitization',
     assert.equal(formatModelLabel('midjourney-v7'), 'Midjourney V7');
     assert.equal(formatModelLabel('nano-banana'), 'Nano Banana');
     assert.equal(formatModelLabel('bytedance/seedance-2.5/image-to-video'), 'Seedance 2.5');
+    assert.equal(
+      formatModelLabel('opendesign:brand-new-v9', [
+        { id: 'opendesign:brand-new-v9', name: 'Brand New V9', displayName: 'Brand New V9 Studio' },
+      ]),
+      'Brand New V9 Studio',
+    );
   });
 
   it('replaces garbled auto-generated node names with clean indexed fallbacks', () => {

@@ -1,4 +1,5 @@
 import { CURATED_MODELS } from '../../../../../../packages/opentv-shared/model-presets.ts';
+import type { ModelDescriptor } from '../../../../../../packages/opentv-shared/types.ts';
 
 export type ResolvedTemplateMode = 'canvas' | 'reference' | 'agent-remix';
 
@@ -160,19 +161,48 @@ function titleCaseModelSlug(slug: string): string {
     .join(' ');
 }
 
-export function formatModelLabel(raw: string): string {
+function lookupLiveModelLabel(
+  cleaned: string,
+  withoutPrefix: string,
+  slug: string,
+  liveModels?: readonly Pick<ModelDescriptor, 'id' | 'name' | 'displayName' | 'aliases'>[],
+): string | undefined {
+  if (!liveModels || liveModels.length === 0) return undefined;
+  const targets = new Set([cleaned.toLowerCase(), withoutPrefix.toLowerCase(), slug]);
+  for (const model of liveModels) {
+    const idLower = model.id.toLowerCase();
+    const bareLower = idLower.replace(/^opendesign:/, '');
+    if (
+      targets.has(idLower)
+      || targets.has(bareLower)
+      || (model.aliases ?? []).some(alias => targets.has(alias.toLowerCase()))
+    ) {
+      const label = (model.displayName || model.name || '').split('·')[0].trim();
+      if (label) return label;
+    }
+  }
+  return undefined;
+}
+
+export function formatModelLabel(
+  raw: string,
+  liveModels?: readonly Pick<ModelDescriptor, 'id' | 'name' | 'displayName' | 'aliases'>[],
+): string {
   const cleaned = raw.trim();
   if (!cleaned) return '';
+
+  const withoutPrefix = stripGatewayVendorPrefix(cleaned);
+  const parts = withoutPrefix.split('/').filter(Boolean);
+  if (parts.length === 0) return '';
+  const slug = (parts.length >= 2 ? parts[1] : parts[0]).toLowerCase();
+
+  const liveLabel = lookupLiveModelLabel(cleaned, withoutPrefix, slug, liveModels);
+  if (liveLabel) return liveLabel;
 
   const exactLower = cleaned.toLowerCase();
   const curatedExact = CURATED_DISPLAY_BY_KEY.get(exactLower);
   if (curatedExact) return curatedExact;
 
-  const withoutPrefix = stripGatewayVendorPrefix(cleaned);
-  const parts = withoutPrefix.split('/').filter(Boolean);
-  if (parts.length === 0) return '';
-
-  const slug = (parts.length >= 2 ? parts[1] : parts[0]).toLowerCase();
   const curatedSlug = CURATED_DISPLAY_BY_KEY.get(slug);
   if (curatedSlug) return curatedSlug;
   if (KNOWN_MODEL_LABELS[slug]) return KNOWN_MODEL_LABELS[slug];

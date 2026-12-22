@@ -1,6 +1,13 @@
 import { createHmac } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
+import {
+  SUBSET_SCOPE_PREFIX,
+  TV_QUOTE_MAX_NODES,
+  QuoteScopeValidationError,
+  canonicalQuoteNodeScope as sharedCanonicalQuoteNodeScope,
+  parseQuoteNodeScope as sharedParseQuoteNodeScope,
+} from '../../../../../packages/opentv-contracts/quote-scope.ts';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CanvasEdge, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
@@ -9,14 +16,14 @@ import { advance, type Transport } from '../workers/gen/queue.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
 import { graphSchema, type Media } from './media.ts';
 
-export const SUBSET_SCOPE_PREFIX = 'subset:';
+export { SUBSET_SCOPE_PREFIX };
 
 export const batch = z.strictObject({
   canvasId: id,
   expectedRevision: revision,
   batchId: id,
   nodeId: id.optional(),
-  nodeIds: z.array(id).min(1).max(100).optional(),
+  nodeIds: z.array(id).min(1).max(TV_QUOTE_MAX_NODES).optional(),
 });
 type Batch = z.infer<typeof batch>;
 const retake = batch.extend({ requestId: id, targetNodeId: id });
@@ -26,82 +33,30 @@ export function hasPricedModel(node: { data?: Record<string, unknown> }): boolea
   return typeof node.data?.model === 'string' && node.data.model.trim().length > 0;
 }
 
-/**
- * Canonical internal quote scope encoding shared byte-for-byte between quote preview,
- * human confirmation, and paid execution:
- * - Full canvas batch (or omitted scope): `undefined` (serialized as `null` in fingerprint tuple)
- * - Single node: raw `nodeId`
- * - Proper multi-node subset (`2 <= k < full`): `"subset:" + sortedUnique.join(",")`
- */
-const VALID_QUOTE_NODE_ID_RE = /^[\w-]{1,128}$/;
-
 export function canonicalQuoteNodeScope(
   nodeId: string | undefined,
   nodeIds: readonly string[] | undefined,
   allPricedIds: ReadonlySet<string> | readonly string[],
 ): string | undefined {
-  let trimmedNodeId: string | undefined;
-  if (nodeId !== undefined) {
-    if (typeof nodeId !== 'string' || !VALID_QUOTE_NODE_ID_RE.test(nodeId.trim())) {
-      throw new Denied(400, 'INVALID_BATCH', {
-        detail: 'INVALID_BATCH: nodeId must be a valid single node ID (1-128 word/hyphen characters).',
-      });
+  try {
+    return sharedCanonicalQuoteNodeScope(nodeId, nodeIds, allPricedIds);
+  } catch (err) {
+    if (err instanceof QuoteScopeValidationError) {
+      throw new Denied(400, 'INVALID_BATCH', { detail: err.message });
     }
-    trimmedNodeId = nodeId.trim();
+    throw err;
   }
-  let uniqueIds: string[] = [];
-  if (nodeIds !== undefined) {
-    if (!Array.isArray(nodeIds) || nodeIds.length === 0) {
-      throw new Denied(400, 'INVALID_BATCH', {
-        detail: 'INVALID_BATCH: nodeIds must be a non-empty array of node IDs; omit nodeIds to quote the full canvas.',
-      });
-    }
-    const cleaned: string[] = [];
-    for (const value of nodeIds) {
-      if (typeof value !== 'string' || !VALID_QUOTE_NODE_ID_RE.test(value.trim())) {
-        throw new Denied(400, 'INVALID_BATCH', {
-          detail: 'INVALID_BATCH: Every entry in nodeIds must be a valid node ID (1-128 word/hyphen characters).',
-        });
-      }
-      cleaned.push(value.trim());
-    }
-    uniqueIds = [...new Set(cleaned)].sort();
-  }
-  if (trimmedNodeId && uniqueIds.length > 0) {
-    if (uniqueIds.length !== 1 || uniqueIds[0] !== trimmedNodeId) {
-      throw new Denied(400, 'INVALID_BATCH', {
-        detail: 'INVALID_BATCH: nodeId and nodeIds cannot specify conflicting node scopes.',
-      });
-    }
-    return trimmedNodeId;
-  }
-  if (trimmedNodeId) return trimmedNodeId;
-  if (uniqueIds.length === 0) return undefined;
-  if (uniqueIds.length === 1) return uniqueIds[0];
-  const pricedSet = allPricedIds instanceof Set ? allPricedIds : new Set(allPricedIds);
-  const matchesFullBatch =
-    pricedSet.size > 0 && uniqueIds.length === pricedSet.size && uniqueIds.every((item) => pricedSet.has(item));
-  if (matchesFullBatch) return undefined;
-  return `${SUBSET_SCOPE_PREFIX}${uniqueIds.join(',')}`;
 }
 
 export function parseQuoteNodeScope(scope: string | null | undefined): string[] | undefined {
-  if (scope === null || scope === undefined || scope === '') return undefined;
-  if (scope.startsWith(SUBSET_SCOPE_PREFIX)) {
-    const rawParts = scope.slice(SUBSET_SCOPE_PREFIX.length).split(',');
-    if (rawParts.length === 0 || rawParts.some((part) => !VALID_QUOTE_NODE_ID_RE.test(part.trim()))) {
-      throw new Denied(400, 'INVALID_BATCH', {
-        detail: 'INVALID_BATCH: Malformed subset node scope.',
-      });
+  try {
+    return sharedParseQuoteNodeScope(scope);
+  } catch (err) {
+    if (err instanceof QuoteScopeValidationError) {
+      throw new Denied(400, 'INVALID_BATCH', { detail: err.message });
     }
-    return [...new Set(rawParts.map((part) => part.trim()))].sort();
+    throw err;
   }
-  if (!VALID_QUOTE_NODE_ID_RE.test(scope)) {
-    throw new Denied(400, 'INVALID_BATCH', {
-      detail: 'INVALID_BATCH: Malformed node scope.',
-    });
-  }
-  return [scope];
 }
 
 /**

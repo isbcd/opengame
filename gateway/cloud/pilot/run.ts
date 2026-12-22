@@ -30,6 +30,7 @@ import type { CloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import { withPilotFailureReason, type PilotTurnFailure } from './failure-reason.ts';
+import { formatTvGuardNotice } from './tv-policy.ts';
 import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
 import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
@@ -803,10 +804,12 @@ async function followToEnd(input: {
         record.stopRequested = true;
         record.stopReason = 'tv_balance_circuit_break';
         await deps.persist();
+        const lastUserText = [...chat.messages].reverse().find(m => m.role === 'user')?.text ?? '';
+        const guardLocale = /[\u4e00-\u9fff]/.test(lastUserText) ? 'zh-CN' : 'en';
         await deps.onEvent?.({
           type: 'message.complete',
           messageId: `pilot:tv-balance-guard:${record.requestId}`,
-          text: 'Paid media generation paused because your account balance is insufficient (HTTP 402). Your TV Studio canvas and storyboard have been preserved — top up your balance in Providers / Billing to continue rendering.',
+          text: formatTvGuardNotice('balance_402', guardLocale),
         });
         await cancelPilotInput(
           client,
@@ -832,10 +835,12 @@ async function followToEnd(input: {
         record.stopRequested = true;
         record.stopReason = 'tv_mid_turn_auto_media_guard';
         await deps.persist();
+        const lastUserText = [...chat.messages].reverse().find(m => m.role === 'user')?.text ?? '';
+        const guardLocale = /[\u4e00-\u9fff]/.test(lastUserText) ? 'zh-CN' : 'en';
         await deps.onEvent?.({
           type: 'message.complete',
           messageId: `pilot:tv-approval-guard:${record.requestId}`,
-          text: 'Paid media generation paused for human confirmation. Your TV Studio project has been created — please review the staged quote or confirm in the next message to continue generating media.',
+          text: formatTvGuardNotice('mid_turn_approval', guardLocale),
         });
         await cancelPilotInput(
           client,

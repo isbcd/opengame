@@ -291,9 +291,17 @@ test('GET /projects/templates merges built-in 4 workflow templates with Prism te
   assert.ok(ids.includes('tpl-digital-human-lipsync'));
   assert.ok(ids.includes('tpl-ab-compare-h3-happywan'));
   assert.ok(ids.includes('prism-community-1'));
-  const shortDrama = body.templates.find(t => t.id === 'tpl-short-drama-9x16');
+  const shortDrama = body.templates.find(t => t.id === 'tpl-short-drama-9x16') as
+    | { source?: string; nodes?: Array<{ type?: string; data?: { model?: string } }> }
+    | undefined;
   assert.equal(shortDrama?.source, 'builtin');
   assert.ok((shortDrama?.nodes?.length ?? 0) >= 7, 'builtin template must not be overwritten by empty Prism stub');
+  // Cloud-adapted built-in templates replace legacy desktop model IDs with cloud opendesign:* IDs
+  const templateModels = (shortDrama?.nodes ?? []).map(n => n.data?.model).filter(Boolean);
+  assert.ok(templateModels.includes('opendesign:nano-banana-3'), 'image node should resolve to cloud nano-banana-3');
+  assert.ok(templateModels.includes('opendesign:minimax-h3'), 'video node should resolve to cloud minimax-h3');
+  assert.ok(templateModels.includes('opendesign:byteplus-tts-2'), 'legacy Gemini TTS should adapt to cloud TTS');
+  assert.ok(!templateModels.includes('google/gemini-2.5-flash-tts'), 'legacy desktop Gemini TTS ID must not leak to cloud');
 
   // Instantiating a built-in workflow template creates project + canvas preserving aspectRatio and nodes
   const instRes = await app.request('http://opentv.test/projects/from-template', {

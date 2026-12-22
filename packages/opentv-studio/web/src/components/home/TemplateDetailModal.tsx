@@ -614,13 +614,15 @@ export function TemplateDetailModal({
     [allPreviewNodes, showAllNodes],
   );
 
+  const liveModels = useAppStore((s) => s.models);
+
   const resolvedModels = useMemo<string[]>(() => {
     if (!item) return [];
     const seen = new Set<string>();
     const out: string[] = [];
     const add = (raw: string | undefined) => {
       if (!raw) return;
-      const label = formatModelLabel(raw);
+      const label = formatModelLabel(raw, liveModels);
       if (!label || seen.has(label.toLowerCase())) return;
       seen.add(label.toLowerCase());
       out.push(label);
@@ -631,7 +633,7 @@ export function TemplateDetailModal({
       add(model);
     }
     return out.slice(0, 8);
-  }, [item, previewNodes]);
+  }, [item, liveModels, previewNodes]);
 
   const resolvedPrompt = useMemo(
     () => (item ? buildTemplateRemixPrompt(item, zh) : ''),
@@ -980,7 +982,7 @@ export function TemplateDetailModal({
                           const data = node.data as { label?: string; nodeType?: string; model?: string } | undefined;
                           const typeTag = formatNodeTypeTag(data?.nodeType || node.type || 'node', zh);
                           const nodeLabel = sanitizeTemplateNodeLabel(data?.label, typeTag, idx);
-                          const nodeModel = data?.model ? formatModelLabel(data.model) : undefined;
+                          const nodeModel = data?.model ? formatModelLabel(data.model, liveModels) : undefined;
                           return (
                             <div key={node.id || idx} className="otv-tpl-node-card">
                               <span className="otv-tpl-node-type">{typeTag}</span>
