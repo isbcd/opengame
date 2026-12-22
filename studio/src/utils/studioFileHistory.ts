@@ -173,7 +173,7 @@ export async function writeProjectFilesWithHistoryInQueue({
   const recordHistory = () => recordEdit({ label, coalesceKey, coalesceMs, files: snapshots });
 
   const history = existingHistory ?? cloudHistoryForWrite(writeFile, { label, coalesceKey, coalesceMs, continuous });
-  if (history && owner) history.owner = owner;
+  if (history && owner?.['x-studio-draft-user-id']) history.owner = owner;
   if (changedPaths.length > 1 && !commandForWrite) {
     const sources = changedPaths.map(path => ({ path, before: diskContent?.[path] ?? snapshots[path].before, after: snapshots[path].after }));
     if (await tryStudioTextEdit(projectId, sources, history)) {

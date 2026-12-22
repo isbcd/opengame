@@ -11,7 +11,7 @@ import { StudioFileConflictError } from "../utils/studioSaveDiagnostics";
 import { confirmedSource, forgetSource } from "../utils/confirmedTextSources";
 import { serializeStudioFileMutation } from "../utils/studioFileMutationCoordinator";
 import { useFileTree } from "./useFileTree";
-import { useEditorSave, type EditorSaveHandle } from "./useEditorSave";
+import { recoverEditorSource, useEditorSave, type EditorSaveHandle } from "./useEditorSave";
 import { readProjectFileContentWithVersion, useProjectFileWriter } from "./useProjectFileWriter";
 import { studioApiFetch } from "../utils/studioApiFetch";
 import { importErrorCategory, reportAssetImport, reportEdit, setProjectInventory, type ImportEntryPoint, type ImportErrorCategory } from "../motion/editorTracking";
@@ -227,7 +227,7 @@ export function useFileManager({
       if (isMediaFile(path)) return;
       void readProjectFile(path).then(content => {
         if (projectIdRef.current === pid && requestId === revealRequestIdRef.current) {
-          setEditingFile({ path, content });
+          setEditingFile({ path, content: recoverEditorSource(pid, path, content) });
         }
       }).catch((err: unknown) => {
         if (projectIdRef.current === pid && requestId === revealRequestIdRef.current) {
@@ -266,8 +266,9 @@ export function useFileManager({
           if (requestId !== revealRequestIdRef.current) return;
           if (data.content != null) {
             fileVersions.set(sourceFile, data.version ?? null);
-            setEditingFile({ path: sourceFile, content: data.content });
-            const match = findTagByTarget(data.content, target);
+            const content = recoverEditorSource(pid, sourceFile, data.content);
+            setEditingFile({ path: sourceFile, content });
+            const match = findTagByTarget(content, target);
             setRevealSourceOffset(match ? match.start : null);
           }
         })

@@ -10,7 +10,7 @@ vi.mock("../utils/studioSaveDiagnostics", async (importOriginal) => ({
 }));
 
 import { StudioFileConflictError } from "../utils/studioSaveDiagnostics";
-import { useEditorSave, type EditorSaveHandle } from "./useEditorSave";
+import { recoverEditorSource, useEditorSave, type EditorSaveHandle } from "./useEditorSave";
 import { flushStudioPendingEdits } from '../utils/studioPendingEdits';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -339,7 +339,7 @@ it.each(['idle', 'close'])('keeps the original writer and unsaved source on %s',
     const headers = studioWriteHeaders(args[4] as Parameters<typeof studioWriteHeaders>[0]);
     expect(headers['x-studio-draft-user-id']).toBe('original');
     expect(headers['x-studio-draft-workspace-id']).toBe('team');
-    throw new Error('The account changed');
+    throw Object.assign(new Error('The account changed'), { status: 409 });
   });
   setCachedCloudDisklessMode(true);
   const mounted = await mountEditorSave(write);
@@ -352,6 +352,11 @@ it.each(['idle', 'close'])('keeps the original writer and unsaved source on %s',
     expect(mounted.handle.getPendingCandidate()?.content).toBe('edited');
     expect(await mounted.handle.flushPendingSave()).toMatchObject({ status: 'failed', error: { message: 'The account changed' } });
     expect(write).toHaveBeenCalledTimes(2);
+    expect(recoverEditorSource('project-a', 'index.html', 'before')).toBe('before');
+    bind('original');
+    expect(recoverEditorSource('project-a', 'index.html', 'before')).toBe('edited');
+    expect(recoverEditorSource('project-a', 'index.html', 'newer')).toBe('newer');
+    mounted.handle.discardPendingSave();
   } finally {
     if (trigger !== 'close') await mounted.unmount();
     bindDraftAccount(null);

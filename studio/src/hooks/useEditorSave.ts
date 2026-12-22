@@ -1,10 +1,11 @@
-import { draftHeaders } from '../motion/draftSubmission';
+import { draftHeaders, draftOwner } from '../motion/draftSubmission';
 import { useCallback, useEffect, useRef } from "react";
 import { createTypingSave } from "../utils/typingSave";
 import { addStudioPendingEditFlushListener } from "../utils/studioPendingEdits";
 import { saveProjectFilesWithHistory } from "../utils/studioFileHistory";
 import {
   StudioFileConflictError,
+  getStudioSaveStatusCode,
   buildStudioSaveFailureProperties,
   trackStudioSaveFailure,
   type StudioSaveDrainResult,
@@ -42,6 +43,20 @@ type SourceSession = {
   draft: EditorSaveCandidate | null;
   failure?: StudioSaveDrainResult;
 };
+
+// A close flush can be refused after the component has gone away. Keep only
+// source text in this document, never callbacks or a writer from a previous mount.
+const refused = new Map<string, { baseline: string; content: string }>();
+function recoveryKey(project: string, path: string, owner = draftHeaders()) {
+  const identity = draftOwner(owner);
+  return identity && JSON.stringify([identity, project, path]);
+}
+
+export function recoverEditorSource(project: string, path: string, baseline: string) {
+  const key = recoveryKey(project, path);
+  const saved = key ? refused.get(key) : undefined;
+  return saved?.baseline === baseline ? saved.content : baseline;
+}
 
 export type EditorSaveDrainResult = StudioSaveDrainResult;
 
@@ -117,10 +132,14 @@ export function useEditorSave({
     const open = editingFileRef.current;
     if (!pid || open?.content == null) return;
     const key = JSON.stringify([pid, open.path]);
+    const owner = draftHeaders();
+    const recovery = recoveryKey(pid, open.path, owner);
+    const saved = recovery ? refused.get(recovery) : undefined;
     const session: SourceSession = sessions.current.get(key) ?? {
-      owner: draftHeaders(), queue: createTypingSave(), baseline: open.content, draft: null,
+      owner, queue: createTypingSave(), baseline: saved?.content === open.content ? saved.baseline : open.content, draft: null,
     };
     sessions.current.set(key, session);
+    const original = recoveryKey(pid, open.path, session.owner);
     const candidate = { projectId: pid, path: open.path, content };
     session.draft = candidate;
     session.failure = undefined;
@@ -140,6 +159,7 @@ export function useEditorSave({
           },
           recordEdit,
         });
+        if (original) refused.delete(original);
         session.failure = undefined;
         if (sessions.current.get(key) === session && session.draft === candidate) sessions.current.delete(key);
         lastFailureReportRef.current = null;
@@ -151,6 +171,9 @@ export function useEditorSave({
           if (sessions.current.get(key) === session) sessions.current.delete(key);
           showToast(error.message, "error");
           return;
+        }
+        if (original && getStudioSaveStatusCode(error) === 409 && session.draft === candidate) {
+          refused.set(original, { baseline: session.baseline, content });
         }
         reportFailure(open.path, error);
         session.failure = error instanceof StudioFileConflictError
@@ -175,7 +198,12 @@ export function useEditorSave({
 
   const discardPendingSave = useCallback(() => {
     const key = JSON.stringify([projectIdRef.current, editingFileRef.current?.path]);
-    sessions.current.get(key)?.queue.cancel();
+    const session = sessions.current.get(key);
+    if (session?.draft) {
+      const original = recoveryKey(session.draft.projectId, session.draft.path, session.owner);
+      if (original) refused.delete(original);
+    }
+    session?.queue.cancel();
     sessions.current.delete(key);
   }, [projectIdRef, editingFileRef]);
 
