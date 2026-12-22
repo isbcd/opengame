@@ -3,6 +3,8 @@ import { Script } from 'node:vm';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from 'node:fs/promises';
+import { existsSync, statSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -223,10 +225,38 @@ test('CI uses the locked Studio and Game installs for the Game contract tests', 
   assert.equal(classifyChanges(['gateway/agent-discovery.ts']).gamePackage, false);
   assert.equal(classifyChanges(['shared/local-agents.ts']).windowsShim, true);
   assert.equal(classifyChanges(['tests/agent-cmd-shim.test.ts']).windowsShim, true);
+  assert.equal(classifyChanges(['tracking/tool-field-enums.ts']).windowsShim, true, 'Transitive runtime import of agent-cmd-shim retains Windows shim check');
+  assert.equal(classifyChanges(['shared/agent-quota.ts']).windowsShim, true, 'Transitive shared runtime import of agent-cmd-shim retains Windows shim check');
   assert.equal(classifyChanges(['gateway/cloud/pilot/models.ts']).windowsShim, false, 'Cloud pilot gateway files do not need Windows cmd-shim runner');
   assert.equal(classifyChanges(['shared/tv-studio-host.ts']).windowsShim, false, 'Unrelated shared files do not need Windows cmd-shim runner');
-  assert.equal(classifyChanges(['tracking/v2/contract.ts']).windowsShim, false, 'Unrelated tracking files do not need Windows cmd-shim runner');
+  assert.equal(classifyChanges(['tracking/device.ts']).windowsShim, false, 'Unrelated tracking files do not need Windows cmd-shim runner');
   assert.equal(classifyChanges(['.github/CODEOWNERS']).full, false);
+  // Enforce that windowsShimPath covers the full transitive runtime import closure of tests/agent-cmd-shim.test.ts.
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+  const visited = new Set();
+  const walkRuntimeImports = async rel => {
+    const normalized = rel.replaceAll('\\', '/');
+    if (visited.has(normalized)) return;
+    const abs = path.join(repoRoot, normalized);
+    if (!existsSync(abs) || !statSync(abs).isFile()) return;
+    visited.add(normalized);
+    const raw = await readFile(abs, 'utf8');
+    const stripped = normalized.endsWith('.ts') ? stripTypeScriptTypes(raw) : raw;
+    for (const match of stripped.matchAll(/(?:from|import)\s*['"](\.[^'"]+)['"]/g)) {
+      const base = path.posix.normalize(path.posix.join(path.posix.dirname(normalized), match[1]));
+      for (const ext of ['', '.ts', '.mts', '.js', '.mjs', '/index.ts']) {
+        const cand = base + ext;
+        const candAbs = path.join(repoRoot, cand);
+        if (existsSync(candAbs) && statSync(candAbs).isFile()) {
+          await walkRuntimeImports(cand);
+          break;
+        }
+      }
+    }
+  };
+  await walkRuntimeImports('tests/agent-cmd-shim.test.ts');
+  const uncovered = [...visited].sort().filter(file => !classifyChanges([file]).windowsShim);
+  assert.deepEqual(uncovered, [], 'Every transitive runtime import of tests/agent-cmd-shim.test.ts must trigger windowsShim');
   assert.match(game, /^    needs: policy$/m);
   assert.ok(game.includes("\n    if: needs.policy.outputs.full == 'true' && (needs.policy.outputs.game_package == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe'))\n"));
   assert.match(game, /^    runs-on: ubuntu-24\.04$/m);
@@ -395,7 +425,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     'tests/packaged-game-download.mjs', 'tests/npm-installer.test.ts', 'tests/install-guide.test.ts', 'tests/stable-release.test.mjs']) {
     assert(!runCommands(ci).includes(command), `OpenGame CI must not validate the OpenMotion installer: ${command}`);
   }
-  assert(policy.includes("studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe' || steps.scope.outputs.opengameRuntime == 'true') && '3' || '1' }}"));
+  assert(policy.includes("studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && '3' || (steps.scope.outputs.opengameRuntime == 'true' && '2' || '1') }}"));
   for (const [lane, shard, scope] of [
     [checks, 1, " && needs.policy.outputs.full == 'true'"],
     [distribution, 2, " && matrix.suite == 'runtime-core'"],
@@ -407,10 +437,6 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     assert(shared.includes(`npm run test:studio -- --maxWorkers=3 --shard=${shard}/\${{ needs.policy.outputs.studio_shards }}`));
     assert(lane.indexOf('Install locked dependencies') < lane.indexOf('Studio regression on the shared install'));
   }
-  const checksShard3 = stepBody(checks, 'Studio regression shard 3 on Source checks');
-  assert(checksShard3.includes("if: github.event_name == 'pull_request' && needs.policy.outputs.full == 'true' && needs.policy.outputs.opengame_runtime == 'true' && github.base_ref != 'main' && github.base_ref != 'cloud/main' && github.base_ref != 'pilot/mfe'\n"));
-  assert(checksShard3.includes('npm run test:studio -- --maxWorkers=3 --shard=3/${{ needs.policy.outputs.studio_shards }}'));
-  assert(checks.indexOf('Install locked dependencies') < checks.indexOf('Studio regression shard 3 on Source checks'));
 
   const windowsShimJob = jobBody(ci, 'windows-shim');
   assert.match(windowsShimJob, /^    needs: policy$/m);

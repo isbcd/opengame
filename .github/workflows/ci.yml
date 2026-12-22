@@ -31,12 +31,9 @@ jobs:
       game_rules: ${{ steps.scope.outputs.gameRules }}
       game_package: ${{ steps.scope.outputs.gamePackage }}
       windows_shim: ${{ steps.scope.outputs.windowsShim }}
-      # PRs into main/cloud/main run shard 3 in cloud; pilot/mfe PRs run shard 3 in game;
-      # other runtime PRs (e.g. cloud/opendesign) run shard 3 in checks (which has the most
-      # headroom) so runtime-core drops to 1/3 Studio and runtime stays well below the 12m cap
-      # without adding any runner slot.
+      # Pilot PRs use the Game runner for the third shard because they skip cloud.
       # Cloud Studio PRs without OpenGame runtime regressions run all Studio tests in checks (1 shard).
-      studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe' || steps.scope.outputs.opengameRuntime == 'true') && '3' || '1' }}
+      studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && '3' || (steps.scope.outputs.opengameRuntime == 'true' && '2' || '1') }}
       docker_smoke: ${{ steps.scope.outputs.dockerSmoke }}
     steps:
       - name: Record job start
@@ -303,10 +300,6 @@ jobs:
             wait "$smoke_pid" || status=1
           fi
           exit "$status"
-      - name: Studio regression shard 3 on Source checks
-        if: github.event_name == 'pull_request' && needs.policy.outputs.full == 'true' && needs.policy.outputs.opengame_runtime == 'true' && github.base_ref != 'main' && github.base_ref != 'cloud/main' && github.base_ref != 'pilot/mfe'
-        env: *studio-env
-        run: npm run test:studio -- --maxWorkers=3 --shard=3/${{ needs.policy.outputs.studio_shards }}
       - name: Check game template rules
         run: node --test tests/game-template-selftest.test.ts
       - name: Check source and Studio types

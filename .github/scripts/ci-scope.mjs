@@ -76,25 +76,44 @@ const cloudStudioOnlyPath = file => (
   || file === 'AGENTS.md'
 );
 
-// Runtime dependency boundary of tests/agent-cmd-shim.test.ts on Windows (cmd.exe / .cmd / PATHEXT).
-// Unrelated gateway/cloud/*, shared/*, and tracking/* files are already covered by Linux checks/runtime-core;
+// Exact transitive runtime dependency closure of tests/agent-cmd-shim.test.ts on Windows
+// (cmd.exe / .cmd / PATHEXT), verified against Node stripTypeScriptTypes by tests/ci-scope.test.mjs.
+// Unrelated gateway/cloud/*, shared/*, and tracking/* files are excluded on PRs;
 // non-PR runs (push / workflow_dispatch) unconditionally enable windowsShim below.
 const windowsShimFiles = new Set([
   'tests/agent-cmd-shim.test.ts',
-  'gateway/agent-discovery.ts',
   'gateway/agent-bridge-script.ts',
+  'gateway/agent-discovery.ts',
   'gateway/agents.ts',
-  'gateway/super-agent-codex.ts',
-  'gateway/super-agent-usage.ts',
   'gateway/network.ts',
   'gateway/public-address-error.ts',
-  'shared/local-agents.ts',
+  'gateway/super-agent-codex.ts',
+  'gateway/super-agent-usage.ts',
+  'shared/agent-quota.ts',
   'shared/agent-runtimes.ts',
-  'shared/runtime-env.ts',
-  'shared/lifecycle.ts',
-  'shared/asset-library.ts',
   'shared/api-paths.ts',
+  'shared/asset-library.ts',
+  'shared/lifecycle.ts',
+  'shared/local-agents.ts',
+  'shared/localized-model-hub.ts',
+  'shared/pilot-errors.ts',
+  'shared/registries/types.ts',
+  'shared/runtime-env.ts',
+  'shared/spa-routes.ts',
+  'shared/studio-catalog.ts',
+  'shared/template-attribution.ts',
+  'shared/workspace-page-name.ts',
+  'shared/workspace-url.ts',
+  'tracking/core.ts',
+  'tracking/host.ts',
+  'tracking/media-tool-params.ts',
+  'tracking/tool-field-enums.ts',
   'tracking/tool-fields.ts',
+  'tracking/v2/attribution.ts',
+  'tracking/v2/contract.ts',
+  'tracking/v2/enums.ts',
+  'tracking/v2/legacyHooks.ts',
+  'tracking/v2/sha256.ts',
   'package.json',
   'package-lock.json',
   '.node-version',
