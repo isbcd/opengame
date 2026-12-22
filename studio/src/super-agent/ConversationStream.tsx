@@ -3134,7 +3134,7 @@ export function ConversationStream({
       icon={<RemixIcon size={18} name={
         (sending || scaffoldingGame || startingSignIn) ? 'loader-4-line'
           : editingQueuedId ? 'check-line'
-          : (activeMode?.id === 'design' || activeMode?.id === 'motion') ? 'arrow-up-line' : 'arrow-right-line'
+          : activeMode?.id === 'motion' || (activeMode?.id === 'design' && !hasCreationLanding) ? 'arrow-up-line' : 'arrow-right-line'
       } />}
     />
   ));
