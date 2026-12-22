@@ -148,11 +148,14 @@ test('WebMCP normalizes optional null fields before validation just like MCP and
 test('overloaded asset reads distinguish single and batch inputs without accepting ambiguous calls', () => {
   const schema = phase1Tools.find(t => t.name === 'openmotion_assets_use')!.inputSchema;
   const item = { assetId: projectId, versionId: projectId };
-  for (const payload of [item, { items: [item] }]) {
-    const normalized = normalizeToolInput(schema, { action: ' read ', ...payload, query: null });
-    assert.deepEqual(normalized, { action: 'read', ...payload });
-    assert.doesNotThrow(() => validateInput(schema, normalized));
+  for (const [payload, other] of [[item, ['items']], [{ items: [item] }, ['assetId', 'versionId']]] as const) {
+    for (const blanks of [{}, ...[null, undefined].map(value => Object.fromEntries(other.map(k => [k, value])))]) {
+      const normalized = normalizeToolInput(schema, { action: ' read ', ...payload, ...blanks, query: null });
+      assert.deepEqual(normalized, { action: 'read', ...payload });
+      assert.doesNotThrow(() => validateInput(schema, normalized));
+    }
   }
-  assert.throws(() => validateInput(schema, { action: 'read', ...item, items: [item] }),
+  const mixed = normalizeToolInput(schema, { action: 'read', ...item, items: [item] });
+  assert.throws(() => validateInput(schema, mixed),
     { validation_rule: 'invalid_combination' });
 });

@@ -154,8 +154,10 @@ function selectVariant(variants: readonly any[], key: string, command: unknown, 
   const matches = variants.filter(v => v.properties[key].enum[0] === command);
   if (matches.length < 2) return matches[0];
   if (typeof input !== 'object' || input === null) return undefined;
+  // Optional fields belonging to another form may be sent explicitly as null.
+  const fields = input as Record<string, unknown>;
   const indicated = matches.filter(v => v.required?.some((field: string) =>
-    Object.hasOwn(input, field) && !matches.every(other => other.required?.includes(field))));
+    Object.hasOwn(fields, field) && fields[field] != null && !matches.every(other => other.required?.includes(field))));
   return indicated.length === 1 ? indicated[0] : undefined;
 }
 
