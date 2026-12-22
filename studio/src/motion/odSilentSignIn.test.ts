@@ -211,20 +211,32 @@ describe('merged host page fallback', () => {
 
   describe('chunk recovery during handoff', () => {
     const reload = vi.fn();
+    let windowListeners: ReturnType<typeof vi.spyOn>;
     let dispose: () => void;
-    const raise = () => window.dispatchEvent(new Event('vite:preloadError', { cancelable: true }));
-    const restore = () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    const callListener = (type: string, event: Event, required = false) => {
+      const listener = windowListeners.mock.calls.findLast(([name]) => name === type)?.[1];
+      if (!listener) {
+        if (required) throw new Error(`Missing ${type} listener`);
+        return;
+      }
+      if (typeof listener === 'function') listener.call(window, event);
+      else listener.handleEvent(event);
+    };
+    const raise = () => callListener('vite:preloadError', new Event('vite:preloadError', { cancelable: true }), true);
+    const restore = () => callListener('pageshow', new PageTransitionEvent('pageshow', { persisted: true }));
 
     beforeEach(() => {
       useMergedSite();
       vi.useFakeTimers();
       reload.mockReset();
+      windowListeners = vi.spyOn(window, 'addEventListener');
       dispose = bindVitePreloadErrorReload(window, { reload });
     });
 
     afterEach(() => {
       dispose();
       restore();
+      windowListeners.mockRestore();
     });
 
     it('lets a seven-second handoff finish despite four preload errors', async () => {
