@@ -45,6 +45,14 @@ export interface DesignProjectSummary extends ProjectHead {
   createdAt: string;
 }
 
+export interface DesignTrashedProjectSummary {
+  projectId: string;
+  workspaceId: string;
+  title: string;
+  deletedAt: string;
+  canManageProject: boolean;
+}
+
 export interface DesignManifestFile {
   path: string;
   blobSha256: string;
@@ -584,6 +592,14 @@ export function createDesignCloudClient(workspaceId: string, dev?: { userId: str
     trashProject: (id: string) =>
       json<{ projectId: string; workspaceId: string; action: 'trash'; deletedAt: string }>(
         project(id) + '/trash', 'POST', { workspaceId }),
+    listTrashedProjects: async (signal?: AbortSignal) =>
+      (await json<{ projects: DesignTrashedProjectSummary[] }>(scoped('/api/design/trash'), 'GET', undefined, signal)).projects,
+    restoreProject: (id: string, deletedAt: string) =>
+      json<{ projectId: string; workspaceId: string; action: 'restore'; deletedAt: null }>(
+        project(id) + '/restore', 'POST', { workspaceId, deletedAt }),
+    deleteTrashedProject: (id: string, deletedAt: string) =>
+      json<{ projectId: string; workspaceId: string; action: 'delete'; deletedAt: null }>(
+        project(id) + '/delete', 'POST', { workspaceId, deletedAt }),
     updateProjectVisibility: (id: string, visibility: DesignVisibilityInput) =>
       json<DesignProjectSummary>(project(id) + '/visibility', 'PATCH', { workspaceId, visibility }),
     moveProject: (id: string, input: DesignProjectMoveInput) =>
