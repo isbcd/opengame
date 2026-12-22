@@ -1,9 +1,43 @@
 import { Brush, Check, ChevronDown, Search, X } from '../../shims/lucide-icons';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui-tabs/popover';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n';
 import type { DesignSystemSummary } from '../../providers/design-cloud-client';
 import styles from './CloudDesignSystemPopover.module.css';
+
+export function DesignSystemPreviewPane({
+  system,
+  classes,
+  emptyLabel,
+  action,
+}: {
+  system?: { name: string; category: string; description: string; swatches?: readonly string[] } | null;
+  classes: Record<string, string>;
+  emptyLabel: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className={classes.previewCol}>
+      {system ? (
+        <>
+          <div className={classes.previewHead}>
+            <strong>{system.name}</strong>
+            <span className={classes.categoryBadge}>{system.category}</span>
+          </div>
+          <p className={classes.previewDesc}>{system.description}</p>
+          <div className={classes.swatchBar}>
+            {(system.swatches ?? []).slice(0, 6).map((color, idx) => (
+              <span key={idx} className={classes.swatchTile} style={{ background: color }} title={color} />
+            ))}
+          </div>
+          {action && <div className={classes.previewFoot}>{action}</div>}
+        </>
+      ) : (
+        <p className={classes.empty}>{emptyLabel}</p>
+      )}
+    </div>
+  );
+}
 
 export function CloudDesignSystemPopover({
   systems,
@@ -137,35 +171,22 @@ export function CloudDesignSystemPopover({
             )}
           </div>
 
-          <div className={styles.previewCol}>
-            {previewSystem ? (
-              <>
-                <div className={styles.previewHead}>
-                  <strong>{previewSystem.name}</strong>
-                  <span className={styles.categoryBadge}>{previewSystem.category}</span>
-                </div>
-                <p className={styles.previewDesc}>{previewSystem.description}</p>
-                <div className={styles.swatchBar}>
-                  {previewSystem.swatches.slice(0, 6).map((color, idx) => (
-                    <span key={idx} className={styles.swatchTile} style={{ background: color }} title={color} />
-                  ))}
-                </div>
-                <div className={styles.previewFoot}>
-                  <button
-                    type="button"
-                    className={styles.useBtn}
-                    onClick={() => { onSelect(previewSystem); setOpen(false); }}
-                  >
-                    {selected?.id === previewSystem.id
-                      ? (isZh ? '已选中当前体系' : 'Selected')
-                      : (isZh ? '使用此设计体系' : 'Use this system')}
-                  </button>
-                </div>
-              </>
-            ) : (
-              <p className={styles.empty}>{isZh ? '选择左侧预设查看配色与风格' : 'Hover or pick a preset to preview'}</p>
-            )}
-          </div>
+          <DesignSystemPreviewPane
+            system={previewSystem}
+            classes={styles}
+            emptyLabel={isZh ? '选择左侧预设查看配色与风格' : 'Hover or pick a preset to preview'}
+            action={previewSystem ? (
+              <button
+                type="button"
+                className={styles.useBtn}
+                onClick={() => { onSelect(previewSystem); setOpen(false); }}
+              >
+                {selected?.id === previewSystem.id
+                  ? (isZh ? '已选中当前体系' : 'Selected')
+                  : (isZh ? '使用此设计体系' : 'Use this system')}
+              </button>
+            ) : null}
+          />
         </div>
       </PopoverContent>
     </Popover>

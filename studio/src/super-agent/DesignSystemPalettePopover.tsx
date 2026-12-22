@@ -1,6 +1,7 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useState } from 'react';
 import { CloudDesignSystemsModal } from '../../../packages/opendesign-studio/src/components/cloud/CloudCatalogGallery';
+import { DesignSystemPreviewPane } from '../../../packages/opendesign-studio/src/components/cloud/CloudDesignSystemPopover';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
 import type {
   DesignCloudClient,
@@ -357,36 +358,23 @@ export function DesignSystemPalettePopover({
             )}
           </div>
 
-          <div className={styles.previewCol}>
-            {previewSystem ? (
-              <>
-                <div className={styles.previewHead}>
-                  <strong>{previewSystem.name}</strong>
-                  <span className={styles.categoryBadge}>{previewSystem.category}</span>
-                </div>
-                <p className={styles.previewDesc}>{previewSystem.description}</p>
-                <div className={styles.swatchBar}>
-                  {(previewSystem.swatches ?? []).slice(0, 6).map((color, idx) => (
-                    <span key={idx} className={styles.swatchTile} style={{ background: color }} title={color} />
-                  ))}
-                </div>
-                <div className={styles.previewFoot}>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    type="button"
-                    onClick={() => { onSelect({ id: previewSystem.id, name: previewSystem.name }); onOpenChange(false); }}
-                  >
-                    {selectedId === previewSystem.id
-                      ? (isZh ? '已选中当前体系' : 'Selected')
-                      : (isZh ? '使用此体系' : 'Use system')}
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <p className={styles.empty}>{isZh ? '悬停左侧预设查看详情' : 'Hover a preset to preview'}</p>
-            )}
-          </div>
+          <DesignSystemPreviewPane
+            system={previewSystem}
+            classes={styles}
+            emptyLabel={isZh ? '悬停左侧预设查看详情' : 'Hover a preset to preview'}
+            action={previewSystem ? (
+              <Button
+                variant="primary"
+                size="sm"
+                type="button"
+                onClick={() => { onSelect({ id: previewSystem.id, name: previewSystem.name }); onOpenChange(false); }}
+              >
+                {selectedId === previewSystem.id
+                  ? (isZh ? '已选中当前体系' : 'Selected')
+                  : (isZh ? '使用此体系' : 'Use system')}
+              </Button>
+            ) : null}
+          />
         </div>
       </div>
     </Popover>
