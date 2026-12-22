@@ -891,9 +891,7 @@ function enqueueV2Event(
   const { locale, timezone, utcOffsetMinutes } = readBrowserLocaleAndTz();
   const testRunId = resolveActiveTestRunId();
   const traceId = sanitizeV2EntityId(options?.ctx?.traceId);
-
   const useActivePage = activePage && (properties.page === undefined || properties.page === activePage);
-
   const packet: V2ClientPacket = {
     event_id: options?.eventId ?? generateRandomUuid(),
     event_name: eventName,
