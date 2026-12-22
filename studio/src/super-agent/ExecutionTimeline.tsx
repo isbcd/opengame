@@ -54,9 +54,9 @@ import { reportAgentGateClickV2, reportEntitlementGateClick, reportEntitlementGa
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
-import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
+import { DeliverablesTurnGroup } from './DeliverableKitBundleCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
-import { LiveMediaShelf, SupportingAssetsSection, formatLiveMediaStageLabel } from './SupportingAssetsSection';
+import { LiveMediaShelf, formatLiveMediaStageLabel } from './SupportingAssetsSection';
 import { dedupeTurnProjectArtifacts, presentedAssetIds } from './assetPresentation';
 import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
@@ -160,6 +160,10 @@ function localizeToolLabel(rawLabel: string, t: Translate): string {
   return direct;
 }
 
+function isActivelyGeneratingMediaJob(job: SuperAgentLiveMediaJob): boolean {
+  return (job.state === 'running' || job.state === 'queued') && job.stage !== 'remote_ready';
+}
+
 function resolveLiveTurnStatusText(
   t: Translate,
   options: { chat: SuperAgentChat | null; sending?: boolean; engineLabel?: string },
@@ -173,9 +177,7 @@ function resolveLiveTurnStatusText(
   if (phase === 'connecting') return t('Connecting to {agent}…', { agent: targetLabel });
   if (phase === 'waiting_approval') return t('Waiting for approval…');
   if (phase === 'streaming') return t('Writing response…');
-  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(
-    job => job.state === 'running' || job.state === 'queued',
-  );
+  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(isActivelyGeneratingMediaJob);
   if (activeMediaJob) {
     return `${formatLiveMediaStageLabel(t, activeMediaJob)} · ${activeMediaJob.title}`;
   }
@@ -1051,9 +1053,7 @@ function resolveConsumerLiveActivity(
       text: presentProgressiveToolStatus(t, runningNonMediaSubstantive.tool, runningNonMediaSubstantive),
     };
   }
-  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(
-    job => job.state === 'running' || job.state === 'queued',
-  );
+  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(isActivelyGeneratingMediaJob);
   if (activeMediaJob) {
     const stageLabel = formatLiveMediaStageLabel(t, activeMediaJob);
     const title = activeMediaJob.title?.trim();
@@ -2835,46 +2835,24 @@ export function ExecutionTimeline({
               ) : null;
 
               const deliverablesSection = deliverableArtifacts.length > 0 ? (
-                <div
-                  className="om-sa-deliverables-group"
-                  data-layout={useHeroSingleLayout ? 'hero' : undefined}
-                >
-                  {heroDeliverables.length > 0 && (
-                    <div
-                      className="om-sa-deliverables"
-                      data-count={heroDeliverables.length === 1 ? 'single' : 'multi'}
-                      data-layout={useHeroSingleLayout ? 'hero' : undefined}
-                    >
-                      {heroDeliverables.map(artifact => (
-                        <ArtifactDeliverableCard
-                          key={artifact.id}
-                          artifact={artifact}
-                          previewGallery={heroPreviewGallery}
-                          chatId={chat.id}
-                          layout={useHeroSingleLayout ? 'hero' : 'default'}
-                          isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
-                          onOpenArtifactId={onOpenArtifactId}
-                          onCopyText={onCopyText}
-                          onNotify={onNotify}
-                          onOpenAccountSettings={onOpenAccountSettings}
-                          onOpenInDesignStudio={onOpenInDesignStudio}
-                          onOpenInMotionStudio={onOpenInMotionStudio}
-                          onOpenInAssets={onOpenInAssets}
-                          onOpenInBrandKit={onOpenInBrandKit}
-                        />
-                      ))}
-                    </div>
-                  )}
-
-                  {supportingAssets.length > 0 && (
-                    <SupportingAssetsSection
-                      assets={supportingAssets}
-                      onOpenArtifactId={onOpenArtifactId}
-                      onNotify={onNotify}
-                      onOpenInAssets={onOpenInAssets}
-                    />
-                  )}
-                </div>
+                <DeliverablesTurnGroup
+                  deliverableArtifacts={deliverableArtifacts}
+                  heroDeliverables={heroDeliverables}
+                  supportingAssets={supportingAssets}
+                  heroPreviewGallery={heroPreviewGallery}
+                  useHeroSingleLayout={useHeroSingleLayout}
+                  chatId={chat.id}
+                  chatTitle={chat.title}
+                  activeViewerArtifactId={activeViewerArtifactId}
+                  onOpenArtifactId={onOpenArtifactId}
+                  onCopyText={onCopyText}
+                  onNotify={onNotify}
+                  onOpenAccountSettings={onOpenAccountSettings}
+                  onOpenInDesignStudio={onOpenInDesignStudio}
+                  onOpenInMotionStudio={onOpenInMotionStudio}
+                  onOpenInAssets={onOpenInAssets}
+                  onOpenInBrandKit={onOpenInBrandKit}
+                />
               ) : null;
 
               return (

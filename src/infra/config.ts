@@ -84,6 +84,8 @@ const rawConfigSchema = z.object({
   STUDIO_CSP_EXTRA_FRAME_ORIGINS: optionalNonEmptyString,
   STUDIO_CSP_ENFORCE: booleanEnv.optional(),
   AMR_EMBEDDED_AUTH_ENABLED: booleanEnv.default(false),
+  // Runtime kill switch for the post-sign-in AMR browser session sync (`/auth/amr-session/sync`).
+  AMR_SESSION_SYNC_ENABLED: booleanEnv.default(true),
   AMR_EMBEDDED_AUTH_ORIGIN: optionalUrl,
   AMR_EMBEDDED_AUTH_CLIENT_ID: optionalNonEmptyString,
   AMR_EMBEDDED_AUTH_CLIENT_SECRET: optionalNonEmptyString.pipe(z.string().min(32).optional()),
@@ -178,6 +180,21 @@ const rawConfigSchema = z.object({
   PILOT_OAUTH_CLIENT_SECRET: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   // Hard limit of one Pilot turn in minutes; the turn is stopped (keeping saved files) when it elapses (OPEND-6261).
   PILOT_TURN_TIMEOUT_MINUTES: z.coerce.number().int().min(1).max(24 * 60).default(DEFAULT_PILOT_TURN_TIMEOUT_MINUTES),
+  // Workspace library storage quota (OPEND-8106). Hard blocking is opt-in; the default is observe-only (usage API,
+  // warning levels) so public quota commitments and enforcement can be switched on per environment.
+  LIBRARY_QUOTA_HARD_BLOCK_ENABLED: booleanEnv.default(false),
+  // JSON object of plan name -> GiB, merged over the defaults (Free=1, Plus=5, Pro=20, Max=100, Enterprise=500).
+  LIBRARY_QUOTA_TIERS_GIB_JSON: optionalNonEmptyString,
+  LIBRARY_QUOTA_WORKSPACE_OVERRIDES_GIB_JSON: optionalNonEmptyString,
+  LIBRARY_QUOTA_WARNING_RATIO: z.coerce.number().min(0).max(1).default(0.8),
+  LIBRARY_QUOTA_CRITICAL_RATIO: z.coerce.number().min(0).max(1).default(0.95),
+  // What to do when the plan cannot be resolved because billing is unavailable.
+  LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY: z.enum(['fail_open', 'fail_closed']).default('fail_open'),
+  LIBRARY_QUOTA_RESERVATION_TTL_SEC: z.coerce.number().int().min(60).max(86_400).default(1_800),
+  // Capacity assumed to be needed by one generation before its real size is known.
+  LIBRARY_QUOTA_GENERATION_ESTIMATE_IMAGE_MIB: z.coerce.number().min(0).default(10),
+  LIBRARY_QUOTA_GENERATION_ESTIMATE_VIDEO_MIB: z.coerce.number().min(0).default(200),
+  LIBRARY_QUOTA_GENERATION_ESTIMATE_AUDIO_MIB: z.coerce.number().min(0).default(20),
   OPENDESIGN_API_URL: z.string().url().default('https://amr-api.open-design.ai'),
   OPENDESIGN_LINK_URL: z.string().url().default('https://amr-link.open-design.ai'),
   // OpenDesign web console that account/plan links open; non-production environments point at their own console.
@@ -205,9 +222,11 @@ const rawConfigSchema = z.object({
 
   // Worker tuning, history coalescing & GC
   MEDIA_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
-  APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(1000).default(80),
+  MEDIA_INGEST_CONCURRENCY: z.coerce.number().int().min(1).max(100).optional(),
+  MEDIA_GENERATE_CONCURRENCY: z.coerce.number().int().min(1).max(200).optional(),
+  APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(1000).default(100),
   APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(100).default(12),
-  APP_MEDIA_BUSY_QUEUE_WINDOW_MS: z.coerce.number().int().min(1000).max(24 * 60 * 60_000).default(30 * 60_000),
+  APP_MEDIA_BUSY_QUEUE_WINDOW_MS: z.coerce.number().int().min(1000).max(24 * 60 * 60_000).default(75 * 60_000),
   RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
   TRAILER_RECORDING_MODE: z.enum(['legacy', 'drain', 'scoped']).optional(),
   TRAILER_BROKER_ORIGIN: optionalNonEmptyString,

@@ -1243,6 +1243,7 @@
   "Building 3D scene…": "正在构建 3D 场景…",
   "Downloading 3D model…": "正在下载 3D 模型…",
   "Downloading asset…": "正在下载素材…",
+  "Generated · waiting to save…": "已生成，等待写入工程…",
   "Saving asset…": "正在保存素材…",
   "Generating 3D model…": "正在生成 3D 模型…",
   "Generating video…": "正在生成视频…",
@@ -1530,5 +1531,16 @@
   "Generate scenario media": "生成场景素材确认",
   "Submit transcription": "提交转写确认",
   "Run content batch (may generate paid media)": "运行内容批次确认（可能产生付费生成）",
-  "Run or enable automation (may generate paid media)": "运行或启用自动化确认（可能产生付费生成）"
+  "Run or enable automation (may generate paid media)": "运行或启用自动化确认（可能产生付费生成）",
+  "Full-kit deliverables": "全套产物交付卡",
+  "Full kit ready": "全套产物已就绪",
+  "Full-channel kit": "全渠道营销套组",
+  "{count} deliverables": "{count} 项产物",
+  "Kit visual previews": "套组视觉缩略预览",
+  "Previewing": "预览中",
+  "Download full kit (ZIP)": "一键下载全套 ZIP",
+  "Downloading…": "下载中…",
+  "Preview kit": "预览核心产物",
+  "Full kit · {count} items": "全套营销产物 · {count} 项",
+  "Download ZIP": "下载 ZIP"
 }

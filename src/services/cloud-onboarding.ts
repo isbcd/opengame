@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import {
   ONBOARDING_HTML_BUDGET_BYTES,
   SUPPORTED_ONBOARDING_LANGUAGES,
@@ -351,7 +352,7 @@ Configure a remote Streamable HTTP MCP server at ${origin}/mcp and authorize it 
 For Codex, run \`codex mcp add opengame --url ${origin}/mcp\` followed by \`codex mcp login opengame\`.
 For Claude Code, run \`claude mcp add --transport http opengame ${origin}/mcp\`, then open \`/mcp\` to authenticate.
 
-Call openmotion_media_use with action=models to verify access. For a requested image, video or audio asset, call openmotion_assets_use with action=generate and a stable requestId. Poll action=status with the returned jobId and use action=read with the resulting assetId and versionId. Resolve the returned file URL against this server and send the same bearer token to download the saved version.
+Call openmotion_media_use with action=models to verify access. For a requested image, video or audio asset, call openmotion_assets_use with action=generate. ${externalMediaTools[1].description}
 `;
   }
   const guidePath = path.join(options.runtimeRoot, 'docs/cloud-install.md');

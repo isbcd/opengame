@@ -37,6 +37,9 @@ export function classifyMediaGenerationFailure(
     phase: options?.policyPhase,
   });
   if (policyCode) return { failureStage: mappedStage, failureCode: policyCode, failureCategory: 'policy' };
+  if (code.includes('MODEL_NOT_FOUND') || code.includes('INVALID_MODEL') || code.includes('UNKNOWN_MODEL')) {
+    return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
+  }
   if (code === 'QUOTA_EXCEEDED' || code === 'BILLING_PAST_DUE' || code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
     return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
   }

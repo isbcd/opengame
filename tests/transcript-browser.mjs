@@ -202,7 +202,10 @@ try {
   });
   // Styles preserve native edits and visibility changes are shared with export.
   await page.waitForFunction(() => document.querySelector('section[aria-label="Captions"]')?.getBoundingClientRect().width > 150);
+  // The panel can show new-track defaults while the added track is still loading.
+  await page.waitForSelector(`${captionPanel} button[aria-label="Remove caption track"]`, { visible: true });
   await click(`${captionPanel} button`, 'Paper card');
+  await page.waitForSelector(`${captionPanel} button[aria-label="Paper card"][aria-pressed="true"]`);
   await click(`${captionPanel} button`, 'Caption position'); await click('[role=option]', 'Top');
   await page.waitForFunction(() => document.querySelector('section[aria-label="Captions"] button[aria-label="Caption position"]')?.textContent.includes('Top'));
   await page.waitForFunction(() => [...document.querySelectorAll('[role=status]')].some(n => n.textContent.includes('Captions updated')));

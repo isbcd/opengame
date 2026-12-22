@@ -11,6 +11,7 @@ import {
 import { normalizeClientApp, normalizeWorkspaceType, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
 import { trackingWorks } from '../db/schema/tracking-v2.ts';
 import type { V2Caller, V2ClientApp, V2ExportFormat } from '../../tracking/v2/enums.ts';
+import { parseStoredJobCallerAttribution } from './media-job-telemetry.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import { CloudError, revisionConflict } from '../contracts/errors.ts';
@@ -27,14 +28,12 @@ import type { QueueService } from '../infra/queues.ts';
 import { loadExportArchives, requestExportArchive, type ExportArchiveStatus } from './export-archive.ts';
 import { cancelChannel, jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import { assertTenantScopedKey } from '../infra/storage.ts';
-import { assertAgentProjectAccess, loadProjectOrThrow } from './project-files-service.ts';
-
+import { assertAgentProjectAccess, loadProjectOrThrow } from './project-files-service.ts'; import { gatewayCallContextFromAuth } from './model-gateway.ts'; import type { LibraryQuotaGuard } from './library-quota-ledger.ts';
 export type ExportFormat = 'mp4' | 'mov' | 'webm' | 'gif';
 const EXPORT_FORMATS: ReadonlySet<string> = new Set(['mp4', 'mov', 'webm', 'gif']);
 const TERMINAL_JOB_STATES: ReadonlySet<JobState> = new Set(['completed', 'failed', 'cancelled']);
 const DEFAULT_EXPORT_PRESIGN_TTL_SEC = 300;
 const EXPORT_DEADLINE_MS = 30 * 60_000;
-
 export interface ExportServiceDeps {
   readonly db: Database;
   readonly storage: StoragePort;
@@ -42,8 +41,8 @@ export interface ExportServiceDeps {
   readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe'>;
   readonly presignGetTtlSec?: number;
   readonly cloudTracking?: CloudTrackingHandle;
+  readonly libraryQuota?: LibraryQuotaGuard;
 }
-
 export interface StartExportOptions {
   expectedRevision?: string;
   expectedVersionId?: string;
@@ -200,6 +199,7 @@ export class ExportService {
   private readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe'>;
   private readonly presignGetTtlSec: number;
   private readonly cloudTracking?: CloudTrackingHandle;
+  private readonly libraryQuota?: LibraryQuotaGuard;
 
   constructor(deps: ExportServiceDeps) {
     this.db = deps.db;
@@ -207,7 +207,7 @@ export class ExportService {
     this.queues = deps.queues;
     this.eventBus = deps.eventBus;
     this.presignGetTtlSec = deps.presignGetTtlSec ?? DEFAULT_EXPORT_PRESIGN_TTL_SEC;
-    this.cloudTracking = deps.cloudTracking;
+    this.cloudTracking = deps.cloudTracking; this.libraryQuota = deps.libraryQuota;
   }
 
   /**
@@ -754,6 +754,7 @@ export class ExportService {
       throw new CloudError('INVALID_ARGUMENT', 'Only a completed export can be saved to the library', { status: 409 });
     }
     if (job.archive?.state === 'completed') return job;
+    await this.libraryQuota?.assertCapacity(gatewayCallContextFromAuth(ctx), job.sizeBytes ?? 1);
     const archive = await requestExportArchive(
       { db: this.db, queues: this.queues },
       { workspaceId: ctx.workspaceId, exportJobId: job.id },
@@ -877,19 +878,7 @@ export class ExportService {
       if (workId) {
         const rawFormat = typeof payload.format === 'string' ? payload.format : 'mp4';
         const v2Format: V2ExportFormat = rawFormat === 'webm' || rawFormat === 'gif' ? rawFormat : 'mp4';
-        const rawCaller = payload.caller;
-        const caller: V2Caller =
-          rawCaller === 'user' || rawCaller === 'own_agent' || rawCaller === 'external_client'
-            ? rawCaller
-            : 'user';
-        const clientApp =
-          caller === 'external_client' && typeof payload.clientApp === 'string'
-            ? normalizeClientApp(payload.clientApp).clientApp
-            : undefined;
-        const attemptNo =
-          typeof payload.attemptNo === 'number' && Number.isInteger(payload.attemptNo) && payload.attemptNo >= 1
-            ? payload.attemptNo
-            : 1;
+        const { caller, clientApp, attemptNo } = parseStoredJobCallerAttribution(payload);
         const chatId = sanitizeV2EntityId(typeof payload.chatId === 'string' ? payload.chatId : undefined);
         const durationMs = Math.max(0, Math.round(Date.now() - outcome.row.createdAt.getTime()));
         this.cloudTracking?.trackExportFinished(
