@@ -172,24 +172,18 @@ function extractWorkspaceIdFromCanvasUrl(url?: string | null): string | undefine
 }
 
 function findMatchingTvArtifact(
-  canvasId: string | undefined,
+  canvasId: string,
   artifacts: readonly SuperAgentArtifact[] | undefined,
 ): { artifactId?: string; projectId?: string; workspaceId?: string } {
-  if (!artifacts?.length) return {};
-  let fallback: { artifactId?: string; projectId?: string; workspaceId?: string } = {};
+  if (!canvasId || !artifacts?.length) return {};
   for (const artifact of artifacts) {
     if (artifact.kind !== 'web' || !artifact.url) continue;
     const parsed = parseTvCanvasArtifactUrl(artifact.url);
-    if (!parsed) continue;
+    if (!parsed || parsed.canvasId !== canvasId) continue;
     const workspaceId = extractWorkspaceIdFromCanvasUrl(artifact.url);
-    if (canvasId && parsed.canvasId === canvasId) {
-      return { artifactId: artifact.id, projectId: parsed.projectId, workspaceId };
-    }
-    if (!fallback.artifactId) {
-      fallback = { artifactId: artifact.id, projectId: parsed.projectId, workspaceId };
-    }
+    return { artifactId: artifact.id, projectId: parsed.projectId, workspaceId };
   }
-  return fallback;
+  return {};
 }
 
 /**
@@ -410,6 +404,24 @@ export function resolveTvQuoteWorkspaceId(
   return readValidTvWorkspaceId(card.canvasWorkspaceId) ?? readValidTvWorkspaceId(accountWorkspaceId);
 }
 
+const confirmedTvQuoteKeys = new Set<string>();
+const pendingTvQuoteStatusRequests = new Map<string, Promise<'confirmed' | 'unconfirmed' | 'unknown'>>();
+
+function tvQuoteCacheKey(workspaceId: string, quoteId: string): string {
+  return `${workspaceId}:${quoteId}`;
+}
+
+export function isTvQuoteConfirmedCached(quoteId: string, workspaceId?: string | null): boolean {
+  const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
+  if (!validWorkspaceId || !TV_QUOTE_ID_RE.test(quoteId)) return false;
+  return confirmedTvQuoteKeys.has(tvQuoteCacheKey(validWorkspaceId, quoteId));
+}
+
+export function resetTvQuoteConfirmationCacheForTest(): void {
+  confirmedTvQuoteKeys.clear();
+  pendingTvQuoteStatusRequests.clear();
+}
+
 /** Checks server-side quote confirmation status via `GET /api/opentv/quotes/:quoteId`. */
 export async function fetchTvQuoteConfirmationStatus(
   quoteId: string,
@@ -417,20 +429,42 @@ export async function fetchTvQuoteConfirmationStatus(
   signal?: AbortSignal,
   fetchImpl: typeof fetch = fetch,
 ): Promise<'confirmed' | 'unconfirmed' | 'unknown'> {
-  if (!TV_QUOTE_ID_RE.test(quoteId) || !readValidTvWorkspaceId(workspaceId)) return 'unknown';
-  try {
-    const response = await fetchImpl(`/api/opentv/quotes/${encodeURIComponent(quoteId)}`, {
-      method: 'GET',
-      credentials: 'include',
-      headers: { [TV_WORKSPACE_HEADER]: workspaceId },
-      signal,
-    });
-    if (response.status === 200) return 'confirmed';
-    if (response.status === 404) return 'unconfirmed';
-    return 'unknown';
-  } catch {
-    return 'unknown';
+  const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
+  if (!TV_QUOTE_ID_RE.test(quoteId) || !validWorkspaceId) return 'unknown';
+
+  const useSharedCache = fetchImpl === fetch;
+  const cacheKey = tvQuoteCacheKey(validWorkspaceId, quoteId);
+  if (useSharedCache) {
+    if (confirmedTvQuoteKeys.has(cacheKey)) return 'confirmed';
+    const existing = pendingTvQuoteStatusRequests.get(cacheKey);
+    if (existing) return existing;
   }
+
+  const runRequest = async (): Promise<'confirmed' | 'unconfirmed' | 'unknown'> => {
+    try {
+      const response = await fetchImpl(`/api/opentv/quotes/${encodeURIComponent(quoteId)}`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: { [TV_WORKSPACE_HEADER]: validWorkspaceId },
+        ...(useSharedCache ? {} : { signal }),
+      });
+      if (response.status === 200) {
+        if (useSharedCache) confirmedTvQuoteKeys.add(cacheKey);
+        return 'confirmed';
+      }
+      if (response.status === 404) return 'unconfirmed';
+      return 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  };
+
+  if (!useSharedCache) return runRequest();
+  const promise = runRequest().finally(() => {
+    pendingTvQuoteStatusRequests.delete(cacheKey);
+  });
+  pendingTvQuoteStatusRequests.set(cacheKey, promise);
+  return promise;
 }
 
 /** Confirms a TV stage quote card via the same-origin OpenTV API, immediately enqueueing canvas execution. */
@@ -469,6 +503,9 @@ export async function confirmTvStageQuote(
       }
     }
     if (response.ok) {
+      if (fetchImpl === fetch) {
+        confirmedTvQuoteKeys.add(tvQuoteCacheKey(validWorkspaceId, card.quoteId));
+      }
       const executedRunId = typeof payload?.executedRunId === 'string' ? payload.executedRunId : card.quoteId.slice(0, 64);
       return { ok: true, executedRunId };
     }
@@ -493,6 +530,9 @@ export async function confirmTvStageQuote(
       return { ok: false, kind: 'expired_or_conflict', status: response.status, code: rawCode, message: detail };
     }
     if (response.status === 409 && upperCode.includes('BATCH_ALREADY_CONFIRMED')) {
+      if (fetchImpl === fetch) {
+        confirmedTvQuoteKeys.add(tvQuoteCacheKey(validWorkspaceId, card.quoteId));
+      }
       return { ok: true, executedRunId: card.quoteId.slice(0, 64) };
     }
     if (response.status === 401 || response.status === 403 || upperCode.includes('SESSION')) {

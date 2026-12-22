@@ -2476,8 +2476,7 @@ export function SuperAgentWorkspace({
         if (!isTvCanvasArtifact(item)) return false;
         const parsed = parseTvCanvasArtifactUrl(item.url);
         return Boolean(parsed && parsed.projectId === payload.projectId && parsed.canvasId === payload.canvasId);
-      })
-      ?? viewerArtifacts.find(item => isTvCanvasArtifact(item));
+      });
     if (matchingArtifact) {
       void handleOpenArtifactId(matchingArtifact.id);
     }

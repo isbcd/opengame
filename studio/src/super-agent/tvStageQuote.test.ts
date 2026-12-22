@@ -88,6 +88,33 @@ describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
     expect(parsed?.canvasArtifactId).toBe('art-tv-1');
   });
 
+  it('fails closed when multiple TV artifacts exist but none matches the quoted canvasId', () => {
+    const otherArtifactA: SuperAgentArtifact = {
+      id: 'art-tv-other-a',
+      kind: 'web',
+      title: 'Other Drama A',
+      url: 'https://open-design.example/opentv-app/projects/proj-other-a/canvas/canvas-other-a?cloud=1&embed=studio&workspaceId=ws-a',
+      createdAt: 900,
+    };
+    const otherArtifactB: SuperAgentArtifact = {
+      id: 'art-tv-other-b',
+      kind: 'web',
+      title: 'Other Drama B',
+      url: 'https://open-design.example/opentv-app/projects/proj-other-b/canvas/canvas-other-b?cloud=1&embed=studio&workspaceId=ws-b',
+      createdAt: 950,
+    };
+    const ev = makeQuoteEvent({
+      inputPreview: '{"studio":"tv","action":"stage_produce","params":{"dryRun":true',
+    });
+    const parsed = parseTvStageQuoteFromToolEvent(ev, [otherArtifactA, otherArtifactB]);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.canvasId).toBe('canvas-1');
+    expect(parsed!.projectId).toBeUndefined();
+    expect(parsed!.canvasArtifactId).toBeUndefined();
+    expect(parsed!.canvasWorkspaceId).toBeUndefined();
+    expect(parsed!.canConfirmInChat).toBe(false);
+  });
+
   it('fails closed (canConfirmInChat=false) when outputPreview truncates subset nodeIds', () => {
     const truncated = `{
   "studio": "tv",

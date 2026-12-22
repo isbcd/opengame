@@ -8,6 +8,7 @@ import {
 import { useAppStore } from '@/store/useAppStore';
 import {
   buildInPlaceMediaFillPatch,
+  buildInPlaceUploadFailurePatch,
   isCompatibleInPlaceDropNode,
   isInPlaceMediaKind,
 } from './inPlaceNodeAssetFill';
@@ -255,13 +256,10 @@ export async function spawnLocalFilesToCanvas(
           if (current.activeProjectId === projectId && current.activeCanvasId === canvasId) {
             const latestTarget = current.getActiveCanvas()?.nodes.find((n) => n.id === targetId);
             if (latestTarget) {
-              // Restore prior status instead of clobbering an already-completed node with an error state.
+              // Always clear uploading flag; only restore prior status if unchanged and still compatible.
               current.updateNode(
                 targetId,
-                {
-                  uploadState: undefined,
-                  status: priorStatus,
-                },
+                buildInPlaceUploadFailurePatch(latestTarget, cls.assetKind, priorStatus),
                 false,
                 false,
               );

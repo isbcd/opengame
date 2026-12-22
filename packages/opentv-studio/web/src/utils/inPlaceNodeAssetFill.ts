@@ -139,3 +139,29 @@ export function buildInPlaceMediaFillPatch(
     ...(existingNode.type === 'audio' && asset.durationSec ? { durationSec: asset.durationSec } : {}),
   };
 }
+
+/**
+ * Builds the cleanup patch when an in-place local file upload fails.
+ * Always clears `uploadState`, and restores `priorStatus` only if the node is still
+ * drop-compatible and still holds that exact pre-drop status (never overwriting concurrent
+ * transitions to `running`, `queued`, `completed`, or `error`).
+ */
+export function buildInPlaceUploadFailurePatch(
+  latestNode: Pick<CanvasNode, 'type' | 'data'>,
+  assetKind: AssetKind | null | undefined,
+  priorStatus: CanvasNodeData['status'],
+): Partial<CanvasNodeData> {
+  const currentStatus = latestNode.data?.status ?? 'idle';
+  if (
+    isCompatibleInPlaceDropNode(latestNode, assetKind)
+    && currentStatus === priorStatus
+  ) {
+    return {
+      uploadState: undefined,
+      status: priorStatus,
+    };
+  }
+  return {
+    uploadState: undefined,
+  };
+}

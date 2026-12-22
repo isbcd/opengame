@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import type { AssetItem, CanvasEdge, CanvasNode } from '../../opentv-shared/types.ts';
 import {
   buildInPlaceMediaFillPatch,
+  buildInPlaceUploadFailurePatch,
   getDraggedInternalAssetKind,
   isCompatibleInPlaceDropNode,
   mergeCopiedAssetMetadata,
@@ -98,6 +99,25 @@ describe('remoteCanvasFocus (OPEND-8433)', () => {
     assert.deepEqual(consumed?.nodeIds, ['char_luli', 'char_suyao']);
     assert.equal(consumeHostFocusRequest('p1', 'c1'), null);
   });
+
+  it('retains pending host focus requests when project/canvas context is missing or nodes are not yet hydrated', () => {
+    queueHostFocusRequest({ projectId: 'p1', canvasId: 'c1', nodeIds: ['char_luli', 'char_suyao'] });
+
+    // Missing or partial context must never consume a scoped focus request.
+    assert.equal(consumeHostFocusRequest(null, null), null);
+    assert.equal(consumeHostFocusRequest(undefined, 'c1'), null);
+    assert.equal(consumeHostFocusRequest('p1', null), null);
+
+    // Unhydrated (empty) canvas or canvas without any requested node must retain the request.
+    assert.equal(consumeHostFocusRequest('p1', 'c1', null), null);
+    assert.equal(consumeHostFocusRequest('p1', 'c1', []), null);
+    assert.equal(consumeHostFocusRequest('p1', 'c1', [makeNode('other_node', 'image')]), null);
+
+    // Once at least one target node is hydrated, the request is consumed exactly once.
+    const consumed = consumeHostFocusRequest('p1', 'c1', [makeNode('other_node', 'image'), makeNode('char_luli', 'image')]);
+    assert.deepEqual(consumed?.nodeIds, ['char_luli', 'char_suyao']);
+    assert.equal(consumeHostFocusRequest('p1', 'c1', [makeNode('char_luli', 'image')]), null);
+  });
 });
 
 describe('inPlaceNodeAssetFill (OPEND-8432 FE slice)', () => {
@@ -172,5 +192,24 @@ describe('inPlaceNodeAssetFill (OPEND-8432 FE slice)', () => {
     assert.equal(merged.name, 'cast_luli_turnaround.jpg');
     assert.equal(merged.width, 1152);
     assert.equal(merged.height, 864);
+  });
+
+  it('preserves concurrent running/queued/completed status when an in-place upload fails', () => {
+    const stillIdle = makeNode('char_luli', 'image', {
+      data: { label: 'Lu Li', nodeType: 'image', status: 'idle', uploadState: 'uploading' },
+    });
+    assert.deepEqual(buildInPlaceUploadFailurePatch(stillIdle, 'image', 'idle'), {
+      uploadState: undefined,
+      status: 'idle',
+    });
+
+    for (const liveStatus of ['running', 'queued', 'completed'] as const) {
+      const concurrentlyUpdated = makeNode('char_luli', 'image', {
+        data: { label: 'Lu Li', nodeType: 'image', status: liveStatus, uploadState: 'uploading' },
+      });
+      const patch = buildInPlaceUploadFailurePatch(concurrentlyUpdated, 'image', 'idle');
+      assert.equal(patch.uploadState, undefined);
+      assert.equal('status' in patch, false, `must not overwrite concurrent ${liveStatus} status`);
+    }
   });
 });

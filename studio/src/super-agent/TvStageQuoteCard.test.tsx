@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 import { TvStageQuoteCard } from './TvStageQuoteCard';
-import type { TvStageQuoteCardData } from './tvStageQuote';
+import { resetTvQuoteConfirmationCacheForTest, type TvStageQuoteCardData } from './tvStageQuote';
 
 const QUOTE_ID = 'c'.repeat(128);
 
@@ -41,6 +41,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
+    resetTvQuoteConfirmationCacheForTest();
     closeMonetizationGate();
   });
 
@@ -50,6 +51,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     });
     container.remove();
     vi.restoreAllMocks();
+    resetTvQuoteConfirmationCacheForTest();
     closeMonetizationGate();
   });
 
@@ -122,6 +124,43 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
 
     expect(container.querySelector('.om-sa-tv-quote')?.getAttribute('data-tv-quote-state')).toBe('confirmed');
     expect(container.textContent).not.toContain('Confirm & run');
+  });
+
+  it('syncs confirmed status for non-latest historical quote cards and caches the confirmed result', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ quote_id: QUOTE_ID }), { status: 200 }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <TvStageQuoteCard card={makeCard()} isLatest={false} />
+        </I18nProvider>,
+      );
+    });
+
+    const quoteStatusCalls = () =>
+      fetchSpy.mock.calls.filter(([url]) => String(url).includes(`/api/opentv/quotes/${QUOTE_ID}`));
+
+    expect(container.querySelector('.om-sa-tv-quote')?.getAttribute('data-tv-quote-state')).toBe('confirmed');
+    expect(container.textContent).not.toContain('Confirm & run');
+    expect(quoteStatusCalls()).toHaveLength(1);
+
+    // Remounting the same historical card reuses cached confirmation without re-fetching.
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <TvStageQuoteCard card={makeCard()} isLatest={false} />
+        </I18nProvider>,
+      );
+    });
+
+    expect(container.querySelector('.om-sa-tv-quote')?.getAttribute('data-tv-quote-state')).toBe('confirmed');
+    expect(quoteStatusCalls()).toHaveLength(1);
   });
 
   it('fails closed on truncated subset quotes without posting /confirm', async () => {

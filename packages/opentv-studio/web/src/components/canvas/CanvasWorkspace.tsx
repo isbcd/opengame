@@ -2178,24 +2178,27 @@ const CanvasInner: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeCanvasCompositeKey]);
 
-  // Flush any host `opentv:focus-nodes` request once the target canvas actually has nodes hydrated.
-  const hasHydratedNodes = Boolean(canvas && canvas.nodes.length > 0);
+  // Flush any host `opentv:focus-nodes` request once the target canvas has matching nodes hydrated.
   useEffect(() => {
-    if (!activeProjectId || !activeCanvasId || !hasHydratedNodes) return;
-    const pending = consumeHostFocusRequest(activeProjectId, activeCanvasId);
+    if (!activeProjectId || !activeCanvasId || !canvas?.nodes.length) return;
+    const pending = consumeHostFocusRequest(activeProjectId, activeCanvasId, canvas.nodes);
     if (pending) {
       queueSmartNodeFocus(pending.nodeIds, pending.force !== false);
     }
-  }, [activeProjectId, activeCanvasId, hasHydratedNodes]);
+  }, [activeProjectId, activeCanvasId, canvas?.nodes]);
 
   // Listen for live host `opentv:focus-nodes` messages (e.g. immediately after confirming a chat quote card).
   useEffect(() => {
     return subscribeHostFocusRequests((req) => {
-      if (req.projectId && activeProjectId && req.projectId !== activeProjectId) return;
-      if (req.canvasId && activeCanvasId && req.canvasId !== activeCanvasId) return;
-      const consumed = consumeHostFocusRequest(activeProjectId, activeCanvasId);
-      const effective = consumed ?? req;
-      queueSmartNodeFocus(effective.nodeIds, effective.force !== false);
+      if (!activeProjectId || !activeCanvasId) return;
+      if (req.projectId && req.projectId !== activeProjectId) return;
+      if (req.canvasId && req.canvasId !== activeCanvasId) return;
+      const currentNodes = useAppStore.getState().getActiveCanvas()?.nodes;
+      if (!currentNodes?.length) return;
+      const consumed = consumeHostFocusRequest(activeProjectId, activeCanvasId, currentNodes);
+      if (consumed) {
+        queueSmartNodeFocus(consumed.nodeIds, consumed.force !== false);
+      }
     });
   }, [activeProjectId, activeCanvasId]);
 

@@ -139,14 +139,28 @@ export function queueHostFocusRequest(input: {
   return req;
 }
 
-/** Consumes a pending host focus request if it matches the active project/canvas. */
+/**
+ * Consumes a pending host focus request only when the active project/canvas match
+ * any specified scope and (when `existingNodes` is provided) at least one requested
+ * node is already hydrated in the canvas.
+ */
 export function consumeHostFocusRequest(
   projectId?: string | null,
   canvasId?: string | null,
+  existingNodes?: ReadonlySet<string> | readonly Pick<CanvasNode, 'id'>[] | null,
 ): HostFocusNodesRequest | null {
   if (!pendingHostFocus) return null;
-  if (pendingHostFocus.projectId && projectId && pendingHostFocus.projectId !== projectId) return null;
-  if (pendingHostFocus.canvasId && canvasId && pendingHostFocus.canvasId !== canvasId) return null;
+  if (pendingHostFocus.projectId && pendingHostFocus.projectId !== projectId) return null;
+  if (pendingHostFocus.canvasId && pendingHostFocus.canvasId !== canvasId) return null;
+  if (existingNodes !== undefined) {
+    if (!existingNodes) return null;
+    const idSet: ReadonlySet<string> = 'has' in existingNodes
+      ? existingNodes
+      : new Set(existingNodes.map((node) => node.id));
+    if (idSet.size === 0 || !pendingHostFocus.nodeIds.some((id) => idSet.has(id))) {
+      return null;
+    }
+  }
   const req = pendingHostFocus;
   pendingHostFocus = null;
   return req;

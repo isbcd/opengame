@@ -14,6 +14,7 @@ import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
 import {
   confirmTvStageQuote,
   fetchTvQuoteConfirmationStatus,
+  isTvQuoteConfirmedCached,
   resolveTvQuoteWorkspaceId,
   type TvQuoteConfirmErrorKind,
   type TvStageQuoteCardData,
@@ -28,7 +29,7 @@ export interface TvStageQuoteFocusPayload {
 
 export interface TvStageQuoteCardProps {
   card: TvStageQuoteCardData;
-  isLatest: boolean;
+  isLatest?: boolean;
   onOpenArtifactId?: (artifactId: string) => void;
   onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
@@ -53,7 +54,6 @@ function formatCreditCount(raw: string, formatNumber: (n: number) => string): st
 
 export function TvStageQuoteCard({
   card,
-  isLatest,
   onOpenArtifactId,
   onFocusTvCanvasNodes,
   onNotify,
@@ -63,32 +63,37 @@ export function TvStageQuoteCard({
   const accountWorkspaceId = account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null;
   const workspaceId = resolveTvQuoteWorkspaceId(card, accountWorkspaceId);
 
-  const [state, setState] = useState<CardState>(() => (card.alreadyExecutedInChat ? 'confirmed' : 'ready'));
+  const [state, setState] = useState<CardState>(() => (
+    card.alreadyExecutedInChat || isTvQuoteConfirmedCached(card.quoteId, workspaceId) ? 'confirmed' : 'ready'
+  ));
   const [errorInfo, setErrorInfo] = useState<{ kind: TvQuoteConfirmErrorKind; message: string } | null>(null);
 
   useEffect(() => {
-    if (card.alreadyExecutedInChat) {
+    if (card.alreadyExecutedInChat || isTvQuoteConfirmedCached(card.quoteId, workspaceId)) {
       setState('confirmed');
       setErrorInfo(null);
       return;
     }
     setState('ready');
     setErrorInfo(null);
-  }, [card.id, card.alreadyExecutedInChat]);
+  }, [card.id, card.quoteId, card.alreadyExecutedInChat, workspaceId]);
 
-  // Verify live server confirmation state on mount so reloads never show a stale confirm CTA.
+  // Verify live server confirmation state on mount for every visible card so historical cards
+  // remain accurate across follow-up turns and page reloads.
   useEffect(() => {
-    if (!isLatest || !card.canConfirmInChat || !card.quoteId || !workspaceId || state !== 'ready') return;
-    const controller = new AbortController();
-    void fetchTvQuoteConfirmationStatus(card.quoteId, workspaceId, controller.signal).then((status) => {
-      if (controller.signal.aborted) return;
+    if (!card.canConfirmInChat || !card.quoteId || !workspaceId || state !== 'ready') return;
+    let cancelled = false;
+    void fetchTvQuoteConfirmationStatus(card.quoteId, workspaceId).then((status) => {
+      if (cancelled) return;
       if (status === 'confirmed') {
         setState('confirmed');
         setErrorInfo(null);
       }
     });
-    return () => controller.abort();
-  }, [card.canConfirmInChat, card.quoteId, isLatest, state, workspaceId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [card.canConfirmInChat, card.quoteId, state, workspaceId]);
 
   const focusNodeIds = useMemo(() => {
     if (card.nodeIds?.length) return card.nodeIds;
