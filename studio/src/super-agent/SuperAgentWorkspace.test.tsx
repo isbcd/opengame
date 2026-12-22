@@ -7827,21 +7827,22 @@ function setupDesignStudioMocks({ assetLoadFailures = 0, extraVideoAssets = 0, a
   return { createdChats, turnBodies, designItems };
 }
 
+async function visitTemplateStudio(mode: 'design' | 'motion' | 'game') {
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <SuperAgentWorkspace
+        active chatId={null} requestedMode={mode} requestedDesignModule={mode === 'design' ? 'prototype' : null}
+        onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
+        onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  await flush();
+}
+
 it('restores the selected template and inline resources only in the originating studio', async () => {
   setupDesignStudioMocks();
-  const visit = async (mode: 'design' | 'motion' | 'game') => {
-    await act(async () => root.render(
-      <I18nProvider initialLocale="en">
-        <SuperAgentWorkspace
-          active chatId={null} requestedMode={mode} requestedDesignModule={mode === 'design' ? 'prototype' : null}
-          onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
-          onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
-        />
-      </I18nProvider>,
-    ));
-    await flush();
-  };
-  await visit('design');
+  await visitTemplateStudio('design');
   await typeInComposer(getComposerEditor(), 'Keep the logo.');
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card')]
     .find(card => card.textContent?.includes('Fintech Interactive Landing'))!.click());
@@ -7857,20 +7858,20 @@ it('restores the selected template and inline resources only in the originating 
   expect(original).toContain('Product Hero Poster');
   const selected = () => container.querySelector('.om-sa-attachment-chip')?.textContent;
   expect(selected()).toContain('Fintech Interactive Landing');
-  await visit('motion');
+  await visitTemplateStudio('motion');
   expect(getComposerEditor().textContent).toBe('');
   expect(selected()).toBeUndefined();
   await typeInComposer(getComposerEditor(), 'Animate the headphones.');
-  await visit('game');
+  await visitTemplateStudio('game');
   expect(getComposerEditor().textContent).toBe('');
-  await visit('design');
+  await visitTemplateStudio('design');
   expect(getComposerEditor().textContent).toBe(original);
   expect(getComposerEditor().querySelector('.om-sa-inline-mention')?.textContent).toContain('Product Hero Poster');
   expect(selected()).toContain('Fintech Interactive Landing');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-chip-remove')!.click());
-  await visit('motion');
+  await visitTemplateStudio('motion');
   expect(getComposerEditor().textContent).toBe('Animate the headphones.');
-  await visit('design');
+  await visitTemplateStudio('design');
   expect(selected()).toBeUndefined();
 });
 
@@ -7884,18 +7885,7 @@ it('keeps one Design Studio template selected and uses only the latest pick on S
     project: { id: 'site', scenario: 'prototype', title: 'Site', entry: 'index.html', revision: 'rev-1' },
   } as Awaited<ReturnType<typeof designClient.createProject>>);
   try {
-    await act(async () => {
-      root.render(
-        <I18nProvider initialLocale="en">
-          <SuperAgentWorkspace
-            active chatId={null} requestedMode="design" requestedDesignModule="prototype"
-            onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
-            onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()}
-          />
-        </I18nProvider>,
-      );
-    });
-    await flush();
+    await visitTemplateStudio('design');
     const draft = getComposerEditor(container);
     const pick = async (title: string) => {
       const card = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card')]
@@ -7908,6 +7898,8 @@ it('keeps one Design Studio template selected and uses only the latest pick on S
     await pick('Fintech Interactive Landing');
     expect(draft.textContent).toBe('Build a fintech dashboard.');
     expect(container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.disabled).toBe(false);
+    await pick('Editorial');
+    expect(draft.textContent).toBe('Make an editorial site.');
     await typeInComposer(draft, 'Keep my logo.', { clear: true });
     await pick('Soft');
     expect(draft.textContent).toContain('Adapt the "Soft" template for my project.');
@@ -8650,7 +8642,8 @@ it('submits HTML Design Website clone with Reference URL, attached template, and
   await act(async () => cloneCard.click());
   await flush();
 
-  await typeInComposer(getComposerEditor(container), 'Rebuild pricing comparison section');
+  expect(getComposerEditor(container).textContent).toContain('Developer Docs Clone');
+  await typeInComposer(getComposerEditor(container), 'Rebuild pricing comparison section', { clear: true });
   await flush();
   const sendBtn = container.querySelector('button[aria-label="Send"]') as HTMLButtonElement;
   await act(async () => sendBtn.click());

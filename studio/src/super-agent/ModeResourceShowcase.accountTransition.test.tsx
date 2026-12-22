@@ -2,7 +2,10 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
+import { installPublicBaseRouting } from '../utils/publicBase';
 import { designRoutes } from '../../../shared/design-project';
+import { SUPER_AGENT_API } from '../../../shared/super-agent-shell';
 import type { SuperAgentResourceCatalog } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { clearSuperAgentCache } from './superAgentClient';
@@ -96,16 +99,16 @@ async function flush(ms = 30) {
   });
 }
 
-async function renderShowcase() {
+async function renderShowcase(attach = vi.fn(() => true), pick = vi.fn()) {
   await act(async () => root.render(
     <I18nProvider initialLocale="en">
       <ModeResourceShowcase
         mode={SUPER_AGENT_MODES.find(mode => mode.id === 'design')!}
         attachments={[]}
         composer={null}
-        onToggleAttachment={vi.fn()}
+        onToggleAttachment={attach}
         onApplyTemplate={vi.fn()}
-        onPickPrompt={vi.fn()}
+        onPickPrompt={pick}
         onOpenAllResources={vi.fn()}
         onClose={vi.fn()}
       />
@@ -119,6 +122,59 @@ function filterButton(label: string) {
   return [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
     .find(button => button.textContent?.trim().startsWith(label));
 }
+
+it.each([
+  { prefix: '', auth: 'guest' },
+  { prefix: '', auth: 'authenticated' },
+  { prefix: '/studio', auth: 'guest' },
+  { prefix: '/studio', auth: 'authenticated' },
+] as const)('attaches and prefills a template on $prefix/design as $auth', async ({ prefix, auth }) => {
+  setCloudFeatureOverridesForTest({ designStudio: true });
+  setCloudAuthHint(auth);
+  const originalUrl = location.href;
+  history.replaceState(null, '', prefix + '/design');
+  if (prefix) {
+    document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta(createPublicBase({
+      origin: location.origin, pagePrefix: prefix, apiPrefix: '/studio/_api/site',
+      authPrefix: '/studio/_api/game', assetPrefix: '/studio-assets/game/test',
+    })!));
+    resetPublicBaseCache();
+  }
+  const template = {
+    id: 'proto', title: 'Landing', scenario: 'prototype', category: 'Web', tags: [],
+    description: '', entry: 'index.html', previewUrl: '/media/proto', examplePrompt: 'Design a landing page.',
+  };
+  const paths: string[] = [];
+  globalThis.fetch = vi.fn(async input => {
+    const url = new URL(String(input), location.origin);
+    if (url.pathname.endsWith('/design/catalog/templates')) {
+      paths.push(url.pathname);
+      return Response.json({ items: [template], nextCursor: null });
+    }
+    if (url.pathname.endsWith('/super-agent/resources') && url.searchParams.get('kind') === 'design-template') {
+      paths.push(url.pathname);
+      return Response.json(resourceCatalog([{ ...template, kind: 'design-template' }], url.searchParams));
+    }
+    return Response.json({ items: [], skills: [], entries: [] });
+  });
+  const restore = installPublicBaseRouting();
+  try {
+    const attach = vi.fn(() => true);
+    const pick = vi.fn();
+    await renderShowcase(attach, pick);
+    const api = prefix ? '/studio/_api/site' : '';
+    expect(paths).toContain(api + (auth === 'guest' ? designRoutes.catalogTemplates : `${SUPER_AGENT_API}/resources`));
+    const card = container.querySelector<HTMLButtonElement>('.om-sa-showcase-card')!;
+    await act(async () => card.click());
+    expect(attach).toHaveBeenCalledWith(expect.objectContaining({ kind: 'design-template', id: template.id }));
+    expect(pick).toHaveBeenCalledWith(template.examplePrompt);
+  } finally {
+    restore();
+    document.head.querySelector('meta[name="od-public-base"]')?.remove();
+    resetPublicBaseCache();
+    history.replaceState(null, '', originalUrl);
+  }
+});
 
 it('loads real design resources after in-place sign-in and clears them on sign-out', async () => {
   // Guest landing: the mounted workspace keeps an empty catalog without any auth-only request.
