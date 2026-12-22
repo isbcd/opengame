@@ -135,6 +135,12 @@ describe('cloud library upload', () => {
     expect(calls(multipart, '/motion-api/assets/uploads/up-m/complete-multipart')).toHaveLength(1);
   });
 
+  const pollingUpload = (confirm: Route) => cloud({
+    '/motion-api/assets/uploads/tickets': () => Response.json({ uploadId: 'up-slow', uploadUrl: 'https://s3.local/up-slow', method: 'PUT' }, { status: 201 }),
+    'https://s3.local/up-slow': () => new Response(null, { status: 200 }),
+    '/motion-api/assets/uploads/up-slow/confirm': confirm,
+  });
+
   it.each([
     [400, false, 'rejected', 'unsupported'],
     [400, undefined, 'unknown', undefined],
@@ -142,14 +148,10 @@ describe('cloud library upload', () => {
     [0, undefined, 'unknown', undefined],
   ] as const)('classifies a confirmation poll failure (status %s, applied %s)', async (status, applied, outcome, reason) => {
     let confirms = 0;
-    cloud({
-      '/motion-api/assets/uploads/tickets': () => Response.json({ uploadId: 'up', uploadUrl: 'https://s3.local/up', method: 'PUT' }, { status: 201 }),
-      'https://s3.local/up': () => new Response(null, { status: 200 }),
-      '/motion-api/assets/uploads/up/confirm': () => {
-        if (++confirms === 1) return Response.json({ state: 'queued' }, { status: 202 });
-        if (!status) throw new TypeError('Failed to fetch');
-        return Response.json({ error: 'Unsupported media format or dimensions', applied }, { status });
-      },
+    pollingUpload(() => {
+      if (++confirms === 1) return Response.json({ state: 'queued' }, { status: 202 });
+      if (!status) throw new TypeError('Failed to fetch');
+      return Response.json({ error: 'Unsupported media format or dimensions', applied }, { status });
     });
     await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome, reason });
     expect(confirms).toBe(2);
@@ -157,11 +159,7 @@ describe('cloud library upload', () => {
 
   it('keeps a commit that outlasts polling uncertain without uploading again', async () => {
     vi.useFakeTimers();
-    const fetcher = cloud({
-      '/motion-api/assets/uploads/tickets': () => Response.json({ uploadId: 'up-slow', uploadUrl: 'https://s3.local/up-slow', method: 'PUT' }, { status: 201 }),
-      'https://s3.local/up-slow': () => new Response(null, { status: 200 }),
-      '/motion-api/assets/uploads/up-slow/confirm': () => Response.json({ state: 'processing', jobId: 'job-slow' }, { status: 202 }),
-    });
+    const fetcher = pollingUpload(() => Response.json({ state: 'processing', jobId: 'job-slow' }, { status: 202 }));
     const outcome = expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'unknown' });
     await vi.advanceTimersByTimeAsync(UPLOAD_COMMIT_MAX_WAIT_MS + 5_000);
     await outcome;
