@@ -288,11 +288,13 @@ for (const [bootstrap, membership] of [
     const body = await recovered.json() as {
       authenticated: boolean;
       user: { id: string };
+      recoveredFromTeam?: boolean;
       activeWorkspaceId?: string;
       activeWorkspace?: { id: string };
       workspaces: Array<{ id: string }>;
     };
     assert.equal(body.authenticated, true);
+    assert.equal(body.recoveredFromTeam, true);
     assert.equal(body.user.id, seeded.userId);
     assert.equal(bootstrap === '/auth/me' ? body.activeWorkspaceId : body.activeWorkspace?.id, personal.id);
     assert.deepEqual(body.workspaces.map(w => w.id), [personal.id]);
@@ -302,7 +304,9 @@ for (const [bootstrap, membership] of [
 
     const refreshed = await app.request('/auth/me', { headers });
     assert.equal(refreshed.status, 200);
-    assert.equal((await refreshed.json() as { activeWorkspaceId: string }).activeWorkspaceId, personal.id);
+    const current = await refreshed.json() as { activeWorkspaceId: string; recoveredFromTeam?: boolean };
+    assert.equal(current.activeWorkspaceId, personal.id);
+    assert.equal(current.recoveredFromTeam, undefined);
     assert.equal((await app.request(resource, { headers })).status, 200);
     const scoped = await app.request(resource, { headers: teamHeaders });
     assert.equal(scoped.status, 403);

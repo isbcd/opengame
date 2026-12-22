@@ -5951,11 +5951,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
           authPassed = true;
         });
         if (!authPassed) {
+          const authResponse = authRes instanceof Response ? authRes : undefined;
           // Only unscoped cookie denials get this marker from the auth middleware.
-          if (publicGalleryRead && authRes && authRes.status === 403 && authRes.headers.get('X-Workspace-Revoked') === '1' && !c.get('auth')) {
+          if (publicGalleryRead && authResponse?.status === 403 && authResponse.headers.get('X-Workspace-Revoked') === '1' && !c.get('auth')) {
             c.header('X-Workspace-Revoked', undefined);
-          } else if (authRes && (!isGuestFallbackRoute || authRes.status !== 401)) {
-            return authRes;
+          } else if (authResponse && (!isGuestFallbackRoute || authResponse.status !== 401)) {
+            return authResponse;
           }
           await next();
           return;

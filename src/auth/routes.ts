@@ -1439,6 +1439,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         displayName: auth.displayName ?? 'User',
       },
       activeWorkspaceId: auth.workspaceId,
+      recoveredFromTeam: c.get('recoveredFromTeam'),
       role: auth.role,
       scopes: [...auth.scopes],
       workspaces,

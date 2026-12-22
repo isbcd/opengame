@@ -73,6 +73,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
         authMode: auth.authMode,
         authMethod: auth.authMethod,
         upgradeHandoffEnabled: Boolean(deps.upgradeHandoffEnabled),
+        recoveredFromTeam: c.get('recoveredFromTeam'),
         patAuthEnabled: Boolean(deps.config.PAT_AUTH_ENABLED),
         consoleUrl,
         user: {

@@ -17,7 +17,7 @@ export async function resolveDesignSession(
     bypassCache?: boolean;
     onRevoked?: () => CloudError;
   },
-): Promise<{ auth: AuthContext; identity: AmrIdentityLookupResponse }> {
+): Promise<{ auth: AuthContext; identity: AmrIdentityLookupResponse; recoveredFromTeam?: true }> {
   const { allowRecovery, missingTeam } = options;
   const local = session.auth;
   const denied = () => new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable.', { status: 403 });
@@ -103,5 +103,5 @@ export async function resolveDesignSession(
     }
   }
   await syncAmrPilotSessionWorkspaceCache(deps.cache, session.tokenHash, verified.auth.externalWorkspaceId);
-  return verified;
+  return { ...verified, recoveredFromTeam: true };
 }

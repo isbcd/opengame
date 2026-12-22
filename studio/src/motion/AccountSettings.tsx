@@ -1,12 +1,12 @@
 import { clearFreshSummaries, readFreshCloudSummary, recordFreshCloudSummary } from './cloudSummaryCache';
 import { onWorkspaceRevoked } from '../utils/trackingContextFetch';
-import { exitRemovedTeam, recoveredFromRemovedTeam } from './workspaceSwitchExit';
+import { coldTeamRecovery, exitRemovedTeam, recoveredFromRemovedTeam, rememberVerifiedTeam } from './workspaceSwitchExit';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
 import type { CloudAccountSummary, CloudSummaryApiResponse, CloudWorkspaceSummary } from './cloudAccountTypes';
-import { isUltraPlanTier } from './yearEndFlagships';
+import { formatPlanDisplayName, isUltraPlanTier } from './yearEndFlagships';
 import { openExternalUrl } from '../utils/platformHost';
 import { newTrackingId } from './reporting';
 import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
@@ -27,7 +27,7 @@ import {
   resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible,
 } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
-import { markAuthenticatedSession } from './authRecoveryStore';
+import { cancelAuthPendingIntent, markAuthenticatedSession } from './authRecoveryStore';
 import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
@@ -271,6 +271,7 @@ function publishHostedAccount(value: CloudAccountSummary | null) {
     // A cached summary or focus refresh cannot undo a lane logout.
     if (!motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
   }
+  rememberVerifiedTeam(value);
   hostedAccountSummary = value;
   setHostedSubscriptionAccount(value);
   for (const listener of hostedAccountListeners) listener();
@@ -705,6 +706,12 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       const previousAccount = hostedAccountSummary;
       const previousHostedState = previousAccount?.state ?? null;
       const previousPrivateIdentity = getPrivateSwrIdentity();
+      if (cloud && !previousAccount && coldTeamRecovery(value, rawForCache?.recoveredFromTeam)) {
+        value = { ...value, recoveredFromTeam: true };
+      }
+      const recovered = cloud && recoveredFromRemovedTeam(previousAccount, value);
+      // Disarm auto-resume before a subscriber can observe the new signed-in workspace.
+      if (recovered) cancelAuthPendingIntent();
       if (cloud) {
         if (value.state === 'signed-in') {
           setCloudAuthHint('authenticated');
@@ -719,7 +726,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         } : null);
       }
       updateAccount(value); setError(false);
-      if (identityChanged) {
+      if (identityChanged || recovered) {
         if (motionLaneEnabled() && value.state === 'signed-in' && rawForCache?.authenticated === true) {
           resetOdSilentSignInAfterSignIn(pending, value.userId);
         }
@@ -729,14 +736,14 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         if (rawForCache && value.state === 'signed-in') {
           recordFreshCloudSummary(rawForCache, cacheAsBilling);
         }
-        if (recoveredFromRemovedTeam(previousAccount, value)) {
+        if (recovered) {
           const generation = hostedAccountChange;
           await exitRemovedTeam();
           if (generation !== hostedAccountChange) return;
         }
         const event = new Event('motion:account-changed');
         verifiedSummaryEvents.add(event);
-        if (!silentSignedIn && previousHostedState === null && previousPrivateIdentity === null && !knownGuest && value.state === 'signed-in') {
+        if (!recovered && !silentSignedIn && previousHostedState === null && previousPrivateIdentity === null && !knownGuest && value.state === 'signed-in') {
           markInitialAccountHydrationEvent(event);
         }
         window.dispatchEvent(event);
@@ -1078,7 +1085,7 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
               <div className={cloud ? "om-account-balance-main" : "om-account-metric-summary"}>
                 <div className={cloud ? "om-account-balance-meta" : undefined}>
                   <span className="om-muted">{t('Current plan')}</span>
-                  <h3 className="om-title">{signedIn && account.plan ? account.plan === 'free' ? t('Free plan') : account.plan : '—'}</h3>
+                  <h3 className="om-title">{signedIn && account.plan ? account.plan.trim().toLowerCase() === 'free' ? t('Free plan') : formatPlanDisplayName(account.plan) : '—'}</h3>
                   <p className="om-muted">{t(signedIn ? 'Managed by OpenDesign' : 'Sign in to view your plan')}</p>
                 </div>
                 {cloud && signedIn && account.signupGrantUsage?.enabled && !isUltraPlanTier(account.plan) && <Button variant="plain" type="button" className="om-button om-account-topup-btn"

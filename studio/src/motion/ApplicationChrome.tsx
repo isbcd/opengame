@@ -167,8 +167,8 @@ function AccountMenuContent({
       if (!res.ok) {
         // Stale/removed team clicked (403/404): refresh account state so removed team disappears and UI recovers.
         if (res.status === 403 || res.status === 404) {
-          expireTeamSummaryOnReturn();
-          void refresh(true, true);
+          // A denied choice invalidates even a fresh personal summary and any earlier reads.
+          await refresh(true, false);
         }
         return;
       }

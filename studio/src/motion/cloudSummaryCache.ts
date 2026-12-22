@@ -6,6 +6,8 @@ let recentCloudAccountSummary: { value: CloudSummaryApiResponse; at: number } | 
 let recentCloudBillingSummary: { value: CloudSummaryApiResponse; at: number } | null = null;
 export function recordFreshCloudSummary(raw: CloudSummaryApiResponse, billing: boolean, includeAccount = true): void {
   if (raw.authenticated !== true) return;
+  // The recovery signal describes one server transition, never a later cache hit.
+  if (raw.recoveredFromTeam) raw = { ...raw, recoveredFromTeam: undefined };
   const at = Date.now();
   if (includeAccount) recentCloudAccountSummary = { value: raw, at };
   if (billing) {

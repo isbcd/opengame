@@ -1,8 +1,42 @@
+import { safeSessionStorage } from '../utils/safeStorage';
 import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
-import { cancelAuthPendingIntent } from './authRecoveryStore';
 import type { CloudAccountSummary } from './cloudAccountTypes';
 
+// A different bootstrap request can finish the session repair before the menu mounts.
+// This tab-local hint only controls navigation. The live directory remains authoritative.
+const teamKey = 'studio:last-verified-team';
+
+export function rememberVerifiedTeam(account: CloudAccountSummary | null) {
+  if (!account) return;
+  try {
+    const storage = safeSessionStorage();
+    const team = account.activeWorkspace;
+    if (account.state === 'signed-in' && account.userId && team?.workspaceType === 'team') {
+      storage?.setItem(teamKey, JSON.stringify({ user: account.userId, team: team.id }));
+    } else {
+      storage?.removeItem(teamKey);
+    }
+  } catch {
+    // fail-open: the server still reports recovery when storage is unavailable.
+  }
+}
+
+export function coldTeamRecovery(account: CloudAccountSummary, serverRecovered?: boolean): boolean {
+  if (account.state !== 'signed-in' || !account.userId || account.activeWorkspace?.workspaceType !== 'personal') return false;
+  if (serverRecovered === true) return true;
+  if (!account.workspaces?.some(ws => ws.id === account.activeWorkspace?.id)) return false;
+  try {
+    const saved = JSON.parse(safeSessionStorage()?.getItem(teamKey) ?? 'null');
+    return saved?.user === account.userId && typeof saved.team === 'string' && Boolean(saved.team) &&
+      !account.workspaces.some(ws => ws.id === saved.team);
+  } catch {
+    // fail-open: a malformed hint cannot establish a team removal.
+    return false;
+  }
+}
+
 export function recoveredFromRemovedTeam(previous: CloudAccountSummary | null, current: CloudAccountSummary | null) {
+  if (!previous && current?.recoveredFromTeam) return true;
   const team = previous?.activeWorkspace;
   return team?.workspaceType === 'team' && previous?.userId && previous.userId === current?.userId &&
     current.state === 'signed-in' && current.activeWorkspace?.workspaceType === 'personal' &&
@@ -39,8 +73,6 @@ export function workspaceSwitchExitHref(href: string): string | null {
 }
 
 export async function exitRemovedTeam() {
-  // Keep pending input without automatically submitting it to another workspace.
-  cancelAuthPendingIntent();
   const exit = workspaceSwitchExitHref(window.location.href);
   if (exit) await navigateWorkspaceHistory(exit, true).catch(() => {
     // fail-open: a navigation failure must not prevent clearing the previous team's account state.

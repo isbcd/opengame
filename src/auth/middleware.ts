@@ -46,6 +46,7 @@ export type AuthEnv = {
     previewAssetBase?: string;
     csrfTokenHash?: string;
     sessionTokenHash?: string;
+    recoveredFromTeam?: true;
   };
 };
 
@@ -446,12 +447,14 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
         }
         let auth: AuthContext;
         if (amr && (missingTeam || resolved.auth.workspaceType === 'team')) {
-          ({ auth } = await resolveDesignSession(deps, amr, resolved, {
+          const selection = await resolveDesignSession(deps, amr, resolved, {
             allowRecovery: bootstrap,
             missingTeam,
             bypassCache: bootstrap,
             onRevoked: revoked,
-          }));
+          });
+          auth = selection.auth;
+          if (selection.recoveredFromTeam) c.set('recoveredFromTeam', true);
         } else {
           auth = await finalizeAuthContext(deps, resolved.auth, 'web');
         }
