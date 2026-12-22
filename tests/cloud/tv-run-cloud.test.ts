@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { it } from 'node:test';
+import { ApiError } from '../../packages/opentv-studio/web/src/api/job-poll.ts';
 import { cloudEn, cloudZh } from '../../packages/opentv-studio/web/src/i18n/cloud.ts';
 
 // Exercise the cloud branch of runNode without booting the desktop store or making requests.
@@ -35,7 +36,7 @@ const hooks = registerHooks({
   },
 });
 const { runNode } = await import(actions);
-const { cloudProduction, ApiError } = await import(client);
+const { cloudProduction } = await import(client);
 hooks.deregister();
 
 for (const [code, status, key] of [
