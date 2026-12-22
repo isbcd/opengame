@@ -78,11 +78,11 @@ export function stampCompositionHtml(html: string): string {
 export function* compositionDepthWalk(
   project: Pick<VirtualProjectReader, 'exists'>,
   entries: readonly string[],
-  onExcess?: (file: string) => void,
+  read?: { entry: ReadEntry; projectId: string },
 ): Generator<string, void, string | null> {
   const pending = entries.map(file => ({ file, offset: 0, leaving: false })).reverse();
   const active = new Set<string>();
-  const seen = new Map<string, Shape & { offset: number }>();
+  const seen = new Map<string, Shape & { offset: number; hops: number }>();
   while (pending.length) {
     const { file, offset, leaving } = pending.pop()!;
     if (leaving) {
@@ -91,18 +91,24 @@ export function* compositionDepthWalk(
     }
     if (active.has(file)) continue;
     const reject = (): never => {
-      onExcess?.(file);
+      if (read) void logDepthRejection(read.projectId, read.entry, file === 'index.html');
       return rejectDepth();
     };
+    // Lint and ZIP export follow the entire mount path to compute audio timing.
+    // A direct mount adds a hop even when its enclosing container count is zero.
+    // Count edges from the entry, after skipping back edges to active ancestors.
+    const hops = read?.entry === 'lint' || read?.entry === 'export' ? active.size : 0;
     let shape = seen.get(file);
     if (shape) {
-      if (offset <= shape.offset) continue;
-      if (shape.depth + offset > MAX_COMPOSITION_DEPTH) reject();
-      shape.offset = offset;
+      if (offset <= shape.offset && hops <= shape.hops) continue;
+      if (Math.max(shape.depth + offset, hops) > MAX_COMPOSITION_DEPTH) reject();
+      shape.offset = Math.max(shape.offset, offset);
+      shape.hops = Math.max(shape.hops, hops);
     } else {
       const html = yield file;
       if (html === null) continue;
-      shape = { depth: 0, mounts: new Map(), offset };
+      if (hops > MAX_COMPOSITION_DEPTH) reject();
+      shape = { depth: 0, mounts: new Map(), offset, hops };
       new CompositionParser(shape, MAX_COMPOSITION_DEPTH - offset, reject).end(html);
       seen.set(file, shape);
     }
@@ -128,9 +134,7 @@ export function checkCompositionDepth(
 ): string | null {
   const source = project.readText(entries[0]);
   if (source === null) return null;
-  const walk = compositionDepthWalk(project, entries, file => {
-    if (entry) void logDepthRejection(project.projectId, entry, file === 'index.html');
-  });
+  const walk = compositionDepthWalk(project, entries, entry && { entry, projectId: project.projectId });
   let step = walk.next();
   while (!step.done) step = walk.next(step.value === entries[0] ? source : project.readText(step.value));
   return source;

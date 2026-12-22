@@ -18,6 +18,44 @@ export function registerArchiveOpenCases(fixture: typeof createApiFixture) {
     '<div data-start="0" data-duration="1">'.repeat(depth) + content + '</div>'.repeat(depth) + '</main>';
   const mount = (path: string) => '<div data-composition-src="' + path + '"></div>';
 
+  for (const cycle of [false, true]) {
+    it('rejects 3500 directly mounted documents in a ' + (cycle ? 'cycle' : 'chain'), async t => {
+      const { app } = fixture();
+      const files = new Map<string, Buffer>();
+      const name = (i: number) => i ? i + '.html' : 'index.html';
+      const count = 3_500;
+      for (let i = 0; i < count; i++) {
+        const content = i + 1 < count || cycle ? mount(name((i + 1) % count)) : 'ok';
+        files.set(name(i), Buffer.from('<main data-composition-id="c' + i + '">' + content + '</main>'));
+      }
+      const uploaded = await app.request(apiUrl('project-archives/import'), {
+        method: 'POST', body: new Uint8Array(buildProjectZip(files)),
+      });
+      assert.equal(uploaded.status, 201);
+      const id = (await uploaded.json()).imported[0].projectId;
+      const events: Record<string, unknown>[] = [];
+      t.mock.method(process.stderr, 'write', (line: string) => {
+        if (line.includes('composition_depth_exceeded')) events.push(JSON.parse(line));
+        return true;
+      });
+      const lint = () => app.request(buildProjectApiPath(id, '/lint'));
+      const download = () => app.request(apiUrl('project-archives/export'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectIds: [id] }),
+      });
+      const requests = cycle ? [download, lint] : [lint, download];
+      const responses = [await requests[0](), await requests[1]()];
+      assert.deepEqual(responses.map(r => r.status), [400, 400]);
+      for (const response of responses) assert.equal((await response.json()).code, 'INVALID_ARGUMENT');
+      assert.equal(events.length, 1);
+      const { ts, ...event } = events[0];
+      assert.equal(typeof ts, 'string');
+      assert.deepEqual(event, {
+        msg: 'composition_depth_exceeded', level: 'warn', depth: '>' + MAX_COMPOSITION_DEPTH,
+        limit: MAX_COMPOSITION_DEPTH, composition: 'child', entry: cycle ? 'export' : 'lint', projectId: id,
+      });
+    });
+  }
+
   for (const [name, depths] of [['two mounted files', [997, 998]], ['four chained scenes', [0, 990, 990, 990, 990]]] as const) {
     it('rejects excessive total nesting across ' + name, async () => {
       const { app } = fixture();
