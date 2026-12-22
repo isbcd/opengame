@@ -6324,14 +6324,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const previewOriginMeta = previewHostIsolationEnabled && previewOriginUrl
         ? `<meta name="openmotion-preview-origin" content="${previewOriginUrl.origin}">`
         : '';
-      // Expose the browser request's auth hint (`guest` when OIDC has no session cookie or
-      // Authorization header) and One Tap availability so Studio skips auth-only cold-load
-      // fetches for guests without delaying sign-in transitions.
-      // Validate the selected browser session before including authenticated editor preloads.
+      // Share the rollout probe with Studio so guest and unknown sessions skip private preloads.
       const { cookies: browserCookies, hasSession: hasValidBrowserSession, cloudAuthState, missingSelection } = page;
       const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity ? '1' : '0'}"${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
-      // Only a direct, explicit project open needs the editor inventory and root source.
-      // The normal authenticated GETs consume these navigation-scoped browser preloads.
+      // Preload the inventory and source only on direct editor navigation.
       const projectId = editorProjectIdFromPath(pathname) ?? requestUrl.searchParams.get('project');
       const sessionId = requestUrl.searchParams.get('session');
       // Allow the summary to repair the session before requesting any project data.
