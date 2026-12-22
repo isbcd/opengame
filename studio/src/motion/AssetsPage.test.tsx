@@ -9,7 +9,6 @@ import { AssetUploadError } from './assetUploadError';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import type { GameCard } from '../../../shared/game-contract';
 import { gameApi } from './game/gameCatalogRuntime';
-import { setPrivateSwrIdentity } from './swrCache';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { clearPersistedStudioDraft, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 
@@ -29,7 +28,7 @@ vi.mock('./AssetTaskHistory', () => ({ AssetTaskMenu: () => null }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
 let accountState = 'signed-in';
 vi.mock('./videoLastFrame', () => ({ captureVideoLastFrame: vi.fn(async () => new File(['jpg'], 'clip-last-frame.jpg', { type: 'image/jpeg' })) }));
-vi.mock('./gatewayClient', () => ({ gatewayRequest: async (path: string) => path === 'account/summary' ? { authenticated: true, user: { id: 'a' }, activeWorkspace: { id: 'w' } } : path === 'settings/account' ? { state: accountState } : { conversations: [] } }));
+vi.mock('./gatewayClient', () => ({ gatewayRequest: async (path: string) => path === 'settings/account' ? { state: accountState } : { conversations: [] } }));
 vi.mock('./game/gameCatalogRuntime', async importOriginal => {
   const actual = await importOriginal<typeof import('./game/gameCatalogRuntime')>();
   return { ...actual, gameApi: { ...actual.gameApi, catalog: vi.fn(async () => ({ games: [] })) } };
@@ -2593,9 +2592,9 @@ it('uses WebP thumbnails, fetch priority tiers, and /file fallback in the Image 
     '/motion-api/assets/img-1/versions/img-v1/file',
   );
 });
+
 it('reopens AI Create with the persisted cloud library draft after sign-in and clears it once created', async () => {
   setCachedCloudDisklessMode(true);
-  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'w' });
   savePersistedStudioDraft('assets/create', { modality: 'image', prompt: 'Retro pixel sword', references: [] });
   try {
     await render();
@@ -2617,13 +2616,12 @@ it('reopens AI Create with the persisted cloud library draft after sign-in and c
     expect(readPersistedStudioDrafts()['assets/create']).toBeUndefined();
   } finally {
     clearPersistedStudioDraft('assets/create');
-    setPrivateSwrIdentity(null);
     setCachedCloudDisklessMode(null);
   }
 });
+
 it('restores the persisted cloud library draft when cloud mode resolves asynchronously after mount', async () => {
   setCachedCloudDisklessMode(false);
-  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'w' });
   savePersistedStudioDraft('assets/create', { modality: 'image', prompt: 'Async cloud draft', references: [] });
   try {
     await render();
@@ -2636,10 +2634,10 @@ it('restores the persisted cloud library draft when cloud mode resolves asynchro
     expect(draftInput?.dataset.prompt).toBe('Async cloud draft');
   } finally {
     clearPersistedStudioDraft('assets/create');
-    setPrivateSwrIdentity(null);
     setCachedCloudDisklessMode(null);
   }
 });
+
 it('still refreshes a stale cached library after a failed search when initial jobs hydration reports an unseen completed output', async () => {
   const { invalidateAssetListCache, runCachedAssetList } = await import('./assetCache');
   const { setClientCacheOverrideForTest } = await import('../utils/clientCacheMode');
@@ -2655,6 +2653,7 @@ it('still refreshes a stale cached library after a failed search when initial jo
       async () => ({ assets: [staleAsset], total: 1, nextOffset: null }),
     );
     records = new Map([[staleAsset.id, staleAsset], [newlyCompleted.id, newlyCompleted]]);
+
     const jobsDeferred = deferred<{ jobs: import('../../../shared/gateway').GenerationJob[] }>();
     const searchFailure = deferred<{ assets: LibraryAsset[]; total: number; nextOffset: null }>();
     let jobsPollCount = 0;
@@ -2686,6 +2685,7 @@ it('still refreshes a stale cached library after a failed search when initial jo
       }
       throw new Error(`Unexpected action ${args.action}`);
     });
+
     await act(async () => root.render(<AssetsPage active />));
     await flush();
     expect(container.querySelector('.om-asset-results')?.textContent).toContain('Picture A');

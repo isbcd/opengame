@@ -3644,7 +3644,7 @@ it('signs in a known cloud guest directly before account resolves, preserves pre
     await act(async () => { root.unmount(); });
     root = createRoot(container);
     gatewayRequest.mockImplementation(async (route: string) =>
-      route === 'account/summary' ? { authenticated: true, state: 'signed-in', plan: 'plus', user: { id: 'a' }, activeWorkspace: { id: 'w' } } : undefined);
+      route === 'account/summary' ? { authenticated: true, state: 'signed-in', plan: 'plus' } : undefined);
     resetAccountSummaryCacheForTest();
     setCloudAuthHint('authenticated');
     await act(async () => root.render(<AssetComposer
@@ -3753,7 +3753,7 @@ it('persists and auto-submits a cloud library AI Create draft after direct sign-
     await act(async () => { root.unmount(); });
     root = createRoot(container);
     gatewayRequest.mockImplementation(async (route: string) =>
-      route === 'account/summary' ? { authenticated: true, state: 'signed-in', plan: 'plus', user: { id: 'a' }, activeWorkspace: { id: 'w' } } : undefined);
+      route === 'account/summary' ? { authenticated: true, state: 'signed-in', plan: 'plus' } : undefined);
     resetAccountSummaryCacheForTest();
     setCloudAuthHint('authenticated');
     await act(async () => root.render(<AssetComposer

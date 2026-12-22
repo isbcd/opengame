@@ -74,6 +74,7 @@ describe('swrCache', () => {
   const privateKeys = [
     'motion.super-agent.read-result.chat-a',
     'motion.super-agent.read-result.chat-b',
+    'motion.conversation.draft.v1:session-a',
     'opendesign.artifact-browser.v1:session-a',
     'hf-studio-hidden-renders:project-a',
     'hf-studio-ui-preferences:project-a',
@@ -93,9 +94,9 @@ describe('swrCache', () => {
     'opengame.share-guide.seen.v1',
     'opengame.build-wait.v1',
     'om-game-instructions',
+    'motion.home.draft.v1',
   ];
   const retainedKeys = [
-    'motion.home.draft.v1', 'motion.conversation.draft.v1:session-a',
     'motion.studio.locale', 'hf-studio-ui-preferences', 'motion.mvp.dock.v1',
     'om.game-feed.audio.v1', 'om.superAgent.favoriteModels.v1',
     'om_od_silent_signin_opt_out', 'om_onetap_logout_sync', 'om:swr:v1:public:templates',

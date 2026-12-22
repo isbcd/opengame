@@ -1,31 +1,10 @@
-import { useSyncExternalStore } from 'react';
-import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
-import { CARRY_GUEST_SEND_DRAFT_KEY, CARRY_PENDING_DRAFT_KEY, CARRY_STUDIO_DRAFTS_KEY, STUDIO_DRAFT_OWNER_KEY as ownerKey } from '../../../shared/draft-carry';
+import { CARRY_STUDIO_DRAFTS_KEY, STUDIO_DRAFT_OWNER_KEY as ownerKey } from '../../../shared/draft-carry';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION } from './privateAccountStorage';
-import { getPrivateStorageEpoch, getPrivateSwrIdentity, subscribePrivateSwrIdentity, subscribePrivateStorageInvalidation, verifiedDraftIdentity } from './swrCache';
+import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
 
 export const STUDIO_DRAFTS_STORAGE_KEY = CARRY_STUDIO_DRAFTS_KEY;
 export const GUEST_STUDIO_AUTOSUBMIT_KEY = 'om:guest-studio-autosubmit';
-export function draftOwner(): string | undefined {
-  try {
-    const scope = getPrivateSwrIdentity(), shared = safeLocalStorage();
-    if (shared && shared.getItem(PRIVATE_SCOPE_STORAGE_KEY) !== scope) return;
-    if (scope) return verifiedDraftIdentity === scope ? scope : undefined;
-    if (!getCachedCloudDisklessMode()) return 'local';
-    return verifiedDraftIdentity === null || isKnownCloudGuest() ? 'guest' : undefined;
-  } catch { return undefined; } // fail-open: keep the page usable with private drafts disabled.
-}
-export function composerKey(key: string, owner = draftOwner()) {
-  return owner === 'local' ? key : `om:draft:${owner}:${key}`;
-}
-export function useDraftOwner() {
-  return useSyncExternalStore(subscribePrivateSwrIdentity, draftOwner, () => undefined);
-}
-export function captureDraftOwner() {
-  const owner = draftOwner(), epoch = getPrivateStorageEpoch();
-  return () => !!owner && draftOwner() === owner && epoch === getPrivateStorageEpoch();
-}
 const listeners = new Set<() => void>();
 
 export function subscribeStudioDraftReset(listener: () => void, onDeparture: () => void) {
@@ -55,65 +34,39 @@ export function revokeStudioIntent(storage: Storage) {
   removeStoredValue(storage, GUEST_STUDIO_AUTOSUBMIT_KEY);
 }
 
-const sessionKeys = [CARRY_STUDIO_DRAFTS_KEY, CARRY_PENDING_DRAFT_KEY, CARRY_GUEST_SEND_DRAFT_KEY];
-function archiveSession(storage: Storage) {
-  const owner = JSON.parse(storage.getItem(ownerKey) || 'null')?.[0];
-  for (const key of sessionKeys) {
-    const raw = storage.getItem(key);
-    if (!raw) continue;
-    const previous = key === CARRY_STUDIO_DRAFTS_KEY ? owner : JSON.parse(raw)?.owner;
-    storage.setItem(key + ':' + (previous || 'legacy'), raw);
-    removeStoredValue(storage, key);
-  }
+function discardSession(storage: Storage) {
   revokeStudioIntent(storage);
+  removeStoredValue(storage, STUDIO_DRAFTS_STORAGE_KEY);
   removeStoredValue(storage, ownerKey);
 }
 
 /** Also check ownership on cold loads, when the previous document missed storage events. */
 export function studioSessionStorage(): Storage | null {
   const storage = safeSessionStorage();
-  if (!storage || !draftOwner()) return null;
+  if (!storage) return null;
   const shared = safeLocalStorage();
   const scope = getPrivateSwrIdentity();
+  const sharedScope = shared?.getItem(PRIVATE_SCOPE_STORAGE_KEY);
+  if (sharedScope && sharedScope !== scope) return null;
   bindStudioStorage(storage, shared, scope);
   return storage;
 }
 
 /** Only an explicitly marked guest session may pass through first sign-in. */
-function bindStudioStorage(storage: Storage, shared: Storage | null, scope: string | null) {
+export function bindStudioStorage(storage: Storage, shared: Storage | null, scope: string | null) {
   const revision = shared?.getItem(STUDIO_LOGOUT_REVISION);
   const guest = JSON.stringify([null, null, revision]);
   const binding = JSON.stringify([scope, shared?.getItem(PRIVATE_SCOPE_STORAGE_KEY), revision]);
   const owner = storage.getItem(ownerKey);
   if (owner === binding) return;
-  if (owner !== guest && (owner || storage.getItem(STUDIO_DRAFTS_STORAGE_KEY))) archiveSession(storage);
-  if (scope && JSON.parse(owner || 'null')?.[0] !== scope) {
-    for (const key of sessionKeys) {
-      const raw = storage.getItem(key + ':' + scope);
-      if (!raw || storage.getItem(key)) continue;
-      storage.setItem(key, raw);
-      storage.removeItem(key + ':' + scope);
-    }
-  }
-  if ((!owner || owner === guest) && scope) {
-    const items = storage.getItem(CARRY_STUDIO_DRAFTS_KEY);
-    if (items) {
-      const drafts = JSON.parse(items);
-      for (const draft of Object.values<{ owner?: string }>(drafts)) if (draft?.owner === 'guest') draft.owner = scope;
-      storage.setItem(CARRY_STUDIO_DRAFTS_KEY, JSON.stringify(drafts));
-    }
-    for (const key of [CARRY_PENDING_DRAFT_KEY, CARRY_GUEST_SEND_DRAFT_KEY, GUEST_STUDIO_AUTOSUBMIT_KEY]) {
-      const item = JSON.parse(storage.getItem(key) || 'null');
-      if (item?.owner === 'guest') storage.setItem(key, JSON.stringify({ ...item, owner: scope }));
-    }
-  }
+  if (owner !== guest) discardSession(storage);
   storage.setItem(ownerKey, binding);
 }
 
 function retireStudioDrafts() {
   try {
     const storage = safeSessionStorage();
-    if (storage) archiveSession(storage);
+    if (storage) discardSession(storage);
   } finally {
     for (const listener of listeners) listener();
   }

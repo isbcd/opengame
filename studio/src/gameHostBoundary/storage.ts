@@ -1,4 +1,3 @@
-import { captureDraftOwner, draftOwner, studioSessionStorage } from '../motion/studioDraftSession';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 
 export type Area = 'local' | 'session';
@@ -15,15 +14,10 @@ function browserStorage(area: Area): Storage {
 }
 
 export function readStorage(area: Area, key: string): string | null {
-  if (key === 'om:sa-guest-send-draft') {
-    const raw = studioSessionStorage()?.getItem(key);
-    return raw && JSON.parse(raw)?.owner === (draftOwner() === 'local' ? 'guest' : draftOwner()) ? raw : null;
-  }
   return browserStorage(area).getItem(key);
 }
 
 export function writeStorage(area: Area, key: string, value: string | null): void {
-  if (value && key === 'om:sa-guest-send-draft' && (!studioSessionStorage() || !['guest', 'local'].includes(draftOwner()!))) return;
   const storage = browserStorage(area);
   if (value === null) storage.removeItem(key);
   else storage.setItem(key, value);
@@ -69,11 +63,7 @@ export async function flushStorage(): Promise<void> {}
 export function storageLifetime(): AbortSignal | undefined { return undefined; }
 
 // Only the mounted store has an asynchronous write queue and account generations.
-export function captureStorageScope(draft = false): {
+export function captureStorageScope(): {
   current(): boolean;
   commit(write: () => boolean): Promise<boolean>;
-} | undefined {
-  if (!draft) return;
-  const current = captureDraftOwner();
-  return { current, commit: async write => current() && write() };
-}
+} | undefined { return undefined; }

@@ -279,7 +279,7 @@ it.each(['same owner', 'failure', 'switch', 'logout'])('keeps drafts until chang
     const departed = result === 'switch' || result === 'logout';
     expectLogoutEffects(result === 'logout');
     expect(getPrivateAccountLeaveEpoch()).toBe(epoch + (departed ? 1 : 0));
-    expect(storage.getItem(draft)).toBe('unsent');
+    expect(storage.getItem(draft)).toBe(departed ? null : 'unsent');
     expect(getPrivateSwrIdentity()).toBe(result === 'logout' ? null : result === 'switch' ? 'u2:default' : 'u1:default');
     expect(host.textContent?.trim()).toBe(result === 'switch' ? 'B' : result === 'same owner' ? 'A' : '');
   } finally {

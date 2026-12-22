@@ -16,7 +16,6 @@ import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTes
 import { I18nProvider } from '../i18n/I18n';
 import * as gameCatalog from '../motion/game/gameCatalog';
 import * as gameCatalogRuntime from '../motion/game/gameCatalogRuntime';
-import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { canPreScaffoldForEngine, ConversationStream, isExplicitNoCreateAdvisoryPrompt } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeComposerControls';
@@ -41,7 +40,6 @@ const flush = async () => {
 
 beforeEach(() => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
-  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'w' });
   trackedEvents.length = 0;
   vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
   container = document.body.appendChild(document.createElement('div'));
@@ -50,7 +48,6 @@ beforeEach(() => {
 
 afterEach(() => {
   if (root) act(() => { root!.unmount(); });
-  setPrivateSwrIdentity(null);
   root = null;
   container?.remove();
   container = null;

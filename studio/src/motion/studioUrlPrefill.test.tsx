@@ -6,7 +6,6 @@ import type { AssetDraft } from './AssetComposer';
 import { CreativeWorkspace } from './CreativeWorkspace';
 import { mediaEditorDestination, studioDraftKey } from './creativeStudios';
 import { useStudioDraftBoundary } from './useStudioDraftBoundary';
-import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { setPrivateSwrIdentity } from './swrCache';
 import { armGuestStudioAutoSubmit, clearGuestStudioAutoSubmit, clearPersistedStudioDraft, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 import { readStudioUrlPrefill, applyStudioUrlPrefill, initialStudioMobileView } from './studioUrlPrefill';
@@ -39,8 +38,6 @@ let originalState: unknown;
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  setCachedCloudDisklessMode(true);
-  setPrivateSwrIdentity(null);
   submit.mockClear();
   lastStudioProp = undefined;
   originalUrl = window.location.href;

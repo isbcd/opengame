@@ -1358,7 +1358,6 @@ it('refreshes billing on a Studio return and keeps previously armed drafts manua
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
   try {
-    setPrivateSwrIdentity({ userId: 'user', workspaceId: 'ws' });
     saveAuthPendingDraft({ action: 'start_session', returnTo: page, instruction, autoResume: true });
     expect(readAuthPendingDraft()?.autoResume).toBe(true);
     armGuestStudioAutoSubmit('game');
@@ -1377,7 +1376,7 @@ it('refreshes billing on a Studio return and keeps previously armed drafts manua
       expect(hasPendingGuestStudioAutoSubmit('game')).toBe(false);
       expect(peekUpgradeIntent()).toBeNull();
       hooks.request.mockImplementation(async (route: string) => ({
-        authenticated: true, user: { id: 'user' }, activeWorkspace: { id: 'ws' },
+        authenticated: true, user: { id: 'user' },
         billing: route === 'account/summary?refresh=true' ? { plan: 'plus', balanceUsd: 12.18 } : { plan: 'free', balanceUsd: 20 },
       }));
       root = createRoot(container);

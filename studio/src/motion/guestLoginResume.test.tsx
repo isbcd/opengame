@@ -259,7 +259,7 @@ it.each(['signed in', 'guest sign-in', 'cancelled sign-in', 'retry'])('sends a h
   expect(readAuthPendingDraft()).toBeNull();
 });
 
-it('keeps a legacy Home draft private without sending or navigating', async () => {
+it('restores a legacy Home auto-resume draft without sending or navigating', async () => {
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCloudFeatureOverridesForTest({ gameStudio: true });
   setCloudAuthHint('authenticated');
@@ -275,8 +275,8 @@ it('keeps a legacy Home draft private without sending or navigating', async () =
   expect(location.pathname).toBe('/explore');
   expect(host.querySelector<HTMLTextAreaElement | HTMLInputElement>(
     '.om-home-agent-input, [data-arcade-hero="yearend-purple"] input[type="text"]',
-  )?.value).toBe('');
-  expect(readAuthPendingDraft()).toBeNull();
+  )?.value).toBe(prompt);
+  expect(readAuthPendingDraft()?.autoResume).toBeUndefined();
   expect(writes).toEqual([]);
 });
 

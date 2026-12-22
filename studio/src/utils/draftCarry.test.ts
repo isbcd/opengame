@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-import { setPrivateSwrIdentity } from '../motion/swrCache';
-const confirmOwner = () => setPrivateSwrIdentity({ userId: 'user-1', workspaceId: 'workspace-1' });
 import entrySource from '../startStudio.ts?raw';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
@@ -73,7 +71,7 @@ function land(path: string, started = true) {
 
 function pendingDraft(overrides: Record<string, unknown> = {}) {
   return {
-    owner: ACCOUNT, returnTo: '/explore?tab=video',
+    returnTo: '/explore?tab=video',
     action: 'create_brief',
     idempotencyKey: 'idem-old-host',
     instruction: 'A lighthouse at dusk',
@@ -84,13 +82,13 @@ function pendingDraft(overrides: Record<string, unknown> = {}) {
 }
 
 function guestDraft(overrides: Record<string, unknown> = {}) {
-  return { owner: 'guest', text: 'Make a pixel art platformer', example: false, gameTemplate: null, modeId: 'game', returnTo: '/studios/game', savedAt: NOW - 60_000, ...overrides };
+  return { text: 'Make a pixel art platformer', example: false, gameTemplate: null, modeId: 'game', returnTo: '/studios/game', savedAt: NOW - 60_000, ...overrides };
 }
 
 function studioDrafts() {
   return {
     'image:default': {
-      owner: ACCOUNT, modality: 'image',
+      modality: 'image',
       prompt: 'Neon koi fish',
       references: [{ reference: { assetId: 'asset-1', versionId: 'version-1' }, name: 'koi.png' }],
       parameters: { aspect: '1:1' },
@@ -120,7 +118,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  setPrivateSwrIdentity(null);
   document.head.querySelectorAll('meta[name="od-public-base"], meta[name="od-disable-draft-carry"]').forEach(node => node.remove());
   resetPublicBaseCache();
   window.history.replaceState(null, '', originalUrl);
@@ -240,8 +237,6 @@ describe('draft carry write-back on the merged host', () => {
     expect(local().getItem(CONVERSATION_A)).toBe('Make the intro slower');
     expect(local().getItem(CONVERSATION_B)).toBe('Add captions');
     expect(local().getItem('unrelated.preference')).toBeNull();
-    expect(readAuthPendingDraft(NOW)).toBeNull();
-    confirmOwner();
     expect(readPersistedStudioDrafts()).toEqual(studioDrafts());
     expect(JSON.parse(session().getItem(GUEST)!)).toEqual(guestDraft());
 
@@ -295,18 +290,16 @@ describe('draft carry write-back on the merged host', () => {
     session().setItem(PENDING, JSON.stringify(pendingDraft({ idempotencyKey: 'idem-new-host', savedAt: NOW - 60_000 })));
     session().setItem(GUEST, JSON.stringify({ text: 'Typed on the new host', example: false, gameTemplate: null }));
     local().setItem(SCOPE, ACCOUNT);
-    confirmOwner();
     savePersistedStudioDraft('image:default', { modality: 'image', prompt: 'New host prompt', references: [] });
     local().setItem(HOME, 'New host home draft');
     local().setItem(CONVERSATION_A, 'New host reply');
 
     const host = fillOldHost();
-    host.sessionStorage.setItem(STUDIO, JSON.stringify({ ...studioDrafts(), 'video:default': { owner: ACCOUNT, modality: 'video', prompt: 'Old host video', references: [] } }));
+    host.sessionStorage.setItem(STUDIO, JSON.stringify({ ...studioDrafts(), 'video:default': { modality: 'video', prompt: 'Old host video', references: [] } }));
     land(`/studio/explore#og_carry=${collectDraftCarry(host).value}`);
     const result = applyDraftCarry({ now: NOW });
 
     expect(result.skipped.sort()).toEqual([CONVERSATION_A, HOME, GUEST, PENDING].sort());
-    confirmOwner();
     expect(readAuthPendingDraft(NOW)!.idempotencyKey).toBe('idem-new-host');
     expect(JSON.parse(session().getItem(GUEST)!).text).toBe('Typed on the new host');
     expect(local().getItem(HOME)).toBe('New host home draft');
@@ -354,7 +347,6 @@ describe('draft carry write-back on the merged host', () => {
     session().setItem(GUEST, JSON.stringify(guestDraft({ text: 'stale', savedAt: NOW - 10 * 60_000 })));
     land(`/studio/explore#og_carry=${collectDraftCarry(fillOldHost()).value}`);
     applyDraftCarry({ now: NOW });
-    confirmOwner();
     expect(readAuthPendingDraft(NOW)!.idempotencyKey).toBe('idem-old-host');
     expect(JSON.parse(session().getItem(GUEST)!).text).toBe('Make a pixel art platformer');
   });
@@ -362,7 +354,6 @@ describe('draft carry write-back on the merged host', () => {
   it('skips an expired pending draft and a pending draft without an idempotency key', () => {
     addMeta();
     const host = oldHost();
-    host.localStorage.setItem(SCOPE, ACCOUNT);
     host.sessionStorage.setItem(PENDING, JSON.stringify(pendingDraft({ savedAt: NOW - 31 * 60_000 })));
     land(`/studio/explore#og_carry=${collectDraftCarry(host).value}`);
     expect(applyDraftCarry({ now: NOW }).skipped).toEqual([PENDING]);
@@ -388,12 +379,10 @@ describe('draft carry write-back on the merged host', () => {
 
     addMeta();
     const host = oldHost();
-    host.localStorage.setItem(SCOPE, ACCOUNT);
     host.sessionStorage.setItem(PENDING, JSON.stringify(pendingDraft({ returnTo: '//evil.example/x' })));
     host.sessionStorage.setItem(GUEST, JSON.stringify(guestDraft({ returnTo: 'https://apps.example.test/studios/game' })));
     land(`/studio/explore#og_carry=${collectDraftCarry(host).value}`);
     applyDraftCarry({ now: NOW });
-    confirmOwner();
     expect(readAuthPendingDraft(NOW)!.returnTo).toBe('/');
     expect(JSON.parse(session().getItem(GUEST)!).returnTo).toBe('/');
   });
@@ -423,12 +412,10 @@ describe('draft carry write-back on the merged host', () => {
   it('never lets a carried pending draft resume on its own', () => {
     addMeta();
     const host = oldHost();
-    host.localStorage.setItem(SCOPE, ACCOUNT);
     host.sessionStorage.setItem(PENDING, JSON.stringify(pendingDraft({ action: 'create_project', autoResume: true, returnTo: '/explore' })));
     land(`/studio/explore#og_carry=${collectDraftCarry(host).value}`);
     applyDraftCarry({ now: NOW });
     expect(JSON.parse(session().getItem(PENDING)!)).not.toHaveProperty('autoResume');
-    confirmOwner();
     expect(readAuthPendingDraft(NOW)!.autoResume).toBeUndefined();
   });
 

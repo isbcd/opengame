@@ -13,7 +13,8 @@ import {
   readDraftCarryHash,
   type DraftCarryArea,
 } from '../../../shared/draft-carry';
-import { PENDING_DRAFT_TTL_MS, STUDIO_DRAFT_OWNER_KEY, STUDIO_LOGOUT_REVISION } from '../../../shared/draft-carry';
+import { bindStudioStorage } from '../motion/studioDraftSession';
+import { PENDING_DRAFT_TTL_MS } from '../motion/authRecoveryStore';
 import { safeLocalStorage, safeSessionStorage } from './safeStorage';
 
 /**
@@ -158,7 +159,6 @@ function mergeValue(key: string, carried: string, context: MergeContext): string
       return null;
     }
     const current = parseRecord(existing);
-    if (!draft.owner || (current && current.owner !== draft.owner)) return null;
     if (current) {
       const currentAt = savedAt(current);
       const carriedAt = savedAt(draft);
@@ -239,7 +239,7 @@ export function applyDraftCarry(options: ApplyDraftCarryOptions = {}): DraftCarr
     const written: string[] = [];
     const skipped: string[] = [];
     const conversationKeys = Object.keys(payload.drafts).filter(key => key.startsWith(CARRY_CONVERSATION_DRAFT_PREFIX));
-    const scope = conversationScope(payload.drafts[CARRY_PRIVATE_SCOPE_KEY], areas.localStorage, conversationKeys.length > 0 || CARRY_PENDING_DRAFT_KEY in payload.drafts || CARRY_STUDIO_DRAFTS_KEY in payload.drafts);
+    const scope = conversationScope(payload.drafts[CARRY_PRIVATE_SCOPE_KEY], areas.localStorage, conversationKeys.length > 0 || CARRY_STUDIO_DRAFTS_KEY in payload.drafts);
     if (scope.write) {
       try {
         areas.localStorage!.setItem(CARRY_PRIVATE_SCOPE_KEY, scope.write);
@@ -257,23 +257,13 @@ export function applyDraftCarry(options: ApplyDraftCarryOptions = {}): DraftCarr
       }
       const storage = areas[draftCarryArea(key) ?? 'localStorage'];
       try {
-        if (key === CARRY_PENDING_DRAFT_KEY || key === CARRY_GUEST_SEND_DRAFT_KEY) {
-          const owner = parseRecord(carried)?.owner;
-          if (owner !== 'guest' && (!scope.allowed || owner !== payload.drafts[CARRY_PRIVATE_SCOPE_KEY])) {
-            skipped.push(key);
-            continue;
-          }
-        }
         if (storage && key === CARRY_STUDIO_DRAFTS_KEY) {
           const owner = areas.localStorage?.getItem(CARRY_PRIVATE_SCOPE_KEY) ?? null;
           if (!scope.allowed && (owner || payload.drafts[CARRY_PRIVATE_SCOPE_KEY])) {
             skipped.push(key);
             continue;
           }
-          const binding = JSON.stringify([owner, owner, areas.localStorage?.getItem(STUDIO_LOGOUT_REVISION)]);
-          const previous = storage.getItem(STUDIO_DRAFT_OWNER_KEY);
-          if (previous !== binding && (previous || storage.getItem(key))) { skipped.push(key); continue; }
-          storage.setItem(STUDIO_DRAFT_OWNER_KEY, binding);
+          bindStudioStorage(storage, areas.localStorage, owner);
         }
         const next = storage ? mergeValue(key, carried, { base, now, existing: storage.getItem(key) }) : null;
         if (storage && next !== null) {

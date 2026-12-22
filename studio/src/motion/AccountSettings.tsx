@@ -14,7 +14,7 @@ import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
-import { clearPrivateSwrCache, dispatchPrivateAccountChanged, suspendDraftIdentity, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
+import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
@@ -573,9 +573,9 @@ export function markHostedAccountSignedOut(): void {
   setPrivateSwrIdentity(null);
   publishHostedAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
 }
+
 /** Rejects summary reads from the previous account generation and makes the mounted hooks read the session again. */
 function rereadHostedAccount(): void {
-  suspendDraftIdentity();
   hostedAccountChange++;
   invalidateCloudAccountSummary();
   invalidateCloudBillingSummary();
@@ -661,7 +661,7 @@ export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummar
     setCloudAuthHint('authenticated');
     setMotionSignedIn(true);
     markAuthenticatedSession(true);
-    setPrivateSwrIdentity({ verified: Boolean(value.userId && value.activeWorkspace?.id),
+    setPrivateSwrIdentity({
       userId: value.userId ?? value.user?.email ?? 'signed-in',
       workspaceId: value.activeWorkspace?.id ?? 'default',
     });
@@ -774,7 +774,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
           if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
         }
         identityChanged = setPrivateSwrIdentity(value.state === 'signed-in' ? {
-          verified: Boolean(value.userId && value.activeWorkspace?.id), userId: value.userId ?? value.user?.email ?? 'signed-in', workspaceId: value.activeWorkspace?.id ?? 'default',
+          userId: value.userId ?? value.user?.email ?? 'signed-in', workspaceId: value.activeWorkspace?.id ?? 'default',
         } : null);
       }
       if (cloud) publishHostedAccount(value, checkingLogout?.source === 'resume' && !identityChanged);

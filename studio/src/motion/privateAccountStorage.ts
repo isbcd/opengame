@@ -13,6 +13,7 @@ export const HANDOFF_PRODUCTS_STORAGE_KEY = 'om.studio.products.handoff.v1';
 
 const PRIVATE_PREFIXES = [
   READ_TASK_RESULT_PREFIX,
+  'motion.conversation.draft.v1:',
   'opendesign.artifact-browser.v1:',
   'hf-studio-hidden-renders:',
   'hf-studio-ui-preferences:',
@@ -45,7 +46,7 @@ export function clearPrivateAccountStorage(storage: Storage, leavingAccount: boo
     // Guest remix selections support the existing guest-to-sign-in handoff.
     if (key === 'og.remix-flow.copies.v2:cloud:guest' || key === 'og.remix-flow.ai-themes.v1:cloud:guest') continue;
     if (PRIVATE_KEYS.has(key) || PRIVATE_PREFIXES.some(prefix => key.startsWith(prefix))
-      || (leavingAccount && (key === 'opengame.upgradeIntent.v1' || key === HANDOFF_PRODUCTS_STORAGE_KEY))) {
+      || (leavingAccount && (key === 'motion.home.draft.v1' || key === 'opengame.upgradeIntent.v1' || key === HANDOFF_PRODUCTS_STORAGE_KEY))) {
       keysToRemove.push(key);
     }
   }

@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -222,13 +221,9 @@ it.each([
 ])('creates the conversation at $endpoint before generating an artifact and retains it when generation fails', async ({ cloud, endpoint }) => {
   setCachedCloudDisklessMode(cloud);
   onTestFinished(() => setCachedCloudDisklessMode(null));
-  const { setPrivateSwrIdentity } = await import('./swrCache');
-  const { composerKey } = await import('./studioDraftSession');
-  if (cloud) setPrivateSwrIdentity({ userId: 'account', workspaceId: 'workspace' });
-  onTestFinished(() => setPrivateSwrIdentity(null));
   sessionStorage.removeItem('opendesign.session-error:new-session');
   await mount(async () => {});
-  safeLocalStorage()!.setItem(composerKey('motion.home.draft.v1'), 'New film');
+  localStorage.setItem('motion.home.draft.v1', 'New film');
   const original = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === endpoint && init?.method === 'POST') return new Response(JSON.stringify({ sessionId: 'new-session' }));
@@ -238,7 +233,7 @@ it.each([
   await act(() => workspace.startSession('New film', 'product-promo'));
   expect(writes().map(call => call[0])).toEqual([endpoint, `${endpoint}/new-session/artifacts`]);
   expect(navigate).toHaveBeenCalledWith('/editor?session=new-session');
-  expect(safeLocalStorage()!.getItem(composerKey('motion.home.draft.v1'))).toBeNull();
+  expect(localStorage.getItem('motion.home.draft.v1')).toBeNull();
   expect(sessionStorage.getItem('opendesign.session-error:new-session')).toBe('Generation failed');
 });
 it('activates the viewer when an external Agent produces an artifact for an open empty conversation', async () => {
@@ -879,44 +874,4 @@ it('preserves existing projects when a rename PATCH response omits the catalog p
   expect(ok).toBe(true);
   expect(Array.isArray(workspace.projects)).toBe(true);
   expect(workspace.projects.map(project => project.id)).toEqual([first]);
-});
-
-it.each(['save', 'status', 'creation'])('stops a draft on an account switch during %s', async stage => {
-  const { setPrivateSwrIdentity } = await import('./swrCache');
-  const { saveAuthPendingDraft, readAuthPendingDraft } = await import('./authRecoveryStore');
-  const switchTo = (userId: string) => setPrivateSwrIdentity({ userId, workspaceId: 'w' });
-  switchTo('a');
-  onTestFinished(() => { setPrivateSwrIdentity(null); safeSessionStorage()!.clear(); });
-  const draft = saveAuthPendingDraft({ action: 'start_session', instruction: 'private A', templateId: 'private-template' });
-  const pause = Promise.withResolvers<void>();
-  const reached = Promise.withResolvers<void>();
-  const hold = () => { reached.resolve(); return pause.promise; };
-  await mount(stage === 'save' ? hold : async () => {});
-  const posted: string[] = [];
-  let switched = false;
-  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
-    if (init?.method === 'POST') {
-      if (switched) posted.push(String(init.body));
-      if (stage === 'creation' && url.endsWith('/sessions')) {
-        await hold();
-        return Response.json({ sessionId: 'created' });
-      }
-    } else if (stage === 'status' && url.includes('/project/status')) await hold();
-    return Response.json(status);
-  });
-  await act(async () => {
-    const result = stage === 'creation'
-      ? workspace.startSession(draft.instruction, draft.templateId, 'motion', draft.idempotencyKey)
-      : workspace.create(draft.instruction, draft.idempotencyKey);
-    await reached.promise;
-    switched = true;
-    switchTo('b');
-    pause.resolve();
-    await result;
-  });
-  expect(posted).toEqual([]);
-  expect(navigate).not.toHaveBeenCalled();
-  expect(readAuthPendingDraft()).toBeNull();
-  act(() => { switchTo('a'); });
-  expect(readAuthPendingDraft()).toEqual(draft);
 });

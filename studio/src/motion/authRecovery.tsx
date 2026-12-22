@@ -1,4 +1,3 @@
-import { useDraftOwner } from './studioDraftSession';
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -15,7 +14,6 @@ import {
   currentReturnToPath,
   hadAuthenticatedSession,
   hasPreservedUnsavedDraft,
-  isCurrentDraft,
   isHomeBriefDraftAction,
   matchesAuthReturnPath,
   readAuthPendingDraft,
@@ -58,7 +56,6 @@ export function AuthRecoveryNotice({
     restoreHomeDraftIfMissing(draft);
     return draft;
   });
-  const owner = useDraftOwner();
   const [resuming, setResuming] = useState(false);
 
   useEffect(() => {
@@ -93,7 +90,6 @@ export function AuthRecoveryNotice({
       restoreHomeDraftIfMissing(draft);
       setPendingDraft(draft);
     };
-    onPendingDraftChanged();
     window.addEventListener(AUTH_RECOVERY_EVENT, onRecovery);
     window.addEventListener('motion:account-changed', onAccountChanged);
     window.addEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, onPendingDraftChanged);
@@ -106,10 +102,9 @@ export function AuthRecoveryNotice({
       window.removeEventListener(WORKSPACE_LOCATION_CHANGED, onLocationChanged);
       window.removeEventListener('popstate', onLocationChanged);
     };
-  }, [owner]);
+  }, []);
 
   const handleSignIn = useCallback(() => {
-    if (pendingDraft && !isCurrentDraft(pendingDraft)) return;
     const targetReturnTo = recovery?.returnTo ?? pendingDraft?.returnTo ?? currentReturnToPath();
     if (!readAuthPendingDraft() && hasPreservedUnsavedDraft(recovery, pendingDraft)) {
       saveAuthPendingDraft({
@@ -142,11 +137,11 @@ export function AuthRecoveryNotice({
   }, [onRetry]);
 
   const handleResumeDraft = useCallback(async () => {
-    if (!pendingDraft || !isCurrentDraft(pendingDraft) || resuming || !matchesAuthReturnPath(pendingDraft.returnTo)) return;
+    if (!pendingDraft || resuming || !matchesAuthReturnPath(pendingDraft.returnTo)) return;
     setResuming(true);
     try {
       const ok = onResumePendingDraft ? await onResumePendingDraft(pendingDraft) : true;
-      if (ok && isCurrentDraft(pendingDraft)) {
+      if (ok) {
         clearAuthPendingDraft();
         setPendingDraft(null);
       }
@@ -156,9 +151,9 @@ export function AuthRecoveryNotice({
   }, [pendingDraft, resuming, onResumePendingDraft]);
 
   const handleDiscardDraft = useCallback(() => {
-    if (pendingDraft && isCurrentDraft(pendingDraft)) clearAuthPendingDraft();
+    clearAuthPendingDraft();
     setPendingDraft(null);
-  }, [pendingDraft]);
+  }, []);
 
   if (recovery) {
     const isUnavailable = recovery.kind === 'auth_unavailable';
@@ -207,7 +202,7 @@ export function AuthRecoveryNotice({
   }
 
   const canManuallyResume = Boolean(
-    pendingDraft && isCurrentDraft(pendingDraft) && !isHomeBriefDraftAction(pendingDraft.action) && matchesAuthReturnPath(pendingDraft.returnTo) &&
+    pendingDraft && !isHomeBriefDraftAction(pendingDraft.action) && matchesAuthReturnPath(pendingDraft.returnTo) &&
       (pendingDraft.templateId ||
         pendingDraft.instruction ||
         pendingDraft.action === 'create_project' ||

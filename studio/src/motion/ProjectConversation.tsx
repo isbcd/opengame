@@ -9,20 +9,12 @@ import { MotionIcon } from './icons';
 import { motionApi } from './useWorkspace';
 import { sessionHref } from './workspaceRouting';
 import { useWorkspaceChrome } from './WorkspaceFrame';
-import { composerKey, draftOwner, useDraftOwner } from './studioDraftSession';
 import { ModePicker } from './ModePicker';
 
 function useDraft(key: string) {
-  const owner = useDraftOwner(), slot = composerKey(key, owner);
-  const current = () => !!owner && owner === draftOwner();
-  const read = () => { try { return current() ? localStorage.getItem(slot) || '' : ''; } catch { return ''; } };
-  const [draft, setDraft] = useState(() => ({ slot, value: read() }));
-  function update(value: string) {
-    if (!current()) return;
-    setDraft({ slot, value });
-    try { if (value) localStorage.setItem(slot, value); else localStorage.removeItem(slot); } catch {}
-  }
-  return [draft.slot === slot ? draft.value : read(), update, current] as const;
+  const [draft, setDraft] = useState(() => { try { return localStorage.getItem(key) || ''; } catch { return ''; } });
+  function update(value: string) { setDraft(value); try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch {} }
+  return [draft, update] as const;
 }
 function submitShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
   if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
@@ -31,8 +23,8 @@ function submitShortcut(event: KeyboardEvent<HTMLTextAreaElement>) {
 export function HomeComposer({ template, onClear }: { template?: GalleryTemplate; onClear: () => void }) {
   const { t } = useI18n();
   const { workspace, switchingDisabled, openConnections } = useWorkspaceChrome();
-  const [draft, setDraft, current] = useDraft('motion.home.draft.v1');
-  return <div className="motion-home-composer"><form className="motion-composer" onSubmit={event => { event.preventDefault(); if (current() && (draft.trim() || template) && !switchingDisabled) void workspace.startSession(draft.trim() || undefined, template?.id); }}>
+  const [draft, setDraft] = useDraft('motion.home.draft.v1');
+  return <div className="motion-home-composer"><form className="motion-composer" onSubmit={event => { event.preventDefault(); if ((draft.trim() || template) && !switchingDisabled) void workspace.startSession(draft.trim() || undefined, template?.id); }}>
     {template && <div className="motion-selected-template"><MotionIcon name="film" /><span>{template.title}</span><IconButton variant="ghost" type="button" className="motion-icon-button" aria-label={t('Remove template')} title={t('Remove template')} onClick={onClear} icon={<MotionIcon name="close" size={13} />} /></div>}
     <textarea id="home-creative-request" maxLength={8000} aria-label={t('Creative request')} placeholder={t('Describe your video…')} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={submitShortcut} disabled={workspace.busy} />
     <div className="motion-composer-tools"><ModePicker /><Button variant="plain" type="button" className="motion-button motion-button-quiet" onClick={() => document.getElementById('home-template-title')?.scrollIntoView({ behavior: 'smooth' })}><MotionIcon name="grid" />{t('Templates')}</Button><Button variant="plain" type="button" className="motion-button motion-button-quiet" onClick={() => openConnections('home_composer')}><MotionIcon name="plug" />{t('Connect Agent')}</Button><Button variant="plain" className="motion-button motion-button-primary motion-composer-submit" disabled={switchingDisabled || (!draft.trim() && !template)}><MotionIcon name="arrow-up" /><span>{t('Start conversation')}</span></Button></div>
@@ -43,7 +35,7 @@ export function ProjectConversation({ sessionId, onOpenArtifact }: { sessionId: 
   const { t, formatDate } = useI18n();
   const { workspace, openConnections, switchingDisabled } = useWorkspaceChrome();
   const [conversation, setConversation] = useState<SessionDetail | null>(null);
-  const [draft, setDraft, current] = useDraft(`motion.conversation.draft.v1:${sessionId}`);
+  const [draft, setDraft] = useDraft(`motion.conversation.draft.v1:${sessionId}`);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [attempt, retry] = useState(0);
@@ -70,7 +62,7 @@ export function ProjectConversation({ sessionId, onOpenArtifact }: { sessionId: 
   useEffect(() => { scroll.current?.scrollTo?.({ top: scroll.current.scrollHeight }); }, [conversation?.messages.length]);
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!current() || sending.current || switchingDisabled || !conversation || !draft.trim()) return;
+    if (sending.current || switchingDisabled || !conversation || !draft.trim()) return;
     sending.current = true; setBusy(true); setError(''); setFeedback('');
     const content = draft.trim();
     if (pending.current?.content !== content) pending.current = { id: crypto.randomUUID(), content };
