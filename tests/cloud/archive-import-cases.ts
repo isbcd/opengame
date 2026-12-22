@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { it } from 'node:test';
 import type { NodeLensClient, NodeSpanHandle } from '@powerformer/lens/node';
+import { Context } from 'hono';
 import type { CloudTrackingHandle } from '../../src/cloud-tracking.ts';
 import type { WorkUsableMilestoneService } from '../../src/services/work-usable-milestones.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
@@ -9,6 +10,7 @@ import { apiUrl } from '../../shared/api-paths.ts';
 import { ARCHIVE_MANIFEST_NAME, buildProjectZip } from '../../src/services/project-archive-service.ts';
 import { sha256Hex } from '../../src/studio/etag.ts';
 import { createArchivesRouter } from '../../src/routes/archives.ts';
+import { archiveImportTiming } from '../../src/routes/archive-import-timing.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { InMemoryVirtualProject } from '../../src/studio/virtual-project-store.ts';
 import type { createHarness as createFixture } from './version-optimistic-lock.test.ts';
@@ -61,7 +63,10 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
     assert.equal(tooLarge.event.code, 'INVALID_ARGUMENT');
   });
 
-  for (const fault of ['info', 'warn', 'setAttributes', 'setStatus', 'start', 'in-flight', 'finish', 'clock', 'tracking', 'milestone']) {
+  for (const fault of [
+    'info', 'warn', 'setAttributes', 'setStatus', 'start', 'in-flight', 'finish', 'clock',
+    'tracking', 'milestone', 'async milestone',
+  ]) {
     it(`preserves import responses and writes once when ${fault} fails`, async (t) => {
       const h = createHarness();
       let failures = 0;
@@ -87,7 +92,12 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
           },
         } as unknown as NodeLensClient,
         cloudTracking: { trackWorkCreated: () => inject('tracking') } as unknown as CloudTrackingHandle,
-        workUsableMilestones: { recordWorkCreated: () => inject('milestone') } as unknown as WorkUsableMilestoneService,
+        workUsableMilestones: {
+          recordWorkCreated() {
+            inject('milestone');
+            return Promise.resolve().then(() => inject('async milestone'));
+          },
+        } as unknown as WorkUsableMilestoneService,
       });
       const calls = t.mock.method(h.archives, 'importProjects');
       const uploads = t.mock.method(h.storage, 'putBlobIfAbsent');
@@ -116,6 +126,23 @@ export function registerArchiveImportCases(createHarness: typeof createFixture) 
       assert.equal(h.pgClient.rows('projects').length, 1);
     });
   }
+
+  it('propagates the original downstream rejection even when span cleanup fails', async () => {
+    const timing = archiveImportTiming({
+      lens: {
+        startSpan(_name: string, run: () => Promise<void>) {
+          return run().finally(() => { throw new Error('span cleanup failed'); });
+        },
+      } as unknown as NodeLensClient,
+    });
+    const downstream = new Error('write failed');
+    let calls = 0;
+    await assert.rejects(async () => timing(new Context(new Request('http://localhost/')), async () => {
+      calls++;
+      throw downstream;
+    }), error => error === downstream);
+    assert.equal(calls, 1);
+  });
 
   it('keeps phase callbacks out of the import and storage error paths', async () => {
     const h = createHarness();

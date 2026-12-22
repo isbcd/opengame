@@ -362,10 +362,7 @@ export class WorkspaceService {
     return toProjectSummaryDetail(row);
   }
 
-  /**
-   * Create a brand-new project (and optional session) backed strictly by S3 CAS + PG v1 baseline.
-   * Uploads all new workspace blobs to S3 CAS BEFORE starting the PostgreSQL transaction.
-   */
+  /** Upload the project's workspace blobs to S3 CAS before starting the PostgreSQL transaction. */
   async createProject(
     ctx: AuthContext, input: CreateProjectInput = {},
     onPhase?: (phase: 'storage' | 'create') => void,
@@ -410,10 +407,7 @@ export class WorkspaceService {
           metadata: file.metadata,
         });
       } else {
-        const buffer =
-          file.data !== undefined
-            ? file.data
-            : Buffer.from(file.content ?? '', 'utf8');
+        const buffer = file.data !== undefined ? file.data : Buffer.from(file.content ?? '', 'utf8');
         const sha256 = sha256Hex(buffer);
         const mimeType = file.mimeType ?? getMimeType(safePath);
         const isText = file.isText ?? (file.content !== undefined || isTextProjectPath(safePath));
@@ -450,7 +444,6 @@ export class WorkspaceService {
         })
       : null;
 
-    // Upload all new workspace blobs to S3 CAS BEFORE PG transaction.
     observeArchiveImport(() => onPhase?.('storage'));
     for (const upload of toUpload.values()) {
       await this.storage.putBlobIfAbsent(upload.s3Key, upload.buffer, upload.mimeType);

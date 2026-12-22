@@ -82,14 +82,13 @@ export function archiveImportTiming(deps: { lens?: NodeLensClient; logger?: Logg
       }
     };
     if (!deps.lens) return run();
-    // A tracer can fail before calling us, while next() runs, or on span close.
-    // Always return the original middleware promise, including its rejection.
+    // Keep the original middleware promise even if the tracer fails after invoking next().
     let execution: Promise<void> | undefined;
     const once = (span?: NodeSpanHandle) => execution ??= run(span);
     try {
       await deps.lens.startSpan('project-archive.import', once);
     } catch {
-      // Fall back only if the tracer never started the request.
+      // fail-open: Run without tracing only if the tracer never started the request.
     }
     return once();
   });
