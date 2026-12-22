@@ -26,6 +26,7 @@ import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
 import * as tracking from './pageTracking';
 import { creationKinds } from './AssetCreationVisuals';
 import { WorkspaceSearchPreview } from './WorkspaceSearchPreview';
+import { prepareStudioSearchCatalog } from './workspaceSearchCatalog';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { assetRequest } from './assetClient';
 import { mediaLabels, modelDestination, sceneDestination, studioIconTone, supportsScene } from './creativeStudios';
@@ -749,27 +750,7 @@ export default function WorkspaceSearchResults({
     [coveredTemplates, t],
   );
 
-  const uniqueStudios = useMemo(() => {
-    const seen = new Set<string>();
-    return creativeStudios.filter(studio => {
-      const label = t(studio.title);
-      if (seen.has(label)) return false;
-      seen.add(label);
-      return true;
-    });
-  }, [t]);
-
-  const indexedStudios = useMemo(
-    () => uniqueStudios.map(studio => ({
-      item: studio,
-      doc: prepareSearchDocument({
-        id: studio.id,
-        title: t(studio.title),
-        aliases: [studio.title, studio.id],
-      }),
-    })),
-    [uniqueStudios, t],
-  );
+  const studioSearch = useMemo(() => prepareStudioSearchCatalog(t), [t]);
 
   const indexedCommunities = useMemo(
     () => exploreCommunities.map(feed => ({
@@ -937,8 +918,8 @@ export default function WorkspaceSearchResults({
     });
 
     const studioItems: SearchPaletteItem[] = (query
-      ? rankPreparedSearchResults(indexedStudios, query).map(({ item }) => item)
-      : uniqueStudios
+      ? rankPreparedSearchResults(studioSearch.indexed, query).map(({ item }) => item)
+      : studioSearch.items
     ).map(studio => ({
       key: `studio:${studio.id}`,
       id: studio.id,
@@ -1118,10 +1099,9 @@ export default function WorkspaceSearchResults({
     indexedCommunities,
     indexedModels,
     indexedQuickActions,
-    uniqueStudios,
+    studioSearch,
     indexedScenes,
     indexedSkills,
-    indexedStudios,
     indexedTemplates,
     indexedWorkflows,
     inline,

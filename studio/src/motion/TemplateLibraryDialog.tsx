@@ -56,11 +56,9 @@ import type { DetailView, FilterAction, FilterGroup, Placement, Sort } from './t
 import { hasDismissedLocalAgentHandoff, TemplateAiMediaPrepStrip, TemplateCopiedHandoffCard, TemplateHandoffSteps, TemplateOpenRecovery, type TemplateOpenProgress } from './TemplateHandoffInfo';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { TemplateDetailReview, TemplateProductionNotes, TemplateGuideReview, TemplateReviewSpecs } from './TemplateDetailReview';
-import { templateHandoffEnabled, templateHandoffPrompt, preparedTemplateProjects, pendingTemplateProjects, rememberTemplateRequest, forgetTemplateRequest, TemplatePreparationBlockedError, findPreparedTemplate, type PreparedTemplateProject } from './templateHandoff';
+import { templateHandoffEnabled, templateHandoffPrompt, preparedTemplateProjects, pendingTemplateProjects, rememberTemplateRequest, forgetTemplateRequest, TemplatePreparationBlockedError, findPreparedTemplate, requestTemplateSuperAgent, type PreparedTemplateProject } from './templateHandoff';
 import { useAccountSummary } from './AccountSettings';
-import { currentReturnToPath, saveAuthPendingDraft } from './authRecoveryStore';
-import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
-import { isKnownCloudGuest } from '../utils/cloudRuntime';
+import { openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 
 type Filters = Partial<Record<Facet, string[]>>;
 type CampaignSearch = { query: string; filter: BlackFridayFilter };
@@ -863,21 +861,7 @@ export function TemplateLibraryDialog(props: Props) {
             </header>{(manualCopy ? <textarea className={styles.manualCopy} readOnly rows={8} value={manualCopy} aria-label={t('Content to copy')} onFocus={event => event.currentTarget.select()} /> : prompt ? <p className={promptExpanded ? styles.fullInstruction : styles.shortInstruction}>{prompt}</p> : promptError ? <div className={styles.promptFailure} role="status">{t('Could not load the instruction.')}<Button variant="plain" onClick={() => retryPrompt(value => value + 1)}>{t('Retry')}</Button></div> : <div className={styles.promptSkeleton} role="status" aria-label={t('Loading instruction…')}>{[100, 94, 100, 86, 62].map((width, index) => <Skeleton key={index} style={{ width: `${width}%`, height: 10 }} />)}</div>)}<Button variant="plain" disabled={!prompt} className={`om-text-link ${styles.expandInstruction}`} data-quiet aria-expanded={promptExpanded} onClick={() => { tracking.reportInstructionExpanded(preview, !promptExpanded, detailView.current); setPromptExpanded(!promptExpanded); }}>{t(promptExpanded ? 'Show less' : 'Show instruction')}<MotionIcon name="chevron-down" size={14} /></Button></section>}
             {!handoffPreview && <div className={styles.actions}>
               {isEditableTemplate(preview) && <Button variant="ghost" className="om-button h-auto" data-primary disabled={props.busy || props.openingDisabled} onClick={() => { tracking.reportUseClicked(preview, 'open_edit', detailView.current); closeDetail(); props.onOpen(preview.id); }}>{t('Open and edit')}<MotionIcon name="arrow-up-right" size={16} /></Button>}
-              {chrome?.openInSuperAgent && <Button variant="ghost" className="om-button h-auto" onClick={() => {
-  tracking.reportTemplateSuperAgentClicked(preview, detailView.current);
-  if (props.guestMode || chrome?.guestMode || isKnownCloudGuest()) {
-    const returnTo = currentReturnToPath();
-    const persistDraft = () => saveAuthPendingDraft({ action: 'use_template', templateId: preview.id, returnTo });
-    if (!hasEntitlementModalListeners() && chrome?.startGuestSignIn) {
-      chrome.startGuestSignIn({ action: 'use_template', templateId: preview.id, hookId: 'template_use' });
-      return;
-    }
-    persistDraft();
-    openEntitlementModal({ mode: 'guest', hookId: 'template_use', returnTo, preferPopup: true, attribution: { studioId: 'motion' }, onBeforeAuthRedirect: persistDraft });
-    return;
-  }
-  openLatest.current = false; detail.current?.close(); dialog.current?.close(); chrome.openInSuperAgent!(buildSuperAgentHandoff({ kind: 'motion-template', id: preview.id, title: preview.title, subtitle: preview.subtitle || preview.collection, previewUrl: preview.posterUrl, workflow: templateWorkflow(preview), tags: preview.tags }, { hiddenInstructions: prompt || undefined, locale, autoSend: true }));
-}}><RemixIcon name="sparkling-line" size={16} />{t('Run in Super Agent')}</Button>}
+              {chrome?.openInSuperAgent && <Button variant="ghost" className="om-button h-auto" onClick={() => { tracking.reportTemplateSuperAgentClicked(preview, detailView.current); requestTemplateSuperAgent({ guestMode: props.guestMode, chrome, templateId: preview.id, onOpen: () => { openLatest.current = false; detail.current?.close(); dialog.current?.close(); chrome.openInSuperAgent!(buildSuperAgentHandoff({ kind: 'motion-template', id: preview.id, title: preview.title, subtitle: preview.subtitle || preview.collection, previewUrl: preview.posterUrl, workflow: templateWorkflow(preview), tags: preview.tags }, { hiddenInstructions: prompt || undefined, locale, autoSend: true })); } }); }}><RemixIcon name="sparkling-line" size={16} />{t('Run in Super Agent')}</Button>}
               {externalAgentSetup && <div className={styles.recreateActions}>
                 <Button variant="ghost" className="om-button h-auto" data-primary={!isEditableTemplate(preview) || undefined} disabled={!prompt} onClick={() => void copy()}>{t(cloudWeb ? 'Copy for local Agent' : 'Recreate template')}<MotionIcon name="sparkles" size={16} /></Button>
                 <Tooltip withinDialog wrap label={t('Recreate and submit')}><IconButton variant="plain" className={`om-button ${styles.submitTemplate}`} disabled={!prompt} onClick={() => void copy(true)} aria-label={t('Recreate and submit')} icon={<MotionIcon name="git-branch" size={17} />} /></Tooltip>
@@ -907,21 +891,7 @@ export function TemplateLibraryDialog(props: Props) {
               {externalAgentSetup && copiedHandoff && <TemplateCopiedHandoffCard mode={cloudWeb ? 'cloud' : 'local'} onOpenConnections={chrome ? () => { closeDetail(); chrome.openConnections('home_composer'); } : undefined} onDismiss={() => setCopiedHandoff(false)} />}
               <div className={styles.handoffActions}>
                 {isEditableTemplate(preview) && <><p>{t('A separate project keeps your current work intact. Replace the sample content after opening.')}</p><Button variant="ghost" className="om-button h-auto" data-primary disabled={props.busy || props.openingDisabled || ['creating', 'opening', 'unknown'].includes(projectProgress[preview.id]?.state)} onClick={() => void prepareProject(preview)}>{t(projectProgress[preview.id]?.state === 'creating' ? 'Creating project…' : projectProgress[preview.id]?.state === 'opening' ? 'Opening project…' : projectProgress[preview.id]?.result ? 'Continue editing this project' : 'Open and edit')}<MotionIcon name="arrow-up-right" size={16} /></Button></>}
-                {chrome?.openInSuperAgent && <Button variant="ghost" className="om-button h-auto" onClick={() => {
-  tracking.reportTemplateSuperAgentClicked(preview, detailView.current);
-  if (props.guestMode || chrome?.guestMode || isKnownCloudGuest()) {
-    const returnTo = currentReturnToPath();
-    const persistDraft = () => saveAuthPendingDraft({ action: 'use_template', templateId: preview.id, returnTo });
-    if (!hasEntitlementModalListeners() && chrome?.startGuestSignIn) {
-      chrome.startGuestSignIn({ action: 'use_template', templateId: preview.id, hookId: 'template_use' });
-      return;
-    }
-    persistDraft();
-    openEntitlementModal({ mode: 'guest', hookId: 'template_use', returnTo, preferPopup: true, attribution: { studioId: 'motion' }, onBeforeAuthRedirect: persistDraft });
-    return;
-  }
-  openLatest.current = false; detail.current?.close(); dialog.current?.close(); chrome.openInSuperAgent!(buildSuperAgentHandoff({ kind: 'motion-template', id: preview.id, title: preview.title, subtitle: preview.subtitle || preview.collection, previewUrl: preview.posterUrl, workflow: templateWorkflow(preview), tags: preview.tags }, { hiddenInstructions: prompt || undefined, locale, autoSend: true }));
-}}><RemixIcon name="sparkling-line" size={16} />{t('Run in Super Agent')}</Button>}
+                {chrome?.openInSuperAgent && <Button variant="ghost" className="om-button h-auto" onClick={() => { tracking.reportTemplateSuperAgentClicked(preview, detailView.current); requestTemplateSuperAgent({ guestMode: props.guestMode, chrome, templateId: preview.id, onOpen: () => { openLatest.current = false; detail.current?.close(); dialog.current?.close(); chrome.openInSuperAgent!(buildSuperAgentHandoff({ kind: 'motion-template', id: preview.id, title: preview.title, subtitle: preview.subtitle || preview.collection, previewUrl: preview.posterUrl, workflow: templateWorkflow(preview), tags: preview.tags }, { hiddenInstructions: prompt || undefined, locale, autoSend: true })); } }); }}><RemixIcon name="sparkling-line" size={16} />{t('Run in Super Agent')}</Button>}
                 {externalAgentSetup && <div className={styles.recreateActions}>
                   <Button variant="ghost" className="om-button h-auto" data-primary={!isEditableTemplate(preview) || undefined} disabled={!prompt} onClick={() => void copy()}>{t(cloudWeb ? 'Copy for local Agent' : 'Recreate this template')}<MotionIcon name="sparkles" size={16} /></Button>
                   <Tooltip withinDialog wrap label={t('Contribute a template')} description={t('Copy contribution instructions for source, a preview and credits.')}>

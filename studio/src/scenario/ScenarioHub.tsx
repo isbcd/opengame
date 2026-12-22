@@ -12,19 +12,11 @@ import { buildSuperAgentHandoff, type SuperAgentHandoffPayload } from '../../../
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
-import {
-  clearAuthPendingDraft,
-  currentReturnToPath,
-  matchesAuthReturnPath,
-  readAuthPendingDraft,
-  saveAuthPendingDraft,
-} from '../motion/authRecoveryStore';
-import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { isKnownCloudGuest, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
+import { useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { AssetDraft } from '../motion/AssetComposer';
@@ -54,9 +46,10 @@ import {
   type AdsVerticalTrack,
 } from './AdsTemplateCollection';
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
-import { reportAdsClick, reportAdsHubPageView } from './adsTracking';
+import { reportAdsHubPageView } from './adsTracking';
 import { curatedAdArtwork, type CuratedAdTemplate } from './curatedAdTemplates';
 import { scenarioClient } from './scenarioClient';
+import { handleScenarioBriefAccess, initialScenarioHeroUrl } from './scenarioBriefAccess';
 import type { StudioSceneId } from './scenarioStudios';
 import '../../../packages/design-system/studio/discovery.css';
 import '../motion/sceneDiscovery.css';
@@ -167,14 +160,7 @@ export function ScenarioHub({
     if (category === 'role') return 'social';
     return draft?.brief.current?.scene ?? 'all';
   });
-  const [heroUrl, setHeroUrl] = useState(() => {
-    if (draft?.brief.current?.heroUrl) return draft.brief.current.heroUrl;
-    const pending = readAuthPendingDraft();
-    if (pending?.action === 'create_brief' && pending.instruction && matchesAuthReturnPath(pending.returnTo)) {
-      return pending.instruction;
-    }
-    return '';
-  });
+  const [heroUrl, setHeroUrl] = useState(() => initialScenarioHeroUrl(draft?.brief.current?.heroUrl));
   useLayoutEffect(() => {
     if (draft) draft.brief.current = { heroUrl, agentFollowUp: '', verticalTrack, scene };
   }, [draft, heroUrl, verticalTrack, scene]);
@@ -325,58 +311,7 @@ export function ScenarioHub({
     const activeStyleLabel = t(activeHeroStyle.labelKey);
     const activeStyleSub = t(activeHeroStyle.subKey);
 
-    reportAdsClick('ads_hero', 'try_prompt', {
-      sceneId: targetId,
-      promptEdited: Boolean(trimmed || hasPhoto),
-    });
-
-    if (cloudGuest || chrome?.guestMode || isKnownCloudGuest()) {
-      const returnTo = currentReturnToPath();
-      const persistDraft = () => {
-        if (!trimmed) return;
-        saveAuthPendingDraft({
-          action: 'create_brief',
-          instruction: trimmed,
-          returnTo,
-        });
-      };
-      if (hasEntitlementModalListeners()) {
-        // Save before popup sign-in too so remounts triggered by accountEpoch still restore the draft.
-        persistDraft();
-        openEntitlementModal({
-          mode: 'guest',
-          hookId: 'studio_generate',
-          returnTo,
-          preferPopup: true,
-          attribution: { studioId: 'ads' },
-          onBeforeAuthRedirect: persistDraft,
-        });
-        return;
-      }
-      if (chrome?.startGuestSignIn) {
-        chrome.startGuestSignIn({
-          action: 'create_brief',
-          instruction: trimmed || undefined,
-          hookId: 'studio_generate',
-        });
-        return;
-      }
-      persistDraft();
-      openEntitlementModal({
-        mode: 'guest',
-        hookId: 'studio_generate',
-        returnTo,
-        preferPopup: true,
-        attribution: { studioId: 'ads' },
-        onBeforeAuthRedirect: persistDraft,
-      });
-      return;
-    }
-
-    const pendingBrief = readAuthPendingDraft();
-    if (pendingBrief?.action === 'create_brief' && matchesAuthReturnPath(pendingBrief.returnTo)) {
-      clearAuthPendingDraft();
-    }
+    if (handleScenarioBriefAccess({ cloudGuest, chrome, instruction: trimmed, targetId, promptEdited: Boolean(trimmed || hasPhoto) })) return;
 
     if (chrome?.openInSuperAgent) {
       setHeroSubmitting(true);

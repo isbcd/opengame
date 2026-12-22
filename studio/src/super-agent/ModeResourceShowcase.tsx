@@ -111,7 +111,8 @@ import speakerStudioRef from '../motion/scene-art/speaker-studio.webp';
 import { sceneExamples } from '../motion/sceneShowcase';
 import { motionSkills, skillCategories, type MotionSkill, type SkillCategory } from '../motion/skillCatalog';
 import { templateCollectionFacets, templatesInCollection, type TemplateCollection } from '../motion/templateCollections';
-import { aiTechnologyIndustry, purposeOrder } from '../motion/templateDiscoveryTaxonomy';
+import { purposeOrder } from '../motion/templateDiscoveryTaxonomy';
+import { motionResourceFilterOptions } from './motionResourceFilters';
 import { useCoveredTemplates } from '../motion/useCoveredTemplates';
 import {
   designScenarioOptionsPatch,
@@ -1359,28 +1360,7 @@ export function ModeResourceShowcase({
       : mode;
   // Build real categories & live counts per mode.
   const filters = useMemo<FilterOption[]>(() => {
-    const motionGraphicsFilters = (): FilterOption[] => {
-      const hasFull = Boolean(coveredMotion.catalog);
-      return [
-        { id: 'all', label: 'All', count: hasFull ? motionCatalog.length : undefined },
-        { id: 'top-100-brands', label: 'TOP 100 brands' },
-        ...motionPurposes
-          .map(purpose => ({
-            id: `purpose:${purpose}`,
-            label: purpose,
-            count: hasFull ? templatesInCollection(motionCatalog, `purpose:${purpose}` as TemplateCollection).length : undefined,
-          }))
-          .filter(item => item.count === undefined || item.count > 0 || activeFilter === item.id),
-        ...(() => {
-          const aiCount = hasFull ? templatesInCollection(motionCatalog, 'ai-technology').length : undefined;
-          return aiCount === undefined || aiCount > 0 || activeFilter === 'ai-technology'
-            ? [{ id: 'ai-technology', label: aiTechnologyIndustry, count: aiCount }]
-            : [];
-        })(),
-        { id: 'skills', label: 'Skill library', count: motionSkills.length },
-        { id: 'brand-kit', label: 'Brand Kits' },
-      ];
-    };
+    const motionGraphicsFilters = (): FilterOption[] => motionResourceFilterOptions({ hasFull: Boolean(coveredMotion.catalog), motionCatalog, motionPurposes, motionSkillCount: motionSkills.length, activeFilter });
     const pureVideoFilters = (): FilterOption[] => [
       { id: 'all-media', label: 'All video', count: buildCinemaCardsByCategory('all-media', isZh).length },
       { id: 'cinema', label: 'Cinema Studio', count: cinemaTemplates.length },
