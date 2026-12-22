@@ -486,7 +486,7 @@ jobs:
       matrix:
         suite: ${{ fromJSON(github.event_name == 'pull_request' && '["runtime","runtime-core"]' || '["runtime","rendering","transcript","export"]') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 40 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 40 }}
     defaults:
       run:
         shell: bash

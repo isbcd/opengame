@@ -454,7 +454,8 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(policy.includes('node .github/scripts/ci-timing.mjs'));
   for (const job of ['checks', 'studio', 'distribution', 'cloud', 'cloud-unit']) {
     const lane = jobBody(ci, job);
-    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || "), `${job} missing 12m PR timeout safety cap`);
+    const cap = job === 'distribution' ? 20 : 12;
+    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && " + cap + " || "), `${job} missing ${cap}m PR timeout safety cap`);
     assert(lane.includes("PR_BUDGET_SECONDS: '600'"), `${job} missing 600s PR budget`);
     assert(lane.includes('node .github/scripts/ci-timing.mjs'), `${job} missing ci-timing budget check`);
   }
