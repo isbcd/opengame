@@ -8,7 +8,6 @@ import { classifyAudioKind, isAudioKind } from '../../shared/audio-kind.ts';
 import {
   computeProjectRevision,
   isSha256Hex,
-  isUuid,
   projectPath,
   validateStableRequestId,
   type SourceFile,
@@ -19,6 +18,8 @@ import type { ProjectEvent } from '../contracts/events.ts';
 import type { BlobMetadata, MultipartPartInfo, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
 import type { Database, DbTransaction } from '../db/client.ts';
+import { createLibraryQuotaGuard, type LibraryQuotaGuard } from './library-quota-ledger.ts';
+import { requireUuid, validateMimeType, validateSafeFilename } from './asset-library-validation.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import {
   assets,
@@ -97,6 +98,8 @@ export interface AssetLibraryServiceDeps {
   readonly presignPutTtlSec?: number;
   /** Shelf store of library files; versions without a Shelf location are read from S3. */
   readonly library?: LibraryFileStore | null;
+  /** Library storage quota gate (OPEND-8106); defaults to an observe-only guard. */
+  readonly libraryQuota?: LibraryQuotaGuard;
 }
 
 export interface CreateUploadTicketInput {
@@ -384,37 +387,6 @@ function validateAssetName(value: unknown): string {
   return value.trim();
 }
 
-function validateSafeFilename(value: unknown, label = 'filename'): string {
-  if (
-    typeof value !== 'string' ||
-    !value.trim() ||
-    value.length > 256 ||
-    /[\x00-\x1f/\\]/.test(value) ||
-    value === '.' ||
-    value === '..'
-  ) {
-    throw new CloudError('INVALID_ARGUMENT', `Invalid ${label}`, { status: 400, applied: false });
-  }
-  return value.trim();
-}
-
-function validateMimeType(value: unknown): string {
-  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+_-]{0,100}$/i.test(value.trim())) {
-    throw new CloudError('INVALID_ARGUMENT', 'Invalid MIME type', { status: 400, applied: false });
-  }
-  return value.trim().toLowerCase();
-}
-
-function requireUuid(value: unknown, label: string, code: 'INVALID_ARGUMENT' | 'ASSET_NOT_FOUND' = 'INVALID_ARGUMENT'): string {
-  if (!isUuid(value)) {
-    throw new CloudError(code, `${label} must be a valid UUID`, {
-      status: code === 'ASSET_NOT_FOUND' ? 404 : 400,
-      applied: false,
-    });
-  }
-  return value;
-}
-
 /**
  * Hardened public IPv4/IPv6 check layered atop `gateway/brand-network.ts` (`publicBrandAddress`),
  * additionally rejecting RFC 5737 TEST-NET-2/3, 6to4 relay (192.88.99.0/24), and IPv4-mapped IPv6.
@@ -589,6 +561,7 @@ export class AssetLibraryService {
   private readonly eventBus?: Pick<RedisEventBus, 'publish'>;
   private readonly presignPutTtlSec: number;
   private readonly library: LibraryFileStore | null;
+  readonly libraryQuota: LibraryQuotaGuard;
   private readonly inflightThumbnails = new Map<
     string,
     Promise<{ rendered: Buffer | null; sourceBytes?: Buffer } | null>
@@ -603,6 +576,7 @@ export class AssetLibraryService {
     this.eventBus = deps.eventBus;
     this.presignPutTtlSec = deps.presignPutTtlSec ?? DEFAULT_UPLOAD_TICKET_TTL_SEC;
     this.library = deps.library ?? null;
+    this.libraryQuota = deps.libraryQuota ?? createLibraryQuotaGuard({ db: deps.db });
   }
 
   /**
@@ -693,6 +667,12 @@ export class AssetLibraryService {
     }
 
     const uploadId = randomUUID();
+    await this.libraryQuota.gateUpload(ctx, uploadId, {
+      purpose,
+      mimeType,
+      sizeBytes: input.sizeBytes,
+      instantCommit: input.allowInstantCommit === true,
+    });
     const s3StagingKey = uploadStagingKey(ctx.workspaceId, uploadId);
     const licenseS3StagingKey = hasLicense ? uploadLicenseStagingKey(ctx.workspaceId, uploadId) : null;
     const expiresAt = new Date(Date.now() + this.presignPutTtlSec * 1000);
@@ -1699,6 +1679,8 @@ export class AssetLibraryService {
         }
       }
 
+      // Only a genuinely new import is capacity-checked; invalid input (400) and replays never reach this.
+      await this.libraryQuota.assertImport(ctx, tx);
       const jobId = randomUUID();
       const now = new Date();
       await tx.insert(jobs).values(

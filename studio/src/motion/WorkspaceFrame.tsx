@@ -69,8 +69,10 @@ import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import { BlackFridayTopBanner } from './BlackFridayTopBanner';
 import { lazyWithChunkReload } from '../utils/chunkReload';
+import { isMagi2ModalOpen, MAGI2_MODAL_OPEN_EVENT } from './magi2LaunchModalConfig';
 import { isMagi2ModalRouteSuppressed } from './magi2LaunchModalSuppression';
-import { MotionGoogleOneTap, type RegisteredLoginErrorCode } from './googleOneTap';
+import { SidebarLoginBonusCard } from './SidebarLoginBonusCard';
+import { WorkspaceGoogleOneTap } from './WorkspaceGoogleOneTap';
 import { MonetizationGateModal } from './monetization/MonetizationGateModal';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
@@ -100,6 +102,7 @@ import { LazyDesktopUpdatePrompt, LazyMobileEditorDesktopGuide } from '../router
 import { scheduleIdleRouteWarmup } from '../router/routePrefetch';
 
 import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent, type MotionWorkspaceTarget } from './WorkspaceChromeContext';
+export { WorkspaceGoogleOneTap };
 export type { WorkspaceSurfaceKey } from './WorkspaceChromeContext';
 
 // The home top bar pulls in the studio scene catalog, so it loads on demand instead of with the entry shell.
@@ -391,7 +394,6 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
   const [bfBannerShown, setBfBannerShown] = useMinuteCondition(shouldShowBlackFridayBanner);
   const exploreCampaign = useExploreCampaign(lastExplore.current);
   const exploreShowsHero = exploreCampaign.showHero && page.explore && !templatesPage && !settings;
-  const onExploreHome = page.explore && !templatesPage && !settings && !page.community && !page.medium;
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
@@ -509,6 +511,13 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
   }, [showProjectNavigation, editorActive, openSettings, toggleSidebar]);
   const cloudWeb = useCloudWebMode();
   const [sidebarTriggerHost, setSidebarTriggerHost] = useState<HTMLSpanElement | null>(null);
+  const [oneTapSettled, setOneTapSettled] = useState(false);
+  const [campaignModalOpen, setCampaignModalOpen] = useState(isMagi2ModalOpen);
+  useEffect(() => {
+    const update = () => setCampaignModalOpen(isMagi2ModalOpen());
+    window.addEventListener(MAGI2_MODAL_OPEN_EVENT, update);
+    return () => window.removeEventListener(MAGI2_MODAL_OPEN_EVENT, update);
+  }, []);
   const [sourceUpdateAnchor, setSourceUpdateAnchor] = useState<HTMLElement | null>(null);
   const { account: hostedAccount, refresh: refreshHostedAccount } = useAccountSummary({ eager: false });
   useNb3GiftJobRefresh(cloudWeb && hostedAccount?.state === 'signed-in', refreshHostedAccount);
@@ -588,7 +597,7 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
       if (draft.action === 'game_reaction' && draft.reactionValue === undefined) return true;
       if (draft.action === 'game_favorite' && draft.favoriteValue === undefined) return true;
       try {
-        const { gameApi } = await import('./game/gameCatalog');
+        const { gameApi } = await import('./game/gameCatalogRuntime');
         if (draft.action === 'game_reaction') {
           await gameApi.react(draft.gameId, draft.reactionValue!, draft.gameSource, { suppressAuthRecovery: true });
         } else {
@@ -980,7 +989,6 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
   const openScenario = useCallback((scenario: ScenarioId, runId?: string, fromPage = false, scenarioEntry?: WorkspacePage['scenarioEntry']) => {
     navigatePage({ scenario, scenarioEntry, scenarioRun: runId ?? null, scenarioStep: null, templates: false, ...lastExplore.current }, false, fromPage ? 'from-page' : undefined);
   }, [navigatePage]);
-  const currentPage = templatesPage || page.explore || skillsOpen ? 'explore' : standaloneMcp ? 'mcp' : (page.plugins && !settings && !templatesPage) ? 'plugins' : null;
   // Count arrivals to template and discovery pages. Media forms report their own scene views.
   const routeView = resolveRouteArrival(page, templatesPage);
   useEffect(() => {
@@ -1237,7 +1245,7 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
     if (navCurrentPage === 'mcp') return 'MCP';
     if (navCurrentPage === 'plugins') return t('Plugins');
     if (navDesignWorkflow) return t('Design Studio');
-    if (navPage.scenario || navPage.scenarioHub) return t('Ads Studio');
+    if (navPage.scenario || navPage.scenarioHub) return t('Marketing Studio');
     if (navPage.specialty) return t(navPage.specialty.title);
     if (navPage.motion || navEditorActive) return t('Motion Studio');
     if (navPage.designScene) return t('Design Studio');
@@ -1395,7 +1403,7 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
     onNotify: (msg, tone = 'info') => navigationToast.showToast(msg, tone, 'feedback'),
   };
 
-  const magi2Suppressed = hostChrome || presentation.embedded || !onExploreHome || isMagi2ModalRouteSuppressed(page, !isWorkspacePageOpen(page, false));
+  const magi2Suppressed = hostChrome || presentation.embedded || isMagi2ModalRouteSuppressed(page);
   const magi2SeenParam = typeof location !== 'undefined' && /[?&]od_bf_seen=/.test(location.search);
   const [magi2Activated, setMagi2Activated] = useState(!magi2Suppressed || magi2SeenParam);
   useEffect(() => {
@@ -1420,6 +1428,7 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
       stayOnPage={() => Boolean(editorActive || page.motion || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
+      onPromptSettled={setOneTapSettled}
       showToast={navigationToast.showToast}
       dismissToast={navigationToast.dismissToast}
     />}
@@ -1466,6 +1475,7 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
                 visible={appSidebarOpen}
                 onPricingCheckout={markPricingCheckout}
                 onCollapse={() => updateAppSidebarOpen(false)}
+                loginBonus={cloudWeb && !hostChrome && !presentation.embedded && !narrow && appSidebarOpen ? <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} /> : undefined}
               />
             </div>
           )}
@@ -1511,6 +1521,9 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
                 />
               )}
               <div className="motion-workspace">
+                {cloudWeb && !hostChrome && !presentation.embedded && (!dockWorkspaceRail || !appSidebarOpen || narrow) && <div className="om-app-floating-login-bonus">
+                  <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
+                </div>}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
       {!motionDrawer && projectDrawer}
       {showProjectNavigation && !narrow && editorRoute && <div id="om-project-navigation" className="om-project-navigation om-collapsible" data-collapsed={!sidebarOpen || navigationCollapsed} aria-hidden={!sidebarOpen || navigationCollapsed} inert={!sidebarOpen || navigationCollapsed}>
@@ -1616,81 +1629,6 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
   </WorkspaceChromeContext.Provider>
   </V2RouteContext.Provider>
   </AgentTasksProvider>;
-}
-
-export function WorkspaceGoogleOneTap({
-  bfBannerVisible,
-  hostChrome,
-  showToast,
-  dismissToast,
-  navigateToLogin,
-  stayOnPage,
-}: {
-  bfBannerVisible: boolean;
-  hostChrome: boolean;
-  showToast: ReturnType<typeof useToast>['showToast'];
-  dismissToast: ReturnType<typeof useToast>['dismissToast'];
-  navigateToLogin?: (url: string) => void;
-  stayOnPage?: boolean | (() => boolean);
-}) {
-  const { locale, t } = useI18n();
-  const { account, error, refresh } = useAccountSummary();
-  const oneTapErrorToastIdRef = useRef<number | null>(null);
-  const handleOneTapError = useCallback(
-    (_errorMessage: string, errorCode?: RegisteredLoginErrorCode) => {
-      if (oneTapErrorToastIdRef.current !== null) {
-        dismissToast(oneTapErrorToastIdRef.current);
-        oneTapErrorToastIdRef.current = null;
-      }
-      const displayMessage =
-        errorCode === 'ACCOUNT_BANNED'
-          ? t('Account temporarily suspended. We detected abnormal payment risk on this account and have temporarily suspended account access. If you believe this is a mistake, please contact support@open-design.ai and we will help investigate.')
-          : errorCode === 'ACCOUNT_FROZEN'
-            ? t('This account is frozen or scheduled for deletion.')
-            : errorCode === 'LINK_CONFIRM_REQUIRED'
-              ? t('An account with this email already exists. Sign in with your existing method to verify and link your account.')
-              : errorCode === 'EMAIL_DOMAIN_BLOCKED'
-                ? t('This email domain is not eligible for quick sign-in. Please sign in with another method.')
-                : t('Sign-in failed. Please try again or choose another sign-in method.');
-      oneTapErrorToastIdRef.current = showToast(
-        displayMessage,
-        'error',
-        'feedback',
-        {
-          key: 'onetap-go-login',
-          label: t('Go to sign in'),
-          onClick: () => {
-            const loginUrl = buildLoginUrl(undefined, reportSignInClick('onetap_prompt', 'onetap_prompt'));
-            if (navigateToLogin) {
-              navigateToLogin(loginUrl);
-            } else {
-              window.location.assign(loginUrl);
-            }
-          },
-        },
-      );
-    },
-    [dismissToast, showToast, t, navigateToLogin],
-  );
-  const handleOneTapSuccess = useCallback(() => {
-    if (oneTapErrorToastIdRef.current !== null) {
-      dismissToast(oneTapErrorToastIdRef.current);
-      oneTapErrorToastIdRef.current = null;
-    }
-  }, [dismissToast]);
-  return (
-    <MotionGoogleOneTap
-      account={account}
-      accountError={error}
-      bfBannerVisible={bfBannerVisible}
-      hostChrome={hostChrome}
-      stayOnPage={stayOnPage}
-      refreshAccount={async () => { await refresh(false); }}
-      onError={handleOneTapError}
-      onSuccess={handleOneTapSuccess}
-      locale={locale}
-    />
-  );
 }
 
 function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery, onNavigate, openSettings, openTemplates }: {

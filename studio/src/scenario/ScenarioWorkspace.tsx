@@ -1,5 +1,5 @@
 import { buildScenarioRunProgress, type ScenarioLifecycleStatus } from '../../../shared/scenario-delivery';
-import { peekAdsStudioSeed } from './adsStudioSeed';
+import { peekAdsStudioSeed, writeSavedOutputsPanelPref } from './adsStudioSeed';
 import {
   useCallback,
   useEffect,
@@ -38,9 +38,9 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
-import { getCachedCloudDisklessMode, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { startBackgroundSuperAgentTask } from '../super-agent/backgroundSuperAgentTask';
+import { buildScenarioHandoffPromptAndTitle } from './scenarioLaunch';
 import { ScenarioStudioView } from './ScenarioStudioView';
 import { ScenarioAgentModeView } from './ScenarioAgentModeView';
 import { AssetPoolPanel, type PoolPickRequest } from './AssetPoolPanel';
@@ -150,7 +150,6 @@ export function ScenarioWorkspace({
   const { t, locale } = useI18n();
   const toast = useToast();
   const { info: integration, failed: integrationFailed } = useIntegrationInfo();
-  const isCloudDiskless = useCloudDisklessMode();
 
   const [activeMode, setActiveMode] = useState<ScenarioWorkspaceMode>(routedMode ?? (stepId ? 'manual' : 'studio'));
   const [poolOpen, setPoolOpen] = useState(false);
@@ -493,13 +492,11 @@ export function ScenarioWorkspace({
       .finally(() => setRunsLoading(false));
   }, [scenarioId]);
 
-  const handleSelectRun = useCallback(
-    async (selectedRunId: string) => {
-      if (!(await flushStudio())) return;
-      onRoute({ run: selectedRunId, step: null }, false);
-    },
-    [flushStudio, onRoute],
-  );
+  const handleSelectRun = useCallback(async (selectedRunId: string) => {
+    if (!(await flushStudio())) return;
+    writeSavedOutputsPanelPref(selectedRunId, true);
+    onRoute({ run: selectedRunId, step: null }, false);
+  }, [flushStudio, onRoute]);
 
   const handleNewRun = useCallback(async () => {
     if (!(await flushStudio())) return;
@@ -605,19 +602,16 @@ export function ScenarioWorkspace({
    * Resolves the chat and run ids, or null when nothing started in the background (no local
    * Agent can run, so Super Agent opens to set one up, or the start failed).
    */
-  const isCloudRuntime = isCloudDiskless || integration?.deployment?.type === 'cloud';
-  const cloudAgentBlocked = isCloudRuntime || !integration || integrationFailed;
-  const cloudAgentUnavailableReason = isCloudRuntime
-    ? t('One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.')
-    : integrationFailed
-      ? t('Could not verify task or read workflow results. Retry or open the task.')
-      : !integration
-        ? t('Checking task and workflow status…')
-        : null;
+  const agentIntegrationBlocked = !integration || integrationFailed;
+  const agentUnavailableReason = integrationFailed
+    ? t('Could not verify task or read workflow results. Retry or open the task.')
+    : !integration
+      ? t('Checking task and workflow status…')
+      : null;
 
   const handleRunInSuperAgent = useCallback(
     async (idea?: string): Promise<{ chatId: string; runId: string | null } | null> => {
-      if (cloudAgentBlocked || getCachedCloudDisklessMode()) return null;
+      if (agentIntegrationBlocked) return null;
       let ensuredRun: ScenarioRun;
       try {
         ensuredRun = await ensureRun();
@@ -626,25 +620,22 @@ export function ScenarioWorkspace({
         return null;
       }
       const instructions = scenarioConcisePrompt(scenario, ensuredRun, { locale, integration });
-      const visible = (idea ?? '').trim();
+      const { prompt: promptText, title: taskTitle } = buildScenarioHandoffPromptAndTitle({ scenario, run: ensuredRun, idea, t });
       const payload = buildSuperAgentHandoff(
         { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, ...(ensuredRun ? { runId: ensuredRun.id } : {}) },
         {
-          prompt: visible
-            ? t('Make the full kit for this workflow: {idea}', { idea: visible })
-            : t('Make the full kit for this workflow'),
+          prompt: promptText,
           hiddenInstructions: instructions,
           locale,
           autoSend: true,
           newChat: true,
         },
       );
-      const briefName = [ensuredRun.brief.productName, ensuredRun.brief.brandName, ensuredRun.brief.gameTitle]
-        .find((value): value is string => typeof value === 'string' && value.trim().length > 0)?.trim()
-        || visible;
-      const taskTitle = briefName ? briefName.slice(0, 60) : t(scenario.title);
       try {
-        const started = await startBackgroundSuperAgentTask({ ...payload, title: taskTitle });
+        const started = await startBackgroundSuperAgentTask(
+          { ...payload, title: taskTitle },
+          { cloudMode: integration?.deployment?.type === 'cloud' },
+        );
         if (started.ok) return { chatId: started.chat.id, runId: ensuredRun?.id ?? null };
         chrome?.openInSuperAgent?.(payload);
         return null;
@@ -653,7 +644,7 @@ export function ScenarioWorkspace({
         return null;
       }
     },
-    [chrome, cloudAgentBlocked, ensureRun, integration, locale, scenario, t, toast],
+    [agentIntegrationBlocked, chrome, ensureRun, integration, locale, scenario, t, toast],
   );
 
   const handleCopyAgentHandoff = useCallback(
@@ -1211,7 +1202,7 @@ export function ScenarioWorkspace({
               onDownloadBundle={handleDownloadCurrentBundle}
               exportState={scopedExportState}
               exportingBundle={exportingBundle}
-              agentUnavailableReason={cloudAgentUnavailableReason}
+              agentUnavailableReason={agentUnavailableReason}
               onCreateProductDraft={brief => startNewRun({ brief })}
               onSwitchToManual={() => handleModeChange('manual')}
               onOpenStepInManual={handleOpenStepInManual}
@@ -1225,6 +1216,7 @@ export function ScenarioWorkspace({
               onNewRun={() => void handleNewRun()}
               onOpenRunHistory={() => setRunHistoryOpen(true)}
               onOpenHub={onOpenHub}
+              onOpenStudioScene={onOpenStudioScene}
               onOpenMcp={onOpenMcp}
             />
           )

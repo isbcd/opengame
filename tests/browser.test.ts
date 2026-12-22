@@ -279,6 +279,27 @@ test('real Chromium sandboxed ?omBridge= iframes deliver om:preview-pick, om:pre
     const captures = await tab.page.evaluate(() => (window as any).__captures);
     assert.ok(String(captures['cap-drawn'].dataUrl).startsWith('data:image/png;base64,'));
     assert.equal(captures['cap-blank'].dataUrl, null);
+
+    const frame = tab.page.frames().find(frame => frame.url().startsWith(`${base}/game-blank.html`));
+    assert.ok(frame);
+    for (const [kind, markup] of [
+      ['dom', '<span style="color:transparent">Title</span>'],
+      ['svg', '<svg width="180" height="80"><text x="8" y="40" fill="transparent">Title</text></svg>'],
+    ]) {
+      for (const visible of [false, true]) {
+        const requestId = `${kind}-${visible}`;
+        await frame.evaluate(html => { document.body.innerHTML = html; },
+          visible ? markup.replace('transparent', 'red') : markup);
+        await tab.page.evaluate(([token, requestId]) => {
+          (document.getElementById('f-blank') as HTMLIFrameElement).contentWindow!.postMessage(
+            { type: 'om:preview-capture', token, requestId }, '*');
+        }, [BLANK_TOKEN, requestId]);
+        await tab.page.waitForFunction(id => id in (window as any).__captures, { timeout: 5_000 }, requestId);
+        const dataUrl = await tab.page.evaluate(id => (window as any).__captures[id].dataUrl, requestId);
+        if (visible) assert.match(dataUrl, /^data:image\/png;base64,/, requestId);
+        else assert.equal(dataUrl, null, requestId);
+      }
+    }
   } finally {
     await browser.close();
     site.closeAllConnections();

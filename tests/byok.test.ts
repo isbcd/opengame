@@ -1,6 +1,7 @@
 // Keep Cloud contract cases in the maintained BYOK entry for both CI and npm test.
 import './amr-media-contract.cases.ts';
 import './cloud-native-media.cases.ts';
+import './cloud-native-seedance26.cases.ts';
 import './reference-upload.cases.ts';
 import test from 'node:test';
 import { mediaBytes } from './media-fixtures.ts';

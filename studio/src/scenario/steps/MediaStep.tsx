@@ -6,7 +6,7 @@ import { usesInputImageRatio, type GenerationOption } from '../../../../shared/g
 import { durationKeys, pickMinimalFields, workflowMusicDurationField } from './mediaStepParams';
 import type { PoolItem, ScenarioRun, StepIteration } from '../../../../shared/scenario-runs';
 import { prepareScenarioMediaParameters } from '../../../../shared/scenario-media-parameters';
-import { appendScenarioCreativeContext, resolveScenarioStepPrompt } from '../../../../shared/scenario-prompts';
+import { resolveScenarioStepPrompt } from '../../../../shared/scenario-prompts';
 import { MenuItem, Select, Tab, TabPanel, Tabs, TabsList } from '../../components/ui';
 import { FilterChip } from '../../components/ui/FilterChip';
 import { FieldTextarea } from '../../components/ui/FormField';
@@ -202,7 +202,7 @@ export function MediaStep(props: StepProps) {
 
   // Minimal parameters
   const hasEditingInput = hasInputImage;
-  const inputRatioLocked = Boolean(selectedModel && usesInputImageRatio(selectedModel, hasInputImage));
+  const inputRatioLocked = Boolean(selectedModel && hasInputImage && usesInputImageRatio(selectedModel, [{ role: 'first_frame' }]));
   const musicDuration = useMemo(() => workflowMusicDurationField(selectedModel), [selectedModel]);
   const paramFields = useMemo<GenerationOption[]>(
     () => musicDuration ? [musicDuration.field] : pickMinimalFields(selectedModel, hasEditingInput).filter(field => !inputRatioLocked || (field.presentation !== 'ratio' && field.key !== 'ratio' && field.key !== 'aspect_ratio')),
@@ -277,7 +277,7 @@ export function MediaStep(props: StepProps) {
 
   const handleGenerate = async (override?: { prompt?: string; model?: string; parameters?: Record<string, unknown>; inputs?: string[]; scene?: string; mode?: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech' }) => {
     const targetModel = override?.model ?? selectedModel?.id;
-    const targetPrompt = appendScenarioCreativeContext((override?.prompt ?? prompt).trim(), scenario, run?.brief ?? {}, locale);
+    const targetPrompt = (override?.prompt ?? prompt).trim();
     if (!targetModel || !targetPrompt) return;
 
     const targetRefs = override?.inputs ?? referenceIds;

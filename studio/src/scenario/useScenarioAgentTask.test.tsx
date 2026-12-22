@@ -12,9 +12,10 @@ let root: Root;
 let host: HTMLDivElement;
 let snapshot: ReturnType<typeof useScenarioAgentTask>;
 let runId: string | null;
+let tailRefresh = false;
 const refresh = vi.fn(async () => {});
 function Probe({ onSnapshot }: { onSnapshot: (value: ReturnType<typeof useScenarioAgentTask>) => void }) {
-  onSnapshot(useScenarioAgentTask(runId, refresh));
+  onSnapshot(useScenarioAgentTask(runId, refresh, { tailRefresh }));
   return null;
 }
 async function render() {
@@ -31,6 +32,7 @@ beforeEach(() => {
   refresh.mockClear();
   safeLocalStorage()?.clear();
   runId = 'run-a';
+  tailRefresh = false;
   safeLocalStorage()?.setItem('om-studio-agent-task:run-a', JSON.stringify({ chatId: 'chat-a', runId, state: 'running' }));
   host = document.createElement('div');
   root = createRoot(host);
@@ -163,5 +165,35 @@ describe('workflow task reconciliation', () => {
     await render();
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
     expect(readScenarioAgentChat).toHaveBeenCalledTimes(5);
+  });
+
+  it('runs bounded post-idle tail refreshes for pending slow videos and cancels once outputs arrive', async () => {
+    tailRefresh = true;
+    vi.mocked(readScenarioAgentChat)
+      .mockResolvedValueOnce(response('running'))
+      .mockResolvedValueOnce(response('idle'));
+    await render();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(snapshot.task?.state).toBe('idle');
+    expect(refresh).toHaveBeenCalledTimes(2);
+    // First tail refresh at +8s surfaces late-indexed outputs without re-polling the chat endpoint.
+    await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+    expect(refresh).toHaveBeenCalledTimes(3);
+    expect(readScenarioAgentChat).toHaveBeenCalledTimes(2);
+    // Once the video output lands (tailRefresh -> false), remaining tail refreshes cancel immediately.
+    tailRefresh = false;
+    await render();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(refresh).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not trigger post-idle tail refreshes when a restored task is already idle', async () => {
+    tailRefresh = true;
+    vi.mocked(readScenarioAgentChat).mockResolvedValue(response('idle'));
+    await render();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 });
