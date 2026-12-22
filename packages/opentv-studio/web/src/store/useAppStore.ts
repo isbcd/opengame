@@ -1805,12 +1805,24 @@ function createAppStore(
       if (isCloud()) {
         if (host) {
           void capabilities.session.getAccount().then(result => {
-            if (!signal.aborted && result.ok) set({ accountStatus: toAccountStatus(result.data) });
+            if (!signal.aborted && result.ok) {
+              const nextAccount = toAccountStatus(result.data);
+              set({ accountStatus: nextAccount });
+              syncTrackingIdentity(nextAccount);
+            }
           });
         } else {
           // The features request has already verified the OIDC cookie and membership.
           set({ accountStatus: { mode: 'opendesign', signedIn: true, connectorInstalled: false,
             workspaceId: cloudScope()?.id, checkedAt: new Date().toISOString() }, canLogin: false, canLogout: false });
+        }
+        if (!mountedBuild) {
+          void initWebTracking({
+            telemetryEnabled: true,
+            clearStoredOnDisable: false,
+            locale: get().locale,
+            account: get().accountStatus,
+          });
         }
         void get().refreshModels();
         void api.listTemplates({ locale: get().locale }).then(templates => set({ templates }))

@@ -4110,6 +4110,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           pilotTv: createHttpPilotTvPort({
             baseUrl: config.OPENTV_INTERNAL_BASE_URL,
             serviceToken: config.OPENTV_SUPERAGENT_SERVICE_TOKEN,
+            fetchImpl: lens.createFetch({ spanNamePrefix: 'opentv-internal' }),
           }),
         }
       : {}),
@@ -5036,7 +5037,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/web/inline-video.css', handleStaticPath);
   app.get('/web/inline-video.js', handleStaticPath);
   app.get('/web/inline-video-notices.txt', handleStaticPath);
-  mountOpentvStaticApp(app, { runtimeRoot, documentHeaders: studioEmbeddedDocumentSecurityHeaders });
+  mountOpentvStaticApp(app, {
+    runtimeRoot,
+    documentHeaders: studioEmbeddedDocumentSecurityHeaders,
+    // Require explicit runtime SENTRY_WEB_DSN opt-in for OpenTV while preserving managed-site isolation.
+    observabilityConfig: config.SENTRY_WEB_DSN?.trim() ? browserObservabilityConfig : null,
+    getTrackingConfig: () => cloudTracking.browserConfig(),
+  });
   app.get('/web/final-video-component.js', handleStaticPath);
   app.get('/mcp-ui/template-recommendations/*', handleStaticPath);
 
