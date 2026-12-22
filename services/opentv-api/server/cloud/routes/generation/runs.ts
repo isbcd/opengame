@@ -4,6 +4,7 @@ import type { CanvasNode } from '../../../../../../packages/opentv-shared/types.
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { digest } from '../../auth/amr.ts';
 import type { CloudCatalogModelEntry, Media } from '../../pilot/media.ts';
+import { resolveKnownLegacyTemplateModelSlug } from '../../pilot/template-models.ts';
 import { isSpeechNode, orderKey, planSteps, transaction } from '../../workers/gen/plan.ts';
 import { advance, jobView, type JobView, type Transport } from '../../workers/gen/queue.ts';
 
@@ -41,13 +42,10 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
     const { rows: [row] } = await cx.query(`SELECT graph, revision::text FROM tv_canvases
       WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 FOR UPDATE`, [ws, project, canvas]);
     if (!row) return { error: 'Canvas not found', code: 404 } as const;
-    const resolutions = quote.rows[0]?.video_resolutions;
-    for (const item of row.graph.nodes) {
-      if (typeof resolutions?.[item.id] === 'string') item.data.resolution = resolutions[item.id];
-    }
     if (!catalog && input.media && Array.isArray(row.graph?.nodes) && row.graph.nodes.some((n: CanvasNode) =>
-      (!node || n?.id === node) && isSpeechNode(n))) return null;
-    const steps = planSteps(row.graph, node, catalog);
+      (!node || n?.id === node) && (isSpeechNode(n) ||
+        (typeof n?.data?.model === 'string' && resolveKnownLegacyTemplateModelSlug(n.data.model))))) return null;
+    const steps = planSteps(row.graph, node, catalog, quote.rows[0]?.video_resolutions);
     const existing = await cx.query<JobView>(jobView + ` AND r.project_id=$2 AND r.canvas_id=$3
       AND j.node_id=ANY($4) AND j.status IN ('queued','running','submitting','cancelling')`,
       [ws, project, canvas, steps.map(s => s.nodeId)]);
@@ -78,9 +76,9 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
     await bus.save(ws, run, { steps, sessionHash });
     return { jobs: (await cx.query<JobView>(jobView + ' AND j.run_id=$2', [ws, run])).rows };
   });
-  // Only speech needs a catalog lookup. Release locks while fetching and recheck the quote and canvas.
+  // Speech voices and historical model aliases need the live catalog. Release locks while fetching and recheck the quote and canvas.
   const result = await stage() ?? await stage(await input.media!.catalog(actor));
-  if (!result) throw new Error('Missing speech catalog');
+  if (!result) throw new Error('Missing model catalog');
   if (result.jobs) await advance(db, bus, ws, result.jobs[0].runId);
   return result;
 }

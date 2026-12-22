@@ -1,10 +1,9 @@
 import { Denied } from '../../pilot/access.ts';
-import { defaultVideoResolution } from '../../../../../../packages/opentv-shared/video-resolutions.ts';
 import type { Pool, PoolClient } from 'pg';
 import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-shared/types.ts';
 import { TV_MAX_BATCH_COUNT } from '../../../../../../packages/opentv-contracts/quote-scope.ts';
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
-import { normalizeCloudMediaModel, type CloudCatalogModelEntry } from '../../pilot/media.ts';
+import { catalogResolution, normalizeCloudMediaModel, type CloudCatalogModelEntry } from '../../pilot/media.ts';
 import { resolveKnownLegacyTemplateModelSlug } from '../../pilot/template-models.ts';
 
 export type StepModality = AmrMediaModality | 'editor';
@@ -51,8 +50,8 @@ export interface Plan {
 }
 
 export class InvalidGraph extends Denied {
-  constructor() {
-    super(422, 'INVALID_GRAPH', 'Check the canvas connections and generation settings before requesting a quote.');
+  constructor(detail = 'Check the canvas connections and generation settings before requesting a quote.') {
+    super(422, 'INVALID_GRAPH', detail);
   }
 }
 
@@ -570,7 +569,8 @@ export function planSteps(
     const hasFrameInput = [...mediaInputs, ...staticAssets].some(
       (item) => item.role === 'first_frame' || item.role === 'last_frame',
     );
-    const body = JSON.stringify(buildCloudVideoBody(bareModel, joinedPrompt, data, hasFrameInput));
+    const resolution = quotedResolutions?.[id] ?? catalogResolution(bareModel, data.resolution as string | undefined, catalog);
+    const body = JSON.stringify(buildCloudVideoBody(bareModel, joinedPrompt, { ...data, resolution }, hasFrameInput));
     steps.push({ nodeId: id, parents, body, modality: 'video', ...batchMeta, ...mediaMeta });
   }
   if (target) visit(target);

@@ -1,4 +1,3 @@
-import { estimateInputs } from '../pilot/estimate-inputs.ts';
 import { production } from './adapt/production.ts';
 import { directorAvailable } from './adapt/worker.ts';
 import { readFile } from 'node:fs/promises';
@@ -213,8 +212,8 @@ export function cloudApp(
         quoteSecret: env.SESSION_SECRET,
         ...(pricing
           ? {
-              estimateNodeCredits: async (node, actor, graph, context) =>
-                pricing.estimate(
+              estimateNodeCredits: async (node, actor) =>
+                pricing.estimateUnit(
                   {
                     workspaceId: actor.workspaceId,
                     memberId: actor.memberId,
@@ -222,9 +221,7 @@ export function cloudApp(
                     appUserId: actor.memberId,
                     writable: true,
                   },
-                  await estimateInputs(node, graph, context.planned),
-                  context,
-                  node.id,
+                  node.data,
                 ),
               listCloudModels: cachedCatalogLoader,
             }

@@ -1562,7 +1562,7 @@ describe('Catalog pricing and generation parity', () => {
     const costs = new Map([['other', 504n]]);
     const signature = signQuoteCard('fixture', actor, 'graph', costs, context.resolutions);
     const graph = { nodes: [{ id: 'other', type: 'video', data: { model: 'other' } }] };
-    const [step] = planSteps(graph as never, 'other', Object.fromEntries(context.resolutions));
+    const [step] = planSteps(graph as never, 'other', [], Object.fromEntries(context.resolutions));
     assert.equal(JSON.parse(step.body).resolution, requests[1].resolution);
     context.resolutions.set('other', '1080p');
     assert.notEqual(signQuoteCard('fixture', actor, 'graph', costs, context.resolutions), signature);
@@ -1657,6 +1657,7 @@ describe('Reference video duration sources', () => {
     let take: { durationSec: number; outputAssets: { durationSec: number }[] } | undefined;
     const query = async (sql: string, params: unknown[]) => {
       if (sql.includes('WITH due')) return { rows: [order] };
+      if (sql.includes('SELECT status FROM tv_jobs')) return { rows: [{ status: 'running' }] };
       if (sql.includes('WITH target')) take = params[4] as typeof take;
       return { rowCount: 1, rows: [{
         project_id: 'project', canvas_id: 'canvas', node_id: 'prior', nodeId: 'prior', status: 'succeeded',

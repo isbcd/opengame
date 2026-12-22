@@ -1,6 +1,8 @@
 import type { TvCanvasGraphDocument, TvCanvasGraphNode } from '../../../../../packages/opentv-contracts/index.ts';
 import { planSteps } from '../workers/gen/plan.ts';
 import { mediaReferences } from '../workers/gen/references.ts';
+import { catalogResolution, normalizeCloudMediaModel, type CloudCatalogModelEntry } from './media.ts';
+import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
 import { Denied } from './access.ts';
 
 // Never trust quote hints on a saved node. Include outputs that the batch has yet to generate.
@@ -36,4 +38,33 @@ export async function estimateInputs(
   if (total > 0 && total <= 3600) data.inputVideoSeconds = Math.ceil(total);
   else console.warn('OpenTV reference duration unavailable, quoting without input_video_seconds', { nodeId: node.id });
   return data;
+}
+
+// Resolve every node before grouping prices so identical specs share a lookup but retain their own tier.
+export async function quoteInputs(
+  selected: TvCanvasGraphNode[],
+  graph: TvCanvasGraphDocument,
+  resolutions: Map<string, string>,
+  loadCatalog: () => Promise<readonly CloudCatalogModelEntry[] | undefined> | undefined,
+) {
+  const planned = new Set(selected.map(node => node.id));
+  const hasVideo = selected.some(node => String(node.type ?? node.data.nodeType).trim().toLowerCase() === 'video');
+  const hasLegacy = selected.some(node =>
+    typeof node.data.model === 'string' && resolveKnownLegacyTemplateModelSlug(node.data.model));
+  const catalog = hasVideo ? await loadCatalog() : hasLegacy ? await loadCatalog()?.catch(() => undefined) : undefined;
+  const items = await Promise.all(selected.map(async node => {
+    const data: Record<string, unknown> = await estimateInputs(node, graph, planned);
+    if (typeof data.model === 'string') {
+      const mapped = resolveKnownLegacyTemplateModelSlug(data.model, catalog);
+      if (mapped) data.model = `opendesign:${mapped}`;
+      if (data.nodeType === 'video') {
+        const model = mapped ?? normalizeCloudMediaModel(String(data.model));
+        const tier = catalogResolution(model, typeof data.resolution === 'string' ? data.resolution : undefined, catalog ?? []);
+        resolutions.set(node.id, tier);
+        data.resolution = tier;
+      }
+    }
+    return { ...node, data };
+  }));
+  return { items, catalog };
 }

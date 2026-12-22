@@ -503,6 +503,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       { workspaceId: 'ws-1', memberId: 'm-1' },
       fp,
       new Map([['shot-1', 80n], ['shot-2', 20n]]),
+      new Map([['shot-1', '720p'], ['shot-2', '720p']]),
     );
     assert.equal(quoteCard.quoteId, fp + expectedSig, 'preview quoteId HMAC must exactly match pilot/quotes.ts');
     assert.equal(insertedJobs.length, 0);
@@ -1472,6 +1473,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       { workspaceId: 'ws-1', memberId: 'm-1' },
       expectedSubsetFp,
       new Map([['shot-1', 80n], ['shot-2', 20n]]),
+      new Map([['shot-1', '720p'], ['shot-2', '720p']]),
     );
     assert.equal(subsetCard.quoteId, expectedSubsetFp + expectedSubsetSig);
 

@@ -1,4 +1,4 @@
-import { estimateInputs } from './estimate-inputs.ts';
+import { quoteInputs } from './estimate-inputs.ts';
 import { createHmac } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
@@ -17,7 +17,6 @@ import { advance, type Transport } from '../workers/gen/queue.ts';
 import { checkTvProjectAccess, tvProjectWritableSql } from '../routes/projects/common.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
 import { graphSchema, prepareMediaEstimateSpec, type CloudCatalogModelEntry, type Media } from './media.ts';
-import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
 import { normalizeBatchCount, priceNodesWithDedup } from './quote-pricing.ts';
 
 export { SUBSET_SCOPE_PREFIX };
@@ -393,22 +392,10 @@ async function price(
   const nodeScope = batchSelection.nodeScope;
   const rawSelected = batchSelection.selected;
   const skippedNonBillableIds = batchSelection.skippedNonBillableIds;
-  const needsLegacyResolution =
-    !isSingleEditorTarget &&
-    rawSelected.some(
-      (item) => typeof item.data?.model === 'string' && resolveKnownLegacyTemplateModelSlug(item.data.model) !== undefined,
-    );
-  let liveCatalogForLegacy: CloudCatalogModelEntry[] | undefined;
-  if (needsLegacyResolution && typeof media.catalog === 'function') {
-    liveCatalogForLegacy = await media.catalog(actor).catch(() => undefined);
-  }
-  const selected = needsLegacyResolution
-    ? rawSelected.map((item) => {
-        if (typeof item.data?.model !== 'string') return item;
-        const mapped = resolveKnownLegacyTemplateModelSlug(item.data.model, liveCatalogForLegacy);
-        return mapped ? { ...item, data: { ...item.data, model: `opendesign:${mapped}` } } : item;
-      })
-    : rawSelected;
+  const resolutions = new Map<string, string>();
+  const { items: selected, catalog: quoteCatalog } = isSingleEditorTarget
+    ? { items: rawSelected, catalog: undefined }
+    : await quoteInputs(rawSelected, parsed, resolutions, () => media.catalog?.(actor));
   const pricing = isSingleEditorTarget
     ? {
         costs: new Map<string, bigint>(selected.map((item) => [item.id, 0n])),
@@ -455,7 +442,7 @@ async function price(
     },
     canvas.graph,
   );
-  const signature = signQuoteCard(secret, actor, inputFingerprint, costs, context.resolutions);
+  const signature = signQuoteCard(secret, actor, inputFingerprint, costs, resolutions);
   const scopedIds = parseQuoteNodeScope(nodeScope);
   const card = {
     quoteId: inputFingerprint + signature,
@@ -469,7 +456,7 @@ async function price(
     ...(scopedIds && scopedIds.length > 1 ? { nodeIds: scopedIds } : {}),
     pricedNodeIds: [...costs.keys()],
   };
-  return { card, costs, resolutions: context.resolutions, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
+  return { card, costs, resolutions, quoteCatalog, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
 }
 
 async function queue(
@@ -573,7 +560,7 @@ export function quotes(
       const body = await c.req.json();
       const order = action === 'retakes' ? retake.parse(body) : undefined;
       const input = order ?? batch.parse(body);
-      const { card, costs, resolutions, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
+      const { card, costs, resolutions, quoteCatalog, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
       if (!sameSecret(quote, card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
       const { workspaceId, memberId } = actor;
       const session = await db.query(
@@ -587,7 +574,7 @@ export function quotes(
       // Resolve dynamic voices once per confirmation or retake, before taking any database locks.
       const needsVoices = parsedGraph.nodes.some(node =>
         (order ? node.id === order.targetNodeId : costs.has(node.id)) && isSpeechNode(node));
-      const catalog = needsVoices && media.catalog ? await media.catalog(actor) : [];
+      const catalog = quoteCatalog ?? (needsVoices && media.catalog ? await media.catalog(actor) : []);
       for (const node of parsedGraph.nodes) {
         const resolution = resolutions.get(node.id);
         if (resolution) node.data.resolution = resolution;

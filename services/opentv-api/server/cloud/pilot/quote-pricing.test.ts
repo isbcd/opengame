@@ -346,7 +346,7 @@ describe('OPEND-8400: Multi-take batchCount (1-4) pricing, job expansion & DAG f
           id: 'vid-1',
           type: 'video',
           position: { x: 300, y: 0 },
-          data: { label: 'Motion', model: 'opendesign:happywan', prompt: 'Animate', durationSec: 5 },
+          data: { label: 'Motion', model: 'kling-video-o3', prompt: 'Animate', durationSec: 5 },
         },
       ],
       edges: [{ id: 'e1', source: 'img-1', target: 'vid-1' }],
@@ -439,9 +439,15 @@ describe('OPEND-8400: Multi-take batchCount (1-4) pricing, job expansion & DAG f
       async membership() { return ACTOR; },
     } as unknown as Amr;
 
+    // A historical alias prefers Kling 4.0, but only 4.5 Preview is in this workspace.
+    const videoQuotes: unknown[] = [];
     const fakeFetch: typeof fetch = async (_u, init) => {
+      if (!init?.body) return Response.json({ models: [
+        { model: 'kling-4.5-preview', kind: 'video', capabilities: { resolutions: ['1080p', '480p'] } },
+      ] });
       const b = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
-      return new Response(JSON.stringify({ exact: true, range: false, credits: b.model === 'happywan' ? 25 : 10 }), {
+      if (b.model === 'kling-4.5-preview') videoQuotes.push(b);
+      return new Response(JSON.stringify({ exact: true, range: false, credits: b.model === 'kling-4.5-preview' ? 25 : 10 }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
@@ -478,6 +484,12 @@ describe('OPEND-8400: Multi-take batchCount (1-4) pricing, job expansion & DAG f
       },
     );
     assert.equal(confirmRes.status, 200);
+    assert.equal(videoQuotes.length, 2);
+    for (const quote of videoQuotes) {
+      assert.partialDeepStrictEqual(quote, { resolution: '480p', input_images: 1 });
+    }
+    const dispatched = (await bus.load('ws-1', 'run-1'))?.steps.find(step => step.nodeId === 'vid-1');
+    assert.partialDeepStrictEqual(JSON.parse(dispatched!.body), { model: 'kling-4.5-preview', resolution: '480p' });
     assert.equal(createdJobs.filter((j) => j.node_id === 'img-1').length, 3);
     assert.equal(createdJobs.filter((j) => j.node_id === 'vid-1').length, 1);
     assert.equal(createdOrders.length, 4);

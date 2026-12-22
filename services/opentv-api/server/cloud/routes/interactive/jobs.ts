@@ -57,7 +57,7 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
     const nodeId = one ? selected[0].media.sourceCanvasNodeId : undefined;
     if (fingerprint(project, { ...binding, nodeId }, quote.graph) !== quote.input_fingerprint) return;
     const graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] } = JSON.parse(quote.graph);
-    const steps = planSteps(graph, nodeId, quote.video_resolutions);
+    const steps = planSteps(graph, nodeId, [], quote.video_resolutions);
     const { rows } = await tx.query(`SELECT job_id, node_id, status FROM tv_jobs
       WHERE workspace_id=$1 AND run_id=$2 AND amr_workspace_member_id=$3 FOR UPDATE`,
       [ws, run, c.get('actor').memberId]);

@@ -463,13 +463,9 @@ export function prepareMediaEstimateSpec(
       cacheKey: 'text:0',
     };
   }
-  const rawResolution =
-    spec.resolution ?? (modality === 'image' ? '1K' : modality === 'video' ? '720p' : undefined);
-  // MiniMax H3 standard-definition tier is 768p rather than 720p.
-  const resolution =
-    bareModel === 'minimax-h3' && (!rawResolution || rawResolution.toLowerCase() === '720p')
-      ? '768p'
-      : rawResolution;
+  const resolution = modality === 'video'
+    ? defaultVideoResolution(bareModel, spec.resolution)
+    : spec.resolution ?? (modality === 'image' ? '1K' : undefined);
   const isMusicModel = modality === 'audio' && /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bareModel);
   const isSfxModel = modality === 'audio' && /sfx|sound[-_]?effect/i.test(bareModel);
   const audioText =
@@ -499,9 +495,13 @@ export function prepareMediaEstimateSpec(
     ...(modality === 'video' && spec.generateAudio !== undefined
       ? { audio: spec.generateAudio ? 'on' : 'off' }
       : {}),
-    ...(spec.inputImages && spec.inputImages > 0 ? { input_images: spec.inputImages } : {}),
+    ...(modality === 'image' ? { operation: spec.inputImages ? 'edits' : 'generations' } : {}),
+    ...(modality === 'video' || modality === 'image' ? {
+      input_images: spec.inputImages ?? 0,
+      has_video_input: modality === 'video' && Boolean(spec.hasVideoInput || spec.inputVideoSeconds),
+    } : {}),
     ...(modality === 'video' && spec.inputVideoSeconds && spec.inputVideoSeconds > 0
-      ? { has_video_input: true, input_video_seconds: spec.inputVideoSeconds }
+      ? { input_video_seconds: spec.inputVideoSeconds }
       : {}),
     ...(inputCharacters ? { input_characters: inputCharacters } : {}),
   };
@@ -512,6 +512,21 @@ export function prepareMediaEstimateSpec(
     amrBody,
     cacheKey: JSON.stringify(amrBody),
   };
+}
+
+export interface QuoteContext {
+  resolutions: Map<string, string>;
+  catalog?: Promise<readonly CloudCatalogModelEntry[]>;
+}
+
+export function catalogResolution(model: string, requested: string | undefined, catalog: readonly CloudCatalogModelEntry[]) {
+  const caps = catalog.find(entry => entry.id === `opendesign:${model}`)?.capabilities;
+  const tiers = cloudVideoResolutions(model, caps?.resolutions, caps?.defaultResolution);
+  const resolution = defaultVideoResolution(model, requested, tiers);
+  if (tiers.length && !tiers.includes(resolution)) {
+    throw new Denied(400, 'INVALID_RESOLUTION', `Supported resolutions for ${model}: ${tiers.join(', ')}.`);
+  }
+  return resolution;
 }
 
 export function mediaRequest(
@@ -725,6 +740,29 @@ export function media(
     const detailed = await estimatePreparedDetailed(actor, prepared);
     return BigInt(detailed.credits);
   }
+  async function catalog(actor: WorkspaceActor) {
+    // AMR resolves dynamic speech voices into input_schema.properties.voice.enum only with expand=schema.
+    return call(actor, 'models?include_audio=true&expand=schema', undefined, 'catalog', (raw) => {
+      const record = (raw && typeof raw === 'object' ? raw : null) as { models?: unknown } | null;
+      if (!record || !Array.isArray(record.models)) {
+        throw new Error('Malformed AMR catalog payload');
+      }
+      const models = new Map(resolveCloudTextModels(env).map(model => [model.id, model]));
+      for (const item of record.models) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          throw new Error('Malformed AMR catalog row');
+        }
+        const row = item as Record<string, unknown>;
+        const rawCandidate = typeof row.model === 'string' ? row.model : typeof row.id === 'string' ? row.id : '';
+        if (!rawCandidate.trim()) {
+          throw new Error('Malformed AMR catalog row');
+        }
+        const model = normalizeCloudCatalogRow(row, env);
+        if (model && !models.has(model.id)) models.set(model.id, model);
+      }
+      return [...models.values()];
+    });
+  }
   return {
     async models(actor: WorkspaceActor) {
       return call(actor, 'models?include_audio=true', undefined, 'catalog', (raw) => {
@@ -732,29 +770,7 @@ export function media(
         return z.array(z.object({ model: z.string(), kind: z.string() })).parse(record.models);
       });
     },
-    async catalog(actor: WorkspaceActor) {
-      // AMR resolves dynamic speech voices into input_schema.properties.voice.enum only with expand=schema.
-      return call(actor, 'models?include_audio=true&expand=schema', undefined, 'catalog', (raw) => {
-        const record = (raw && typeof raw === 'object' ? raw : null) as { models?: unknown } | null;
-        if (!record || !Array.isArray(record.models)) {
-          throw new Error('Malformed AMR catalog payload');
-        }
-        const models = new Map(resolveCloudTextModels(env).map(model => [model.id, model]));
-        for (const item of record.models) {
-          if (!item || typeof item !== 'object' || Array.isArray(item)) {
-            throw new Error('Malformed AMR catalog row');
-          }
-          const row = item as Record<string, unknown>;
-          const rawCandidate = typeof row.model === 'string' ? row.model : typeof row.id === 'string' ? row.id : '';
-          if (!rawCandidate.trim()) {
-            throw new Error('Malformed AMR catalog row');
-          }
-          const model = normalizeCloudCatalogRow(row, env);
-          if (model && !models.has(model.id)) models.set(model.id, model);
-        }
-        return [...models.values()];
-      });
-    },
+    catalog,
     prepareEstimate(data: unknown) {
       return prepareMediaEstimateSpec(data, env);
     },
@@ -766,8 +782,15 @@ export function media(
       const prepared = prepareMediaEstimateSpec(data, env);
       return estimatePreparedUnit(actor, prepared);
     },
-    async estimate(actor: WorkspaceActor, data: unknown) {
-      const prepared = prepareMediaEstimateSpec(data, env);
+    async estimate(actor: WorkspaceActor, data: unknown, context?: QuoteContext, nodeId?: string) {
+      const spec = mediaInput.parse(data);
+      const model = normalizeCloudMediaModel(spec.model, env);
+      if (inferModality(spec, model) === 'video') {
+        const entries = await (context ? context.catalog ??= catalog(actor) : catalog(actor));
+        spec.resolution = catalogResolution(model, spec.resolution, entries);
+        if (nodeId) context?.resolutions.set(nodeId, spec.resolution);
+      }
+      const prepared = prepareMediaEstimateSpec(spec, env);
       const unitCost = await estimatePreparedUnit(actor, prepared);
       return unitCost * BigInt(prepared.batchCount);
     },

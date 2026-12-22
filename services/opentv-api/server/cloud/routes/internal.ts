@@ -1,4 +1,4 @@
-import type { QuoteContext } from '../pilot/media.ts';
+import { quoteInputs } from '../pilot/estimate-inputs.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
@@ -411,8 +411,6 @@ export interface InternalSuperAgentRoutesOptions {
   readonly estimateNodeCredits?: (
     node: { id: string; type?: string; data: Record<string, unknown> },
     actor: { workspaceId: string; memberId: string; role: string },
-    graph: TvCanvasGraphDocument,
-    context: QuoteContext,
   ) => Promise<bigint>;
   /** Optional live cloud model catalog loader for validating authored media node models. */
   readonly listCloudModels?: (
@@ -1364,10 +1362,13 @@ export function internalSuperAgentRoutes(
       throw error;
     }
 
+    const resolutions = new Map<string, string>();
     let costs: Map<string, bigint>;
     let baseline: bigint;
     try {
-      const pricing = await priceNodesWithDedup(selected, {
+      const actor = { workspaceId: input.workspaceId, memberId: input.memberId, role };
+      const { items } = await quoteInputs(selected, graph, resolutions, () => options.listCloudModels?.(actor));
+      const pricing = await priceNodesWithDedup(items, {
         getCacheKey: (node) => {
           const prepared = prepareMediaEstimateSpec({
             ...node.data,
@@ -1438,7 +1439,7 @@ export function internalSuperAgentRoutes(
       { workspaceId: input.workspaceId, memberId: input.memberId },
       inputFingerprint,
       costs,
-      context.resolutions,
+      resolutions,
     );
 
     const previewScopedIds = parseQuoteNodeScope(effectiveNodeScope);
@@ -1531,9 +1532,12 @@ export function internalSuperAgentRoutes(
       return c.json({ error: 'INVALID_RETAKE', code: 'INVALID_RETAKE' }, 400);
     }
 
+    // Resolve historical model aliases before locking the canvas, using the same catalog as retake pricing.
+    const productionActor = { workspaceId: input.workspaceId, memberId: input.memberId, role: input.role ?? 'editor' };
+    const productionCatalog = await options.listCloudModels?.(productionActor);
     // Compute server-side retake cost OUTSIDE PostgreSQL row locks so pricing network calls never hold locks.
     let preSnapshotGraphText: string | undefined;
-    const context: QuoteContext = { resolutions: new Map() };
+    const retakeResolutions = new Map<string, string>();
     let serverRetakeCost: bigint | undefined;
     if (isRetake) {
       const { rows: [preCanvas] } = await db.query<{
@@ -1556,11 +1560,8 @@ export function internalSuperAgentRoutes(
         return c.json({ error: 'INVALID_RETAKE', code: 'INVALID_RETAKE' }, 400);
       }
       try {
-        serverRetakeCost = await estimateCredits(targetNode, {
-          workspaceId: input.workspaceId,
-          memberId: input.memberId,
-          role: input.role ?? 'editor',
-        }, preCanvas.graph, context);
+        const { items } = await quoteInputs([targetNode], preCanvas.graph, retakeResolutions, async () => productionCatalog);
+        serverRetakeCost = await estimateCredits(items[0], productionActor);
         if (serverRetakeCost < 0n) {
           throw new Denied(409, 'EXACT_PRICE_REQUIRED');
         }
@@ -1703,8 +1704,8 @@ export function internalSuperAgentRoutes(
       const buildStep = (node: TvCanvasGraphDocument['nodes'][number]): Step => {
         const kind = String(node.type ?? node.data.nodeType ?? '').trim().toLowerCase();
         if (kind === 'video' || kind === 'image') {
-          const resolutions = isRetake ? Object.fromEntries(context.resolutions) : quoteRow.video_resolutions;
-          return planSteps(canvas.graph as Parameters<typeof planSteps>[0], node.id, resolutions)[0];
+          const resolutions = isRetake ? Object.fromEntries(retakeResolutions) : quoteRow.video_resolutions;
+          return planSteps(canvas.graph as Parameters<typeof planSteps>[0], node.id, productionCatalog, resolutions)[0];
         }
         return {
           nodeId: node.id,
