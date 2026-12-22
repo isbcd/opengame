@@ -32,3 +32,14 @@ it('matches photos by membership even for identical names, and falls back on ima
   expect(peer.textContent).toBe('林');
   expect(peer.querySelector('img')).toBeNull();
 });
+
+it('redistributes blue comment avatars without changing the other four colors', () => {
+  const host = mountHost(<>{['A', 'B', 'C', 'D', 'E'].map(id => (
+    <CommentAvatar key={id} author={{ authorMemberId: id, authorDisplayName: id }} />
+  ))}</>);
+  const colors = [...host.querySelectorAll<HTMLElement>('[data-slot="avatar"]')]
+    .map(avatar => avatar.style.backgroundColor);
+  const expected = ['selected', 'success', 'warning', 'danger'].map(name => `var(--motion-${name})`);
+  expect([colors[0], ...colors.slice(2)]).toEqual(expected);
+  expect(expected).toContain(colors[1]);
+});
