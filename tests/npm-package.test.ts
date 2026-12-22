@@ -1,3 +1,4 @@
+import { localRuntimeSourceFiles } from '../scripts/local-package-manifest.mjs';
 import { verifyStudioClips } from './studio-package-media.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -389,8 +390,13 @@ test('test npm artifacts contain their application, locked manifest and no bundl
     }
     assert(!entryPaths.some(parts => parts.some(part => part.startsWith('.env'))), 'Environment files must not ship');
     assert(!entryPaths.some(parts => parts.includes('.motion-data')), 'Workspace data must not ship');
-    const nonRuntimePackageEntries = entryNames.filter(file => !file.startsWith('packages/multimodal-models/src/') && !/^templates\/games\/[^/]+\/src\//.test(file)).join('\n');
-    assert(!/(^|\/)(tests|src)\//.test(nonRuntimePackageEntries), 'Development sources and fixtures must not ship');
+    for (const file of entryNames) {
+      if (file.endsWith('/')) continue;
+      assert(!/(^|\/)tests\//.test(file), 'Test fixtures must not ship: ' + file);
+      if (!/(^|\/)src\//.test(file) || localRuntimeSourceFiles.includes(file)) continue;
+      assert(/^packages\/(multimodal-models|opengame-sdk)\/src\/|^templates\/games\/[^/]+\/src\//.test(file),
+        'Unexpected development source: ' + file);
+    }
     for (const script of ['measure_frame.mjs', 'register_motion.py', 'measure_motion.py', 'observe_marks.py', 'vision-tools.mjs']) {
       const filename = 'skills/openmotion-video/scripts/' + script;
       assert(entries.includes(filename), 'Missing recreation helper: ' + script);
