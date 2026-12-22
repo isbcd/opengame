@@ -1,7 +1,12 @@
 import type { Pool } from 'pg';
 import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { parseUpstreamErrorBody } from '../../pilot/media.ts';
-import { adaptImageBodyFromAmrProfileError } from '../../pilot/model-capabilities.ts';
+import {
+  adaptImageBodyFromAmrProfileError,
+  adaptVideoBodyFromAmrError,
+  reconcileCloudVideoMediaInputs,
+  type CloudVideoImageRole,
+} from '../../pilot/model-capabilities.ts';
 import { chatTimeoutMs, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
 import type { OpenTvTraceCarrier } from '../../metrics.ts';
 import { resolveNodeOutputAssetId, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
@@ -21,6 +26,7 @@ interface Order extends Attribution {
   status: string;
   modality?: StepModality | null;
   uncertain_ms?: number | null;
+  prior_error_code?: string | null;
   pendingReconciliation?: boolean;
 }
 
@@ -88,6 +94,74 @@ function normalizeFailure(failure?: JobFailure) {
     code: sanitizeSafeText(failure?.code ?? '', 80) || 'GENERATION_FAILED',
     message: sanitizeSafeText(failure?.message ?? '') || 'Generation failed.',
   };
+}
+
+const RECEIPT_REF_TTL_SEC = 86_400;
+const receiptRefKey = (ws: string, idempotencyKey: string) => `tv:gen:receipt:${ws}:${idempotencyKey}`;
+
+async function saveReceiptRef(
+  services: Services | undefined,
+  order: Order,
+  key: string,
+  body: string,
+): Promise<void> {
+  const sha = digest(body);
+  if (key === order.idempotency_key && sha === order.request_body_sha256) return;
+  const redisClient = services?.bus?.client as { set?: (...args: unknown[]) => Promise<unknown> } | undefined;
+  if (typeof redisClient?.set !== 'function') return;
+  try {
+    await redisClient.set(receiptRefKey(order.workspaceId, order.idempotency_key), JSON.stringify({ key, sha }), 'EX', RECEIPT_REF_TTL_SEC);
+  } catch {
+    // Best-effort cache; falls back to stored order.request_body_sha256 if Redis is unavailable.
+  }
+}
+
+async function loadReceiptRef(
+  services: Services | undefined,
+  order: Order,
+): Promise<{ key: string; sha: string }> {
+  const fallback = { key: order.idempotency_key, sha: order.request_body_sha256 };
+  const redisClient = services?.bus?.client as { get?: (k: string) => Promise<string | null> } | undefined;
+  if (typeof redisClient?.get !== 'function') return fallback;
+  try {
+    const raw = await redisClient.get(receiptRefKey(order.workspaceId, order.idempotency_key));
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as { key?: unknown; sha?: unknown };
+    if (
+      typeof parsed?.key === 'string' && parsed.key.trim()
+      && typeof parsed?.sha === 'string' && /^[a-f0-9]{64}$/.test(parsed.sha)
+    ) {
+      return { key: parsed.key, sha: parsed.sha };
+    }
+  } catch {
+    // Fall back to default order key + sha
+  }
+  return fallback;
+}
+
+function extractTaskIdFromUnknown409Text(rawText: string): string | null {
+  let parsed: Record<string, unknown> | undefined;
+  try {
+    const json = JSON.parse(rawText);
+    if (json && typeof json === 'object' && !Array.isArray(json)) {
+      parsed = json as Record<string, unknown>;
+    }
+  } catch {
+    // plain text
+  }
+  const nestedData = parsed?.data && typeof parsed.data === 'object' ? (parsed.data as Record<string, unknown>) : undefined;
+  const nestedErr = parsed?.error && typeof parsed.error === 'object' ? (parsed.error as Record<string, unknown>) : undefined;
+  const rawTaskId =
+    parsed?.task_id
+    ?? parsed?.taskId
+    ?? nestedData?.task_id
+    ?? nestedData?.taskId
+    ?? nestedErr?.task_id
+    ?? nestedErr?.taskId
+    ?? rawText.match(/\b(?:vwt|iwt|awt)_[A-Za-z0-9_-]+\b/)?.[0];
+  if (typeof rawTaskId !== 'string') return null;
+  const trimmed = rawTaskId.trim();
+  return trimmed && trimmed !== '.' && trimmed !== '..' ? trimmed : null;
 }
 
 async function extractAmrError(response: Response): Promise<JobFailure> {
@@ -235,7 +309,7 @@ async function buildRuntimeMediaBody(
   if (pendingAssets.length === 0) return { body: step.body };
 
   const uploadedImageIds: string[] = [];
-  const uploadedVideoImages: Array<{ asset_id: string; role: string }> = [];
+  const uploadedVideoImages: Array<{ asset_id: string; role: CloudVideoImageRole; key: string }> = [];
   const uploadedVideos: Array<{ asset_id: string; role: string }> = [];
 
   for (const ref of pendingAssets) {
@@ -259,7 +333,7 @@ async function buildRuntimeMediaBody(
     } else if (ref.role === 'video_ref') {
       uploadedVideos.push({ asset_id: amrAssetId, role: 'reference' });
     } else {
-      uploadedVideoImages.push({ asset_id: amrAssetId, role: ref.role });
+      uploadedVideoImages.push({ asset_id: amrAssetId, role: ref.role, key: ref.assetId });
     }
   }
 
@@ -267,17 +341,18 @@ async function buildRuntimeMediaBody(
   if (step.modality === 'image' && uploadedImageIds.length > 0) {
     parsed.images = uploadedImageIds;
   } else if (step.modality === 'video') {
-    if (uploadedVideoImages.length > 0) {
-      parsed.images = uploadedVideoImages;
-      const hasFrame = uploadedVideoImages.some(
-        (img) => img.role === 'first_frame' || img.role === 'last_frame',
-      );
+    const reconciled = reconcileCloudVideoMediaInputs(uploadedVideoImages, uploadedVideos, {
+      mode: step.mode,
+      maxInputImages: step.maxInputImages,
+    });
+    if (reconciled.images.length > 0) {
+      parsed.images = reconciled.images.map(({ asset_id, role }) => ({ asset_id, role }));
       const modelId = typeof parsed.model === 'string' ? parsed.model.trim() : '';
-      if (hasFrame && followsFirstFrameRatio(modelId)) {
+      if (reconciled.hasFrameInput && followsFirstFrameRatio(modelId)) {
         delete parsed.ratio;
       }
     }
-    if (uploadedVideos.length > 0) parsed.videos = uploadedVideos;
+    if (reconciled.videos.length > 0) parsed.videos = reconciled.videos;
   }
   return { body: JSON.stringify(parsed) };
 }
@@ -287,6 +362,7 @@ async function requeueTransientOrder(
   order: Order,
   failedTaskId: string | null,
   services: Services,
+  maxAttempts = MAX_TRANSIENT_ORDER_ATTEMPTS,
 ): Promise<boolean> {
   const { workspaceId: ws, job_id: job } = order;
   const scheduled = await transaction(db, async (cx) => {
@@ -302,7 +378,7 @@ async function requeueTransientOrder(
       [ws, job],
     );
     const attempts = Number(countRow?.attempts ?? 1);
-    if (!Number.isFinite(attempts) || attempts >= MAX_TRANSIENT_ORDER_ATTEMPTS) {
+    if (!Number.isFinite(attempts) || attempts >= maxAttempts) {
       return null;
     }
     const failed = await cx.query<{
@@ -448,6 +524,7 @@ async function recordUncertainOutcome(
   services: Services | undefined,
   modality: AmrMediaModality,
   failure: JobFailure,
+  phase: 'submit' | 'poll' = 'poll',
 ) {
   // Only abandon an unacknowledged submission. A known paid task can still be recovered after an outage.
   const expired = !order.task_id && (order.uncertain_ms ?? 0) >= 15 * 60_000;
@@ -461,8 +538,14 @@ async function recordUncertainOutcome(
     await cx.query(`UPDATE tv_jobs SET error_code=$3, error_message=$4
       WHERE workspace_id=$1 AND job_id=$2 AND status IN ('submitting','running','cancelling')`,
       [order.workspaceId, order.job_id, code, message]);
-    await cx.query(`UPDATE tv_video_orders SET uncertain_since=COALESCE(uncertain_since,now())
-      WHERE idempotency_key=$1 AND status IN ('submitting','queued','running','cancelling')`, [order.idempotency_key]);
+    await cx.query(
+      phase === 'submit'
+        ? `UPDATE tv_video_orders SET uncertain_since=COALESCE(uncertain_since,now()), inspect_at=now()+interval '10 seconds'
+           WHERE idempotency_key=$1 AND status IN ('submitting','queued','running','cancelling')`
+        : `UPDATE tv_video_orders SET uncertain_since=COALESCE(uncertain_since,now())
+           WHERE idempotency_key=$1 AND status IN ('submitting','queued','running','cancelling')`,
+      [order.idempotency_key],
+    );
   });
 }
 
@@ -489,7 +572,54 @@ async function persist(
   phase: 'submit' | 'poll',
 ) {
   if (!response.ok) {
+    // On HTTP 409 request_state_unknown during submit, AMR may already include a created task_id
+    // in the body. Bind it immediately so the 2.5s poller tracks the live task instead of losing it.
+    let recovered409TaskId: string | null = null;
+    if (phase === 'submit' && response.status === 409 && !order.task_id && modality !== 'text') {
+      try {
+        const clonedText = await response.clone().text();
+        recovered409TaskId = extractTaskIdFromUnknown409Text(clonedText);
+      } catch {
+        recovered409TaskId = null;
+      }
+    }
     const failure = await extractAmrError(response);
+    if (recovered409TaskId && /request_state_unknown/i.test(failure.code)) {
+      await db.query(`WITH locked AS (
+        SELECT j.workspace_id, j.job_id FROM tv_jobs j JOIN tv_video_orders o USING (workspace_id,job_id)
+        WHERE o.idempotency_key=$1 FOR UPDATE OF j
+      ), changed AS (
+        UPDATE tv_video_orders o SET task_id=$2, status=CASE WHEN o.status='cancelling' THEN o.status ELSE 'running' END,
+          uncertain_since=NULL, inspect_at=now()+interval '2.5 seconds'
+        FROM locked l WHERE o.workspace_id=l.workspace_id AND o.job_id=l.job_id AND o.idempotency_key=$1
+          AND (o.status=$3 OR o.status='cancelling') AND (o.task_id IS NULL OR o.task_id=$2)
+        RETURNING o.workspace_id,o.job_id
+      )
+      UPDATE tv_jobs j SET status='running', error_code=NULL, error_message=NULL FROM changed c
+        WHERE j.workspace_id=c.workspace_id AND j.job_id=c.job_id
+          AND (j.status='submitting' OR (j.status='running' AND j.error_code IS NOT NULL))`,
+        [order.idempotency_key, recovered409TaskId, order.status]);
+      if (services) await advance(db, services.bus, order.workspaceId, order.run_id);
+      return;
+    }
+    // Receipt poll 404 with explicit AMR `*_submission_not_found`: AMR definitively confirmed no
+    // task or charge exists for this idempotency key. Requeue once on transient pre-receipt drops
+    // (never blindly on request_state_unknown), or fail cleanly instead of hanging 15 minutes.
+    if (
+      phase === 'poll'
+      && !order.task_id
+      && response.status === 404
+      && /submission_not_found|order_not_found/i.test(failure.code)
+    ) {
+      const priorWasUnknownState = /request_state_unknown/i.test(order.prior_error_code ?? '');
+      if (!priorWasUnknownState && services && await requeueTransientOrder(db, order, null, services, 2)) {
+        return;
+      }
+      if (!priorWasUnknownState || (order.uncertain_ms ?? 0) >= 45_000) {
+        await finish(db, order, 'failed', null, services, { modality }, failure);
+        return;
+      }
+    }
     // Initial submission 4xx rejections (except 404/408/409/429) are guaranteed non-billed permanent failures.
     // On task polling with a known task_id, keep auth/throttle/timeout (401/403/408/429) recoverable,
     // but fail terminal 4xx responses (e.g. 400/404/410/422) so the job does not spin holding a slot forever.
@@ -504,7 +634,7 @@ async function persist(
       await finish(db, order, 'failed', order.task_id, services, { modality }, failure);
       return;
     }
-    await recordUncertainOutcome(db, order, services, modality, failure);
+    await recordUncertainOutcome(db, order, services, modality, failure, phase);
     return;
   }
   const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
@@ -685,18 +815,19 @@ async function send(
   services?: Services,
   modality: AmrMediaModality = 'video',
 ): Promise<number | SubmitOutcome | undefined> {
+  await saveReceiptRef(services, order, order.idempotency_key, body);
   let response: Response;
   try {
     response = await api.submit(order, order.idempotency_key, body, modality);
   } catch (error) {
-    await recordUncertainOutcome(db, order, services, modality, requestFailure(error));
+    await recordUncertainOutcome(db, order, services, modality, requestFailure(error), 'submit');
     if (!services) throw error;
     return;
   }
   // Defense-in-depth Layer 2 (pre-billing, synchronous HTTP 400): if AMR's live published
-  // image output profiles shifted ahead of our catalog cache, adapt once to the closest
-  // published { aspect_ratio, resolution } profile reported by AMR and resubmit pre-billing.
-  if (modality === 'image' && response.status === 400) {
+  // image output profiles or video input/parameter rules shifted ahead of our catalog cache,
+  // adapt once pre-billing and resubmit with a rotated idempotency key.
+  if ((modality === 'image' || modality === 'video') && response.status === 400) {
     let rawMessage = '';
     try {
       const parsed = await parseUpstreamErrorBody(response.clone());
@@ -704,13 +835,19 @@ async function send(
     } catch {
       // Ignore clone read issues and let normal persistResponse surface the original error.
     }
-    const adaptedBody = rawMessage ? adaptImageBodyFromAmrProfileError(body, rawMessage) : null;
+    const adaptedBody = rawMessage
+      ? modality === 'image'
+        ? adaptImageBodyFromAmrProfileError(body, rawMessage)
+        : adaptVideoBodyFromAmrError(body, rawMessage)
+      : null;
     if (adaptedBody) {
       await response.body?.cancel().catch(() => {});
+      const adaptedKey = `${order.idempotency_key}:${modality === 'image' ? 'profile-adapt' : 'video-adapt'}`;
+      await saveReceiptRef(services, order, adaptedKey, adaptedBody);
       try {
-        response = await api.submit(order, `${order.idempotency_key}:profile-adapt`, adaptedBody, modality);
+        response = await api.submit(order, adaptedKey, adaptedBody, modality);
       } catch (error) {
-        await recordUncertainOutcome(db, order, services, modality, requestFailure(error));
+        await recordUncertainOutcome(db, order, services, modality, requestFailure(error), 'submit');
         if (!services) throw error;
         return;
       }
@@ -1004,7 +1141,8 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
           AND revoked_at IS NULL AND expires_at>now())
       RETURNING job_id`, [ws, jobId, plan.sessionHash]);
     if (!result.rowCount) return false;
-    const updated = await cx.query(`UPDATE tv_video_orders SET status='submitting',inspect_at=now()+interval '30 seconds',
+    const claimLease = (step.modality ?? 'video') === 'video' ? '105 seconds' : '135 seconds';
+    const updated = await cx.query(`UPDATE tv_video_orders SET status='submitting',inspect_at=now()+interval '${claimLease}',
       modality=$2, uncertain_since=now()
       WHERE idempotency_key=$1 AND status='queued' AND task_id IS NULL AND inspect_at<=now()`,
       [order.idempotency_key, step.modality ?? 'video']);
@@ -1079,6 +1217,7 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
     UPDATE tv_video_orders o SET inspect_at=now()+interval '30 seconds'
     FROM due,tv_jobs j WHERE o.idempotency_key=due.idempotency_key
       AND j.workspace_id=o.workspace_id AND j.job_id=o.job_id RETURNING ${columns},
+      j.error_code AS prior_error_code,
       (extract(epoch from (now()-o.uncertain_since))*1000)::float8 AS uncertain_ms`);
   const results = await Promise.allSettled(rows.map(async order => {
     const { modality, plan } = await resolveOrderContext(order, services);
@@ -1110,8 +1249,12 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
       }
       let response: Response;
       try {
-        response = order.task_id ? await api.inspect(order, order.task_id, modality)
-          : await api.receipt(order, order.idempotency_key, order.request_body_sha256, modality);
+        if (order.task_id) {
+          response = await api.inspect(order, order.task_id, modality);
+        } else {
+          const receiptRef = await loadReceiptRef(services, order);
+          response = await api.receipt(order, receiptRef.key, receiptRef.sha, modality);
+        }
       } catch (error) {
         await recordUncertainOutcome(db, order, services, modality, requestFailure(error));
         throw error;

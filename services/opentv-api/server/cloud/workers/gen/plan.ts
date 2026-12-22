@@ -5,6 +5,7 @@ import { digest, type AmrMediaModality } from '../../auth/amr.ts';
 import { normalizeCloudMediaModel, type CloudCatalogModelEntry } from '../../pilot/media.ts';
 import {
   findCatalogModel,
+  reconcileCloudVideoMediaInputs,
   resolveCloudImageOutput,
   resolveCloudVideoAudioParam,
   resolveCloudVideoDuration,
@@ -44,6 +45,8 @@ export interface Step {
   parents: string[];
   body: string;
   modality?: StepModality;
+  mode?: string;
+  maxInputImages?: number;
   batchCount?: number;
   mediaInputs?: StepMediaInput[];
   staticAssets?: StepStaticAsset[];
@@ -119,7 +122,12 @@ export function buildCloudVideoBody(
         ? data.duration
         : undefined;
   const duration = resolveCloudVideoDuration(rawDuration, capabilities);
-  const rawRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
+  const rawRatio =
+    typeof data.aspectRatio === 'string' && data.aspectRatio.trim()
+      ? data.aspectRatio.trim()
+      : typeof data.ratio === 'string' && data.ratio.trim()
+        ? data.ratio.trim()
+        : undefined;
   const followsFrame = hasFrameInput && followsFirstFrameRatio(bareModel);
   const ratio = followsFrame || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
   const rawResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
@@ -447,9 +455,13 @@ export function planSteps(
     const ownPrompt =
       rawKind === 'audio' && typeof data.dialogueText === 'string' && data.dialogueText.trim().length > 0
         ? data.dialogueText
-        : typeof data.prompt === 'string'
+        : typeof data.prompt === 'string' && data.prompt.trim().length > 0
           ? data.prompt
-          : '';
+          : rawKind === 'audio' && typeof data.text === 'string' && data.text.trim().length > 0
+            ? data.text
+            : typeof data.prompt === 'string'
+              ? data.prompt
+              : '';
     const hasOwnPrompt = ownPrompt.trim().length > 0;
     const mode = String(data.mode ?? '').trim().toLowerCase();
 
@@ -565,7 +577,11 @@ export function planSteps(
           })
         : kind === 'music'
           ? JSON.stringify({ model: bareModel, parameters: { prompt: joinedPrompt } })
-          : JSON.stringify({ model: bareModel, voice: speechVoice(bareModel, data.voiceId, catalog), parameters: { text: joinedPrompt } });
+          : JSON.stringify({
+              model: bareModel,
+              voice: speechVoice(bareModel, data.voiceId ?? data.voice, catalog),
+              parameters: { text: joinedPrompt },
+            });
       steps.push({ nodeId: id, parents, body, modality: 'audio', ...batchMeta });
       return;
     }
@@ -579,14 +595,57 @@ export function planSteps(
       return;
     }
 
-    const hasFrameInput = [...mediaInputs, ...staticAssets].some(
-      (item) => item.role === 'first_frame' || item.role === 'last_frame',
-    );
     const videoCatalogEntry = findCatalogModel(catalog, bareModel, 'video');
+    const maxInputImages = videoCatalogEntry?.capabilities?.maxInputImages;
+    const rawImageRefs = [
+      ...mediaInputs
+        .filter(item => item.role !== 'video_ref')
+        .map(item => ({ kind: 'dynamic' as const, item, role: item.role as 'first_frame' | 'last_frame' | 'reference', key: `node:${item.sourceNodeId}` })),
+      ...staticAssets
+        .filter(item => item.role !== 'video_ref')
+        .map(item => ({ kind: 'static' as const, item, role: item.role as 'first_frame' | 'last_frame' | 'reference', key: `asset:${item.assetId}` })),
+    ];
+    const rawVideoRefs = [
+      ...mediaInputs.filter(item => item.role === 'video_ref').map(item => ({ kind: 'dynamic' as const, item })),
+      ...staticAssets.filter(item => item.role === 'video_ref').map(item => ({ kind: 'static' as const, item })),
+    ];
+    const reconciled = reconcileCloudVideoMediaInputs(rawImageRefs, rawVideoRefs, {
+      mode,
+      maxInputImages,
+    });
+    const finalMediaInputs: StepMediaInput[] = [
+      ...reconciled.images
+        .filter(r => r.kind === 'dynamic')
+        .map(r => ({ ...r.item, role: r.role })),
+      ...reconciled.videos
+        .filter(r => r.kind === 'dynamic')
+        .map(r => r.item),
+    ];
+    const finalStaticAssets: StepStaticAsset[] = [
+      ...reconciled.images
+        .filter(r => r.kind === 'static')
+        .map(r => ({ ...r.item, role: r.role })),
+      ...reconciled.videos
+        .filter(r => r.kind === 'static')
+        .map(r => r.item),
+    ];
+    const finalMediaMeta = {
+      ...(finalMediaInputs.length > 0 ? { mediaInputs: finalMediaInputs } : {}),
+      ...(finalStaticAssets.length > 0 ? { staticAssets: finalStaticAssets } : {}),
+    };
     const body = JSON.stringify(
-      buildCloudVideoBody(bareModel, joinedPrompt, data, hasFrameInput, videoCatalogEntry?.capabilities),
+      buildCloudVideoBody(bareModel, joinedPrompt, data, reconciled.hasFrameInput, videoCatalogEntry?.capabilities),
     );
-    steps.push({ nodeId: id, parents, body, modality: 'video', ...batchMeta, ...mediaMeta });
+    steps.push({
+      nodeId: id,
+      parents,
+      body,
+      modality: 'video',
+      ...(mode ? { mode } : {}),
+      ...(maxInputImages !== undefined ? { maxInputImages } : {}),
+      ...batchMeta,
+      ...finalMediaMeta,
+    });
   }
   if (target) visit(target);
   else for (const id of nodes.keys()) visit(id);

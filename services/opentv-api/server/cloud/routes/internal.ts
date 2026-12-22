@@ -2313,6 +2313,61 @@ export function internalSuperAgentRoutes(
     return storySchema.parse({ ...row.draft, projectId: row.project_id, id: row.story_id });
   }
 
+  function normalizeInteractiveVariables(rawVars: unknown): unknown[] {
+    if (!Array.isArray(rawVars)) return [];
+    return rawVars.map((entry, idx) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+      const rec = entry as Record<string, unknown>;
+      const rawId =
+        (typeof rec.id === 'string' && rec.id.trim())
+        || (typeof rec.key === 'string' && rec.key.trim())
+        || (typeof rec.variableId === 'string' && rec.variableId.trim())
+        || (typeof rec.name === 'string' && rec.name.trim())
+        || `var_${idx + 1}`;
+      const rawName =
+        (typeof rec.name === 'string' && rec.name.trim())
+        || (typeof rec.label === 'string' && rec.label.trim())
+        || (typeof rec.title === 'string' && rec.title.trim())
+        || rawId;
+      const rawInit = rec.initialValue ?? rec.defaultValue ?? rec.default ?? rec.value;
+      const declaredType = typeof rec.type === 'string' ? rec.type.trim().toLowerCase() : '';
+      let type: 'number' | 'boolean';
+      let initialValue: number | boolean;
+      if (typeof rawInit === 'boolean') {
+        type = declaredType === 'number' ? 'number' : 'boolean';
+        initialValue = type === 'number' ? (rawInit ? 1 : 0) : rawInit;
+      } else if (typeof rawInit === 'number' && Number.isFinite(rawInit)) {
+        type = declaredType === 'boolean' ? 'boolean' : 'number';
+        initialValue = type === 'boolean' ? Boolean(rawInit) : rawInit;
+      } else if (typeof rawInit === 'string') {
+        const lower = rawInit.trim().toLowerCase();
+        if (lower === 'true' || lower === 'false') {
+          type = 'boolean';
+          initialValue = lower === 'true';
+        } else {
+          const num = Number(lower);
+          if (lower !== '' && Number.isFinite(num)) {
+            type = 'number';
+            initialValue = num;
+          } else {
+            type = declaredType === 'boolean' || declaredType === 'bool' ? 'boolean' : 'number';
+            initialValue = type === 'boolean' ? false : 0;
+          }
+        }
+      } else {
+        type = declaredType === 'boolean' || declaredType === 'bool' ? 'boolean' : 'number';
+        initialValue = type === 'boolean' ? false : 0;
+      }
+      return {
+        ...rec,
+        id: rawId,
+        name: rawName,
+        type,
+        initialValue,
+      };
+    });
+  }
+
   function buildCanonicalInteractiveStory(input: {
     projectId: string;
     storyId: string;
@@ -2363,7 +2418,7 @@ export function internalSuperAgentRoutes(
       title,
       aspectRatio,
       startNodeId,
-      variables: Array.isArray(rawStory.variables) ? rawStory.variables : [],
+      variables: normalizeInteractiveVariables(rawStory.variables),
       nodes,
       ...(input.canvasId ? { sourceCanvasId: input.canvasId } : {}),
       ...(input.previous ? { revision: input.previous.revision, createdAt: input.previous.createdAt } : {}),
@@ -2621,7 +2676,7 @@ export function internalSuperAgentRoutes(
               typeof rawStoryObj?.startNodeId === 'string' && rawStoryObj.startNodeId.trim()
                 ? rawStoryObj.startNodeId.trim()
                 : previous.startNodeId,
-            variables: rawStoryObj && Array.isArray(rawStoryObj.variables) ? rawStoryObj.variables : previous.variables,
+            variables: rawStoryObj && Array.isArray(rawStoryObj.variables) ? normalizeInteractiveVariables(rawStoryObj.variables) : previous.variables,
             nodes: nextNodes,
           });
           return saveInteractiveStory(tx, workspaceId, merged, previous);
