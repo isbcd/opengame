@@ -12,6 +12,7 @@ import { isMountableProjectId, projectMountPath, SANDBOX_PROJECTS_DIR } from '..
 import { CONCURRENCY_GATE_ERROR_CODES } from '../../../shared/monetization-gate.ts';
 import type { SuperAgentFileOperation, SuperAgentLiveMediaModality } from '../../../shared/super-agent.ts';
 import { outputsRelativePath } from '../shelf/outputs.ts';
+import { classifyPaidMediaApprovalError } from './approval-errors.ts';
 import {
   createTvStudioTurnPolicy,
   isForbiddenPost402TvToolCall,
@@ -102,17 +103,7 @@ const PILOT_MEDIA_TOOLS = new Set([
 /** Pilot's v1 timeline exposes error text, not the tool's internal result details. */
 function mediaPolicyBlock(event: SettledOf<'tool'>, output: unknown): string | undefined {
   if (!PILOT_MEDIA_TOOLS.has(event.name) || event.outcome === 'ok') return undefined;
-  const code = output && typeof output === 'object' && 'code' in output
-    ? output.code
-    : /^(?:\[media_error:permission_denied\]\s*)?(paid_media_forbidden|paid_media_approval_unavailable)\b/i.exec(event.text.trim())?.[1];
-  const normalized = typeof code === 'string' ? code.toLowerCase() : undefined;
-  if (normalized === 'paid_media_forbidden') {
-    return 'Paid media generation is disabled for this message. No paid media request was sent.';
-  }
-  if (normalized === 'paid_media_approval_unavailable') {
-    return 'Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.';
-  }
-  return undefined;
+  return classifyPaidMediaApprovalError(output, event.text)?.summary;
 }
 
 const MEDIA_FILE = /^assets\/(?:[^/\0]+\/)*[^/\0]+$/;
@@ -666,6 +657,8 @@ export type PilotTranslatorContext = {
   onMediaJobs?: (jobs: readonly PilotMediaJobUpdate[], source: 'started' | 'progress' | 'finished') => Promise<void> | void;
   /** Dynamically reports whether this conversation is a TV Studio conversation. */
   isTvConversation?: () => boolean;
+  /** Dynamically reports whether this conversation already has an active TV project/canvas (OPEND-8432). */
+  hasTvCanvasProject?: () => boolean;
   /** Immutable paid-media policy mode sent to Pilot for the active turn (`'auto' | 'ask' | 'forbid'`). */
   activeMediaPolicyMode?: 'auto' | 'ask' | 'forbid';
   /** Restored across reconnect/restart when this `'auto'` turn already touched a TV project mid-turn. */
@@ -679,6 +672,11 @@ export type PilotTranslatorContext = {
    * (`opendesign_capability_run` / `generate_media`) in the same turn before `'ask'` policy takes effect.
    */
   onTvMidTurnAutoMediaGuard?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
+  /**
+   * Called when a TV canvas session in `'ask'` (or non-`'auto'`) mode attempts to bypass `stage_produce`
+   * by invoking direct standalone media generation (`generate_media` / `opendesign_capability_run`) (OPEND-8432).
+   */
+  onTvCanvasBypassGuard?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
 };
 
 /** The conversation message that shows a turn's reply number `index`. */
@@ -716,11 +714,13 @@ export function createPilotEventTranslator(
   let discoveredGameId: string | undefined;
   const tvPolicy = createTvStudioTurnPolicy({
     isTvConversation: context.isTvConversation,
+    hasTvCanvasProject: context.hasTvCanvasProject,
     activeMediaPolicyMode: context.activeMediaPolicyMode,
     initialTvMidTurnAutoGuard: context.initialTvMidTurnAutoGuard,
     onTvProjectTouched: context.onTvProjectTouched,
     onTvBalanceCircuitBreak: context.onTvBalanceCircuitBreak,
     onTvMidTurnAutoMediaGuard: context.onTvMidTurnAutoMediaGuard,
+    onTvCanvasBypassGuard: context.onTvCanvasBypassGuard,
   });
   const mountedGames = new Set<string>();
   const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };

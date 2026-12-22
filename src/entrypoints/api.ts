@@ -5951,14 +5951,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
           authPassed = true;
         });
         if (!authPassed) {
-          if (authRes && (!isGuestFallbackRoute || authRes.status !== 401)) {
-            return authRes;
+          const authResponse = authRes instanceof Response ? authRes : undefined;
+          const canDegradeStatus = authResponse?.status === 401 || authResponse?.status === 404;
+          if (authResponse && (!isGuestFallbackRoute || !canDegradeStatus)) {
+            return authResponse;
           }
           await next();
           return;
         }
       } catch (err) {
-        if (!isGuestFallbackRoute || !isCloudError(err) || err.status !== 401) {
+        const canDegradeErr = isCloudError(err) && (err.status === 401 || err.code === 'PROJECT_NOT_FOUND');
+        if (!isGuestFallbackRoute || !canDegradeErr) {
           throw err;
         }
         await next();

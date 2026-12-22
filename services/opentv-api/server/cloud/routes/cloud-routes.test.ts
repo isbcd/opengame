@@ -60,9 +60,28 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
           if (projectId !== 'p1') return { rows: [], rowCount: 0 };
           return { rows: [{ id: 'p1', title: projectTitle, name: projectTitle, createdAt: '2026-12-21T00:00:00.000Z' }], rowCount: 1 };
         }
-        if (sql.includes('UPDATE tv_projects SET title = $3')) {
-          projectTitle = String(params[2]);
-          return { rows: [{ id: String(params[1]), title: projectTitle, name: projectTitle, createdAt: '2026-12-21T00:00:00.000Z' }], rowCount: 1 };
+        if (sql.includes('UPDATE tv_projects') && sql.includes('SET')) {
+          if (String(params[1]) !== 'p1') return { rows: [], rowCount: 0 };
+          if (typeof params[2] === 'string' && params[2].length > 0 && !sql.includes('SET active_canvas_id')) {
+            projectTitle = params[2];
+          }
+          if (typeof params[3] === 'string' && params[3].length > 0) {
+            updatedAspectRatio = params[3];
+          }
+          return {
+            rows: [
+              {
+                id: String(params[1]),
+                title: projectTitle,
+                name: projectTitle,
+                activeCanvasId: null,
+                aspectRatio: updatedAspectRatio || '16:9',
+                kind: null,
+                createdAt: '2026-12-21T00:00:00.000Z',
+              },
+            ],
+            rowCount: 1,
+          };
         }
         if (sql.includes('UPDATE tv_canvases') && sql.includes("'{aspectRatio}'")) {
           updatedAspectRatio = String(params[2]);
@@ -650,7 +669,9 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
         return [];
       },
       async catalog() {
-        return [];
+        return pilotMedia({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'tok' },
+          async () => Response.json({ models: [{ model: 'byteplus-tts-2', kind: 'audio_speech', voices: ['catalog-voice'] }] })
+        ).catalog(TEST_ACTOR);
       },
       async estimate() {
         return 10n;
@@ -658,8 +679,9 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     };
     let savedPlanSteps = 0;
     const busStub = {
-      async save(_ws: string, _run: string, plan: { steps: unknown[] }) {
+      async save(_ws: string, _run: string, plan: { steps: { nodeId: string; body: string }[] }) {
         savedPlanSteps = plan.steps.length;
+        assert.equal(JSON.parse(plan.steps.find(step => step.nodeId === 'n-tts-1')!.body).voice, 'catalog-voice');
       },
       async load() {
         return { sessionHash: 's', steps: [] };

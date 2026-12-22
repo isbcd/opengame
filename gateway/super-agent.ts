@@ -30,7 +30,7 @@ import {
 } from '../shared/visual-verification.ts';
 import { classifyAudioKind, isAudioKind } from '../shared/audio-kind.ts';
 import { webAddress } from '../shared/browser.ts';
-import { designRoutes, isDesignScenario } from '../shared/design-project.ts';
+import { designPreviewHref, designRoutes, isDesignScenario } from '../shared/design-project.ts';
 import { isTvCanvasArtifact, parseTvCanvasArtifactUrl } from '../shared/tv-studio-host.ts';
 import { computeTuningDiffs, formatTuningValue, isGameTuningFilePath, type GameTuningParam, type GameTuningPreset, type GameTuningScalar, type SuperAgentTuningCard } from '../shared/game-tuning.ts';
 import { gameTuningStoreFor } from './game-tuning.ts';
@@ -291,6 +291,7 @@ import {
   type PilotDeliveryEvidence,
 } from './cloud/pilot/saved-delivery.ts';
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shouldNotifyPilotPresentFailure } from './cloud/pilot/delivery.ts';
+import { isPaidMediaApprovalError } from './cloud/pilot/approval-errors.ts';
 import { extractPilotMediaGenerationEvents, isPilotBuiltinMediaTool, recordPilotMediaJobModels, type PilotMediaBoundProject } from './cloud/pilot/media-tracking.ts';
 import { chatProjectStoreFor, pilotWriteAccessFor } from './chat-project-bindings.ts';
 import { promoteOutputsHtmlToDesignProject } from './cloud/pilot/outputs-design-recovery.ts';
@@ -1352,8 +1353,11 @@ export function extractActionCardFromTool(
   if (isMediaTool && (isErrorResult || jobFailed)) {
     const errorText = extractActionCardErrorText(value);
     if (!errorText) return undefined;
-    // Policy-forbidden paid generation is intentional and must never render a top-up or API-key prompt card.
-    if (isPaidGenerationForbiddenPayload(payload, errorText)) return undefined;
+    // Policy-forbidden or approval-lifecycle denials (timeout/decline/cancel/unavailable)
+    // must never render a plan-upgrade, top-up, or API-key prompt card (OPEND-8434).
+    if (isPaidGenerationForbiddenPayload(payload, errorText) || isPaidMediaApprovalError(payload, errorText)) {
+      return undefined;
+    }
     if (
       BILLING_ATTENTION_ERROR_RE.test(errorText)
       && isOpenDesignAccountMediaCall(args, payload, errorText, context)
@@ -1446,7 +1450,7 @@ function mayHavePlanEntitlementFailure(toolName: string, value: unknown, ok: boo
     || (Array.isArray(payload?.jobs) && payload.jobs.some(item => item && typeof item === 'object' && (item as { state?: unknown }).state === 'failed'));
   if (!isErrorResult && !jobFailed) return false;
   const errorText = extractActionCardErrorText(value);
-  if (isPaidGenerationForbiddenPayload(payload, errorText)) return false;
+  if (isPaidGenerationForbiddenPayload(payload, errorText) || isPaidMediaApprovalError(payload, errorText)) return false;
   return PLAN_ENTITLEMENT_ERROR_RE.test(errorText);
 }
 
@@ -1464,7 +1468,7 @@ function mayHaveMediaSetupFailure(
     || (Array.isArray(payload?.jobs) && payload.jobs.some(item => item && typeof item === 'object' && (item as { state?: unknown }).state === 'failed'));
   if (!isErrorResult && !jobFailed) return false;
   const errorText = extractActionCardErrorText(value);
-  if (isPaidGenerationForbiddenPayload(payload, errorText)) return false;
+  if (isPaidGenerationForbiddenPayload(payload, errorText) || isPaidMediaApprovalError(payload, errorText)) return false;
   return Boolean(errorText && (MEDIA_SETUP_ERROR_RE.test(errorText) || PLAN_ENTITLEMENT_ERROR_RE.test(errorText)));
 }
 
@@ -11864,7 +11868,7 @@ export class SuperAgentConversations {
         scenario: project.scenario,
         entry: project.entry,
         revision: project.revision,
-        url: `${designRoutes.raw(project.id, project.entry)}?rev=${encodeURIComponent(project.revision)}`,
+        url: `${designPreviewHref(project, project.entry)}?rev=${encodeURIComponent(project.revision)}`,
         createdAt: now,
         updatedAt: now,
       };
@@ -12220,7 +12224,7 @@ export class SuperAgentConversations {
           scenario: p.scenario,
           entry: p.entry,
           revision: p.revision,
-          url: `${designRoutes.raw(p.id, p.entry)}?rev=${encodeURIComponent(p.revision || '')}`,
+          url: `${designPreviewHref(p, p.entry)}?rev=${encodeURIComponent(p.revision || '')}`,
           createdAt: now,
           updatedAt: now,
         };
@@ -12267,7 +12271,7 @@ export class SuperAgentConversations {
           scenario: detail?.scenario || value.scenario,
           entry,
           revision: detail?.revision || value.revision,
-          url: `${designRoutes.raw(value.projectId, entry)}?rev=${encodeURIComponent(detail?.revision || value.revision || '')}`,
+          url: `${designPreviewHref(detail ?? { id: value.projectId }, entry)}?rev=${encodeURIComponent(detail?.revision || value.revision || '')}`,
           createdAt: now,
           updatedAt: now,
         });
@@ -12285,7 +12289,7 @@ export class SuperAgentConversations {
           scenario: p.scenario,
           entry: p.entry,
           revision: p.revision,
-          url: `${designRoutes.raw(p.id, p.entry)}?rev=${encodeURIComponent(p.revision || '')}`,
+          url: `${designPreviewHref(p, p.entry)}?rev=${encodeURIComponent(p.revision || '')}`,
           createdAt: now,
           updatedAt: now,
         });
@@ -12310,7 +12314,7 @@ export class SuperAgentConversations {
           scenario: p.scenario,
           entry: p.entry,
           revision: p.revision,
-          url: `${designRoutes.raw(p.id, p.entry)}?rev=${encodeURIComponent(p.revision || '')}`,
+          url: `${designPreviewHref(p, p.entry)}?rev=${encodeURIComponent(p.revision || '')}`,
           createdAt: now,
           updatedAt: now,
         };
@@ -12621,7 +12625,7 @@ export class SuperAgentConversations {
             scenario: p.scenario,
             entry,
             revision: p.revision,
-            url: `${designRoutes.raw(p.id, entry)}?rev=${encodeURIComponent(p.revision || '')}`,
+            url: `${designPreviewHref(p, entry)}?rev=${encodeURIComponent(p.revision || '')}`,
             createdAt: now,
             updatedAt: now,
           }, true);
