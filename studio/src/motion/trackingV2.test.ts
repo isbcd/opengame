@@ -1753,26 +1753,22 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
       workId: 'game-88',
       arrivalKey: 'work_detail:game:game-88',
     });
-    expect(
-      resolveV2PageArrival(
-        { ...readWorkspacePage('', '', '/studios/game'), gameNews: true },
-        baseCtx,
-      ),
-    ).toMatchObject({
-      page: 'studio',
-      scene: 'community',
-      arrivalKey: 'studio:game:community',
-    });
-    expect(
-      resolveV2PageArrival(
-        { ...readWorkspacePage('', '', '/studios/game'), gameTemplates: true },
-        baseCtx,
-      ),
-    ).toMatchObject({
-      page: 'studio',
-      scene: 'templates',
-      arrivalKey: 'studio:game:templates',
-    });
+    for (const newsPage of [
+      { ...readWorkspacePage('', '', '/studios/game'), gameNews: true },
+      readWorkspacePage('?mode=game&view=news', '', '/agent'),
+    ]) {
+      expect(resolveV2PageArrival(newsPage, baseCtx)).toMatchObject({
+        page: 'studio', scene: 'community', studio: 'game', workType: 'game', arrivalKey: 'studio:game:community',
+      });
+    }
+    for (const templatesPage of [
+      { ...readWorkspacePage('', '', '/studios/game'), gameTemplates: true },
+      readWorkspacePage('?mode=game&view=templates', '', '/agent'),
+    ]) {
+      expect(resolveV2PageArrival(templatesPage, baseCtx)).toMatchObject({
+        page: 'studio', scene: 'templates', studio: 'game', workType: 'game', arrivalKey: 'studio:game:templates',
+      });
+    }
     expect(
       resolveV2PageArrival(
         { ...readWorkspacePage('', '', '/design'), designScene: 'prototype', designProject: 'proj-7' },

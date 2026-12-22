@@ -9,6 +9,8 @@ const ROUTE_SAMPLES: ReadonlyArray<readonly [search: string, pathname: string]> 
   ['', '/explore/community'],
   ['', '/plugins'],
   ['?mode=game', '/agent'],
+  ['?mode=game&view=news', '/agent'],
+  ['?mode=game&view=templates', '/agent'],
   ['?mode=motion', '/agent'],
   ['?mode=design', '/agent'],
   ['?settings=account', '/settings'],

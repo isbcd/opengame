@@ -64,6 +64,38 @@ describe('Tracking v2 Create home flush, route attribution, and Command Palette 
     });
   });
 
+  it('emits distinct Game Studio page_viewed arrivals when switching /agent?mode=game across base, news, and templates views', async () => {
+    const events: Array<{ event_name: string; studio: string; work_type: string; properties: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { events?: typeof events };
+        events.push(...(body.events ?? []));
+        return new Response(JSON.stringify({ ok: true }), { status: 202 });
+      }),
+    );
+    configureTrackingV2(v2RuntimeConfig(), { endpoint: '/tracking-test' });
+    syncMotionTrackingIdentity({ signedIn: true, accountId: 'acct-1' });
+
+    const ctx = { templatesPage: false, standaloneMcp: false };
+    const urls = ['?mode=game', '?mode=game&view=news', '?mode=game&view=news', '?mode=game&view=templates'] as const;
+    const statuses = urls.map(search => {
+      const arrival = resolveV2PageArrival(readWorkspacePage(search, '', '/agent'), ctx)!;
+      return trackV2PageViewed(
+        { page: arrival.page, ...(arrival.scene ? { scene: arrival.scene } : {}) },
+        { studio: arrival.studio, workType: arrival.workType, arrivalKey: arrival.arrivalKey },
+      );
+    });
+
+    expect(statuses).toEqual(['queued', 'queued', 'duplicate', 'queued']);
+    await flushTrackingV2();
+    expect(events.map(e => ({ studio: e.studio, work_type: e.work_type, page: e.properties.page, scene: e.properties.scene }))).toEqual([
+      { studio: 'game', work_type: 'game', page: 'studio', scene: 'game' },
+      { studio: 'game', work_type: 'game', page: 'studio', scene: 'community' },
+      { studio: 'game', work_type: 'game', page: 'studio', scene: 'templates' },
+    ]);
+  });
+
   it('flushes guest Create Home page_viewed arrivals immediately while keeping signed-in and non-home arrivals debounced', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 202 }));
     vi.stubGlobal('fetch', fetchMock);
