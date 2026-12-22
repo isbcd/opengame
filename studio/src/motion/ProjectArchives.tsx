@@ -10,6 +10,8 @@ import { Popover } from '../components/ui/Popover';
 import { Tabs, TabsList, Tab, TabPanel } from '../components/ui/Tabs';
 import { Skeleton } from '../components/ui/Skeleton';
 import { StudioToastViewport } from '../components/StudioToastViewport';
+import { useMountEffect } from '../hooks/useMountEffect';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from './swrCache';
 import { useToast } from '../hooks/useToast';
 import { SettingsDialog } from './settingsPrimitives';
 import { motionApi, type useWorkspace } from './useWorkspace';
@@ -59,6 +61,24 @@ export function useProjectArchives(
   const [selection, setSelection] = useState<Set<string>>(() => new Set());
   const [deleteDraft, setDeleteDraft] = useState<{ projects: ProjectTarget[]; returnFocus?: HTMLElement | null } | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+  // Bind callbacks to the originating account and workspace, including delayed saves and retries.
+  const storageEpoch = getPrivateStorageEpoch();
+  const isCurrentScope = () => isCurrentPrivateStorageEpoch(storageEpoch);
+  const finishAction = () => {
+    if (!isCurrentScope()) return;
+    acting.current = false;
+    setBusy(null);
+  };
+  useMountEffect(() => subscribePrivateStorageInvalidation(() => {
+    setDeleteDraft(null);
+    setRenameDraft(null);
+    setName('');
+    setSelection(new Set());
+    setQuery('');
+    toast.clearToasts();
+    acting.current = false;
+    setBusy(null);
+  }));
   const showManager = () => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setTab('projects'); setSelection(new Set()); setOpened(true); onManagerOpen();
@@ -77,25 +97,28 @@ export function useProjectArchives(
   };
   const exportProject = (projectId?: string) => exportProjects(projectId ? [projectId] : undefined);
   async function exportProjects(projectIds?: string[], requestId = crypto.randomUUID()) {
-    if (acting.current || disabled) return;
+    if (!isCurrentScope() || acting.current || disabled) return;
     acting.current = true; setBusy('export');
     try {
       await waitForSaves();
+      if (!isCurrentScope()) return;
       const result = await motionApi<ExportResult>('/phase1/call', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
         name: 'openmotion_project_archive', arguments: { action: 'export', requestId, ...(projectIds ? { projectIds } : { all: true }) },
       }) });
+      if (!isCurrentScope()) return;
       download(result);
       // The archive service may skip projects (an uninitialised default); report what the ZIP holds.
       tracking.reportProjectManage('export', 'success', Array.isArray(result.projects) ? result.projects.length : projectIds?.length ?? workspace.projects.length);
       toast.showToast(t('Project ZIP ready'), 'info', 'feedback', { label: t('Download'), key: requestId, onClick: () => download(result) });
     } catch (error) {
+      if (!isCurrentScope()) return;
       tracking.reportProjectManage('export', 'failure', projectIds?.length ?? workspace.projects.length);
       toast.showToast(t('Could not export projects: {message}', { message: archiveErrorMessage(error) }), 'error', 'feedback',
         { label: t('Retry'), key: requestId, onClick: () => exportProjects(projectIds, requestId) });
-    } finally { acting.current = false; setBusy(null); }
+    } finally { finishAction(); }
   }
   async function importProject(file: File, requestId = crypto.randomUUID()) {
-    if (acting.current || disabled) return;
+    if (!isCurrentScope() || acting.current || disabled) return;
     if (!file.name.toLowerCase().endsWith('.zip') || file.size > PROJECT_ARCHIVE_LIMITS.bytes) {
       toast.showToast(t('Choose a ZIP file up to 500 MB.'), 'error', 'feedback'); return;
     }
@@ -104,6 +127,7 @@ export function useProjectArchives(
       type ImportedProjects = { projectId: string }[];
       const result = await motionApi<{ imported: ImportedProjects }>('/project-archives/import?requestId=' + requestId,
         { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file });
+      if (!isCurrentScope()) return;
       const imported = result.imported;
       workspace.retryConnection();
       tracking.reportProjectManage('import', 'success', imported.length);
@@ -111,6 +135,7 @@ export function useProjectArchives(
       if (!opened) showManager();
       toast.showToast(t('Imported {count} projects as new copies.', { count: imported.length }), 'info', 'feedback');
     } catch (error) {
+      if (!isCurrentScope()) return;
       tracking.reportProjectManage('import', 'failure', 0);
       const message = archiveErrorMessage(error);
       if (message.startsWith('INVALID_PROJECT_ARCHIVE')) {
@@ -124,37 +149,42 @@ export function useProjectArchives(
         toast.showToast(t('Could not import projects: {message}', { message }), 'error', 'feedback',
           { label: t('Retry'), key: requestId, onClick: () => importProject(file, requestId) });
       }
-    } finally { acting.current = false; setBusy(null); }
+    } finally { finishAction(); }
   }
   async function beginRename(projectId: string, title: string, trigger: HTMLElement | null) {
-    if (acting.current || disabled) return;
+    if (!isCurrentScope() || acting.current || disabled) return;
     acting.current = true; setBusy('info');
     try {
       const info = await manage<ProjectLocation>({ action: 'info', projectId });
+      if (!isCurrentScope()) return;
       setName(info.titleKey ? t(info.titleKey) : info.title); setRenameDraft({ projectId, title, expectedTitle: info.title, returnFocus: trigger });
-    } catch (error) { toast.showToast(t('Project action failed: {message}', { message: (error as Error).message }), 'error', 'feedback'); }
-    finally { acting.current = false; setBusy(null); }
+    } catch (error) {
+      if (!isCurrentScope()) return;
+      toast.showToast(t('Project action failed: {message}', { message: (error as Error).message }), 'error', 'feedback');
+    } finally { finishAction(); }
   }
   async function renameProject(draft: RenameDraft, title: string, requestId = crypto.randomUUID()) {
-    if (acting.current || disabled) return;
+    if (!isCurrentScope() || acting.current || disabled) return;
     if (!title.trim() || title.trim().length > 100 || /[\x00-\x1f]/.test(title)) {
       toast.showToast(t('Use a project name with 1–100 characters.'), 'error', 'feedback'); return;
     }
     acting.current = true; setBusy('rename');
     try {
       await manage({ action: 'rename', projectId: draft.projectId, title: title.trim(), expectedTitle: draft.expectedTitle, requestId });
+      if (!isCurrentScope()) return;
       workspace.retryConnection(); setRenameDraft(null);
       tracking.reportProjectManage('rename', 'success', 1);
       toast.showToast(t('Project renamed'), 'info', 'feedback');
     } catch (error) {
+      if (!isCurrentScope()) return;
       tracking.reportProjectManage('rename', 'failure', 1);
       const conflict = (error as Error).message.startsWith('PROJECT_NAME_CONFLICT');
       toast.showToast(conflict ? t('The project name changed. Reload it before renaming.') : t('Project action failed: {message}', { message: (error as Error).message }), 'error', 'feedback',
         { label: t('Retry'), key: requestId, onClick: () => conflict ? beginRename(draft.projectId, title, draft.returnFocus) : renameProject(draft, title, requestId) });
-    } finally { acting.current = false; setBusy(null); }
+    } finally { finishAction(); }
   }
   async function projectAction(action: 'duplicate' | 'info' | 'reveal' | LifecycleAction, projectId: string, title: string, trigger?: HTMLElement | null) {
-    if (acting.current || disabled) return;
+    if (!isCurrentScope() || acting.current || disabled) return;
     const targets = [{ projectId, title }];
     if (action === 'delete') { setDeleteDraft({ projects: targets, returnFocus: trigger }); return; }
     if (action === 'trash' || action === 'restore') return runLifecycle(action, targets);
@@ -168,7 +198,7 @@ export function useProjectArchives(
     return applyLifecycle(action, projects.map(project => ({ ...project, requestId: crypto.randomUUID() })));
   };
   async function applyLifecycle(action: LifecycleAction, requests: LifecycleRequest[]) {
-    if (acting.current || disabled || !requests.length) return;
+    if (!isCurrentScope() || acting.current || disabled || !requests.length) return;
     acting.current = true; setBusy(action);
     const completed = new Set<string>(), failed: LifecycleRequest[] = [];
     let fallback: string | undefined, failure: string | undefined;
@@ -178,6 +208,7 @@ export function useProjectArchives(
       // Move the displayed project last so the fallback cannot be another selected row.
       const ordered = action === 'trash' ? [...requests].sort((a, b) => Number(a.projectId === current) - Number(b.projectId === current)) : requests;
       for (const request of ordered) {
+        if (!isCurrentScope()) return;
         try {
           const result = await manage<{ activeProjectId: string }>({ action, projectId: request.projectId, requestId: request.requestId });
           completed.add(request.projectId);
@@ -191,9 +222,10 @@ export function useProjectArchives(
       failed.push(...requests);
       failure = (error as Error).message;
     } finally {
-      acting.current = false; setBusy(null);
-      workspace.retryConnection();
+      finishAction();
     }
+    if (!isCurrentScope()) return;
+    workspace.retryConnection();
     tracking.reportProjectManage(action, failed.length === 0 ? 'success' : completed.size ? 'partial' : 'failure', requests.length, failed.length);
     if (completed.size) {
       setSelection(previous => new Set([...previous].filter(id => !completed.has(id))));
@@ -208,25 +240,29 @@ export function useProjectArchives(
     if (fallback && fallback !== current) workspace.followActiveProject(fallback);
   }
   async function performProjectAction(action: 'duplicate' | 'info' | 'reveal', projectId: string, title: string, requestId = crypto.randomUUID()) {
-    if (acting.current || disabled) return;
+    if (!isCurrentScope() || acting.current || disabled) return;
     acting.current = true; setBusy(action);
     try {
       if (action === 'duplicate') {
         await waitForSaves();
+        if (!isCurrentScope()) return;
         const result = await manage<{ projectId: string }>({ action, projectId, requestId, title: t('{title} (copy)', { title: title.slice(0, 80) }).slice(0, 100) });
+        if (!isCurrentScope()) return;
         workspace.retryConnection();
         toast.showToast(t('Project duplicated'), 'info', 'feedback', { label: t('Open project'), key: requestId, onClick: () => { void workspace.open('projects', result.projectId).then(open => { if (open) setOpened(false); }); } });
       } else {
         const info = await manage<ProjectLocation>({ action, projectId });
+        if (!isCurrentScope()) return;
         if (action === 'info') await navigator.clipboard.writeText(info.path);
         toast.showToast(t(action === 'info' ? 'Project path copied' : 'Opened in file manager'), 'info', 'feedback');
       }
       tracking.reportProjectManage(action === 'info' ? 'copy_path' : action, 'success', 1);
     } catch (error) {
+      if (!isCurrentScope()) return;
       tracking.reportProjectManage(action === 'info' ? 'copy_path' : action, 'failure', 1);
       toast.showToast(t('Project action failed: {message}', { message: archiveErrorMessage(error) }), 'error', 'feedback',
         { label: t('Retry'), key: requestId, onClick: () => performProjectAction(action, projectId, title, requestId) });
-    } finally { acting.current = false; setBusy(null); }
+    } finally { finishAction(); }
   }
   const locked = disabled || Boolean(busy);
   const actions: ProjectMenuActions = { locked, exportProject, beginRename, projectAction };

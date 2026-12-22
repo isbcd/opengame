@@ -7,6 +7,8 @@ import { useProjectArchives, ProjectArchiveMenu } from './ProjectArchives';
 import { motionApi, type useWorkspace } from './useWorkspace';
 import { I18nProvider } from '../i18n/I18n';
 import { languages, translate } from '../i18n/messages';
+import { PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
+import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache';
 import messages from '../i18n/project-ui.json';
 
 vi.mock('./useWorkspace', () => ({ motionApi: vi.fn() }));
@@ -22,12 +24,13 @@ function Harness() {
 const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(element => element.textContent === label)!;
 const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(element => element.textContent === label)!;
 beforeEach(async () => {
+  setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'space-a' });
   vi.clearAllMocks(); save.mockResolvedValue(); workspace.trashedProjects = [];
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root.render(<I18nProvider initialLocale="en"><Harness /></I18nProvider>));
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
+afterEach(() => { act(() => root.unmount()); host.remove(); setPrivateSwrIdentity(null); vi.restoreAllMocks(); });
 
 it.each([null, '/studio', '/studio/_api/site'])('downloads the archive with API prefix %s', async apiPrefix => {
   const downloadUrl = 'https://motion.example.test/motion-api/project-archives/archive/file';
@@ -219,4 +222,102 @@ it('restores checked projects and requires explicit confirmation before deleting
   await act(async () => [...confirm().querySelectorAll('button')].find(el => el.textContent === 'Delete permanently')!.click());
   expect(argumentsAt(2)).toMatchObject({ action: 'delete', projectId: 'a' });
   expect(argumentsAt(3)).toMatchObject({ action: 'delete', projectId: 'b' });
+});
+
+async function openSelectedTrash() {
+  workspace.trashedProjects = [{ id: 'a', title: 'Draft A', trashedAt: 1 }, { id: 'b', title: 'Draft B', trashedAt: 2 }];
+  await act(async () => button('Manage').click());
+  await act(async () => tab('Trash').click());
+  await act(async () => choice('Select Draft A').click());
+}
+
+function deleteConfirmation() {
+  const dialog = [...document.querySelectorAll<HTMLElement>('[role=dialog]')].at(-1)!;
+  return [...dialog.querySelectorAll('button')].find(element => element.textContent === 'Delete permanently')!;
+}
+
+function changeRemoteScope(scope: string) {
+  localStorage.setItem(PRIVATE_SCOPE_STORAGE_KEY, scope);
+  window.dispatchEvent(new StorageEvent('storage', { key: PRIVATE_SCOPE_STORAGE_KEY, storageArea: localStorage }));
+}
+
+it.each([
+  ['account', 'user-b:space-a'],
+  ['workspace', 'user-a:space-b'],
+])('retires deletion and selection when another tab changes %s', async (_, scope) => {
+  await openSelectedTrash();
+  await act(async () => button('Delete permanently').click());
+  expect(document.body.textContent).toContain('This permanently deletes “Draft A”');
+  const confirm = deleteConfirmation();
+  await act(async () => {
+    workspace.trashedProjects = [];
+    changeRemoteScope(scope);
+    root.render(<I18nProvider initialLocale="en"><Harness /></I18nProvider>);
+  });
+  await act(async () => confirm.click());
+  expect(confirm.isConnected).toBe(false);
+  expect(motionApi).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain('Draft A');
+  workspace.trashedProjects = [{ id: 'a', title: 'New draft', trashedAt: 2 }];
+  await act(async () => root.render(<I18nProvider initialLocale="en"><Harness /></I18nProvider>));
+  expect(document.body.textContent).toContain('New draft');
+  expect(button('Restore').disabled).toBe(true);
+});
+
+it('keeps deletion and selection across a same-account catalog refresh', async () => {
+  await openSelectedTrash();
+  await act(async () => button('Delete permanently').click());
+  await act(async () => {
+    dispatchPrivateAccountChanged(false);
+    workspace.trashedProjects = [...workspace.trashedProjects];
+    root.render(<I18nProvider initialLocale="en"><Harness /></I18nProvider>);
+  });
+  expect(document.body.textContent).toContain('This permanently deletes “Draft A”');
+  await act(async () => button('Cancel').click());
+  expect(button('Restore').disabled).toBe(false);
+});
+
+it('stops a batch restore after a workspace switch and discards its stale failure', async () => {
+  await openSelectedTrash();
+  await act(async () => choice('Select Draft B').click());
+  let reject!: (reason: Error) => void;
+  vi.mocked(motionApi).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  await act(async () => button('Restore').click());
+  await act(async () => {
+    changeRemoteScope('user-a:space-b');
+    reject(new Error('Old restore failed'));
+  });
+  expect(motionApi).toHaveBeenCalledTimes(1);
+  expect(button('Retry')).toBeUndefined();
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+it('removes the restore retry action after an account switch', async () => {
+  await openSelectedTrash();
+  vi.mocked(motionApi).mockRejectedValueOnce(new Error('Restore failed'));
+  await act(async () => button('Restore').click());
+  expect(button('Retry')).toBeDefined();
+  await act(async () => changeRemoteScope('user-b:space-a'));
+  expect(button('Retry')).toBeUndefined();
+});
+
+it('does not start deletion when the workspace changes while saves are pending', async () => {
+  await openSelectedTrash();
+  let finish!: () => void;
+  save.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  await act(async () => button('Delete permanently').click());
+  await act(async () => deleteConfirmation().click());
+  await act(async () => {
+    changeRemoteScope('user-a:space-b');
+    finish();
+  });
+  expect(motionApi).not.toHaveBeenCalled();
+});
+
+it('rejects a stale confirmation before the storage event reaches this tab', async () => {
+  await openSelectedTrash();
+  await act(async () => button('Delete permanently').click());
+  localStorage.setItem(PRIVATE_SCOPE_STORAGE_KEY, 'user-b:space-b');
+  await act(async () => deleteConfirmation().click());
+  expect(motionApi).not.toHaveBeenCalled();
 });
