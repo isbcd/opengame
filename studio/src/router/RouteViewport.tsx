@@ -1,3 +1,4 @@
+import { RouteLoadingFallback } from './RouteLoadingFallback';
 import type { ExploreCampaign } from '../motion/campaignAttribution';
 import { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
@@ -6,7 +7,6 @@ import type { GameCard } from '../../../shared/game-contract';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { findScenarioRouting } from '../motion/routingMeta';
-import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import type { AssetDraft } from '../motion/AssetComposer';
@@ -52,14 +52,6 @@ import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
-
-function RouteLoadingFallback() {
-  return (
-    <div className="motion-route-skeleton" role="status" aria-busy="true">
-      <OpenDesignLoadingMark height={32} />
-    </div>
-  );
-}
 
 const LazyHomeTemplateGallery = lazyWithChunkReload(async () => {
   const [gallery] = await Promise.all([

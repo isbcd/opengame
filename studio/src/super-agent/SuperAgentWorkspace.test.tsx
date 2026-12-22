@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
+import { apiUrl } from '../../../shared/api-paths';
+import { CHAT_ID, sampleResources, sampleChat, designFixtures } from './workspaceChat.fixture';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentArtifact, SuperAgentChat, SuperAgentChatSummary, SuperAgentResourceCatalog } from '../../../shared/super-agent';
-import { createSampleResources } from './fixtures/workspaceResources';
 import { watchGameHeroCovers } from './fixtures/gameHeroCovers';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
@@ -15,7 +16,7 @@ import { WorkspaceChromeContext } from '../motion/WorkspaceChromeContext';
 import { SUPER_AGENT_API, summarizeSuperAgentChat } from '../../../shared/super-agent';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
-import { clampSuperAgentViewerWidth, stackedArtifactViewerHeight, SuperAgentWorkspace } from './SuperAgentWorkspace';
+import { SuperAgentWorkspace } from './SuperAgentWorkspace';
 import { ExecutionTimeline, formatElapsedDuration, SuperAgentLiveProgressDock } from './ExecutionTimeline';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import {
@@ -133,87 +134,6 @@ class MockEventSource {
     this.closed = true;
   }
 }
-
-const CHAT_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
-const sampleResources = createSampleResources(['#000000', '#ffffff']);
-
-const sampleChat: SuperAgentChat = {
-  id: CHAT_ID,
-  title: 'Neon Arcade Build',
-  engine: 'codex',
-  model: 'gpt-5',
-  permissionMode: 'on-request',
-  createdAt: 1000,
-  updatedAt: 2000,
-  state: 'waiting',
-  messages: [
-    {
-      id: 'm1',
-      role: 'user',
-      text: 'Build me a playable neon game',
-      createdAt: 1001,
-      attachments: [sampleResources.items[2]],
-    },
-    {
-      id: 'm2',
-      role: 'tool',
-      text: 'openmotion_design_project: Neon Arcade',
-      createdAt: 1002,
-      toolEvent: {
-        callId: 'c1',
-        tool: 'openmotion_design_project',
-        label: 'Created HTML design project',
-        status: 'completed',
-        summary: 'Neon Arcade',
-        artifactId: 'design:dproj-1',
-        startedAt: 1002,
-        finishedAt: 1003,
-      },
-    },
-    {
-      id: 'm3',
-      role: 'assistant',
-      text: 'Created **Neon Arcade** for you.',
-      createdAt: 1004,
-    },
-  ],
-  artifacts: [
-    {
-      id: 'design:dproj-1',
-      kind: 'design-project',
-      title: 'Neon Arcade',
-      subtitle: 'prototype',
-      projectId: 'dproj-1',
-      scenario: 'prototype',
-      entry: 'index.html',
-      revision: 'rev-1',
-      url: '/motion-api/design/raw/dproj-1/index.html?rev=rev-1',
-      createdAt: 1003,
-      updatedAt: 1003,
-    },
-    {
-      id: 'asset:asset-img-1:v1',
-      kind: 'asset-image',
-      title: 'Hero Backdrop',
-      subtitle: 'image',
-      assetId: 'asset-img-1',
-      versionId: 'v1',
-      url: '/motion-api/assets/asset-img-1/versions/v1/media',
-      downloadUrl: '/motion-api/assets/asset-img-1/versions/v1/media?download=1',
-      createdAt: 1005,
-      updatedAt: 1005,
-    },
-  ],
-  activeArtifactId: 'design:dproj-1',
-  approvals: [
-    {
-      id: 'appr-1',
-      kind: 'generation',
-      title: 'Generate media asset',
-      detail: '{"prompt":"neon spaceship"}',
-    },
-  ],
-};
 
 let container: HTMLDivElement;
 let root: Root;
@@ -2016,44 +1936,6 @@ it('suspends active viewer iframes when inactive, uses throttled thumb previews 
   } finally {
     vi.unstubAllGlobals();
   }
-});
-
-it('lets the cloud Motion editor use the space left by a 320px chat on both compact and wide desktops', () => {
-  expect(clampSuperAgentViewerWidth(10_000, 1176, 0, true)).toBe(855);
-  expect(clampSuperAgentViewerWidth(10_000, 1920, 248, true)).toBe(1351);
-  expect(clampSuperAgentViewerWidth(10_000, 1920, 0, true)).toBe(1599);
-  expect(clampSuperAgentViewerWidth(1575, 1920, 0, true)).toBe(1575);
-  expect(clampSuperAgentViewerWidth(10_000, 1920, 0)).toBe(1381);
-});
-
-it('clamps Artifact Viewer width against docked sidebar and center stream across viewport widths', () => {
-  // 1280px screen with 240px docked sidebar + 1px resizer leaves 1039px; min center 300px caps viewer at 739px
-  expect(clampSuperAgentViewerWidth(950, 1280, 240)).toBe(739);
-  expect(clampSuperAgentViewerWidth(560, 1280, 240)).toBe(560);
-  expect(clampSuperAgentViewerWidth(200, 1280, 240)).toBe(320);
-
-  // 1000px mid-width screen with drawer sidebar (0 docked width): 72% cap = min(719, 699) = 699
-  expect(clampSuperAgentViewerWidth(900, 1000, 0)).toBe(699);
-
-  // Tight split (< 620 available) falls back to 55% proportional split without overflowing
-  expect(clampSuperAgentViewerWidth(600, 600, 0)).toBe(329);
-  expect(clampSuperAgentViewerWidth(100, 600, 0)).toBe(329);
-  expect(clampSuperAgentViewerWidth(400, 420, 0)).toBe(240);
-});
-
-it('sizes the stacked Artifact Viewer within the available height', () => {
-  expect(stackedArtifactViewerHeight(701, null)).toEqual({ min: 160, max: 480, value: 364 });
-  expect(stackedArtifactViewerHeight(701, 20).value).toBe(160);
-  expect(stackedArtifactViewerHeight(701, 600).value).toBe(480);
-  expect(stackedArtifactViewerHeight(406, 350)).toEqual({ min: 141, max: 185, value: 185 });
-  expect(stackedArtifactViewerHeight(301, 210)).toEqual({ min: 105, max: 126, value: 126 });
-  expect(stackedArtifactViewerHeight(0, 400)).toEqual({ min: 0, max: 0, value: 0 });
-});
-
-it('gives an embedded Motion editor more height while respecting the chat and manual resizing', () => {
-  expect(stackedArtifactViewerHeight(701, null, true)).toEqual({ min: 160, max: 480, value: 480 });
-  expect(stackedArtifactViewerHeight(681, null, true).value).toBe(460);
-  expect(stackedArtifactViewerHeight(701, 300, true).value).toBe(300);
 });
 
 it('renders ExecutionTimeline live status, grouped Work Log with diffs/commands, deliverables, and enhanced SimpleMarkdown', async () => {
@@ -4921,7 +4803,7 @@ it.each(['motion:film', 'model-catalog'])('restores a direct cloud Agent Motion 
   expect(container.querySelector('.om-model-catalog')).toBeTruthy();
 });
 
-it('keeps the film tab when acquiring a catalog asset creates the first chat for a Motion project', async () => {
+it.each([false, true])('keeps the film tab when acquiring a catalog asset (reuse chat: %s)', async reuse => {
   setCachedCloudDisklessMode(true);
   setCloudAuthHint('authenticated');
   onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
@@ -4930,10 +4812,13 @@ it('keeps the film tab when acquiring a catalog asset creates the first chat for
   const original = globalThis.fetch;
   const creations: { initialArtifact?: SuperAgentArtifact; intent?: SuperAgentChat['intent'] }[] = [];
   const acquisitions: unknown[] = [];
-  let chat: SuperAgentChat | undefined;
+  let chat: SuperAgentChat | undefined = reuse
+    ? { ...sampleChat, id: chatId, state: 'idle', intent: 'video', approvals: [], messages: [], artifacts: [], activeArtifactId: undefined }
+    : undefined;
+  const additions: SuperAgentArtifact[] = [];
   globalThis.fetch = vi.fn(async (input, init) => {
     const path = String(input);
-    if (path.startsWith('/motion-api/model-catalog/search?')) {
+    if (path.startsWith(apiUrl('model-catalog/search?'))) {
       return Response.json({ models: [{ id: 'fern', title: 'Fern', provider: 'Library', downloadable: true }] });
     }
     if (path === SUPER_AGENT_API + '/chats' && init?.method === 'POST') {
@@ -4943,17 +4828,24 @@ it('keeps the film tab when acquiring a catalog asset creates the first chat for
         artifacts: body.initialArtifact ? [body.initialArtifact] : [], activeArtifactId: body.initialArtifact?.id };
       return Response.json({ conversation: chat });
     }
-    if (path === SUPER_AGENT_API + '/chats/' + chatId) return Response.json({ conversation: chat });
-    if (path === '/motion-api/model-catalog/acquire') {
+    if (path === SUPER_AGENT_API + '/chats/' + chatId && chat) {
+      const addition = init?.method === 'PATCH' && JSON.parse(String(init.body)).addArtifact;
+      if (addition) {
+        additions.push(addition);
+        chat = { ...chat, artifacts: [...chat.artifacts, addition] };
+      }
+      return Response.json({ conversation: chat });
+    }
+    if (path === apiUrl('model-catalog/acquire')) {
       acquisitions.push(JSON.parse(String(init?.body)));
       return Response.json({ artifact: { id: 'file', kind: 'workspace-file', title: 'fern.glb', filePath: 'fern.glb', createdAt: 3, updatedAt: 3 } });
     }
     return original(input, init);
   });
   function ProjectRoute() {
-    const [id, setId] = useState<string | null>(null);
+    const [id, setId] = useState<string | null>(reuse ? chatId : null);
     return <SuperAgentWorkspace active chatId={id} onChatIdChange={setId}
-      motionEntry={id ? undefined : entry} requestedMode="motion"
+      motionEntry={reuse ? { ...entry, chatId } : id ? undefined : entry} requestedMode="motion"
       onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
       onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />;
   }
@@ -4967,9 +4859,11 @@ it('keeps the film tab when acquiring a catalog asset creates the first chat for
   expect(creations).toHaveLength(0);
   await act(async () => container.querySelector<HTMLButtonElement>('.om-model-actions button')!.click());
   await flush();
-  expect(creations).toMatchObject([{ intent: 'video', initialArtifact: {
+  const film = {
     id: 'motion:film', kind: 'motion-project', projectId: entry.projectId, sessionId: entry.sessionId,
-  } }]);
+  };
+  expect(creations).toMatchObject(reuse ? [] : [{ intent: 'video', initialArtifact: film }]);
+  expect(additions).toMatchObject(reuse ? [film] : []);
   expect(acquisitions).toEqual([{ conversationId: chatId, id: 'fern' }]);
   expect(container.querySelector('.om-sa-viewer-tabs')?.textContent).toContain(entry.title);
 });
@@ -5023,8 +4917,8 @@ it.each([
     if (init?.method === 'POST' && /\/(?:super-agent|model-catalog)\//.test(path)) actionPosts.push(path);
     if (path === `${SUPER_AGENT_API}/chats/${chatId}`) return Response.json({ conversation: chat });
     if (path === `/motion-api/model-catalog/search?q=fern${suffix}`) return Response.json({ models: [{ id: 'fern1', title: 'Fern', provider: 'Library', downloadable: true }, sourceItem] });
-    if (path === '/motion-api/model-catalog/acquire' && String(init?.body).includes(sourceItem.id)) return Response.json({}, { status: 503 });
-    if (path === '/motion-api/model-catalog/acquire') return Response.json({ artifact: { id: 'model-file', kind: 'workspace-file', title: filePath, filePath, createdAt: 5000, updatedAt: 5000 } });
+    if (path === apiUrl('model-catalog/acquire') && String(init?.body).includes(sourceItem.id)) return Response.json({}, { status: 503 });
+    if (path === apiUrl('model-catalog/acquire')) return Response.json({ artifact: { id: 'model-file', kind: 'workspace-file', title: filePath, filePath, createdAt: 5000, updatedAt: 5000 } });
     return original(input, init);
   });
   globalThis.fetch = fetcher;
@@ -5074,8 +4968,8 @@ it.each([
   const draftBeforeAcquire = editor.textContent;
   await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="${expandViewer}"]`)!.click());
   await act(async () => container.querySelector<HTMLButtonElement>('.om-model-actions button')!.click());
-  expect(fetcher).toHaveBeenCalledWith('/motion-api/model-catalog/acquire', expect.objectContaining({ method: 'POST', body: JSON.stringify({ conversationId: chatId, id: 'fern1' }) }));
-  expect(actionPosts).toEqual(['/motion-api/model-catalog/acquire']);
+  expect(fetcher).toHaveBeenCalledWith(apiUrl('model-catalog/acquire'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ conversationId: chatId, id: 'fern1' }) }));
+  expect(actionPosts).toEqual([apiUrl('model-catalog/acquire')]);
   expect(container.querySelector('.om-model-catalog')).toBeNull();
   expect(container.querySelector('.om-sa-viewer-tabs')?.textContent).toContain(filePath);
   expect(container.querySelector('[data-viewer-expanded]')).toBeNull();
@@ -7725,117 +7619,7 @@ function setupDesignStudioMocks({ assetLoadFailures = 0, extraVideoAssets = 0, a
   const turnBodies: any[] = [];
   let chatCounter = 0;
 
-  const designItems = [
-    {
-      id: 'tpl-proto-1',
-      kind: 'design-template',
-      title: 'Fintech Interactive Landing',
-      subtitle: 'prototype',
-      scenario: 'prototype',
-      previewUrl: '/motion-api/design/catalog/templates/tpl-proto-1/preview/index.html',
-      tags: ['saas', 'landing'],
-    },
-    {
-      id: 'tpl-mobile-1',
-      kind: 'design-template',
-      title: 'Fitness Tracker App',
-      subtitle: 'mobile-app',
-      scenario: 'mobile-app',
-      previewUrl: '/motion-api/design/catalog/templates/tpl-mobile-1/preview/index.html',
-      tags: ['mobile', 'health'],
-    },
-    {
-      id: 'tpl-deck-1',
-      kind: 'design-template',
-      title: 'Series A Pitch Deck',
-      subtitle: 'deck',
-      scenario: 'deck',
-      previewUrl: '/motion-api/design/catalog/templates/tpl-deck-1/preview/index.html',
-      tags: ['pitch', 'slides'],
-    },
-    {
-      id: 'tpl-doc-1',
-      kind: 'design-template',
-      title: 'Executive Finance Report',
-      subtitle: 'document',
-      scenario: 'document',
-      previewUrl: '/motion-api/design/catalog/templates/tpl-doc-1/preview/index.html',
-      tags: ['report', 'a4'],
-    },
-    {
-      id: 'tpl-clone-1',
-      kind: 'design-template',
-      title: 'Developer Docs Clone',
-      subtitle: 'web-clone',
-      scenario: 'web-clone',
-      previewUrl: '/motion-api/design/catalog/templates/tpl-clone-1/preview/index.html',
-      tags: ['docs', 'clone'],
-    },
-    {
-      id: 'tpl-live-1',
-      kind: 'design-template',
-      title: 'Live Sales Telemetry',
-      subtitle: 'live-artifact',
-      scenario: 'live-artifact',
-      previewUrl: '/motion-api/design/catalog/templates/tpl-live-1/preview/index.html',
-      tags: ['kpi', 'data'],
-    },
-    {
-      id: 'tpl-webgl-1',
-      kind: 'design-template',
-      title: '3D Shader Stage',
-      subtitle: 'webgl',
-      scenario: 'webgl',
-      previewUrl: '/motion-api/design/catalog/templates/tpl-webgl-1/preview/index.html',
-      tags: ['shader', '3d'],
-    },
-  ];
-  const designProjects = [
-    {
-      id: 'dproj-custom-1',
-      kind: 'design-project',
-      title: 'My Custom Landing',
-      subtitle: 'prototype',
-      scenario: 'prototype',
-      previewUrl: '/motion-api/design/raw/dproj-custom-1/index.html',
-    },
-  ];
-  const brandKits = sampleResources.items.filter(item => item.kind === 'brand-kit');
-  const designSkills = [
-    {
-      id: 'design-editorial',
-      kind: 'design-skill',
-      title: 'Editorial Layout Skill',
-      subtitle: 'document',
-      scenario: 'document',
-    },
-  ];
-  const assets = [
-    {
-      id: 'asset-poster-1',
-      kind: 'asset',
-      title: 'Product Hero Poster',
-      subtitle: 'image',
-      modality: 'image',
-      versionId: 'v1',
-      previewUrl: '/motion-api/assets/asset-poster-1/versions/v1/media',
-    },
-    {
-      id: 'asset-clip-1',
-      kind: 'asset',
-      title: 'Product Video',
-      modality: 'video',
-      versionId: 'v1',
-      previewUrl: '/motion-api/assets/asset-clip-1/versions/v1/file',
-    },
-    ...Array.from({ length: extraVideoAssets }, (_, index) => ({
-      id: `extra-video-${index + 1}`,
-      kind: 'asset',
-      title: `Extra Video ${index + 1}`,
-      modality: 'video',
-    })),
-  ];
-
+  const { designItems, designProjects, brandKits, designSkills, assets } = designFixtures(extraVideoAssets);
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 

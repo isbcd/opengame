@@ -6,11 +6,11 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { MotionHistoryPanel } from './MotionHistoryPanel';
 import { trackStudioClick } from './editorTracking';
-import type { OpenMotionHistory } from './superAgentMotionBridge';
+import type { MotionHistoryOpener } from './superAgentMotionBridge';
 
 export function MotionHistoryPopover({ actions, menuOpener }: {
   actions?: ReactNode;
-  menuOpener?: Ref<OpenMotionHistory>;
+  menuOpener?: Ref<MotionHistoryOpener>;
 }) {
   const { t } = useI18n();
   const { projectId } = useStudioShellContext();

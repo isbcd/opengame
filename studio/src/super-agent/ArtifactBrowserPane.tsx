@@ -1,3 +1,4 @@
+import { INTERNAL_ARTIFACT_ADDRESS, normalizeBrowserAddress, sameBrowserUrl, artifactAddressDisplay, searchWebUrl } from './artifactBrowserAddress';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -85,7 +86,6 @@ import {
 } from '../motion/game/gameAudioPref';
 import { getExternalPlayableGameById, isExternalEmbedRemixBlocked, useExternalPlayableGames } from '../motion/game/externalPlayableGames';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
-import { MotionIcon } from '../motion/icons';
 import { getPrivateCacheEpoch } from '../motion/swrCache';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
@@ -202,76 +202,6 @@ function artifactTabIcon(kind: SuperAgentArtifactKind, filePath?: string, mimeTy
     default:
       return 'file-line';
   }
-}
-
-const INTERNAL_ARTIFACT_ADDRESS = /^(?:design|motion|game|export|asset|brand|catalog):\/\//i;
-
-function normalizeBrowserAddress(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed || /\s/.test(trimmed)) return null;
-  let candidate: string | null = null;
-  if (/^https?:\/\//i.test(trimmed)) {
-    candidate = trimmed;
-  } else if (/^0\.0\.0\.0(?::\d+)?(?:\/.*)?$/.test(trimmed)) {
-    candidate = `http://127.0.0.1${trimmed.slice('0.0.0.0'.length)}`;
-  } else if (/^localhost(?::\d+)?(?:\/.*)?$/i.test(trimmed) || /^127\.0\.0\.1(?::\d+)?(?:\/.*)?$/.test(trimmed)) {
-    candidate = `http://${trimmed}`;
-  } else if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?(?:[/?#].*)?$/i.test(trimmed)) {
-    candidate = `https://${trimmed}`;
-  }
-  if (!candidate) return null;
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    return parsed.hostname ? candidate : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Normalizes protocol/host casing and trailing slash while preserving case-sensitive path, query, and hash. */
-function normalizeUrlForComparison(raw: string): string | null {
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    const pathname = parsed.pathname.length > 1 ? parsed.pathname.replace(/\/+$/, '') : '';
-    return `${parsed.origin}${pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    return null;
-  }
-}
-
-function sameBrowserUrl(a?: string | null, b?: string | null): boolean {
-  if (!a || !b) return false;
-  const na = normalizeUrlForComparison(a);
-  const nb = normalizeUrlForComparison(b);
-  return Boolean(na && nb && na === nb);
-}
-
-function artifactAddressDisplay(artifact: SuperAgentArtifact): string {
-  if (artifact.kind === 'game-project') {
-    if (!artifact.projectId && artifact.url && /^https?:\/\//i.test(artifact.url)) {
-      try {
-        return new URL(artifact.url).host;
-      } catch {
-        return artifact.title;
-      }
-    }
-    return artifact.title;
-  }
-  if (
-    artifact.kind === 'design-project'
-    || artifact.kind === 'motion-project'
-    || artifact.kind === 'motion-export'
-    || isMediaArtifact(artifact.kind)
-    || artifact.kind === 'brand-kit'
-  ) {
-    return artifact.title;
-  }
-  return artifactCanonicalAddress(artifact);
-}
-function searchWebUrl(query: string): string {
-  return `https://www.bing.com/search?q=${encodeURIComponent(query.trim())}`;
 }
 
 function ManagedMediaElement({ kind, src }: { kind: 'video' | 'audio'; src: string }) {
@@ -4946,7 +4876,7 @@ export function ArtifactBrowserPane({
             className="motion-icon-button"
             aria-label={t('Projects')}
             aria-haspopup="dialog"
-            icon={<MotionIcon name="sidebar" size={16} />}
+            icon={<RemixIcon name="side-bar-line" size={16} />}
             onClick={() => {
               const container = viewerStageRef.current;
               if (container) setMotionWorkspace({ projectId: activeArtifact.projectId!, container });

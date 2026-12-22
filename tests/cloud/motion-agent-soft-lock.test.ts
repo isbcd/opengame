@@ -1,3 +1,4 @@
+import { apiUrl } from '../../shared/api-paths.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Hono } from 'hono';
@@ -98,13 +99,13 @@ test('only an authorized cloud web user can resolve their conversation for an ac
       return auth.userId === 'user-1' ? 'film' : null;
     },
   });
-  const path = `/motion-api/projects/${PROJECT_ID}/agent-chat`;
+  const path = apiUrl(`projects/${PROJECT_ID}/agent-chat`);
   const match = await app.request(path);
   assert.equal(match.headers.get('cache-control'), 'private, no-store');
   assert.deepEqual(await match.json(), { projectId: PROJECT_ID, chatId: 'film' });
   currentAuth = { ...makeAuth(), userId: 'user-2' };
   assert.deepEqual(await (await app.request(path)).json(), { projectId: PROJECT_ID, chatId: null });
-  assert.equal((await app.request('/motion-api/projects/gone/agent-chat')).status, 404);
+  assert.equal((await app.request(apiUrl('projects/gone/agent-chat'))).status, 404);
   for (const method of ['pat', 'oauth_bearer', 'pilot_turn'] as const) {
     currentAuth = makeAuth(method);
     assert.equal((await app.request(path)).status, 403);

@@ -20,7 +20,7 @@ import { ContextMenu } from "./AssetContextMenu";
 import { filename, formatDuration, type CopyFeedback } from "./assetHelpers";
 import { TIMELINE_ASSET_MIME } from "../../utils/timelineAssetDrop";
 import { usePlayerStore } from "../../player/store/playerStore";
-import { useAssetPreviewStore } from "../../utils/assetPreviewStore";
+import { useAssetPreviewActions } from "./useAssetPreviewActions";
 import { findClipForAsset, isPointerClick } from "../../utils/assetClickBehavior";
 import { resolveMediaPreviewUrl } from "../../player/components/thumbnailUtils";
 import { timelineClipFocusId } from "../../player/components/timelineNavigationIdentity";
@@ -110,11 +110,7 @@ export function AudioRow({
 
   // CapCut-style click behavior: drag-threshold gate.
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
-  const setSelectedElementId = usePlayerStore((s) => s.setSelectedElementId);
-  const requestTimelineFocus = usePlayerStore((s) => s.requestTimelineFocus);
-  const elements = usePlayerStore((s) => s.elements);
-  const setPreviewAsset = useAssetPreviewStore((s) => s.setPreviewAsset);
-  const clearPreviewAsset = useAssetPreviewStore((s) => s.clearPreviewAsset);
+  const { setSelectedElementId, requestTimelineFocus, elements, setPreviewAsset, clearPreviewAsset } = useAssetPreviewActions();
 
   // Legacy: reveal an existing clip. MVP: always preview the source. Otherwise open
   // the preview overlay. Shared by pointer-up and keyboard activation so the

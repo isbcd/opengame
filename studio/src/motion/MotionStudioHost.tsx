@@ -20,7 +20,7 @@ import { usePlayerStore } from '../player/store/playerStore';
 import { workspacePresentation } from '../../../shared/workspace-url';
 import { WorkspaceProject } from './WorkspaceProject';
 import { ProjectAgentAction } from './ProjectAgentAction';
-import { getSuperAgentMotionEmbedConfig, SA_MOTION_TOOLBAR_EVENT, type MotionToolbarHost, type OpenMotionHistory } from './superAgentMotionBridge';
+import { getSuperAgentMotionEmbedConfig, SA_MOTION_TOOLBAR_EVENT, type MotionToolbarHost, type MotionHistoryOpener } from './superAgentMotionBridge';
 import { WorkspaceSaveStatus } from './WorkspaceSaveStatus';
 import {
   recordPerformanceMetric,
@@ -146,7 +146,7 @@ function HistoryRestoreFeedback() {
 
 const ViewerToolbar = createContext<{
   compactHistory: boolean;
-  historyOpener?: RefObject<OpenMotionHistory | null>;
+  historyOpener?: RefObject<MotionHistoryOpener | null>;
   hasMenu: boolean;
   shareSlot: RefObject<HTMLDivElement | null>;
 } | null>(null);
@@ -200,7 +200,7 @@ function EmbeddedMotionHeader({ children }: { children: ReactNode }) {
   const shareSlot = useRef<HTMLDivElement>(null);
   const menuSlot = useRef<HTMLDivElement>(null);
   const cloud = useCloudMotionEditor();
-  const historyOpener = useRef<OpenMotionHistory | null>(null);
+  const historyOpener = useRef<MotionHistoryOpener | null>(null);
   const [hasMenu, setHasMenu] = useState(false);
   const [compactHistory, setCompactHistory] = useState(false);
   useLayoutEffect(() => {
@@ -215,18 +215,14 @@ function EmbeddedMotionHeader({ children }: { children: ReactNode }) {
     const frame = window.frameElement;
     if (!frame || !navigationSlot.current || !shareSlot.current || !menuSlot.current) return;
     // Only viewers providing a More menu claim the layout controls.
-    const event = new CustomEvent<MotionToolbarHost>(SA_MOTION_TOOLBAR_EVENT, {
-      cancelable: true,
-      detail: {
-        beforeViewChange,
-        navigationSlot: navigationSlot.current,
-        shareSlot: shareSlot.current,
-        menuSlot: menuSlot.current,
-        openHistory: cloud ? trigger => historyOpener.current?.(trigger) : undefined,
-        layout: { disabled, selectedPreset, selectPreset },
-      },
-    });
-    setHasMenu(!frame.dispatchEvent(event));
+    setHasMenu(dispatchMotionToolbar(frame, {
+      beforeViewChange,
+      navigationSlot: navigationSlot.current,
+      shareSlot: shareSlot.current,
+      menuSlot: menuSlot.current,
+      openHistory: cloud ? trigger => historyOpener.current?.(trigger) : undefined,
+      layout: { disabled, selectedPreset, selectPreset },
+    }));
     return () => { frame.dispatchEvent(new CustomEvent(SA_MOTION_TOOLBAR_EVENT, { detail: null })); };
   }, [beforeViewChange, cloud, disabled, selectedPreset, selectPreset]);
   return (
@@ -274,4 +270,8 @@ export function MotionEditorHost({ children }: { children: ReactNode }) {
 
 export function MotionStudioHost({ children }: { children: ReactNode }) {
   return <I18nProvider><MotionHistoryProvider><BaseTooltip.Provider delay={200} timeout={400}><StudioHostContext.Provider value={motionEditorHost}><StudioErrorBoundary><OpenMotionAgentTools />{children}</StudioErrorBoundary></StudioHostContext.Provider></BaseTooltip.Provider></MotionHistoryProvider></I18nProvider>;
+}
+
+export function dispatchMotionToolbar(frame: Element, detail: MotionToolbarHost) {
+  return !frame.dispatchEvent(new CustomEvent<MotionToolbarHost>(SA_MOTION_TOOLBAR_EVENT, { cancelable: true, detail }));
 }

@@ -2,11 +2,12 @@
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { dispatchMotionToolbar } from './MotionStudioHost';
 import { MotionApp } from './MotionApp';
 import { preloadMotionProjectEditor } from './MotionProjectEditor';
 import { resolveWorkspaceProject } from './resolveWorkspaceRoute';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { I18nProvider, translate } from '../i18n/I18n';
+import { I18nProvider } from '../i18n/I18n';
 import { trackMotion } from './tracking';
 import { hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts } from './authRecoveryStore';
 import { subscribeEntitlementModal } from './entitlementModalBus';
@@ -263,7 +264,7 @@ it.each([null, 'existing-chat', 'deleted-chat'])('opens the cloud editor inside 
       { id: 'model-catalog', kind: 'model-catalog', title: 'Game asset catalog', createdAt: 2, updatedAt: 2, assetPresentationAt: 2 }],
     activeArtifactId: 'model-catalog',
   };
-  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), location.origin);
     if (url.pathname.endsWith('/preview/open')) return Response.json({ projectId: id, sessionId, artifact: project });
     if (url.pathname.endsWith('/agent-chat')) return Response.json({ projectId: id, chatId });
@@ -299,10 +300,10 @@ it.each([null, 'existing-chat', 'deleted-chat'])('opens the cloud editor inside 
     const menuSlot = doc.createElement('div');
     doc.body.append(navigationSlot, shareSlot, menuSlot);
     await act(async () => {
-      frame.dispatchEvent(new CustomEvent('om:sa-motion-toolbar', {
-        cancelable: true,
-        detail: { navigationSlot, shareSlot, menuSlot, layout: { disabled: false, selectedPreset: 'edit', selectPreset: vi.fn() } },
-      }));
+      dispatchMotionToolbar(frame, {
+        navigationSlot, shareSlot, menuSlot,
+        layout: { disabled: false, selectedPreset: 'edit', selectPreset: vi.fn() },
+      });
     });
     const workspaceButton = navigationSlot.querySelector<HTMLButtonElement>('button[aria-label="Projects"]');
     expect(workspaceButton).toBeTruthy();

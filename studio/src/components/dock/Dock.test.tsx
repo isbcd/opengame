@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { PreviewWithZoomMenu } from './PreviewWithZoomMenu.fixture';
 import React, { act, type ComponentProps } from "react";
 import type { DockviewApi } from "dockview-react";
 import { createRoot, type Root } from "react-dom/client";
@@ -8,9 +9,6 @@ import * as dockLayout from "./dockLayout";
 import { I18nProvider, useI18n } from "../../i18n/I18n";
 import { Dock, useDockPanelVisible } from "./Dock";
 import { StudioHostContext } from "../../motion/StudioHost";
-import { useDockHeaderSlot } from "./DockHeaderSlots";
-import { PreviewZoomOverlay } from "../nle/PreviewZoomOverlay";
-import { DEFAULT_PREVIEW_ZOOM } from "../nle/previewZoom";
 import { parseDockLayout } from "./dockLayoutSchema";
 import { useDockLayoutStore } from "./dockLayoutStore";
 import { MVP_PANEL_IDS, PANEL_IDS } from "./panelRegistry";
@@ -556,21 +554,6 @@ it("keeps version history outside the MVP dock", () => {
   act(() => useDockLayoutStore.getState().activatePanel("history"));
   expect(dockApi!.getPanel("history")).toBeUndefined();
 });
-
-function PreviewWithZoomMenu() {
-  const header = useDockHeaderSlot("preview");
-  return <>
-    <iframe title="Preview player" />
-    <PreviewZoomOverlay
-      controlsTarget={header}
-      zoom={DEFAULT_PREVIEW_ZOOM}
-      stageSize={{ width: 640, height: 360 }}
-      onFit={() => {}}
-      onZoomPercent={() => {}}
-      navigatorRegionRef={() => {}}
-    />
-  </>;
-}
 
 async function selectPreviewAction(host: HTMLElement, label: string, detail = 0) {
   const trigger = host.querySelector<HTMLButtonElement>('[data-testid="preview-zoom-menu"]')!;

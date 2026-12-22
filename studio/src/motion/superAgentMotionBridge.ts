@@ -18,14 +18,14 @@ export const motionLayoutPresets = [
 ] as const;
 export type MotionLayoutPreset = typeof motionLayoutPresets[number][0];
 
-export type OpenMotionHistory = (trigger: HTMLButtonElement) => void;
+export type MotionHistoryOpener = (trigger: HTMLButtonElement) => void;
 
 export interface MotionToolbarHost {
   beforeViewChange?: () => Promise<void>;
   navigationSlot: HTMLDivElement;
   shareSlot: HTMLDivElement;
   menuSlot: HTMLDivElement;
-  openHistory?: OpenMotionHistory;
+  openHistory?: MotionHistoryOpener;
   layout: {
     disabled: boolean;
     selectedPreset: MotionLayoutPreset;

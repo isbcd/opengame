@@ -28,7 +28,7 @@ import { ContextMenu } from "./AssetContextMenu";
 import { InlineAssetRename } from "./InlineAssetRename";
 import { usePlayerStore } from "../../player/store/playerStore";
 import { timelineClipFocusId } from "../../player/components/timelineNavigationIdentity";
-import { useAssetPreviewStore } from "../../utils/assetPreviewStore";
+import { useAssetPreviewActions } from "./useAssetPreviewActions";
 import { findClipForAsset, isPointerClick } from "../../utils/assetClickBehavior";
 import { basename, ext, type CopyFeedback } from "./assetHelpers";
 import { resolveMediaPreviewUrl } from "../../player/components/thumbnailUtils";
@@ -284,11 +284,7 @@ export function AssetCard({
   // pointer-up events that followed a real drag gesture.
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
 
-  const setSelectedElementId = usePlayerStore((s) => s.setSelectedElementId);
-  const requestTimelineFocus = usePlayerStore((s) => s.requestTimelineFocus);
-  const elements = usePlayerStore((s) => s.elements);
-  const setPreviewAsset = useAssetPreviewStore((s) => s.setPreviewAsset);
-  const clearPreviewAsset = useAssetPreviewStore((s) => s.clearPreviewAsset);
+  const { setSelectedElementId, requestTimelineFocus, elements, setPreviewAsset, clearPreviewAsset } = useAssetPreviewActions();
 
   const handlePointerDown = useCallback((e: React.PointerEvent) => {
     pointerDownRef.current = { x: e.clientX, y: e.clientY };
