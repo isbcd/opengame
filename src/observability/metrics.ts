@@ -9,6 +9,7 @@ import { externalGameTools } from '../../shared/external-game-mcp.ts';
 import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import { finalVideoTool } from '../../shared/phase1-tools.ts';
 import { publicToolName } from '../../shared/public-names.mjs';
+import { PRODUCT_ID, parseProductId } from '../../shared/product-identity.ts';
 import { QUEUE_NAMES, type QueueName } from '../contracts/jobs.ts';
 import { createBullMqJobWaitHistogram, observeBullMqJobWait, type BullMqClaimedJobTiming } from './bullmq-job-wait.ts';
 
@@ -339,6 +340,48 @@ function initializeTurnCounters(): void {
   }
 }
 initializeTurnCounters();
+
+const STABILITY_SURFACES = new Set<string>(['cloud', 'desktop']);
+
+export const BROWSER_STABILITY_SIGNALS = [
+  'auth_return_matched',
+  'auth_return_redirect_drift',
+  'auth_return_draft_lost',
+  'editor_draft_lost',
+] as const;
+export type BrowserStabilitySignal = (typeof BROWSER_STABILITY_SIGNALS)[number];
+const BROWSER_STABILITY_SIGNAL_SET = new Set<string>(BROWSER_STABILITY_SIGNALS);
+
+export const browserStabilitySignalsTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}browser_stability_signals_total`,
+  help: 'Total allowlisted browser stability signals for auth return verification and confirmed editor draft loss.',
+  labelNames: ['signal', 'product', 'surface'] as const,
+  registers: [metricsRegistry],
+});
+
+export function isBrowserStabilitySignal(value: unknown): value is BrowserStabilitySignal {
+  return typeof value === 'string' && BROWSER_STABILITY_SIGNAL_SET.has(value);
+}
+
+export function initBrowserStabilitySignals(product: string, surface: string): void {
+  const normalizedProduct = parseProductId(product) ?? PRODUCT_ID;
+  const normalizedSurface = STABILITY_SURFACES.has(surface) ? surface : 'cloud';
+  for (const signal of BROWSER_STABILITY_SIGNALS) {
+    browserStabilitySignalsTotal.inc({ signal, product: normalizedProduct, surface: normalizedSurface }, 0);
+  }
+}
+
+export function recordBrowserStabilitySignal(params: {
+  signal: BrowserStabilitySignal;
+  product: string;
+  surface: string;
+}): boolean {
+  if (!BROWSER_STABILITY_SIGNAL_SET.has(params.signal)) return false;
+  const product = parseProductId(params.product) ?? PRODUCT_ID;
+  const surface = STABILITY_SURFACES.has(params.surface) ? params.surface : 'cloud';
+  browserStabilitySignalsTotal.inc({ signal: params.signal, product, surface });
+  return true;
+}
 
 export const mcpToolCallsTotal = new Counter({
   name: 'opengame_mcp_tool_calls_total',
