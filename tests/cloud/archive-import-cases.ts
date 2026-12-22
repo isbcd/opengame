@@ -18,6 +18,83 @@ import { InMemoryVirtualProject } from '../../src/studio/virtual-project-store.t
 import type { createHarness as createFixture } from './version-optimistic-lock.test.ts';
 
 export function registerArchiveImportCases(createHarness: typeof createFixture) {
+  for (const interruption of ['failure', 'process exit']) {
+    it(`resumes raw import after a second-project ${interruption} with the original first project`, async (t) => {
+      const h = createHarness();
+      const projects = [{ folder: 'a', title: 'A' }, { folder: 'b', title: 'B' }];
+      const zip = buildProjectZip(new Map([
+        [ARCHIVE_MANIFEST_NAME, Buffer.from(JSON.stringify({ projects }))],
+        ['a/index.html', Buffer.from('first')], ['b/index.html', Buffer.from('second')],
+      ]));
+      const requestId = randomUUID();
+      const submit = (server: typeof h) => createArchivesRouter({
+        archives: server.archives,
+        resolveAuth: () => ({ ...server.authA, scopes: ['projects:write'], effectiveWriteAccess: 'writable' }),
+      }).request(apiUrl('project-archives/import?requestId=' + requestId), {
+        method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: new Uint8Array(zip),
+      });
+      const retry = createHarness();
+      const original = h.workspace.createProject.bind(h.workspace);
+      t.mock.method(h.workspace, 'createProject', async (...args: Parameters<typeof original>) => {
+        if (args[1]?.title !== 'B') return original(...args);
+        // A restarted process sees only committed rows, before the original catch handler runs.
+        if (interruption === 'process exit') {
+          for (const [name, rows] of h.pgClient.tables) retry.pgClient.tables.set(name, structuredClone(rows));
+        }
+        throw new Error('Interrupted second project');
+      });
+      assert.equal((await submit(h)).status, 500);
+      const firstId = h.pgClient.rows('projects')[0].id;
+      const server = interruption === 'failure' ? h : retry;
+      if (interruption === 'process exit') {
+        assert.equal((await submit(retry)).status, 409);
+        retry.pgClient.rows('idempotency_receipts')[0].updated_at = new Date(0).toISOString();
+      } else {
+        t.mock.restoreAll();
+      }
+      const response = await submit(server);
+      assert.equal(response.status, 201);
+      const result = await response.json();
+      assert.deepEqual(server.pgClient.rows('projects').map(row => row.title), ['A', 'B']);
+      assert.equal(result.imported[0].projectId, firstId);
+      assert.deepEqual(result.imported.map((project: { title: string }) => project.title), ['A', 'B']);
+      const replay = await submit(server);
+      assert.equal(replay.status, 200);
+      assert.deepEqual(await replay.json(), { ...result, replayed: true });
+    });
+  }
+
+  it('rolls back a project whose checkpoint fails and resumes after a lost completion response', async (t) => {
+    const h = createHarness();
+    const zipBytes = buildProjectZip(new Map([['index.html', Buffer.from('ok')]]));
+    const requestId = randomUUID();
+    const original = h.workspace.createProject.bind(h.workspace);
+    let attempt = 0;
+    t.mock.method(h.workspace, 'createProject', async (...args: Parameters<typeof original>) => {
+      attempt++;
+      if (attempt === 1) {
+        const context = args[2]!;
+        return original(args[0], args[1], { ...context, async checkpoint(tx, project) {
+          await context.checkpoint(tx, project);
+          throw new Error('Checkpoint transaction failed');
+        } });
+      }
+      await original(...args);
+      throw new Error('Lost project response');
+    });
+    const submit = () => h.archives.importProjects(h.authA, { zipBytes, requestId });
+    await assert.rejects(submit(), /Checkpoint transaction failed/);
+    assert.equal(h.pgClient.rows('projects').length, 0);
+    await assert.rejects(submit(), /Lost project response/);
+    assert.equal(h.pgClient.rows('projects').length, 1);
+    await assert.rejects(h.archives.importProjects(h.authA, { requestId, zipBytes: Buffer.from('different') }),
+      { code: 'REQUEST_ID_CONFLICT' });
+    const result = await submit();
+    assert.equal(result.imported[0].projectId, h.pgClient.rows('projects')[0].id);
+    assert.equal(attempt, 2);
+    assert.equal(h.pgClient.rows('idempotency_receipts').length, 1);
+  });
+
   it('records separate archive phases and logs safe reasons for rejected uploads', async () => {
     const h = createHarness();
     const events: Array<Record<string, unknown>> = [];
