@@ -6,6 +6,7 @@ import { I18nProvider } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { CLOUD_P1_FEATURES, setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { providerSettingsPreview } from '../../../shared/workspace-url';
+import { resetPublicBaseCache } from '../../../shared/public-base';
 import { MotionApp } from './MotionApp';
 import { useWorkspaceChrome } from './WorkspaceFrame';
 import { trackMotion } from './tracking';
@@ -192,6 +193,50 @@ describe('Cloud Phase 1 feature gates', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each([
+    '/studios/game', '/studio/game/', '/studios/ads', '/studio/ads/',
+    '/motion', '/studio/motion/', '/design', '/studio/design/',
+  ])('docks workspace navigation on %s', async url => {
+    const meta = document.createElement('meta');
+    if (url.startsWith('/studio/')) {
+      meta.name = 'od-public-base';
+      meta.content = '/studio';
+      Object.assign(meta.dataset, { origin: location.origin, api: '/studio/_api/site', auth: '/studio/_api/game', assets: '/studio-assets/game/abc123' });
+      document.head.append(meta);
+    }
+    resetPublicBaseCache();
+    try {
+      setCloudFeatureOverridesForTest({ gameStudio: true, designStudio: true });
+      await mountApp(url);
+      expect(container.querySelector('.om-app-sidebar')).not.toBeNull();
+      expect(container.querySelector('.om-home-topnav')).toBeNull();
+    } finally {
+      meta.remove();
+      resetPublicBaseCache();
+    }
+  });
+
+  it.each([
+    ['/agent', 390, true],
+    ['/agent/review-chat', 375, true],
+    ['/agent/review-chat', 767, true],
+    ['/agent', 768, false],
+    ['/agent/review-chat', 1440, false],
+    ['/explore', 390, false],
+    ['/agent?mode=motion', 390, false],
+  ] as const)('places Help beside navigation only on narrow Agent home and chat pages (%s, %d px)', async (path, width, inDrawer) => {
+    vi.stubGlobal('innerWidth', width);
+    await mountApp(path);
+    const floating = document.querySelector('[data-testid="floating-help-widget"]');
+    if (!inDrawer) {
+      expect(floating?.querySelector('[aria-label="Help"]')).toBeTruthy();
+      return;
+    }
+    expect(floating).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open sidebar"]')!.click());
+    expect(document.querySelector('.om-app-sidebar-drawer .om-app-sidebar-foot')?.textContent).toContain('Help');
   });
 
   it('keeps hosted OpenGame creation available alongside external media MCP setup', async () => {
