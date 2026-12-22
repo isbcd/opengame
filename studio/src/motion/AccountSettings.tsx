@@ -1,3 +1,4 @@
+import { pauseAutomaticOneTap, probeBrowserSession } from './oneTapAccountCheck';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
@@ -12,7 +13,6 @@ import {
 } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
-import { pauseAutomaticOneTap } from './oneTapAccountCheck';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
 import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
@@ -687,26 +687,11 @@ export async function probeHostedAccountAfterSignIn(): Promise<CloudAccountSumma
   const change = hostedAccountChange;
   const pending = pendingGameLogout();
   try {
-    const response = await fetch('/auth/session', {
-      method: 'GET',
-      credentials: 'same-origin',
-      cache: 'no-store',
-    });
+    const state = await probeBrowserSession();
     if (change !== hostedAccountChange) return null;
-    if (pending && response.status === 401) {
-      finishLaneLogout(pending.raw);
+    if (state === 'guest' || (pending && state === 'unauthorized')) {
+      if (pending) finishLaneLogout(pending.raw);
       return null;
-    }
-    if (response.ok) {
-      const data = (await response.json().catch(() => null)) as { authenticated?: unknown } | null;
-      if (change !== hostedAccountChange) return null;
-      if (typeof data?.authenticated === 'boolean') {
-        if (!data.authenticated) {
-          if (pending) finishLaneLogout(pending.raw);
-          return null;
-        }
-        return syncHostedAccountAfterSignIn();
-      }
     }
   } catch {
     if (change !== hostedAccountChange) return null;

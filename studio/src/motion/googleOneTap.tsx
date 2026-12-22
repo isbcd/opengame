@@ -1,3 +1,5 @@
+import type { GoogleAccountsIdApi, GoogleCredentialResponse, GooglePromptMomentNotification } from './googleIdentityTypes';
+export type { GoogleAccountsIdApi, GoogleAccountsIdInitializeConfig, GoogleCredentialResponse, GooglePromptMomentNotification } from './googleIdentityTypes';
 import { normalizeLoginErrorCode, sanitizeTelemetryCode, type RegisteredLoginErrorCode } from './oneTapErrors';
 export type { RegisteredLoginErrorCode } from './oneTapErrors';
 import { activeSignupGrant } from '../../../shared/signup-grant';
@@ -5,8 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { normalizeDesktopHandoffPlanTier } from '../../../shared/desktop-auth-handoff';
 import { isCloudOneTapDisabled, isEmbeddedAuthEnabled, setCloudAuthHint } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
-import { browserRequest } from './diagnosticRequests';
-import { isOneTapAccountCheckPending, useOneTapAccountCheckPending } from './oneTapAccountCheck';
+import { probeBrowserSession, isOneTapAccountCheckPending, useOneTapAccountCheckPending } from './oneTapAccountCheck';
 import { isOdSilentSignInPending, optOutOfOdSilentSignIn, isOdSilentSignInOptedOut, useOdSilentSignInPending } from './odSilentSignIn';
 import type { CloudAccountSummary } from './AccountSettings';
 import { campaignPricingHref, newCampaignEntryId, productCampaignSource } from './campaignAttribution';
@@ -57,49 +58,6 @@ function isDocumentHidden(): boolean {
     return typeof document !== 'undefined' && document.visibilityState === 'hidden';
   } catch {
     return false;
-  }
-}
-
-export interface GooglePromptMomentNotification {
-  isDisplayed?: () => boolean;
-  isNotDisplayed?: () => boolean;
-  isSkippedMoment?: () => boolean;
-  isDismissedMoment?: () => boolean;
-  getNotDisplayedReason?: () => string;
-  getSkippedReason?: () => string;
-  getDismissedReason?: () => string;
-}
-
-export interface GoogleCredentialResponse {
-  credential?: string;
-  select_by?: string;
-}
-
-export interface GoogleAccountsIdInitializeConfig {
-  client_id: string;
-  nonce?: string;
-  callback: (response: GoogleCredentialResponse) => void;
-  auto_select?: boolean;
-  cancel_on_tap_outside?: boolean;
-  prompt_parent_id?: string;
-  use_fedcm_for_button?: boolean;
-}
-
-export interface GoogleAccountsIdApi {
-  initialize: (config: GoogleAccountsIdInitializeConfig) => void;
-  prompt: (momentListener?: (notification: GooglePromptMomentNotification) => void) => void;
-  cancel?: () => void;
-  disableAutoSelect?: () => void;
-  renderButton?: (parent: HTMLElement, options: { type: 'standard'; theme: 'outline'; size: 'large'; text: 'continue_with'; width?: number }) => void;
-}
-
-declare global {
-  interface Window {
-    google?: {
-      accounts?: {
-        id?: GoogleAccountsIdApi;
-      };
-    };
   }
 }
 
@@ -844,7 +802,6 @@ export function useMotionGoogleOneTap({
 
     const generationAtStart = oneTapGeneration;
     let disposed = false;
-    let leavingPage = false;
     let timerId: number | null = null;
     const abortController = new AbortController();
 
@@ -864,14 +821,10 @@ export function useMotionGoogleOneTap({
         }
       }
     };
-    const onPageHide = () => {
-      leavingPage = true;
-      cancelRun();
-    };
     activeCancelHooks.add(cancelRun);
-    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pagehide', cancelRun);
 
-    const isStale = () => disposed || leavingPage || generationAtStart !== oneTapGeneration;
+    const isStale = () => disposed || generationAtStart !== oneTapGeneration;
     const stillGuest = () => !isStale() && (Boolean(explicitButton) || (
       !isDocumentHidden() && !isOdSilentSignInPending() && !isOneTapAccountCheckPending() &&
       (isExplicitRetry || !isOdSilentSignInOptedOut()) &&
@@ -1079,14 +1032,10 @@ export function useMotionGoogleOneTap({
                   })
                 : {};
               if (!explicitButton) {
-                const session = await browserRequest('/auth/session', {
-                  credentials: 'same-origin', cache: 'no-store',
-                  signal: createFetchSignal(abortController.signal, exchangeTimeoutMs),
-                });
-                const state = session.ok ? await session.json() : null;
+                const state = await probeBrowserSession(createFetchSignal(abortController.signal, exchangeTimeoutMs));
                 if (!stillGuest()) return;
-                if (state?.authenticated === true) return syncExistingSession();
-                if (state?.authenticated !== false) return settleWithoutSignIn();
+                if (state === 'authenticated') return syncExistingSession();
+                if (state !== 'guest') return settleWithoutSignIn();
               }
               exchangeRes = await fetch('/auth/one-tap', {
                 method: 'POST',
@@ -1274,7 +1223,7 @@ export function useMotionGoogleOneTap({
     })().catch(settleWithoutSignIn);
 
     return () => {
-      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pagehide', cancelRun);
       activeCancelHooks.delete(cancelRun);
       cancelRun();
       explicitButton?.replaceChildren();

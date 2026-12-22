@@ -1279,6 +1279,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       revokeOneTapBinding, isOneTapBindingRevoked, hasUserLoggedOutSince,
       sanitizeChallengeId: (raw) => sanitizeOptionalShortString(raw, 256),
     });
+    const explicitChallengeKey = oneTapExplicitChallengeKey;
+    const oneTapRateLimit = createOneTapRateLimiter(deps.authRateLimiter, deps.config.TRUST_PROXY_HOPS);
+    const invalidBody = { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' };
     // An unavailable session store must not be interpreted as a signed-out browser.
     const hasBrowserSession = async (cookies: ReturnType<typeof parseCookies>) => {
       const token = readBrowserSessionToken(cookies);
@@ -1286,11 +1289,6 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         authMode: deps.config.AUTH_MODE, cache: deps.cache,
       }));
     };
-    const explicitChallengeKey = oneTapExplicitChallengeKey;
-    const oneTapRateLimit = createOneTapRateLimiter(
-      deps.authRateLimiter,
-      deps.config.TRUST_PROXY_HOPS,
-    );
 
     app.post('/auth/one-tap/challenge', async (c) => {
       c.header('Cache-Control', 'no-store');
@@ -1315,17 +1313,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         try {
           const parsed = await c.req.json();
           if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            return c.json(
-              { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' },
-              400,
-            );
+            return c.json(invalidBody, 400);
           }
           rawBody = parsed as Record<string, unknown>;
         } catch {
-          return c.json(
-            { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' },
-            400,
-          );
+          return c.json(invalidBody, 400);
         }
       }
 
@@ -1438,17 +1430,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       try {
         const parsed = await c.req.json();
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          return c.json(
-            { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' },
-            400,
-          );
+          return c.json(invalidBody, 400);
         }
         rawBody = parsed as Record<string, unknown>;
       } catch {
-        return c.json(
-          { code: 'INVALID_ARGUMENT', error: 'Invalid JSON body', message: 'Invalid JSON body' },
-          400,
-        );
+        return c.json(invalidBody, 400);
       }
 
       const challengeId = sanitizeOptionalShortString(rawBody.challengeId, 256);
