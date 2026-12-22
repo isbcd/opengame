@@ -28,24 +28,71 @@ export function collectSelectedFreeGameAssetIds(attachments: readonly SuperAgent
   );
 }
 
-function stripFragmentLines(raw: string, fragment: string): string {
+function isGeneratedFreeAssetLine(line: string, fragment: string, assetId?: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
   const needle = fragment.trim();
-  if (!needle) return raw;
-  const lines = raw.split('\n');
-  const kept = lines.filter(line => line.trim() !== needle);
-  return kept.length === lines.length ? raw : kept.join('\n');
+  if (needle && trimmed === needle) return true;
+  const idToken = assetId?.trim();
+  return Boolean(idToken && trimmed.includes(`(${idToken})`));
 }
 
-function containsFragmentLine(raw: string, fragment: string): boolean {
-  const needle = fragment.trim();
-  if (!needle) return false;
-  return raw.split('\n').some(line => line.trim() === needle);
+function hasGeneratedFreeAssetPrompt(raw: string, fragment: string, assetId?: string): boolean {
+  return raw.split('\n').some(line => isGeneratedFreeAssetLine(line, fragment, assetId));
 }
 
-function serializePromptSegments(segments: readonly SuperAgentPromptSegment[]): string {
-  return segments
-    .map(segment => (segment.type === 'mention' ? `@${segment.label}` : segment.text))
-    .join('');
+function pushMergedText(segments: SuperAgentPromptSegment[], text: string): void {
+  if (!text) return;
+  const last = segments[segments.length - 1];
+  if (last && last.type === 'text') {
+    last.text += text;
+  } else {
+    segments.push({ type: 'text', text });
+  }
+}
+
+function splitSegmentsIntoParagraphs(segments: readonly SuperAgentPromptSegment[]): SuperAgentPromptSegment[][] {
+  const paragraphs: SuperAgentPromptSegment[][] = [[]];
+  for (const segment of segments) {
+    if (segment.type !== 'text') {
+      paragraphs[paragraphs.length - 1].push(segment);
+      continue;
+    }
+    const parts = segment.text.split('\n');
+    parts.forEach((part, index) => {
+      if (index > 0) paragraphs.push([]);
+      if (part) pushMergedText(paragraphs[paragraphs.length - 1], part);
+    });
+  }
+  return paragraphs;
+}
+
+function joinParagraphsToSnapshot(
+  paragraphs: readonly SuperAgentPromptSegment[][],
+  mentions: SuperAgentResourceAttachment[],
+): ComposerSnapshot {
+  const segments: SuperAgentPromptSegment[] = [];
+  const textParts: string[] = [];
+  paragraphs.forEach((paragraph, index) => {
+    if (index > 0) {
+      pushMergedText(segments, '\n');
+      textParts.push('\n');
+    }
+    for (const segment of paragraph) {
+      if (segment.type === 'text') {
+        pushMergedText(segments, segment.text);
+        textParts.push(segment.text);
+      } else {
+        segments.push(segment);
+        textParts.push(`@${segment.label}`);
+      }
+    }
+  });
+  return {
+    text: textParts.join(''),
+    segments,
+    mentions,
+  };
 }
 
 export function appendFreeAssetPromptToSnapshot(
@@ -80,49 +127,21 @@ export function appendFreeAssetPromptToSnapshot(
 export function removeFreeAssetPromptFromSnapshot(
   snapshot: ComposerSnapshot,
   fragment: string,
-  _assetId?: string,
+  assetId?: string,
 ): ComposerSnapshot {
-  if (!containsFragmentLine(snapshot.text, fragment)) return snapshot;
-  if (snapshot.mentions.length === 0) {
-    const nextText = stripFragmentLines(snapshot.text, fragment)
-      .replace(/^\n+|\n+$/g, '')
-      .replace(/\n{3,}/g, '\n\n');
-    return {
-      text: nextText,
-      segments: nextText ? [{ type: 'text', text: nextText }] : [],
-      mentions: [],
-    };
-  }
-  const nextSegments: SuperAgentPromptSegment[] = [];
-  for (const segment of snapshot.segments) {
-    if (segment.type !== 'text') {
-      nextSegments.push(segment);
-      continue;
-    }
-    const cleaned = stripFragmentLines(segment.text, fragment);
-    if (!cleaned) continue;
-    const previous = nextSegments[nextSegments.length - 1];
-    if (previous?.type === 'text') {
-      nextSegments[nextSegments.length - 1] = { type: 'text', text: previous.text + cleaned };
-    } else {
-      nextSegments.push({ type: 'text', text: cleaned });
-    }
-  }
-  for (const segment of nextSegments) {
-    if (segment.type === 'text') {
-      segment.text = segment.text.replace(/\n{3,}/g, '\n\n');
-    }
-  }
-  const first = nextSegments[0];
-  if (first?.type === 'text') first.text = first.text.replace(/^\n+/, '');
-  const last = nextSegments[nextSegments.length - 1];
-  if (last?.type === 'text') last.text = last.text.replace(/\n+$/, '');
-  const compactSegments = nextSegments.filter(segment => segment.type !== 'text' || segment.text.length > 0);
-  return {
-    text: serializePromptSegments(compactSegments),
-    segments: compactSegments,
-    mentions: snapshot.mentions,
-  };
+  const sourceSegments: readonly SuperAgentPromptSegment[] = snapshot.segments.length > 0
+    ? snapshot.segments
+    : (snapshot.text ? [{ type: 'text', text: snapshot.text }] : []);
+  if (sourceSegments.length === 0) return snapshot;
+
+  const paragraphs = splitSegmentsIntoParagraphs(sourceSegments);
+  const kept = paragraphs.filter(paragraph => {
+    if (paragraph.some(segment => segment.type !== 'text')) return true;
+    const lineText = paragraph.map(segment => (segment.type === 'text' ? segment.text : '')).join('');
+    return !isGeneratedFreeAssetLine(lineText, fragment, assetId);
+  });
+  if (kept.length === paragraphs.length) return snapshot;
+  return joinParagraphsToSnapshot(kept, snapshot.mentions);
 }
 
 export function toggleFreeGameAssetSelection(params: {
@@ -144,7 +163,7 @@ export function toggleFreeGameAssetSelection(params: {
   const { prompt, asset, composerText, onToggleAttachment, onPickPrompt, onApplyTemplate, onFocusComposer } = params;
   const added = onToggleAttachment(buildFreeGameAssetAttachment(asset));
   if (added === false) {
-    if (containsFragmentLine(composerText, prompt)) {
+    if (hasGeneratedFreeAssetPrompt(composerText, prompt, asset.id)) {
       onPickPrompt(prompt, { promptMode: 'remove', assetId: asset.id });
     }
     return;

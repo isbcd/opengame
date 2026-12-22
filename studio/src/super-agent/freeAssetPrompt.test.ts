@@ -102,46 +102,80 @@ describe('freeAssetPrompt', () => {
     expect(onApplyTemplate).not.toHaveBeenCalled();
   });
 
-  it('does not delete unrelated draft lines that mention an asset id', () => {
-    const manualText = `make a game\nKeep ${knight.id} in this note`;
-    const manual: ComposerSnapshot = {
-      text: manualText,
-      segments: [{ type: 'text', text: manualText }],
-      mentions: [],
-    };
-
-    expect(removeFreeAssetPromptFromSnapshot(manual, knightPrompt, knight.id)).toBe(manual);
-
+  it('does not delete or request removal of unrelated draft lines mentioning a bare asset id', () => {
+    const manualDraft = `keep using ${knight.id} in level 2`;
     const onToggleAttachment = vi.fn(() => false);
     const onPickPrompt = vi.fn();
+    const onApplyTemplate = vi.fn();
+
     toggleFreeGameAssetSelection({
       prompt: knightPrompt,
       asset: knight,
-      composerText: manualText,
+      composerText: manualDraft,
       onToggleAttachment,
       onPickPrompt,
-      onApplyTemplate: vi.fn(),
+      onApplyTemplate,
     });
-
     expect(onPickPrompt).not.toHaveBeenCalled();
+
+    const snapshot: ComposerSnapshot = {
+      text: manualDraft,
+      segments: [{ type: 'text', text: manualDraft }],
+      mentions: [],
+    };
+    const unchanged = removeFreeAssetPromptFromSnapshot(snapshot, knightPrompt, knight.id);
+    expect(unchanged).toBe(snapshot);
+    expect(unchanged.text).toBe(manualDraft);
   });
 
-  it('preserves paragraph breaks around mentions when removing a prompt line', () => {
-    const snapshot: ComposerSnapshot = {
-      text: `@Knight\nmake a game\n${knightPrompt}`,
+  it('preserves paragraph breaks between inline mentions and following text when removing a free asset prompt', () => {
+    const mentionAttachment = {
+      kind: 'asset' as const,
+      id: 'ref-1',
+      title: 'Ref',
+      modality: 'image' as const,
+    };
+    const mentionSegment = {
+      type: 'mention' as const,
+      attachmentKey: 'asset:ref-1',
+      label: 'Ref',
+      kind: 'asset' as const,
+    };
+    const initial: ComposerSnapshot = {
+      text: '@Ref\nmake a game',
       segments: [
-        { type: 'mention', attachmentKey: 'asset:note-1', label: 'Knight', kind: 'asset' },
-        { type: 'text', text: `\nmake a game\n${knightPrompt}` },
+        mentionSegment,
+        { type: 'text', text: '\nmake a game' },
       ],
-      mentions: [{ id: 'note-1', kind: 'asset', title: 'Knight' }],
+      mentions: [mentionAttachment],
     };
 
-    const result = removeFreeAssetPromptFromSnapshot(snapshot, knightPrompt, knight.id);
+    const appended = appendFreeAssetPromptToSnapshot(initial, knightPrompt, knight.id);
+    expect(appended.text).toBe(`@Ref\nmake a game\n${knightPrompt}`);
 
-    expect(result.text).toBe('@Knight\nmake a game');
-    expect(result.segments).toEqual([
-      { type: 'mention', attachmentKey: 'asset:note-1', label: 'Knight', kind: 'asset' },
+    // Removing the appended prompt preserves the leading newline after @Ref.
+    const removed = removeFreeAssetPromptFromSnapshot(appended, knightPrompt, knight.id);
+    expect(removed.text).toBe('@Ref\nmake a game');
+    expect(removed.segments).toEqual([
+      mentionSegment,
       { type: 'text', text: '\nmake a game' },
+    ]);
+    expect(removed.mentions).toEqual([mentionAttachment]);
+
+    // Also works when Lexical has merged text after the mention into a single text segment.
+    const mergedSnapshot: ComposerSnapshot = {
+      text: `@Ref\n${knightPrompt}\nkeep going`,
+      segments: [
+        mentionSegment,
+        { type: 'text', text: `\n${knightPrompt}\nkeep going` },
+      ],
+      mentions: [mentionAttachment],
+    };
+    const removedMerged = removeFreeAssetPromptFromSnapshot(mergedSnapshot, knightPrompt, knight.id);
+    expect(removedMerged.text).toBe('@Ref\nkeep going');
+    expect(removedMerged.segments).toEqual([
+      mentionSegment,
+      { type: 'text', text: '\nkeep going' },
     ]);
   });
 
