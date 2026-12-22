@@ -10,7 +10,7 @@ import type { Phase1Service } from '../phase1.ts';
 import { Readable, Writable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFile, readdir } from 'node:fs/promises';
-import { starterTemplates, templates } from '../template-library.ts';
+import { starterTemplates, templatePoster, templates } from '../template-library.ts';
 
 test('wrapper serves the locally built Motion editor and hides local source/runtime files', () => fixture(async store => {
   const request = transport(store);
@@ -59,7 +59,7 @@ test('local template posters resolve both the original and Motion starter catalo
     assert.equal(response.headers.get('content-type'), 'image/jpeg');
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readFile(new URL('../template-library/' + id + '/poster.jpg', import.meta.url)), poster);
   }
-  assert.equal((await request('/api/templates/starter-missing/poster')).status, 404);
+  assert.equal((await request(templatePoster('starter-missing'))).status, 404);
 }));
 
 test('HTTP source writes use the same revision contract and reject stale saves', () => fixture(async store => {

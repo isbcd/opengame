@@ -4,7 +4,7 @@ import { nativeProjectConfig, pluginRoot } from './hyperframes.ts';
 
 import { audioStarterAssets, motionStarterProjects } from './shared/motion-starter-projects.ts';
 
-const templatePoster = (id: string) => `/api/templates/${id}/poster`;
+export const templatePoster = (id: string) => `/api/templates/${id}/poster`;
 
 // Composer shortcuts are addressable by ID without adding duplicate cards to Explore.
 export const starterTemplates = motionStarterProjects.map(project => ({
