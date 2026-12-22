@@ -35,12 +35,6 @@ export function studioRouterBasename(base: PublicBase | null = readPublicBase())
   return base?.pagePrefix;
 }
 
-/** Merged Studio landing pages share the global navigation with discovery. */
-export function isMergedStudioHome(pathname: string): boolean {
-  const prefix = studioRouterBasename();
-  return Boolean(prefix && within(pathname, prefix) && isStudioHome(pathname.slice(prefix.length)));
-}
-
 /** Same-origin absolute URL → `[origin, root-relative rest]`; null for anything that is not ours. */
 function splitAbsolute(input: string, base: PublicBase): readonly [string, string] | null {
   if (!/^https?:\/\//i.test(input)) return null;
