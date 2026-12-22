@@ -465,3 +465,24 @@ it('does not trigger a duplicate GET or hook state reset when passive refresh({ 
   expect(mock.runtimeCalls()).toBe(2);
   expect(latestState).toEqual({ loading: false, error: false, hasData: true });
 });
+
+it('loads the workspace catalog on leaving the cloud game landing page without remounting', async () => {
+  const { fetchMock } = installCloudFetchMock();
+  const catalogCalls = () => fetchMock.mock.calls.filter(([url]) =>
+    String(url) === `${SUPER_AGENT_API}/resources?limit=48`);
+  await act(async () => { renderWorkspace({ active: true }); });
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/settings/agents'))).toBe(true);
+  expect(catalogCalls()).toHaveLength(0);
+
+  await act(async () => {
+    renderWorkspace({ active: true, isGameStudioRoute: false, requestedMode: null });
+  });
+  expect(catalogCalls()).toHaveLength(1);
+
+  await act(async () => { setPrivateSwrIdentity({ userId: 'a', workspaceId: 'one' }); });
+  expect(catalogCalls()).toHaveLength(2);
+  await act(async () => { setPrivateSwrIdentity({ userId: 'a', workspaceId: 'two' }); });
+  expect(catalogCalls()).toHaveLength(3);
+  await act(async () => { setPrivateSwrIdentity({ userId: 'b', workspaceId: 'two' }); });
+  expect(catalogCalls()).toHaveLength(4);
+});

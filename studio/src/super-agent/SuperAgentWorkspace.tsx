@@ -746,7 +746,7 @@ export function SuperAgentWorkspace({
   const [requestedMineGame, setRequestedMineGame] = useState<GameCard | null>(null);
   const [takingOverExternalGame, setTakingOverExternalGame] = useState(false);
   const hasLoadedListRef = useRef(Boolean(initialCachedConversations));
-  const lastActivationRefreshRef = useRef(0);
+  const lastCatalogRefresh = useRef({ owner: chatOwner, at: 0 });
   const lastHookRefreshRef = useRef<number | null>(null);
   const prevActivationCloudGuestRef = useRef(cloudGuest);
   const [activeChat, setActiveChat] = useState<SuperAgentChat | null>(initialCachedChat);
@@ -1198,9 +1198,7 @@ export function SuperAgentWorkspace({
       setResourcesCatalog(null);
       return;
     }
-    void fetchWorkspaceResources({ limit: 48 })
-      .then(setResourcesCatalog)
-      .catch(() => { /* keep previous counts */ });
+    void fetchWorkspaceResources({ limit: 48 }).then(setResourcesCatalog).catch(() => { /* keep previous counts */ });
   }, []);
 
   const refreshGlobalConversations = agentTasks?.refresh;
@@ -1337,35 +1335,37 @@ export function SuperAgentWorkspace({
     const now = Date.now();
     const guestChanged = prevActivationCloudGuestRef.current !== cloudGuest;
     prevActivationCloudGuestRef.current = cloudGuest;
-    // `useLocalAgents` and `useAgentRuntimes` run their own fetch effect on mount and on
-    // `cloudGuest` transitions. Record that timestamp so initial activation or sign-in does not
-    // immediately force-refresh and duplicate their in-flight requests.
-    if (lastHookRefreshRef.current === null || guestChanged) {
-      lastHookRefreshRef.current = now;
-    }
+    // Agent hooks already fetch on mount and guest transitions.
+    if (lastHookRefreshRef.current === null || guestChanged) lastHookRefreshRef.current = now;
     if (!active) {
       for (const item of toasts) {
         if (!item.action) dismissToast(item.id);
       }
       return;
     }
-    if (cloudGuest) {
-      lastActivationRefreshRef.current = 0;
-      setResourcesCatalog(null);
-      return;
-    }
-    const stale = lastActivationRefreshRef.current === 0 || now - lastActivationRefreshRef.current > 15_000;
+    if (cloudGuest) return;
     refreshConversations();
-    if (stale) {
-      lastActivationRefreshRef.current = now;
-      refreshResources();
-    }
     if (now - lastHookRefreshRef.current > 15_000) {
       lastHookRefreshRef.current = now;
       refreshAgents();
       refreshRuntimes({ force: false });
     }
-  }, [active, cloudGuest, refreshConversations, refreshResources, refreshAgents, refreshRuntimes]);
+  }, [active, cloudGuest, refreshConversations, refreshAgents, refreshRuntimes]);
+
+  // The landing composer queries mentions separately. The full catalog feeds the viewer.
+  const deferCatalog = cloud && isGameStudioRoute && !chatId && !viewerOpen;
+  useEffect(() => {
+    if (cloudGuest || lastCatalogRefresh.current.owner !== chatOwner) {
+      lastCatalogRefresh.current = { owner: chatOwner, at: 0 };
+      setResourcesCatalog(null);
+    }
+    if (!active || cloudGuest || deferCatalog) return;
+    const now = Date.now();
+    if (!lastCatalogRefresh.current.at || now - lastCatalogRefresh.current.at > 15_000) {
+      lastCatalogRefresh.current = { owner: chatOwner, at: now };
+      refreshResources();
+    }
+  }, [active, cloudGuest, chatOwner, deferCatalog, refreshResources]);
 
   // Apply chat snapshot and sync tabs / agent choices
   const upsertGlobalConversation = agentTasks?.upsertConversation;
