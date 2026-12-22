@@ -69,10 +69,29 @@ export function registerArchiveOpenCases(fixture: typeof createApiFixture) {
         assert.match(data.error, reason);
         assert.doesNotMatch(data.error, /call stack|documentElement/i);
       }
-      if (id === deep) {
-        const detail = await app.request(apiUrl('project?projectId=' + id));
-        assert.equal(detail.status, 400);
-        assert.match((await detail.json()).error, reason);
+      const info = await app.request(buildProjectApiPath(id, '/info'));
+      const timeline = await app.request(buildProjectApiPath(id, '/timeline'));
+      const detail = await app.request(apiUrl('project?projectId=' + id));
+      if (id === broken) {
+        // A doctype-only child contributes no rows, but its host remains inspectable.
+        assert.equal(info.status, 200);
+        const metadata = await info.json();
+        assert.equal(metadata.fileCount, 2);
+        assert.equal(metadata.elements, 1);
+        assert.equal(timeline.status, 200);
+        const { tracks } = await timeline.json();
+        assert.equal(tracks.length, 1);
+        assert.equal(tracks[0].rows.length, 1);
+        assert.equal(tracks[0].rows[0].sourceFile, 'compositions/scene.html');
+        assert.equal(detail.status, 200);
+        assert.deepEqual((await detail.json()).info, metadata);
+      } else {
+        for (const response of [info, timeline, detail]) {
+          assert.equal(response.status, 400);
+          const data = await response.json();
+          assert.equal(data.code, 'INVALID_ARGUMENT');
+          assert.equal(data.error, 'The project HTML is nested too deeply. Reduce the nesting and try again.');
+        }
       }
       const list = await app.request(apiUrl('projects'));
       assert.equal(list.status, 200);
