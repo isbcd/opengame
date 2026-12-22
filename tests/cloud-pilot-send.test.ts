@@ -1789,7 +1789,9 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.doesNotMatch(deckWithTpl, /沙箱工作区正忙/);
   assert.match(deckWithTpl, /≤ 55 KB total/);
   assert.match(deckWithTpl, /cap post-write fixes to at most 0–2 targeted `edit` calls/);
-  assert.match(deckWithTpl, /NEVER run `mkdir` on `\/workspace\/projects\/_outputs`/);
+  assert.match(deckWithTpl, /NEVER run `mkdir` on `\/workspace\/projects\/_outputs` itself/);
+  assert.match(deckWithTpl, /source: "conversation_outputs", path: "assets\/<ascii-name>"/);
+  assert.doesNotMatch(deckWithTpl, /NO `_outputs\/assets\/` subdirectory/);
   assert.match(deckWithTpl, /INSIDE `parameters: \{ \.\.\. \}` \(NEVER as top-level fields/);
   assert.match(deckWithTpl, /save it directly inside `\/workspace\/projects\/_outputs\/`/);
   assert.match(deckWithTpl, /NEVER place the main deliverable in a sibling `poster\.html`/);
@@ -1822,7 +1824,9 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.ok(motionOnly);
   assert.match(motionOnly, /Cloud sandbox path & tools rule/);
   assert.match(motionOnly, /at most 3–4 hero\/key images/);
-  assert.match(motionOnly, /NO `_outputs\/assets\/` subdirectory/);
+  assert.match(motionOnly, /\/workspace\/projects\/_outputs\/assets\/<ascii-name>/);
+  assert.match(motionOnly, /source: "conversation_outputs", path: "assets\/<ascii-name>"/);
+  assert.doesNotMatch(motionOnly, /NO `_outputs\/assets\/` subdirectory/);
   assert.match(motionOnly, /opendesign_project_write\(action="create"\)` requires `requestId`, `title`, and `requirements` and forbids `projectId`/);
   assert.match(motionOnly, /`aspect_ratio` MUST be one of/);
   assert.match(motionOnly, /never run 2–4 sequential 65s cloud MP4 re-exports/);
