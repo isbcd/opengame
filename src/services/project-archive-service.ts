@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { crc32 } from 'node:zlib';
-import { and, eq, lt } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { HeadObjectResult, StoragePort } from '../contracts/storage.ts';
@@ -21,6 +21,7 @@ import {
 } from '../../shared/project-validation.ts';
 import { readProjectZip } from '../../shared/project-zip.ts';
 import { buildContentDisposition, getMimeType, sha256Hex } from '../studio/etag.ts';
+import { claimImport, lookupImport } from './archive-import-receipts.ts';
 import { observeArchiveImport } from '../infra/archive-import-telemetry.ts';
 import { lintProjectInMemory } from '../studio/engine/lint-project.ts';
 import { InMemoryVirtualProject, type VirtualFileRecord } from '../studio/virtual-project-store.ts';
@@ -683,42 +684,17 @@ export class ProjectArchiveService {
     }
 
     const zipSha = sha256Hex(input.zipBytes);
-    // Use the importer in the unique key for every lease and replay. Never claim unscoped legacy receipts.
-    const scope = `archive:import:${ctx.userId}`;
     const inputHash = canonicalInputHash({ zipSha, bytes: input.zipBytes.byteLength });
 
     const phase = (name: ArchiveImportPhase) => observeArchiveImport(() => input.onPhase?.(name));
     phase('lookup');
-    const existingReceipt = await this.findArchiveReceipts(ctx.workspaceId, scope, requestId);
-    if (existingReceipt[0]) {
-      if (existingReceipt[0].inputHash.trim() !== inputHash) {
-        throw new CloudError('REQUEST_ID_CONFLICT', `requestId "${requestId}" was used for a different import.`, {
-          status: 409,
-          applied: false,
-        });
-      }
-      if (existingReceipt[0].state === 'completed' && existingReceipt[0].responsePayload) {
-        await this.assertReceiptProjectsReadable(ctx, existingReceipt[0].responsePayload, 'imported');
-        const replayedResult = this.stripReceiptOwnerMeta<ArchiveImportResult>(existingReceipt[0].responsePayload);
-        return {
-          ...replayedResult,
-          replayed: true,
-        };
-      }
-      if (existingReceipt[0].state === 'pending') {
-        const updatedMs =
-          existingReceipt[0].updatedAt instanceof Date
-            ? existingReceipt[0].updatedAt.getTime()
-            : Date.parse(String(existingReceipt[0].updatedAt));
-        if (!Number.isNaN(updatedMs) && updatedMs >= Date.now() - this.pendingImportLeaseMs) {
-          throw new CloudError(
-            'REQUEST_ID_CONFLICT',
-            `Import request "${requestId}" is already in progress. Retry shortly with the same requestId.`,
-            { status: 409, applied: 'unknown' },
-          );
-        }
-      }
-    }
+    const key = { workspaceId: ctx.workspaceId, userId: ctx.userId, requestId, inputHash, leaseMs: this.pendingImportLeaseMs };
+    const replay = async (payload: unknown) => {
+      await this.assertReceiptProjectsReadable(ctx, payload, 'imported');
+      return { ...this.stripReceiptOwnerMeta<ArchiveImportResult>(payload), replayed: true };
+    };
+    const { row } = await lookupImport(this.db, key);
+    if (row?.state === 'completed') return replay(row.responsePayload);
 
     phase('unzip');
     let rawFiles: Map<string, Buffer>;
@@ -775,79 +751,9 @@ export class ProjectArchiveService {
     // import periodically refreshes its lease, whereas a genuinely quiet/crashed claim can be reclaimed.
     phase('create');
     const leaseToken = randomUUID();
-    const claimed = await this.db
-      .insert(idempotencyReceipts)
-      .values(
-        asInsert(idempotencyReceipts, {
-          workspaceId: ctx.workspaceId,
-          scope,
-          requestId,
-          inputHash,
-          state: 'pending',
-          resourceId: leaseToken,
-          responsePayload: null,
-          updatedAt: new Date(),
-        }),
-      )
-      .onConflictDoNothing({
-        target: [idempotencyReceipts.workspaceId, idempotencyReceipts.scope, idempotencyReceipts.requestId],
-      })
-      .returning();
-
-    let progress = claimed[0]?.responsePayload;
-    if (claimed.length === 0) {
-      const reclaimNow = new Date();
-      const staleCutoff = new Date(reclaimNow.getTime() - this.pendingImportLeaseMs);
-      const reclaimed = await this.db
-        .update(idempotencyReceipts)
-        .set(asUpdate(idempotencyReceipts, { state: 'pending', resourceId: leaseToken, updatedAt: reclaimNow }))
-        .where(
-          and(
-            eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-            eq(idempotencyReceipts.scope, scope),
-            eq(idempotencyReceipts.requestId, requestId),
-            eq(idempotencyReceipts.inputHash, inputHash),
-            existingReceipt[0]?.state === 'failed'
-              ? eq(idempotencyReceipts.state, 'failed')
-              : and(eq(idempotencyReceipts.state, 'pending'), lt(idempotencyReceipts.updatedAt, staleCutoff)),
-          ),
-        )
-        .returning();
-
-      progress = reclaimed[0]?.responsePayload;
-      if (reclaimed.length === 0) {
-        const [current] = await this.db
-          .select()
-          .from(idempotencyReceipts)
-          .where(
-            and(
-              eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-              eq(idempotencyReceipts.scope, scope),
-              eq(idempotencyReceipts.requestId, requestId),
-            ),
-          );
-        if (current && current.inputHash.trim() !== inputHash) {
-          throw new CloudError('REQUEST_ID_CONFLICT', `requestId "${requestId}" was used for a different import.`, {
-            status: 409,
-            applied: false,
-          });
-        }
-        if (current && current.state === 'completed' && current.responsePayload) {
-          await this.assertReceiptProjectsReadable(ctx, current.responsePayload, 'imported');
-          const replayedResult = this.stripReceiptOwnerMeta<ArchiveImportResult>(current.responsePayload);
-          return {
-            ...replayedResult,
-            replayed: true,
-          };
-        }
-        throw new CloudError(
-          'REQUEST_ID_CONFLICT',
-          `Import request "${requestId}" is already in progress. Retry shortly with the same requestId.`,
-          { status: 409, applied: 'unknown' },
-        );
-      }
-    }
-
+    const claimed = await claimImport(this.db, key, leaseToken);
+    if (claimed.state === 'completed') return replay(claimed.responsePayload);
+    const { scope, responsePayload: progress } = claimed;
     const ownedLease = and(
       eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
       eq(idempotencyReceipts.scope, scope),

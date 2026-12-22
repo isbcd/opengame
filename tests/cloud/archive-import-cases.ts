@@ -18,6 +18,59 @@ import { InMemoryVirtualProject } from '../../src/studio/virtual-project-store.t
 import type { createHarness as createFixture } from './version-optimistic-lock.test.ts';
 
 export function registerArchiveImportCases(createHarness: typeof createFixture) {
+  it('replays a completed shared receipt owned by the importer and keeps new results readable by older replicas', async () => {
+    const h = createHarness();
+    const zipBytes = buildProjectZip(new Map([['index.html', Buffer.from('ok')]]));
+    const requestId = randomUUID();
+    const submit = () => h.archives.importProjects(h.authA, { zipBytes, requestId });
+    const original = await submit();
+    const row = h.pgClient.rows('idempotency_receipts')[0];
+    assert.equal(row.scope, 'archive:import');
+    const payload = typeof row.response_payload === 'string' ? JSON.parse(row.response_payload) : row.response_payload;
+    assert.deepEqual(payload, { ...original, ownerUserId: h.authA.userId });
+    assert.deepEqual(await submit(), { ...original, replayed: true });
+    assert.equal(h.pgClient.rows('projects').length, 1);
+  });
+
+  it('rechecks the importer if another editor claims the shared key during validation', async () => {
+    const h = createHarness();
+    const requestId = randomUUID();
+    const zipBytes = buildProjectZip(new Map([['index.html', Buffer.from('ok')]]));
+    const other = { ...h.authA, userId: h.authB.userId };
+    const original = await h.archives.importProjects(other, { zipBytes, requestId });
+    const receipts = h.pgClient.rows('idempotency_receipts');
+    const saved = receipts.pop()!;
+    saved.scope = 'archive:import';
+    const submit = () => h.archives.importProjects(h.authA, {
+      zipBytes, requestId, onPhase(phase) {
+        if (phase === 'create' && !receipts.includes(saved)) receipts.push(saved);
+      },
+    });
+    const fresh = await submit();
+    assert.notEqual(fresh.imported[0].projectId, original.imported[0].projectId);
+    assert.equal(receipts.length, 2);
+    assert.deepEqual(await submit(), { ...fresh, replayed: true });
+    assert.deepEqual(await h.archives.importProjects(other, { zipBytes, requestId }), { ...original, replayed: true });
+  });
+
+  it('waits for an active legacy writer and isolates an abandoned receipt with no importer', async () => {
+    const h = createHarness();
+    const requestId = randomUUID();
+    const zipBytes = buildProjectZip(new Map([['index.html', Buffer.from('ok')]]));
+    const submit = () => h.archives.importProjects(h.authA, { zipBytes, requestId });
+    const legacy = await submit();
+    const rows = h.pgClient.rows('idempotency_receipts');
+    Object.assign(rows[0], { state: 'pending', response_payload: null });
+    await assert.rejects(submit(), { code: 'REQUEST_ID_CONFLICT' });
+    rows[0].updated_at = new Date(0).toISOString();
+    const fresh = await submit();
+    assert.notEqual(fresh.imported[0].projectId, legacy.imported[0].projectId);
+    assert.equal(rows[0].response_payload, null);
+    assert.equal(rows[1].scope, `archive:import:${h.authA.userId}`);
+    rows.shift();
+    assert.deepEqual(await submit(), { ...fresh, replayed: true });
+  });
+
   for (const state of ['completed', 'failed', 'expired', 'legacy']) {
     it(`isolates team imports sharing a request ID when the receipt is ${state}`, async (t) => {
       const h = createHarness();
