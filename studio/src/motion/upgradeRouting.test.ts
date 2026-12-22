@@ -452,3 +452,13 @@ it.each(authPrefixes.flatMap(prefix => [false, true].map(signedIn => ({ prefix, 
     expect(assign).toHaveBeenCalledExactlyOnceWith(target.origin + prefix + target.pathname + target.search);
   },
 );
+
+it.each(authPrefixes)('keeps an already public sign-in handoff intact on "%s"', async prefix => {
+  mountAuthPrefix(prefix);
+  setCachedCloudDisklessMode(true);
+  const login = window.location.origin + prefix + '/auth/login?returnTo=%2Fauth%2Fupgrade-handoff%3FrequireAuth%3D1';
+  vi.spyOn(accountOffer, 'buildCloudSubscriptionUrl').mockReturnValue(login);
+  routeUpgradeClick(clickOn('https://open-design.ai/pricing/'), 'opengame_studio_free_gate', entryId, { signedIn: false });
+  await flush();
+  expect(assign).toHaveBeenCalledExactlyOnceWith(login);
+});
