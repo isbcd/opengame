@@ -275,6 +275,9 @@ async function uploadCloudLibraryAsset(
     else {
       const poll = await pollUploadConfirmation({ uploadId, body: confirmBody, deadline, signal });
       if (poll.state === 'failed') throw committedFailure(poll.data);
+      if (poll.state === 'error' && poll.status >= 400 && poll.status < 500 && poll.data.applied === false) {
+        throw uploadResponseError(poll.status, poll.data);
+      }
       if (poll.state !== 'committed') throw new AssetUploadError('unknown');
       committed = poll.data;
     }

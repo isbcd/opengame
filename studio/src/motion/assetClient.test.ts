@@ -135,6 +135,26 @@ describe('cloud library upload', () => {
     expect(calls(multipart, '/motion-api/assets/uploads/up-m/complete-multipart')).toHaveLength(1);
   });
 
+  it.each([
+    [400, false, 'rejected', 'unsupported'],
+    [400, undefined, 'unknown', undefined],
+    [503, false, 'unknown', undefined],
+    [0, undefined, 'unknown', undefined],
+  ] as const)('classifies a confirmation poll failure (status %s, applied %s)', async (status, applied, outcome, reason) => {
+    let confirms = 0;
+    cloud({
+      '/motion-api/assets/uploads/tickets': () => Response.json({ uploadId: 'up', uploadUrl: 'https://s3.local/up', method: 'PUT' }, { status: 201 }),
+      'https://s3.local/up': () => new Response(null, { status: 200 }),
+      '/motion-api/assets/uploads/up/confirm': () => {
+        if (++confirms === 1) return Response.json({ state: 'queued' }, { status: 202 });
+        if (!status) throw new TypeError('Failed to fetch');
+        return Response.json({ error: 'Unsupported media format or dimensions', applied }, { status });
+      },
+    });
+    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome, reason });
+    expect(confirms).toBe(2);
+  });
+
   it('keeps a commit that outlasts polling uncertain without uploading again', async () => {
     vi.useFakeTimers();
     const fetcher = cloud({

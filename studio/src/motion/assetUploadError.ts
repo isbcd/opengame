@@ -13,6 +13,7 @@ export function uploadResponseError(status: number, data?: { error?: unknown; ap
   if (message.startsWith('This file is not readable')
     || message === 'The media file could not be decoded') return new AssetUploadError('rejected', 'unreadable');
   if (message === 'Unsupported media type'
+    || (status === 400 && message === 'Unsupported media format or dimensions')
     || message === 'Generated media type does not match the request') return new AssetUploadError('rejected', 'unsupported');
   // These are validation failures before the library commits a version. Other
   // server errors can occur after writing, including response/cleanup failures.
