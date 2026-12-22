@@ -1,4 +1,4 @@
-import { and, inArray, lte, sql } from 'drizzle-orm';
+import { and, eq, inArray, lte, sql } from 'drizzle-orm';
 import {
   DEFAULT_BLOB_GC_GRACE_SECONDS,
   type BlobGcJobName,
@@ -16,9 +16,9 @@ import {
 } from '../db/cas.ts';
 import type { Database } from '../db/client.ts';
 import { transitionUpload } from '../services/upload-ticket-transition.ts';
+import { asUpdate } from '../db/helpers.ts';
 import { createTextCheckpoints } from '../services/text-checkpoints.ts';
 import { uploadTickets } from '../db/schema/blobs-assets.ts';
-import type { QueueService } from '../infra/queues.ts';
 import type { Logger } from '../infra/logger.ts';
 import {
   blobDerivedPrefix,
@@ -42,7 +42,6 @@ export interface BlobGcCasOps {
 export interface BlobGcDeps {
   readonly db: Database;
   readonly libraryQuotaHardBlockEnabled?: boolean;
-  readonly queues?: Pick<QueueService, 'mediaIngest'>;
   readonly storage: Pick<StoragePort, 'abortMultipartUpload' | 'deleteObject' | 'deletePrefix' | 'ensureTextCheckpoint'>;
   readonly logger: Logger;
   readonly casOps?: BlobGcCasOps;
@@ -169,17 +168,18 @@ export async function sweepUnreferencedBlobs(
 export const runBlobGcSweep = sweepUnreferencedBlobs;
 
 /**
- * Settle expired uploads that have no consumer or pending queue delivery.
+ * Clean up abandoned upload staging objects whose tickets expired before confirmation.
  */
 export async function sweepExpiredUploads(
   deps: BlobGcDeps,
   payload: BlobGcPayloadMap['sweep_expired_uploads'],
 ): Promise<SweepExpiredUploadsResult> {
   const enforce = deps.libraryQuotaHardBlockEnabled === true;
+  const now = enforce ? sql`clock_timestamp()` : new Date();
   const expiredTickets = await deps.db
     .select()
     .from(uploadTickets)
-    .where(and(inArray(uploadTickets.state, ['issued', 'uploaded']), lte(uploadTickets.expiresAt, sql`clock_timestamp()`)))
+    .where(and(inArray(uploadTickets.state, ['issued', 'uploaded']), lte(uploadTickets.expiresAt, now)))
     .limit(payload.batchSize);
 
   let swept = 0;
@@ -187,8 +187,26 @@ export async function sweepExpiredUploads(
 
   for (const ticket of expiredTickets) {
     try {
-      const result = await transitionUpload(deps.db, deps.storage, ticket.id, enforce, { candidate: ticket, queues: deps.queues });
-      if (result.changed) swept += 1;
+      if (enforce) {
+        const result = await transitionUpload(deps.db, deps.storage, ticket.id, true, { candidate: ticket });
+        if (result.changed) swept += 1;
+        continue;
+      }
+      await deps.storage.deleteObject(ticket.s3StagingKey).catch(() => {});
+      if (ticket.licenseS3StagingKey) {
+        await deps.storage.deleteObject(ticket.licenseS3StagingKey).catch(() => {});
+      }
+      await deps.db
+        .update(uploadTickets)
+        .set(asUpdate(uploadTickets, { state: 'expired', updatedAt: new Date() }))
+        .where(
+          and(
+            eq(uploadTickets.id, ticket.id),
+            eq(uploadTickets.workspaceId, ticket.workspaceId),
+            inArray(uploadTickets.state, ['issued', 'uploaded']),
+          ),
+        );
+      swept += 1;
     } catch (error) {
       failed += 1;
       deps.logger.error('Failed to sweep expired upload ticket', {

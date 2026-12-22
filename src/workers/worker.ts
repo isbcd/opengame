@@ -426,7 +426,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
           const validated = validateBlobGcPayload(name, job.data);
           return processBlobGcJob(
             {
-              db, storage, queues,
+              db, storage,
               libraryQuotaHardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED,
               logger: logger.child({ queue: QUEUE_NAMES.blobGc, bullJobId: job.id, jobName: name }),
             },

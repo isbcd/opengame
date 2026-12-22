@@ -17,7 +17,7 @@ import { sweepExpiredUploads } from '../../src/workers/blob-gc.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createAssetRoutes } from '../../src/routes/assets.ts';
 import { AssetLibraryService } from '../../src/services/asset-library-service.ts';
-import { createLibraryQuotaGuard } from '../../src/services/library-quota-ledger.ts';
+import { createLibraryQuotaGuard, heldReservationBytes } from '../../src/services/library-quota-ledger.ts';
 import { MemoryStorage } from './asset-cas-storage-fixture.ts';
 
 const { env: testEnv } = await import('node:process');
@@ -65,7 +65,7 @@ async function fixture(t: TestContext, enforce = true) {
     LIBRARY_QUOTA_TIERS_GIB_JSON: JSON.stringify({ free: 100 / 1024 ** 3 }),
   } as NodeJS.ProcessEnv);
   const storage = new MemoryStorage();
-  const queues: Pick<QueueService, 'enqueueMediaIngest'> & Partial<Pick<QueueService, 'mediaIngest'>> = {
+  const queues: Pick<QueueService, 'enqueueMediaIngest'> = {
     enqueueMediaIngest: async () => ({} as never),
   };
   const assetService = new AssetLibraryService({ db, storage, queues, libraryQuota: createLibraryQuotaGuard({ db, config }) });
@@ -87,7 +87,6 @@ async function fixture(t: TestContext, enforce = true) {
   const prepare = () => post(id + '/parts');
   const sweep = () => sweepExpiredUploads({
     db, storage, libraryQuotaHardBlockEnabled: enforce, logger: createLogger(),
-    queues: queues.mediaIngest ? { mediaIngest: queues.mediaIngest } : undefined,
   }, { batchSize: 100 });
   return { auth, db, pool, storage, queues, id, key, complete, confirm, issue, state, cancel, prepare, sweep };
 }
@@ -265,7 +264,7 @@ async function queueFixture(t: TestContext) {
   const connection = new Redis(redisUrl!, { maxRetriesPerRequest: null });
   const queue = new Queue('upload-' + randomUUID(), { connection });
   const enqueue = QueueService.prototype.enqueueMediaIngest.bind({ mediaIngest: queue });
-  Object.assign(f.queues, { mediaIngest: queue, enqueueMediaIngest: enqueue });
+  f.queues.enqueueMediaIngest = enqueue;
   t.after(async () => {
     await queue.obliterate({ force: true });
     await queue.close();
@@ -278,11 +277,11 @@ async function queueFixture(t: TestContext) {
     return rows[0] as { id: string; state: string };
   };
   const expire = () => f.pool.query("UPDATE upload_tickets SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [f.id]);
-  const crash = async (input = {}) => {
+  const crash = async () => {
     const child = fork(new URL('./upload-confirm-crash.ts', import.meta.url), [], { execArgv: [] });
     try {
       const ready = once(child, 'message', { signal: AbortSignal.timeout(10_000) });
-      child.send({ connectionString, auth: f.auth, id: f.id, key: f.key, input });
+      child.send({ connectionString, auth: f.auth, id: f.id, key: f.key, input: {} });
       assert.equal((await ready)[0], 'before-add');
     } finally {
       if (child.exitCode === null && !child.signalCode) {
@@ -299,55 +298,26 @@ async function queueFixture(t: TestContext) {
   return { ...f, queue, connection, enqueue, job, expire, crash };
 }
 
-test('a lost BullMQ receipt preserves the uploaded ticket, job and staging', withQueue, async t => {
+test('after process exit the reservation stops counting at its own deadline without a sweep', withQueue, async t => {
   const f = await queueFixture(t);
-  f.queues.enqueueMediaIngest = async (...args) => {
-    await f.enqueue(...args);
-    throw new Error('Lost response after Redis accepted the job');
-  };
-  assert.equal((await f.confirm()).status, 500);
-  const job = await f.job();
-  assert.ok(await f.queue.getJob(job.id));
-  assert.deepEqual({ ticket: await f.state(), job: job.state, staged: f.storage.objects.has(f.key) },
-    { ticket: uploaded, job: 'queued', staged: true });
-  await f.expire();
-  await f.sweep();
-  assert.deepEqual(await f.state(), uploaded);
+  const id = await f.crash();
+  const retry = await f.confirm();
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).jobId, id);
+  assert.equal(await f.queue.count(), 0);
+  assert.equal((await f.issue()).status, 413);
+  assert.equal(await heldReservationBytes(f.db, f.auth.workspaceId), 100);
+  const { rows } = await f.pool.query(`SELECT extract(epoch FROM expires_at-created_at)::int AS ttl
+    FROM library_quota_reservations WHERE workspace_id=$1`, [f.auth.workspaceId]);
+  assert.equal(rows[0].ttl, 1800);
+  await f.pool.query('UPDATE library_quota_reservations SET expires_at=now() WHERE workspace_id=$1', [f.auth.workspaceId]);
+  assert.equal(await heldReservationBytes(f.db, f.auth.workspaceId), 0);
+  assert.equal((await f.issue()).status, 201);
   assert.equal(f.storage.objects.has(f.key), true);
-});
-
-test('retry after process exit restores the original BullMQ job and confirmation inputs', withQueue, async t => {
-  const f = await queueFixture(t);
-  const input = { name: 'Original', parentVersionId: randomUUID(), requestId: randomUUID(), expectedSha256: 'a'.repeat(64) };
-  const id = await f.crash(input);
-  const responses = await Promise.all([f.confirm(), f.confirm()]);
-  for (const response of responses) {
-    assert.equal(response.status, 200);
-    assert.equal((await response.json()).jobId, id);
-  }
-  const queued = await f.queue.getJob(id);
-  assert.ok(queued);
-  assert.equal(await f.queue.count(), 1);
-  for (const [key, value] of Object.entries(input)) assert.equal(queued.data[key], value);
-  assert.equal(queued.data.userId, f.auth.userId);
-  assert.equal(queued.data.uploadId, f.id);
-});
-
-test('sweep after process exit frees the hold only after a definitive queue miss', withQueue, async t => {
-  const f = await queueFixture(t);
-  await f.crash();
   await f.expire();
-  const getJob = f.queue.getJob.bind(f.queue);
-  f.queue.getJob = async () => { throw new Error('Redis unavailable'); };
-  await f.sweep();
-  assert.deepEqual(await f.state(), uploaded);
-  assert.equal(f.storage.objects.has(f.key), true);
-  f.queue.getJob = getJob;
-  await f.sweep();
-  assert.deepEqual({ ticket: await f.state(), staged: f.storage.objects.has(f.key), next: (await f.issue()).status },
-    { ticket: released, staged: false, next: 201 });
-  assert.equal((await f.job()).state, 'failed');
-  assert.equal((await f.confirm()).status, 410);
+  assert.equal((await f.sweep()).swept, 1);
+  assert.equal(f.storage.objects.has(f.key), false);
+  assert.equal((await f.job()).state, 'queued');
 });
 
 test('a late assembly returns 410 when confirmation has already taken ownership', options, async t => {
@@ -361,17 +331,19 @@ test('a late assembly returns 410 when confirmation has already taken ownership'
   assert.equal(f.storage.objects.has(f.key), true);
 });
 
-test('an active BullMQ consumer owns staging while a lost receipt, retries and a sweep race', withQueue, async t => {
+test('a lost BullMQ receipt preserves staging until a worker commits the upload once', withQueue, async t => {
   const f = await queueFixture(t);
-  const library = new FakeLibraryFileStore();
-  const started = Promise.withResolvers<void>();
-  const resume = Promise.withResolvers<void>();
-  const read = f.storage.getObjectStream.bind(f.storage);
-  f.storage.getObjectStream = async (...args) => {
-    started.resolve();
-    await resume.promise;
-    return read(...args);
+  f.queues.enqueueMediaIngest = async (...args) => {
+    await f.enqueue(...args);
+    throw new Error('Receipt lost');
   };
+  assert.equal((await f.confirm()).status, 500);
+  const job = await f.job();
+  assert.ok(await f.queue.getJob(job.id));
+  assert.deepEqual({ ticket: await f.state(), job: job.state, staged: f.storage.objects.has(f.key) },
+    { ticket: uploaded, job: 'queued', staged: true });
+  assert.equal((await f.confirm()).status, 200);
+  const library = new FakeLibraryFileStore();
   let runs = 0;
   const worker = new Worker(f.queue.name, async job => {
     runs++;
@@ -385,19 +357,7 @@ test('an active BullMQ consumer owns staging while a lost receipt, retries and a
   const completed = Promise.withResolvers<void>();
   worker.on('completed', () => completed.resolve());
   worker.on('failed', (_job, error) => completed.reject(error));
-  f.queues.enqueueMediaIngest = async (...args) => {
-    await f.enqueue(...args);
-    throw new Error('Receipt lost');
-  };
   try {
-    assert.equal((await f.confirm()).status, 500);
-    f.queues.enqueueMediaIngest = f.enqueue;
-    await Promise.race([started.promise, completed.promise]);
-    await f.expire();
-    await Promise.all([f.sweep(), f.confirm(), f.confirm()]);
-    assert.deepEqual(await f.state(), { ...uploaded, state: 'processing' });
-    assert.equal(f.storage.objects.has(f.key), true);
-    resume.resolve();
     await completed.promise;
     assert.equal((await f.confirm()).status, 200);
     assert.equal(runs, 1);
@@ -406,61 +366,36 @@ test('an active BullMQ consumer owns staging while a lost receipt, retries and a
     assert.deepEqual(await f.state(), { state: 'committed', hold: 'committed', bytes: 0 });
     assert.equal(f.storage.objects.has(f.key), false);
   } finally {
-    resume.resolve();
     await worker.close();
   }
 });
 
-test('a sweep cannot mistake an in-flight retry for a missing job', withQueue, async t => {
-  const f = await queueFixture(t);
-  const id = await f.crash();
-  await f.expire();
-  const beforeAdd = Promise.withResolvers<void>();
-  const resume = Promise.withResolvers<void>();
-  f.queues.enqueueMediaIngest = async (...args) => {
-    beforeAdd.resolve();
-    await resume.promise;
-    return f.enqueue(...args);
-  };
-  const retry = f.confirm();
-  try {
-    await beforeAdd.promise;
-    assert.equal((await f.sweep()).swept, 0);
-    assert.deepEqual(await f.state(), uploaded);
-    assert.ok(f.storage.objects.has(f.key));
-  } finally {
-    resume.resolve();
-  }
-  assert.equal((await retry).status, 200);
-  assert.ok(await f.queue.getJob(id));
+test('observe-only enqueue failure resets the ticket after failing the job', options, async t => {
+  const f = await fixture(t, false);
+  assert.equal((await f.complete()).status, 200);
+  f.queues.enqueueMediaIngest = async () => { throw new Error('Queue unavailable'); };
+  assert.equal((await f.confirm()).status, 500);
+  const { rows } = await f.pool.query(`SELECT t.state, t.result_payload, j.state AS job, j.error_code
+    FROM upload_tickets t JOIN jobs j ON j.input_payload->>'uploadId'=t.id::text WHERE t.id=$1`, [f.id]);
+  assert.deepEqual(rows, [{ state: 'issued', result_payload: null, job: 'failed', error_code: 'QUEUE_ENQUEUE_FAILED' }]);
+  assert.ok(f.storage.objects.has(f.key));
 });
 
-test('a retry queued behind a confirmed miss observes the committed expiry', withQueue, async t => {
-  const f = await queueFixture(t);
-  const id = await f.crash();
-  await f.expire();
-  const lookup = Promise.withResolvers<void>();
-  const resume = Promise.withResolvers<void>();
-  const getJob = f.queue.getJob.bind(f.queue);
-  f.queue.getJob = async jobId => {
-    lookup.resolve();
-    await resume.promise;
-    return getJob(jobId);
+test('observe-only confirmation checks expiry before a prior failure', options, async t => {
+  const f = await fixture(t, false);
+  await f.pool.query("UPDATE upload_tickets SET state='failed', expires_at=now() WHERE id=$1", [f.id]);
+  assert.equal((await f.confirm()).status, 410);
+});
+
+test('observe-only sweep deletes uploaded staging before expiry and never needs a queue', options, async t => {
+  const f = await fixture(t, false);
+  assert.equal((await f.complete()).status, 200);
+  assert.equal((await f.confirm()).status, 202);
+  await f.pool.query("UPDATE upload_tickets SET expires_at=now() WHERE id=$1", [f.id]);
+  const seen: string[] = [];
+  f.storage.deleteObject = async () => {
+    seen.push((await f.pool.query('SELECT state FROM upload_tickets WHERE id=$1 FOR UPDATE NOWAIT', [f.id])).rows[0].state);
   };
-  const sweep = f.sweep();
-  await lookup.promise;
-  const retry = f.confirm();
-  try {
-    await t.waitFor(async () => {
-      const locks = await f.pool.query(`SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
-        AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`);
-      assert.ok(locks.rowCount);
-    }, { interval: 5, timeout: 1500 });
-  } finally {
-    resume.resolve();
-  }
-  assert.equal((await sweep).swept, 1);
-  assert.equal((await retry).status, 410);
-  assert.equal(await getJob(id), undefined);
-  assert.deepEqual(await f.state(), released);
+  assert.equal((await f.sweep()).swept, 1);
+  assert.deepEqual(seen, ['uploaded']);
 });

@@ -95,12 +95,10 @@ for (const operation of ['prepareMultipartParts', 'completeMultipartTicket'] as 
 
 test('the expiry sweep aborts abandoned multipart uploads and skips processing tickets', options, async t => {
   const { pool, id, state, aborted, sweep } = await fixture(t, true);
-  for (const ticket of ['uploaded', 'processing']) {
-    await pool.query('UPDATE upload_tickets SET state=$2 WHERE id=$1', [id, ticket]);
-    await sweep();
-    assert.deepEqual(await state(), { ticket, hold: 'active' });
-    assert.deepEqual(aborted, []);
-  }
+  await pool.query("UPDATE upload_tickets SET state='processing' WHERE id=$1", [id]);
+  await sweep();
+  assert.deepEqual(await state(), { ticket: 'processing', hold: 'active' });
+  assert.deepEqual(aborted, []);
   await pool.query("UPDATE upload_tickets SET state='issued' WHERE id=$1", [id]);
   await sweep();
   assert.deepEqual(await state(), { ticket: 'expired', hold: 'released' });

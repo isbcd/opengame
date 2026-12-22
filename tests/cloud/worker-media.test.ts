@@ -2684,16 +2684,18 @@ describe('worker-media: Two-Phase CAS blob-gc & Expired Upload Sweeper', () => {
 
     let updatedToExpired = false;
     const db = createFakeDb({
-      selectQueue: Array.from({ length: 2 }, () => [
-        {
-          id: UID_A,
-          workspaceId: WID_A,
-          s3StagingKey: mainKey,
-          licenseS3StagingKey: licKey,
-          state: 'issued',
-          expiresAt: new Date(Date.now() - 10_000),
-        },
-      ]),
+      selectQueue: [
+        [
+          {
+            id: UID_A,
+            workspaceId: WID_A,
+            s3StagingKey: mainKey,
+            licenseS3StagingKey: licKey,
+            state: 'issued',
+            expiresAt: new Date(Date.now() - 10_000),
+          },
+        ],
+      ],
       onUpdate(table, values) {
         if (table === uploadTickets && (values as Record<string, unknown>).state === 'expired') {
           updatedToExpired = true;
@@ -2702,7 +2704,6 @@ describe('worker-media: Two-Phase CAS blob-gc & Expired Upload Sweeper', () => {
       },
     });
 
-    Object.assign(db, { execute: async () => ({ rows: [{ remaining: -10_000 }] }) });
     const res = await sweepExpiredUploads({ db, storage, logger: SILENT_LOGGER }, { batchSize: 100 });
     assert.equal(res.swept, 1);
     assert.equal(res.failed, 0);

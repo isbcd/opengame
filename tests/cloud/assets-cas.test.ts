@@ -216,7 +216,6 @@ function createScriptedDb(handlers: {
       };
       return chain;
     },
-    execute: async () => ({ rows: [{ remaining: 600_000 }] }),
     async transaction<T>(fn: (tx: Database) => Promise<T>): Promise<T> {
       return fn(executor as unknown as Database);
     },
@@ -382,10 +381,7 @@ describe('AssetLibraryService: Presigned Tickets, Confirm Ownership, URL Import 
     );
 
     // Ticket owner confirms -> enqueues media-ingest upload_commit.
-    const { db: dbConfirm } = createScriptedDb({ selectQueue: [
-      [storedTicketRow], [storedTicketRow],
-      [{ state: 'queued', ticketState: 'uploaded', input: { operation: 'upload_commit', uploadId: ticket.uploadId, name: 'Inter Bold' } }],
-    ] });
+    const { db: dbConfirm } = createScriptedDb({ selectQueue: [[storedTicketRow], [storedTicketRow]] });
     const confirmService = new AssetLibraryService({
       db: dbConfirm,
       storage,
@@ -2105,17 +2101,19 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     // Abort an active multipart upload cleans up S3 multipart state
     const mp2 = await storage.createMultipartUpload(uploadStagingKey(WID_A, JID_A), 'video/mp4');
     const { db: abortDb } = createScriptedDb({
-      selectQueue: Array.from({ length: 2 }, () => [
-        {
-          id: JID_A,
-          workspaceId: WID_A,
-          userId: UID_A,
-          s3StagingKey: uploadStagingKey(WID_A, JID_A),
-          state: 'issued',
-          resultPayload: { mode: 'multipart', s3UploadId: mp2.uploadId, partSize: 8 * 1024 * 1024, totalParts: 2 },
-          expiresAt: new Date(Date.now() + 600_000),
-        },
-      ]),
+      selectQueue: [
+        [
+          {
+            id: JID_A,
+            workspaceId: WID_A,
+            userId: UID_A,
+            s3StagingKey: uploadStagingKey(WID_A, JID_A),
+            state: 'issued',
+            resultPayload: { mode: 'multipart', s3UploadId: mp2.uploadId, partSize: 8 * 1024 * 1024, totalParts: 2 },
+            expiresAt: new Date(Date.now() + 600_000),
+          },
+        ],
+      ],
     });
     const abortSvc = new AssetLibraryService({
       db: abortDb,

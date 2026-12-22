@@ -18,7 +18,6 @@ import type { ProjectEvent } from '../contracts/events.ts';
 import type { BlobMetadata, MultipartPartInfo, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
 import type { Database, DbTransaction } from '../db/client.ts';
-import { recoverUploadDispatch } from './upload-dispatch.ts';
 import { transitionUpload, type UploadAction } from './upload-ticket-transition.ts';
 import { createLibraryQuotaGuard, settleLibraryQuotaReservation, type LibraryQuotaGuard } from './library-quota-ledger.ts';
 import { requireUuid, validateMimeType, validateSafeFilename } from './asset-library-validation.ts';
@@ -669,13 +668,15 @@ export class AssetLibraryService {
     }
 
     const uploadId = randomUUID();
+    const enforce = this.libraryQuota.settings.hardBlockEnabled;
     const reserve = (contentType: string, instantCommit: boolean) =>
       this.libraryQuota.gateUpload(ctx, uploadId, { purpose, mimeType: contentType, sizeBytes: input.sizeBytes, instantCommit });
     const release = async () => {
-      if (!this.libraryQuota.settings.hardBlockEnabled || (purpose !== 'project_asset' && purpose !== 'library_asset')) return;
+      if (!enforce || (purpose !== 'project_asset' && purpose !== 'library_asset')) return;
       const prefix = purpose === 'project_asset' ? 'project-upload' : 'upload';
       await settleLibraryQuotaReservation(this.db, ctx.workspaceId, `${prefix}:${uploadId}`, 'released');
     };
+    if (!enforce) await reserve(mimeType, input.allowInstantCommit === true);
     const s3StagingKey = uploadStagingKey(ctx.workspaceId, uploadId);
     const licenseS3StagingKey = hasLicense ? uploadLicenseStagingKey(ctx.workspaceId, uploadId) : null;
     const expiresAt = new Date(Date.now() + this.presignPutTtlSec * 1000);
@@ -707,7 +708,7 @@ export class AssetLibraryService {
         if (head && head.contentLength === input.sizeBytes) {
           const resolvedMime = blob.mimeType || mimeType;
           const needsCopy = /^(image|video|audio)\//.test(resolvedMime);
-          if (needsCopy) await reserve(resolvedMime, true);
+          if (enforce && needsCopy) await reserve(resolvedMime, true);
           const committed = await this.db.transaction(async (tx) => {
             const lockedProject = await tx
               .select()
@@ -929,7 +930,7 @@ export class AssetLibraryService {
       }
     }
 
-    await reserve(mimeType, false);
+    if (enforce) await reserve(mimeType, false);
     let multipartId: string | undefined;
     try {
       // S3 Multipart upload mode for large files (resumable via ListParts + concurrent chunk upload).
@@ -1072,7 +1073,7 @@ export class AssetLibraryService {
       };
     } catch (error) {
       await release();
-      if (multipartId && this.libraryQuota.settings.hardBlockEnabled) {
+      if (multipartId && enforce) {
         // fail-open: orphan cleanup must not mask the ticket creation failure.
         await this.storage.abortMultipartUpload?.(s3StagingKey, multipartId).catch(() => {});
       }
@@ -1142,9 +1143,10 @@ export class AssetLibraryService {
     }
 
     const totalBytes = Number(ticket.maxBytes);
+    const signingWindow = this.libraryQuota.settings.hardBlockEnabled ? remainingMs : ticket.expiresAt.getTime() - Date.now();
     const remainingTtl = Math.max(
       60,
-      Math.min(this.presignPutTtlSec, Math.floor(remainingMs / 1000)),
+      Math.min(this.presignPutTtlSec, Math.floor(signingWindow / 1000)),
     );
     const urls = await Promise.all(
       requested.map(async (partNumber) => {
@@ -1291,18 +1293,13 @@ export class AssetLibraryService {
     }
 
     const { ticket } = await this.transition(ctx, uploadId, { kind: 'checkConfirm' });
-    const dispatch = (current: typeof ticket) => this.db.transaction(tx =>
-      recoverUploadDispatch(tx, current, { kind: 'dispatch', queues: this.queues }));
-    const replay = async (current: typeof ticket): Promise<ConfirmUploadTicketResponse> => {
-      if (current.state === 'uploaded') await dispatch(current);
-      return {
-        ticketId: current.id,
-        jobId: typeof current.resultPayload?.jobId === 'string' ? current.resultPayload.jobId : null,
-        state: current.state,
-        replayed: true,
-        result: current.resultPayload ?? null,
-      };
-    };
+    const replay = (current: typeof ticket): ConfirmUploadTicketResponse => ({
+      ticketId: current.id,
+      jobId: typeof current.resultPayload?.jobId === 'string' ? current.resultPayload.jobId : null,
+      state: current.state,
+      replayed: true,
+      result: current.resultPayload ?? null,
+    });
     if (ticket.state !== 'issued') return replay(ticket);
 
     assertTenantScopedKey(ctx.workspaceId, ticket.s3StagingKey);
@@ -1349,11 +1346,49 @@ export class AssetLibraryService {
     const jobId = randomUUID();
     const { changed, ticket: current } = await this.transition(ctx, uploadId, {
       kind: 'confirm', name: effectiveName, requestId: effectiveRequestId, jobId,
-      userId: ctx.userId, parentVersionId: input.parentVersionId, expectedSha256: effectiveExpectedSha256,
     });
     if (!changed) return replay(current);
 
-    await dispatch({ ...current, state: 'uploaded', resultPayload: { ...current.resultPayload, jobId } });
+    try {
+      await this.queues.enqueueMediaIngest('upload_commit', {
+        jobId,
+        workspaceId: ctx.workspaceId,
+        uploadId: current.id,
+        userId: ctx.userId,
+        purpose: current.purpose,
+        ...(current.targetProjectId ? { targetProjectId: current.targetProjectId } : {}),
+        ...(current.targetAssetId ? { targetAssetId: current.targetAssetId } : {}),
+        ...(input.parentVersionId ? { parentVersionId: input.parentVersionId } : {}),
+        ...(current.targetPath ? { targetPath: current.targetPath } : {}),
+        name: effectiveName,
+        ...(effectiveRequestId ? { requestId: effectiveRequestId } : {}),
+        ...(current.expectedModality ? { expectedModality: current.expectedModality } : {}),
+        ...(effectiveExpectedSha256 ? { expectedSha256: effectiveExpectedSha256 } : {}),
+      });
+    } catch (error) {
+      // With a hold, an acknowledgement can be lost after BullMQ accepted the job.
+      // Leave staging to the worker or normal expiry. Observe-only keeps the legacy rollback.
+      if (this.libraryQuota.settings.hardBlockEnabled) throw error;
+      // Revert ticket back to issued and mark job failed if queue dispatch fails.
+      await this.db
+        .update(jobs)
+        .set(
+          asUpdate(jobs, {
+            state: 'failed',
+            stage: 'failed',
+            errorCode: 'QUEUE_ENQUEUE_FAILED',
+            errorMessage: error instanceof Error ? error.message : 'Failed to enqueue upload_commit job',
+            terminalAt: new Date(),
+            updatedAt: new Date(),
+          }),
+        )
+        .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, ctx.workspaceId)));
+      await this.db
+        .update(uploadTickets)
+        .set(asUpdate(uploadTickets, { state: 'issued', resultPayload: null, updatedAt: new Date() }))
+        .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)));
+      throw error;
+    }
 
     return {
       ticketId: uploadId,
