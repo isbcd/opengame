@@ -1,6 +1,7 @@
 import { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { apiUrl } from '../../../../shared/api-paths';
 import { SUPER_AGENT_API, type SuperAgentChat } from '../../../../shared/super-agent';
 import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
 import { I18nProvider } from '../../i18n/I18n';
@@ -50,8 +51,8 @@ export function registerWorkspacePromptTests(
     const fallback = globalThis.fetch;
     globalThis.fetch = async (input, init) => {
       const url = String(input);
-      if (url.split('?')[0] === '/cloud-api/games') return Response.json({ games: [], counts: {}, total: 0, nextOffset: null });
-      if (url.startsWith('/cloud-api/settings/agents')) return Response.json({ agents: [agent()] });
+      if (url.split('?')[0] === apiUrl('games')) return Response.json({ games: [], counts: {}, total: 0, nextOffset: null });
+      if (url.startsWith(apiUrl('settings/agents'))) return Response.json({ agents: [agent()] });
       if (options.onCreate && url === SUPER_AGENT_API + '/chats' && init?.method === 'POST') {
         options.onCreate(JSON.parse(String(init.body)));
         const failure = options.createFailure?.();
@@ -59,13 +60,13 @@ export function registerWorkspacePromptTests(
         return Response.json({ conversation: { ...sampleChat, runtimeId: 'service:pilot', engine: 'pilot', model: 'provider/c',
           state: 'idle', approvals: [], artifacts: [], messages: [], threadId: 'started' }, turnStarted: true });
       }
-      if (url.startsWith('/cloud-api/agent-runtimes')) await options.directoryGate;
+      if (url.startsWith(apiUrl('agent-runtimes'))) await options.directoryGate;
       // Optionally answer the runtime directory only after the routed chat has been applied.
-      if (url.startsWith('/cloud-api/agent-runtimes') && options.runtimesAfterChat) {
+      if (url.startsWith(apiUrl('agent-runtimes')) && options.runtimesAfterChat) {
         await chatLoaded;
         await new Promise(resolve => setTimeout(resolve, 50));
       }
-      if (url.startsWith('/cloud-api/agent-runtimes')) return Response.json({
+      if (url.startsWith(apiUrl('agent-runtimes'))) return Response.json({
         deploymentMode: 'cloud', localDirectAvailable: false, defaultRuntimeId: 'service:pilot',
         runtimes: [{ id: 'service:pilot', kind: 'remote-service', name: 'Cloud', status: 'online', runnableAgentIds: ['pilot'],
           agents: [agent()] }],
@@ -88,7 +89,7 @@ export function registerWorkspacePromptTests(
         chatServed();
         return Response.json({ conversation: options.chat });
       }
-      if (url === '/motion-api/settings/account') return Response.json({ state: 'signed-out' });
+      if (url === apiUrl('settings/account')) return Response.json({ state: 'signed-out' });
       return fallback(input, init);
     };
     await act(async () => current().root.render(<I18nProvider initialLocale="en">
