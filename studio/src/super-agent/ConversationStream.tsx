@@ -174,7 +174,8 @@ import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
 import { useMotionComposerTracking, type MotionSendMethod } from './useMotionComposerTracking';
-import { trackDeckSubmit, type DesignDeckEntry } from './DesignModuleDeck';
+import { trackDeckSubmit } from './DesignModuleDeck';
+import { useFirstSendAttribution } from './useFirstSendAttribution';
 import { newTrackingId, send as sendMotionReport } from '../motion/reporting';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 
@@ -1134,10 +1135,7 @@ export function ConversationStream({
     active && activeModeId === 'motion' && modeOptions.motionEngine !== 'video-model' && !chat?.messages.length,
     effectiveScopeKey, homeVisit,
   );
-  const designDeckEntry = useRef<DesignDeckEntry | null>(null);
-  useEffect(() => {
-    designDeckEntry.current = null;
-  }, [active, activeModeId, effectiveScopeKey, homeVisit]);
+  const { designDeckEntry, restoreSource } = useFirstSendAttribution(active, activeModeId, effectiveScopeKey, homeVisit);
   const promptStarters = useMemo(
     () => (starterStudio ? getStudioPromptStarters(starterStudio, locale, t) : []),
     [starterStudio, locale, t],
@@ -2846,9 +2844,9 @@ export function ConversationStream({
       const effectiveRequestId = cloudGameFirstSendId ?? matchedDraftRequestId;
       clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
       try {
-        let targetChatId: string | undefined;
+        let acceptedChatId: string | undefined;
         const ok = await onSend(outgoingBody, {
-          ...(deckEntry || motionSend ? { onTargetChat: (id: string) => { targetChatId = id; } } : {}),
+          ...(deckEntry || motionSend ? { onTurnAccepted: (id: string) => { acceptedChatId = id; } } : {}),
           ...(bodySegments ? { segments: bodySegments } : {}),
           overrideAttachments: outgoingAttachments,
           ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
@@ -2864,10 +2862,10 @@ export function ConversationStream({
           interactionTrack: enableCreativeAlign ? 'creative-align' : 'direct',
           supportsChoiceCard: enableCreativeAlign,
         });
-        if (ok && targetChatId) motionSend?.accepted(targetChatId);
-        if (ok && deckEntry && targetChatId) {
+        if (ok && acceptedChatId) motionSend?.accepted(acceptedChatId);
+        if (ok && deckEntry && acceptedChatId) {
           if (designDeckEntry.current === deckEntry) designDeckEntry.current = null;
-          trackDeckSubmit(deckEntry, targetChatId);
+          trackDeckSubmit(deckEntry, acceptedChatId);
         }
         if (!ok) {
           if (canMergeChoiceCardDraft && activeCardDraft) {
@@ -2876,7 +2874,7 @@ export function ConversationStream({
           if (matchedDraftRequestId && effectiveScopeKeyRef.current === scopeAtStart) {
             pendingDraftRequestIdRef.current = submittedDraftRequest;
           }
-          if (restoreComposerDraft(draftSnapshot)) motionSend?.restore();
+          if (restoreComposerDraft(draftSnapshot)) restoreSource(deckEntry, motionSend?.restore);
         } else if (cloudGameFirstSendId && effectiveScopeKeyRef.current === scopeAtStart) {
           firstSendRef.current = null;
         }

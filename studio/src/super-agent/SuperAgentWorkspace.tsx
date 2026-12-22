@@ -2176,6 +2176,7 @@ export function SuperAgentWorkspace({
             activeChat.id,
             selection.runtimeId === PILOT_RUNTIME_ID ? cloudQueuePayload : turnPayload,
           );
+          meta?.onTurnAccepted?.(result.conversation.id);
           applyChatSnapshot(result.conversation, false);
           if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
           if (result.conversation.queuedMessages?.some(item => item.requestId === turnPayload.requestId)) {
@@ -2187,6 +2188,7 @@ export function SuperAgentWorkspace({
           ...turnPayload,
           followUpBehavior: 'steer',
         });
+        meta?.onTurnAccepted?.(result.conversation.id);
         applyChatSnapshot(result.conversation, false);
         if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
         return true;
@@ -2202,11 +2204,13 @@ export function SuperAgentWorkspace({
         const target = await ensureChatCreated(init);
         meta?.onTargetChat?.(target.id);
         const result = await startSuperAgentTurn(target.id, turnPayload);
+        meta?.onTurnAccepted?.(result.conversation.id);
         applyChatSnapshot(result.conversation, false);
       } else {
         // A new conversation and its first message go in one request, so a failed send leaves no empty one.
         const created = await createChat({ ...init, ...(meta?.requestId ? { requestId: meta.requestId } : {}), turn: turnPayload });
         meta?.onTargetChat?.(created.id);
+        meta?.onTurnAccepted?.(created.id);
       }
       if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
       return true;

@@ -17,6 +17,8 @@ export interface ComposerSendOptions {
   requestId?: string;
   /** Told which conversation the message went to (the running one, or the one created for it). */
   onTargetChat?: (chatId: string) => void;
+  /** Called only after the server accepts the message, even if the composer has since changed. */
+  onTurnAccepted?: (chatId: string) => void;
   /** Leave the composer's draft attachments untouched (system-initiated sends such as account resume). */
   keepDraftAttachments?: boolean;
   /** Run this turn on another Agent (recovery after a sign-in failure); the selection follows it. */

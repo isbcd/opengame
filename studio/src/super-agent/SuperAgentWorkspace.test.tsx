@@ -26,6 +26,7 @@ import {
   getModeComposerPlaceholder,
 } from './ModeComposerControls';
 import { SUPER_AGENT_MODES } from './ModeResourceShowcase';
+import { registerFirstSendTests } from './fixtures/firstSendTests';
 import { registerWorkspaceUploadTests } from './fixtures/workspaceUploadTests';
 import { ConversationStream } from './ConversationStream';
 import { ArtifactBrowserPane } from './ArtifactBrowserPane';
@@ -1436,78 +1437,7 @@ function mockMotionTemplateCatalog() {
   };
 }
 
-it.each(['scene', 'inspiration', 'template', 'manual', 'rewrite', 'edited', 'failed'])(
-  'attributes Motion first sends to the active draft source (%s)', async kind => {
-    clearSuperAgentCache();
-    const tracking = vi.spyOn(trackingV2, 'isTrackingV2Active').mockReturnValue(true);
-    const clicks = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
-    const views = vi.spyOn(trackingV2, 'trackV2ElementViewed').mockReturnValue('queued');
-    onTestFinished(() => {
-      tracking.mockRestore();
-      clicks.mockRestore();
-      views.mockRestore();
-    });
-    mockMotionTemplateCatalog();
-    const fallback = globalThis.fetch;
-    let sent = 0;
-    globalThis.fetch = async (input, init) => {
-      if (init?.method === 'POST' && String(input) === `${SUPER_AGENT_API}/chats`) {
-        sent++;
-        if (kind === 'failed') return Response.json({ error: 'Unavailable' }, { status: 503 });
-        return Response.json({ conversation: sampleChat, turnStarted: true });
-      }
-      return fallback(input, init);
-    };
-    await act(async () => {
-      root.render(
-        <I18nProvider initialLocale="en">
-          <SuperAgentWorkspace active chatId={null} requestedMode="motion" onChatIdChange={vi.fn()}
-            onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()} onOpenAsset={vi.fn()}
-            onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
-        </I18nProvider>,
-      );
-    });
-    await flush();
-    const events = () => clicks.mock.calls.map(([p]) => p).filter(p => p.area === 'motion_composer');
-    expect(events()).toEqual([]);
-    const click = async (selector: string) => {
-      await act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
-      await flush();
-    };
-    if (kind !== 'manual') await click('.om-sa-design-deck-card');
-    if (kind === 'inspiration') await click('.om-sa-prompt-starter-card');
-    if (kind === 'template') await click('.om-sa-showcase-card');
-    if (kind === 'manual' || kind === 'rewrite' || kind === 'edited') {
-      await typeInComposer(getComposerEditor(), 'private creative direction', { clear: kind === 'rewrite' });
-    }
-    if (kind === 'manual') {
-      await act(async () => {
-        getComposerEditor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-      });
-      await flush();
-    } else await click('.om-sa-send-btn');
-    expect(sent).toBe(1);
-    const source = kind === 'rewrite' ? 'manual' : kind === 'edited' || kind === 'failed' ? 'scene' : kind;
-    const pick = events().find(p => p.element === source);
-    expect(pick).toBeDefined();
-    if (kind === 'template') {
-      expect(pick).toMatchObject({ template_id: 'product', position: 1 });
-      expect(views).toHaveBeenCalledWith(expect.objectContaining({
-        area: 'motion_composer', element: 'template', template_id: 'product',
-      }), expect.anything());
-    }
-    if (kind === 'edited') expect(events().some(p => p.element === 'edit_prompt')).toBe(true);
-    expect(events()).toContainEqual(expect.objectContaining({
-      element: kind === 'manual' ? 'send_enter' : 'send_button', option_value: source, entry_id: pick!.entry_id,
-    }));
-    const accepted = events().filter(p => p.element === 'send_accepted');
-    expect(accepted).toHaveLength(kind === 'failed' ? 0 : 1);
-    if (kind !== 'failed') expect(accepted[0]).toMatchObject({
-      chat_id: sampleChat.id, option_value: source, entry_id: pick!.entry_id,
-    });
-    expect(JSON.stringify(events())).not.toContain('private creative direction');
-  },
-);
+registerFirstSendTests(() => ({ root, container }), flush, mockMotionTemplateCatalog, getComposerEditor, typeInComposer);
 
 it('replaces only the previous Motion template prompt below the user draft without attaching either template', async () => {
   mockMotionTemplateCatalog();
