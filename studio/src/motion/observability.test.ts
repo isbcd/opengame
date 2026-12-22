@@ -461,11 +461,12 @@ describe('@openmotion/observability/browser', () => {
     expect(typeof rootHandlers.onRecoverableError).toBe('function');
     expect('onCaughtError' in rootHandlers).toBe(false);
 
-    // Boundary capture and non-PII context tagging
+    // Boundary capture and non-PII context tagging (scoped so error_boundary never leaks globally)
     expect(
       captureReactBoundaryError(new Error('crash'), { componentStack: '\n in Timeline' }, 'StudioErrorBoundary'),
     ).toBe('react-evt-1');
     expect(sdk.setTag).toHaveBeenCalledWith('error_boundary', 'StudioErrorBoundary');
+    expect(sdk.setTag).toHaveBeenCalledWith('error_boundary', undefined);
     expect(sdk.captureReactException).toHaveBeenCalledWith(expect.any(Error), {
       componentStack: '\n in Timeline',
     });
@@ -723,5 +724,68 @@ describe('@openmotion/observability/browser', () => {
       resetBrowserObservabilityForTests();
       if (prevHref) happyDomCtrl?.setURL(prevHref);
     }
+  });
+
+  it('scopes error_boundary to the boundary capture so subsequent stackless noise is still dropped', () => {
+    const { sdk, getOptions } = createFakeSdk();
+    const globalTags: Record<string, string | undefined> = {};
+    let activeScopeTags: Record<string, string | undefined> | null = null;
+    const emitted: Array<Record<string, unknown>> = [];
+
+    sdk.setTag = vi.fn((key: string, value: unknown) => {
+      globalTags[key] = value === undefined ? undefined : String(value);
+    }) as unknown as SentryBrowserSdkLike['setTag'];
+    sdk.withScope = vi.fn((cb: (scope: { setTag: (k: string, v: unknown) => void }) => void) => {
+      const localTags: Record<string, string | undefined> = { ...globalTags };
+      activeScopeTags = localTags;
+      try {
+        cb({
+          setTag: (k: string, v: unknown) => {
+            localTags[k] = v === undefined ? undefined : String(v);
+          },
+        });
+      } finally {
+        activeScopeTags = null;
+      }
+    }) as unknown as SentryBrowserSdkLike['withScope'];
+
+    const sendThroughBeforeSend = (event: Record<string, unknown>) => {
+      const mergedTags: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(activeScopeTags ?? globalTags)) {
+        if (v !== undefined) mergedTags[k] = v;
+      }
+      const beforeSend = getOptions()!.beforeSend as (ev: Record<string, unknown>) => Record<string, unknown> | null;
+      const eventTags = event.tags as Record<string, unknown> | undefined;
+      const result = beforeSend({ ...event, tags: eventTags ? { ...mergedTags, ...eventTags } : mergedTags });
+      if (result) emitted.push(result);
+      return result;
+    };
+
+    sdk.captureReactException = vi.fn((error: Error) => {
+      sendThroughBeforeSend({ exception: { values: [{ type: error.name, value: error.message }] } });
+      return 'react-scoped-1';
+    }) as unknown as SentryBrowserSdkLike['captureReactException'];
+
+    expect(
+      initBrowserObservability({
+        sdk,
+        config: { dsn: TEST_DSN, environment: 'production', tracesSampleRate: 0.02, errorSampleRate: 1 },
+      }),
+    ).toBe(true);
+
+    // 1. Fire a React boundary error: its scoped event carries error_boundary and is kept.
+    expect(
+      captureReactBoundaryError(new TypeError('Failed to fetch'), { componentStack: '\n in Studio' }, 'StudioErrorBoundary'),
+    ).toBe('react-scoped-1');
+    expect(emitted).toHaveLength(1);
+    expect((emitted[0]?.tags as Record<string, unknown>)?.error_boundary).toBe('StudioErrorBoundary');
+    expect(globalTags.error_boundary).toBeUndefined();
+
+    // 2. Subsequent unrelated stackless noise must NOT inherit error_boundary and must be dropped.
+    expect(sendThroughBeforeSend({ message: 'Script error.' })).toBeNull();
+    expect(sendThroughBeforeSend({ message: 'Non-Error promise rejection captured with value: undefined' })).toBeNull();
+    expect(sendThroughBeforeSend({ exception: { values: [{ type: 'TypeError', value: 'Failed to fetch' }] } })).toBeNull();
+    expect(sendThroughBeforeSend({ exception: { values: [{ type: 'QuotaExceededError', value: 'Quota exceeded' }] } })).toBeNull();
+    expect(emitted).toHaveLength(1);
   });
 });

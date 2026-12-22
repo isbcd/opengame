@@ -209,6 +209,30 @@ function applyContextToSdk(sdk: SentryBrowserSdkLike, patch: ObservabilityContex
   }
 }
 
+function captureScopedReactBoundaryException(
+  sdk: SentryBrowserSdkLike,
+  error: Error,
+  componentStack: string | undefined,
+  boundaryName: string,
+): string | undefined {
+  if (typeof sdk.withScope === 'function') {
+    let eventId: string | undefined;
+    sdk.withScope((scope) => {
+      scope.setTag('error_boundary', boundaryName);
+      eventId = sdk.captureReactException(error, { componentStack });
+    });
+    return eventId;
+  }
+  // Fallback for minimal SDK stubs without `withScope`: clear the global tag in `finally`
+  // so subsequent unrelated events never inherit `error_boundary` and bypass noise filters.
+  sdk.setTag('error_boundary', boundaryName);
+  try {
+    return sdk.captureReactException(error, { componentStack });
+  } finally {
+    sdk.setTag('error_boundary', undefined);
+  }
+}
+
 function replayQueuedOperations(sdk: SentryBrowserSdkLike): void {
   const contextSnapshot = pendingContext;
   pendingContext = {};
@@ -235,10 +259,7 @@ function replayQueuedOperations(sdk: SentryBrowserSdkLike): void {
       } else if (op.kind === 'render_crash') {
         void sendRenderCrash(op.event);
       } else if (op.kind === 'react_boundary') {
-        sdk.setTag('error_boundary', op.boundaryName);
-        sdk.captureReactException(op.error, {
-          componentStack: op.componentStack,
-        });
+        captureScopedReactBoundaryException(sdk, op.error, op.componentStack, op.boundaryName);
       } else if (op.kind === 'exception') {
         const tags: Record<string, string> = { ...(op.context.tags ?? {}) };
         if (op.context.area) tags.area = op.context.area;
@@ -604,10 +625,12 @@ export function captureReactBoundaryError(
     return undefined;
   }
   try {
-    activeSdk.setTag('error_boundary', boundaryName);
-    return activeSdk.captureReactException(error, {
-      componentStack: info.componentStack ?? undefined,
-    });
+    return captureScopedReactBoundaryException(
+      activeSdk,
+      error,
+      info.componentStack ?? undefined,
+      boundaryName,
+    );
   } catch {
     return undefined;
   }
