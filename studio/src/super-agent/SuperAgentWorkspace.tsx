@@ -375,6 +375,7 @@ function viewerChoiceKey(owner: string, chatId: string) {
   return `motion.super-agent.viewer-choice.${owner}.${chatId}`;
 }
 
+import type { ActiveDesignProjectAccess } from '../opendesign/OpenDesignStudioSurface';
 const ArtifactBrowserPane = preloadableLazyWithChunkReload(() =>
   Promise.all([
     import('./ArtifactBrowserPane'),
@@ -4192,7 +4193,18 @@ export function SuperAgentWorkspace({
       : clampSuperAgentViewerWidth(viewerWidth, containerWidth, getDockedSidebarWidth());
 
   const maxViewerWidth = clampSuperAgentViewerWidth(10_000, containerWidth, getDockedSidebarWidth());
+  const [activeDesignProjectAccess, setActiveDesignProjectAccess] = useState<ActiveDesignProjectAccess | null>(null);
   const activeViewerArtifact = viewerArtifacts.find(item => item.id === activeTabId);
+  const readOnlyDesignProject = useMemo(() => {
+    if (!viewerOpen || activeViewerArtifact?.kind !== 'design-project' || !activeViewerArtifact.projectId) {
+      return null;
+    }
+    if (!activeDesignProjectAccess || activeDesignProjectAccess.projectId !== activeViewerArtifact.projectId) {
+      return null;
+    }
+    if (activeDesignProjectAccess.canWrite) return null;
+    return activeDesignProjectAccess;
+  }, [viewerOpen, activeViewerArtifact?.kind, activeViewerArtifact?.projectId, activeDesignProjectAccess]);
   const motionEditor = activeViewerArtifact?.kind === 'motion-project' && Boolean(activeViewerArtifact.projectId);
   const stackedViewer = stackedArtifactViewerHeight(containerHeight, viewerHeight, motionEditor);
   const viewerSizeStyle = narrow && !viewerExpanded && containerHeight > 0
@@ -4352,6 +4364,7 @@ export function SuperAgentWorkspace({
             sidebarOpen={usesGlobalSidebar ? true : (!sidebarAsDrawer && sidebarOpen)}
             viewerOpen={viewerOpen}
             activeViewerArtifactId={viewerOpen ? (activeViewerArtifact?.id ?? null) : null}
+            readOnlyDesignProject={readOnlyDesignProject}
             counts={resourcesCatalog?.counts ?? null}
             attachments={attachments}
             draftSeed={draftSeed}
@@ -4583,6 +4596,7 @@ export function SuperAgentWorkspace({
               onOpenAccountSettings={onOpenAccountSettings}
               onOpenActionCardSettings={handleOpenActionCardSettings}
               onAttachBrowserAnnotation={handleAttachBrowserAnnotation}
+              onActiveDesignProjectAccessChange={setActiveDesignProjectAccess}
               onNotify={(msg, tone) => showToast(msg, tone === 'error' ? 'error' : 'info', 'feedback')}
               onOpenInDesignStudio={opendesignCloudEnabled ? (projectId => { void openDesignProjectInAgent(projectId, false); }) : onOpenDesignProject}
               onOpenInMotionStudio={onOpenMotionProject}

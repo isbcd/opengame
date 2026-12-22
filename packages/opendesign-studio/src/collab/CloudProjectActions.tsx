@@ -5,15 +5,17 @@ import { CloudForkAction } from '../components/AppChromeHeader';
 import type { CloudCommentController } from '../comments/useCloudComments';
 import { CloudMcp } from '../components/cloud/CloudMcp';
 import { CloudComments } from '../comments/CloudComments';
+import { CloudTooltip } from '../components/cloud/CloudTooltip';
 import { useI18n } from '../i18n';
 import { cloudProjectAccess, type CloudProjectContext } from './cloud-project';
 import { cloudLabels } from './cloud-labels';
 import styles from './CloudActions.module.css';
 
 export function CloudProjectActions({
-  client, project, workspaceType, onForkSuccess, onVisibilityChange, comments, header = false, onOpenComments, commentsOpen,
+  client, project, workspaceType, onForkSuccess, onVisibilityChange, comments, header = false, compactVisibility = false, onOpenComments, commentsOpen,
 }: CloudProjectContext & {
   header?: boolean;
+  compactVisibility?: boolean;
   comments: CloudCommentController;
   onOpenComments?: () => void;
   commentsOpen?: boolean;
@@ -48,12 +50,18 @@ export function CloudProjectActions({
     {project.mcpEnabled && project.isOwner && client.workspaceMemberId === project.ownerMemberId &&
       <CloudMcp key={JSON.stringify([client.workspaceId, client.workspaceMemberId, projectId])}
         client={client} projectId={projectId} writable={!access.viewerOnly} />}
-    {access.canChangeVisibility && workspaceType === 'team' && <Button type="button" variant="ghost" size="xs"
-      icon={visibility === 'team' ? <RiTeamLine /> : <RiLockLine />} disabled={pending}
-      role="switch" aria-checked={visibility === 'team'} aria-label={t('pluginsView.tab.team')}
-      onClick={toggleVisibility}>
-      {visibility === 'team' ? t('pluginsView.tab.team') : cloudLabels[locale][1]}
-    </Button>}
+    {access.canChangeVisibility && workspaceType === 'team' && (() => {
+      const visibilityLabel = visibility === 'team' ? t('pluginsView.tab.team') : cloudLabels[locale][1];
+      const visibilityButton = <Button type="button" variant="ghost" size="xs"
+        icon={visibility === 'team' ? <RiTeamLine /> : <RiLockLine />} disabled={pending}
+        role="switch" aria-checked={visibility === 'team'} aria-label={t('pluginsView.tab.team')}
+        onClick={toggleVisibility}>
+        {compactVisibility ? null : visibilityLabel}
+      </Button>;
+      return compactVisibility
+        ? <CloudTooltip label={visibilityLabel}>{visibilityButton}</CloudTooltip>
+        : visibilityButton;
+    })()}
     {error && <span role="alert" className={styles.error}>{error}</span>}
     {project.projectMode !== 'archived' && (
       <CloudComments {...comments} onOpenStream={onOpenComments} streamOpen={commentsOpen} />
