@@ -1066,7 +1066,7 @@
   },
   "gateway/cloud/pilot/sessions.ts": {
     "od/no-swallowed-catch": {
-      "count": 2
+      "count": 1
     }
   },
   "gateway/cloud/pilot/settings.ts": {
@@ -3693,7 +3693,7 @@
   },
   "shared/preview-bridge.ts": {
     "no-useless-escape": {
-      "count": 17
+      "count": 3
     },
     "od/no-swallowed-catch": {
       "count": 1
@@ -4291,7 +4291,7 @@
       "count": 5
     },
     "od/no-swallowed-catch": {
-      "count": 24
+      "count": 23
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 1
@@ -4346,7 +4346,7 @@
       "count": 1
     },
     "od/no-swallowed-catch": {
-      "count": 27
+      "count": 26
     }
   },
   "src/entrypoints/worker.ts": {
@@ -4758,7 +4758,7 @@
       "count": 2
     },
     "od/no-swallowed-catch": {
-      "count": 6
+      "count": 5
     }
   },
   "src/services/project-archive-service.ts": {
@@ -5074,11 +5074,8 @@
     }
   },
   "src/workers/media-generate.ts": {
-    "od/no-error-message-match": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
-      "count": 9
+      "count": 2
     }
   },
   "src/workers/media-ingest.ts": {
@@ -11002,9 +10999,6 @@
     }
   },
   "studio/src/super-agent/ExecutionTimeline.tsx": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-product-token": {
       "count": 61
     },
@@ -12977,7 +12971,7 @@
       "count": 18
     },
     "od/no-raw-fetch": {
-      "count": 8
+      "count": 6
     }
   },
   "tests/cloud-game-shelf.test.ts": {

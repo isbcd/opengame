@@ -31,8 +31,8 @@ export function normalizeCspOrigin(raw: string | null | undefined): string | nul
  * and Studio's embedded game/preview frames. Enforces the `identity-credentials-get`
  * Permissions-Policy and `Cross-Origin-Opener-Policy: same-origin-allow-popups` (never
  * `same-origin`). The document CSP `frame-src` allowlist merges `'self'`, `blob:`, GIS,
- * the OIDC issuer origin for silent sign-in, `previewOrigin`, server-derived embeddable game origins
- * (embeddable community games plus approved external playable H5 embed hosts), and validated HTTPS origins from
+ * the OIDC issuer for silent sign-in, the AMR API for post-sign-in session sync, `previewOrigin`,
+ * server-derived embeddable game origins (community games and approved H5 hosts), and validated HTTPS origins from
  * `STUDIO_CSP_EXTRA_FRAME_ORIGINS` so new embeddable partners can be onboarded via server
  * config without a frontend or desktop release. Framing is denied by default (`'none'` /
  * `DENY`) and relaxed to same-origin (`'self'` / `SAMEORIGIN`) only when
@@ -46,6 +46,8 @@ export function buildStudioDocumentSecurityHeaders(
     storagePublicOrigin?: string | null;
     extraFrameOrigins?: string | readonly string[] | null;
     oidcIssuer?: string | null;
+    /** AMR API origin framed by the post-sign-in AMR session sync iframe (`/auth/amr-session/sync`). */
+    amrSessionSyncOrigin?: string | null;
     enforce?: boolean;
     embeddedAuth?: boolean;
     allowSameOriginEmbed?: boolean;
@@ -55,6 +57,7 @@ export function buildStudioDocumentSecurityHeaders(
   const preview = normalizeCspOrigin(options.previewOrigin) ?? '';
   const storageOrigin = normalizeCspOrigin(options.storagePublicOrigin) ?? '';
   const extraFrames = parseStudioCspExtraFrameOrigins(options.extraFrameOrigins).origins;
+  const amrSessionSyncOrigin = normalizeCspOrigin(options.amrSessionSyncOrigin) ?? '';
   const challengeOrigin = options.embeddedAuth && options.enforce ? 'https://challenges.cloudflare.com' : '';
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
   const scriptSrc = uniqueSources([
@@ -78,6 +81,7 @@ export function buildStudioDocumentSecurityHeaders(
     prismGuideFiles,
     ...DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS,
     ...extraFrames,
+    amrSessionSyncOrigin,
   ]);
   const connectSrc = uniqueSources([
     "'self'",

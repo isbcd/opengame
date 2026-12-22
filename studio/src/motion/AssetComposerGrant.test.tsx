@@ -455,3 +455,41 @@ it.each([
     resetAccountSummaryCacheForTest();
   }
 });
+
+it.each(['free', 'go', 'pro'] as const)('keeps the Seedance 2.6 ratio for one reference image on %s', async plan => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { guestMediaCatalog } = await import('./guestMediaCatalog');
+  const id = 'opendesign:doubao-seedance-2-6-261215';
+  const model = guestMediaCatalog.models.find(item => item.id === id)!;
+  const locked = plan !== 'pro';
+  const provider: ProviderState = {
+    ...unifiedCloudProvider, plan, available: !locked, mediaEntitlement: locked ? 'not-included' : 'included',
+  };
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockReturnValue(new Promise(() => {}));
+  try {
+    const draft: AssetDraft = {
+      modality: 'video', prompt: 'Stone arch', parameters: { ratio: '9:16', duration: 10 },
+      references: [{ name: 'Reference', reference: { assetId: 'arch', versionId: 'v1', role: 'reference' } }],
+    };
+    await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
+      destination: mediaEditorDestination('text-to-video', id), chooseModel: vi.fn(), remember: vi.fn(),
+      catalog: { failed: false, retry: vi.fn(), catalog: {
+        mode: 'opendesign', models: locked ? [] : [{ ...model, source: 'live' }],
+        status: { providers: [provider], agents: [], capabilities: [], routes: {} },
+      } },
+    }} />));
+    expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(locked);
+    const summary = container.querySelector('.om-video-param-strip')!.textContent;
+    expect(summary).toContain('9:16');
+    expect(summary).not.toContain('Follows first frame');
+  } finally {
+    vi.unstubAllGlobals();
+    setCachedCloudDisklessMode(null);
+    resetAccountSummaryCacheForTest();
+  }
+});
