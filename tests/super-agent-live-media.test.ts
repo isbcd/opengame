@@ -4,6 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { AssetAgentRpc } from '../gateway/asset-chat.ts';
+import { scheduleLocalQueueGraceTimer, type LiveMediaTurnState } from '../gateway/cloud/pilot/live-media-coordinator.ts';
+import { LOCAL_QUEUE_CONFIRM_GRACE_MS, mergeLiveMediaJob } from '../gateway/cloud/pilot/live-media-state.ts';
 import { gatewayFor } from '../gateway/service.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import type { SuperAgentChat } from '../shared/super-agent.ts';
@@ -344,4 +346,36 @@ test('OPEND-7941: local ModelGateway turn-scoped sync streams progress without w
     await gw.close();
     await rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('an early queue timer waits out the remaining grace and confirms the job once', t => {
+  const acceptedAt = 10_000;
+  const key = 'queued-request';
+  const job = mergeLiveMediaJob(key, undefined, {
+    modality: 'video', title: 'Intro', state: 'queued', stage: 'queued',
+  }, { source: 'gateway_live', nowMs: acceptedAt }).job;
+  const active: LiveMediaTurnState = { chat: {}, liveMediaJobs: new Map([[key, job]]) };
+  let now = acceptedAt;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(Date, 'now', () => now);
+  const confirm = t.mock.fn(() => {
+    const next = mergeLiveMediaJob(key, job, { state: 'queued', stage: 'queued' }, { source: 'gateway_live' });
+    active.liveMediaJobs!.set(key, next.job);
+  });
+  scheduleLocalQueueGraceTimer({
+    active, key, jobId: 'local', acceptedAt, isUuid: false,
+    getJob: async () => assert.fail('Local jobs do not need a gateway lookup'),
+    onJob: () => assert.fail('Unexpected gateway update'),
+    onFallbackQueued: confirm,
+  });
+  // The timer clock can reach the deadline just before the wall clock used by the state transition.
+  now += LOCAL_QUEUE_CONFIRM_GRACE_MS - 1;
+  t.mock.timers.tick(LOCAL_QUEUE_CONFIRM_GRACE_MS);
+  assert.equal(confirm.mock.callCount(), 0);
+  assert.equal(active.liveMediaJobs?.get(key)?.stage, 'submitting');
+  now++;
+  t.mock.timers.tick(1);
+  assert.equal(active.liveMediaJobs?.get(key)?.stage, 'queued');
+  assert.equal(confirm.mock.callCount(), 1);
+  assert.equal(active.liveMediaTimers?.size, 0);
 });

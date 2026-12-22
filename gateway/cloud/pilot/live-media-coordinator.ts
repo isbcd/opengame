@@ -128,10 +128,16 @@ export function scheduleLocalQueueGraceTimer(input: {
   if (timers.has(key)) return;
   const delayMs = Math.max(0, LOCAL_QUEUE_CONFIRM_GRACE_MS - Math.max(0, Date.now() - acceptedAt));
   const timer = setTimeout(() => {
-    if (timers.get(key) === timer) timers.delete(key);
+    if (timers.get(key) !== timer) return;
+    timers.delete(key);
     if (active.stopped || active.deleted) return;
     const current = active.liveMediaJobs?.get(key);
     if (!current || current.stage !== 'submitting') return;
+    // An early timer would spend the only queued update before the state transition allows it.
+    if (Date.now() - acceptedAt < LOCAL_QUEUE_CONFIRM_GRACE_MS) {
+      scheduleLocalQueueGraceTimer(input);
+      return;
+    }
     if (input.isUuid) {
       void input.getJob(jobId).then(
         fresh => {
