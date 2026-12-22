@@ -174,8 +174,36 @@ export function mapAmrRoleToMotionRole(role: AmrWorkspaceRole): WorkspaceRole {
 }
 
 export function amrIdentityCacheKey(authUserId: string, externalWorkspaceId?: string | null): string {
-  const wsPart = externalWorkspaceId?.trim() || 'default';
-  return `om:amr:id:${authUserId}:${wsPart}`;
+  // Preserve ordinary keys while distinguishing a literal "default" workspace and embedded delimiters.
+  const workspace = externalWorkspaceId || null;
+  if (authUserId.includes(':') || workspace === 'default' || workspace?.includes(':') || (workspace && workspace.trim() !== workspace)) {
+    return `om:amr:tuple:${JSON.stringify([authUserId, workspace])}`;
+  }
+  return `om:amr:id:${authUserId}:${workspace ?? 'default'}`;
+}
+
+interface LookupOptions {
+  externalWorkspaceId?: string | null;
+  bypassCache?: boolean;
+  strictGame?: boolean;
+  signal?: AbortSignal;
+}
+
+// A caller owns its wait, never the shared request or its upstream deadline.
+async function waitForIdentity(
+  lookup: Promise<AmrIdentityLookupResult>,
+  signal?: AbortSignal,
+): Promise<AmrIdentityLookupResult> {
+  if (!signal) return lookup;
+  const { promise, reject } = Promise.withResolvers<never>();
+  const abort = () => reject(signal.reason);
+  signal.addEventListener('abort', abort, { once: true });
+  if (signal.aborted) abort();
+  try {
+    return await Promise.race([lookup, promise]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
 }
 
 export interface AmrIdentityClientOptions {
@@ -234,6 +262,9 @@ export class AmrIdentityClient {
   private readonly oneTapApiUrl: string | undefined;
   private readonly oneTapInternalToken: string | undefined;
   private readonly cache?: AuthKeyValueCache;
+  // The client fixes the upstream origin and service credential. No end-user credentials go to AMR.
+  private readonly pending = new Map<string, Promise<AmrIdentityLookupResult>>();
+  private readonly cacheWriters = new Map<string, symbol>();
   private readonly cacheTtlSec: number;
   private readonly timeoutMs: number;
   private readonly fetcher: typeof fetch;
@@ -276,16 +307,36 @@ export class AmrIdentityClient {
 
   async lookupIdentity(
     authUserId: string,
-    options: { externalWorkspaceId?: string | null; bypassCache?: boolean; strictGame?: boolean } = {},
+    { externalWorkspaceId, bypassCache = false, strictGame = false, signal }: LookupOptions = {},
+  ): Promise<AmrIdentityLookupResult> {
+    signal?.throwIfAborted();
+    const key = JSON.stringify([authUserId, externalWorkspaceId || null, strictGame]);
+    const current = this.pending.get(key);
+    if (current && !bypassCache) return waitForIdentity(current, signal);
+
+    // Forced reads neither consume nor supply a shared result. Detach older work without cancelling its callers.
+    if (bypassCache) this.pending.delete(key);
+    const lookup = this.readIdentity(authUserId, { externalWorkspaceId, bypassCache, strictGame });
+    if (bypassCache) return waitForIdentity(lookup, signal);
+    const shared = lookup.finally(() => {
+      if (this.pending.get(key) === shared) this.pending.delete(key);
+    });
+    this.pending.set(key, shared);
+    return waitForIdentity(shared, signal);
+  }
+
+  private async readIdentity(
+    authUserId: string,
+    options: Omit<LookupOptions, 'signal'>,
   ): Promise<AmrIdentityLookupResult> {
     const cacheKey = amrIdentityCacheKey(authUserId, options.externalWorkspaceId);
-
     if (this.cache && !options.bypassCache && !options.strictGame) {
       const cached = await this.cache.get(cacheKey);
       if (cached) {
         try {
           const parsed = JSON.parse(cached) as AmrIdentityLookupResponse;
-          if (parsed && parsed.active === true && parsed.workspace) {
+          if (parsed?.active === true && parsed.authUserId === authUserId && parsed.workspace &&
+              (!options.externalWorkspaceId || parsed.workspace.workspaceId === options.externalWorkspaceId)) {
             return { kind: 'ok', data: parsed };
           }
         } catch {
@@ -294,6 +345,30 @@ export class AmrIdentityClient {
       }
     }
 
+    if (!this.cache || options.strictGame) return this.fetchIdentity(authUserId, options);
+
+    // An earlier response must not repopulate the cache after a newer refresh.
+    const writer = Symbol();
+    this.cacheWriters.set(cacheKey, writer);
+    try {
+      const result = await this.fetchIdentity(authUserId, options);
+      if (this.cacheWriters.get(cacheKey) === writer) {
+        if (result.kind === 'ok') {
+          await this.cache.set(cacheKey, JSON.stringify(result.data), this.cacheTtlSec);
+        } else if (options.bypassCache) {
+          await this.cache.del(cacheKey);
+        }
+      }
+      return result;
+    } finally {
+      if (this.cacheWriters.get(cacheKey) === writer) this.cacheWriters.delete(cacheKey);
+    }
+  }
+
+  private async fetchIdentity(
+    authUserId: string,
+    options: Pick<LookupOptions, 'externalWorkspaceId' | 'strictGame'>,
+  ): Promise<AmrIdentityLookupResult> {
     const url = new URL(`${this.apiUrl}/api/internal/identity/${encodeURIComponent(authUserId)}`);
     if (options.externalWorkspaceId) {
       url.searchParams.set('workspaceId', options.externalWorkspaceId);
@@ -356,6 +431,11 @@ export class AmrIdentityClient {
       );
     }
 
+    if (rawBody.authUserId !== undefined && rawBody.authUserId !== authUserId) {
+      // Preserve the strict Game boundary's denial for a well-formed but different subject.
+      if (options.strictGame && typeof rawBody.authUserId === 'string') return { kind: 'inactive', status: 'inactive' };
+      throw this.unavailable('invalid_response', 'Unexpected identity subject.', {});
+    }
     if (options.strictGame) {
       if (rawBody.active === false || rawBody.accessRevokedAt != null ||
           (typeof rawBody.status === 'string' && rawBody.status && rawBody.status !== 'active')) {
@@ -382,10 +462,15 @@ export class AmrIdentityClient {
       });
     }
 
+    if (rawBody.authUserId !== authUserId ||
+        (options.externalWorkspaceId && ws.workspaceId !== options.externalWorkspaceId)) {
+      if (options.strictGame) return { kind: 'inactive', status: 'inactive' };
+      throw this.unavailable('invalid_response', 'Unexpected identity context.', {});
+    }
     const data: AmrIdentityLookupResponse = {
       active: true,
       status: String(rawBody.status ?? 'active'),
-      authUserId: String(rawBody.authUserId ?? authUserId),
+      authUserId,
       appUserId: String(rawBody.appUserId ?? ''),
       email: typeof rawBody.email === 'string' ? rawBody.email : null,
       name: typeof rawBody.name === 'string' ? rawBody.name : null,
@@ -395,10 +480,6 @@ export class AmrIdentityClient {
         ? (rawBody.workspaces as AmrWorkspaceDirectoryEntry[])
         : undefined,
     };
-
-    if (this.cache && !options.strictGame) {
-      await this.cache.set(cacheKey, JSON.stringify(data), this.cacheTtlSec);
-    }
 
     return { kind: 'ok', data };
   }
