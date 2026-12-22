@@ -19,7 +19,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { GameAssetsGrid, GameAssetsRow, openGameStudio, useMyGames } from './game/GameAssetsSection';
 import { AssetTaskMenu } from './AssetTaskHistory';
-import { assetTasks, hasSavedGeneration, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
+import { assetTasks, externalBalanceCards, newExternalBalanceFailures, rememberActiveJobs, isExternalBalanceFailure, hasSavedGeneration, type ListedGenerationJob, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationCard } from './AssetCreationVisuals';
@@ -65,13 +65,13 @@ import '../../../packages/design-system/studio/mcp.css';
 import '../../../packages/design-system/studio/media-detail.css';
 import mediaStudioMaterial from '../../../packages/design-system/domains/media-studio.json';
 import './assets.css';
+import { clearStudioRemixParams, initialStudioMobileView } from './studioUrlPrefill';
+import { publicUrl } from '../utils/publicBase';
 
-const LazyStudioCommunityShowcase = lazy(() =>
-  Promise.all([
-    import('./StudioCommunityShowcase'),
-    ensureActiveLocaleNamespaces(['model-hub']),
-  ]).then(([mod]) => ({ default: mod.StudioCommunityShowcase })),
-);
+const LazyStudioCommunityShowcase = lazy(() => Promise.all([
+  import('./StudioCommunityShowcase'),
+  ensureActiveLocaleNamespaces(['model-hub']),
+]).then(([mod]) => ({ default: mod.StudioCommunityShowcase })));
 export type LibraryAssetTab = AssetKind | 'games';
 
 export function AssetsPage({ active, hasProject = false, studio, routeId, routeVersion, onAssetRoute, backLabel, onBackToSource, requestedTab, onOpenBrandKit }: { routeId?: string | null; routeVersion?: string | null; onAssetRoute?: (id: string | null, version: string | null) => void; backLabel?: string; onBackToSource?: () => void; active: boolean; hasProject?: boolean; studio?: StudioCreation; requestedTab?: { kind: LibraryAssetTab; epoch: number } | null; onOpenBrandKit?: (kitId?: string | null) => void }) {
@@ -111,7 +111,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     studio?.initialTab === 'community' && !studio.destination.model ? (studio.communityHub ?? null) : null,
   );
   const lastBannerArrivalRef = useRef<number>(studio?.communityHubArrival ?? 0);
-  const [mobileView, setMobileView] = useState<'library' | 'create'>(() => (studio?.initialTab ? 'library' : 'create'));
+  const [mobileView, setMobileView] = useState<'library' | 'create'>(() => initialStudioMobileView(studio?.initialTab, draft));
   const [narrowWorkspace, setNarrowWorkspace] = useState(false);
   const [agentReferences, setAgentReferences] = useState<AssetDraft['references']>([]);
   const [mode, setMode] = useState<AssetTaskMode>('direct'), [taskIds, setTaskIds] = useState<{ direct?: string; agent?: string }>({}), [taskEpoch, setTaskEpoch] = useState(0);
@@ -127,7 +127,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       pendingBannerHubRef.current = nextPropTab === 'community' && !studio.destination.model ? nextPropHub : null;
       setStudioTab(studio.initialTab ?? undefined);
       setCommunityHub(nextPropHub);
-      if (nextPropTab) setMobileView('library');
+      setMobileView(initialStudioMobileView(studio.initialTab, studio.initialDraft));
       setSelected(undefined);
       setVersionId('');
       setCreating(Boolean(studio) && !studio.openCreate);
@@ -156,10 +156,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const scoped = Boolean(studio), lastStudioDraft = useRef(draft);
   useLayoutEffect(() => {
     if (studioForm && !studioForm.openCreate && (!studioForm.draftKey || studioForm.draftKey === draftKeyState) && !draft.target && draft.modality === studioForm.destination.scene.modality) {
+      if (active && draft.prompt !== lastStudioDraft.current.prompt) clearStudioRemixParams();
       lastStudioDraft.current = draft;
       studioForm.remember(draft);
     }
-  }, [studioForm, draft, draftKeyState]);
+  }, [active, studioForm, draft, draftKeyState]);
   const selectionRequest = useRef(0);
   const selectedAsset = useRef<LibraryAsset | undefined>(undefined), assetReadRequest = useRef(0);
   const pendingWrites = useRef(new Set<string>()), [updatingAssets, setUpdatingAssets] = useState<Set<string>>(new Set());
@@ -367,6 +368,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     jobsHydrated.current = false;
     firstJobsPollFailed.current = false;
     setJobs([]);
+    setSessionJobIds([]);
+    setDismissedJobIds(new Set());
     setConversations([]);
     setHistoryError(undefined);
     setHistoryLoading(true);
@@ -378,7 +381,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       const epoch = getPrivateCacheEpoch();
       const isCurrent = () => !signal.aborted && epoch === getPrivateCacheEpoch();
       try {
-        const [jobResult, chatResult] = await Promise.allSettled([assetRequest<{ jobs: GenerationJob[] }>({ action: 'jobs' }), cloudWeb ? Promise.resolve({ conversations: [] as AssetChatSummary[] }) : gatewayRequest<{ conversations: AssetChatSummary[] }>('assets/conversations')]);
+        const [jobResult, chatResult] = await Promise.allSettled([assetRequest<{ jobs: ListedGenerationJob[] }>({ action: 'jobs' }), cloudWeb ? Promise.resolve({ conversations: [] as AssetChatSummary[] }) : gatewayRequest<{ conversations: AssetChatSummary[] }>('assets/conversations')]);
         if (!isCurrent()) return;
         let latestConversations = knownConversations.current;
         if (!cloudWeb && chatResult.status === 'fulfilled' && Array.isArray(chatResult.value?.conversations)) {
@@ -402,6 +405,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         const next = mergeAssetJobs(knownJobs.current, jobResult.value.jobs);
         if (JSON.stringify(next) !== JSON.stringify(knownJobs.current)) {
           const outputsChanged = JSON.stringify(next.flatMap(job => job.libraryAssets ?? [])) !== JSON.stringify(knownJobs.current.flatMap(job => job.libraryAssets ?? []));
+          if (wasHydrated) {
+            const failures = newExternalBalanceFailures(knownJobs.current, jobResult.value.jobs);
+            if (failures.length) setSessionJobIds(prev => [...new Set([...prev, ...failures])]);
+          }
           knownJobs.current = next; setJobs(next);
           // Skip refreshing on the first clean cold jobs hydration because useAssetBrowser already fetches the list on mount;
           // still refresh when the list came from client cache, an earlier jobs poll failed, or a completion is strictly newer than the loaded list.
@@ -626,16 +633,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   };
   const studioModality = studio?.destination.scene.modality;
   useEffect(() => {
-    const activeIds = jobs
-      .filter(job => (!studioModality || job.modality === studioModality) && (job.state === 'queued' || job.state === 'running'))
-      .map(job => job.id);
-    if (!activeIds.length) return;
-    setSessionJobIds(prev => {
-      const next = new Set(prev);
-      let changed = false;
-      for (const id of activeIds) if (!next.has(id)) { next.add(id); changed = true; }
-      return changed ? Array.from(next) : prev;
-    });
+    setSessionJobIds(prev => rememberActiveJobs(prev, jobs, studioModality));
   }, [jobs, studioModality]);
   const savedVersions = useMemo(() => {
     const keys = new Set<string>();
@@ -647,6 +645,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const placeholderJobs = useMemo(() => {
     if (studioModality === 'audio' || (!studio && kind === 'trash')) return [];
     const sessionSet = new Set(sessionJobIds);
+    const balanceCards = externalBalanceCards(jobs, sessionSet);
     const keepCompletedInPlace = Boolean(studio && (studioModality === 'image' || studioModality === 'video'));
     return jobs.filter(job => {
       if (dismissedJobIds.has(job.id)) return false;
@@ -656,6 +655,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       }
       if (browser.source === 'upload' || !matchesGenerationQuery(job, browser.query)) return false;
       if (job.state === 'queued' || job.state === 'running') return true;
+      if (isExternalBalanceFailure(job)) return balanceCards.has(job.id);
       if (job.savePending || resumableJob(job)) return true;
       return sessionSet.has(job.id);
     }).sort((a, b) => {
@@ -1036,10 +1036,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const localGuestEntry = signedOutLibrary && !cloudWeb && kind === 'all' && !gamesView
     && !browser.query && browser.source === 'all' && !browser.stale && browser.data?.total === 0
     && !leadingPlaceholderTiles && myGames.games?.length === 0;
-  const openAccount = () => {
-    if (chrome?.openAccountSettings) chrome.openAccountSettings();
-    else window.location.assign(workspacePageHref(window.location.href, { settings: 'account', assets: false }));
-  };
+  const openAccount = () => chrome?.openAccountSettings ? chrome.openAccountSettings() : window.location.assign(publicUrl(workspacePageHref(window.location.href, { settings: 'account', assets: false })));
   const libraryToolbar = <AssetGalleryToolbar browser={browser} games={gameStudioEnabled && gamesView} onGames={gameStudioEnabled ? () => { setGamesView(true); if (kind === 'trash') setKind('all'); } : undefined} onBrandKits={!studio && onOpenBrandKit ? () => onOpenBrandKit(null) : undefined} onKindChange={next => {
     if (next !== kind || gamesView) tracking.reportAssetsClick('assets_library', next === 'trash' ? 'trash_view' : 'kind_filter', { asset_kind: next });
     setGamesView(false); setKind(next);
@@ -1238,6 +1235,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         setDraft={setDraft}
         browser={browser}
         jobs={jobs}
+        observedJobIds={sessionJobIds}
         uploading={uploading}
         updatingAssets={updatingAssets}
         mobileView={mobileView}

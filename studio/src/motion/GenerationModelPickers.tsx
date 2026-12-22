@@ -31,6 +31,7 @@ import videoVfxLiquid from './scene-art/video-vfx-liquid.webp';
 import videoVfxLiquidClip from './scene-art/video-vfx-liquid.mp4?url';
 import videoVfxFpv from './scene-art/video-vfx-fpv.webp';
 import videoVfxFpvClip from './scene-art/video-vfx-fpv.mp4?url';
+import { publicUrl } from '../utils/publicBase';
 
 interface HeroVisualSpec {
   poster: string;
@@ -463,7 +464,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
                   if (pricingLinkTargetProps().target) {
                     void openExternalUrl(fallbackUrl);
                   } else {
-                    window.location.assign(fallbackUrl);
+                    window.location.assign(publicUrl(fallbackUrl));
                   }
                 });
                 return;

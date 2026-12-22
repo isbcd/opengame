@@ -25,6 +25,7 @@ export interface PreviewTokenPayload {
   readonly typ: typeof PREVIEW_TOKEN_TYPE;
   readonly wid: string;
   readonly pid: string;
+  readonly studioOrigin?: string;
   readonly assetLease?: string;
   readonly iat: number;
   readonly exp: number;
@@ -33,6 +34,7 @@ export interface PreviewTokenPayload {
 export interface SignPreviewTokenInput {
   readonly workspaceId: string;
   readonly projectId: string;
+  readonly studioOrigin?: string;
   readonly assetLease?: string;
   readonly ttlSec?: number;
   readonly nowMs?: number;
@@ -93,6 +95,7 @@ export function signPreviewToken(input: SignPreviewTokenInput, secret: string): 
     typ: PREVIEW_TOKEN_TYPE,
     wid: input.workspaceId,
     pid: input.projectId,
+    ...(input.studioOrigin && { studioOrigin: input.studioOrigin }),
     ...(input.assetLease && { assetLease: input.assetLease }),
     iat: nowSec,
     exp,
@@ -119,6 +122,7 @@ export function verifyPreviewToken(
   const payload = rawPayload as Partial<PreviewTokenPayload>;
 
   if (payload.typ !== PREVIEW_TOKEN_TYPE) return null;
+  if (payload.studioOrigin !== undefined && typeof payload.studioOrigin !== 'string') return null;
   if (payload.assetLease !== undefined && !isAssetLease(payload.assetLease)) return null;
   if (typeof payload.wid !== 'string' || !isUuid(payload.wid)) return null;
   if (typeof payload.pid !== 'string' || !isUuid(payload.pid)) return null;
@@ -139,6 +143,7 @@ export function verifyPreviewToken(
     typ: PREVIEW_TOKEN_TYPE,
     wid: payload.wid,
     pid: payload.pid,
+    ...(payload.studioOrigin && { studioOrigin: payload.studioOrigin }),
     ...(payload.assetLease && { assetLease: payload.assetLease }),
     iat: payload.iat,
     exp: payload.exp,

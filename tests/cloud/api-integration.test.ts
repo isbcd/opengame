@@ -1,3 +1,5 @@
+import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
+import { registerMergedPreviewOriginCases } from './merged-preview-origin-cases.ts';
 import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
 import { connectMcp, registerSignupGrantCases } from './signup-grant-api-cases.ts';
 import { registerSeedance26VideoCases } from './seedance26-api-cases.ts';
@@ -53,13 +55,7 @@ import type {
 } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import * as schema from '../../src/db/schema/index.ts';
-import {
-  createApiApp,
-  resolveApiCorsAllowedOrigins,
-  type ApiEventBusPort,
-  type ApiQueuesPort,
-  type CreateApiAppDeps,
-} from '../../src/entrypoints/api.ts';
+import { createApiApp, resolveApiCorsAllowedOrigins, type ApiEventBusPort, type ApiQueuesPort, type CreateApiAppDeps } from '../../src/entrypoints/api.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { selectionChannel } from '../../src/infra/redis.ts';
@@ -688,7 +684,7 @@ export function createApiFixture(overrides: {
     },
   } as unknown as WelcomeBootstrapService;
 
-  const { app, services } = createApiApp({
+  const { app, services, cloudTracking } = createApiApp({
     config,
     db,
     storage,
@@ -710,6 +706,7 @@ export function createApiFixture(overrides: {
   return {
     app,
     services,
+    cloudTracking,
     library,
     db,
     queues,
@@ -2465,6 +2462,8 @@ describe('Cloud media generation and library save', () => {
     assert.equal(retry2.status, 200);
   });
 
+  registerMediaQueue100ApiCases(createApiFixture, SILENT_LOGGER);
+
   it('derives text-to-speech from matched catalog audio_speech model when mode is omitted and modelId is opaque (OPEND-7848)', async (t) => {
     const { app, gateway, pgClient } = createApiFixture();
     t.mock.method(gateway, 'listMediaModels', async () => [
@@ -2507,14 +2506,12 @@ describe('Cloud media generation and library save', () => {
     };
     assert.equal(speechBody.job.mode, 'text-to-speech');
     assert.equal(speechBody.job.model.mode, 'text-to-speech');
-
     const persistedSpeechJob = pgClient
       .rows('jobs')
       .find((row) => row.request_id === 'opaque-speech-omitted-mode-1');
     assert.ok(persistedSpeechJob);
     const speechPayload = persistedSpeechJob.input_payload as Record<string, unknown>;
     assert.equal(speechPayload.mode, 'text-to-speech');
-
     // Verify OpenDesignModelGateway fallback path routes persisted job to /audio/speech even when catalog hydration fails.
     const submitCalls: Array<{ url: string; body?: Record<string, unknown> }> = [];
     const adapter = new OpenDesignModelGateway({
@@ -3828,7 +3825,7 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
       const descriptions = [...spaHtml.matchAll(/<meta (?:name|property)="(?:description|og:description|twitter:description)" content="([^"]+)"/g)];
       assert.equal(descriptions.length, 3);
       assert.equal(new Set(descriptions.map(([, description]) => description)).size, 1);
-      assert.match(descriptions[0][1], /^AI 游戏与视频创作工作室/);
+      assert.match(descriptions[0][1], /^AI Game &amp; Video Studio/);
       assert.doesNotMatch(spaHtml, /open.source|开源/i);
       assert.match(spaHtml, /<link rel="preconnect" href="https:\/\/r\.open-design\.ai" crossorigin>/);
       assert.doesNotMatch(spaHtml, /cloud-features|data-game-shell/);
@@ -5141,11 +5138,8 @@ describe('Cloud API Entrypoint — Studio UI Wiring Parity (/preview/open, Works
   });
 });
 
-// ---------------------------------------------------------------------------
-// 7. Comment c5 — Cookie-less Preview Subdomain Isolation & Unified Config
-// ---------------------------------------------------------------------------
-
 describe('Cloud API Entrypoint — Unified Config & Cookie-less Preview Subdomain Isolation (c5)', () => {
+  registerMergedPreviewOriginCases(createApiFixture);
   it('validates c1/c2/c3/c4/c5 config defaults, trimming, bounds, and S3 CORS origin inclusion', () => {
     const defaults = makeConfig();
     assert.equal(defaults.BLOB_GC_GRACE_SECONDS, 604_800);

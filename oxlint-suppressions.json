@@ -4346,7 +4346,7 @@
       "count": 1
     },
     "od/no-swallowed-catch": {
-      "count": 27
+      "count": 26
     }
   },
   "src/entrypoints/worker.ts": {
@@ -4758,7 +4758,7 @@
       "count": 2
     },
     "od/no-swallowed-catch": {
-      "count": 6
+      "count": 5
     }
   },
   "src/services/project-archive-service.ts": {
@@ -5074,11 +5074,8 @@
     }
   },
   "src/workers/media-generate.ts": {
-    "od/no-error-message-match": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
-      "count": 9
+      "count": 2
     }
   },
   "src/workers/media-ingest.ts": {
@@ -8281,10 +8278,10 @@
   },
   "studio/src/motion/authRecoveryStore.ts": {
     "od/no-product-token": {
-      "count": 3
+      "count": 2
     },
     "od/no-raw-storage": {
-      "count": 22
+      "count": 12
     },
     "od/no-swallowed-catch": {
       "count": 16
@@ -10631,9 +10628,6 @@
     }
   },
   "studio/src/scenario/productLibrary.ts": {
-    "od/no-product-token": {
-      "count": 1
-    },
     "od/no-raw-storage": {
       "count": 2
     },
@@ -11005,9 +10999,6 @@
     }
   },
   "studio/src/super-agent/ExecutionTimeline.tsx": {
-    "no-unused-vars": {
-      "count": 1
-    },
     "od/no-product-token": {
       "count": 61
     },

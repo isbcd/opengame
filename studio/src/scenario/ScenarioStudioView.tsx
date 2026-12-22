@@ -1,4 +1,4 @@
-import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { ScenarioDefinition, ScenarioStepDefinition } from '../../../shared/scenarios';
@@ -28,7 +28,9 @@ import type { ScenarioRunApi } from './stepContract';
 import { briefPresetsFor } from './steps/briefPresets';
 import { PoolItemPreviewDialog, PoolThumb } from './PoolItemPreview';
 import { SocialPlatformGlyph } from './steps/SocialPlatformGlyph';
-import { productBrief, readProducts, studioUsesProduct, type StudioProduct } from './productLibrary';
+import { productBrief, studioUsesProduct, type StudioProduct } from './productLibrary';
+import { findStudioProduct, useLibraryProduct } from './productStore';
+import { StudioProductPicker } from './StudioProductPicker';
 import { consumeAdsStudioSeed, peekAdsStudioSeed, readRunVisualSeed, readSavedOutputsPanelPref, saveRunVisualSeed, writeSavedOutputsPanelPref, type PersistedVisualSeed } from './adsStudioSeed';
 import { reportAdsClick, reportAdsReferenceUpload } from './adsTracking';
 import { handleAdsMonetizationError } from './adsMonetization';
@@ -150,11 +152,10 @@ export function ScenarioStudioView({
   const usesProduct = studioUsesProduct(briefFieldIds);
   const urlSamples = quickUrlSamples[scenario.id] ?? [];
 
-  const productFor = (brief: Record<string, string | string[]> | undefined) => {
-    const name = briefText(brief, 'productName');
-    return name ? readProducts().find(product => product.name === name) ?? null : null;
-  };
+  const productFor = (brief: Record<string, string | string[]> | undefined) => findStudioProduct(briefText(brief, 'productName'));
   const [product, setProduct] = useState<StudioProduct | null>(() => usesProduct ? productFor(run?.brief) : null);
+  useEffect(() => subscribePrivateStorageInvalidation(() => setProduct(null)), []);
+  useLibraryProduct(usesProduct ? briefText(run?.brief, 'productName') : '', match => setProduct(current => current ?? match));
 
   const fieldIds = useMemo(() => scenario.briefFields.map(field => field.id), [scenario]);
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fieldIds.map(id => [id, briefText(run?.brief, id)])));
@@ -2464,6 +2465,9 @@ export function ScenarioStudioView({
               {/* STEP 1: PRODUCT & BRIEF (Desktop 2-Col Core + Compact Import + Inline Optional Chips) */}
               {openRailStep === 1 && (
                 <div className="om-ads-flow-pane">
+                  {usesProduct && (
+                    <StudioProductPicker selected={product} onSelect={next => void selectProduct(next)} toast={toast} />
+                  )}
                   {/* Zone 1: Left-Aligned Compact Import Row */}
                   <div className="om-ads-rail-block">
                     <div className="om-ads-import-head">
