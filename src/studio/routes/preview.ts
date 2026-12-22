@@ -271,7 +271,9 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
         const templateBase = origin
           ? `${origin}${localBase}~assets/${variant}/`
           : localBase;
+        let fontFallback = false;
         const options = {
+          onFontFallback: () => { fontFallback = true; },
           runtimeUrl: apiPath('/api/runtime.js', base), apiPrefix, baseHref: templateBase,
           gsapBaseUrl, capture, variables,
           bridgeOrigin: origin || undefined, studioOrigin,
@@ -287,7 +289,7 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
         const html = compPath === undefined
           ? await bundlePreviewInMemory(virtual, options)
           : await buildSubCompositionHtmlInMemory(virtual, compPath, options);
-        return html === null ? null : { html, templateBase, revision: virtual.revision };
+        return html === null ? null : { html, templateBase, revision: virtual.revision, fontFallback };
       });
       if (!doc) {
         c.header('Cache-Control', 'no-store');
@@ -303,9 +305,9 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
         c.header('Cache-Control', 'no-store');
         return c.json({ error: 'Scene is missing or cannot be isolated', path: sceneFile }, 404);
       }
-      c.header('Cache-Control', 'private, no-cache');
+      c.header('Cache-Control', result.fontFallback ? 'no-store' : 'private, no-cache');
       c.header('Vary', 'Cookie, Authorization');
-      c.header('ETag', tag(doc.revision));
+      if (!result.fontFallback) c.header('ETag', tag(doc.revision));
       c.header('Content-Type', sceneFile ? 'text/plain; charset=utf-8' : 'text/html; charset=utf-8');
       return c.body(assetBase ? result.html.replaceAll(result.templateBase, () => assetBase) : result.html, 200);
     } catch (error) {

@@ -115,6 +115,7 @@ export interface BundlePreviewOptions {
   readonly capture?: boolean;
   readonly variables?: Record<string, unknown> | null;
   readonly fontCssCache?: FontCssCachePort;
+  readonly onFontFallback?: () => void;
   readonly fetchImpl?: typeof fetch;
   /** Skip network Google Fonts injection (useful for deterministic offline unit tests). */
   readonly skipDeterministicFonts?: boolean;
@@ -643,7 +644,7 @@ export function createCachedFontFetch(
 async function applyDeterministicFonts(html: string, options: BundlePreviewOptions): Promise<{ html: string; tags?: string }> {
   if (options.skipDeterministicFonts) return { html };
   const fetchImpl = createCachedFontFetch(options.fontCssCache, options.fetchImpl);
-  return preparePreviewFonts(html, fetchImpl, Boolean(options.capture));
+  return preparePreviewFonts(html, fetchImpl, Boolean(options.capture), options.onFontFallback);
 }
 
 // User code can sample timing once at startup. Rebinding the runtime alone cannot replay its effects.

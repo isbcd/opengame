@@ -12,6 +12,9 @@ const MAX_PREVIEW_FONT_FACES = 128;
 // Allow a cache miss and a round trip to Google, but keep the entire lookup
 // below the two-second media wait used by thumbnail capture.
 const STYLESHEET_TIMEOUT_MS = 1000;
+// Capture can afford a slower cache miss. Give each stage one shared deadline,
+// at most 8 s for all stylesheets plus 8 s for all files, regardless of batches.
+const CAPTURE_STAGE_TIMEOUT_MS = 8000;
 const WOFF2_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const STYLESHEET_LINK = 'link[rel~="stylesheet"][href]:not([disabled])';
@@ -26,8 +29,9 @@ function stylesheetUrls(html: string) {
     for (const variant of char.toUpperCase() + char.toLowerCase()) chars.add(variant);
   }
   const urls = new Set<string>();
+  const names = new Map<string, Set<string>>();
   const missing: string[] = [];
-  if (encodeURIComponent([...chars].join('')).length <= 1700) return { urls, missing, document };
+  if (encodeURIComponent([...chars].join('')).length <= 1700) return { urls, missing, document, names };
 
   const authored = new Map<string, Set<string>>();
   function record(href: string) {
@@ -54,7 +58,10 @@ function stylesheetUrls(html: string) {
       const name = family.toLowerCase();
       if (local.has(name) || GENERIC_FAMILIES.has(name) || name.startsWith('var(')) continue;
       const google = resolveAliasDisplayName(name) ?? family.replaceAll('+', ' ');
-      const links = authored.get(google.toLowerCase());
+      const canonical = google.toLowerCase();
+      if (!names.has(canonical)) names.set(canonical, new Set());
+      names.get(canonical)!.add(family);
+      const links = authored.get(canonical);
       if (links) {
         for (const href of links) urls.add(href);
       } else {
@@ -64,7 +71,7 @@ function stylesheetUrls(html: string) {
       }
     }
   }
-  return { urls, missing, document };
+  return { urls, missing, document, names };
 }
 
 // Chromium prefers a remote single-weight rule over an embedded variable range.
@@ -81,9 +88,33 @@ function withoutEmbeddedStylesheets(document: Document, sheets: ReadonlyMap<stri
   return document.toString();
 }
 
+// Match the compiler's distinction between the Google lookup name and the
+// authored CSS name. A literal '+' in a declaration is not a space to a browser.
+function applyFamilyNames(sheets: Map<string, string>, names: Map<string, Set<string>>): string {
+  const aliases: string[] = [];
+  for (const [url, css] of sheets) {
+    const renamed = css.replace(/@font-face\s*\{[^{}]*\}/gi, rule => {
+      const family = /font-family:\s*['"]([^'"]+)['"]/i.exec(rule);
+      if (!family || rule.includes('<')) return rule;
+      const key = family[1].toLowerCase();
+      const requested = names.get(key);
+      if (!requested) return rule;
+      return Array.from(requested, name => {
+        if (name.toLowerCase() === key) return rule;
+        const escaped = name.replace(/["\\<\n\r\f]/g, char => '\\' + char.charCodeAt(0).toString(16) + ' ');
+        const alias = rule.replace(family[0], () => `font-family: "${escaped}"`);
+        aliases.push(alias);
+        return alias;
+      }).join('\n');
+    });
+    sheets.set(url, renamed);
+  }
+  return aliases.length ? `<style>${aliases.join('\n')}</style>` : '';
+}
+
 // Capture frames have a limited time to wait for document.fonts.ready. Keep the
 // variable fonts inline, sharing a file only across otherwise identical rules.
-async function captureStyles(sheets: Map<string, string>, fetchImpl: typeof fetch): Promise<string | null> {
+async function captureStyles(sheets: Map<string, string>, fetchImpl: typeof fetch, signal: AbortSignal): Promise<string | null> {
   const groups = new Map<string, { url: string; min: number; max: number }>();
   for (const css of sheets.values()) {
     for (const [rule] of css.matchAll(/@font-face\s*\{[^{}]*\}/gi)) {
@@ -108,8 +139,9 @@ async function captureStyles(sheets: Map<string, string>, fetchImpl: typeof fetc
   let bytes = 0;
   for (let i = 0; i < entries.length; i += 8) {
     const batch = await Promise.all(entries.slice(i, i + 8).map(async ([rule, { url, min, max }]) => {
-      const response = await fetchImpl(url, { signal: AbortSignal.timeout(8000) });
-      if (!response.ok) return null;
+      signal.throwIfAborted();
+      const response = await fetchImpl(url, { signal });
+      if (!response.ok) throw new Error('Font file unavailable');
       const data = Buffer.from(await response.arrayBuffer());
       bytes += data.length;
       if (bytes > 16 * 1024 * 1024) return null;
@@ -125,59 +157,66 @@ async function captureStyles(sheets: Map<string, string>, fetchImpl: typeof fetc
   return `<style data-hyperframes-deterministic-fonts="true">${rules.join('\n')}</style>`;
 }
 
-async function readStylesheets(urls: Set<string>, fetchImpl: typeof fetch) {
+async function withFontDeadline<T>(ms: number, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
   const { signal } = controller;
   // Bound the whole operation, including a cache read that cannot be aborted.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('Font stylesheet timeout')), STYLESHEET_TIMEOUT_MS);
+    timer = setTimeout(() => reject(new Error('Font preparation timeout')), ms);
   });
   try {
-    const entries = [...urls];
-    const sheets = new Map<string, string>();
-    let count = 0;
-    for (let i = 0; i < entries.length; i += 8) {
-      const batch = entries.slice(i, i + 8).map(async url => {
-        const response = await fetchImpl(url, { signal, headers: { 'User-Agent': WOFF2_USER_AGENT } });
-        if (!response.ok) throw new Error('Font stylesheet unavailable');
-        const css = await response.text();
-        const faces = css.match(/@font-face\s*\{/gi)?.length ?? 0;
-        if (!faces) throw new Error('Empty font stylesheet');
-        return { url, css, faces };
-      });
-      for (const { url, css, faces } of await Promise.race([Promise.all(batch), deadline])) {
-        sheets.set(url, css);
-        count += faces;
-      }
-    }
-    return { sheets, count };
-  } catch {
-    console.warn('[Preview] Font stylesheet lookup failed or timed out. Using remote stylesheets.');
-    return null;
+    return await Promise.race([operation(signal), deadline]);
   } finally {
     clearTimeout(timer);
     controller.abort();
   }
 }
 
+async function readStylesheets(urls: Set<string>, fetchImpl: typeof fetch, signal: AbortSignal) {
+  const entries = [...urls];
+  const sheets = new Map<string, string>();
+  let count = 0;
+  for (let i = 0; i < entries.length; i += 8) {
+    signal.throwIfAborted();
+    const batch = entries.slice(i, i + 8).map(async url => {
+      const response = await fetchImpl(url, { signal, headers: { 'User-Agent': WOFF2_USER_AGENT } });
+      if (!response.ok) throw new Error('Font stylesheet unavailable');
+      const css = await response.text();
+      const faces = css.match(/@font-face\s*\{/gi)?.length ?? 0;
+      if (!faces) throw new Error('Empty font stylesheet');
+      return { url, css, faces };
+    });
+    for (const { url, css, faces } of await Promise.all(batch)) {
+      sheets.set(url, css);
+      count += faces;
+    }
+  }
+  return { sheets, count };
+}
+
 // Check before calling Hyperframes: its process and disk caches can bypass fetchImpl
 // entirely, including when an earlier capture has already populated both caches.
 async function previewFontBudget(html: string, fetchImpl: typeof fetch, capture: boolean) {
-  const { urls, missing, document } = stylesheetUrls(html);
+  const { urls, missing, document, names } = stylesheetUrls(html);
   if (!urls.size) return { tags: null, fetchImpl };
   // Preserve the original links and supply any missing CSS-only declarations.
   const links = missing.map(href => `<link rel="stylesheet" href="${href}">`).join('');
-  const result = await readStylesheets(urls, fetchImpl);
-  if (!result) return { html, tags: links, fetchImpl };
+  const timeout = capture ? CAPTURE_STAGE_TIMEOUT_MS : STYLESHEET_TIMEOUT_MS;
+  const result = await withFontDeadline(timeout, signal => readStylesheets(urls, fetchImpl, signal)).catch(() => {
+    console.warn('[Preview] Font stylesheet lookup failed or timed out. Using remote stylesheets.');
+    return null;
+  });
+  if (!result) return { html, tags: links, fetchImpl, fallback: true };
   const { sheets, count } = result;
   if (count > MAX_PREVIEW_FONT_FACES) {
-    const style = capture ? await captureStyles(sheets, fetchImpl).catch(() => {
+    const aliases = applyFamilyNames(sheets, names);
+    const style = capture ? await withFontDeadline(CAPTURE_STAGE_TIMEOUT_MS, signal => captureStyles(sheets, fetchImpl, signal)).catch(() => {
       console.warn('[Preview] Font embedding failed for capture. Using remote stylesheets.');
       return null;
     }) : null;
     if (style) return { html: withoutEmbeddedStylesheets(document, sheets), tags: style, fetchImpl };
-    return { html, tags: links, fetchImpl };
+    return { html, tags: links + aliases, fetchImpl, fallback: capture };
   }
   const reuse: typeof fetch = async (input, init) => {
     const css = sheets.get(input instanceof Request ? input.url : String(input));
@@ -186,9 +225,10 @@ async function previewFontBudget(html: string, fetchImpl: typeof fetch, capture:
   return { tags: null, fetchImpl: reuse };
 }
 
-export async function preparePreviewFonts(html: string, fetchImpl: typeof fetch, capture: boolean): Promise<{ html: string; tags?: string }> {
+export async function preparePreviewFonts(html: string, fetchImpl: typeof fetch, capture: boolean, onFallback?: () => void): Promise<{ html: string; tags?: string }> {
   try {
     const budget = await previewFontBudget(html, fetchImpl, capture);
+    if (budget.fallback) onFallback?.();
     // Keep large capture data URIs out of subsequent HTML scans.
     if (budget.tags !== null) return { html: budget.html, tags: budget.tags };
     const embedded = await trackFontCacheWrites(({ logger, wrapFetch }) => injectDeterministicFontFaces(html, {
@@ -198,6 +238,7 @@ export async function preparePreviewFonts(html: string, fetchImpl: typeof fetch,
     }));
     return { html: embedded };
   } catch {
+    onFallback?.();
     console.warn('[Preview] Font preparation failed. Keeping the authored document.');
     return { html };
   }

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { buildProjectApiPath } from '../../studio/src/utils/projectRouting.ts';
+import { createStudioPreviewRoutes } from '../../src/studio/routes/preview.ts';
 import { PreviewDocumentCache } from '../../src/studio/engine/preview-document-cache.ts';
 import { bundlePreviewInMemory } from '../../src/studio/engine/preview-bundler.ts';
 import { InMemoryVirtualProject } from '../../src/studio/virtual-project-store.ts';
@@ -104,5 +106,71 @@ it('preserves authored styles and falls back atomically if a capture file is una
     assert.ok(html?.includes('local.woff2'));
     assert.equal(html?.includes(url), !ok);
     assert.equal(html?.includes('data:font/woff2'), ok);
+  }
+});
+
+it('allows a slow stylesheet for capture and emits the authored family spelling', async () => {
+  const html = await bundlePreviewInMemory(project('', 'Noto+Sans+SC'), {
+    capture: true,
+    fetchImpl: async input => {
+      if (!String(input).includes('googleapis')) return new Response('woff2');
+      await new Promise(resolve => setTimeout(resolve, 1450));
+      return new Response(Array.from({ length: 130 }, (_, i) => face(i, 'Noto Sans SC')).join('\n'));
+    },
+  });
+  assert.equal(html?.match(/data:font\/woff2/g)?.length, 130);
+  assert.equal(html?.match(/@font-face\s*\{\s*font-family:\s*['"]Noto\+Sans\+SC['"]/g)?.length, 130);
+});
+
+it('uses the authored alias for large interactive and capture faces', async () => {
+  for (const [family, canonical] of [['Noto+Serif+SC', 'Noto Serif SC'], ['Helvetica', 'Inter']]) {
+    const fetchImpl: typeof fetch = async input => String(input).includes('googleapis')
+      ? new Response(Array.from({ length: 130 }, (_, i) => face(i, canonical)).join('\n'))
+      : new Response('woff2');
+    for (const capture of [false, true]) {
+      const html = await bundlePreviewInMemory(project('', family), { capture, fetchImpl });
+      const declarations = Array.from(html!.matchAll(/@font-face\s*\{\s*font-family:\s*['"]([^'"]+)['"]/g));
+      assert.equal(declarations.length, 130);
+      assert.ok(declarations.every(match => match[1] === family));
+    }
+  }
+});
+
+it('shares a failed font build without caching or revalidating its fallback', async () => {
+  for (const failure of ['stylesheet', 'file']) {
+    const source = project('');
+    let builds = 0;
+    let healthy = false;
+    const app = createStudioPreviewRoutes({
+      workspace: { getProject: async () => source },
+      files: { loadVirtualProject: async () => { builds++; return source; }, hasFile: async () => true },
+      resolveAuth: () => ({ workspaceId: 'w', authMethod: 'session_cookie', role: 'owner', scopes: ['projects:read'] }),
+      fetchImpl: async (input: RequestInfo | URL) => {
+        const css = String(input).includes('googleapis');
+        if (!healthy && css === (failure === 'stylesheet')) return new Response(null, { status: 503 });
+        return new Response(css ? Array.from({ length: 130 }, (_, i) => face(i)).join('\n') : 'woff2');
+      },
+    } as unknown as Parameters<typeof createStudioPreviewRoutes>[0]);
+    const preview = buildProjectApiPath('probe', '/preview');
+    const path = preview + '?capture=1';
+    const [fallback] = await Promise.all(Array.from({ length: 4 }, () => app.request(path)));
+    assert.equal(builds, 1);
+    assert.equal(fallback.status, 200);
+    assert.equal(fallback.headers.get('cache-control'), 'no-store');
+    assert.equal(fallback.headers.get('etag'), null);
+    assert.ok(!(await fallback.text()).includes('data:font/woff2'));
+    if (failure === 'stylesheet') {
+      const normal = await app.request(preview);
+      assert.equal(normal.headers.get('cache-control'), 'no-store');
+      assert.equal(normal.headers.get('etag'), null);
+    }
+    healthy = true;
+    const retry = await app.request(path, { headers: { 'If-None-Match': fallback.headers.get('etag') ?? '' } });
+    assert.equal(retry.status, 200);
+    assert.equal((await retry.text()).match(/data:font\/woff2/g)?.length, 130);
+    const etag = retry.headers.get('etag');
+    assert.ok(etag);
+    assert.equal((await app.request(path, { headers: { 'If-None-Match': etag } })).status, 304);
+    assert.equal(builds, failure === 'stylesheet' ? 3 : 2);
   }
 });
