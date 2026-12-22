@@ -132,9 +132,7 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     const pricing = page.locator('[data-testid="stage-topbar-monetization"] a[data-layout="header"]').first();
     const banner = page.locator('a[href*="od_entry_source=bf_banner"]').first();
     await pricing.waitFor({ timeout: 15000 });
-    assert.equal(await page.locator('a[data-layout="sidebar"]').count(), 0);
     assertAttribution(await pricing.getAttribute('href'), origin);
-    assertAttribution(await banner.getAttribute('href'), origin);
     await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
     await banner.waitFor();
     assertAttribution(await banner.getAttribute('href'), origin);

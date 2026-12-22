@@ -518,6 +518,15 @@
   padding-top: calc(var(--motion-space-2) / 2);
 }
 
+/* Sidebar monetization safe-zone pinned above the account footer */
+.om-app-sidebar-upgrade {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--motion-space-8) var(--motion-space-8) var(--motion-space-4);
+  background: var(--design-shell);
+}
+
 /* Sidebar account and utility rows */
 .om-app-sidebar-foot {
   flex-shrink: 0;

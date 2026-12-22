@@ -334,6 +334,9 @@
   transform: translateX(2px);
 }
 
+.om-app-sidebar-upgrade:empty {
+  display: none;
+}
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-guest-btn {
   width: 30px;
   min-width: 30px;

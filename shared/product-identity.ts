@@ -15,7 +15,7 @@ declare const __OM_BUILD_PRODUCT__: string | undefined;
 export type ProductId = 'openmotion' | 'opengame';
 
 // Shared by both products for preferences written before product-specific storage.
-const LEGACY_STORAGE_NAMESPACE = 'openmotion' as const;
+export const LEGACY_STORAGE_NAMESPACE = 'openmotion' as const;
 const VALID_PRODUCTS = new Set<string>([LEGACY_STORAGE_NAMESPACE, 'opengame']);
 
 export function parseProductId(value: unknown): ProductId | undefined {

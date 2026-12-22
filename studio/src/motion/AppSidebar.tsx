@@ -36,6 +36,7 @@ import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { SidebarFooterLinks, TopBarRouterLink } from './AppsCornerEntries';
 import { PricingEntry } from './PricingEntry';
+import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { BetaBadge } from './BetaBadge';
 import {
@@ -716,6 +717,7 @@ export function AppSidebar({
   onNotify,
   onCollapse,
   onAfterNavigate,
+  onPricingCheckout,
   inDrawer = false,
   showHelp = false,
   workspaceOnly = false,
@@ -725,6 +727,7 @@ export function AppSidebar({
   searchNavigation?: Partial<WorkspaceSearchProps>;
   onCollapse: () => void;
   onAfterNavigate?: () => void;
+  onPricingCheckout?: (entryId: string) => void;
   inDrawer?: boolean;
   showHelp?: boolean;
   workspaceOnly?: boolean;
@@ -1891,6 +1894,9 @@ export function AppSidebar({
       </div>
 
       {!inDrawer && loginBonus && <div className="om-app-sidebar-bonus" onPointerEnter={() => scheduleCloseFlyout(70)}>{loginBonus}</div>}
+      <div className="om-app-sidebar-upgrade" data-monetization-safe-zone="sidebar" onPointerEnter={() => scheduleCloseFlyout(70)}>
+        <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} visible={visible} isCreatePage={isNewTaskActive} />
+      </div>
       <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
         {showFooterAccount && (
           <div className="om-app-sidebar-foot-account">

@@ -2603,13 +2603,14 @@ it('shows neutral game cover placeholders until the catalog loads', async () => 
 
 const pricingEntry = 'a[data-layout="sidebar"]';
 const pricingDrawer = '.om-app-sidebar-drawer';
+const sidebarPricing = () => document.querySelector<HTMLAnchorElement>(`.om-app-sidebar-upgrade ${pricingEntry}`);
 
 it.each([
   ['/motion', 'creative_studio', 1280, false],
   ['/agent/review-chat', 'creative_studio', 1280, false],
   ['/studios/game', 'skills', 1280, false],
   ['/studios/game?game=community-omw-castle-valley', 'skills', 700, true],
-] as const)('keeps top-right pricing and download while omitting the sidebar upgrade card on %s with source %s at %d px', async (url, trackingPage, width, drawer) => {
+] as const)('keeps top-right pricing, sidebar upgrade and download on %s with source %s at %d px', async (url, trackingPage, width, drawer) => {
   vi.stubGlobal('innerWidth', width);
   const { trackMotion } = await import('./tracking');
   const baseFetcher = fetcher.getMockImplementation()!;
@@ -2631,17 +2632,21 @@ it.each([
   expect(headers).toHaveLength(1);
   await expectPricingClick(headers[0]!);
   if (drawer) {
+    expect(document.querySelector(pricingEntry)).toBeNull();
     await click('Open sidebar');
-    expect(document.querySelector(pricingDrawer)).not.toBeNull();
     expect(document.querySelector('[data-testid="sidebar-download-desktop"]')).not.toBeNull();
   } else {
     expect(container.querySelector('.om-app-sidebar-slot [data-testid="sidebar-download-desktop"]')).not.toBeNull();
   }
-  expect(document.querySelector('.om-app-sidebar-upgrade')).toBeNull();
-  expect(document.querySelectorAll(pricingEntry)).toHaveLength(0);
+  expect(sidebarPricing()!.closest(drawer ? pricingDrawer : '.om-app-sidebar-slot')).not.toBeNull();
+  expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
+  expect(sidebarPricing()?.textContent).toBe('Upgrade Now');
+  expect(sidebarPricing()?.closest('section')?.textContent).toContain('Up to 60% off');
+  await expectPricingClick(sidebarPricing()!);
   if (drawer) {
     await click('Collapse sidebar');
     await waitForMount(() => !document.querySelector(pricingDrawer), 'closed sidebar drawer');
+    if (trackingPage === 'explore') await click('Motion Studio');
     await act(async () => window.dispatchEvent(new Event('focus')));
     expect(trackMotion).toHaveBeenCalledWith('entitlement_refresh_result', expect.objectContaining(pricingContext));
   }
@@ -2658,18 +2663,17 @@ it('keeps only the sidebar toggle on the left when the creation home sidebar is 
   expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
 });
 
-it('keeps top-right pricing visible in both collapsed and expanded Agent conversation states without a sidebar upgrade card', async () => {
+it('keeps top-right pricing visible in both collapsed and expanded Agent conversation states', async () => {
   history.replaceState(null, '', '/agent/review-chat');
   localStorage.setItem('openmotion.app-sidebar.open', '0');
   await mount();
 
-  expect(container.querySelector('.om-app-sidebar-slot')?.hasAttribute('inert')).toBe(true);
+  expect(sidebarPricing()?.closest('[inert]')).not.toBeNull();
   expect(container.querySelector(`.om-app-collapsed-bar ${pricingEntry}`)).toBeNull();
   expect(container.querySelector('.om-app-collapsed-bar a[data-layout="header"]')).not.toBeNull();
   await click('Open sidebar');
-  expect(container.querySelector('.om-app-sidebar-slot')?.hasAttribute('inert')).toBe(false);
-  expect(document.querySelector('.om-app-sidebar-upgrade')).toBeNull();
-  expect(document.querySelectorAll(pricingEntry)).toHaveLength(0);
+  expect(sidebarPricing()?.closest('[inert]')).toBeNull();
+  expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
   expect(container.querySelector('[data-testid="stage-topbar-monetization"] a[data-layout="header"]')).not.toBeNull();
 });
 
