@@ -376,3 +376,23 @@ test('with PostgreSQL, reconcile reads one snapshot while triggers write concurr
     await handle.pool.end();
   }
 });
+
+for (const state of ['failed', 'expired']) {
+  test(`project upload releases its reservation when the ticket becomes ${state}`, { skip: !connectionString }, async () => {
+    const { handle, workspaceId } = await setup();
+    const { db } = handle;
+    try {
+      const uploadId = randomUUID();
+      await db.execute(sql`INSERT INTO upload_tickets(id, workspace_id, purpose, filename, max_bytes, s3_staging_key, expires_at)
+        VALUES (${uploadId}, ${workspaceId}, 'project_asset', 'a.png', ${60 * MIB}, ${`k/${uploadId}`}, now() + interval '1 hour')`);
+      await reserveLibraryCapacity(db, {
+        workspaceId, plan: 'free', requestId: `project-upload:${uploadId}`, sizeBytes: 60 * MIB, settings: enforcing,
+      });
+      await db.execute(sql`UPDATE upload_tickets SET state = ${state} WHERE id = ${uploadId}`);
+      assert.equal((await getLibraryUsage(db, workspaceId, 'free', enforcing)).reservedBytes, 0);
+    } finally {
+      await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+      await handle.pool.end();
+    }
+  });
+}

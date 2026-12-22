@@ -18,7 +18,7 @@ import type { ProjectEvent } from '../contracts/events.ts';
 import type { BlobMetadata, MultipartPartInfo, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
 import type { Database, DbTransaction } from '../db/client.ts';
-import { createLibraryQuotaGuard, type LibraryQuotaGuard } from './library-quota-ledger.ts';
+import { createLibraryQuotaGuard, settleLibraryQuotaReservation, type LibraryQuotaGuard } from './library-quota-ledger.ts';
 import { requireUuid, validateMimeType, validateSafeFilename } from './asset-library-validation.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import {
@@ -667,12 +667,13 @@ export class AssetLibraryService {
     }
 
     const uploadId = randomUUID();
-    await this.libraryQuota.gateUpload(ctx, uploadId, {
-      purpose,
-      mimeType,
-      sizeBytes: input.sizeBytes,
-      instantCommit: input.allowInstantCommit === true,
-    });
+    const reserve = (contentType: string, instantCommit: boolean) =>
+      this.libraryQuota.gateUpload(ctx, uploadId, { purpose, mimeType: contentType, sizeBytes: input.sizeBytes, instantCommit });
+    const release = async () => {
+      if (!this.libraryQuota.settings.hardBlockEnabled || (purpose !== 'project_asset' && purpose !== 'library_asset')) return;
+      const prefix = purpose === 'project_asset' ? 'project-upload' : 'upload';
+      await settleLibraryQuotaReservation(this.db, ctx.workspaceId, `${prefix}:${uploadId}`, 'released');
+    };
     const s3StagingKey = uploadStagingKey(ctx.workspaceId, uploadId);
     const licenseS3StagingKey = hasLicense ? uploadLicenseStagingKey(ctx.workspaceId, uploadId) : null;
     const expiresAt = new Date(Date.now() + this.presignPutTtlSec * 1000);
@@ -702,6 +703,9 @@ export class AssetLibraryService {
         const casKey = workspaceBlobKey(ctx.workspaceId, blob.sha256);
         const head = await this.storage.headObject(casKey).catch(() => null);
         if (head && head.contentLength === input.sizeBytes) {
+          const resolvedMime = blob.mimeType || mimeType;
+          const needsCopy = /^(image|video|audio)\//.test(resolvedMime);
+          if (needsCopy) await reserve(resolvedMime, true);
           const committed = await this.db.transaction(async (tx) => {
             const lockedProject = await tx
               .select()
@@ -731,7 +735,6 @@ export class AssetLibraryService {
                 ),
               );
             const replaced = existingFiles.find((f) => f.path === validatedTargetPath);
-            const resolvedMime = blob.mimeType || mimeType;
 
             await tx
               .insert(projectFiles)
@@ -863,6 +866,9 @@ export class AssetLibraryService {
             );
 
             return { nextRevision, versionId: snapshot.versionId, historySeq: snapshot.historySeq };
+          }).catch(async (error) => {
+            if (needsCopy) await release();
+            throw error;
           });
 
           if (this.eventBus) {
@@ -891,7 +897,7 @@ export class AssetLibraryService {
           }
           // An instant upload skips the media worker, so queue its library copy here (OPEND-6773). The project file
           // is committed either way; the copy job probes the bytes and skips anything that is not media.
-          if (/^(image|video|audio)\//.test(blob.mimeType || mimeType)) {
+          if (needsCopy) {
             await this.queues
               .enqueueMediaIngest('library_copy', {
                 workspaceId: ctx.workspaceId,
@@ -899,7 +905,7 @@ export class AssetLibraryService {
                 sourceId: uploadId,
                 name: libraryCopyName(filename),
               })
-              .catch(() => {});
+              .catch(release);
           }
 
           return {
@@ -921,30 +927,91 @@ export class AssetLibraryService {
       }
     }
 
-    // S3 Multipart upload mode for large files (resumable via ListParts + concurrent chunk upload).
-    const useMultipart =
-      input.multipart === true &&
-      !hasLicense &&
-      typeof this.storage.createMultipartUpload === 'function' &&
-      typeof this.storage.presignUploadPart === 'function' &&
-      typeof this.storage.completeMultipartUpload === 'function';
+    await reserve(mimeType, false);
+    try {
+      // S3 Multipart upload mode for large files (resumable via ListParts + concurrent chunk upload).
+      const useMultipart =
+        input.multipart === true &&
+        !hasLicense &&
+        typeof this.storage.createMultipartUpload === 'function' &&
+        typeof this.storage.presignUploadPart === 'function' &&
+        typeof this.storage.completeMultipartUpload === 'function';
 
-    if (useMultipart) {
-      const requestedPartSize =
-        typeof input.partSize === 'number' && Number.isFinite(input.partSize)
-          ? Math.floor(input.partSize)
-          : MULTIPART_DEFAULT_PART_BYTES;
-      const partSize = Math.max(
-        MULTIPART_MIN_PART_BYTES,
-        Math.min(MULTIPART_MAX_PART_BYTES, requestedPartSize),
-      );
-      const totalParts = Math.max(1, Math.ceil(input.sizeBytes / partSize));
-      if (totalParts > 10_000) {
-        throw new CloudError('INVALID_ARGUMENT', 'Multipart upload exceeds S3 10,000-part limit', {
-          status: 400,
-        });
+      if (useMultipart) {
+        const requestedPartSize =
+          typeof input.partSize === 'number' && Number.isFinite(input.partSize)
+            ? Math.floor(input.partSize)
+            : MULTIPART_DEFAULT_PART_BYTES;
+        const partSize = Math.max(
+          MULTIPART_MIN_PART_BYTES,
+          Math.min(MULTIPART_MAX_PART_BYTES, requestedPartSize),
+        );
+        const totalParts = Math.max(1, Math.ceil(input.sizeBytes / partSize));
+        if (totalParts > 10_000) {
+          throw new CloudError('INVALID_ARGUMENT', 'Multipart upload exceeds S3 10,000-part limit', {
+            status: 400,
+          });
+        }
+        const mp = await this.storage.createMultipartUpload!(s3StagingKey, mimeType);
+        await this.db.insert(uploadTickets).values(
+          asInsert(uploadTickets, {
+            id: uploadId,
+            workspaceId: ctx.workspaceId,
+            userId: ctx.userId,
+            purpose,
+            targetProjectId,
+            targetAssetId,
+            targetPath: validatedTargetPath,
+            filename,
+            expectedMimeType: mimeType,
+            expectedModality: input.expectedModality ?? null,
+            expectedSha256: input.expectedSha256 ?? null,
+            maxBytes: input.sizeBytes,
+            s3StagingKey,
+            state: 'issued',
+            requestId: input.requestId ?? null,
+            resultPayload: {
+              mode: 'multipart',
+              s3UploadId: mp.uploadId,
+              partSize,
+              totalParts,
+            },
+            expiresAt,
+          }),
+        );
+        return {
+          ticketId: uploadId,
+          uploadId,
+          purpose,
+          s3StagingKey,
+          uploadUrl: '',
+          method: 'PUT',
+          headers: {
+            'Content-Type': mimeType,
+          },
+          expiresAt: expiresAt.toISOString(),
+          maxBytes: input.sizeBytes,
+          mode: 'multipart',
+          partSize,
+          totalParts,
+        };
       }
-      const mp = await this.storage.createMultipartUpload!(s3StagingKey, mimeType);
+
+      const [uploadUrl, licenseUploadUrl] = await Promise.all([
+        this.storage.presignPut(s3StagingKey, {
+          contentType: mimeType,
+          contentLength: input.sizeBytes,
+          expiresInSec: this.presignPutTtlSec,
+        }),
+        licenseS3StagingKey && licenseMaxBytes !== null
+          ? this.storage.presignPut(licenseS3StagingKey, {
+              contentType: 'text/plain; charset=utf-8',
+              contentLength: licenseMaxBytes,
+              expiresInSec: this.presignPutTtlSec,
+            })
+          : Promise.resolve(null),
+      ]);
+
       await this.db.insert(uploadTickets).values(
         asInsert(uploadTickets, {
           id: uploadId,
@@ -960,104 +1027,49 @@ export class AssetLibraryService {
           expectedSha256: input.expectedSha256 ?? null,
           maxBytes: input.sizeBytes,
           s3StagingKey,
+          licenseS3StagingKey,
+          licenseFilename,
+          licenseMaxBytes,
           state: 'issued',
           requestId: input.requestId ?? null,
-          resultPayload: {
-            mode: 'multipart',
-            s3UploadId: mp.uploadId,
-            partSize,
-            totalParts,
-          },
           expiresAt,
         }),
       );
+
       return {
         ticketId: uploadId,
         uploadId,
         purpose,
         s3StagingKey,
-        uploadUrl: '',
+        uploadUrl,
         method: 'PUT',
         headers: {
           'Content-Type': mimeType,
+          'Content-Length': String(input.sizeBytes),
         },
         expiresAt: expiresAt.toISOString(),
         maxBytes: input.sizeBytes,
-        mode: 'multipart',
-        partSize,
-        totalParts,
-      };
-    }
-
-    const [uploadUrl, licenseUploadUrl] = await Promise.all([
-      this.storage.presignPut(s3StagingKey, {
-        contentType: mimeType,
-        contentLength: input.sizeBytes,
-        expiresInSec: this.presignPutTtlSec,
-      }),
-      licenseS3StagingKey && licenseMaxBytes !== null
-        ? this.storage.presignPut(licenseS3StagingKey, {
-            contentType: 'text/plain; charset=utf-8',
-            contentLength: licenseMaxBytes,
-            expiresInSec: this.presignPutTtlSec,
-          })
-        : Promise.resolve(null),
-    ]);
-
-    await this.db.insert(uploadTickets).values(
-      asInsert(uploadTickets, {
-        id: uploadId,
-        workspaceId: ctx.workspaceId,
-        userId: ctx.userId,
-        purpose,
-        targetProjectId,
-        targetAssetId,
-        targetPath: validatedTargetPath,
-        filename,
-        expectedMimeType: mimeType,
-        expectedModality: input.expectedModality ?? null,
-        expectedSha256: input.expectedSha256 ?? null,
-        maxBytes: input.sizeBytes,
-        s3StagingKey,
-        licenseS3StagingKey,
-        licenseFilename,
-        licenseMaxBytes,
-        state: 'issued',
-        requestId: input.requestId ?? null,
-        expiresAt,
-      }),
-    );
-
-    return {
-      ticketId: uploadId,
-      uploadId,
-      purpose,
-      s3StagingKey,
-      uploadUrl,
-      method: 'PUT',
-      headers: {
-        'Content-Type': mimeType,
-        'Content-Length': String(input.sizeBytes),
-      },
-      expiresAt: expiresAt.toISOString(),
-      maxBytes: input.sizeBytes,
-      mode: 'single',
-      ...(licenseS3StagingKey && licenseUploadUrl && licenseFilename && licenseMaxBytes !== null
-        ? {
-            licenseUpload: {
-              s3StagingKey: licenseS3StagingKey,
-              filename: licenseFilename,
-              uploadUrl: licenseUploadUrl,
-              method: 'PUT',
-              headers: {
-                'Content-Type': 'text/plain; charset=utf-8',
-                'Content-Length': String(licenseMaxBytes),
+        mode: 'single',
+        ...(licenseS3StagingKey && licenseUploadUrl && licenseFilename && licenseMaxBytes !== null
+          ? {
+              licenseUpload: {
+                s3StagingKey: licenseS3StagingKey,
+                filename: licenseFilename,
+                uploadUrl: licenseUploadUrl,
+                method: 'PUT',
+                headers: {
+                  'Content-Type': 'text/plain; charset=utf-8',
+                  'Content-Length': String(licenseMaxBytes),
+                },
+                maxBytes: licenseMaxBytes,
               },
-              maxBytes: licenseMaxBytes,
-            },
-          }
-        : {}),
-    };
+            }
+          : {}),
+      };
+    } catch (error) {
+      await release();
+      throw error;
+    }
   }
 
   /**

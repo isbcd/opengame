@@ -50,11 +50,12 @@ function gatewayFor(bytes: Buffer, submit: () => void): PlatformModelGateway {
   };
 }
 
-function quotaDeps(db: ReturnType<typeof createFakeDb>, tmpBaseDir: string, gateway: PlatformModelGateway) {
+function quotaDeps(db: ReturnType<typeof createFakeDb>, tmpBaseDir: string, gateway: PlatformModelGateway, library = new FakeLibraryFileStore()) {
   return {
     db, storage: new InMemoryStorage(), eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
     logger: { info() {}, warn() {}, error() {} }, workerId: 'quota-worker', tmpBaseDir, gateway,
-    library: new FakeLibraryFileStore(), libraryQuotaHardBlockEnabled: true, libraryQuotaLimitBytes: 10,
+    probeMedia: async () => ({ modality: 'image', extension: 'jpg', mimeType: 'image/jpeg' }), generateThumbnailBuffer: async () => null,
+    library, libraryQuotaHardBlockEnabled: true, libraryQuotaLimitBytes: 10,
     libraryQuotaReservationTtlSec: 1800, libraryQuotaFailOpen: false,
     libraryQuota: { settings: { generationEstimateBytes: { image: 1, video: 1, audio: 1 } } },
   } as never;
@@ -80,17 +81,20 @@ test('media-generate claim rejects a full generation hold before submit and rele
 });
 
 test('media-generate rejects oversized actual output before asset_versions and releases its hold', async () => {
-  const responses = [[], { rows: [{ state: 'active', quota_limit_bytes: 10 }] }, { rows: [{ id: 'hold' }] }, [], { rows: [{ state: 'active', quota_limit_bytes: 10 }] }, { rows: [] }, { rows: [] }, { rows: [] }];
+  const responses = [[], [], { rows: [{ state: 'active', quota_limit_bytes: 10 }] }, { rows: [{ id: 'hold' }] }, [], { rows: [{ state: 'active', quota_limit_bytes: 10 }] }, { rows: [] }, { rows: [] }, { rows: [] }];
   const inserted: unknown[] = [];
   const db = quotaDb(responses, inserted);
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'om-generation-quota-'));
   try {
+    const library = new FakeLibraryFileStore();
     await assert.rejects(
-      () => processMediaGenerateJob(quotaDeps(db, tmp, gatewayFor(Buffer.alloc(20), () => {})), 'generate_media', { jobId, workspaceId: WID_A }),
+      () => processMediaGenerateJob(quotaDeps(db, tmp, gatewayFor(Buffer.alloc(20), () => {}), library), 'generate_media', { jobId, workspaceId: WID_A }),
       (error: unknown) => (error as { code?: string; status?: number }).code === 'LIBRARY_QUOTA_EXCEEDED' && (error as { status?: number }).status === 413,
     );
     assert.equal(inserted.some((entry) => (entry as { table?: unknown }).table === assetVersions), false);
     assert.equal(inserted.some((entry) => (entry as { table?: unknown }).table === assets), false);
+    assert.ok(library.trace.some((entry) => entry.startsWith('put:')));
+    assert.equal(library.files.size, 0);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

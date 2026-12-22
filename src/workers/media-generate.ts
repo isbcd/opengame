@@ -1174,6 +1174,13 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       ...(r.role ? { role: r.role } : {}),
     }));
 
+    const removeOutputs = async () => {
+      for (const [index, location] of locations.entries()) {
+        await library.remove(workspaceId, location, placements[index].versionId).catch(() => {
+          deps.logger.warn('Failed to remove uncommitted generation output', { jobId, index });
+        });
+      }
+    };
     const committedResult: {
       cancelled: boolean;
       libraryAssets: Array<{ assetId: string; versionId: string; sha256: string }>;
@@ -1303,13 +1310,14 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       await settleGenerationReservation(tx, 'committed');
 
       return { cancelled: false, libraryAssets };
+    }).catch(async (error) => {
+      if (error instanceof CloudError && error.code === 'LIBRARY_QUOTA_EXCEEDED') await removeOutputs();
+      throw error;
     });
 
     if (committedResult.cancelled) {
       await settleGenerationReservation(deps.db, 'released');
-      for (const [index, location] of locations.entries()) {
-        await library.remove(workspaceId, location, placements[index].versionId).catch(() => {});
-      }
+      await removeOutputs();
       await publishProgress('cancelled', 'cancelled', 0);
       emitMediaResult('cancelled', 0);
       return { jobId, state: 'cancelled' };

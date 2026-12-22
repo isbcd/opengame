@@ -2012,6 +2012,88 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       status: 404,
     });
   });
+  it('releases the project hold when issuing a ticket fails', async () => {
+    const { db } = createScriptedDb({
+      selectQueue: [[{ id: PID_A, trashed: false }]],
+      insertImpl: () => { throw new Error('Ticket insert failed'); },
+    });
+    const calls: string[] = [];
+    Object.assign(db, { execute: async () => { calls.push('release'); } });
+    const service = new AssetLibraryService({
+      db, storage: new MemoryStorage(), queues: {} as never,
+      libraryQuota: {
+        settings: { hardBlockEnabled: true },
+        gateUpload: async () => { calls.push('reserve'); },
+      } as never,
+    });
+    await assert.rejects(service.createUploadTicket(authFor(), {
+      purpose: 'project_asset', targetProjectId: PID_A, targetPath: 'assets/a.png',
+      filename: 'a.png', mimeType: 'image/png', sizeBytes: 12,
+    }), /Ticket insert failed/);
+    assert.deepEqual(calls, ['reserve', 'release']);
+  });
+
+  for (const mimeType of ['video/mp4', 'application/pdf']) {
+    it(`leaves no instant upload hold without a queued copy for ${mimeType}`, async () => {
+      const storage = new MemoryStorage();
+      const eventBus = new MemoryEventBus();
+      const sizeBytes = 12;
+      const casKey = workspaceBlobKey(WID_A, SHA_A);
+      storage.objects.set(casKey, { bytes: Buffer.alloc(sizeBytes, 0x11), contentType: 'video/mp4' });
+
+      const { db: instantDb } = createScriptedDb({
+        selectQueue: [
+          [{ id: PID_A, trashed: false }], // project exists check
+          [{ workspaceId: WID_A, sha256: SHA_A, sizeBytes, mimeType, gcState: 'active' }], // workspaceBlobs lookup
+          [{ id: PID_A, workspaceId: WID_A, trashed: false, currentVersionNumber: 1, currentHistorySeq: 1, revision: REV_1 }], // locked project FOR UPDATE (rewound by Undo)
+          [], // existing project_files
+          [{ maxVer: 3 }], // MAX(project_versions.version_number) still holds undone versions
+          [{ maxSeq: 3 }], // MAX(project_history_entries.seq)
+          [{ id: '99999999-9999-4999-8999-999999999999' }], // parent history entry
+        ],
+        insertImpl: (table, values) => {
+          if (table === projectVersions) {
+            return [{ id: VID_A }];
+          }
+          return table === workspaceBlobs ? [{ sha256: SHA_A }] : [];
+        },
+      });
+      const instantQueued: Array<{ name: string; payload: unknown }> = [];
+      const holds: string[] = [];
+      let releases = 0;
+      Object.assign(instantDb, { execute: async () => { releases++; } });
+      const instantSvc = new AssetLibraryService({
+        db: instantDb,
+        libraryQuota: {
+          settings: { hardBlockEnabled: true },
+          gateUpload: async (_ctx: unknown, id: string) => { holds.push(id); },
+        } as never,
+        storage,
+        eventBus,
+        queues: {
+          enqueueMediaIngest: async (name: string, payload: unknown) => {
+            instantQueued.push({ name, payload });
+            throw new Error('Queue unavailable');
+          },
+        } as never,
+      });
+      const instantTicket = await instantSvc.createUploadTicket(authFor(), {
+        purpose: 'project_asset',
+        targetProjectId: PID_A,
+        targetPath: 'assets/dup.mp4',
+        filename: 'dup.mp4',
+        mimeType: 'video/mp4',
+        sizeBytes,
+        expectedSha256: SHA_A,
+        allowInstantCommit: true,
+      });
+      assert.equal(instantTicket.instantCommitted, true);
+      assert.deepEqual(holds, mimeType === 'video/mp4' ? [instantTicket.uploadId] : []);
+      assert.equal(releases, holds.length);
+      assert.equal(instantQueued.length, holds.length);
+    });
+  }
+
   it('supports same-workspace CAS instant commit, S3 multipart upload + resume + complete, and abort cleanup', async () => {
     const storage = new MemoryStorage();
     const eventBus = new MemoryEventBus();
