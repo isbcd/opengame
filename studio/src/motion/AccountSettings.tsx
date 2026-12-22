@@ -1,3 +1,7 @@
+import { confirmAccountScope, hasConfirmedAccount, resetConfirmedAccountForTest } from './confirmedAccount';
+import { leavePrivatePageAfterMergedLogout } from './mergedLogoutNavigation';
+import { useAccountReturn } from './useAccountReturn';
+import { DEFAULT_PAT_SCOPES, formatTokenDate, type PersonalAccessTokenRecord } from './personalAccessTokens';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { confirmCredentialAccount } from './useOneTimeCredential';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
@@ -30,7 +34,7 @@ import type { StudioDestination } from './creativeStudios';
 import { destinationTarget, reportCreativeClick } from './exploreTracking';
 import { Tooltip } from "../components/ui/Tooltip";
 import { Select } from '../components/ui/Select';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
@@ -55,33 +59,7 @@ import { formatBalance } from './balanceFormat';
 
 type GuideArea = 'account' | 'provider_detail' | StudioDestination;
 type ShowToast = ReturnType<typeof useToast>['showToast'];
-export interface PersonalAccessTokenRecord {
-  id: string;
-  name: string;
-  tokenPrefix: string;
-  scopes: string[];
-  expiresAt: string | null;
-  lastUsedAt: string | null;
-  revokedAt: string | null;
-  createdAt: string;
-}
-
-const DEFAULT_PAT_SCOPES = [
-  'projects:read',
-  'projects:write',
-  'assets:read',
-  'assets:write',
-  'exports:write',
-  'media:generate',
-  'mcp:tools',
-] as const;
-
-function formatTokenDate(value: string | null): string {
-  if (!value) return '—';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toISOString().slice(0, 10);
-}
+export type { PersonalAccessTokenRecord } from './personalAccessTokens';
 
 export type { CloudAccountSummary, CloudWorkspaceSummary } from './cloudAccountTypes';
 
@@ -261,6 +239,7 @@ function publishHostedAccount(value: CloudAccountSummary | null) {
     markOdSilentSignInResolved();
     if (!motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
     noteOdSessionAccount(value.userId);
+    confirmAccountScope(getPrivateSwrIdentity());
   }
   hostedAccountSummary = value;
   setHostedSubscriptionAccount(value);
@@ -341,6 +320,8 @@ function readFreshCloudSummary(billing: boolean): { value: CloudSummaryApiRespon
   return null;
 }
 export function resetAccountSummaryCacheForTest() {
+  resetConfirmedAccountForTest();
+  confirmCredentialAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
   invalidateCloudAccountSummary();
   invalidateCloudBillingSummary();
   pendingMergedSessionSignOut = null;
@@ -552,8 +533,17 @@ function confirmHostedLogout() {
   resetMotionTrackingIdentity();
 }
 
-export function markHostedAccountSignedOut(confirmed = true): void {
-  if (confirmed) confirmCredentialAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
+function confirmGuestAccount() {
+  confirmAccountScope(null);
+  confirmCredentialAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
+}
+
+export function markHostedAccountSignedOut(): void {
+  confirmGuestAccount();
+  clearHostedAccount();
+}
+
+function clearHostedAccount() {
   hostedAccountChange++;
   syncAccountAttributionBoundary(DEFAULT_CLOUD_GUEST_ACCOUNT);
   invalidateCloudAccountSummary();
@@ -596,7 +586,7 @@ subscribeRemoteAccountChange(change => {
     });
   } else if (change === 'scope-cleared') {
     // A scope transition alone cannot confirm logout.
-    markHostedAccountSignedOut(false);
+    clearHostedAccount();
   } else {
     // Reject summary reads from the previous generation.
     rereadHostedAccount();
@@ -696,11 +686,14 @@ export async function probeHostedAccountAfterSignIn(): Promise<CloudAccountSumma
   return syncHostedAccountAfterSignIn();
 }
 
-export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean }) {
+export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean; recheckOnReturn?: boolean }) {
   const cloud = useCloudDisklessMode();
   const cloudGuest = useIsKnownCloudGuest();
   const enabled = options?.enabled ?? true;
   const eager = options?.eager ?? true;
+  const recheckOnReturn = options?.recheckOnReturn;
+  const verifyOnReturn = useRef(recheckOnReturn);
+  useLayoutEffect(() => { verifyOnReturn.current = recheckOnReturn; }, [recheckOnReturn]);
   const [localAccount, setLocalAccount] = useState<CloudAccountSummary | null>(null), [error, setError] = useState(false);
   const hostedAccount = useSyncExternalStore(
     subscribeHostedAccount,
@@ -738,13 +731,16 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       if (cloud) {
         const result = await readHostedAccountSummaryWithRaw(billing, coalesce, knownGuest, stamp, pending);
         if (superseded()) return;
-        if (checkingLogout && result.account.state === 'signed-out') {
+        const verifyLogout = checkingLogout || (verifyOnReturn.current && hasConfirmedAccount());
+        if (verifyLogout && result.account.state === 'signed-out') {
           if (!result.confirmedGuest) { setError(true); return; }
+          const leavingAccount = hasConfirmedAccount();
           confirmHostedLogout();
+          if (leavingAccount) leavePrivatePageAfterMergedLogout(() => hostedAccountChange);
           setError(false);
           return result.account;
         }
-        if (result.confirmedGuest) confirmCredentialAccount(result.account);
+        if (result.confirmedGuest) confirmGuestAccount();
         value = result.account;
         rawForCache = result.raw;
         cacheAsBilling = result.isBilling;
@@ -798,7 +794,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         invalidateCloudBillingSummary();
         if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
         setPrivateSwrIdentity(null);
-        confirmCredentialAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
+        confirmGuestAccount();
         setAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
         return DEFAULT_CLOUD_GUEST_ACCOUNT;
       }
@@ -840,26 +836,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       window.removeEventListener('motion:account-changed', update);
     };
   }, [enabled, eager, cloud, refresh]);
-  useEffect(() => {
-    if (!enabled || account?.state !== 'authorizing') return;
-    let reading = false;
-    const readStatus = async () => {
-      if (reading) return;
-      reading = true;
-      try { await refresh(); } finally { reading = false; }
-    };
-    const onReturn = () => {
-      if (document.visibilityState === 'visible') void readStatus();
-    };
-    const timer = setInterval(readStatus, 1500);
-    window.addEventListener('focus', onReturn);
-    document.addEventListener('visibilitychange', onReturn);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener('focus', onReturn);
-      document.removeEventListener('visibilitychange', onReturn);
-    };
-  }, [enabled, account?.state, refresh]);
+  useAccountReturn(enabled, account?.state, cloud, recheckOnReturn, refresh);
   return { account, error, refresh, setAccount };
 }
 type AccountAction = 'login' | 'logout' | 'cancel';

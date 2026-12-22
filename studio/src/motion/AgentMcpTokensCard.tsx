@@ -24,7 +24,7 @@ export function AgentMcpTokensCard({
   const [label, setLabel] = useState('');
   const [scope, setScope] = useState<McpTokenScope>('write');
   const [creating, setCreating] = useState(false);
-  const [created, setCreated] = useOneTimeCredential<CreatedMcpToken>();
+  const [created, setCreated, isCurrent] = useOneTimeCredential<CreatedMcpToken>();
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
   const loadStatus = useCallback(async () => {
@@ -66,17 +66,20 @@ export function AgentMcpTokensCard({
           scope,
         }),
       });
+      if (!isCurrent()) return;
       if (response.status === 403) setManagementRestricted(true);
       if (!response.ok) {
         const err = await response.json().catch(() => ({}));
         throw new Error(err?.error || 'Could not create MCP token');
       }
       const next = (await response.json()) as CreatedMcpToken;
+      if (!isCurrent()) return;
       setCreated(next);
       setLabel('');
       showToast(t('MCP access token ready. Copy it now — it is shown once.'), 'info');
       void loadStatus();
     } catch (error) {
+      if (!isCurrent()) return;
       showToast(error instanceof Error ? error.message : t('Could not create MCP token'), 'error');
     } finally {
       setCreating(false);

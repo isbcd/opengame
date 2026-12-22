@@ -1,5 +1,8 @@
+import { hasConfirmedAccount } from '../motion/confirmedAccount';
+import { withPrivateView } from '../hooks/withPrivateView';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { isDeferredP2Error } from '../motion/p2Deferred';
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
 import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
@@ -212,17 +215,21 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
   );
 });
 
-export function DesignProjectList({
-  scenario,
-  compact = false,
-  onOpen,
-  onCreate,
-}: {
+type DesignProjectListProps = {
   scenario?: DesignScenarioId;
   compact?: boolean;
   onOpen: (projectId: string) => void;
   onCreate?: (projectId: string) => void;
-}) {
+};
+
+export const DesignProjectList = withPrivateView(AccountDesignProjectList);
+
+function AccountDesignProjectList({
+  scenario,
+  compact = false,
+  onOpen,
+  onCreate,
+}: DesignProjectListProps) {
   const { t } = useI18n();
   const toast = useToast();
   const showToast = toast.showToast;
@@ -239,6 +246,12 @@ export function DesignProjectList({
   const [openActionsId, setOpenActionsId] = useState<string | null>(null);
   const actionsHandle = useMemo(() => Popover.createHandle<DesignProject>(), []);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const canNavigate = (epoch: number | null) => mounted.current && (epoch === null || isCurrentPrivateStorageEpoch(epoch));
 
   // Only the newest request's answer is shown, so a slower earlier one (a background refresh, or the list before a
   // filter changed) never replaces it. A user-started load is never skipped; a background refresh waits for it.
@@ -296,8 +309,10 @@ export function DesignProjectList({
 
   const handleCreate = async (scen: DesignScenarioId) => {
     setNewMenuOpen(false);
+    const epoch = hasConfirmedAccount() ? getPrivateStorageEpoch() : null;
     try {
       const { project } = await designClient.createProject({ scenario: scen });
+      if (!canNavigate(epoch)) return;
       if (onCreate) onCreate(project.id); else onOpen(project.id);
     } catch (err) {
       if (isDeferredP2Error(err)) {
@@ -313,12 +328,14 @@ export function DesignProjectList({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    const epoch = hasConfirmedAccount() ? getPrivateStorageEpoch() : null;
     setImporting(true);
     try {
       const res = await designClient.importZipFile(file);
+      if (!canNavigate(epoch)) return;
       showToast(t('Imported {count} design project(s)', { count: res.projects.length }), 'info', 'feedback');
       await load();
-      if (res.projects[0]) onOpen(res.projects[0].id);
+      if (canNavigate(epoch) && res.projects[0]) onOpen(res.projects[0].id);
     } catch (err) {
       if (isDeferredP2Error(err)) {
         setDeferred(true);
