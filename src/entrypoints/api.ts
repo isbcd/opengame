@@ -5916,6 +5916,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       config,
       authStore,
       gateway,
+      amrIdentity,
       cache: authCache,
       upgradeHandoffEnabled: oneTapEnabled,
       balanceCircuitRedis,

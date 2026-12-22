@@ -1,6 +1,6 @@
 import { randomHex } from './crypto.ts';
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, gt, isNull, lt, notExists, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, notExists, notInArray, or, sql } from 'drizzle-orm';
 import {
   DEFAULT_PAT_SCOPES,
   PAT_SCOPES,
@@ -258,6 +258,7 @@ export interface AuthStore {
     displayName?: string;
   }): Promise<MembershipResolution>;
   listUserWorkspaces(userId: string): Promise<UserWorkspaceSummary[]>;
+  pruneStaleAmrMemberships?(userId: string, activeExternalWorkspaceIds: readonly string[]): Promise<number>;
   findMembership(workspaceId: string, userId: string): Promise<MembershipResolution | null>;
   findWorkspaceById(workspaceId: string): Promise<WorkspaceRecord | null>;
   updateWorkspaceDefaultModels(
@@ -659,6 +660,22 @@ export class InMemoryAuthStore implements AuthStore {
       }
     }
     return out;
+  }
+
+  async pruneStaleAmrMemberships(userId: string, activeExternalWorkspaceIds: readonly string[]): Promise<number> {
+    const allowed = new Set(activeExternalWorkspaceIds.map((id) => id.trim()).filter(Boolean));
+    if (allowed.size === 0) return 0;
+    let removed = 0;
+    for (const key of [...this.memberships.keys()]) {
+      const [wsId, uId] = key.split(':');
+      if (uId !== userId) continue;
+      const ws = this.workspaces.get(wsId);
+      if (ws?.externalWorkspaceId && !allowed.has(ws.externalWorkspaceId)) {
+        this.memberships.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   async findMembership(workspaceId: string, userId: string): Promise<MembershipResolution | null> {
@@ -1454,6 +1471,34 @@ export function createPgAuthStore(db: Database): AuthStore {
         ...row,
         workspaceType: row.workspaceType === 'team' ? ('team' as const) : ('personal' as const),
       }));
+    },
+
+    async pruneStaleAmrMemberships(userId, activeExternalWorkspaceIds) {
+      const allowed = [...new Set(activeExternalWorkspaceIds.map((id) => id.trim()).filter(Boolean))];
+      if (allowed.length === 0) return 0;
+      const staleRows = await db
+        .select({ workspaceId: workspaceMembers.workspaceId })
+        .from(workspaceMembers)
+        .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+        .where(
+          and(
+            eq(workspaceMembers.userId, userId),
+            isNotNull(workspaces.externalWorkspaceId),
+            notInArray(workspaces.externalWorkspaceId, allowed),
+          ),
+        );
+      if (staleRows.length === 0) return 0;
+      const staleIds = staleRows.map((row) => row.workspaceId);
+      const deleted = await db
+        .delete(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.userId, userId),
+            inArray(workspaceMembers.workspaceId, staleIds),
+          ),
+        )
+        .returning({ workspaceId: workspaceMembers.workspaceId });
+      return deleted.length;
     },
 
     async findMembership(workspaceId, userId) {

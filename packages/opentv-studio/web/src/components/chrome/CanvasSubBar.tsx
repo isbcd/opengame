@@ -1,7 +1,6 @@
 import { isCloud } from '@/api/cloud';
 import { postSuperAgentHandoff } from '../home/cloudLaunch';
-import { postTvCanvasAttachNodes } from '../home/superAgentHandoff';
-import { isArtifactPaneEmbed, isStudioEmbed } from '@/utils/studioEmbed';
+import { isStudioEmbed, isStudioPaneEmbed } from '@/utils/studioEmbed';
 import { ExportJobActions, exportStage } from '../common/ExportJobActions';
 import { getInteractiveStudioCopy } from '@/i18n/interactive-studio';
 import { BRAND } from '@shared/brand';
@@ -302,7 +301,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   const jobsTitle = totalRunningCount ? `${jobsLabel} (${totalRunningCount})` : jobsLabel;
   const anyPopoverOpen = canvasMenuOpen || jobsMenuOpen || saveTemplateOpen;
 
-  const artifactEmbed = isArtifactPaneEmbed();
+  const paneEmbed = isStudioPaneEmbed();
   const showSyncInMore = moreMenuWidth <= SUBBAR_BP.COMPACT_ACTIONS && saveStatus !== 'error';
   const showUndoRedoInMore = moreMenuWidth <= SUBBAR_BP.COLLAPSE_UTILITIES;
   const showJobsInMore = moreMenuWidth <= SUBBAR_BP.ULTRA_NARROW && totalRunningCount === 0;
@@ -319,7 +318,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       <div className="otv-row2-inner">
       <LazyStyle id="canvas-subbar" css={canvasSubbarCss} />
       <div className="otv-row2-left">
-        {isCloud() && !artifactEmbed && (
+        {isCloud() && !paneEmbed && (
           <Button
             type="button"
             variant="ghost"
@@ -348,7 +347,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
         </div>
         )}
 
-        {hostChrome && !artifactEmbed && (
+        {hostChrome && !paneEmbed && (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-4)' }}>
             <SelectDropdown
               size="xs"
@@ -539,7 +538,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       </div>
 
       <div className="otv-row2-right">
-        {isCloud() && isStudioEmbed() && typeof window !== 'undefined' && window.self !== window.top && activeCanvasId && (
+        {isCloud() && isStudioEmbed() && !paneEmbed && typeof window !== 'undefined' && window.self !== window.top && activeCanvasId && (
           <Button
             type="button"
             variant="ghost"
@@ -549,28 +548,6 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
             title={isZh ? '在 AI 对话中继续编辑当前画布' : 'Continue editing this canvas with AI Chat'}
             icon={<RiSparkling2Line size={14} aria-hidden="true" />}
             onClick={() => {
-              if (artifactEmbed) {
-                const state = useAppStore.getState();
-                const canvas = state.getActiveCanvas();
-                const selectedNodes = (canvas?.nodes ?? [])
-                  .filter((n) => state.selectedNodeIds.includes(n.id))
-                  .map((n) => ({
-                    id: n.id,
-                    type: n.type,
-                    label: displayNodeLabel(n.data),
-                    ...(n.data.prompt ? { prompt: n.data.prompt } : {}),
-                    ...(n.data.model ? { model: n.data.model } : {}),
-                    ...(n.data.status ? { status: n.data.status } : {}),
-                  }));
-                if (selectedNodes.length > 0) {
-                  postTvCanvasAttachNodes({
-                    projectId: project.id,
-                    canvasId: activeCanvasId,
-                    nodes: selectedNodes,
-                  });
-                  return;
-                }
-              }
               postSuperAgentHandoff({
                 prompt: '',
                 projectId: project.id,

@@ -572,6 +572,37 @@ export const api = {
     return buildAssetUrl(projectId, asset, apiUrl());
   },
 
+  /**
+   * Resolves an authenticated download URL for a project asset (OPEND-8372).
+   * In cloud mode, uses `request()` (which attaches `x-od-workspace-id` and session auth
+   * and works for both writable and read-only workspace members via GET) to obtain a fresh
+   * S3 presigned URL with `ResponseContentDisposition: attachment` (`attachmentReady: true`),
+   * or a CDN fallback (`attachmentReady: false`) for remote-only template assets.
+   */
+  async resolveAssetDownloadUrl(
+    projectId: string | null | undefined,
+    asset: Parameters<typeof buildAssetUrl>[1],
+    filename?: string,
+  ): Promise<{ url: string; attachmentReady: boolean }> {
+    if (isCloud()) {
+      const ref = typeof asset === 'string' ? { relativePath: asset } : asset;
+      const owner = ref.sourceProjectId || projectId;
+      if (owner && ref.relativePath && !/^(https?:|data:|blob:)/.test(ref.relativePath)) {
+        const qs = new URLSearchParams({ path: cloudAssetId(ref.relativePath) });
+        const cleanName = (filename || ('name' in ref && typeof ref.name === 'string' ? ref.name : '')).trim();
+        if (cleanName) qs.set('filename', cleanName);
+        const signed = await request<{ url: string; attachmentReady?: boolean }>(
+          `/projects/${encodeURIComponent(owner)}/assets/download-url?${qs.toString()}`,
+          { cache: 'no-store' },
+        );
+        return { url: signed.url, attachmentReady: Boolean(signed.attachmentReady) };
+      }
+      const fallback = this.getAssetFileUrl(projectId, asset);
+      return { url: fallback, attachmentReady: false };
+    }
+    return { url: this.getAssetFileUrl(projectId, asset), attachmentReady: true };
+  },
+
   async assetFileExists(projectId: string, relativePath: string, signal?: AbortSignal): Promise<boolean> {
     const url = buildAssetUrl(projectId, { relativePath: isCloud() ? cloudAssetId(relativePath) : relativePath }, apiUrl());
     if (!url) return false;
@@ -826,6 +857,7 @@ export const api = {
     category?: WorkflowTemplate['category'];
     aspectRatio?: AspectRatio;
     tags?: string[];
+    sourceProjectId?: string;
     nodes: CanvasNode[];
     edges: CanvasEdge[];
   }): Promise<WorkflowTemplate> {
