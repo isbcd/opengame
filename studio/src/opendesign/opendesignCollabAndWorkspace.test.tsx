@@ -14,6 +14,7 @@ import { CloudCommentStream } from '../../../packages/opendesign-studio/src/comm
 import { useCloudComments, type CloudCommentScope } from '../../../packages/opendesign-studio/src/comments/useCloudComments';
 import { teamConsoleUrl } from '../../../packages/opendesign-studio/src/components/EntryNavRail';
 import { CloudDesignLanding } from '../../../packages/opendesign-studio/src/components/cloud/CloudDesignLanding';
+import { category as classifyDesignLandingCategory } from '../../../packages/opendesign-studio/src/components/cloud/design-landing-catalog';
 import { CloudProjectActions } from '../../../packages/opendesign-studio/src/components/cloud/CloudProjectActions';
 import { CloudStudio } from '../../../packages/opendesign-studio/src/components/cloud/CloudStudio';
 import { projectMoveCopy } from '../../../packages/opendesign-studio/src/components/cloud/project-move-copy';
@@ -2117,5 +2118,28 @@ describe('OPEND-8490 & OPEND-8489 Design catalog SWR cache, Remix seed reuse, an
       clearDesignCloudCaches();
       fetchSpy.mockRestore();
     }
+  });
+
+  it('classifies web-clone templates under web-clone instead of prototype when scenario is web-clone (OPEND-8501)', () => {
+    expect(
+      classifyDesignLandingCategory({
+        templateId: 'web-clone',
+        title: 'Web Clone',
+        entryPath: 'index.html',
+        builtIn: true,
+        mode: 'prototype',
+        scenario: 'web-clone',
+      }),
+    ).toBe('web-clone');
+    expect(
+      classifyDesignLandingCategory({
+        templateId: 'saas-landing',
+        title: 'SaaS Landing',
+        entryPath: 'index.html',
+        builtIn: true,
+        mode: 'prototype',
+        scenario: 'marketing',
+      }),
+    ).toBe('prototype');
   });
 });

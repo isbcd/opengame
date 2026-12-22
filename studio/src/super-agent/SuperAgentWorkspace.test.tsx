@@ -13547,3 +13547,205 @@ it('resolves a followed building placeholder through the collapse map when retur
   expect(document.querySelector('.om-sa-build-wait-banner')).toBeNull();
   expect(readBuildWait()).toBeNull();
 });
+
+it('auto-opens the right preview viewer when a standalone image finishes generating and respects explicit close (OPEND-8538)', async () => {
+  const imageChatId = '85380000-0000-4000-8000-000000000001';
+  const runningChat: SuperAgentChat = {
+    ...sampleChat,
+    id: imageChatId,
+    intent: 'poster',
+    projectKind: 'workspace',
+    state: 'running',
+    approvals: [],
+    messages: [{ id: 'u-1', role: 'user', text: 'Generate a purple kitten image', createdAt: 1000 }],
+    artifacts: [],
+    activeArtifactId: undefined,
+  };
+  const fallback = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${SUPER_AGENT_API}/chats/${imageChatId}`) {
+      return Response.json({ conversation: runningChat });
+    }
+    return fallback(input, init);
+  });
+
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <SuperAgentWorkspace
+        active
+        chatId={imageChatId}
+        onChatIdChange={vi.fn()}
+        onOpenDesignProject={vi.fn()}
+        onOpenMotionProject={vi.fn()}
+        onOpenAsset={vi.fn()}
+        onOpenBrandKit={vi.fn()}
+        onOpenAgentSettings={vi.fn()}
+        onOpenMcp={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  await flush();
+  expect(container.querySelector('.om-sa-viewer')).toBeNull();
+
+  // Standalone generated image arrives via live SSE (pilot-asset card without explicit presentation message).
+  const generatedImage: SuperAgentArtifact = {
+    id: `pilot-asset:${imageChatId}:assets/purple-kitten.png`,
+    kind: 'asset-image',
+    title: 'Purple Kitten',
+    filePath: 'assets/purple-kitten.png',
+    url: '/cloud-api/super-agent/chats/85380000/files?path=assets/purple-kitten.png',
+    previewUrl: '/cloud-api/super-agent/chats/85380000/files?path=assets/purple-kitten.png',
+    createdAt: 2000,
+    updatedAt: 2000,
+    presentedAt: 2000,
+  };
+  const completedChat: SuperAgentChat = {
+    ...runningChat,
+    state: 'idle',
+    updatedAt: 2000,
+    artifacts: [generatedImage],
+    activeArtifactId: generatedImage.id,
+    messages: [
+      ...runningChat.messages,
+      { id: 'a-1', role: 'assistant', text: 'Purple kitten is ready in the preview panel on the right.', createdAt: 2001, artifactIds: [generatedImage.id] },
+    ],
+  };
+  await act(async () => {
+    for (const listener of MockEventSource.instances.at(-1)!.listeners.get('chat') ?? []) {
+      listener({ data: JSON.stringify(completedChat) } as MessageEvent);
+    }
+  });
+  await flush();
+
+  // Right preview viewer auto-opens displaying the generated image.
+  expect(container.querySelector('.om-sa-viewer')).not.toBeNull();
+  expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(generatedImage.url);
+
+  // Closing the viewer explicitly prevents subsequent metadata echoes from reopening it.
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close viewer"]')!.click());
+  await flush();
+  expect(container.querySelector('.om-sa-viewer')).toBeNull();
+
+  await act(async () => {
+    for (const listener of MockEventSource.instances.at(-1)!.listeners.get('chat') ?? []) {
+      listener({
+        data: JSON.stringify({
+          ...completedChat,
+          updatedAt: 3000,
+          artifacts: [{ ...generatedImage, presentedAt: 3000, updatedAt: 3000 }],
+        }),
+      } as MessageEvent);
+    }
+  });
+  await flush();
+  expect(container.querySelector('.om-sa-viewer')).toBeNull();
+});
+
+it('shows an unavailable-workspace hint and Back to home recovery button on 404/403 chat load failures without visibility 404 loops (OPEND-8539)', async () => {
+  const missingChatId = '85390000-0000-4000-8000-000000000001';
+  const fallback = globalThis.fetch;
+  let chatGets = 0;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${SUPER_AGENT_API}/chats/${missingChatId}`) {
+      chatGets += 1;
+      return new Response(JSON.stringify({ error: 'Conversation not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return fallback(input, init);
+  });
+
+  const onChatIdChange = vi.fn();
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <SuperAgentWorkspace
+        active
+        chatId={missingChatId}
+        onChatIdChange={onChatIdChange}
+        onOpenDesignProject={vi.fn()}
+        onOpenMotionProject={vi.fn()}
+        onOpenAsset={vi.fn()}
+        onOpenBrandKit={vi.fn()}
+        onOpenAgentSettings={vi.fn()}
+        onOpenMcp={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  await flush();
+
+  expect(chatGets).toBe(1);
+  expect(container.textContent).toContain('Could not load conversation');
+  expect(container.textContent).toContain('This conversation is unavailable or belongs to another workspace.');
+
+  // Visibility resync must not spam extra 404 GETs once a terminal 404/403 is observed.
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await flush();
+  expect(chatGets).toBe(1);
+
+  // Clicking Back to home clears the stale route cleanly.
+  const backHomeBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-empty-state button')]
+    .find(btn => btn.textContent?.includes('Back to home'));
+  expect(backHomeBtn).toBeTruthy();
+  await act(async () => backHomeBtn!.click());
+  await flush();
+  expect(onChatIdChange).toHaveBeenCalledWith(null, true);
+});
+
+it('exits a stale cloud conversation without issuing 404 GETs when the workspace identity switches (OPEND-8451)', async () => {
+  clearSuperAgentCache();
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('authenticated');
+  setPrivateSwrIdentity({ userId: 'u-8451', workspaceId: 'ws-a' });
+  onTestFinished(() => {
+    setCachedCloudDisklessMode(null);
+    setPrivateSwrIdentity(null);
+    clearSuperAgentCache();
+  });
+
+  const oldChatId = '84510000-0000-4000-8000-000000000001';
+  const fallback = globalThis.fetch;
+  const chatGetWorkspaces: string[] = [];
+  let activeWorkspace = 'ws-a';
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${SUPER_AGENT_API}/chats/${oldChatId}`) {
+      chatGetWorkspaces.push(activeWorkspace);
+      return activeWorkspace === 'ws-a'
+        ? Response.json({ conversation: { ...sampleChat, id: oldChatId } })
+        : new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+    }
+    return fallback(input, init);
+  });
+
+  const onChatIdChange = vi.fn();
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <SuperAgentWorkspace
+        active
+        chatId={oldChatId}
+        onChatIdChange={onChatIdChange}
+        onOpenDesignProject={vi.fn()}
+        onOpenMotionProject={vi.fn()}
+        onOpenAsset={vi.fn()}
+        onOpenBrandKit={vi.fn()}
+        onOpenAgentSettings={vi.fn()}
+        onOpenMcp={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  await flush();
+  expect(chatGetWorkspaces).toEqual(['ws-a']);
+
+  // Switching to ws-b while oldChatId is still mounted exits to /agent without refetching oldChatId under ws-b.
+  activeWorkspace = 'ws-b';
+  await act(async () => {
+    setPrivateSwrIdentity({ userId: 'u-8451', workspaceId: 'ws-b' });
+  });
+  await flush();
+
+  expect(onChatIdChange).toHaveBeenCalledWith(null, true);
+  expect(chatGetWorkspaces).toEqual(['ws-a']);
+  expect(container.textContent).not.toContain('Could not load conversation');
+});
