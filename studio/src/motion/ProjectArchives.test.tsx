@@ -85,6 +85,16 @@ it('exports the selected project from an opened menu and retries with the same r
   expect(JSON.parse(vi.mocked(motionApi).mock.calls[1][1]!.body as string)).toEqual(first);
 });
 
+it('explains an unparseable composition and offers retry without downloading a ZIP', async () => {
+  const reason = 'Cannot read composition HTML. Check the root element in index.html and its linked compositions.';
+  vi.mocked(motionApi).mockRejectedValueOnce(new Error(reason));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Actions for First film"]')!.click());
+  await act(async () => menuItem('Export project').click());
+  expect(document.querySelector('.motion-feedback-layer')?.textContent).toContain('Could not export projects: ' + reason);
+  expect(button('Retry')).toBeTruthy();
+  expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled();
+});
+
 it('uploads ZIP bytes and reads the imported result without opening the new project', async () => {
   vi.mocked(motionApi).mockResolvedValue({ imported: [{ projectId: 'new' }] });
   const input = document.querySelector<HTMLInputElement>('input[type=file]')!;

@@ -1,4 +1,5 @@
 import { parseHTMLContent } from '@hyperframes/core/compiler';
+import { readCompositionTree } from './composition-error.ts';
 import { CANVAS_DIMENSIONS } from '@hyperframes/parsers';
 import {
   readDataDurationSeconds,
@@ -310,7 +311,7 @@ export function timelineInMemory(
       origin,
       startCache: new Map(),
     };
-    const subRows = topLevelElements(toDomStructureNode(subRoot)).map((node) => describeRow(subScope, node, 1));
+    const subRows = readCompositionTree(() => topLevelElements(toDomStructureNode(subRoot))).map((node) => describeRow(subScope, node, 1));
     return subRows
       .flatMap((row) => cutRow(row, slots))
       .sort((a, b) => a.absStart - b.absStart);
@@ -408,7 +409,7 @@ export function timelineInMemory(
   };
 
   const topRows = rootEl
-    ? topLevelElements(toDomStructureNode(rootEl))
+    ? readCompositionTree(() => topLevelElements(toDomStructureNode(rootEl)))
         .map((node) => describeRow(rootScope, node, 0))
         .sort((a, b) => a.absStart - b.absStart)
     : [];

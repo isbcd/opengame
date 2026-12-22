@@ -23,7 +23,7 @@ import {
   PRESIGNED_REDIRECT_HEADERS,
   formatFileVersion,
 } from '../etag.ts';
-import { PREVIEW_BRIDGE_SCRIPT, PREVIEW_BRIDGE_VERSION } from '../engine/preview-bridge.ts';
+import { PREVIEW_BRIDGE_SCRIPT, PREVIEW_BRIDGE_VERSION, previewBuildFailureScript } from '../engine/preview-bridge.ts';
 import { createPreviewBridgeAssets } from './preview-bridge-assets.ts';
 import { PreviewBuildBusy, PreviewDocumentCache } from '../engine/preview-document-cache.ts';
 import { previewSceneFragment } from '../engine/preview-scene-fragment.ts';
@@ -108,13 +108,14 @@ function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function previewErrorHtml(message: string): string {
+function previewErrorHtml(message: string, script = ''): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Preview Error</title></head>
 <body style="margin:0;padding:24px;background:#111827;color:#f9fafb;font-family:system-ui,sans-serif;">
   <h2 style="margin:0 0 8px;font-size:16px;">Preview unavailable</h2>
   <pre style="white-space:pre-wrap;font-size:13px;color:#fca5a5;">${escapeHtml(message)}</pre>
+  ${script ? `<script>${script}</script>` : ''}
 </body>
 </html>`;
 }
@@ -317,10 +318,15 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
         if (assetBase) return c.html(createPreviewBuildBusyHtml(projectId, retryAfterSeconds, studioOrigin), 503);
         return c.json({ error: 'Preview builders are busy.' }, 503);
       }
-      if (compPath !== undefined) throw error;
       c.header('Cache-Control', 'no-store');
-      c.header('Content-Type', 'text/html; charset=utf-8');
-      return c.body(previewErrorHtml(error instanceof Error ? error.message : 'Preview bundling failed'), 500);
+      if (assetBase && !sceneFile) {
+        const script = previewBuildFailureScript(projectId, studioOrigin);
+        return c.html(previewErrorHtml('Preview failed to load', script), 500);
+      }
+      if (compPath !== undefined) throw error;
+      const message = error instanceof TypeError || error instanceof RangeError ? 'Preview failed to load'
+        : error instanceof Error ? error.message : 'Preview bundling failed';
+      return c.html(previewErrorHtml(message), 500);
     }
   }
 
