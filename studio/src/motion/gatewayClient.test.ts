@@ -173,23 +173,22 @@ describe.each(['account/summary', 'account/summary?refresh=true'])('%s', path =>
     '',
   ];
 
-  it.each(htmlBodies)('treats static HTML as a guest response (%s)', async body => {
-    setCachedCloudDisklessMode(false);
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
-    })));
-    await expect(gatewayRequest(path)).resolves.toEqual({});
-  });
-
-  it.each(htmlBodies)('rejects cloud HTML without reporting a guest (%s)', async body => {
-    setCachedCloudDisklessMode(true);
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
-    })));
-    await expect(gatewayRequest(path)).rejects.toThrow(SyntaxError);
-  });
-
   describe.each([false, true])('cloud mode %s', cloud => {
+    it.each(htmlBodies)('allows the HTML guest fallback only on static hosts (%s)', async body => {
+      setCachedCloudDisklessMode(cloud);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      })));
+      if (cloud) await expect(gatewayRequest(path)).rejects.toThrow(SyntaxError);
+      else await expect(gatewayRequest(path)).resolves.toEqual({});
+    });
+
+    it('rejects an empty response with no content type', async () => {
+      setCachedCloudDisklessMode(cloud);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(null)));
+      await expect(gatewayRequest(path)).rejects.toThrow(SyntaxError);
+    });
+
     it.each(['', '{"authenticated":'])('rejects an invalid JSON summary (%s)', async body => {
       setCachedCloudDisklessMode(cloud);
       vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
