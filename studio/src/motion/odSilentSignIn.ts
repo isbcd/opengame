@@ -1,3 +1,4 @@
+import { beginLegacyHandoff } from '../utils/chunkLoadRecovery';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { dispatchPrivateAccountChanged } from './swrCache';
 import { useSyncExternalStore } from 'react';
@@ -239,7 +240,13 @@ function navigateToHandoff(passthrough: boolean): void {
   }
   // Only this tab accepts the drafts the hand-off brings back (`applyDraftCarry` consumes the marker).
   expectDraftCarry(storage);
-  odSilentSignInPage.navigate(apiPath(`${OD_LEGACY_HANDOFF_START_PATH}?${params}`, base));
+  const release = beginLegacyHandoff();
+  try {
+    odSilentSignInPage.navigate(apiPath(`${OD_LEGACY_HANDOFF_START_PATH}?${params}`, base));
+  } catch (error) {
+    release();
+    throw error;
+  }
 }
 
 /**
