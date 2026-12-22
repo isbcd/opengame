@@ -178,14 +178,6 @@ it('dedupes either channel order while the refresh is pending', async () => {
   }
 });
 
-type ResumeSignal = 'focus' | 'visibilitychange' | 'pageshow';
-
-function returnToTab(signal: ResumeSignal) {
-  const target: EventTarget = signal === 'visibilitychange' ? document : window;
-  const event = signal === 'pageshow' ? new PageTransitionEvent(signal, { persisted: true }) : new Event(signal);
-  target.dispatchEvent(event);
-}
-
 function expectLogoutEffects(confirmed: boolean) {
   expect(safeLocalStorage()!.getItem(OD_SILENT_SIGNIN_OPT_OUT_KEY)).toBe(confirmed ? '1' : null);
   expect(safeSessionStorage()!.getItem(ONETAP_SUPPRESSED_ONCE_KEY)).toBe(confirmed ? '1' : null);
@@ -212,48 +204,6 @@ async function mountAccount() {
   expectLogoutEffects(false);
   return { host, root };
 }
-
-it.each(['focus', 'visibilitychange', 'pageshow'] as const)('verifies a missed console logout on %s before any login attempt', async signal => {
-  const { host, root } = await mountAccount();
-  try {
-    const before = summaryReads();
-    const response = deferred<unknown>();
-    hooks.request.mockImplementation(() => response.promise);
-    // The console changed the cookie while this tab was suspended. No broadcast reached Studio.
-    await act(async () => { returnToTab(signal); });
-    expect(summaryReads()).toBeGreaterThan(before);
-    expectLogoutEffects(false);
-    await act(async () => { response.resolve({ authenticated: false }); });
-    expectLogoutEffects(true);
-    expect(host.textContent).toBe('');
-    expect(getPrivateSwrIdentity()).toBeNull();
-  } finally {
-    act(() => root.unmount());
-  }
-});
-
-it('keeps a new login when the suspended tab receives a late guest response', async () => {
-  const { host, root } = await mountAccount();
-  const site = new BroadcastChannel(OD_SESSION_CHANNEL_NAME);
-  try {
-    const stale = deferred<unknown>();
-    hooks.request.mockImplementationOnce(() => stale.promise);
-    await act(async () => { returnToTab('focus'); });
-    hooks.request.mockResolvedValue({ authenticated: true, user: { id: 'u2', displayName: 'B' } });
-    await act(async () => {
-      site.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'login' });
-      await settle();
-    });
-    expect(host.textContent).toContain('B');
-    await act(async () => { stale.resolve({ authenticated: false }); });
-    expectLogoutEffects(false);
-    expect(getPrivateSwrIdentity()).toBe('u2:default');
-    expect(host.textContent).toContain('B');
-  } finally {
-    site.close();
-    act(() => root.unmount());
-  }
-});
 
 it.each(['same owner', 'failure', 'switch', 'logout'])('keeps drafts until changed is verified (%s)', async result => {
   const { host, root } = await mountAccount();

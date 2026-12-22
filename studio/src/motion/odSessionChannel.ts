@@ -1,5 +1,4 @@
 import { readPublicBase } from '../../../shared/public-base';
-import { getPrivateSwrIdentity } from './swrCache';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { postMergedStudioLogout, postAmrSessionAction, resolveAmrSession, type StudioSignoutOwner } from '../api/amrSession';
 
@@ -39,7 +38,7 @@ function openChannel(): BroadcastChannel | null {
   try {
     channel = new BroadcastChannel(OD_SESSION_CHANNEL_NAME);
   } catch {
-    // fail-open: without a channel the pages re-read their session on the next focus or request as before.
+    // fail-open: without a channel the next account request can still verify the session.
     channel = null;
   }
   return channel;
@@ -320,33 +319,6 @@ export function subscribeMergedSessionChanges(
   return () => {
     unsubscribeOdSession();
     unsubscribeAmrSession();
-  };
-}
-
-// A tab return requests verification only. Login subscribers must never re-arm a silent probe for it.
-export function subscribeMergedSessionReturn(revalidate: () => void, hadSession: () => boolean): () => void {
-  const merged = !!readPublicBase();
-  if (typeof window === 'undefined' || (!merged && !readAmrSignoutConfig())) return () => {};
-  const onFocus = () => {
-    if (getPrivateSwrIdentity() || hadSession()) revalidate();
-  };
-  const onRestore = (event: PageTransitionEvent) => {
-    if (!event.persisted) return;
-    if (merged) revalidate();
-    else onFocus();
-  };
-  const onVisible = () => {
-    if (document.visibilityState !== 'visible') return;
-    if (merged && !amrChannel) revalidate();
-    else onFocus();
-  };
-  window.addEventListener('focus', onFocus);
-  window.addEventListener('pageshow', onRestore);
-  document.addEventListener('visibilitychange', onVisible);
-  return () => {
-    window.removeEventListener('focus', onFocus);
-    window.removeEventListener('pageshow', onRestore);
-    document.removeEventListener('visibilitychange', onVisible);
   };
 }
 

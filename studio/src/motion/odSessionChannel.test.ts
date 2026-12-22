@@ -16,7 +16,6 @@ import {
   signOutMergedSiteAmrSessionBeforeNavigation,
   subscribeAmrAuthSessionChanges,
   subscribeMergedSessionChanges,
-  subscribeMergedSessionReturn,
   subscribeOdSessionChanges,
   type OdSessionChangedMessage,
 } from './odSessionChannel';
@@ -611,27 +610,6 @@ it('skips AMR sign-out when account resolve has no current session', async () =>
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it('revalidates restored pages and visible tabs without a working channel', () => {
-  useAmrMergedSite();
-  vi.stubGlobal('BroadcastChannel', undefined);
-  const revalidate = vi.fn();
-  const page = vi.spyOn(window, 'addEventListener');
-  const visibility = vi.spyOn(document, 'addEventListener');
-  const unsubscribe = subscribeMergedSessionReturn(revalidate, () => false);
-  try {
-    const restore = page.mock.calls.find(([name]) => name === 'pageshow')?.[1] as EventListener;
-    const visible = visibility.mock.calls.find(([name]) => name === 'visibilitychange')?.[1] as EventListener;
-    restore(new PageTransitionEvent('pageshow', { persisted: true }));
-    visible(new Event('visibilitychange'));
-    expect(revalidate).toHaveBeenCalledTimes(2);
-  } finally {
-    unsubscribe();
-    page.mockRestore();
-    visibility.mockRestore();
-    vi.unstubAllGlobals();
-  }
-});
-
 it.each([
   ['app-1', 'app-2'],
   ['app-2', 'app-1'],
@@ -732,61 +710,4 @@ it.each(['app-1', 'app-2'])('uses the legacy owner for both logout targets when 
   const posts = fetcher.mock.calls.filter(([url, init]) => url !== logout && init?.method === 'POST');
   expect(posts.map(([, init]) => JSON.parse(String(init?.body)))).toEqual(appUserId === 'app-1'
     ? [{ expectedAppUserId: 'app-1', expectedSessionId: 'sess-1' }] : []);
-});
-
-it('rechecks a signed-in legacy tab on return after a merged-host logout without a shared channel', () => {
-  const meta = document.createElement('meta');
-  Object.assign(meta.dataset, {
-    legacyStudioOrigin: location.origin, mergedStudioLogout: 'https://site.example.test/studio/auth/logout',
-    amrSignoutEnabled: '1', amrSignoutOrigin: 'https://vela-api.example.test',
-  });
-  document.head.appendChild(meta);
-  const recheck = vi.fn();
-  const unsubscribe = subscribeMergedSessionReturn(recheck, () => true);
-  const target: EventTarget = window;
-  try {
-    target.dispatchEvent(new Event('focus'));
-    expect(recheck).toHaveBeenCalledExactlyOnceWith();
-    expect(fakeChannels.size).toBe(0);
-  } finally {
-    unsubscribe();
-    meta.remove();
-  }
-});
-
-it.each(['passthrough', 'split'])('verifies %s returns without AMR metadata or login notices', mount => {
-  useAmrMergedSite(false);
-  const meta = document.head.querySelector<HTMLMetaElement>('meta[name="od-public-base"]')!;
-  if (mount === 'passthrough') meta.dataset.auth = meta.dataset.api = meta.dataset.assets = meta.content;
-  const notice = vi.fn();
-  const recheck = vi.fn();
-  const unsubscribe = subscribeMergedSessionChanges(notice);
-  const stop = subscribeMergedSessionReturn(recheck, () => true);
-  const page: EventTarget = window, visibility: EventTarget = document;
-  try {
-    page.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false }));
-    expect(recheck).not.toHaveBeenCalled();
-    page.dispatchEvent(new Event('focus'));
-    visibility.dispatchEvent(new Event('visibilitychange'));
-    page.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
-    expect(recheck).toHaveBeenCalledTimes(3);
-    expect(notice).not.toHaveBeenCalled();
-    expect(fakeChannels.has(OD_AUTH_SESSION_CHANNEL_NAME)).toBe(false);
-    stop();
-    page.dispatchEvent(new Event('focus'));
-    expect(recheck).toHaveBeenCalledTimes(3);
-  } finally {
-    stop();
-    unsubscribe();
-  }
-});
-
-it('leaves a standalone application tab without legacy logout metadata alone', () => {
-  const recheck = vi.fn();
-  const stop = subscribeMergedSessionReturn(recheck, () => true);
-  const page: EventTarget = window;
-  try {
-    page.dispatchEvent(new Event('focus'));
-    expect(recheck).not.toHaveBeenCalled();
-  } finally { stop(); }
 });

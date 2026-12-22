@@ -19,7 +19,7 @@ import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
-import { announceOdSessionChange, bindStudioSignoutOwner, studioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, subscribeMergedSessionReturn, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
+import { announceOdSessionChange, bindStudioSignoutOwner, studioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
@@ -250,17 +250,15 @@ const DEFAULT_CLOUD_GUEST_ACCOUNT: CloudAccountSummary = Object.freeze({
 
 let hostedAccountSummary: CloudAccountSummary | null = null;
 let hostedAccountChange = 0;
-let pendingMergedSessionSignOut: { source: MergedSessionSource | 'resume' | null; consumed: boolean } | null = null;
+let pendingMergedSessionSignOut: { source: MergedSessionSource | null; consumed: boolean } | null = null;
 const hostedAccountListeners = new Set<() => void>();
-function publishHostedAccount(value: CloudAccountSummary | null, preserveLoginProtection = false) {
+function publishHostedAccount(value: CloudAccountSummary | null) {
   if (value !== null) pendingMergedSessionSignOut = null;
   if (value !== null) bindStudioSignoutOwner(value.state === 'signed-in' ? value.appUserId : null);
   if (value?.state === 'signed-in') {
     markOdSilentSignInResolved();
-    if (!preserveLoginProtection) {
-      if (!motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
-      noteOdSessionAccount(value.userId);
-    }
+    if (!motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
+    noteOdSessionAccount(value.userId);
   }
   hostedAccountSummary = value;
   setHostedSubscriptionAccount(value);
@@ -581,22 +579,21 @@ function rereadHostedAccount(): void {
   invalidateCloudBillingSummary();
   publishHostedAccount(null);
 }
-function checkMergedSession(state: MergedSessionState, source: MergedSessionSource | 'resume') {
+function checkMergedSession(state: MergedSessionState, source: MergedSessionSource) {
   const pending = pendingMergedSessionSignOut;
-  if (state === 'signed_out' && pending?.source && pending.source !== 'resume' && pending.source !== source && !pending.consumed) {
+  if (state === 'signed_out' && pending?.source && pending.source !== source && !pending.consumed) {
     pending.consumed = true;
     return;
   }
   const rechecking = state === 'changed' && (pending || hostedAccountSummary?.state === 'signed-in' || hadAuthenticatedSession());
   pendingMergedSessionSignOut = state === 'signed_out' || rechecking
-    ? { source: state === 'signed_out' || source === 'resume' ? source : null, consumed: false } : null;
+    ? { source: state === 'signed_out' ? source : null, consumed: false } : null;
   rereadHostedAccount();
   dispatchPrivateAccountChanged(false, true);
 }
 subscribeMergedSessionChanges(checkMergedSession, {
   isSignedOut: () => getHostedAccountState() === 'signed-out' && !hadAuthenticatedSession(),
 });
-subscribeMergedSessionReturn(() => checkMergedSession('changed', 'resume'), hadAuthenticatedSession);
 
 subscribeRemoteAccountChange(change => {
   if (change === 'signed-out') {
@@ -777,7 +774,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
           userId: value.userId ?? value.user?.email ?? 'signed-in', workspaceId: value.activeWorkspace?.id ?? 'default',
         } : null);
       }
-      if (cloud) publishHostedAccount(value, checkingLogout?.source === 'resume' && !identityChanged);
+      if (cloud) publishHostedAccount(value);
       else setLocalAccount(value);
       setError(false);
       if (identityChanged) {
