@@ -24,6 +24,12 @@ import {
   type DesignProjectSummary, type DesignSystemSummary, type DesignTemplate, type DesignTemplateProjectInput,
   type DesignTrashedProjectSummary,
 } from '../../providers/design-cloud-client';
+import {
+  peekCachedDesignSystems,
+  peekCachedDesignTemplates,
+  peekCachedWorkspaceProjects,
+  setCachedWorkspaceProjects,
+} from '../../providers/design-cloud-cache';
 import { CloudDesignLanding } from './CloudDesignLanding';
 import {
   createDesignCloudProjectController, type DesignCloudProjectController, type DesignCloudSessionState,
@@ -162,13 +168,15 @@ function Projects({
   const [revision, refresh] = useState(0);
   const [catalogAttempt, retryCatalog] = useState(0);
   const reload = () => refresh(n => n + 1);
-  const [projects, setProjects] = useState<DesignProjectSummary[]>();
+  const [projects, setProjects] = useState<DesignProjectSummary[] | undefined>(() =>
+    client.workspaceId === 'guest' ? [] : peekCachedWorkspaceProjects(client.workspaceId, client.workspaceMemberId),
+  );
   const [trashedProjects, setTrashedProjects] = useState<DesignTrashedProjectSummary[]>();
   const [trashBusyId, setTrashBusyId] = useState<string | null>(null);
   const [trashErrorMessage, setTrashErrorMessage] = useState('');
   const [pendingPermanentDelete, setPendingPermanentDelete] = useState<DesignTrashedProjectSummary | null>(null);
-  const [templates, setTemplates] = useState<DesignTemplate[]>([]);
-  const [designSystems, setDesignSystems] = useState<DesignSystemSummary[]>([]);
+  const [templates, setTemplates] = useState<DesignTemplate[]>(() => peekCachedDesignTemplates() ?? []);
+  const [designSystems, setDesignSystems] = useState<DesignSystemSummary[]>(() => peekCachedDesignSystems() ?? []);
   const [creating, setCreating] = useState<string>();
   const [error, setError] = useState(false);
   const [listError, setListError] = useState(false);
@@ -178,11 +186,14 @@ function Projects({
 
   useEffect(() => {
     let current = true;
-    void client.listTemplates().then(catalog => {
+    const force = catalogAttempt > 0;
+    // Fetch static templates and bundled design systems in parallel, backed by the SWR cache so
+    // switching left-sidebar tabs back to Design Studio renders instantaneously without flicker (OPEND-8490).
+    void client.listTemplates({ force }).then(catalog => {
       if (!current) return;
       setTemplates(catalog);
       if (catalog.some(item => item.builtIn)) {
-        void client.listDesignSystems().then(list => {
+        void client.listDesignSystems({ force }).then(list => {
           if (current && Array.isArray(list)) setDesignSystems(list);
         }).catch(() => {
           // Hosts without bundled design-systems remain usable.
@@ -205,11 +216,14 @@ function Projects({
       setListError(false);
       return;
     }
+    const cached = peekCachedWorkspaceProjects(client.workspaceId, client.workspaceMemberId);
+    if (cached) setProjects(cached);
     let current = true;
     void client.listProjects().then(list => {
       if (!current) return;
       recheckingAccess.current = false;
       setListError(false);
+      setCachedWorkspaceProjects(client.workspaceId, client.workspaceMemberId, list);
       setProjects(list);
     }, cause => {
       if (!current) return;
@@ -578,10 +592,13 @@ function ProjectSession({
 
   useEffect(() => {
     let live = true;
+    let lostReported = false;
     denialRechecked.current = false;
     const session = createDesignCloudProjectController({
       client, projectId,
+      adaptivePolling: context.workspaceType === 'personal',
       onStateChange: next => {
+        if (!next.hasUnsavedChanges && !unsavedNotesRef.current) lostReported = false;
         onUnsavedDraftChange?.(next.hasUnsavedChanges || unsavedNotesRef.current);
         setState(next);
       },
@@ -613,13 +630,38 @@ function ProjectSession({
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (session.hasUnsavedChanges || unsavedNotesRef.current) { event.preventDefault(); event.returnValue = true; }
     };
+    const onPageHide = (event: PageTransitionEvent) => {
+      // Pages entering bfcache keep their editor state and unsaved drafts intact.
+      if (event.persisted || lostReported) return;
+      const failure = session.getLastSaveFailure();
+      if (!failure) return;
+      const hasMatchingUnsavedDraft =
+        failure.saveMode === 'visual'
+          ? session.hasUnsavedChanges
+          : unsavedNotesRef.current || session.hasUnsavedChanges;
+      if (!hasMatchingUnsavedDraft) return;
+      lostReported = true;
+      try {
+        workbenchHost()?.track('editor_save_failed', {
+          studio: 'design',
+          save_mode: failure.saveMode,
+          ...(failure.statusCode !== undefined ? { status_code: failure.statusCode } : {}),
+          error_code: failure.errorCode,
+          unsaved_changes_lost: true,
+        });
+      } catch {
+        // fail-open: draft-loss telemetry must never interfere with page teardown
+      }
+    };
     window.addEventListener('beforeunload', beforeUnload);
+    window.addEventListener('pagehide', onPageHide);
     const unregister = registerNavigationGuard(() => !(session.hasUnsavedChanges || unsavedNotesRef.current) || window.confirm(discard.current));
     return () => {
       live = false;
       session.dispose();
       unregister();
       window.removeEventListener('beforeunload', beforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
     };
   }, [client, projectId, attempt, refreshSession, onUnsavedDraftChange]);
 
@@ -732,7 +774,9 @@ function ProjectSession({
         }
       }}
       onUnsavedNotesChange={dirtyNotes => {
+        const wasDirty = unsavedNotesRef.current;
         unsavedNotesRef.current = dirtyNotes;
+        if (wasDirty && !dirtyNotes) controller.clearSaveFailure('manual');
         onUnsavedDraftChange?.(controller.hasUnsavedChanges || dirtyNotes);
       }}
       cloud={{

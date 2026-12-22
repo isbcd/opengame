@@ -597,6 +597,7 @@
 }
 .annotateOverlay { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none; }
 .annotateComposer {
+  box-sizing: border-box;
   width: min(320px, calc(100% - 16px));
   max-height: calc(100% - 16px);
   overflow: auto;
@@ -604,19 +605,47 @@
   border-radius: 16px;
   border: 1px solid var(--line);
   background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
-.annotateComposer { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
 .annotateComposer textarea {
+  display: block;
+  box-sizing: border-box;
+  flex: 0 0 auto;
   width: 100%;
   min-height: 76px;
+  margin: 0;
   padding: var(--motion-space-8) var(--motion-space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--motion-radius-editor-control, 10px);
   font: inherit;
   line-height: 1.5;
   resize: none;
 }
-.annotateComposer .row:last-child { flex-direction: row-reverse; }
+.annotateComposer .row:last-child {
+  flex: 0 0 auto;
+  flex-direction: row-reverse;
+  padding-top: 2px;
+}
 
-.commentStream { height: 100%; gap: 8px; padding-bottom: 12px; }
+.commentStream {
+  --color-text-0: var(--text);
+  height: 100%;
+  gap: 8px;
+  padding-bottom: 12px;
+}
+.commentFilterTabs [data-slot="tabs-list"] {
+  width: 100%;
+}
+.commentFilterTabs [data-slot="tabs-trigger"] {
+  color: var(--text-muted);
+  transition: color 120ms ease;
+}
+.commentFilterTabs [data-slot="tabs-trigger"][aria-selected="true"] {
+  color: var(--text);
+  font-weight: 600;
+}
 .commentStream > .visualHeader { min-height: 40px; padding-top: 6px; }
 .commentStream [data-slot="tabs-list"] { border-block-end: 0; }
 .commentHeading { display: flex; align-items: center; gap: 8px; }

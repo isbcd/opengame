@@ -408,7 +408,7 @@ export function CloudCommentStream({
         <p className={editorStyles.notice} role="status">{copy.agentBusyNotice}</p>
       )}
 
-      <Tabs value={filter} variant="rounded" size="mini" onValueChange={value => {
+      <Tabs className={editorStyles.commentFilterTabs} value={filter} variant="rounded" size="mini" onValueChange={value => {
         if (value === 'all' || value === 'open' || value === 'resolved') handleSelectFilter(value);
       }}>
         <TabsList aria-label={copy.title}>
@@ -549,7 +549,7 @@ export function CloudCommentStream({
         </div>
       )}
 
-      {canWrite && selectedIds.size > 0 && (
+      {canWrite && filter !== 'resolved' && selectedIds.size > 0 && (
         <div className={editorStyles.visualFooter}>
           <span aria-live="polite">{copy.selectedCount(selectedIds.size)}</span>
           <CloudToolbarButton type="button" variant="secondary" label={copy.resolve} icon={<RiCheckboxCircleLine />}

@@ -70,6 +70,11 @@ import { handleMonetizationGateError } from '../motion/monetization/monetization
 import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { createDesignCloudClient, resolveDesignCloudRuntime } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
+import {
+  peekCachedDesignSession,
+  peekSeededDesignProjectDetailByProjectId,
+  prefetchDesignPreviewText,
+} from '../../../packages/opendesign-studio/src/providers/design-cloud-cache';
 import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import {
   getExternalPlayableGameById,
@@ -1091,13 +1096,12 @@ export function SuperAgentWorkspace({
     () => openTabIds.some(id => viewerArtifacts.find(item => item.id === id)?.kind === 'game-project'),
     [openTabIds, viewerArtifacts],
   );
+  // Follow the active artifact kind so non-game artifacts (e.g. generated images, videos, designs)
+  // never inherit Game Studio feed/topbar chrome from stale requestedMode or background game tabs (OPEND-8471).
   const viewerStudioMode: 'default' | 'game' =
-    requestedMode === 'game'
-    || activeChat?.intent === 'game'
-    || currentViewerArtifact?.kind === 'game-project'
-    || hasOpenGameTab
-      ? 'game'
-      : 'default';
+    currentViewerArtifact
+      ? (currentViewerArtifact.kind === 'game-project' ? 'game' : 'default')
+      : (requestedMode === 'game' || activeChat?.intent === 'game' || hasOpenGameTab ? 'game' : 'default');
   // The opening tab sets the split and sidebar breakpoint for this viewer session.
   // Keep the layout responsive without letting subsequent tabs move the divider.
   const prefersStage = viewerStudioMode === 'game'
@@ -2524,29 +2528,64 @@ export function SuperAgentWorkspace({
     void ArtifactBrowserPane.preload().catch(() => {});
 
     try {
-      // Reuse an existing conversation already bound to this design project so sidebar tasks never duplicate.
-      const existing = await listSuperAgentChats(projectId).catch(() => ({ conversations: [], externalTasks: [] }));
-      const linked = existing.conversations[0];
-      if (linked) {
-        const linkedArtifactId = `design:${projectId}`;
-        pendingDesignOpenRef.current = { chatId: linked.id, artifactId: linkedArtifactId };
-        handedOffDesignProjectRef.current = projectId;
-        setOpenTabIds(prev => (prev.includes(linkedArtifactId) ? prev : [...prev, linkedArtifactId]));
-        setActiveTabId(linkedArtifactId);
-        setViewerWidth(prev => prev ?? 720);
-        setViewerOpen(true);
-        onChatIdChange(linked.id, replace);
-        return;
-      }
-
+      const seeded = peekSeededDesignProjectDetailByProjectId(projectId);
       let resolvedTitle = t('Design Studio');
       let resolvedEntry = 'index.html';
-      const runtime = await resolveDesignCloudRuntime().catch(() => null);
-      if (runtime?.workspaceId) {
-        const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
-        const detail = await client.getProject(projectId).catch(() => null);
-        if (detail?.title?.trim()) resolvedTitle = detail.title.trim();
-        if (detail?.entryPath?.trim()) resolvedEntry = detail.entryPath.trim();
+      let prefetchClient: ReturnType<typeof createDesignCloudClient> | null = null;
+      let prefetchVersionId: string | undefined;
+
+      if (seeded?.justCreated) {
+        // Brand-new Remix/fork project: skip redundant chats lookup, /api/design/session,
+        // and duplicate GET /projects/{id}, and prefetch the entry file in parallel with POST /chats (OPEND-8489).
+        if (seeded.detail.title?.trim()) resolvedTitle = seeded.detail.title.trim();
+        if (seeded.detail.entryPath?.trim()) resolvedEntry = seeded.detail.entryPath.trim();
+        prefetchVersionId = seeded.detail.currentVersionId ?? undefined;
+        const cachedSession = peekCachedDesignSession();
+        const cachedMemberId = cachedSession?.workspaces?.find(
+          ws => ws.workspaceId === seeded.detail.workspaceId,
+        )?.workspaceMemberId;
+        prefetchClient = createDesignCloudClient(seeded.detail.workspaceId, undefined, cachedMemberId);
+      } else {
+        // Reuse an existing conversation already bound to this design project so sidebar tasks never duplicate.
+        // Run session lookup in parallel with the linked-chat check so opening an existing project avoids serial RTTs.
+        const [existing, runtime] = await Promise.all([
+          listSuperAgentChats(projectId).catch(() => ({ conversations: [], externalTasks: [] })),
+          resolveDesignCloudRuntime().catch(() => null),
+        ]);
+        const linked = existing.conversations[0];
+        if (linked) {
+          const linkedArtifactId = `design:${projectId}`;
+          pendingDesignOpenRef.current = { chatId: linked.id, artifactId: linkedArtifactId };
+          handedOffDesignProjectRef.current = projectId;
+          setOpenTabIds(prev => (prev.includes(linkedArtifactId) ? prev : [...prev, linkedArtifactId]));
+          setActiveTabId(linkedArtifactId);
+          setViewerWidth(prev => prev ?? 720);
+          setViewerOpen(true);
+          onChatIdChange(linked.id, replace);
+          return;
+        }
+
+        if (runtime?.workspaceId) {
+          const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
+          const detail = await client.getProject(projectId).catch(() => null);
+          if (detail?.title?.trim()) resolvedTitle = detail.title.trim();
+          if (detail?.entryPath?.trim()) resolvedEntry = detail.entryPath.trim();
+          prefetchClient = client;
+          prefetchVersionId = detail?.currentVersionId ?? undefined;
+        }
+      }
+
+      if (prefetchClient && /\.(html?|md|markdown)$/i.test(resolvedEntry)) {
+        const entryClient = prefetchClient;
+        const entryPath = resolvedEntry;
+        const entryVersionId = prefetchVersionId;
+        prefetchDesignPreviewText(
+          entryClient.workspaceId,
+          projectId,
+          entryVersionId,
+          entryPath,
+          () => entryClient.readPreviewFile(projectId, entryPath, { versionId: entryVersionId }).then(r => r.text()),
+        );
       }
 
       const now = Date.now();
@@ -3388,6 +3427,8 @@ export function SuperAgentWorkspace({
 
   const handlePlayWhileBuilding = useCallback(async (artifact: SuperAgentArtifact | null, intent: 'play' | 'follow' = 'play') => {
     if (!activeChat) return;
+    if (artifact && artifact.kind !== 'game-project') return;
+    if (!artifact && activeChat.intent !== 'game' && requestedMode !== 'game') return;
     const storageEpoch = getPrivateStorageEpoch();
     if (!isCurrentPrivateStorageEpoch(storageEpoch)) return;
     const artifactId = artifact ? (chatArtifacts.replaced.get(artifact.id) ?? artifact.id) : null;
@@ -3425,7 +3466,7 @@ export function SuperAgentWorkspace({
     });
     showToast(t('Your game keeps building. Swipe up or down to switch games — we’ll call you back when it’s ready.'), 'info', 'feedback');
     void handleSwitchFeedGame(next);
-  }, [activeChat, buildStartedAt, buildWait, chatArtifacts.replaced, gameFeed.currentGame, handleSwitchFeedGame, pickSurpriseGame, resolvedBuildWaitArtifactId, showToast, t]);
+  }, [activeChat, buildStartedAt, buildWait, chatArtifacts.replaced, gameFeed.currentGame, handleSwitchFeedGame, pickSurpriseGame, requestedMode, resolvedBuildWaitArtifactId, showToast, t]);
 
   const findBuildWaitArtifact = useCallback((artifacts: readonly SuperAgentArtifact[], targetId: string | null) => {
     if (!targetId) return undefined;
