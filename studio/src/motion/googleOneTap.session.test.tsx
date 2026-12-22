@@ -3,11 +3,16 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
-import { resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { resetPublicBaseCache } from '../../../shared/public-base';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+import { dispatchPrivateAccountChanged } from './swrCache';
+import { DEFAULT_READ_TIMEOUT_MS } from './requestTimeout';
+import { isOneTapAccountCheckPending } from './oneTapAccountCheck';
+import { getHostedAccountState, resetAccountSummaryCacheForTest, syncHostedAccountAfterSignIn, useAccountSummary } from './AccountSettings';
 import {
   MotionGoogleOneTap, resetOneTapStateForTests, type GoogleAccountsIdInitializeConfig,
 } from './googleOneTap';
-import { odSilentSignInFrame, resetOdSilentSignInForTest } from './odSilentSignIn';
+import { OD_SILENT_SIGNIN_TIMEOUT_MS, odSilentSignInPage, odSilentSignInFrame, resetOdSilentSignInForTest } from './odSilentSignIn';
 
 vi.mock('./entitlementModalBus', async original => ({
   ...await original<typeof import('./entitlementModalBus')>(),
@@ -21,6 +26,8 @@ const prompt = vi.fn(() => { visible = true; });
 const cancel = vi.fn(() => { visible = false; });
 const exchange = vi.fn();
 const summary = vi.fn();
+const session = vi.fn(async () => Response.json({ authenticated: false }));
+const challenge = vi.fn(async () => Response.json({ challengeId: 'test', nonce: 'test', clientId: 'test' }));
 const signedIn = { authenticated: true, user: { id: 'A', displayName: 'A' } };
 const age = () => 3000;
 
@@ -28,22 +35,23 @@ function Hosted({ pageAgeMs = age }) {
   const { account, error, refresh } = useAccountSummary();
   return <>
     <span>{account?.state}</span>
-    <MotionGoogleOneTap account={account} accountError={error} bfBannerVisible={false}
+    <MotionGoogleOneTap account={account} readAccountState={getHostedAccountState} accountError={error} bfBannerVisible={false}
       pageAgeMs={pageAgeMs} refreshAccount={refresh} />
   </>;
 }
 
 function visibility(state: DocumentVisibilityState) {
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
-  document.dispatchEvent(new Event('visibilitychange'));
+  document.body.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
 }
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
   vi.clearAllMocks();
-  localStorage.clear();
-  sessionStorage.clear();
+  summary.mockReset();
+  safeLocalStorage()?.clear();
+  safeSessionStorage()?.clear();
   resetOdSilentSignInForTest();
   resetAccountSummaryCacheForTest();
   setCachedCloudDisklessMode(true);
@@ -54,9 +62,12 @@ beforeEach(() => {
   } } };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (String(url).includes('account/summary')) return summary();
-    if (url === '/auth/session') return Response.json({ authenticated: false });
-    if (url === '/auth/one-tap/challenge') return Response.json({ challengeId: 'test', nonce: 'test', clientId: 'test' });
-    if (url === '/auth/one-tap') exchange();
+    if (url === '/auth/session') return session();
+    if (url === '/auth/one-tap/challenge') return challenge();
+    if (url === '/auth/one-tap') {
+      exchange();
+      return Response.json({ authenticated: true });
+    }
     return new Response(null, { status: 404 });
   }));
   const container = document.createElement('div');
@@ -101,9 +112,180 @@ it('retires a resumed guest prompt on sign-in and ignores its late callback', as
   await act(async () => visibility('visible'));
   expect(prompt).toHaveBeenCalledTimes(2);
   summary.mockResolvedValueOnce(Response.json(signedIn));
-  await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+  await act(async () => { dispatchPrivateAccountChanged(false); });
   expect(document.body.textContent).toBe('signed-in');
   await act(async () => callback({ credential: 'fixture' }));
   expect(exchange).not.toHaveBeenCalled();
   expect(visible).toBe(false);
+});
+
+it.each([500, 2500])('does not prompt when silent confirmation takes %i ms', async ms => {
+  const started = Date.now();
+  const pageAgeMs = () => Date.now() - started;
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(true);
+  summary.mockImplementationOnce(() => new Promise(resolve => {
+    setTimeout(() => resolve(Response.json(signedIn)), ms);
+  }));
+  await act(async () => root.render(<Hosted pageAgeMs={pageAgeMs} />));
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(document.body.textContent).toBe('signed-in');
+  expect(prompt).not.toHaveBeenCalled();
+});
+
+it.each(['error', 'timeout'])('recovers a confirmed guest after a summary %s', async reason => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(true);
+  if (reason === 'error') summary.mockRejectedValueOnce(new Error('Offline'));
+  else summary.mockReturnValueOnce(new Promise(() => {}));
+  summary.mockResolvedValueOnce(Response.json({ authenticated: false }));
+  await act(async () => root.render(<Hosted />));
+  if (reason === 'timeout') {
+    expect(prompt).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(DEFAULT_READ_TIMEOUT_MS));
+  }
+  expect(summary).toHaveBeenCalledTimes(2);
+  expect(isOneTapAccountCheckPending()).toBe(false);
+  expect(prompt).toHaveBeenCalledTimes(1);
+});
+
+it('releases a failed confirmation without treating an unknown session as a guest', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(true);
+  summary.mockRejectedValue(new Error('Offline'));
+  await act(async () => root.render(<Hosted />));
+  expect(isOneTapAccountCheckPending()).toBe(false);
+  expect(prompt).not.toHaveBeenCalled();
+  summary.mockResolvedValueOnce(Response.json(signedIn));
+  await act(async () => { dispatchPrivateAccountChanged(false); });
+  expect(document.body.textContent).toBe('signed-in');
+  expect(prompt).not.toHaveBeenCalled();
+});
+
+it('waits for the iframe timeout and then prompts immediately for a guest', async () => {
+  await act(async () => root.render(<Hosted />));
+  await act(async () => vi.advanceTimersByTimeAsync(OD_SILENT_SIGNIN_TIMEOUT_MS - 1));
+  expect(prompt).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(prompt).toHaveBeenCalledTimes(1);
+});
+
+it('does not prompt on the outgoing legacy handoff page and recovers after abandoned navigation', async () => {
+  const meta = document.createElement('meta');
+  meta.name = 'od-public-base';
+  meta.content = '/studio';
+  Object.assign(meta.dataset, { origin: location.origin, api: '/studio/_api/site', auth: '/studio/_api/game', assets: '/studio-assets/game/abc1234' });
+  document.head.append(meta);
+  resetPublicBaseCache();
+  try {
+    vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+    const navigate = vi.spyOn(odSilentSignInPage, 'navigate').mockImplementation(() => {});
+    await act(async () => root.render(<Hosted />));
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(prompt).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    expect(prompt).toHaveBeenCalledOnce();
+  } finally {
+    meta.remove();
+    resetPublicBaseCache();
+  }
+});
+
+it.each(['pagehide', 'hidden', 'unmount'])('cancels only the current prompt on %s', async event => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  await act(async () => root.render(<Hosted />));
+  expect(visible).toBe(true);
+  await act(async () => {
+    if (event === 'unmount') root.render(null);
+    else if (event === 'hidden') visibility('hidden');
+    else document.body.dispatchEvent(new PageTransitionEvent('pagehide', { bubbles: true }));
+  });
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(visible).toBe(false);
+  await act(async () => callback({ credential: 'fixture' }));
+  expect(exchange).not.toHaveBeenCalled();
+});
+
+it('keeps a signed-in reload quiet across visibility changes', async () => {
+  setCloudAuthHint('unknown');
+  summary.mockResolvedValueOnce(Response.json(signedIn));
+  await act(async () => root.render(<Hosted />));
+  await act(async () => visibility('hidden'));
+  await act(async () => visibility('visible'));
+  expect(document.body.textContent).toBe('signed-in');
+  expect(prompt).not.toHaveBeenCalled();
+});
+
+it('rechecks a returning tab through the challenge and refreshes a newly active session', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  await act(async () => root.render(<Hosted />));
+  await act(async () => visibility('hidden'));
+  challenge.mockResolvedValueOnce(Response.json({ code: 'SESSION_ACTIVE' }, { status: 409 }));
+  summary.mockResolvedValueOnce(Response.json(signedIn));
+  await act(async () => visibility('visible'));
+  expect(document.body.textContent).toBe('signed-in');
+  expect(prompt).toHaveBeenCalledOnce();
+  expect(visible).toBe(false);
+});
+
+it('keeps account A when a stale guest tab receives a Google credential for B', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  await act(async () => root.render(<Hosted />));
+  session.mockResolvedValueOnce(Response.json({ authenticated: true }));
+  summary.mockResolvedValueOnce(Response.json(signedIn));
+  await act(async () => callback({ credential: 'fixture-B' }));
+  expect(session).toHaveBeenCalledOnce();
+  expect(exchange).not.toHaveBeenCalled();
+  expect(document.body.textContent).toBe('signed-in');
+  expect(visible).toBe(false);
+});
+
+it('drops a pending credential probe when a popup confirms another session', async () => {
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(false);
+  const probe = Promise.withResolvers<Response>();
+  session.mockReturnValueOnce(probe.promise);
+  await act(async () => root.render(<Hosted />));
+  await act(async () => callback({ credential: 'fixture-B' }));
+  expect(session).toHaveBeenCalledOnce();
+  summary.mockResolvedValueOnce(Response.json(signedIn));
+  await act(async () => { await syncHostedAccountAfterSignIn(); });
+  await act(async () => probe.resolve(Response.json({ authenticated: false })));
+  expect(document.body.textContent).toBe('signed-in');
+  expect(exchange).not.toHaveBeenCalled();
+  expect(visible).toBe(false);
+});
+
+it('checks the current account again after the page-entry delay', async () => {
+  const readAccountState = vi.fn<() => 'signed-in' | 'signed-out'>(() => 'signed-out');
+  await act(async () => root.render(<MotionGoogleOneTap
+    account={{ state: 'signed-out', consoleUrl: '', authMode: 'oidc' }}
+    accountError={false} bfBannerVisible={false} refreshAccount={vi.fn()}
+    pageAgeMs={() => 0} readAccountState={readAccountState}
+  />));
+  expect(challenge).toHaveBeenCalledOnce();
+  readAccountState.mockReturnValue('signed-in');
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(prompt).not.toHaveBeenCalled();
+});
+
+it('keeps a newly rendered Google button active when the old prompt unmounts', async () => {
+  const button = document.createElement('div');
+  const renderButton = vi.fn();
+  const success = vi.fn();
+  window.google!.accounts!.id!.renderButton = renderButton;
+  const props = {
+    account: { state: 'signed-out', consoleUrl: '', authMode: 'oidc' } as const,
+    accountError: false, bfBannerVisible: false, refreshAccount: vi.fn(), pageAgeMs: age,
+  };
+  const explicit = <MotionGoogleOneTap key="button" {...props} explicitButton={button} onSuccess={success} />;
+  await act(async () => root.render(<MotionGoogleOneTap {...props} />));
+  const oldCallback = callback;
+  await act(async () => root.render(<><MotionGoogleOneTap {...props} />{explicit}</>));
+  expect(renderButton).toHaveBeenCalledOnce();
+  expect(cancel).toHaveBeenCalledOnce();
+  await act(async () => root.render(<>{explicit}</>));
+  expect(cancel).toHaveBeenCalledOnce();
+  await act(async () => oldCallback({ credential: 'old' }));
+  expect(exchange).not.toHaveBeenCalled();
+  await act(async () => callback({ credential: 'selected' }));
+  expect(exchange).toHaveBeenCalledOnce();
+  expect(session).not.toHaveBeenCalled();
+  expect(success).toHaveBeenCalledOnce();
 });

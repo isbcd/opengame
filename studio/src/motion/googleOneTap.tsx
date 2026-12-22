@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { normalizeDesktopHandoffPlanTier } from '../../../shared/desktop-auth-handoff';
 import { isCloudOneTapDisabled, isEmbeddedAuthEnabled, setCloudAuthHint } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
+import { browserRequest } from './diagnosticRequests';
 import { isOneTapAccountCheckPending, useOneTapAccountCheckPending } from './oneTapAccountCheck';
 import { isOdSilentSignInPending, optOutOfOdSilentSignIn, isOdSilentSignInOptedOut, useOdSilentSignInPending } from './odSilentSignIn';
 import type { CloudAccountSummary } from './AccountSettings';
@@ -754,6 +755,15 @@ export function useMotionGoogleOneTap({
     account.state === 'signed-out' &&
     account.authMode !== 'dev';
 
+  // A gateway timeout releases the shared check but leaves the previous guest
+  // snapshot unverified. Retry once on error and when this tab becomes visible.
+  useEffect(() => {
+    if (oneTapSupported && documentVisible && !explicitButton && accountError &&
+        accountRef.current?.state === 'signed-out' && !isOdSilentSignInOptedOut()) {
+      void refreshRef.current();
+    }
+  }, [accountError, documentVisible, oneTapSupported, explicitButton]);
+
   // Keep desktop anchor top offset synced with Black Friday banner state and viewport resizes.
   useEffect(() => {
     if (!eligible) {
@@ -982,8 +992,6 @@ export function useMotionGoogleOneTap({
         });
       }
 
-      if (isStale()) return;
-
       if (!stillGuest()) return settleWithoutSignIn();
       const isDesktopViewport = window.innerWidth >= ONETAP_DESKTOP_MIN_WIDTH;
       const currentDeviceType: 'desktop' | 'mobile' = isDesktopViewport ? 'desktop' : 'mobile';
@@ -1071,7 +1079,7 @@ export function useMotionGoogleOneTap({
                   })
                 : {};
               if (!explicitButton) {
-                const session = await fetch('/auth/session', {
+                const session = await browserRequest('/auth/session', {
                   credentials: 'same-origin', cache: 'no-store',
                   signal: createFetchSignal(abortController.signal, exchangeTimeoutMs),
                 });

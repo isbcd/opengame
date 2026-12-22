@@ -1444,6 +1444,12 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     assert.ok(logoutCookies.some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`) && c.includes('Max-Age=0')));
     assert.ok(logoutCookies.some((c) => c.startsWith(`${tab2CookieName}=`) && c.includes('Max-Age=0')));
     assert.ok(logoutCookies.some((c) => c.startsWith(`${ONETAP_CTX_COOKIE_NAME}=`) && c.includes('Max-Age=0')));
+
+    // A revoked cookie must not block a new login.
+    const afterLogout = await app.request('/auth/one-tap/challenge', {
+      method: 'POST', headers: activeHeaders, body: JSON.stringify({ attemptId: 'after-logout' }),
+    });
+    assert.equal(afterLogout.status, 200);
   });
 
   it('maps authoritative AMR membershipTier: null to free and attributes One Tap events to the server-resolved user in the PostHog sender', async () => {
@@ -3120,25 +3126,28 @@ it('retains the explicit GIS context until confirmation, cancels an unconfirmed 
       ...(challengeId ? { 'x-one-tap-challenge': challengeId } : {}),
     }, body: JSON.stringify(body) });
 
-  for (const terminal of ['cancel', 'finish'] as const) {
-    const challenge = await post('/auth/one-tap/challenge', { explicit: true });
+  let previousSession = '';
+  for (const terminal of ['cancel', 'finish', 'switch'] as const) {
+    const challenge = await post('/auth/one-tap/challenge', { explicit: true }, previousSession);
     assert.equal(challenge.status, 200);
     const { challengeId } = await challenge.json() as { challengeId: string };
     const name = oneTapChallengeCookieName(challengeId);
     const value = extractCookieValue(challenge.headers.getSetCookie(), name)!;
-    const exchange = await post('/auth/one-tap', { challengeId, idToken: 'fixture-token' }, `${name}=${value}`);
+    const exchange = await post('/auth/one-tap', { challengeId, idToken: 'fixture-token' }, `${name}=${value}; ${previousSession}`);
     assert.equal(exchange.status, 200);
     const issuedContext = exchange.headers.getSetCookie().find(header => header.startsWith(name + '='));
     assert.ok(issuedContext && !issuedContext.includes('Max-Age=0'), 'Explicit context survives exchange until account confirmation');
     const session = extractCookieValue(exchange.headers.getSetCookie(), SESSION_COOKIE_NAME)!;
     const cookie = `${name}=${value}; ${SESSION_COOKIE_NAME}=${session}`;
-    assert.equal((await post(`/auth/one-tap/${terminal}`, {}, cookie, challengeId)).status, 204);
+    const action = terminal === 'switch' ? 'finish' : terminal;
+    assert.equal((await post(`/auth/one-tap/${action}`, {}, cookie, challengeId)).status, 204);
     if (terminal === 'finish') {
       // Stale modal cleanup must not revoke a session whose confirmation completed.
       assert.equal((await post('/auth/one-tap/cancel', {}, cookie, challengeId)).status, 204);
     }
     const probe = await app.request('/auth/session', { headers: { Cookie: `${SESSION_COOKIE_NAME}=${session}` } });
     const status = await probe.json() as { authenticated: boolean };
-    assert.equal(status.authenticated, terminal === 'finish');
+    assert.equal(status.authenticated, terminal !== 'cancel');
+    if (terminal === 'finish') previousSession = `${SESSION_COOKIE_NAME}=${session}`;
   }
 });

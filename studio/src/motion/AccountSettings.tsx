@@ -525,7 +525,12 @@ async function readHostedAccountSummaryWithRaw(
       invalidateCloudBillingSummary();
     }
     const raw = await fetchCloudAccountSummary({ coalesce: true }, stamp);
-    return { account: normalizeAccountSummary(raw), raw, isBilling: false, silentSignedIn: true };
+    const account = normalizeAccountSummary(raw);
+    if (account.state === 'signed-out' && raw.authenticated !== false &&
+        !(raw.authenticated == null && raw.state === 'signed-out')) {
+      throw new Error('Unconfirmed account state after silent sign-in');
+    }
+    return { account, raw, isBilling: false, silentSignedIn: true };
   }
   return { account: signedOut, raw: null, isBilling: false, silentSignedIn: false, confirmedGuest };
 }
@@ -842,7 +847,8 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
           setCloudAuthHint('unknown');
         }
       }
-      void refresh(false, true);
+      const resumeOneTap = cloud && hostedAccountSummary?.state === 'signed-out' ? pauseAutomaticOneTap() : undefined;
+      void refresh(false, true).finally(resumeOneTap);
     };
     window.addEventListener('motion:account-changed', update);
     return () => {
