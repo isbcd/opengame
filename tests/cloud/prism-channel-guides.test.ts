@@ -184,14 +184,31 @@ test('loadPrismChannelSetupGuide falls back to seed guides on 404 or network err
   assert.ok(enFeishu.guide);
   assert.deepEqual(enFeishu.guide.modes.map((m) => m.id), ['console', 'cli']);
 
-  const discordFallback = await loadPrismChannelSetupGuide({
-    platform: 'discord',
-    locale: 'en-US',
-    environment: 'prod',
-    fetchImpl: networkErrorFetch,
-  });
-  assert.equal(discordFallback.source, 'seed-fallback');
-  assert.equal(discordFallback.guide, null);
+  const expectedDiscordImages = [
+    'https://r.open-design.ai/files/f9b4e03f353a906a507e2c13eeae77d34557882948e88c97c0a8c536c4398666',
+    'https://r.open-design.ai/files/94d9e9ed0032c931627938d77dec1ba263279378a71a11db152e1150602fb7cc',
+    'https://r.open-design.ai/files/d97fa39050366f58a4bea415f84171877a55eb90b15dde8c974fa56efc9ce8f7',
+    'https://r.open-design.ai/files/8182770ade0f4043796902267f6fa4dd65bb50a03883ec94af1eb67f2148440f',
+  ];
+  for (const locale of ['zh-CN', 'en-US'] as const) {
+    resetPrismChannelGuidesCacheForTests();
+    const discordGuide = await loadPrismChannelSetupGuide({
+      platform: 'discord',
+      locale,
+      environment: 'prod',
+      fetchImpl: networkErrorFetch,
+    });
+    assert.equal(discordGuide.source, 'seed-fallback');
+    assert.equal(discordGuide.locale, locale);
+    assert.ok(discordGuide.guide);
+    assert.deepEqual(discordGuide.guide.modes.map((m) => m.id), ['console']);
+    assert.deepEqual(
+      discordGuide.guide.modes[0].steps.map((s) => s.imageUrl),
+      expectedDiscordImages,
+    );
+    assert.ok(discordGuide.guide.pitfallCallout?.includes('Message Content Intent'));
+    assert.ok(discordGuide.guide.pitfallCallout?.includes('4014'));
+  }
 
   const expectedSlackImages = [
     'https://r.open-design.ai/files/13dba9eba751923729aabfaabcb0ac42f62a3bb475fc8d5e5c49ca87ee3ae6e6',
@@ -281,6 +298,16 @@ test('GET /setup-guide works without deps.service and validates platform', async
     assert.equal(slackBody.locale, 'zh-CN');
     assert.equal(slackBody.source, 'seed-fallback');
     assert.equal(slackBody.guide?.modes.length, 2);
+
+    const discordRes = await app.request(apiUrl('channels/setup-guide?platform=discord&locale=en-US'));
+    assert.equal(discordRes.status, 200);
+    const discordBody = await discordRes.json() as { platform: string; locale: string; source: string; guide: { modes: Array<{ id: string; steps: Array<{ imageUrl?: string }> }> } | null };
+    assert.equal(discordBody.platform, 'discord');
+    assert.equal(discordBody.locale, 'en-US');
+    assert.equal(discordBody.source, 'seed-fallback');
+    assert.equal(discordBody.guide?.modes.length, 1);
+    assert.equal(discordBody.guide?.modes[0].id, 'console');
+    assert.equal(discordBody.guide?.modes[0].steps.length, 4);
 
     const badRes = await app.request(apiUrl('channels/setup-guide?platform=wechat&locale=en-US'));
     assert.equal(badRes.status, 400);

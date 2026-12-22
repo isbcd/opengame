@@ -1009,4 +1009,74 @@ describe('ChannelSettings pure-cloud channel management', () => {
     expect(container.textContent).toContain('Discord Bot Setup Guide');
     expect(container.textContent).toContain('Enable Message Content Intent');
   });
+
+  it('loads Discord setup guide with all 4 Prism CDN images in both en-US and zh-CN', async () => {
+    const expectedDiscordImages = [
+      'https://r.open-design.ai/files/f9b4e03f353a906a507e2c13eeae77d34557882948e88c97c0a8c536c4398666',
+      'https://r.open-design.ai/files/94d9e9ed0032c931627938d77dec1ba263279378a71a11db152e1150602fb7cc',
+      'https://r.open-design.ai/files/d97fa39050366f58a4bea415f84171877a55eb90b15dde8c974fa56efc9ce8f7',
+      'https://r.open-design.ai/files/8182770ade0f4043796902267f6fa4dd65bb50a03883ec94af1eb67f2148440f',
+    ];
+    const seedGuides = (await import('../../../shared/prism-channel-guides-seed.json')).default;
+
+    for (const { uiLocale, guideLocale } of [
+      { uiLocale: 'en' as const, guideLocale: 'en-US' as const },
+      { uiLocale: 'zh-CN' as const, guideLocale: 'zh-CN' as const },
+    ]) {
+      resetChannelSetupGuideCacheForTests();
+      const requestedLocales: string[] = [];
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = (init?.method ?? 'GET').toUpperCase();
+          if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+            return jsonResponse({ channels: [] });
+          }
+          if (url.includes(apiUrl('channels/setup-guide')) && method === 'GET') {
+            const parsedUrl = new URL(url, 'https://studio.example.test');
+            requestedLocales.push(parsedUrl.searchParams.get('locale') ?? '');
+            return jsonResponse({
+              platform: 'discord',
+              locale: guideLocale,
+              resourceId: 'ada78771-216b-4f24-b793-d447137a382c',
+              source: 'seed-fallback',
+              guide: seedGuides[guideLocale].discord,
+            });
+          }
+          return jsonResponse({});
+        }),
+      );
+
+      act(() => root.unmount());
+      root = createRoot(container);
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale={uiLocale}>
+            <ChannelSettings />
+          </I18nProvider>,
+        );
+      });
+      await flushMicrotasks();
+
+      const discordCard = container.querySelector('.om-channel-catalog-card[data-platform="discord"]');
+      expect(discordCard).not.toBeNull();
+      await act(async () => {
+        (discordCard!.querySelector('button') as HTMLButtonElement).click();
+      });
+      await flushMicrotasks();
+
+      expect(requestedLocales).toContain(uiLocale);
+      expect(container.querySelector('.om-channel-guide')?.getAttribute('data-platform')).toBe('discord');
+      expect(container.textContent).toContain(seedGuides[guideLocale].discord.title);
+      expect(container.textContent).toContain('Message Content Intent');
+      expect(container.textContent).toContain('4014');
+
+      const renderedImgs = Array.from(
+        container.querySelectorAll<HTMLImageElement>('.om-channel-guide-thumb-img'),
+      ).map((img) => img.getAttribute('src'));
+      expect(renderedImgs).toEqual(expectedDiscordImages);
+    }
+  });
 });

@@ -245,6 +245,70 @@
           ]
         }
       ]
+    },
+    "discord": {
+      "title": "Discord 机器人接入指南",
+      "summary": "通过云端 Discord Gateway 长连接接入你的 Bot，无需公网 IP 或 Webhook 回调地址。只需 4 步在 Discord Developer Portal 创建应用、开启必要 Intent、生成 Bot Token 并邀请入服完成配对。",
+      "pitfallCallout": "必看避坑清单：必须在 Bot → Privileged Gateway Intents 中开启「Message Content Intent」并保存，否则 Discord Gateway 会以 4014 Disallowed Intents 关闭连接或返回空消息内容。此外，发起私聊（DM）配对前，你必须与该机器人至少同在一个 Discord 服务器（Guild）中。",
+      "modes": [
+        {
+          "id": "console",
+          "label": "Web 控制台（图文）",
+          "badge": "推荐",
+          "intro": "按以下 4 步在 Discord Developer Portal 完成应用创建、Intent 开启、令牌获取与 OAuth2 邀请入服。",
+          "steps": [
+            {
+              "stepNumber": 1,
+              "title": "创建 Discord 应用并确认基础信息",
+              "description": "打开 Discord Developer Portal，点击「New Application」创建应用。在 General Information 页面记录应用名称与 Application ID，以便后续核对。",
+              "note": "仅需创建应用即可，无需配置公网 Interactions Endpoint URL；云端将通过 Gateway 长连接接收消息。",
+              "imageUrl": "https://r.open-design.ai/files/f9b4e03f353a906a507e2c13eeae77d34557882948e88c97c0a8c536c4398666",
+              "imageAlt": "Discord Developer Portal 创建应用与 General Information 页面截图",
+              "checklist": [
+                "已创建 Discord Application",
+                "已确认 General Information 中的应用名称与 Application ID"
+              ]
+            },
+            {
+              "stepNumber": 2,
+              "title": "开启 Privileged Gateway Intent（Message Content Intent）并保存",
+              "description": "进入左侧「Bot」页面，向下滚动到「Privileged Gateway Intents」区域，开启「Message Content Intent」并点击页面底部的「Save Changes」保存。",
+              "note": "未开启 Message Content Intent 时，Gateway 会以 4014 Disallowed Intents 断开连接或收不到消息正文。",
+              "imageUrl": "https://r.open-design.ai/files/94d9e9ed0032c931627938d77dec1ba263279378a71a11db152e1150602fb7cc",
+              "imageAlt": "Discord Bot 页面开启 Message Content Intent 并保存截图",
+              "checklist": [
+                "已开启 Message Content Intent",
+                "已点击 Save Changes 保存设置"
+              ]
+            },
+            {
+              "stepNumber": 3,
+              "title": "重置并复制 Bot Token，在 OpenDesign 测试并保存",
+              "description": "仍在「Bot」页面，点击「Reset Token」生成并复制新的 Bot Token。回到本页将 Bot Token 填入表单，点击「测试连接 → 保存配置」。",
+              "note": "Bot Token 仅在重置后显示一次；请勿粘贴到群聊或提交到代码仓库，保存后将加密存储。",
+              "imageUrl": "https://r.open-design.ai/files/d97fa39050366f58a4bea415f84171877a55eb90b15dde8c974fa56efc9ce8f7",
+              "imageAlt": "Discord Bot 页面重置并复制 Bot Token 截图",
+              "checklist": [
+                "已通过 Reset Token 获取 Bot Token",
+                "已在本页完成「测试连接」并点击「保存配置」"
+              ]
+            },
+            {
+              "stepNumber": 4,
+              "title": "通过 OAuth2 邀请机器人入服并私聊 /claim 配对",
+              "description": "进入「OAuth2 → URL Generator」，勾选 bot scope，并在 Bot Permissions 中勾选消息收发、附件、Embed 与读取历史权限（Send Messages、Attach Files、Embed Links、Read Message History）。打开生成的邀请链接将机器人加入服务器，然后私聊机器人发送 /claim 完成配对。",
+              "note": "Discord 要求你与机器人至少共享一个服务器，才允许向机器人发送私聊（DM）。",
+              "imageUrl": "https://r.open-design.ai/files/8182770ade0f4043796902267f6fa4dd65bb50a03883ec94af1eb67f2148440f",
+              "imageAlt": "Discord OAuth2 URL Generator 勾选权限并邀请入服截图",
+              "checklist": [
+                "Scopes 已勾选 bot",
+                "Bot Permissions 已勾选 Send Messages、Attach Files、Embed Links、Read Message History",
+                "已将机器人邀请至至少一个服务器并在私聊发送 /claim 完成配对"
+              ]
+            }
+          ]
+        }
+      ]
     }
   },
   "en-US": {
@@ -488,6 +552,70 @@
                 "Bot Token starts with xoxb-",
                 "App-Level Token starts with xapp- with connections:write",
                 "Send /claim in DM to pair your account"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "discord": {
+      "title": "Discord Bot Setup Guide",
+      "summary": "Connect your Discord bot via cloud Discord Gateway—no public IP or webhook callback URL required. Follow 4 steps in the Discord Developer Portal to create the app, enable the required intent, copy the Bot Token, invite the bot, and pair via DM.",
+      "pitfallCallout": "Critical checklist: you MUST turn ON \"Message Content Intent\" under Bot -> Privileged Gateway Intents and save changes, otherwise Discord Gateway closes with 4014 Disallowed Intents or delivers empty message content. Also, you must share at least one Discord server (guild) with the bot before you can send it DMs.",
+      "modes": [
+        {
+          "id": "console",
+          "label": "Web Console (Visual)",
+          "badge": "Recommended",
+          "intro": "Follow these 4 steps in the Discord Developer Portal to create your application, enable intents, grab the Bot Token, and invite the bot to a server.",
+          "steps": [
+            {
+              "stepNumber": 1,
+              "title": "Create a Discord Application and review General Info",
+              "description": "Open the Discord Developer Portal and click New Application. On the General Information page, note your app name and Application ID for reference.",
+              "note": "No public Interactions Endpoint URL is needed—cloud delivery uses the Gateway WebSocket connection.",
+              "imageUrl": "https://r.open-design.ai/files/f9b4e03f353a906a507e2c13eeae77d34557882948e88c97c0a8c536c4398666",
+              "imageAlt": "Discord Developer Portal create application and General Information screenshot",
+              "checklist": [
+                "Created a new Discord Application",
+                "Confirmed app name and Application ID under General Information"
+              ]
+            },
+            {
+              "stepNumber": 2,
+              "title": "Enable Message Content Intent and save",
+              "description": "Open the Bot tab in the left sidebar, scroll to Privileged Gateway Intents, toggle Message Content Intent ON, and click Save Changes.",
+              "note": "Without Message Content Intent, the Gateway closes with 4014 Disallowed Intents or delivers empty message content.",
+              "imageUrl": "https://r.open-design.ai/files/94d9e9ed0032c931627938d77dec1ba263279378a71a11db152e1150602fb7cc",
+              "imageAlt": "Discord Bot page enable Message Content Intent and save screenshot",
+              "checklist": [
+                "Message Content Intent is toggled ON",
+                "Clicked Save Changes"
+              ]
+            },
+            {
+              "stepNumber": 3,
+              "title": "Reset & copy Bot Token, then Test & Save in OpenDesign",
+              "description": "On the Bot tab, click Reset Token and copy the new Bot Token. Return to this page, paste the token into the form, and click Test connection -> Save.",
+              "note": "Discord shows the Bot Token only once after resetting; never paste it in chat or commit it to Git—saved secrets are encrypted at rest.",
+              "imageUrl": "https://r.open-design.ai/files/d97fa39050366f58a4bea415f84171877a55eb90b15dde8c974fa56efc9ce8f7",
+              "imageAlt": "Discord Bot page reset and copy Bot Token screenshot",
+              "checklist": [
+                "Generated and copied the Bot Token via Reset Token",
+                "Ran Test connection and saved the channel on this page"
+              ]
+            },
+            {
+              "stepNumber": 4,
+              "title": "Invite via OAuth2 URL Generator and DM /claim to pair",
+              "description": "Open OAuth2 -> URL Generator, select the bot scope, and grant text, attachment, embed, and history permissions (Send Messages, Attach Files, Embed Links, Read Message History). Open the generated URL to invite the bot to a server, then DM the bot /claim to pair.",
+              "note": "Discord requires you to share at least one server with the bot before sending it direct messages.",
+              "imageUrl": "https://r.open-design.ai/files/8182770ade0f4043796902267f6fa4dd65bb50a03883ec94af1eb67f2148440f",
+              "imageAlt": "Discord OAuth2 URL Generator bot scope and permissions invite screenshot",
+              "checklist": [
+                "Selected the bot scope",
+                "Granted Send Messages, Attach Files, Embed Links, and Read Message History",
+                "Invited the bot to at least one server and sent /claim in DM"
               ]
             }
           ]
