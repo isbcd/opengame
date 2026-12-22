@@ -89,3 +89,32 @@ it('blocks before a queued storage notification and never promotes an unknown dr
   signIn('a');
   expect(readAuthPendingDraft()?.instruction).toBe('A');
 });
+
+it('keeps local and confirmed guest submissions available without local storage', async () => {
+  const { captureDraftOwner } = await import('./studioDraftSession');
+  setPrivateSwrIdentity(null);
+  vi.stubGlobal('localStorage', undefined);
+  try {
+    expect(captureDraftOwner()()).toBe(true);
+    setCachedCloudDisklessMode(true);
+    expect(captureDraftOwner()()).toBe(true);
+    save('guest');
+    expect(readAuthPendingDraft()?.instruction).toBe('guest');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('saves edits to a restored guest draft only under the first signed-in account', () => {
+  setCachedCloudDisklessMode(true);
+  setPrivateSwrIdentity(null);
+  savePersistedStudioDraft('image', { prompt: 'guest' });
+  const restored = readPersistedStudioDrafts().image;
+  signIn('a');
+  savePersistedStudioDraft('image', { ...restored, prompt: 'edited' });
+  expect(readPersistedStudioDrafts().image).toMatchObject({ owner: 'a:w', prompt: 'edited' });
+  signIn('b');
+  savePersistedStudioDraft('image', { prompt: 'B' });
+  savePersistedStudioDraft('image', { ...restored, prompt: 'late' });
+  expect(readPersistedStudioDrafts().image?.prompt).toBe('B');
+});

@@ -9,8 +9,8 @@ export const STUDIO_DRAFTS_STORAGE_KEY = CARRY_STUDIO_DRAFTS_KEY;
 export const GUEST_STUDIO_AUTOSUBMIT_KEY = 'om:guest-studio-autosubmit';
 export function draftOwner(): string | undefined {
   try {
-    const scope = getPrivateSwrIdentity();
-    if (safeLocalStorage()?.getItem(PRIVATE_SCOPE_STORAGE_KEY) !== scope) return;
+    const scope = getPrivateSwrIdentity(), shared = safeLocalStorage();
+    if (shared && shared.getItem(PRIVATE_SCOPE_STORAGE_KEY) !== scope) return;
     if (scope) return verifiedDraftIdentity === scope ? scope : undefined;
     if (!getCachedCloudDisklessMode()) return 'local';
     return verifiedDraftIdentity === null || isKnownCloudGuest() ? 'guest' : undefined;
@@ -90,10 +90,9 @@ function bindStudioStorage(storage: Storage, shared: Storage | null, scope: stri
   if (scope && JSON.parse(owner || 'null')?.[0] !== scope) {
     for (const key of sessionKeys) {
       const raw = storage.getItem(key + ':' + scope);
-      if (raw && !storage.getItem(key)) {
-        storage.setItem(key, raw);
-        storage.removeItem(key + ':' + scope);
-      }
+      if (!raw || storage.getItem(key)) continue;
+      storage.setItem(key, raw);
+      storage.removeItem(key + ':' + scope);
     }
   }
   if ((!owner || owner === guest) && scope) {

@@ -131,10 +131,11 @@ export function savePersistedStudioDraft(key: string, draft: unknown): void {
       delete current[key];
     } else {
       const record = draft as Record<string, unknown>;
-      if (record.owner && record.owner !== draftOwner()) return;
+      if (record.owner && record.owner !== draftOwner() && !(record.owner === 'guest' && record.guestDraftId && current[key]?.guestDraftId === record.guestDraftId)) return;
       // Persist only serializable creation fields (drop heavy Asset objects in `target`).
       const serializable: Record<string, unknown> = {
         owner: draftOwner(), modality: record.modality,
+        guestDraftId: current[key]?.guestDraftId ?? (draftOwner() === 'guest' ? crypto.randomUUID() : undefined),
         prompt: typeof record.prompt === 'string' ? record.prompt : '',
         references: Array.isArray(record.references) ? record.references : [],
       };
