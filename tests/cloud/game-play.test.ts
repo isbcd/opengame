@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { Hono, type MiddlewareHandler } from 'hono';
+import type { GameCard } from '../../shared/game-contract.ts';
 import { apiUrl, LEGACY_API_PREFIX } from '../../shared/api-paths.ts';
 import type { AuthEnv } from '../../src/auth/index.ts';
 import {
@@ -1310,10 +1311,16 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
 });
 
 it('keeps public card lists scoped to locale, publication and live visibility without mutating details', async () => {
-  const card = {
-    id: 'space-race', title: 'Race', source: 'template', status: 'published', description: 'Speed', controls: 'Tap',
+  const summary = {
+    id: 'space-race', title: 'Race', source: 'template', status: 'published', genre: 'racing',
+    style: null, setting: null, multiplayer: false, maxPlayers: 1, cover: null, playUrl: '/play/space-race',
+    plays: 0, likes: 0, dislikes: 0, reaction: 0, favorite: false, remixOf: null,
+    createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+  } as const;
+  const card: GameCard = {
+    ...summary, description: 'Speed', controls: 'Tap',
     i18n: { fr: { title: 'Course', description: 'Vitesse' }, de: { title: 'Rennen' } },
-  } as import('../../shared/game-contract.ts').GameCard;
+  };
   const gameIds = new Set([card.id]);
   const root = { dir: '', fromPrism: true, publicationId: 'first', gameIds, cards: new Map([[card.id, card]]) };
   const source = new BuiltinTemplateGameSource({ cacheDir: null, resolveTemplatesRoot: async () => root });
@@ -1321,7 +1328,7 @@ it('keeps public card lists scoped to locale, publication and live visibility wi
   const original = JSON.stringify(await source.catalog());
   const french = await catalog.cardList('fr');
   assert.deepEqual(JSON.parse(french).games, [{
-    id: card.id, title: 'Race', source: 'template', status: 'published', i18n: { fr: { title: 'Course' } },
+    ...summary, i18n: { fr: { title: 'Course' } },
   }]);
   assert.equal(await catalog.cardList('fr'), french);
   assert.deepEqual(JSON.parse(await catalog.cardList('de')).games[0].i18n, { de: { title: 'Rennen' } });

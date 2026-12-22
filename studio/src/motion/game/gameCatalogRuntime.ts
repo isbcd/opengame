@@ -1,4 +1,4 @@
-import { readLocale } from '../../i18n/localePreference';
+import { readLocale } from '../../i18n/I18n';
 import { normalizeGameCatalog } from './gameCatalogValidation';
 import type { GameTrialRequest } from '../../../../shared/game-trial-request';
 import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
