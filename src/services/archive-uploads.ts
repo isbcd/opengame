@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { addAbortSignal } from 'node:stream';
+import type { ShutdownCoordinator } from '../infra/shutdown.ts';
+import type { Logger } from '../infra/logger.ts';
 import type { Redis } from 'ioredis';
 import { WEB_ZIP_LIMIT_BYTES } from '../../shared/project-archive.ts';
 import { validateStableRequestId } from '../../shared/project-validation.ts';
@@ -82,6 +84,7 @@ export class ArchiveUploads {
   async sweep() {
     const keys = await this.redis.zrangebyscore(cleanup, 0, Date.now(), 'LIMIT', 0, 100);
     for (const key of keys) {
+      await this.redis.zadd(cleanup, 'XX', Date.now() + 300_000, key);
       await this.storage.deleteObject(key);
       await this.redis.zrem(cleanup, key);
     }
@@ -95,6 +98,30 @@ export class ArchiveUploads {
     const ticket: Ticket = JSON.parse(raw);
     const owner = auth.appUserId ?? auth.userId;
     if (ticket.owner !== owner || ticket.workspace !== auth.workspaceId) throw invalid();
+    return this.admit(auth, signal, async (abort) => {
+      if (!await this.redis.get('archive:ticket:' + id)) throw invalid();
+      const { stream, contentLength } = await this.storage.getObjectStream(ticket.key);
+      addAbortSignal(abort, stream);
+      try {
+        if (contentLength !== undefined && contentLength !== ticket.bytes) throw invalid();
+        const zip = Buffer.allocUnsafeSlow(ticket.bytes);
+        let offset = 0;
+        for await (const part of stream) {
+          if (offset + part.length > ticket.bytes) throw invalid();
+          zip.set(part, offset);
+          offset += part.length;
+        }
+        abort.throwIfAborted();
+        if (offset !== ticket.bytes) throw invalid();
+        return processZip(zip, ticket.requestId, abort);
+      } finally {
+        stream.destroy();
+      }
+    });
+  }
+
+  async admit<T>(auth: AuthContext, signal: AbortSignal, task: (signal: AbortSignal) => Promise<T>) {
+    const owner = auth.appUserId ?? auth.userId;
     const key = 'archive:position:' + owner;
     const token = randomUUID();
     if (!await this.redis.set(key, token, 'EX', 120, 'NX')) throw busy();
@@ -106,30 +133,21 @@ export class ArchiveUploads {
     };
     const heartbeat = setInterval(() => void renew().catch(() => lost.abort(busy())), 30_000);
     try {
-      return await this.queue.run(abort, async () => {
-        if (!await this.redis.get('archive:ticket:' + id)) throw invalid();
-        const { stream, contentLength } = await this.storage.getObjectStream(ticket.key);
-        addAbortSignal(abort, stream);
-        try {
-          if (contentLength !== undefined && contentLength !== ticket.bytes) throw invalid();
-          const zip = Buffer.allocUnsafeSlow(ticket.bytes);
-          let offset = 0;
-          for await (const part of stream) {
-            if (offset + part.length > ticket.bytes) throw invalid();
-            zip.set(part, offset);
-            offset += part.length;
-          }
-          abort.throwIfAborted();
-          if (offset !== ticket.bytes) throw invalid();
-          return processZip(zip, ticket.requestId, abort);
-        } finally {
-          stream.destroy();
-        }
-      });
+      return await this.queue.run(abort, () => task(abort));
     } finally {
       clearInterval(heartbeat);
-      // A failed release expires automatically and must not mask a committed import.
+      // fail-open: A failed release expires automatically and must not mask a committed import.
       await this.redis.eval("if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) end", 1, key, token).catch(() => undefined);
     }
   }
+}
+
+export function startArchiveUploads(redis: Registry, storage: Store, shutdown: ShutdownCoordinator, logger: Logger) {
+  const uploads = new ArchiveUploads(redis, storage);
+  const timer = setInterval(() => {
+    void uploads.sweep().catch(() => logger.warn('Archive staging cleanup failed'));
+  }, 60_000);
+  timer.unref();
+  shutdown.register('archive-cleanup', () => clearInterval(timer));
+  return uploads;
 }

@@ -64,7 +64,16 @@ function checkEntry(actual: number, expected: number, checksum: number, crc: num
   if (actual !== expected || checksum !== crc) throw new Error('INVALID_PROJECT_ARCHIVE: Invalid or unsupported ZIP');
 }
 
-export function readProjectZip(data: Buffer, maxBytes: number = limits.bytes): Map<string, Buffer> {
+interface AsyncZipOptions {
+  signal?: AbortSignal;
+  enforceExpanded?: boolean;
+  onExpanded?: (bytes: number) => void;
+}
+
+export function readProjectZip(data: Buffer, maxBytes?: number): Map<string, Buffer>;
+export function readProjectZip(data: Buffer, options: AsyncZipOptions): Promise<Map<string, Buffer>>;
+export function readProjectZip(data: Buffer, maxBytes: number | AsyncZipOptions = limits.bytes) {
+  if (typeof maxBytes !== 'number') return readProjectZipAsync(data, maxBytes);
   const files = new Map<string, Buffer>();
   for (const { name, packed, method, bytes, crc } of zipEntries(data, maxBytes)) {
     const unpacked = method === 0 ? packed : inflateRawSync(packed, { maxOutputLength: Math.max(1, bytes) });
@@ -74,11 +83,7 @@ export function readProjectZip(data: Buffer, maxBytes: number = limits.bytes): M
   return files;
 }
 
-export async function readProjectZipAsync(data: Buffer, options: {
-  signal?: AbortSignal;
-  enforceExpanded?: boolean;
-  onExpanded?: (bytes: number) => void;
-} = {}) {
+async function readProjectZipAsync(data: Buffer, options: AsyncZipOptions) {
   const files = new Map<string, Buffer>();
   let expanded = 0;
   const threshold = 300_000_000;

@@ -19,9 +19,10 @@ import {
   validateProjectTitle,
   validateStableRequestId,
 } from '../../shared/project-validation.ts';
-import { readProjectZip, readProjectZipAsync } from '../../shared/project-zip.ts';
+import { readProjectZip } from '../../shared/project-zip.ts';
 import { buildContentDisposition, getMimeType, sha256Hex } from '../studio/etag.ts';
-import { archiveDigest, observeArchiveImport } from '../infra/archive-import-telemetry.ts';
+import { archiveDigest } from './archive-bytes.ts';
+import { observeArchiveImport } from '../infra/archive-import-telemetry.ts';
 import { lintProjectInMemory } from '../studio/engine/lint-project.ts';
 import { InMemoryVirtualProject, type VirtualFileRecord } from '../studio/virtual-project-store.ts';
 import {
@@ -29,6 +30,7 @@ import {
   assertValidUuid,
   canonicalInputHash,
   isBinaryBuffer,
+  MAX_TEXT_FILE_BYTES,
   loadProjectOrThrow,
   type ProjectFilesService,
 } from './project-files-service.ts';
@@ -669,10 +671,6 @@ export class ProjectArchiveService {
     return result;
   }
 
-  /**
-   * Import an OpenMotion project archive OR standalone Hyperframes composition ZIP purely
-   * from memory into S3 CAS + PostgreSQL as independent new projects (never overwriting existing ones).
-   */
   async importProjects(ctx: AuthContext, input: ArchiveImportInput): Promise<ArchiveImportResult> {
     assertValidUuid(ctx.workspaceId, 'workspaceId');
     let requestId: string;
@@ -688,7 +686,6 @@ export class ProjectArchiveService {
     const zipSha = await archiveDigest(input.zipBytes);
     const scope = 'archive:import';
     const inputHash = canonicalInputHash({ zipSha, bytes: input.zipBytes.byteLength });
-
     const phase = (name: ArchiveImportPhase) => observeArchiveImport(() => input.onPhase?.(name));
     phase('lookup');
     const existingReceipt = await this.findArchiveReceipts(ctx.workspaceId, scope, requestId);
@@ -725,7 +722,7 @@ export class ProjectArchiveService {
     phase('unzip');
     let rawFiles: Map<string, Buffer>;
     try {
-      rawFiles = await readProjectZipAsync(input.zipBytes, input);
+      rawFiles = await readProjectZip(input.zipBytes, input);
     } catch (error) {
       throw new CloudError(
         'INVALID_ARGUMENT',
@@ -743,7 +740,6 @@ export class ProjectArchiveService {
       throw new ArchiveValidationError('projects', `Archive contains more than ${PROJECT_ARCHIVE_LIMITS.projects} projects.`);
     }
 
-    // Validate every project before writing anything to S3/PG.
     let totalFiles = 0;
     let totalBytes = 0;
     for (const proj of extractedProjects) {
@@ -887,7 +883,6 @@ export class ProjectArchiveService {
       await pendingHeartbeat;
     };
 
-    // Create each project independently (never overwriting or auto-switching active project).
     const imported: ArchiveImportedProjectEntry[] = [];
     try {
       for (let i = 0; i < extractedProjects.length; i++) {
@@ -915,7 +910,7 @@ export class ProjectArchiveService {
           namingLanguage: proj.namingLanguage,
           initialFiles,
           selectActive: false,
-        }, input.onPhase);
+        }, { onPhase: input.onPhase });
 
         imported.push({
           projectId: created.projectId,
@@ -1092,6 +1087,7 @@ export class ProjectArchiveService {
   }> {
     const manifestBuf = rawFiles.get(ARCHIVE_MANIFEST_NAME);
     if (manifestBuf) {
+      if (manifestBuf.length > MAX_TEXT_FILE_BYTES) throw new ArchiveValidationError('manifest', 'Archive manifest too large.');
       let manifest: ArchiveManifest;
       try {
         manifest = JSON.parse(manifestBuf.toString('utf8')) as ArchiveManifest;
@@ -1155,7 +1151,7 @@ export class ProjectArchiveService {
   private inferStandaloneTitle(files: ReadonlyMap<string, Buffer>, fallback?: string): string {
     for (const marker of ['motion-project.json', 'hyperframes.json', 'project.json', 'meta.json']) {
       const buf = files.get(marker);
-      if (!buf) continue;
+      if (!buf || buf.length > MAX_TEXT_FILE_BYTES) continue;
       try {
         const parsed = JSON.parse(buf.toString('utf8')) as { title?: unknown; name?: unknown };
         const candidate = typeof parsed.title === 'string' ? parsed.title : typeof parsed.name === 'string' ? parsed.name : null;

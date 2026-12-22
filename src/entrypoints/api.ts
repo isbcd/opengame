@@ -407,7 +407,7 @@ type PilotGamesPort = NonNullable<McpDomainPorts['pilotGames']>;
 type CloudGameToolCall = Parameters<PilotGamesPort['callGameTool']>[1];
 type CloudGameCreateCall = Parameters<PilotGamesPort['createGame']>[1];
 type CloudDesignCreateCall = Parameters<NonNullable<PilotGamesPort['createDesign']>>[1];
-import { ArchiveUploads } from '../services/archive-uploads.ts';
+import { ArchiveUploads, startArchiveUploads } from '../services/archive-uploads.ts';
 import { createArchivesRouter, emitMotionArchiveExportFinished } from '../routes/archives.ts';
 import { mountCloudBridgeRoutes } from '../routes/cloud-bridge.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
@@ -6101,16 +6101,12 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     defaultPresignGetTtlSec: config.S3_PRESIGN_GET_TTL_SEC,
     publicOrigin: config.APP_PUBLIC_ORIGIN,
   });
-  shutdown.register('storage', () => {
-    storage.close();
-  });
+  shutdown.register('storage', () => storage.close());
 
   const gameReplayStore = config.gameTestVerifier ? await connectReplayStore(config.REDIS_URL) : undefined;
   if (gameReplayStore) shutdown.register('game-replay', async () => { gameReplayStore.disconnect(); });
   const redisCmd: Redis = createRedisClient(config.REDIS_URL, 'command');
-  shutdown.register('redis-cmd', async () => {
-    await redisCmd.quit();
-  });
+  shutdown.register('redis-cmd', async () => { await redisCmd.quit(); });
 
   const redisCache: Redis =
     config.REDIS_CACHE_URL && config.REDIS_CACHE_URL !== config.REDIS_URL
@@ -6170,14 +6166,8 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;
-  const archiveUploads = new ArchiveUploads(redisCmd, storage);
-  const cleanupArchives = setInterval(() => {
-    void archiveUploads.sweep().catch(() => logger.warn('Archive staging cleanup failed'));
-  }, 60_000);
-  cleanupArchives.unref();
-  shutdown.register('archive-cleanup', () => clearInterval(cleanupArchives));
   const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge } = createApiApp({
-    archiveUploads,
+    archiveUploads: startArchiveUploads(redisCmd, storage, shutdown, logger),
     trailerRuntime,
     config,
     db: dbHandle.db,

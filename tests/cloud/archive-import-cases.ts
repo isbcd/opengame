@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import type { Redis } from 'ioredis';
+import { ArchiveQueue, ArchiveUploads } from '../../src/services/archive-uploads.ts';
+import { readProjectZip } from '../../shared/project-zip.ts';
 import { it } from 'node:test';
 import type { NodeLensClient, NodeSpanHandle } from '@powerformer/lens/node';
 import { Context } from 'hono';
@@ -16,6 +19,96 @@ import { InMemoryVirtualProject } from '../../src/studio/virtual-project-store.t
 import type { createHarness as createFixture } from './version-optimistic-lock.test.ts';
 
 export function registerArchiveImportCases(createHarness: typeof createFixture) {
+  it('serializes imports and removes aborted and timed-out waiters', async () => {
+    const queue = new ArchiveQueue();
+    const gate = Promise.withResolvers<void>();
+    const signal = new AbortController().signal;
+    const first = queue.run(signal, () => gate.promise);
+    const order: number[] = [];
+    const second = queue.run(signal, async () => order.push(2));
+    const cancelled = new AbortController();
+    const third = queue.run(cancelled.signal, async () => order.push(3));
+    cancelled.abort();
+    await assert.rejects(third, { name: 'AbortError' });
+    await assert.rejects(queue.run(signal, async () => order.push(4), 5), { code: 'TIMEOUT' });
+    const last = queue.run(signal, async () => order.push(5));
+    assert.deepEqual(order, []);
+    gate.resolve();
+    await Promise.all([first, second, last]);
+    assert.deepEqual(order, [2, 5]);
+  });
+
+  it('bounds file counts and rejects truncated ZIP payloads before writing', async () => {
+    const entries = new Map(Array.from({ length: 5000 }, (_, i) => [String(i), Buffer.alloc(0)] as const));
+    const valid = buildProjectZip(entries);
+    assert.equal((await readProjectZip(valid, {})).size, 5000);
+    await assert.rejects(readProjectZip(valid.subarray(0, -1), {}));
+    entries.set('extra', Buffer.alloc(0));
+    await assert.rejects(readProjectZip(buildProjectZip(entries), {}));
+  });
+
+  it('binds uploads across replicas, rejects interrupted reads, replays completed imports and sweeps expiry',
+    async () => {
+      const values = new Map<string, string>();
+      const scores = new Map<string, number>();
+      const redis = {
+        get: async (key: string) => values.get(key),
+        set: async (key: string, value: string, _ex: string, _ttl: number, nx?: string) => {
+          if (nx && values.has(key)) return null;
+          values.set(key, value);
+          return 'OK';
+        },
+        eval: async (_script: string, _count: number, key: string, token: string) =>
+          values.get(key) === token && values.delete(key),
+        del: async (key: string) => values.delete(key),
+        zadd: async (_set: string, ...args: Array<number | string>) =>
+          scores.set(String(args.at(-1)), Number(args.at(-2))),
+        zrangebyscore: async (_set: string, _min: number, max: number) =>
+          [...scores].filter(([, score]) => score <= max).map(([key]) => key),
+        zrem: async (_set: string, key: string) => scores.delete(key),
+        zcard: async () => scores.size,
+      } as unknown as Redis;
+      const h = createHarness();
+      const uploads = new ArchiveUploads(redis, h.storage);
+      const other = new ArchiveUploads(redis, h.storage);
+      const auth = { ...h.authA, scopes: ['projects:write'] as const, effectiveWriteAccess: 'writable' as const };
+      const app = createArchivesRouter({ archives: h.archives, uploads, resolveAuth: () => auth });
+      const post = (route: string, body: object) => app.request(apiUrl('project-archives/' + route), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const zip = buildProjectZip(new Map([['index.html', Buffer.from('ok')]]));
+      const requestId = randomUUID();
+      assert.equal((await post('uploads', { bytes: 200_000_001, requestId })).status, 400);
+      const response = await post('uploads', { bytes: zip.length, requestId });
+      assert.equal(response.status, 200);
+      const { id, url } = await response.json();
+      const key = new URL(url).pathname.slice(1);
+      const signal = new AbortController().signal;
+      const fail = async () => assert.fail('Unexpected import');
+      for (const identity of [{ ...auth, appUserId: randomUUID() }, { ...auth, workspaceId: randomUUID() }]) {
+        await assert.rejects(other.complete(identity, id, signal, fail), { code: 'INVALID_ARGUMENT' });
+      }
+      await h.storage.putObject(key, zip.subarray(1), 'application/zip');
+      assert.equal((await post('complete', { id })).status, 400);
+      await h.storage.putObject(key, zip, 'application/zip');
+      await other.complete(auth, id, signal, async () => {
+        assert.equal((await post('complete', { id })).status, 429);
+      });
+      const created = await post('complete', { id });
+      assert.equal(created.status, 201);
+      const replay = await post('complete', { id });
+      assert.equal(replay.status, 200);
+      assert.deepEqual((await replay.json()).imported, (await created.json()).imported);
+      await uploads.sweep();
+      assert.ok(await h.storage.headObject(key));
+      await redis.del('archive:ticket:' + id);
+      assert.equal((await post('complete', { id })).status, 400);
+      await redis.zadd('archive:staging:expiry', 0, key);
+      await other.sweep();
+      assert.equal(await h.storage.headObject(key), null);
+      assert.equal(await redis.zcard('archive:staging:expiry'), 0);
+    });
+
   it('records separate archive phases and logs safe reasons for rejected uploads', async () => {
     const h = createHarness();
     const events: Array<Record<string, unknown>> = [];

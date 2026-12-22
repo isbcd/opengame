@@ -176,11 +176,15 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
     }
   });
 
-  const controlLimit = bodyLimit({ maxSize: 4096 });
+  const controlLimit = bodyLimit({
+    maxSize: 4096, onError: (c) => c.json({ code: 'INVALID_ARGUMENT', error: 'Upload request too large.' }, 413),
+  });
   app.post('/motion-api/project-archives/uploads', controlLimit, async (c) => {
     const auth = await requireAuth(c, deps, WRITE_REQ);
     if (!deps.uploads) return c.notFound();
-    const body = await c.req.json().catch(() => null);
+    const body = await c.req.json().catch(() => {
+      throw new CloudError('INVALID_ARGUMENT', 'Expected a JSON upload request.', { status: 400, applied: false });
+    });
     c.header('Cache-Control', 'no-store');
     return c.json(await deps.uploads.prepare(auth, body?.bytes, body?.requestId));
   });
@@ -188,7 +192,9 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
   app.post('/motion-api/project-archives/complete', controlLimit, archiveImportTiming(deps), async (c) => {
     const auth = await requireAuth(c, deps, WRITE_REQ);
     if (!deps.uploads) return c.notFound();
-    const body = await c.req.json().catch(() => null);
+    const body = await c.req.json().catch(() => {
+      throw new CloudError('INVALID_ARGUMENT', 'Expected a JSON upload request.', { status: 400, applied: false });
+    });
     return deps.uploads.complete(auth, body?.id, c.req.raw.signal, (zip, requestId, signal) =>
       runImport(c, auth, zip, requestId, signal));
   });
@@ -197,6 +203,11 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
   app.post(
     '/motion-api/project-archives/import',
     archiveImportTiming(deps),
+    async (c, next) => {
+      if (!deps.uploads) return next();
+      const auth = await requireAuth(c, deps, WRITE_REQ);
+      return deps.uploads.admit(auth, c.req.raw.signal, next);
+    },
     bodyLimit({
       maxSize: PROJECT_ARCHIVE_LIMITS.bytes,
       onError: (c) => c.json({ code: 'INVALID_ARGUMENT', error: 'Project archive exceeds 500 MB limit.' }, 413),
