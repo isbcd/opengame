@@ -62,7 +62,7 @@ it('serves Studio, Motion, assets and OIDC on one prefix and keeps legacy respon
     assert.equal(actual.location, expected.location, req.name);
     t.diagnostic(`legacy ${req.path} ${actual.status} identical body, cookies and location`);
   }
-  for (const path of ['/studio', '/studio/', '/studio/motion', '/studio/studios/game', '/studio/editor/p1']) {
+  for (const path of ['/studio', '/studio/', '/studio/motion', '/studio/game/', '/studio/editor/p1']) {
     const res = await app.request(path, { headers });
     t.diagnostic(`GET ${path} ${res.status}`);
     assert.equal(res.status, 200);
@@ -276,5 +276,45 @@ it('allows originless logout only for same-origin fetches and checks the selecte
     for (const site of ['same-site', 'cross-site', 'none', '']) {
       await request(multi, selected, host, site, 403);
     }
+  }
+});
+
+it('serves merged studio homes and redirects both legacy spellings without changing attribution', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = createMergedSiteTestApp(root, env);
+  for (const id of ['motion', 'game', 'cinema', 'design', 'sound', 'audio', 'shorts', 'marketing', 'ads', 'explainer', '3d', 'mcp']) {
+    const path = '/studio/' + id + '/';
+    const page = await app.request(path, { headers });
+    assert.equal(page.status, 200, path);
+    assert.match(await page.text(), /od-public-base/);
+    if (id === 'mcp') continue;
+    const query = '?src=a%20b&src=c';
+    for (const prefix of ['/studios/', '/studio/studios/']) {
+      const redirect = await app.request(prefix + id + query, { headers });
+      assert.equal(redirect.status, 301);
+      assert.equal(redirect.headers.get('location'), path + query);
+    }
+  }
+  for (const method of ['GET', 'POST', 'DELETE']) {
+    assert.equal((await app.request('/studio/mcp', { headers, method })).status, 401);
+  }
+});
+
+it('serves already stripped split-prefix documents only for the merged host', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = createMergedSiteTestApp(root, { APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN });
+  const headers = { 'x-od-public-origin': MERGED_ORIGIN };
+  for (const id of ['shorts', 'marketing', 'ads', 'explainer', '3d', 'mcp']) {
+    const path = '/' + id + '/';
+    const page = await app.request(path, { headers });
+    assert.equal(page.status, 200, path);
+    assert.match(await page.text(), /od-public-base/);
+    assert.equal((await app.request(path, { method: 'HEAD', headers })).status, 200);
+    assert.equal((await app.request(path)).status, 404);
+  }
+  for (const method of ['GET', 'POST', 'DELETE']) {
+    assert.equal((await app.request('/mcp', { method, headers })).status, 401);
   }
 });

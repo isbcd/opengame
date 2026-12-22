@@ -1,4 +1,4 @@
-import { publicUrl } from './publicBase';
+import { publicUrl, studioRouterBasename } from './publicBase';
 
 /** The cloud shell decides whether this document shares its origin with a Motion mount. */
 export function motionLaneEnabled(): boolean {
@@ -30,7 +30,7 @@ function safeReturn(value: string | null, origin: string): string | null {
 
 /** Old projects, editor hashes and conversations belong to the original database. */
 export function motionLaneTarget(target: URL, current: URL): string | null {
-  if (!motionLaneEnabled() || target.origin !== current.origin || !entry(target)) return null;
+  if (studioRouterBasename() || !motionLaneEnabled() || target.origin !== current.origin || !entry(target)) return null;
   const url = new URL(target);
   if (!mounted(url.pathname)) {
     url.pathname = '/motion';
