@@ -622,7 +622,7 @@ export function ScenarioWorkspace({
       }
       const instructions = scenarioConcisePrompt(scenario, ensuredRun, { locale, integration });
       const { prompt: promptText, title: taskTitle } = buildScenarioHandoffPromptAndTitle({ scenario, run: ensuredRun, idea, t });
-      const handoffStudio: 'design' | 'ads' = designEntry ? 'design' : 'ads';
+      const handoffStudio: 'design' | 'motion' | 'ads' = designEntry ? 'design' : scenario.id === 'motion-full-chain' || scenario.id === 'gemini-4-neon' ? 'motion' : 'ads';
       const payload = {
         ...buildSuperAgentHandoff(
           { kind: 'workflow', id: scenario.id, title: t(scenario.title), subtitle: t(scenario.subtitle), category: scenario.category, ...(ensuredRun ? { runId: ensuredRun.id } : {}) },

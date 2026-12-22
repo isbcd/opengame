@@ -583,6 +583,15 @@ export function resolveV2PageArrival(
     case 'studio': {
       const rawId = page.studio?.studio.id;
       const modality = page.studio?.scene.modality;
+      if (rawId === 'ads') {
+        return {
+          arrivalKey: 'studio:ads',
+          page: 'studio',
+          scene: 'workflows',
+          studio: 'motion',
+          workType: 'motion',
+        };
+      }
       if (rawId === 'design' || modality === 'image') {
         return {
           arrivalKey: 'studio:image',
@@ -597,15 +606,6 @@ export function resolveV2PageArrival(
           arrivalKey: 'studio:cinema',
           page: 'studio',
           scene: 'video',
-          studio: 'motion',
-          workType: 'motion',
-        };
-      }
-      if (rawId === 'ads') {
-        return {
-          arrivalKey: 'studio:ads',
-          page: 'studio',
-          scene: 'workflows',
           studio: 'motion',
           workType: 'motion',
         };
@@ -649,6 +649,15 @@ export function resolveV2PageArrival(
         workType: 'motion',
       };
     case 'skills':
+      if (page.specialty?.id === 'ads') {
+        return {
+          arrivalKey: 'studio:ads',
+          page: 'studio',
+          scene: 'workflows',
+          studio: 'motion',
+          workType: 'motion',
+        };
+      }
       return {
         arrivalKey: 'explore:skills',
         page: 'explore',

@@ -33,7 +33,7 @@ export function resolveAdsV2WorkType(hints: AdsWorkTypeHint = {}): V2WorkType {
   if (hint === 'video') return 'motion';
   const tag = (hints.filterValue ?? hints.sceneId ?? '').toLowerCase();
   if (tag === 'landing' || tag.includes('landing') || tag.includes('website') || tag.includes('shopify')) return 'website';
-  if (tag === 'video' || tag.includes('video') || tag.includes('reel') || tag.includes('cinema')) return 'motion';
+  if (tag === 'video' || tag === 'motion-full-chain' || tag === 'gemini-4-neon' || tag.includes('video') || tag.includes('reel') || tag.includes('cinema') || tag.includes('motion')) return 'motion';
   if (tag === 'image' || tag.includes('poster') || tag.includes('photo') || tag.includes('image') || tag.includes('design')) return 'design';
   return 'none';
 }

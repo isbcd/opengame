@@ -329,6 +329,8 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
     expect(resolveAdsV2WorkType({ modality: 'image' })).toBe('design');
     expect(resolveAdsV2WorkType({ modality: 'video' })).toBe('motion');
     expect(resolveAdsV2WorkType({ modality: 'landing' })).toBe('website');
+    expect(resolveAdsV2WorkType({ sceneId: 'motion-full-chain' })).toBe('motion');
+    expect(resolveAdsV2WorkType({ sceneId: 'gemini-4-neon' })).toBe('motion');
     expect(resolveAdsV2WorkType({})).toBe('none');
 
     reportAdsClick('ads_workbench', 'expand_preview', {
@@ -493,12 +495,13 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
   });
 
   it.each([
-    { designEntry: false, expectedStudio: 'ads' },
-    { designEntry: true, expectedStudio: 'design' },
+    { scenarioId: 'design-full-chain' as const, designEntry: false, expectedStudio: 'ads' },
+    { scenarioId: 'design-full-chain' as const, designEntry: true, expectedStudio: 'design' },
+    { scenarioId: 'motion-full-chain' as const, designEntry: false, expectedStudio: 'motion' },
   ] as const)(
-    'opens MonetizationGateModal with studioId $expectedStudio on ScenarioWorkspace background 403 (designEntry=$designEntry)',
-    async ({ designEntry, expectedStudio }) => {
-      const scenario = findScenario('design-full-chain')!;
+    'opens MonetizationGateModal with studioId $expectedStudio on ScenarioWorkspace background 403 ($scenarioId, designEntry=$designEntry)',
+    async ({ scenarioId, designEntry, expectedStudio }) => {
+      const scenario = findScenario(scenarioId)!;
       const steps: Record<string, unknown> = {};
       for (const step of scenario.steps) {
         steps[step.id] = {
@@ -514,14 +517,14 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
       const run = {
         schemaVersion: 1,
         id: '11111111-1111-4111-8111-111111111111',
-        scenarioId: 'design-full-chain',
+        scenarioId,
         title: 'Launch Campaign',
         locale: 'en',
         createdAt: Date.now(),
         updatedAt: Date.now(),
         archivedAt: null,
         revision: 1,
-        brief: { productName: 'Ceramic Mug', pageUrl: 'https://shop.example.com/mug' },
+        brief: { productName: 'Ceramic Mug', pageUrl: 'https://shop.example.com/mug', topic: 'Launch Film' },
         activeStepId: 'brief',
         steps,
         pool: [],
@@ -565,7 +568,7 @@ describe('Marketing Studio monetization touchpoints and tracking', () => {
           <I18nProvider initialLocale="zh-CN">
             <WorkspaceChromeContext.Provider value={chrome}>
               <ScenarioWorkspace
-                scenario={scenario}
+                scenarioId={scenarioId}
                 runId={run.id}
                 designEntry={designEntry}
                 onBack={vi.fn()}

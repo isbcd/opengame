@@ -3797,7 +3797,8 @@ export function SuperAgentWorkspace({
       } catch (error) {
         if (!scopeStillOwned()) return;
         const activeRunning = conversations.filter(item => item.state === 'running').length;
-        const handoffStudioId = payload.sourceStudio ?? (payload.requestId?.startsWith('ads-hub-') || handoffAttachments.some(item => item.kind === 'workflow') ? 'ads' : payload.mode === 'game' || payload.mode === 'motion' || payload.mode === 'design' ? payload.mode : undefined);
+        const wfId = handoffAttachments.find(item => item.kind === 'workflow')?.id;
+        const handoffStudioId = payload.sourceStudio ?? (payload.requestId?.startsWith('ads-hub-') ? 'ads' : wfId === 'motion-full-chain' || wfId === 'gemini-4-neon' ? 'motion' : wfId === 'black-friday' || wfId === 'ai-influencer' || wfId === 'design-full-chain' ? 'ads' : payload.mode === 'game' || payload.mode === 'motion' || payload.mode === 'design' ? payload.mode : undefined);
         const gateHandled = handleMonetizationGateError(error, {
           provider: selection.runtimeId === PILOT_RUNTIME_ID ? 'opendesign' : undefined, pageName: 'creative_studio',
           ...(handoffStudioId ? { studioId: handoffStudioId } : {}), ...(activeRunning > 0 ? { activeCount: activeRunning } : {}),
