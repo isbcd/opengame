@@ -34,7 +34,8 @@ import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
 import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
-import { catalogBrandKitId, type AttachmentTarget, type PilotHandover } from './attachments.ts';
+import { type AttachmentTarget, type PilotHandover } from './attachments.ts';
+import { designCatalog } from '../../../shared/design-catalog.ts';
 import { clampPilotApprovalTimeoutMs, type PilotControlledInputOptions, type PilotSendInputOptions } from './client.ts';
 import {
   createPilotEventTranslator,
@@ -58,6 +59,8 @@ import {
   pilotPublishInstructions,
   publishTurnAttachment,
   resolveCloudTurnClarification,
+  resolveTurnDesignScenario,
+  resolveTurnDesignSystemIds,
   stripNul,
   turnOptions,
   type PilotContextProject,
@@ -1314,26 +1317,26 @@ export async function runPilotTurn(
       const entryMode = conversationEntryMode(chat);
       const userTurnCount = chat.messages.filter(item => item.role === 'user').length;
       const designMounts = current.projects.filter(item => item.studio === 'design');
+      const designScenario = resolveTurnDesignScenario(chat, turnUserMessage);
       const attachedTemplateIds = (turnUserMessage?.attachments ?? [])
         .filter(item => item.kind === 'design-template' && typeof item.id === 'string' && item.id.trim())
         .map(item => item.id.trim());
-      const attachedDesignSystemIds = (turnUserMessage?.attachments ?? [])
-        .flatMap(item => {
-          if (item.kind !== 'brand-kit') return [];
-          const id = catalogBrandKitId(item.id);
-          return id ? [id] : [];
-        });
+      const attachedDesignSystemIds = resolveTurnDesignSystemIds(
+        turnUserMessage,
+        raw => designCatalog().system(raw)?.id,
+      );
       const activeDesignArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId && item.kind === 'design-project');
       const activeDesignRecord = context.activeRecord?.studio === 'design' ? context.activeRecord : undefined;
       const designGuidance = pilotDesignRuntimeGuidance({
         entryMode,
+        ...(designScenario ? { designScenario } : {}),
         hasWritableDesignProject: designMounts.some(item => item.access === 'rw'),
         hasReadOnlyDesignProject: designMounts.some(item => item.access === 'ro'),
         activeDesignAccess: activeDesignRecord?.access,
         activeDesignProjectId: activeDesignRecord?.projectId,
         activeDesignTitle: activeDesignRecord ? context.activeTitle : undefined,
         isFollowUpTurn: userTurnCount > 1,
-        isSlidesDeck: entryMode === 'slides' || activeDesignArtifact?.scenario === 'deck',
+        isSlidesDeck: entryMode === 'slides' || designScenario === 'deck' || activeDesignArtifact?.scenario === 'deck',
         attachedTemplateIds,
         attachedDesignSystemIds,
       });

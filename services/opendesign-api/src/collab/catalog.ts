@@ -563,12 +563,34 @@ export function listBundledDesignSystems(
   return loadDesignSystemIndex(rootDir).list.map(item => item.summary);
 }
 
+function resolveBundledDesignSystemRecord(
+  rawId: string,
+  rootDir: string | null,
+) {
+  if (typeof rawId !== 'string') return null;
+  const stripped = rawId.trim().replace(/^(?:catalog:|design-system:)/i, '').trim();
+  if (!stripped || stripped.includes('\0') || stripped.includes('/') || stripped.includes('\\') || stripped.includes('..')) {
+    return null;
+  }
+  const index = loadDesignSystemIndex(rootDir);
+  if (validCatalogId(stripped)) {
+    const exact = index.byId.get(stripped);
+    if (exact) return exact;
+  }
+  const lower = stripped.toLowerCase();
+  const slugified = lower.replace(/[\s_]+/g, '-');
+  const bySlug = index.list.find(item =>
+    item.summary.id.toLowerCase() === lower || item.summary.id.toLowerCase() === slugified);
+  if (bySlug) return bySlug;
+  const byName = index.list.filter(item => item.summary.name.trim().toLowerCase() === lower);
+  return byName.length === 1 ? byName[0] : null;
+}
+
 export function getBundledDesignSystem(
   id: string,
   rootDir = resolveCatalogDir('OD_DESIGN_SYSTEMS_DIR', 'design-systems'),
 ): DesignSystemDetail {
-  if (!validCatalogId(id)) throw new CloudError('NOT_FOUND', 'Design system not found');
-  const record = loadDesignSystemIndex(rootDir).byId.get(id);
+  const record = resolveBundledDesignSystemRecord(id, rootDir);
   if (!record) throw new CloudError('NOT_FOUND', 'Design system not found');
   const designMd = readUtf8(path.join(record.dir, record.designFile)) ?? '';
   const tokensCss = record.tokensFile ? readUtf8(path.join(record.dir, record.tokensFile)) : null;
@@ -624,8 +646,7 @@ export function readBundledDesignSystemComponentsHtml(
   id: string,
   rootDir = resolveCatalogDir('OD_DESIGN_SYSTEMS_DIR', 'design-systems'),
 ): string | null {
-  if (!validCatalogId(id)) return null;
-  const record = loadDesignSystemIndex(rootDir).byId.get(id);
+  const record = resolveBundledDesignSystemRecord(id, rootDir);
   if (!record) return null;
   const html = readUtf8(path.join(record.dir, 'components.html'));
   if (!html) return null;

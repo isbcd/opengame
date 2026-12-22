@@ -1157,3 +1157,47 @@ it.each([{ workspaceType: 'personal' as const, manage: true }, { workspaceType: 
     expect(panel.textContent.includes('生成并复制链接')).toBe(options.manage);
   },
 );
+
+describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => {
+  it('keeps visibility in Share and exposes export formats under More below 740px', async () => {
+    let observedWidth = 960;
+    const resizeCallbacks: Array<() => void> = [];
+    vi.stubGlobal('ResizeObserver', class FakeResizeObserver {
+      private cb: () => void;
+      constructor(cb: () => void) { this.cb = cb; }
+      observe() { resizeCallbacks.push(this.cb); }
+      disconnect() {}
+    });
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.tagName === 'HEADER') {
+        return {
+          width: observedWidth, height: 40, top: 0, left: 0, right: observedWidth, bottom: 40, x: 0, y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return { width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+
+    try {
+      const { header } = mountEditorToolbar();
+      expect(header.getAttribute('data-compact')).toBeNull();
+      expect(header.querySelector('button[role="switch"]')).toBeNull();
+      expect(header.querySelector('button[aria-label="导出"]')).not.toBeNull();
+      observedWidth = 780;
+      await act(async () => { for (const cb of resizeCallbacks) cb(); });
+      expect(header.getAttribute('data-compact')).toBe('true');
+      expect(header.getAttribute('data-tight')).toBeNull();
+      expect(header.querySelector('button[aria-label="导出"]')).not.toBeNull();
+      observedWidth = 640;
+      await act(async () => { for (const cb of resizeCallbacks) cb(); });
+      expect(header.getAttribute('data-tight')).toBe('true');
+      expect(header.querySelector('button[aria-label="导出"]')).toBeNull();
+      await act(async () => header.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click());
+      await flushUi();
+      expect(document.querySelector('[data-testid="cloud-export-html"]')).not.toBeNull();
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+});

@@ -10,6 +10,7 @@ import { DesktopMigrationModal } from './DesktopMigrationModal';
 import { ArrowUpFromLine, File, Lock, LogOut, Users } from '../../shims/lucide-icons';
 import { Button, Divider } from 'open-design-ui-tabs';
 import { cloudLabels } from '../../collab/cloud-labels';
+import { cloudProjectAccess } from '../../collab/cloud-project';
 import { CloudProjectActions } from './CloudProjectActions';
 import { migrationCopy } from './migration-copy';
 import { workspaceReadOnlyCopy, workspaceReadOnlyMessage, workspaceReadOnlyState } from './workspace-readonly-copy';
@@ -36,6 +37,17 @@ function openProject({ projectId }: DesignProjectSummary) {
   navigate({ kind: 'project', projectId, fileName: null });
 }
 
+export interface CloudActiveProjectAccess {
+  projectId: string;
+  title: string;
+  projectMode: DesignProjectDetail['projectMode'];
+  canWrite: boolean;
+  canFork: boolean;
+  archived: boolean;
+  workspaceReadOnly: boolean;
+  fork?: () => Promise<void>;
+}
+
 type WorkspaceActions = Pick<ReturnType<typeof useCloudWorkspaceSession>, 'select' | 'logout'> & {
   context: WorkspaceCollabContext;
   refreshSession: () => Promise<void>;
@@ -55,6 +67,7 @@ export function CloudWorkspace({
   onAttachTemplate,
   onAttachSystem,
   onUnsavedDraftChange,
+  onActiveProjectAccessChange,
   ...actions
 }: WorkspaceActions & {
   workspaceMemberId?: string;
@@ -70,6 +83,7 @@ export function CloudWorkspace({
   onAttachTemplate?: (item: DesignTemplate) => void;
   onAttachSystem?: (item: DesignSystemSummary) => void;
   onUnsavedDraftChange?: (dirty: boolean) => void;
+  onActiveProjectAccessChange?: (access: CloudActiveProjectAccess | null) => void;
 }) {
   const { workspaceId } = actions.context;
   const route = useRoute();
@@ -79,8 +93,9 @@ export function CloudWorkspace({
   useEffect(() => {
     if (route.kind === 'project') return;
     onUnsavedDraftChange?.(false);
+    onActiveProjectAccessChange?.(null);
     if (workspaceRevoked) void actions.refreshSession();
-  }, [route.kind, workspaceRevoked, onUnsavedDraftChange, actions.refreshSession]);
+  }, [route.kind, workspaceRevoked, onUnsavedDraftChange, onActiveProjectAccessChange, actions.refreshSession]);
   if (route.kind !== 'project') {
     return (
       <Projects
@@ -103,6 +118,7 @@ export function CloudWorkspace({
     projectId={route.projectId} fileName={route.fileName} pilotEnabled={pilotEnabled && !companion}
     workspaceRevoked={workspaceRevoked} externalRevision={externalRevision} externalReloadKey={externalReloadKey}
     onUnsavedDraftChange={onUnsavedDraftChange}
+    onActiveProjectAccessChange={onActiveProjectAccessChange}
     refreshSession={actions.refreshSession} />;
 }
 
@@ -335,6 +351,7 @@ interface SessionProps {
   externalRevision?: string;
   externalReloadKey?: number;
   onUnsavedDraftChange?: (dirty: boolean) => void;
+  onActiveProjectAccessChange?: (access: CloudActiveProjectAccess | null) => void;
   client: DesignCloudClient;
   projectId: string;
   projectAuthorizationKey: string;
@@ -368,7 +385,7 @@ function classifySessionError(cause: unknown): SessionError {
 
 function ProjectSession({
   client, context, authenticated, projectId, projectAuthorizationKey, fileName, pilotEnabled,
-  workspaceRevoked, externalRevision, externalReloadKey, onUnsavedDraftChange, refreshSession,
+  workspaceRevoked, externalRevision, externalReloadKey, onUnsavedDraftChange, onActiveProjectAccessChange, refreshSession,
 }: SessionProps) {
   const { t, locale } = useI18n();
   const [controller, setController] = useState<DesignCloudProjectController>();
@@ -468,6 +485,70 @@ function ProjectSession({
   }, [error, client, projectId]);
 
   const project = state?.project;
+  const readOnlyState = workspaceReadOnlyState(context, { authenticated });
+  const currentProject = project
+    ? {
+        ...project,
+        visibility: visibility ?? project.visibility,
+        capabilities: state.capabilities ?? project.capabilities,
+        projectMode: state.projectMode ?? project.projectMode,
+      }
+    : null;
+  const currentAccess = currentProject ? cloudProjectAccess(currentProject) : null;
+  const currentArchived = currentProject?.projectMode === 'archived';
+  const currentCanWrite = Boolean(currentAccess && !currentAccess.viewerOnly && !readOnlyState.readOnly);
+  const currentCanFork = Boolean(currentAccess?.canFork && !readOnlyState.readOnly && !currentArchived && !workspaceRevoked);
+  const forkBusyRef = useRef(false);
+  const forkSourceRef = useRef<{ projectId: string; currentVersionId?: string | null } | null>(null);
+  forkSourceRef.current = currentProject
+    ? { projectId: currentProject.projectId, currentVersionId: currentProject.currentVersionId }
+    : null;
+  const forkActiveProjectRef = useRef<() => Promise<void>>(async () => {});
+  forkActiveProjectRef.current = async () => {
+    const source = forkSourceRef.current;
+    if (!source || forkBusyRef.current) return;
+    forkBusyRef.current = true;
+    try {
+      const copy = await client.forkProject(source.projectId, {
+        requestId: crypto.randomUUID(),
+        ...(source.currentVersionId && { sourceVersionId: source.currentVersionId }),
+      });
+      openProject(copy);
+    } finally {
+      forkBusyRef.current = false;
+    }
+  };
+  useEffect(() => {
+    if (!onActiveProjectAccessChange) return;
+    if (error || !currentProject || !currentAccess) {
+      onActiveProjectAccessChange(null);
+      return;
+    }
+    onActiveProjectAccessChange({
+      projectId: currentProject.projectId,
+      title: currentProject.title,
+      projectMode: currentProject.projectMode,
+      canWrite: currentCanWrite,
+      canFork: currentCanFork,
+      archived: currentArchived,
+      workspaceReadOnly: readOnlyState.readOnly,
+      fork: currentCanFork ? () => forkActiveProjectRef.current() : undefined,
+    });
+    return () => {
+      onActiveProjectAccessChange(null);
+    };
+  }, [
+    onActiveProjectAccessChange,
+    error,
+    currentProject?.projectId,
+    currentProject?.title,
+    currentProject?.projectMode,
+    currentCanWrite,
+    currentCanFork,
+    currentArchived,
+    readOnlyState.readOnly,
+  ]);
+
   if (error === 'denied') return <div className={styles.state} role="alert" data-testid="cloud-access-denied-view">
     {editorCopy[locale][5]}
     <Button type="button" onClick={() => {
@@ -480,10 +561,8 @@ function ProjectSession({
     <Button onClick={() => retry(n => n + 1)}>{t('preview.retry')}</Button>
     <Button onClick={leaveToProjects}>{t('project.backToProjects')}</Button>
   </div>;
-  if (!controller || !state || !project) return <div className={styles.state} role="status">{t('common.loading')}</div>;
-  const readOnlyState = workspaceReadOnlyState(context, { authenticated });
-  const current = { ...project, visibility: visibility ?? project.visibility, capabilities: state.capabilities ?? project.capabilities,
-    projectMode: state.projectMode ?? project.projectMode };
+  if (!controller || !state || !currentProject) return <div className={styles.state} role="status">{t('common.loading')}</div>;
+  const current = currentProject;
   const editor = <CloudPilotSession enabled={pilotEnabled && !readOnlyState.readOnly} client={client} project={current}
     hasUnsavedChanges={state.hasUnsavedChanges}
     onDiscardUnsaved={() => controller.setDirty(false)}

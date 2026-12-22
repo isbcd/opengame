@@ -1,6 +1,6 @@
 // The hosted frame loads the app without the Next layout.
 import 'open-design-ui-tabs/styles.css';
-import { Minimize, RefreshCw } from '../../shims/lucide-icons';
+import { Ellipsis, Minimize, RefreshCw } from '../../shims/lucide-icons';
 import { Button } from 'open-design-ui-tabs/button';
 import {
   RiArrowLeftLine, RiCodeLine, RiDownloadLine, RiEyeLine,
@@ -8,7 +8,7 @@ import {
   RiShareForwardLine, RiSidebarFoldLine, RiSidebarUnfoldLine,
 } from 'open-design-ui-tabs/icons';
 import { Tabs, TabsList, TabsTrigger } from 'open-design-ui-tabs/tabs';
-import { useEffect, useId, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PresenceBar } from '../../collab/PresenceBar';
 import { CloudProjectActions } from '../../collab/CloudProjectActions';
 import { cloudProjectAccess } from '../../collab/cloud-project';
@@ -60,7 +60,26 @@ export function CloudStudio({
   const access = cloudProjectAccess(project);
   const archived = project.projectMode === 'archived';
   const fileId = useId();
+  const headerRef = useRef<HTMLElement | null>(null);
+  const [headerWidth, setHeaderWidth] = useState(0);
   const [filesOpen, setFilesOpen] = useState(!embedded);
+  useEffect(() => {
+    if (!embedded) {
+      setHeaderWidth(0);
+      return;
+    }
+    const el = headerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const width = Math.round(el.getBoundingClientRect().width || el.clientWidth || 0);
+      setHeaderWidth(prev => (prev === width ? prev : width));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [embedded]);
   useEffect(() => { onFilesOpenChange(embedded && filesOpen); }, [onFilesOpenChange, embedded, filesOpen]);
   useEffect(() => {
     if (embedded && panel) setFilesOpen(false);
@@ -85,8 +104,16 @@ export function CloudStudio({
   const versionsLabel = t('fileViewer.versions.title');
   const exportLabel = t('pluginsHome.facet.export');
   const share = t('common.share');
+  const compactHeader = embedded && headerWidth > 0 && headerWidth < 880;
+  const tightHeader = embedded && headerWidth > 0 && headerWidth < 740;
+  const ultraTightHeader = embedded && headerWidth > 0 && headerWidth < 600;
   return <section ref={editorRef} className={styles.editor} data-embedded={embedded} data-theme={theme}>
-    <header className={styles.header}>
+    <header
+      ref={headerRef}
+      className={styles.header}
+      data-compact={compactHeader ? 'true' : undefined}
+      data-tight={tightHeader ? 'true' : undefined}
+    >
       <div className={styles.identity}>
         {!companion && <CloudToolbarButton label={back} icon={<RiArrowLeftLine />}
           onClick={() => navigate({ kind: 'home', view: 'projects' })} />}
@@ -104,8 +131,12 @@ export function CloudStudio({
       <Tabs className={styles.modes} size="mini" variant="capsule" value={source ? 'source' : 'preview'}
         onValueChange={value => { closeDrawer(); onSourceChange(value === 'source'); }}>
         <TabsList aria-label={project.title}>
-          <TabsTrigger value="preview" icon={<RiEyeLine />}>{t('common.preview')}</TabsTrigger>
-          <TabsTrigger value="source" icon={<RiCodeLine />}>{t('fileViewer.source')}</TabsTrigger>
+          <TabsTrigger value="preview" icon={<RiEyeLine />} aria-label={t('common.preview')}>
+            {ultraTightHeader ? null : t('common.preview')}
+          </TabsTrigger>
+          <TabsTrigger value="source" icon={<RiCodeLine />} aria-label={t('fileViewer.source')}>
+            {ultraTightHeader ? null : t('fileViewer.source')}
+          </TabsTrigger>
         </TabsList>
       </Tabs>
       <div className={styles.tools} onClick={closeDrawer}>
@@ -135,7 +166,10 @@ export function CloudStudio({
         <div className={styles.actionPair}>
           <CloudExportMenu {...exportMenu} label={exportLabel} pending={pending || revoked} trigger={
             <Button size="sm" variant="secondary" className={styles.exportAction}
-              icon={<RiDownloadLine />} aria-label={exportLabel} disabled={revoked}>{exportLabel}</Button>
+              icon={tightHeader ? <Ellipsis size={16} /> : <RiDownloadLine />}
+              aria-label={tightHeader ? t('designs.menuMore') : exportLabel} disabled={revoked}>
+              {tightHeader ? null : exportLabel}
+            </Button>
           } />
           {!archived && <CloudSharePanel key={project.projectId} cloud={cloud} revoked={revoked} trigger={
             <Button size="sm" variant={access.viewerOnly && access.canFork ? 'secondary' : 'primary'}

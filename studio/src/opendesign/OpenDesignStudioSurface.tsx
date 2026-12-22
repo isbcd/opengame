@@ -10,7 +10,7 @@ import { startDirectAccountSignIn } from '../motion/directSignIn';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import type { DesignSceneTarget } from '../motion/workspacePageRouting';
-import { CloudWorkspace } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
+import { CloudWorkspace, type CloudActiveProjectAccess } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
 import { useCloudWorkspaceSession } from '../../../packages/opendesign-studio/src/components/cloud/useCloudWorkspaceSession';
 import type { CompanionEvent, designAttachments } from '../../../packages/opendesign-studio/src/platform/design-companion';
 import { installWorkbenchHost, type WorkbenchHost, type WorkbenchSnapshot } from '../../../packages/opendesign-studio/src/platform/hosted-runtime';
@@ -45,6 +45,8 @@ const SCENARIO_TO_SUPER_AGENT_MODULE: Record<string, SuperAgentDesignModuleId> =
   webgl: 'webgl',
 };
 
+export type ActiveDesignProjectAccess = CloudActiveProjectAccess;
+
 export interface OpenDesignStudioSurfaceProps {
   scene: DesignSceneTarget | null;
   projectId: string | null;
@@ -58,6 +60,7 @@ export interface OpenDesignStudioSurfaceProps {
   onOpenSuperAgentDesign?: (moduleId: SuperAgentDesignModuleId) => void;
   onAttachResource?: (attachment: SuperAgentResourceAttachment) => void;
   onAttachAnnotations?: (attachments: SuperAgentResourceAttachment[]) => boolean | void;
+  onActiveProjectAccessChange?: (access: ActiveDesignProjectAccess | null) => void;
   onToggleFullscreen?: (fullscreen: boolean) => void;
   onRequestSignIn?: () => void;
 }
@@ -116,6 +119,7 @@ export default function OpenDesignStudioSurface({
   onOpenSuperAgentDesign,
   onAttachResource,
   onAttachAnnotations,
+  onActiveProjectAccessChange,
   onToggleFullscreen,
   onRequestSignIn,
 }: OpenDesignStudioSurfaceProps) {
@@ -372,6 +376,7 @@ export default function OpenDesignStudioSurface({
                 onAttachSystem={onAttachResource ? handleAttachSystem : undefined}
                 workspaceRevoked={workspaceRevoked}
                 onUnsavedDraftChange={setHasUnsavedDraft}
+                onActiveProjectAccessChange={onActiveProjectAccessChange}
                 select={select}
                 logout={logout}
                 refreshSession={refresh}

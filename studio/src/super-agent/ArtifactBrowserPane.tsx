@@ -157,6 +157,7 @@ const EmbeddedDesignProjectEditor = preloadableLazyWithChunkReload(() =>
     ensureActiveLocaleNamespaces(['design']).catch(() => {}),
   ]).then(([m]) => ({ default: m.DesignProjectEditor })),
 );
+import type { ActiveDesignProjectAccess } from '../opendesign/OpenDesignStudioSurface';
 const EmbeddedOpenDesignStudioSurface = preloadableLazyWithChunkReload(() =>
   Promise.all([
     import('../opendesign/OpenDesignStudioSurface'),
@@ -2949,6 +2950,7 @@ export function ArtifactBrowserPane({
   onOpenAccountSettings,
   onOpenActionCardSettings,
   onAttachBrowserAnnotation,
+  onActiveDesignProjectAccessChange,
   onNotify,
   onOpenInDesignStudio,
   onOpenInMotionStudio,
@@ -3000,6 +3002,7 @@ export function ArtifactBrowserPane({
     sendImmediately?: boolean,
     sourceChatId?: string | null,
   ) => void;
+  onActiveDesignProjectAccessChange?: (access: ActiveDesignProjectAccess | null) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
   onOpenInDesignStudio: (projectId: string) => void;
   onOpenInMotionStudio: (projectId: string) => void;
@@ -3122,6 +3125,12 @@ export function ArtifactBrowserPane({
   const previewConsole = (activeArtifact && consoleEntriesByArtifact[activeArtifact.id]) || EMPTY_PREVIEW_CONSOLE;
   const consoleEntries = previewConsole.entries;
   const activeGameProjectId = activeArtifact?.kind === 'game-project' ? activeArtifact.projectId : undefined;
+  const activeDesignProjectId = activeArtifact?.kind === 'design-project' ? activeArtifact.projectId : undefined;
+  useEffect(() => {
+    if (!activeDesignProjectId) {
+      onActiveDesignProjectAccessChange?.(null);
+    }
+  }, [activeDesignProjectId, onActiveDesignProjectAccessChange]);
   const catalogKey = JSON.stringify([chatId, activeArtifact?.id, activeArtifact?.presentedAt, activeArtifact?.catalogQuery, activeArtifact?.catalogDimension]);
   const currentCatalog = catalogSearch?.key === catalogKey ? catalogSearch : {
     query: activeArtifact?.catalogQuery ?? '', dimension: activeArtifact?.catalogDimension ?? '3d',
@@ -5626,6 +5635,7 @@ export function ArtifactBrowserPane({
                       }
                     : undefined
                 }
+                onActiveProjectAccessChange={onActiveDesignProjectAccessChange}
                 onToggleFullscreen={() => onToggleExpand()}
               />
             ) : (

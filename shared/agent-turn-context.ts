@@ -174,7 +174,10 @@ export function renderComposerOptions(tags: readonly SuperAgentContextTag[], max
       const label = tag.label.replaceAll('\0', '').trim().slice(0, TURN_CONTEXT_MAX_OPTION_LENGTH);
       if (!label) continue;
       const key = tag.kind === 'mode' ? 'mode' : tag.optionKey;
-      const item = `<option${key ? ` key="${escape(key)}"` : ''}>${escape(label)}</option>`;
+      const value = key === 'designSystemId' && typeof tag.designSystemId === 'string' && tag.designSystemId.trim()
+        ? tag.designSystemId.trim().slice(0, TURN_CONTEXT_MAX_OPTION_LENGTH)
+        : label;
+      const item = `<option${key ? ` key="${escape(key)}"` : ''}>${escape(value)}</option>`;
       const size = bytes(item) + (items.length ? 0 : wrapperBytes);
       if (size > remaining) continue;
       items.push(item);
