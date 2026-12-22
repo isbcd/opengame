@@ -226,7 +226,8 @@ async function dispatchCollab(
       }
     }
     // isOwner comes from the member authorized for this exact project read.
-    if (detail.ok && browser && allowsMcpManagement(design, workspaceId, projectId) &&
+    // The standalone token dialog advertises /mcp, which belongs to OpenGame on the unified host.
+    if (detail.ok && browser && !design.identityResolver && allowsMcpManagement(design, workspaceId, projectId) &&
         (await detail.clone().json()).isOwner === true) {
       res.setHeader('X-OD-MCP-Enabled', '1');
     }
@@ -347,7 +348,8 @@ export function createApp(
   const handleSuperAgentInternal = !mounted && design && superAgentToken
     ? createSuperAgentInternalHandler({ db: design.db, shelf: design.shelf, serviceToken: superAgentToken })
     : undefined;
-  const mcp = design?.mcp && createMcpHttp(design.mcp, design.appPublicOrigin);
+  const mcpPath = design?.identityResolver ? '/api/design/mcp' : '/mcp';
+  const mcp = design?.mcp && createMcpHttp(design.mcp, design.appPublicOrigin, mcpPath);
   const server = createServer((input, res) => {
     let req = input;
     let auth: RequestAuth | undefined = standalone;
@@ -450,7 +452,7 @@ export function createApp(
         await handleSuperAgentInternal(req, res, path);
         return;
       }
-      if (mcp && path === '/mcp') return mcp(req, res);
+      if (path === mcpPath) return mcp ? mcp(req, res) : send(404, { error: 'NOT_FOUND' });
       if (get && path === '/api/version') {
         return send(200, { version: {
           version, channel: 'cloud', packaged: false, platform: process.platform, arch: process.arch,
@@ -588,7 +590,7 @@ export function createApp(
             });
           }
           if (path.includes('/mcp-tokens') &&
-              await dispatchMcpManagement(req, url, { design, auth, readJsonBody, send })) return;
+              await dispatchMcpManagement(req, url, { design, auth: resolver ?? auth, readJsonBody, send })) return;
           const run = await dispatchPilot(req, url, {
             auth, service: design.pilotRuns, appPublicOrigin: mounted?.origin ?? design.appPublicOrigin, readJsonBody,
           });

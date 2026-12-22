@@ -228,6 +228,12 @@ export function ApplicationAccountMenu({
         </>
       )}
       <MenuSeparator />
+      <MenuItem onClick={() => openSettings('mcp')}>
+        <span className="om-menu-label">
+          <RemixIcon name="plug-line" size={16} />
+          {t('MCP · Connect Agent')}
+        </span>
+      </MenuItem>
       <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RemixIcon name="settings-3-line" size={16} />{t('Settings')}</span></MenuItem>
       <MenuSubmenu aria-label={t('Appearance')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RemixIcon name="sun-line" size={16} />{t('Appearance')}</span>} detail={t(themeLabels[theme])}>
         <MenuRadioGroup value={theme}>
