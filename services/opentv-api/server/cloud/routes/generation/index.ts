@@ -90,25 +90,25 @@ export function generation(db: Pool, connection?: Transport, options: Generation
         const message = 'Invalid generation input. / 生成参数无效。';
         return c.json({ error: message, errorCode: 'INVALID_GENERATION_INPUT', message }, 422);
       }
-      if (error instanceof Denied) {
-        const message = error.status === 503
-          ? 'Generation service temporarily unavailable. / 生成服务暂时不可用，请稍后重试。'
-          : 'Generation request rejected. / 生成请求被拒绝。';
-        // Catalog codes can originate upstream. Never echo arbitrary codes or details.
-        const errorCode = publicGenerationCodes.has(error.message)
-          ? error.message
-          : 'GENERATION_REQUEST_REJECTED';
-        return c.json({ error: message, errorCode, message }, error.status);
+      const denied = error instanceof Denied ? error : undefined;
+      // Catalog codes can originate upstream. Never echo arbitrary codes or details.
+      const publicCode = denied && publicGenerationCodes.has(denied.message)
+        ? denied.message
+        : undefined;
+      if (denied && denied.status < 500) {
+        const message = 'Generation request rejected. / 生成请求被拒绝。';
+        return c.json({ error: message, errorCode: publicCode ?? 'GENERATION_REQUEST_REJECTED', message }, denied.status);
       }
-      const raw = error instanceof Error ? sanitizeSafeText(error.message) : '';
+      const errorCode = denied ? publicCode ?? 'MEDIA_UNAVAILABLE' : 'GENERATION_DISPATCH_FAILED';
+      const detail = denied ? errorCode : error instanceof Error ? sanitizeSafeText(error.message) : '';
       console.error('[opentv-generation-dispatch-failed]', {
         workspaceId: actor.workspaceId,
         projectId: c.req.param('project'),
         canvasId: c.req.param('canvas'),
-        ...(raw ? { detail: raw } : {}),
+        ...(detail ? { detail } : {}),
       });
       const message = 'Generation service temporarily unavailable. / 生成服务暂时不可用，请稍后重试。';
-      return c.json({ error: message, errorCode: 'GENERATION_DISPATCH_FAILED', message }, 503);
+      return c.json({ error: message, errorCode, message }, 503);
     }
   });
   app.get('/events', async c => {

@@ -1101,6 +1101,37 @@ describe('Generation catalog rejections', () => {
     release() {},
   };
   const db = { ...client, connect: async () => client } as unknown as Pool;
+  it('maps an invalid AMR origin to an unavailable service code', async () => {
+    const app = withActor(new Hono<CloudEnv>());
+    const media = pilotMedia({ AMR_API_INTERNAL_URL: 'https://amr.test/invalid' });
+    app.route('/', generation(db, {} as Transport, { media }));
+    const response = await app.request('/projects/p1/canvases/c1/run', {
+      method: 'POST', body: JSON.stringify({ quoteId: 'q1' }),
+    });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json() as { errorCode: string }).errorCode, 'MEDIA_UNAVAILABLE');
+  });
+
+  it('logs only service failures with safe context and no upstream details', async t => {
+    const log = t.mock.method(console, 'error', () => {});
+    for (const status of [409, 503] as const) {
+      const app = withActor(new Hono<CloudEnv>());
+      const media = { catalog: async () => {
+        throw new Denied(status, 'PRIVATE_CODE', 'private upstream detail');
+      } };
+      app.route('/', generation(db, {} as Transport, { media }));
+      const response = await app.request('/projects/p1/canvases/c1/nodes/n1/run', {
+        method: 'POST', body: JSON.stringify({ quoteId: 'q1' }),
+      });
+      assert.equal(response.status, status);
+    }
+    assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+      ['[opentv-generation-dispatch-failed]', {
+        workspaceId: TEST_ACTOR.workspaceId, projectId: 'p1', canvasId: 'c1', detail: 'MEDIA_UNAVAILABLE',
+      }],
+    ]);
+  });
+
   for (const suffix of ['/run', '/nodes/n1/run']) {
     for (const [status, code, upstreamCode] of [
       [400, 'MEDIA_REQUEST_INVALID', undefined], [409, 'MEDIA_CONFLICT', undefined],
